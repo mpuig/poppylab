@@ -38,9 +38,9 @@ const company: CompanyDefinition = {
 };
 
 /** `overrides` replace fields of the test Company's definition. */
-export async function setup(
+export async function setup<State = Record<string, unknown>>(
   deploy: Partial<Deployment> = {},
-  overrides: Partial<CompanyDefinition> = {},
+  overrides: Partial<CompanyDefinition<State>> = {},
 ) {
   const keys = await createIdentity();
   const dpop = await createIdentity();
@@ -53,8 +53,8 @@ export async function setup(
     wait?: () => Promise<void>;
     other?: (url: string) => unknown;
   } = {};
-  const app = createCompany(
-    { ...company, ...overrides },
+  const app = createCompany<State>(
+    { ...(company as CompanyDefinition<State>), ...overrides },
     {
       origin,
       store,

@@ -11,6 +11,7 @@ import {
   mcpToolRowsHtml,
   TOKEN_MS,
   type CompanyDefinition,
+  type CompanyMountContext,
   type Session,
 } from "@poppy-lab/pap-company";
 import {
@@ -523,11 +524,10 @@ const routeScopes = ({
   return [...OWN_ACCOUNT_SCOPES];
 };
 
-function mount(app: Hono, ctx: Parameters<CompanyDefinition["mount"]>[1]) {
-  const state = ctx.state as State;
-  const customerStates = (state.customers ??= {});
+function mount(app: Hono, ctx: CompanyMountContext<State>) {
+  const customerStates = (ctx.state.customers ??= {});
   // Keys are no longer kept here (see reservedForAnother): shed the old ones.
-  delete state.idempotency;
+  delete ctx.state.idempotency;
   const customerFor = (id: string) => {
     const seed = bankPersona(id) ?? customers[0]!;
     return (customerStates[id] ??= cloneCustomer(seed));
@@ -1286,7 +1286,7 @@ function agentGuide(origin: string): AgentGuide {
   };
 }
 
-export const harborline: CompanyDefinition = {
+export const harborline: CompanyDefinition<State> = {
   name: "Harborline Bank",
   // A bank's accounts are high-value: Direct Sign-In only (RFC 10027
   // §6.2.1.5, as the guides advise).

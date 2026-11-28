@@ -117,8 +117,8 @@ export type WorkerConfig = {
  * starts again from storage. A definition given as a function is called on
  * each start.
  */
-export function createWorkerCompany(
-  def: CompanyDefinition | (() => CompanyDefinition),
+export function createWorkerCompany<State = unknown>(
+  def: CompanyDefinition<State> | (() => CompanyDefinition<State>),
   config: WorkerConfig,
 ) {
   // Only honoured when the Company itself runs on a local origin.

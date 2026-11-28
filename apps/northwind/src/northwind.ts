@@ -6,11 +6,7 @@
 import type { Context, Hono } from "hono";
 import type {
   CompanyDefinition,
-  ConversationHandler,
-  FeedbackReport,
-  Gate,
-  GrantAccess,
-  OperationRecord,
+  CompanyMountContext,
   Session,
 } from "@poppy-lab/pap-company";
 import { MCP_PATH, mcpToolRowsHtml } from "@poppy-lab/pap-company";
@@ -628,24 +624,9 @@ export const northwindPaths = {
   ),
 };
 
-function mount(
-  app: Hono,
-  ctx: {
-    sessionFor: (c: Context) => Session;
-    state: Record<string, unknown>;
-    gate: Gate;
-    grants: GrantAccess;
-    origin: string;
-    operations: () => Readonly<Record<string, OperationRecord>>;
-    activity: Parameters<CompanyDefinition["mount"]>[1]["activity"];
-    converse: (handler: ConversationHandler) => void;
-    feedback: () => readonly FeedbackReport[];
-    browser: Parameters<CompanyDefinition["mount"]>[1]["browser"];
-  },
-) {
-  const state = ctx.state as State;
-  const inventory = (state.inventory ??= seedInventory());
-  const bookings = (state.bookings ??= {});
+function mount(app: Hono, ctx: CompanyMountContext<State>) {
+  const inventory = (ctx.state.inventory ??= seedInventory());
+  const bookings = (ctx.state.bookings ??= {});
   const bookingsFor = (account: string) => {
     const customer = northwindPersona(account) ?? customers[0]!;
     return (bookings[account] ??= [seedBooking(customer.booking)]);
@@ -1367,7 +1348,7 @@ function agentGuide(origin: string): AgentGuide {
   };
 }
 
-export const northwind: CompanyDefinition = {
+export const northwind: CompanyDefinition<State> = {
   name: "Northwind Air",
   readScope: "bookings:read",
   writeScope: "bookings:change",

@@ -95,9 +95,12 @@ export type RouteAnswer =
 const isReadMethod = (method: string) =>
   method === "GET" || method === "HEAD" || method === "OPTIONS";
 
+/** Storage ceiling and live-session cap for `state.sessions`. */
+const MAX_SESSIONS = 2000;
+
 /** The scopes an account route needs, or `undefined` for another route. */
-export const routeScopes = (
-  def: CompanyDefinition,
+export const routeScopes = <State = unknown>(
+  def: CompanyDefinition<State>,
   path: string,
   method: string,
 ) =>
@@ -110,7 +113,11 @@ export const routeScopes = (
         : [...new Set([def.readScope, def.writeScope])]))
     : undefined;
 
-export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
+export function mountSessions<State = unknown>(
+  app: Hono,
+  ctx: Ctx<State>,
+  tenancy: Tenancy,
+) {
   const { def, origin, state, replay, isolated } = ctx;
   /**
    * Verifies a request's Session header and token for `service`, and keeps
@@ -163,7 +170,7 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
       if (isClientBusy(e)) return clientBusyResponse(c);
       return c.json({ error: "invalid_session" }, 400);
     }
-    const now = Date.now();
+    let now = Date.now();
     // §5.3: a Session is named by client_id, sid and User ID; another User
     // ID with a known sid is another Session.
     const sid = hash(
@@ -217,7 +224,7 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
         );
       // Errors of the DPoP proof name DPoP only: a Bearer token has none.
       const dpop = { metadata: service.metadata };
-      if (record.binding)
+      if (record.binding) {
         try {
           await ctx.proofOf(
             c.req.header("dpop") ?? "",
@@ -241,6 +248,15 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
             ),
           });
         }
+        // Re-read after awaiting proof verification so concurrent first
+        // requests for the same sid cannot overwrite each other.
+        now = Date.now();
+        session = state.sessions[sid];
+        if (session && session.expires < now)
+          return c.json({ error: "session_ended" }, 400);
+        if (session && (session.agent ?? null) !== (verified.agentId ?? null))
+          return c.json({ error: "invalid_session" }, 400);
+      }
       // One account per Session: a second one ends it (§5.4).
       if (session?.account && session.account !== record.accountId)
         return c.json({ error: "session_ended" }, 400);
@@ -255,8 +271,17 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     if (!session) {
       for (const [k, v] of Object.entries(state.sessions))
         if (v.expires < now - 86400000) delete state.sessions[k];
-      if (ctx.overShare(Object.values(state.sessions), verified.clientId, 2000))
+      const entries = Object.entries(state.sessions);
+      const live = entries.filter(([, v]) => v.expires > now).map(([, v]) => v);
+      if (ctx.overShare(live, verified.clientId, MAX_SESSIONS))
         return c.body(null, 429);
+      if (entries.length >= MAX_SESSIONS) {
+        const expired = entries
+          .filter(([, v]) => v.expires <= now)
+          .sort((a, b) => a[1].expires - b[1].expires);
+        for (const [k] of expired.slice(0, entries.length - MAX_SESSIONS + 1))
+          delete state.sessions[k];
+      }
       session = state.sessions[sid] = {
         client: verified.clientId,
         user: verified.userId,

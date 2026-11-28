@@ -327,8 +327,8 @@ export function mountBrowserSession(app: Hono, ctx: Ctx) {
       ? SHARED_TENANT
       : browser && (state.links?.[browser]?.tenant ?? `browser:${browser}`);
     const logins = saw
-      ? (state.tenants[saw]?.business.webSessions as
-          Record<string, unknown> | undefined)
+      ? ((state.tenants[saw]?.business as Record<string, unknown> | undefined)
+          ?.webSessions as Record<string, unknown> | undefined)
       : undefined;
     if (!saw || !logins || typeof logins !== "object") return [];
     const names: string[] = [];

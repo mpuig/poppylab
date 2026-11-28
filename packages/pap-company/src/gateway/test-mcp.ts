@@ -39,7 +39,9 @@ const scopeOf = (r: Response) =>
  * What differs between `def`'s MCP server and its API, one line each, or
  * none. `def` must list the MCP server in `poppy.json` (`MCP_PATH`).
  */
-export async function mcpMismatches(def: CompanyDefinition) {
+export async function mcpMismatches<State = unknown>(
+  def: CompanyDefinition<State>,
+) {
   const x = await setup({}, def);
   const problems: string[] = [];
   const tools = mcpToolsOf(def);

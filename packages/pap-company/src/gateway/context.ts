@@ -110,9 +110,12 @@ export function attemptLimit(mine: number, mineMs: number, all: number) {
   };
 }
 
-export function createContext(def: CompanyDefinition, deploy: Deployment) {
+export function createContext<State = unknown>(
+  def: CompanyDefinition<State>,
+  deploy: Deployment,
+) {
   const { origin, store } = deploy;
-  const state: GatewayState = store.value;
+  const state: GatewayState<unknown> = store.value;
   state.tenants ??= {};
   if (state.business || state.operations) {
     state.tenants[SHARED_TENANT] ??= {
@@ -488,4 +491,4 @@ export function createContext(def: CompanyDefinition, deploy: Deployment) {
     removed: [] as string[],
   };
 }
-export type Ctx = ReturnType<typeof createContext>;
+export type Ctx<State = never> = ReturnType<typeof createContext<State>>;

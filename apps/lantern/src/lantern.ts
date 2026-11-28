@@ -9,15 +9,10 @@
 import type { Hono } from "hono";
 import type {
   CompanyDefinition,
-  ConversationHandler,
-  FeedbackReport,
-  Gate,
-  GrantAccess,
-  OperationRecord,
+  CompanyMountContext,
   Session,
 } from "@poppy-lab/pap-company";
 import { MCP_PATH, mcpToolRowsHtml } from "@poppy-lab/pap-company";
-import type { Context } from "hono";
 import {
   consentExpiredPage,
   consentPage,
@@ -249,24 +244,9 @@ export const noodlePaths = {
   },
 };
 
-function mount(
-  app: Hono,
-  ctx: {
-    sessionFor: (c: Context) => Session;
-    state: Record<string, unknown>;
-    gate: Gate;
-    grants: GrantAccess;
-    origin: string;
-    operations: () => Readonly<Record<string, OperationRecord>>;
-    activity: Parameters<CompanyDefinition["mount"]>[1]["activity"];
-    converse: (handler: ConversationHandler) => void;
-    feedback: () => readonly FeedbackReport[];
-    browser: Parameters<CompanyDefinition["mount"]>[1]["browser"];
-  },
-) {
-  const state = ctx.state as State;
-  const orders = (state.orders ??= {});
-  const refunds = (state.refunds ??= {});
+function mount(app: Hono, ctx: CompanyMountContext<State>) {
+  const orders = (ctx.state.orders ??= {});
+  const refunds = (ctx.state.refunds ??= {});
   // Bounded in place, so the agent's push lands in the persisted list.
   const refundsFor = (account: string) => {
     const list = (refunds[account] ??= []);
@@ -430,7 +410,7 @@ function agentGuide(origin: string): AgentGuide {
   };
 }
 
-export const lantern: CompanyDefinition = {
+export const lantern: CompanyDefinition<State> = {
   name: "Lantern Noodle Bar",
   readScope: "orders:read",
   writeScope: "orders:write",

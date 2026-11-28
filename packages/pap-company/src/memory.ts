@@ -1,8 +1,10 @@
 import { emptyState, type Store } from "./gateway.ts";
 /** In-memory store for tests. */
-export const memoryStore = (): Store & { saves: number } => {
+export const memoryStore = <State = Record<string, unknown>>(): Store<State> & {
+  saves: number;
+} => {
   const store = {
-    value: emptyState(),
+    value: emptyState<State>(),
     saves: 0,
     save() {
       store.saves++;
@@ -15,9 +17,9 @@ export const memoryStore = (): Store & { saves: number } => {
  * save wrote, and nothing a request left only in memory, as a Durable Object
  * that was dropped from memory loads it.
  */
-export const restartingStore = () => {
-  let saved = emptyState();
-  return (): Store => {
+export const restartingStore = <State = Record<string, unknown>>() => {
+  let saved = emptyState<State>();
+  return (): Store<State> => {
     const store = {
       value: structuredClone(saved),
       save() {

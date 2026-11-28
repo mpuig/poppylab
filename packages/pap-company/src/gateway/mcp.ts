@@ -74,7 +74,9 @@ export type McpTool = {
  * error naming the one that can't be a tool, so the server never offers
  * less than the API.
  */
-export function mcpToolsOf(def: CompanyDefinition): McpTool[] {
+export function mcpToolsOf<State = unknown>(
+  def: CompanyDefinition<State>,
+): McpTool[] {
   const tools: McpTool[] = [];
   const names = new Set<string>();
   for (const [path, item] of Object.entries(def.paths)) {
@@ -174,7 +176,9 @@ export function mcpToolsOf(def: CompanyDefinition): McpTool[] {
  * each name, the description the server lists, and the scopes its account
  * route checks. Written from the same definition the server serves.
  */
-export const mcpToolRowsHtml = (def: CompanyDefinition) =>
+export const mcpToolRowsHtml = <State = unknown>(
+  def: CompanyDefinition<State>,
+) =>
   mcpToolsOf(def)
     .map(
       (tool) =>

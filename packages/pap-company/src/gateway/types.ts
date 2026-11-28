@@ -122,12 +122,12 @@ export type Token = {
    */
   resource?: string;
 };
-export type GatewayState = {
+export type GatewayState<State = Record<string, unknown>> = {
   sessions: Record<string, SessionRecord>;
   tokens: Record<string, Token>;
   grants: Record<string, Grant>;
   replays: ReplayEntry[];
-  tenants: Record<string, Tenant>;
+  tenants: Record<string, Tenant<State>>;
   /** Pending consent pages by nonce, and one-time codes by hash. */
   consents?: Record<string, Consent>;
   codes?: Record<string, Code>;
@@ -148,7 +148,7 @@ export type GatewayState = {
   /** Before tenancy: shared operation records (moved to `shared`). */
   operations?: Record<string, OperationRecord>;
   /** Before tenancy: the single business copy (moved to `shared`). */
-  business?: Record<string, unknown>;
+  business?: State;
 };
 export type Consent = {
   client: string;
@@ -269,8 +269,8 @@ export type BrowserJoin = {
   /** The grant's resources (`selectResources`), when it has them. */
   resources?: string[];
 };
-export type Tenant = {
-  business: Record<string, unknown>;
+export type Tenant<State = Record<string, unknown>> = {
+  business: State;
   operations: Record<string, OperationRecord>;
   used: number;
   /** Conversations (§8) by ID, and accepted request IDs by owner hash. */
@@ -456,7 +456,9 @@ export type ConversationHandler = (turn: ConversationTurn) => TurnResult;
  * in `removed` may hold a new tenant again by the time it is saved.
  */
 export type Changes = { tenants: string[]; removed: string[] };
-export const emptyState = (): GatewayState => ({
+export const emptyState = <
+  State = Record<string, unknown>,
+>(): GatewayState<State> => ({
   sessions: {},
   tokens: {},
   grants: {},
@@ -464,8 +466,8 @@ export const emptyState = (): GatewayState => ({
   tenants: {},
 });
 /** Single-writer persistence of the whole state. */
-export interface Store {
-  value: GatewayState;
+export interface Store<State = Record<string, unknown>> {
+  value: GatewayState<State>;
   save(changes: Changes): void | Promise<void>;
 }
 /** HTTPS JSON fetch without redirects and with size and time bounds. */
@@ -515,7 +517,44 @@ export const isChallenge = (e: unknown): e is NonceChallenge =>
 export type DpopNonces = {
   check: (scope: "token" | "api", nonce: unknown, binding: string) => void;
 };
-export type CompanyDefinition = {
+/** Context passed to a Company's `mount` hook for one tenant. */
+export type CompanyMountContext<State = unknown> = {
+  sessionFor: (c: Context) => RequestSession;
+  /**
+   * A website keeps its logins under `webSessions`, by the hash of each
+   * login's cookie: with `isolation: "visitor"` the gateway moves them
+   * with a browser that starts to see an agent user's copy.
+   */
+  state: State;
+  gate: Gate;
+  refused: Refused;
+  grants: GrantAccess;
+  /**
+   * The grant behind this request's access token, or `undefined` when
+   * signed out or outside the Session routes. Only this tenant's
+   * requests see one, and only the token's own client, User and account.
+   */
+  grantFor: (c: Context) => GrantView | undefined;
+  origin: string;
+  /** This tenant's Operations v3 records, read-only. */
+  operations: () => Readonly<Record<string, OperationRecord>>;
+  /**
+   * What an account's agents asked for, for a website: the proposals
+   * that wait, then the requests that were applied or not, newest
+   * first, kept after the operation itself is forgotten.
+   */
+  activity: (account: string) => ActivityItem[];
+  /** Registers this tenant's Company Agent (with `agent` set). */
+  converse: (handler: ConversationHandler) => void;
+  /** This tenant's §9.3 reports, newest last, read-only (for a website). */
+  feedback: () => readonly FeedbackReport[];
+  /**
+   * §6: the browser join a website request belongs to, or `undefined`
+   * for any other browser. Ask it before the website's own login.
+   */
+  browser: (c: Context) => BrowserJoin | undefined;
+};
+export type CompanyDefinition<State = unknown> = {
   name: string;
   /**
    * §4.3: offer Device Sign-In. Default `true`. RFC 10027 §6.2.1.5 advises
@@ -679,49 +718,11 @@ export type CompanyDefinition = {
     direct?: boolean;
   };
   /** Called once per tenant with that tenant's own state. */
-  mount: (
-    app: Hono,
-    ctx: {
-      sessionFor: (c: Context) => RequestSession;
-      /**
-       * A website keeps its logins under `webSessions`, by the hash of each
-       * login's cookie: with `isolation: "visitor"` the gateway moves them
-       * with a browser that starts to see an agent user's copy.
-       */
-      state: Record<string, unknown>;
-      gate: Gate;
-      refused: Refused;
-      grants: GrantAccess;
-      /**
-       * The grant behind this request's access token, or `undefined` when
-       * signed out or outside the Session routes. Only this tenant's
-       * requests see one, and only the token's own client, User and account.
-       */
-      grantFor: (c: Context) => GrantView | undefined;
-      origin: string;
-      /** This tenant's Operations v3 records, read-only. */
-      operations: () => Readonly<Record<string, OperationRecord>>;
-      /**
-       * What an account's agents asked for, for a website: the proposals
-       * that wait, then the requests that were applied or not, newest
-       * first, kept after the operation itself is forgotten.
-       */
-      activity: (account: string) => ActivityItem[];
-      /** Registers this tenant's Company Agent (with `agent` set). */
-      converse: (handler: ConversationHandler) => void;
-      /** This tenant's §9.3 reports, newest last, read-only (for a website). */
-      feedback: () => readonly FeedbackReport[];
-      /**
-       * §6: the browser join a website request belongs to, or `undefined`
-       * for any other browser. Ask it before the website's own login.
-       */
-      browser: (c: Context) => BrowserJoin | undefined;
-    },
-  ) => void;
+  mount: (app: Hono, ctx: CompanyMountContext<State>) => void;
 };
 export type Deployment = {
   origin: string;
-  store: Store;
+  store: Store<unknown>;
   /**
    * Called once when a save fails. This gateway's memory then no longer
    * matches the store, so it answers 503 from then on; the host drops it and

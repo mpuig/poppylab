@@ -63,7 +63,10 @@ export {
   type ActivityItem,
 } from "./gateway/activity.ts";
 
-export function createCompany(def: CompanyDefinition, deploy: Deployment) {
+export function createCompany<State = unknown>(
+  def: CompanyDefinition<State>,
+  deploy: Deployment,
+) {
   const ctx = createContext(def, deploy);
   const app = new Hono();
   mountPersistence(app, ctx);

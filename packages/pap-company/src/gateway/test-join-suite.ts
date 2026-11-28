@@ -21,8 +21,8 @@ import {
 import { client, origin, redirect, setup } from "./test-company.ts";
 import type { CompanyDefinition, Deployment } from "./types.ts";
 
-export type JoinSuite = {
-  company: CompanyDefinition;
+export type JoinSuite<State = unknown> = {
+  company: CompanyDefinition<State>;
   /** The Company as its scope description names it: "Lantern". */
   name: string;
   /** A test customer, and the header its page's script names it with. */
@@ -58,7 +58,7 @@ const modes: Array<[string, Partial<Deployment>]> = [
   ["one copy for everyone", {}],
 ];
 
-export function browserJoinSuite(suite: JoinSuite) {
+export function browserJoinSuite<State = unknown>(suite: JoinSuite<State>) {
   const { company, account } = suite;
   const lab = (deploy: Partial<Deployment> = { isolation: "visitor" }) =>
     setup(deploy, company);

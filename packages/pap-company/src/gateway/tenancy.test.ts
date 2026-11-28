@@ -10,10 +10,11 @@ import { newSessionId, randomId } from "@poppy-lab/pap-client/core";
 import { client, setup } from "./test-company.ts";
 import { hash, SHARED_TENANT, type CompanyDefinition } from "./types.ts";
 
-const site: Partial<CompanyDefinition> = {
+type SiteState = { webSessions?: Record<string, string>; copy?: string };
+const site: Partial<CompanyDefinition<SiteState>> = {
   persona: (id) => (id === "elena" || id === "tomas" ? { id } : undefined),
   mount: (app, ctx) => {
-    const logins = (ctx.state.webSessions ??= {}) as Record<string, string>;
+    const logins = (ctx.state.webSessions ??= {});
     ctx.state.copy ??= randomId();
     const web = (c: Context) =>
       /\bweb=(\w+)/.exec(c.req.header("cookie") ?? "")?.[1] ?? "";

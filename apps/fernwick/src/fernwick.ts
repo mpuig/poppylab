@@ -14,6 +14,7 @@ import {
   mcpToolRowsHtml,
   TOKEN_MS,
   type CompanyDefinition,
+  type CompanyMountContext,
 } from "@poppy-lab/pap-company";
 import {
   addressLine,
@@ -262,8 +263,8 @@ const routeScopes = ({
   return ["account:read", "plan:write"];
 };
 
-function mount(app: Hono, ctx: Parameters<CompanyDefinition["mount"]>[1]) {
-  const customerFor = customerStore(ctx.state as State);
+function mount(app: Hono, ctx: CompanyMountContext<State>) {
+  const customerFor = customerStore(ctx.state);
   /** The request's customer and the meters its grant reaches. */
   const reachOf = (c: Context) => {
     const customer = customerFor(ctx.sessionFor(c).account ?? "elena");
@@ -390,7 +391,7 @@ function mount(app: Hono, ctx: Parameters<CompanyDefinition["mount"]>[1]) {
   });
 }
 
-export const fernwick: CompanyDefinition = {
+export const fernwick: CompanyDefinition<State> = {
   name: "Fernwick Power & Light",
   readScope: "account:read",
   writeScope: "plan:write",

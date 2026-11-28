@@ -71,11 +71,11 @@ function storage() {
  */
 async function counting(deploy: Partial<Deployment>, kv = storage()) {
   const route: Held = {};
-  const company: Partial<CompanyDefinition> = {
+  const company: Partial<CompanyDefinition<{ count?: number }>> = {
     mount: (app, ctx) => {
       app.post("/api/count", async (c) => {
         await route.wait?.();
-        const count = (Number(ctx.state.count) || 0) + 1;
+        const count = (ctx.state.count ?? 0) + 1;
         ctx.state.count = count;
         return c.json({ count });
       });

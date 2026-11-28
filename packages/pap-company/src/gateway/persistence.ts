@@ -31,7 +31,7 @@ const keepsHttps = (origin: string) => {
   );
 };
 
-export function mountPersistence(app: Hono, ctx: Ctx) {
+export function mountPersistence<State = unknown>(app: Hono, ctx: Ctx<State>) {
   const { state, store, replay, flags, deploy } = ctx;
   const https = keepsHttps(deploy.origin);
   // Counted on the stream, so a chunked body can't skip the limit. First,

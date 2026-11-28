@@ -34,7 +34,7 @@ const isAgentTenant = (key: string) =>
 const isReadOnly = (method: string) =>
   method === "GET" || method === "HEAD" || method === "OPTIONS";
 
-export function createTenancy(ctx: Ctx) {
+export function createTenancy<State = unknown>(ctx: Ctx<State>) {
   const { def, deploy, origin, state, isolated } = ctx;
   const maxTenants = deploy.maxTenants ?? 500,
     maxBrowserTenants = Math.min(maxTenants, 200),
@@ -154,12 +154,12 @@ export function createTenancy(ctx: Ctx) {
   type Entry = {
     app: Hono;
     engine: ReturnType<typeof approvals>;
-    tenant: Tenant;
+    tenant: Tenant<unknown>;
     converse?: ConversationHandler;
   };
   const apps = new Map<string, Entry>();
   let guest: Entry | undefined;
-  function mountEntry(key: string, tenant: Tenant): Entry {
+  function mountEntry(key: string, tenant: Tenant<unknown>): Entry {
     tenant.operations ??= {};
     const kept = (tenant.activity ??= activityOf(tenant.operations));
     const sub = new Hono();
@@ -172,7 +172,7 @@ export function createTenancy(ctx: Ctx) {
     };
     def.mount(sub, {
       sessionFor: ctx.sessionFor,
-      state: tenant.business,
+      state: tenant.business as State,
       gate,
       refused,
       grants: grantsOf(key),
@@ -275,12 +275,14 @@ export function createTenancy(ctx: Ctx) {
    * connecting an agent doesn't log the customer out of the website, and
    * its own copy is dropped.
    */
-  function follow(request: Request, own: string, to: Tenant) {
+  function follow(request: Request, own: string, to: Tenant<unknown>) {
     const from = state.tenants[own];
     if (!from || from === to) return;
-    const logins = from.business.webSessions;
+    const fromBusiness = from.business as Record<string, unknown>;
+    const toBusiness = to.business as Record<string, unknown>;
+    const logins = fromBusiness.webSessions;
     if (logins && typeof logins === "object")
-      Object.assign((to.business.webSessions ??= {}) as object, logins);
+      Object.assign((toBusiness.webSessions ??= {}) as object, logins);
     delete state.tenants[own];
     apps.delete(own);
     ctx.removed.push(own);
@@ -341,7 +343,7 @@ export function createTenancy(ctx: Ctx) {
         response.status >= 400 &&
         !Object.keys(entry.tenant.operations).length &&
         !Object.keys(
-          (entry.tenant.business.webSessions as
+          ((entry.tenant.business as Record<string, unknown>).webSessions as
             Record<string, unknown> | undefined) ?? {},
         ).length
       ) {

@@ -22,8 +22,8 @@ import { siteViewer, type SiteViewer } from "./site-viewer.ts";
 export type PortalLogin = { expires: number; account: string };
 
 /** What the gateway gives a Company's `mount` that the portal reads. */
-export type CustomerPortalContext = {
-  state: Record<string, unknown>;
+export type CustomerPortalContext<State = object> = {
+  state: State;
   grants: GrantAccess;
   origin: string;
   activity: (account: string) => ActivityItem[];
@@ -138,9 +138,9 @@ export const portalAgents = (
  * Returns what the Company's own routes need: the headers of a page, who a
  * read is for, and the login a change may be made for.
  */
-export function mountCustomerPortal(
+export function mountCustomerPortal<State extends object = object>(
   app: Hono,
-  ctx: CustomerPortalContext,
+  ctx: CustomerPortalContext<State>,
   options: CustomerPortalOptions,
 ) {
   const { origin } = ctx;
@@ -148,12 +148,10 @@ export function mountCustomerPortal(
   const web = `${options.name}_web`,
     login = `${options.name}_login`,
     header = `x-${options.name}-account`;
-  const sessions = (ctx.state.webSessions ??= {}) as Record<
-    string,
-    PortalLogin
-  >;
+  const state = ctx.state as Record<string, unknown>;
+  const sessions = (state.webSessions ??= {}) as Record<string, PortalLogin>;
   // The login form carries its own token now; the nonces kept here went.
-  delete ctx.state.webLogins;
+  delete state.webLogins;
   const setCookie = (name: string, value: string, maxAge: number) =>
     `${name}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
   const current = (c: Context) => {
