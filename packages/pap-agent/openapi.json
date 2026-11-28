@@ -3249,7 +3249,15 @@
               },
               "url": {
                 "type": "string",
-                "description": "The Company's own sign-in or consent page: open it at once, in a browser tab or an `ASWebAuthenticationSession`."
+                "description": "For an API session, the one-time link `startSignIn` gives, to open at once in an `ASWebAuthenticationSession` or browser sheet; for a browser, the Company's own page."
+              },
+              "expiresAt": {
+                "type": "integer",
+                "description": "API sessions only: milliseconds since 1970; open the link before then."
+              },
+              "endUrl": {
+                "type": "string",
+                "description": "API sessions only: where the browser ends, with `?result=done` or `?result=failed`."
               }
             },
             "required": [
@@ -3257,7 +3265,7 @@
               "access",
               "url"
             ],
-            "description": "The user said yes to a sign-in, typed or with its `signin` choice, and the sign-in has started, as `startSignIn` starts it. `signin.completed` follows on the events."
+            "description": "The user said yes to a sign-in, typed or with its `signin` choice: the same as `startSignIn` gives. `signin.completed` follows on the events."
           }
         },
         "required": [

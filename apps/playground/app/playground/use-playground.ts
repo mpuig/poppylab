@@ -1576,7 +1576,14 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
             ...(from ? { from } : {}),
             ...(retry ? { retry } : {}),
           },
+          // Proposals the turn brought before it failed, with their
+          // cards and Iris's question about them.
+          ...(data.question
+            ? turnMessages({ question: data.question }).slice(-1)
+            : []),
         ]);
+        if (data.question && from && Array.isArray(data.operations))
+          showOperations(from.origin, ...data.operations);
         return;
       }
       // The answer, in the place of what was written of it.

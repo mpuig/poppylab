@@ -175,11 +175,18 @@ export type TurnResult = {
   state: ConversationState;
   /**
    * The User said yes to a sign-in, typed or with its `signin` choice:
-   * the sign-in has started, as `startSignIn` starts it. Open `url`, the
-   * Company's own page, at once (in a browser tab, or an
-   * ASWebAuthenticationSession); `signin.completed` follows on the events.
+   * the same as `startSignIn` gives. For an app's API session, `url` is
+   * the one-time link to open in its browser sheet, with `expiresAt` and
+   * `endUrl`; for a browser, the Company's own page. `signin.completed`
+   * follows on the events.
    */
-  signIn?: { company: string; access: "read" | "write"; url: string };
+  signIn?: {
+    company: string;
+    access: "read" | "write";
+    url: string;
+    expiresAt?: number;
+    endUrl?: string;
+  };
 };
 
 /**
@@ -469,11 +476,20 @@ async function turn(
 function signInOf(body: object): TurnResult["signIn"] {
   const started = "signIn" in body ? body.signIn : undefined;
   if (!started || typeof started !== "object") return undefined;
-  const { company, access, url } = started as Record<string, unknown>;
+  const { company, access, url, expiresAt, endUrl } = started as Record<
+    string,
+    unknown
+  >;
   return typeof company === "string" &&
     (access === "read" || access === "write") &&
     typeof url === "string"
-    ? { company, access, url }
+    ? {
+        company,
+        access,
+        url,
+        ...(typeof expiresAt === "number" ? { expiresAt } : {}),
+        ...(typeof endUrl === "string" ? { endUrl } : {}),
+      }
     : undefined;
 }
 const model = (choice: ModelChoice | undefined) => ({

@@ -904,6 +904,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je n'ai transmis le reste de votre message à personne.",
     },
   ],
+  "restNotAsked": [
+    {
+      "ca": "No he preguntat per «only this week»: torna-m'ho a dir quan això estigui resolt.",
+      "en": "I haven't asked about “only this week”: say it again once this is settled.",
+      "es": "No he preguntado por «only this week»: dímelo otra vez cuando esto esté resuelto.",
+      "fr": "Je n'ai pas encore demandé « only this week » : redites-le-moi une fois ceci réglé.",
+    },
+  ],
   "resumeAsk": [
     {
       "ca": "Ja has iniciat sessió a Lantern Noodle Bar. Continuo amb «my orders»?",

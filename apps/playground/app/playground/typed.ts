@@ -59,7 +59,8 @@ export function signInAnswer(
   if (choices?.length !== 1) return undefined;
   const signIn = signInOf(choices[0]!);
   if (!signIn) return undefined;
-  if (yesOrNo(text, SAYS_YES.signin) === "yes") return signIn;
+  if (yesOrNo(text, SAYS_YES.signin, [], { persona: true }) === "yes")
+    return signIn;
   // "request change permission", "dame acceso", "sign in", naming no
   // Company: the same answer, in so many words (the server reads them so).
   const command = accountCommand(text, []);
@@ -168,7 +169,7 @@ export function typedWithoutModel(
     const last = known.messages.at(-1);
     return (
       acknowledgement(text) !== undefined &&
-      !(last && "text" in last && /[?？]\s*$/.test(last.text ?? ""))
+      !(last && "text" in last && /[?？¿]/.test(last.text ?? ""))
     );
   }
   const proposals = asked(choices, known.companies);

@@ -436,6 +436,16 @@ export const LINES = {
     fr: (p) =>
       `Je comprends que vous refusez ${p.what} et que vous demandez autre chose : ${q("fr", p.request)}. C'est bien ça ?`,
   }),
+  restNotAsked: line<{ request: string }>({
+    en: (p) =>
+      `I haven't asked about ${q("en", p.request)}: say it again once this is settled.`,
+    es: (p) =>
+      `No he preguntado por ${q("es", p.request)}: dímelo otra vez cuando esto esté resuelto.`,
+    ca: (p) =>
+      `No he preguntat per ${q("ca", p.request)}: torna-m'ho a dir quan això estigui resolt.`,
+    fr: (p) =>
+      `Je n'ai pas encore demandé ${q("fr", p.request)} : redites-le-moi une fois ceci réglé.`,
+  }),
   correctionKept: line<{ what: string }>({
     en: (p) => `All right, I declined nothing: ${p.what} is still waiting.`,
     es: (p) => `De acuerdo, no he rechazado nada: ${p.what} sigue esperando.`,

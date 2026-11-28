@@ -19,7 +19,9 @@
  */
 import { companyProfile } from "@poppy-lab/pap-core";
 import { actOn } from "./account";
+import { createSignInLink } from "./sign-in-links";
 import { accountCommand } from "./account-command";
+import { connectCommand } from "./connect-command";
 import { consentFor, signsIn, takeNeed, type Need } from "./account-needs";
 import { canChange, canRequestChanges } from "./account-permissions";
 import {
@@ -234,19 +236,27 @@ const quoted = (request: string) => {
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 };
 
+/** A yes to a sign-in may say whom to be: "sí, como Elena". */
+const PERSONA = { persona: true };
+
+/** Any proposal, as a decision in words names one: for `isAnswer`. */
+const ANY_PROPOSAL = [{ names: [], noun: "change" }];
+
 /**
  * Whether these words answer something rather than ask for anything: a
- * yes or no, "try again", "ok", or one of the agent's own commands.
+ * yes or no, a decision on a proposal, "try again", "ok", or one of the
+ * agent's own commands.
  */
-function isAnswer(run: Run, words: string) {
+function isAnswer(run: Run, words: string, lab: readonly Nameable[] = []) {
+  const connected = run.connections.map((c) => nameable(c, lab));
+  const command = connectCommand(words, { connected, lab });
   return (
-    yesOrNo(words, Object.values(SAYS_YES).flat()) !== undefined ||
+    yesOrNo(words, Object.values(SAYS_YES).flat(), [], PERSONA) !== undefined ||
+    readApproval(words, ANY_PROPOSAL) !== undefined ||
     tryAgain(words) ||
     acknowledgement(words) !== undefined ||
-    !!accountCommand(
-      words,
-      run.connections.map((c) => ({ url: c.url, name: companyName(c) })),
-    )
+    !!accountCommand(words, connected) ||
+    (!!command && (!("rest" in command) || !command.rest))
   );
 }
 
@@ -265,14 +275,18 @@ export function keepRequest(
   consent: { access: "read" | "write"; scopes?: string[] | undefined },
   /** The request only reads (`Need.read`). */
   read = false,
+  lab: readonly Nameable[] = [],
 ): string | undefined {
   let request = asked?.trim();
-  if (request && isAnswer(run, request)) {
-    // The User's message before this one, in the model's context.
+  if (request && isAnswer(run, request, lab)) {
+    // The User's message before this one, in the model's context: this
+    // one is its last only once the turn has answered (a turn that
+    // failed hasn't added it).
     const users = run.history.filter((t) => t.role === "user");
-    const at = users.map((t) => t.content).lastIndexOf(asked!);
-    const before = (at >= 0 ? users.slice(0, at) : users).at(-1)?.content;
-    request = before && !isAnswer(run, before) ? before.trim() : undefined;
+    const before = (
+      users.at(-1)?.content === asked ? users.at(-2) : users.at(-1)
+    )?.content;
+    request = before && !isAnswer(run, before, lab) ? before.trim() : undefined;
   }
   if (!request) return undefined;
   connection.resume = {
@@ -304,7 +318,14 @@ export function askNeed(
   const consent = named ?? consentFor(connection, need);
   if (!consent) return undefined;
   // The request waits with this Company, to go on with once it's done.
-  const request = keepRequest(run, connection, asked, consent, !!need.read);
+  const request = keepRequest(
+    run,
+    connection,
+    asked,
+    consent,
+    !!need.read,
+    lab,
+  );
   const question = signInQuestion(
     run,
     connection,
@@ -438,6 +459,30 @@ export function askAfter(
     return question;
   }
   return undefined;
+}
+
+/**
+ * The proposals a turn that failed brought, asked about as any turn's
+ * are: their terms are shown, with their cards and buttons, so none waits
+ * that the User hasn't seen.
+ */
+export function askAboutBrought(
+  turn: HeldTurn,
+  was: Before,
+): Question | undefined {
+  const run = turn.conversation;
+  const waiting = waitingProposals(run);
+  const fresh = waiting.filter(
+    ({ connection, op }) => !was.proposals.has(keyOf(connection, op)),
+  );
+  return fresh.length
+    ? askApproval(
+        run,
+        fresh,
+        waiting.filter((w) => !fresh.includes(w)),
+        turn.lab,
+      )
+    : undefined;
 }
 
 /**
@@ -578,7 +623,11 @@ export async function answerQuestion(
   // the sign-in it asks about.
   if (
     body.companies === true &&
-    !(open && "signin" in open && yesOrNo(written, SAYS_YES.signin))
+    !(
+      open &&
+      "signin" in open &&
+      yesOrNo(written, SAYS_YES.signin, [], PERSONA)
+    )
   ) {
     const command = accountCommand(
       written,
@@ -666,17 +715,73 @@ function typedDecision(
     open ? !!open.which : refs.length > 1,
     { unasked: !open },
   );
-  return read ? { read, targets, refs } : undefined;
+  return read ? { read, targets, refs, unasked: !open } : undefined;
+}
+
+/**
+ * Whether the User was shown this revision of a proposal: a question of
+ * the agent's brought its card, or asked about it with its buttons. Only
+ * a revision they saw can be approved in words with no question open
+ * (Operations v3 §5: the terms are shown before an approval).
+ */
+function shownToUser(run: Run, ref: ProposalRef) {
+  const same = (r: unknown) =>
+    !!r &&
+    typeof r === "object" &&
+    "company" in r &&
+    "proposal" in r &&
+    "revision" in r &&
+    originOf({ url: String(r.company) }) === originOf({ url: ref.company }) &&
+    r.proposal === ref.proposal &&
+    r.revision === ref.revision;
+  return (run.transcript ?? []).some(
+    (entry) =>
+      entry.proposals?.some(same) ||
+      entry.choices?.some((c) =>
+        same("approve" in c.answer ? c.answer.approve : undefined),
+      ),
+  );
 }
 
 /** What a decision read from the User's words does. */
 async function onDecision(
   turn: HeldTurn,
   caller: Caller,
-  { read, targets, refs }: NonNullable<ReturnType<typeof typedDecision>>,
+  {
+    read,
+    targets,
+    refs,
+    unasked,
+  }: NonNullable<ReturnType<typeof typedDecision>>,
   said: string,
 ): Promise<Answered> {
   const run = turn.conversation;
+  // An approval, with no question open, of terms the User never saw:
+  // they are shown now, and asked about, and nothing is approved.
+  const target = "decision" in read ? targets[read.picked] : undefined;
+  if (
+    unasked &&
+    target?.connection &&
+    target.op &&
+    "decision" in read &&
+    read.decision === "approve" &&
+    !shownToUser(run, target.ref)
+  ) {
+    const { connection, op } = target;
+    const question = askApproval(
+      run,
+      [{ connection, op }],
+      waitingProposals(run).filter((w) => w.op !== op),
+      turn.lab,
+      said,
+    )!;
+    return {
+      reply: ownAnswer(turn, question.text, question.choices, {
+        spoken: question.spoken,
+        proposals: question.proposals,
+      }),
+    };
+  }
   if ("unclear" in read) {
     // An answer, but not which: asked again, naming each.
     const listedOnes = targets.flatMap((a) =>
@@ -755,8 +860,10 @@ async function onDecision(
 function acknowledged(run: Run, open: Asking | undefined, written: string) {
   if (open || waitingProposals(run).length) return undefined;
   if (run.connections.some((c) => c.resume)) return undefined;
+  // A question anywhere in the agent's last words ("¿Lo miro? Dime cuál.")
+  // is answered by the model, which asked it.
   const last = run.transcript?.at(-1);
-  if (last?.role === "assistant" && /[?？]\s*$/.test(last.content))
+  if (last?.role === "assistant" && /[?？¿]/.test(last.content))
     return undefined;
   return acknowledgement(written);
 }
@@ -804,7 +911,7 @@ async function answerOpen(
     };
   }
   if (open && "signin" in open) {
-    const answer = yesOrNo(written, SAYS_YES.signin);
+    const answer = yesOrNo(written, SAYS_YES.signin, [], PERSONA);
     if (answer === "yes") return openSignIn(turn, caller, open.signin, said);
     if (answer === "no") {
       const connection = connectionAt(run, open.signin.company);
@@ -1035,9 +1142,14 @@ async function decide(
   };
   if (!connection || !op)
     return record(say(language, "proposalGone", { what, ...done }));
+  // What the User asked for besides, when it can't go on now: said, so
+  // it is never dropped without a word.
+  const notAsked = then
+    ? ` ${say(language, "restNotAsked", { request: quoted(then) })}`
+    : "";
   // Terms other than the ones asked about: never approved for the User.
   if (op.revision !== ref.revision) {
-    const changed = say(language, "termsChanged", { name, ...done });
+    const changed = `${say(language, "termsChanged", { name, ...done })}${notAsked}`;
     if (live(op)) {
       const question = askApproval(
         run,
@@ -1125,8 +1237,8 @@ async function decide(
   // Once decided, what else waits is asked about; after a refusal the
   // card and these words say what to do, and nothing else is asked.
   if (answer.status !== 200) {
-    recordAsked(run, connection, accounts, { said, text });
-    return { reply: ownAnswer(turn, text, [], extra) };
+    recordAsked(run, connection, accounts, { said, text: text + notAsked });
+    return { reply: ownAnswer(turn, text + notAsked, [], extra) };
   }
   if (then && now.state === "declined") return goOn(text, trace);
   return remaining(turn, connection, accounts, said, text, extra, op);
@@ -1244,24 +1356,12 @@ async function openSignIn(
       said,
     );
   const origin = originOf(connection);
-  const started = await actOn(
-    run,
-    connection,
-    { action: "signin", company: origin, access: asked.access },
-    caller,
-  );
-  const result = (started.body ?? {}) as {
-    url?: unknown;
-    consentVersion?: unknown;
-    error?: unknown;
-  };
-  if (started.status !== 200 || typeof result.url !== "string")
+  const started = await startedSignIn(turn, caller, origin, asked.access);
+  if ("failed" in started)
     return says(
       turn,
       connection,
-      typeof result.error === "string" && result.error
-        ? result.error
-        : say(language, "signInFailed", { name }),
+      started.failed || say(language, "signInFailed", { name }),
       said,
     );
   const text = say(language, "signInOpening", {
@@ -1279,11 +1379,58 @@ async function openSignIn(
   recordAsked(run, connection, [], { said, text, choices });
   return {
     reply: ownAnswer(turn, text, choices, {
-      signIn: { company: origin, access: asked.access, url: result.url },
-      ...(typeof result.consentVersion === "number"
-        ? { consentVersion: result.consentVersion }
+      signIn: { company: origin, access: asked.access, ...started.link },
+      ...(started.consentVersion !== undefined
+        ? { consentVersion: started.consentVersion }
         : {}),
     }),
+  };
+}
+
+/**
+ * The sign-in, started as the caller's own way starts it. A browser
+ * starts it here, bound to itself by its cookie, and gets the Company's
+ * page. An app's API session has no cookie, so it gets the one-time link
+ * `startSignIn` gives it (`createSignInLink`), which starts the sign-in in
+ * the browser the app opens it in.
+ */
+async function startedSignIn(
+  turn: HeldTurn,
+  caller: Caller,
+  company: string,
+  access: "read" | "write",
+): Promise<
+  | {
+      link: { url: string; expiresAt?: number; endUrl?: string };
+      consentVersion?: number;
+    }
+  | { failed: string }
+> {
+  if (caller.account?.via === "bearer") {
+    if (!turn.id) return { failed: "" };
+    const link = await createSignInLink(caller, turn.id, { company, access });
+    return link.ok ? { link: link.value } : { failed: link.error };
+  }
+  const started = await actOn(
+    turn.conversation,
+    connectionAt(turn.conversation, company)!,
+    { action: "signin", company, access },
+    caller,
+  );
+  const result = (started.body ?? {}) as {
+    url?: unknown;
+    consentVersion?: unknown;
+    error?: unknown;
+  };
+  if (started.status !== 200 || typeof result.url !== "string")
+    return {
+      failed: typeof result.error === "string" ? result.error : "",
+    };
+  return {
+    link: { url: result.url },
+    ...(typeof result.consentVersion === "number"
+      ? { consentVersion: result.consentVersion }
+      : {}),
   };
 }
 
@@ -1654,7 +1801,12 @@ export function withoutModel(
     return decided(typedDecision(run, open, written, lab));
   if (open && "correction" in open) return yesOrNo(written) === "no";
   if (open && ("signin" in open || "signout" in open || "invitation" in open))
-    if (yesOrNo(written, Object.values(SAYS_YES).flat())) return true;
+    if (
+      yesOrNo(written, Object.values(SAYS_YES).flat(), [], {
+        persona: "signin" in open,
+      })
+    )
+      return true;
   if (open && "resume" in open && yesOrNo(written) === "no") return true;
   // Whether to connect a Company that isn't connected: a no, or a yes with
   // no request waiting, needs no model.

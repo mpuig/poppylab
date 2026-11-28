@@ -20,6 +20,12 @@ import { plain } from "./company-names";
 /** Longer than this, a message is a message and no answer. */
 const LONGEST = 120;
 
+/**
+ * A question ("approve it?", "¿lo apruebo?", "ok?") is never an answer or
+ * a decision, whatever its words: the User is asking, not deciding.
+ */
+export const asks = (text: string) => /[?？¿]/.test(text);
+
 /** "a b, c d": the words of a list, each one or more words. */
 const words = (list: string) =>
   list
@@ -222,6 +228,8 @@ type Kind = "yes" | "no" | "wait" | "filler";
 function cover(
   said: string,
   lexicon: ReadonlyMap<string, Kind>,
+  /** "as Marcus" may follow a yes: a sign-in's, never an approval's. */
+  persona = false,
 ): Kind[] | undefined {
   const tokens = said.split(" ").filter(Boolean);
   const kinds: Kind[] = [];
@@ -241,7 +249,7 @@ function cover(
         tokens.length - i === phrase.length + 1 &&
         phrase.every((word, k) => tokens[i + k] === word),
     );
-    if (!taken && as && kinds.includes("yes")) {
+    if (!taken && persona && as && kinds.includes("yes")) {
       kinds.push("filler");
       taken = as.length + 1;
     }
@@ -273,6 +281,7 @@ function answerOf(
   verbs: readonly string[],
   noVerbs: readonly string[],
   more: readonly string[] = [],
+  persona = false,
 ): "yes" | "no" | "wait" | undefined {
   if (!said) return undefined;
   // "dont do it", "no, dont approve".
@@ -284,7 +293,8 @@ function answerOf(
     return "no";
   const lexicon = lexiconOf(verbs, noVerbs, more);
   // As said, or with the pronouns out of a phrase ("tanca la sessió").
-  const kinds = cover(said, lexicon) ?? cover(bare(said), lexicon);
+  const kinds =
+    cover(said, lexicon, persona) ?? cover(bare(said), lexicon, persona);
   if (!kinds) return undefined;
   const yes = kinds.includes("yes"),
     no = kinds.includes("no"),
@@ -305,9 +315,11 @@ export function yesOrNo(
   verbs: readonly string[] = [],
   /** The words that also say no to the question asked ("keep it"). */
   noVerbs: readonly string[] = [],
+  /** Who to be may follow a yes ("sí, como Elena"): a sign-in's question. */
+  options: { persona?: boolean } = {},
 ): "yes" | "no" | undefined {
-  if (text.length > LONGEST) return undefined;
-  const answer = answerOf(plain(text), verbs, noVerbs);
+  if (text.length > LONGEST || asks(text)) return undefined;
+  const answer = answerOf(plain(text), verbs, noVerbs, [], options.persona);
   return answer === "wait" ? undefined : answer;
 }
 
@@ -326,7 +338,7 @@ const OK = words(`ok, okay, k, alright, all right, fine, great, perfect,
  * what was said. `thanks` when it thanks. Anything more is a message.
  */
 export function acknowledgement(text: string): "ok" | "thanks" | undefined {
-  if (text.length > LONGEST) return undefined;
+  if (text.length > LONGEST || asks(text)) return undefined;
   const tokens = plain(text);
   const lexicon = new Map<string, Kind>();
   for (const w of OK) lexicon.set(w, "yes");
@@ -399,12 +411,14 @@ const LINKS = new RegExp(
 
 /** The amounts in the words, in cents: "$88", "88.00", "$1,000". */
 function amounts(text: string) {
-  const figures = text
-    .replace(/(\d),(?=\d{3}\b)/g, "$1")
-    .matchAll(/(?<![\d.])(\d+)(?:\.(\d{1,2}))?(?![\d])/g);
-  return [...figures].map((m) =>
-    Math.round(Number(`${m[1]}.${(m[2] ?? "0").padEnd(2, "0")}`) * 100),
+  // "1,000" and "1.000" are a thousand; "500,50" and "500.50" have cents.
+  const figures = text.matchAll(
+    /(?<![\d.,])(\d{1,3}(?:([.,])\d{3})+|\d+)(?:[.,](\d{1,2}))?(?![\d])/g,
   );
+  return [...figures].map((m) => {
+    const whole = m[1]!.replace(/[.,]/g, "");
+    return Math.round(Number(`${whole}.${(m[3] ?? "0").padEnd(2, "0")}`) * 100);
+  });
 }
 
 /** A name and the words it begins with, the longest first. */
@@ -470,7 +484,7 @@ export function readApproval(
   which = false,
   options: { unasked?: boolean } = {},
 ): Decision | undefined {
-  if (text.length > LONGEST || !asked.length) return undefined;
+  if (text.length > LONGEST || !asked.length || asks(text)) return undefined;
   const whole = decisionIn(text, asked, which, options.unasked);
   if (whole || options.unasked) return whole;
   // "no, only this week": the no, then a request of its own.
@@ -620,11 +634,16 @@ function references(text: string, asked: readonly Named[]) {
       said = said.replaceAll(` ${way} `, " ");
     }
   // …by its amount…
-  const byAmount = new Set<number>();
-  for (const cents of figures)
-    asked.forEach((one, i) => {
-      if (one.cents === cents) byAmount.add(i);
-    });
+  // Every amount given is the one proposal's: "500 and 5000" fits none.
+  const byAmount = new Set<number>(
+    asked
+      .map((_, i) => i)
+      .filter(
+        (i) =>
+          figures.length > 0 &&
+          figures.every((cents) => asked[i]!.cents === cents),
+      ),
+  );
   // …or by the kind of change, when that tells one from another.
   const byNoun = new Set<number>();
   let nouns = 0;
