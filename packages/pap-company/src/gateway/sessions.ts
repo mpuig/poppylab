@@ -21,7 +21,7 @@ import {
   hash,
   isChallenge,
   SESSION_MS,
-  type CompanyDefinition,
+  type CompanyBase,
   type ExtensionVersion,
   type Token,
 } from "./types.ts";
@@ -99,11 +99,7 @@ const isReadMethod = (method: string) =>
 const MAX_SESSIONS = 2000;
 
 /** The scopes an account route needs, or `undefined` for another route. */
-export const routeScopes = <State = unknown>(
-  def: CompanyDefinition<State>,
-  path: string,
-  method: string,
-) =>
+export const routeScopes = (def: CompanyBase, path: string, method: string) =>
   (def.accountPrefixes ?? ["/api/account"]).some((prefix) =>
     path.startsWith(prefix),
   )
@@ -113,11 +109,7 @@ export const routeScopes = <State = unknown>(
         : [...new Set([def.readScope, def.writeScope])]))
     : undefined;
 
-export function mountSessions<State = unknown>(
-  app: Hono,
-  ctx: Ctx<State>,
-  tenancy: Tenancy,
-) {
+export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
   const { def, origin, state, replay, isolated } = ctx;
   /**
    * Verifies a request's Session header and token for `service`, and keeps
@@ -176,13 +168,19 @@ export function mountSessions<State = unknown>(
     const sid = hash(
       `${verified.clientId}\n${verified.sessionId}\n${verified.userId}`,
     );
-    let session = state.sessions[sid];
-    // §5.5: an ended Session gets session_ended; the agent starts a new one.
-    if (session && session.expires < now)
-      return c.json({ error: "session_ended" }, 400);
-    // Its Agent ID is fixed when it starts (guides: Sessions).
-    if (session && (session.agent ?? null) !== (verified.agentId ?? null))
-      return c.json({ error: "invalid_session" }, 400);
+    const lookup = (at: number) => {
+      const found = state.sessions[sid];
+      // §5.5: an ended Session gets session_ended; the agent starts a new one.
+      if (found && found.expires < at)
+        return { refused: c.json({ error: "session_ended" }, 400) };
+      // Its Agent ID is fixed when it starts (guides: Sessions).
+      if (found && (found.agent ?? null) !== (verified.agentId ?? null))
+        return { refused: c.json({ error: "invalid_session" }, 400) };
+      return { session: found };
+    };
+    let found = lookup(now);
+    if (found.refused) return found.refused;
+    let session = found.session;
     // §3.3: a route the Company handles only with an extension refuses a
     // request that doesn't declare it, in a JSON body, not as a token error
     // (§7). It comes after the version and the Session, which say what the
@@ -251,11 +249,9 @@ export function mountSessions<State = unknown>(
         // Re-read after awaiting proof verification so concurrent first
         // requests for the same sid cannot overwrite each other.
         now = Date.now();
-        session = state.sessions[sid];
-        if (session && session.expires < now)
-          return c.json({ error: "session_ended" }, 400);
-        if (session && (session.agent ?? null) !== (verified.agentId ?? null))
-          return c.json({ error: "invalid_session" }, 400);
+        found = lookup(now);
+        if (found.refused) return found.refused;
+        session = found.session;
       }
       // One account per Session: a second one ends it (§5.4).
       if (session?.account && session.account !== record.accountId)
@@ -272,12 +268,14 @@ export function mountSessions<State = unknown>(
       for (const [k, v] of Object.entries(state.sessions))
         if (v.expires < now - 86400000) delete state.sessions[k];
       const entries = Object.entries(state.sessions);
-      const live = entries.filter(([, v]) => v.expires > now).map(([, v]) => v);
+      const live = entries
+        .filter(([, v]) => v.expires >= now)
+        .map(([, v]) => v);
       if (ctx.overShare(live, verified.clientId, MAX_SESSIONS))
         return c.body(null, 429);
       if (entries.length >= MAX_SESSIONS) {
         const expired = entries
-          .filter(([, v]) => v.expires <= now)
+          .filter(([, v]) => v.expires < now)
           .sort((a, b) => a[1].expires - b[1].expires);
         for (const [k] of expired.slice(0, entries.length - MAX_SESSIONS + 1))
           delete state.sessions[k];

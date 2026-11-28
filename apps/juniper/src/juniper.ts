@@ -140,7 +140,7 @@ export function juniperCompany(options: {
       },
     };
   };
-  const company: CompanyDefinition<State> = {
+  const company = {
     name: "Juniper Market",
     readScope: "poppy:read",
     writeScope: "poppy:write",
@@ -268,7 +268,7 @@ export function juniperCompany(options: {
     landing: (publicOrigin) =>
       homePage(publicOrigin, { products, delivery, policies }),
     pages: {
-      "/for-agents": (publicOrigin) =>
+      "/for-agents": (publicOrigin): string =>
         forAgentsPage(publicOrigin, mcpToolRowsHtml(company)),
       "/how-it-works": (publicOrigin) =>
         howItWorksPage(publicOrigin, guide(publicOrigin)),
@@ -308,6 +308,6 @@ export function juniperCompany(options: {
       );
       ctx.converse(juniperAgent(commerce, { ...policies, delivery }));
     },
-  };
+  } satisfies CompanyDefinition<State>;
   return company;
 }

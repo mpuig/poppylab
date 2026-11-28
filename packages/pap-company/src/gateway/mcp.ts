@@ -29,7 +29,7 @@ import { escapeHtml } from "../html.ts";
 import type { Ctx } from "./context.ts";
 import { challengeFor, routeScopes, type Sessions } from "./sessions.ts";
 import type { Tenancy } from "./tenancy.ts";
-import { declares, MCP_PATH, type CompanyDefinition } from "./types.ts";
+import { declares, MCP_PATH, type CompanyBase } from "./types.ts";
 
 /** The MCP version this server speaks (section 7 needs 2025-06-18 or later). */
 export const MCP_VERSION = "2025-06-18";
@@ -74,9 +74,7 @@ export type McpTool = {
  * error naming the one that can't be a tool, so the server never offers
  * less than the API.
  */
-export function mcpToolsOf<State = unknown>(
-  def: CompanyDefinition<State>,
-): McpTool[] {
+export function mcpToolsOf(def: CompanyBase): McpTool[] {
   const tools: McpTool[] = [];
   const names = new Set<string>();
   for (const [path, item] of Object.entries(def.paths)) {
@@ -176,9 +174,7 @@ export function mcpToolsOf<State = unknown>(
  * each name, the description the server lists, and the scopes its account
  * route checks. Written from the same definition the server serves.
  */
-export const mcpToolRowsHtml = <State = unknown>(
-  def: CompanyDefinition<State>,
-) =>
+export const mcpToolRowsHtml = (def: CompanyBase) =>
   mcpToolsOf(def)
     .map(
       (tool) =>

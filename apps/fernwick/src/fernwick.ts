@@ -391,7 +391,7 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
   });
 }
 
-export const fernwick: CompanyDefinition<State> = {
+export const fernwick = {
   name: "Fernwick Power & Light",
   readScope: "account:read",
   writeScope: "plan:write",
@@ -552,11 +552,12 @@ export const fernwick: CompanyDefinition<State> = {
   ],
   landing: homePage,
   pages: {
-    "/for-agents": (origin) => forAgentsPage(origin, mcpToolRowsHtml(fernwick)),
+    "/for-agents": (origin): string =>
+      forAgentsPage(origin, mcpToolRowsHtml(fernwick)),
     "/how-it-works": (origin) => howItWorksPage(origin, agentGuide(origin)),
   },
   pageHeaders,
-};
+} satisfies CompanyDefinition<State>;
 
 /**
  * What "How it works" shows, from what the endpoints serve: the discovery

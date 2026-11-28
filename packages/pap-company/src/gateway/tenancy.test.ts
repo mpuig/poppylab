@@ -7,6 +7,8 @@
 import type { Context } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import { newSessionId, randomId } from "@poppy-lab/pap-client/core";
+import { createCompany } from "../gateway.ts";
+import { memoryStore } from "../memory.ts";
 import { client, setup } from "./test-company.ts";
 import { hash, SHARED_TENANT, type CompanyDefinition } from "./types.ts";
 
@@ -270,4 +272,35 @@ it("does not keep a browser tenant for cross-origin or rejected website POSTs", 
   });
   expect(rejected.status).toBe(403);
   expect(browserTenants(x.store.value.tenants)).toHaveLength(0);
+});
+
+it("enforces initializable State and propagates State to Store at compile time", () => {
+  type GoodState = { count?: number };
+  type Check<T> = T;
+  const _good: Check<CompanyDefinition<GoodState>> | undefined = undefined;
+  // @ts-expect-error required field cannot be initialized from {}
+  const _req: Check<CompanyDefinition<{ count: number }>> | undefined =
+    undefined;
+  // @ts-expect-error mixed optional and required fields cannot be initialized from {}
+  const _mix: Check<CompanyDefinition<{ a?: string; b: number }>> | undefined =
+    undefined;
+  // @ts-expect-error primitive State is not an object
+  const _prim: Check<CompanyDefinition<string>> | undefined = undefined;
+  // @ts-expect-error unknown State is not an object
+  const _unk: Check<CompanyDefinition<unknown>> | undefined = undefined;
+
+  const verifyStoreCheck = (def: CompanyDefinition<GoodState>) => {
+    createCompany(def, {
+      origin: "https://company.test",
+      store: memoryStore<GoodState>(),
+      fetchJson: async () => ({}),
+    });
+    createCompany(def, {
+      origin: "https://company.test",
+      // @ts-expect-error mismatched Store<State> is rejected
+      store: memoryStore<{ count?: string }>(),
+      fetchJson: async () => ({}),
+    });
+  };
+  expect([_good, _req, _mix, _prim, _unk, verifyStoreCheck]).toBeDefined();
 });

@@ -410,7 +410,7 @@ function agentGuide(origin: string): AgentGuide {
   };
 }
 
-export const lantern: CompanyDefinition<State> = {
+export const lantern = {
   name: "Lantern Noodle Bar",
   readScope: "orders:read",
   writeScope: "orders:write",
@@ -507,9 +507,10 @@ export const lantern: CompanyDefinition<State> = {
   },
   landing: homePage,
   pages: {
-    "/for-agents": (origin) => forAgentsPage(origin, mcpToolRowsHtml(lantern)),
+    "/for-agents": (origin): string =>
+      forAgentsPage(origin, mcpToolRowsHtml(lantern)),
     "/how-it-works": (origin) => howItWorksPage(origin, agentGuide(origin)),
   },
   pageHeaders,
   fontSources,
-};
+} satisfies CompanyDefinition<State>;

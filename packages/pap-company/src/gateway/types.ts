@@ -122,7 +122,26 @@ export type Token = {
    */
   resource?: string;
 };
-export type GatewayState<State = Record<string, unknown>> = {
+/**
+ * Gateway-owned view on a tenant's business state: website logins live
+ * under `webSessions` (by hashed cookie) so tenancy can move them with a
+ * linked browser and browser-session can clear them on a signed-in join (§6).
+ */
+export type WebSessionsView = {
+  webSessions?: Record<string, unknown>;
+};
+/** Default tenant business state when a Company doesn't declare a narrower type. */
+export type CompanyState = Record<string, unknown>;
+/**
+ * Compile-time constraint for a Company's tenant state: an object type to
+ * which `{}` is assignable (every property optional), because the gateway
+ * starts every new tenant with `business: {}`.
+ */
+export type InitializableState<State> =
+  Record<never, never> extends State ? CompanyState : never;
+export type GatewayState<
+  State extends InitializableState<State> = CompanyState,
+> = {
   sessions: Record<string, SessionRecord>;
   tokens: Record<string, Token>;
   grants: Record<string, Grant>;
@@ -148,7 +167,7 @@ export type GatewayState<State = Record<string, unknown>> = {
   /** Before tenancy: shared operation records (moved to `shared`). */
   operations?: Record<string, OperationRecord>;
   /** Before tenancy: the single business copy (moved to `shared`). */
-  business?: State;
+  business?: State & WebSessionsView;
 };
 export type Consent = {
   client: string;
@@ -269,8 +288,8 @@ export type BrowserJoin = {
   /** The grant's resources (`selectResources`), when it has them. */
   resources?: string[];
 };
-export type Tenant<State = Record<string, unknown>> = {
-  business: State;
+export type Tenant<State extends InitializableState<State> = CompanyState> = {
+  business: State & WebSessionsView;
   operations: Record<string, OperationRecord>;
   used: number;
   /** Conversations (§8) by ID, and accepted request IDs by owner hash. */
@@ -456,8 +475,17 @@ export type ConversationHandler = (turn: ConversationTurn) => TurnResult;
  * in `removed` may hold a new tenant again by the time it is saved.
  */
 export type Changes = { tenants: string[]; removed: string[] };
+/**
+ * Initial business state for a new tenant: `{}` is valid for every `State`
+ * that satisfies `InitializableState<State>`. TypeScript cannot narrow an
+ * unresolved generic parameter to accept `{}`, so this is the single
+ * boundary cast for tenant business state.
+ */
+export const emptyBusiness = <
+  State extends InitializableState<State> = CompanyState,
+>(): State & WebSessionsView => ({}) as State & WebSessionsView;
 export const emptyState = <
-  State = Record<string, unknown>,
+  State extends InitializableState<State> = CompanyState,
 >(): GatewayState<State> => ({
   sessions: {},
   tokens: {},
@@ -466,7 +494,7 @@ export const emptyState = <
   tenants: {},
 });
 /** Single-writer persistence of the whole state. */
-export interface Store<State = Record<string, unknown>> {
+export interface Store<State extends InitializableState<State> = CompanyState> {
   value: GatewayState<State>;
   save(changes: Changes): void | Promise<void>;
 }
@@ -518,14 +546,16 @@ export type DpopNonces = {
   check: (scope: "token" | "api", nonce: unknown, binding: string) => void;
 };
 /** Context passed to a Company's `mount` hook for one tenant. */
-export type CompanyMountContext<State = unknown> = {
+export type CompanyMountContext<
+  State extends InitializableState<State> = CompanyState,
+> = {
   sessionFor: (c: Context) => RequestSession;
   /**
    * A website keeps its logins under `webSessions`, by the hash of each
    * login's cookie: with `isolation: "visitor"` the gateway moves them
    * with a browser that starts to see an agent user's copy.
    */
-  state: State;
+  state: State & WebSessionsView;
   gate: Gate;
   refused: Refused;
   grants: GrantAccess;
@@ -554,7 +584,8 @@ export type CompanyMountContext<State = unknown> = {
    */
   browser: (c: Context) => BrowserJoin | undefined;
 };
-export type CompanyDefinition<State = unknown> = {
+/** A Company definition without its tenant-state-specific `mount` hook. */
+export type CompanyBase = {
   name: string;
   /**
    * §4.3: offer Device Sign-In. Default `true`. RFC 10027 §6.2.1.5 advises
@@ -717,52 +748,57 @@ export type CompanyDefinition<State = unknown> = {
      */
     direct?: boolean;
   };
+};
+export type CompanyDefinition<
+  State extends InitializableState<State> = CompanyState,
+> = CompanyBase & {
   /** Called once per tenant with that tenant's own state. */
   mount: (app: Hono, ctx: CompanyMountContext<State>) => void;
 };
-export type Deployment = {
-  origin: string;
-  store: Store<unknown>;
-  /**
-   * Called once when a save fails. This gateway's memory then no longer
-   * matches the store, so it answers 503 from then on; the host drops it and
-   * creates another from the store for the next request. Without it, the
-   * 503s last until the process restarts.
-   */
-  discard?: () => void;
-  fetchJson: FetchJson;
-  /** Plain-HTTP Personal Agents accepted in development, by exact client_id. */
-  httpClients?: string[];
-  /**
-   * The part of each shared cap a client may hold, by exact client_id, for
-   * clients this deployment trusts with more than the fifth every other
-   * client gets: Sessions, tokens, grants, sign-ins in progress, browser
-   * joins and the replay cache. Each is more than 0 and at most 1. Meant
-   * for one agent that many people share, such as a lab's own. Every other
-   * client keeps its fifth, and the caps themselves stay the same, so what
-   * a trusted client holds is room the others don't have. Default none.
-   */
-  clientShares?: Record<string, number>;
-  /** Salted scrypt hash of a shared demo password for consent (optional). */
-  passwordHash?: string;
-  dpopNonces?: DpopNonces;
-  /** `"visitor"`: separate business data per agent user. Default `"shared"`. */
-  isolation?: "shared" | "visitor";
-  /** Visitor tenants kept at most (least recently used go first). */
-  maxTenants?: number;
-  /** A visitor tenant idle this long starts again from the seed data. */
-  tenantIdleMs?: number;
-  /**
-   * How long a conversation's event stream stays open at most (§8.6), in
-   * milliseconds; less when the access token ends first. Default a minute.
-   */
-  streamMs?: number;
-  /**
-   * Resolves the client's address for attempt limits, overriding the
-   * default Cloudflare / Node resolution.
-   */
-  sourceAddress?: (c: Context) => string | undefined;
-};
+export type Deployment<State extends InitializableState<State> = CompanyState> =
+  {
+    origin: string;
+    store: Store<State>;
+    /**
+     * Called once when a save fails. This gateway's memory then no longer
+     * matches the store, so it answers 503 from then on; the host drops it and
+     * creates another from the store for the next request. Without it, the
+     * 503s last until the process restarts.
+     */
+    discard?: () => void;
+    fetchJson: FetchJson;
+    /** Plain-HTTP Personal Agents accepted in development, by exact client_id. */
+    httpClients?: string[];
+    /**
+     * The part of each shared cap a client may hold, by exact client_id, for
+     * clients this deployment trusts with more than the fifth every other
+     * client gets: Sessions, tokens, grants, sign-ins in progress, browser
+     * joins and the replay cache. Each is more than 0 and at most 1. Meant
+     * for one agent that many people share, such as a lab's own. Every other
+     * client keeps its fifth, and the caps themselves stay the same, so what
+     * a trusted client holds is room the others don't have. Default none.
+     */
+    clientShares?: Record<string, number>;
+    /** Salted scrypt hash of a shared demo password for consent (optional). */
+    passwordHash?: string;
+    dpopNonces?: DpopNonces;
+    /** `"visitor"`: separate business data per agent user. Default `"shared"`. */
+    isolation?: "shared" | "visitor";
+    /** Visitor tenants kept at most (least recently used go first). */
+    maxTenants?: number;
+    /** A visitor tenant idle this long starts again from the seed data. */
+    tenantIdleMs?: number;
+    /**
+     * How long a conversation's event stream stays open at most (§8.6), in
+     * milliseconds; less when the access token ends first. Default a minute.
+     */
+    streamMs?: number;
+    /**
+     * Resolves the client's address for attempt limits, overriding the
+     * default Cloudflare / Node resolution.
+     */
+    sourceAddress?: (c: Context) => string | undefined;
+  };
 export const SHARED_TENANT = "shared";
 /** A Map view over a persisted plain object. */
 export class ObjectMap<V> {

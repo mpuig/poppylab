@@ -12,7 +12,7 @@ import {
 } from "@poppy-lab/pap-client/core";
 import { mcpToolsOf } from "./mcp.ts";
 import { client, origin, setup } from "./test-company.ts";
-import type { CompanyDefinition } from "./types.ts";
+import type { CompanyDefinition, Deployment } from "./types.ts";
 
 const mcp = `${origin}/mcp`;
 const metadata = `${origin}/.well-known/oauth-protected-resource/mcp`;
@@ -21,8 +21,10 @@ const OPERATIONS = '"operations";v="3"';
 const both = (params: string) =>
   `DPoP ${params}, resource_metadata="${metadata}", Bearer ${params}, resource_metadata="${metadata}"`;
 
+type McpState = { added?: string[] };
+
 /** A Company whose `poppy.json` lists the MCP server, with four operations. */
-const company: Partial<CompanyDefinition> = {
+const company: Partial<CompanyDefinition<McpState>> = {
   discovery: (o) => ({
     apis: [
       { type: "openapi", url: `${o}/openapi.json`, description: "Things" },
@@ -75,7 +77,7 @@ const company: Partial<CompanyDefinition> = {
     },
   },
   mount: (app, ctx) => {
-    const state = ctx.state as { added?: string[] };
+    const state = ctx.state;
     app.get("/api/things", (c) => c.json({ things: ["lamp"] }));
     app.get("/api/extra", (c) => c.json({ extra: true }));
     app.get("/api/account/things/:id", (c) =>
@@ -102,7 +104,7 @@ const company: Partial<CompanyDefinition> = {
 };
 
 /** The test Company with MCP, and JSON-RPC over its endpoint. */
-async function withMcp(deploy: Parameters<typeof setup>[0] = {}) {
+async function withMcp(deploy: Partial<Deployment<McpState>> = {}) {
   const x = await setup(deploy, company);
   let next = 0;
   /** A JSON-RPC request with the User's Session, and the token when given. */

@@ -12,7 +12,7 @@
  * `requiredScopes`). The subscription is the grant: `{sub}` is its ID.
  */
 import type { Context, Hono } from "hono";
-import type { CompanyDefinition, GrantView } from "@poppy-lab/pap-company";
+import type { CompanyMountContext, GrantView } from "@poppy-lab/pap-company";
 import {
   addressLine,
   ESPI_SHAPED,
@@ -41,7 +41,7 @@ import {
   PACIFIC,
   ruleHex,
 } from "./time.ts";
-import { withinGrant, type Customer, type Meter } from "./state.ts";
+import { withinGrant, type Customer, type Meter, type State } from "./state.ts";
 
 /** The extension (§3.3) and where its resources live. */
 export const ESPI = { name: "poppylab.dev/espi", version: "1" } as const;
@@ -53,7 +53,6 @@ export const DEFAULT_WINDOW_DAYS = 31,
 export const SERVICE_START = Date.UTC(2024, 2, 1) / 1000;
 const RIGHTS = `${FICTION_NOTICE} ${ESPI_SHAPED}.`;
 
-type Mount = Parameters<CompanyDefinition["mount"]>[1];
 type View = {
   customer: Customer;
   grant: GrantView;
@@ -505,7 +504,7 @@ const readingTypesOf = (view: View) => [
 
 export function mountEspi(
   app: Hono,
-  ctx: Mount,
+  ctx: CompanyMountContext<State>,
   { customerFor }: { customerFor: (id: string) => Customer },
 ) {
   const atom = (c: Context, body: string) =>

@@ -1348,7 +1348,7 @@ function agentGuide(origin: string): AgentGuide {
   };
 }
 
-export const northwind: CompanyDefinition<State> = {
+export const northwind = {
   name: "Northwind Air",
   readScope: "bookings:read",
   writeScope: "bookings:change",
@@ -1486,10 +1486,10 @@ export const northwind: CompanyDefinition<State> = {
   ],
   landing: homePage,
   pages: {
-    "/for-agents": (origin) =>
+    "/for-agents": (origin): string =>
       forAgentsPage(origin, mcpToolRowsHtml(northwind)),
     "/how-it-works": (origin) => howItWorksPage(origin, agentGuide(origin)),
   },
   pageHeaders,
   fontSources,
-};
+} satisfies CompanyDefinition<State>;

@@ -2,7 +2,7 @@
  * Session caps, expired-session eviction, and concurrent first-request
  * handling (`sessions.ts`, §5.3–§5.5).
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   newSessionId,
   proof,
@@ -141,6 +141,78 @@ describe("session caps and eviction", () => {
     });
     expect(refused.status).toBe(429);
     expect(Object.keys(store.value.sessions)).toHaveLength(2000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("treats expires === now as live for reuse, share caps, and eviction", async () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    vi.setSystemTime(now);
+
+    // 1. Reuse: a session with expires === now is accepted (not session_ended).
+    const reuseStore = memoryStore();
+    const boundarySid = newSessionId();
+    const boundaryKey = hash(`${client}\n${boundarySid}\nusr_boundary`);
+    reuseStore.value.sessions[boundaryKey] = {
+      client,
+      user: "usr_boundary",
+      expires: now,
+    };
+    const reuse = await setup({ store: reuseStore }, twoPersonas);
+    const ok = await reuse.call("/api/ping", {
+      session: boundarySid,
+      user: "usr_boundary",
+    });
+    expect(ok.status).toBe(200);
+    expect(reuseStore.value.sessions[boundaryKey]?.expires).toBe(
+      now + SESSION_MS,
+    );
+
+    // 2. Cap: 400 sessions with expires === now count as live and fill the share.
+    const capStore = memoryStore();
+    for (let i = 0; i < 400; i++)
+      capStore.value.sessions[`boundary_${i}`] = {
+        client,
+        user: `usr_${i}`,
+        expires: now,
+      };
+    const cap = await setup({ store: capStore }, twoPersonas);
+    const over = await cap.call("/api/ping", {
+      session: newSessionId(),
+      user: "usr_over",
+    });
+    expect(over.status).toBe(429);
+
+    // 3. Eviction: at 2000 rows, expires === now is never evicted; only expires < now is.
+    const evictStore = memoryStore();
+    evictStore.value.sessions.boundary = {
+      client: "https://other.test/client.json",
+      user: "usr_boundary",
+      expires: now,
+    };
+    evictStore.value.sessions.just_expired = {
+      client: "https://other.test/client.json",
+      user: "usr_expired",
+      expires: now - 1,
+    };
+    for (let i = 0; i < 1998; i++)
+      evictStore.value.sessions[`live_${i}`] = {
+        client: `https://agent-${i % 10}.test/client.json`,
+        user: `usr_${i}`,
+        expires: now + SESSION_MS,
+      };
+    const evict = await setup({ store: evictStore }, twoPersonas);
+    const added = await evict.call("/api/ping", {
+      session: newSessionId(),
+      user: "usr_new",
+    });
+    expect(added.status).toBe(200);
+    expect(evictStore.value.sessions.just_expired).toBeUndefined();
+    expect(evictStore.value.sessions.boundary).toBeDefined();
+    expect(Object.keys(evictStore.value.sessions)).toHaveLength(2000);
   });
 });
 

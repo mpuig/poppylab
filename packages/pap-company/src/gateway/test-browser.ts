@@ -14,7 +14,14 @@ import {
   signSessionHeader,
 } from "@poppy-lab/pap-client/core";
 import { origin, type setup } from "./test-company.ts";
-import { hash, type BrowserJoin, type CompanyDefinition } from "./types.ts";
+import {
+  emptyBusiness,
+  hash,
+  type BrowserJoin,
+  type CompanyDefinition,
+  type CompanyState,
+  type InitializableState,
+} from "./types.ts";
 
 export const PAGE = "/poppy/browser-session";
 export const AUTHORIZE = `${PAGE}/authorize`;
@@ -292,14 +299,16 @@ export async function join(x: Lab, b: Browser, who: Who = {}) {
  * value in place of each parameter: the Company's routes are mounted on an
  * app of their own, with nothing behind them, and listed.
  */
-export function writingRoutes<State = unknown>(def: CompanyDefinition<State>) {
+export function writingRoutes<
+  State extends InitializableState<State> = CompanyState,
+>(def: CompanyDefinition<State>) {
   const probe = new Hono();
   const none = () => {
     throw new Error("Only the routes are listed");
   };
   def.mount(probe, {
     sessionFor: none,
-    state: {} as State,
+    state: emptyBusiness<State>(),
     gate: none,
     refused: none,
     grants: { list: () => [], revoke: () => false },

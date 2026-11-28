@@ -14,15 +14,33 @@
 import type { Context, Hono } from "hono";
 import { randomId, tokenHash } from "@poppy-lab/pap-client/core";
 import type { ActivityItem } from "./gateway/activity.ts";
-import type { BrowserJoin, GrantAccess } from "./gateway/types.ts";
+import type {
+  BrowserJoin,
+  GrantAccess,
+  WebSessionsView,
+} from "./gateway/types.ts";
 import { LOGIN_FORM_MS, loginFormToken, loginFormValid } from "./site-login.ts";
 import { siteViewer, type SiteViewer } from "./site-viewer.ts";
 
 /** A test customer's login to the portal. */
 export type PortalLogin = { expires: number; account: string };
 
+const isPortalLogin = (value: unknown): value is PortalLogin =>
+  !!value &&
+  typeof value === "object" &&
+  "expires" in value &&
+  typeof value.expires === "number" &&
+  "account" in value &&
+  typeof value.account === "string";
+
+/** The fields the portal reads and writes on the tenant's business state. */
+export type PortalState = WebSessionsView & {
+  /** Removed field from earlier versions, cleared on mount. */
+  webLogins?: unknown;
+};
+
 /** What the gateway gives a Company's `mount` that the portal reads. */
-export type CustomerPortalContext<State = object> = {
+export type CustomerPortalContext<State extends PortalState = PortalState> = {
   state: State;
   grants: GrantAccess;
   origin: string;
@@ -138,7 +156,7 @@ export const portalAgents = (
  * Returns what the Company's own routes need: the headers of a page, who a
  * read is for, and the login a change may be made for.
  */
-export function mountCustomerPortal<State extends object = object>(
+export function mountCustomerPortal<State extends PortalState = PortalState>(
   app: Hono,
   ctx: CustomerPortalContext<State>,
   options: CustomerPortalOptions,
@@ -148,15 +166,17 @@ export function mountCustomerPortal<State extends object = object>(
   const web = `${options.name}_web`,
     login = `${options.name}_login`,
     header = `x-${options.name}-account`;
-  const state = ctx.state as Record<string, unknown>;
-  const sessions = (state.webSessions ??= {}) as Record<string, PortalLogin>;
+  const state: PortalState = ctx.state;
+  const sessions = (state.webSessions ??= {});
   // The login form carries its own token now; the nonces kept here went.
   delete state.webLogins;
   const setCookie = (name: string, value: string, maxAge: number) =>
     `${name}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
-  const current = (c: Context) => {
+  const current = (c: Context): PortalLogin | undefined => {
     const record = sessions[tokenHash(cookie(c, web))];
-    return record && record.expires > Date.now() ? record : undefined;
+    return isPortalLogin(record) && record.expires > Date.now()
+      ? record
+      : undefined;
   };
   const sameOrigin = (c: Context) => c.req.header("origin") === origin;
   /** Who a read is for: a join's account first, then the browser's login. */
@@ -196,14 +216,15 @@ export function mountCustomerPortal<State extends object = object>(
       return c.json({ error: "invalid_account" }, 400);
     delete sessions[tokenHash(cookie(c, web))];
     for (const [id, session] of Object.entries(sessions))
-      if (session.expires < Date.now()) delete sessions[id];
+      if (!isPortalLogin(session) || session.expires < Date.now())
+        delete sessions[id];
     if (Object.keys(sessions).length >= MAX_LOGINS)
       return c.text(options.tooMany, 429);
     const token = randomId();
     sessions[tokenHash(token)] = {
       expires: Date.now() + LOGIN_S * 1000,
       account: String(body.account),
-    };
+    } satisfies PortalLogin;
     // The form is used up, and the login gets its own cookie.
     c.header("Set-Cookie", setCookie(login, "", 0), { append: true });
     c.header("Set-Cookie", setCookie(web, token, LOGIN_S), { append: true });

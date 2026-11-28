@@ -8,7 +8,11 @@
  */
 import type { Hono } from "hono";
 import { createCompany } from "./gateway.ts";
-import type { CompanyDefinition } from "./gateway/types.ts";
+import type {
+  CompanyDefinition,
+  CompanyState,
+  InitializableState,
+} from "./gateway/types.ts";
 import { splitStore, type KeyValue } from "./split-store.ts";
 
 const MAX_BYTES = 64 * 1024;
@@ -117,7 +121,9 @@ export type WorkerConfig = {
  * starts again from storage. A definition given as a function is called on
  * each start.
  */
-export function createWorkerCompany<State = unknown>(
+export function createWorkerCompany<
+  State extends InitializableState<State> = CompanyState,
+>(
   def: CompanyDefinition<State> | (() => CompanyDefinition<State>),
   config: WorkerConfig,
 ) {
@@ -132,7 +138,7 @@ export function createWorkerCompany<State = unknown>(
   const start = () => {
     const started: Promise<Hono> = (async () => {
       // Protocol state under `state`, each visitor's copy under its own key.
-      const store = await splitStore(config.storage);
+      const store = await splitStore<State>(config.storage);
       return createCompany(typeof def === "function" ? def() : def, {
         origin: config.origin,
         store,
