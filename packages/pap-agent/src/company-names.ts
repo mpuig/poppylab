@@ -40,17 +40,19 @@ export const plain = (text: string) =>
     .trim();
 
 /**
- * One word as its singular, by the plainest rule of each language: what
- * ends in "ies" ends in "y", and a last "s" goes ("noodles", "bancos",
- * "aerolíneas", "banques"). Both sides of a match go through it, so a word
- * it gets wrong still matches itself.
+ * One word as its singular, by the plainest rules of each language: what
+ * ends in "ies" ends in "y", "es" goes after "ss", "sh", "ch" and "x"
+ * ("dishes"), and a last "s" goes ("noodles", "bancos", "aerolíneas",
+ * "banques"). Both sides of a match go through it, so a word it gets wrong
+ * still matches itself.
  */
-export const singular = (word: string) =>
-  word.length > 4 && word.endsWith("ies")
-    ? `${word.slice(0, -3)}y`
-    : word.length > 3 && word.endsWith("s") && !word.endsWith("ss")
-      ? word.slice(0, -1)
-      : word;
+export function singular(word: string): string {
+  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  if (/(?:sses|shes|ches|xes)$/.test(word)) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss"))
+    return word.slice(0, -1);
+  return word;
+}
 
 const wordSet = (list: string) =>
   new Set(

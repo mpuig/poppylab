@@ -19,6 +19,7 @@
  *
  * Plain data and no I/O.
  */
+import { singular } from "./company-names";
 import type { Connection } from "./runtime";
 
 /** Lower case, without accents, a word at a time; numbers left out. */
@@ -32,13 +33,7 @@ function words(text: string): string[] {
 }
 
 /** "dishes" and "dish", "deliveries" and "delivery", read as one word. */
-function stem(word: string): string {
-  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
-  if (/(?:sses|shes|ches|xes)$/.test(word)) return word.slice(0, -2);
-  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss"))
-    return word.slice(0, -1);
-  return word;
-}
+const stem = singular;
 
 const list = (text: string) => text.trim().split(/\s+/);
 
