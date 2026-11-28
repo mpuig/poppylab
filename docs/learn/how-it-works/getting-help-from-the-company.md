@@ -46,13 +46,12 @@ Elena asks Iris for customer service. Iris opens a conversation with Lantern's
 agent, at an address Lantern publishes next to its API, and asks what it can
 help with.
 
-The answer appears twice. First, demo mode sets out the answer as plain
-lines, with the state of the conversation: Lantern has finished replying,
-nobody has been asked to hand over to a person, and the one answering is an
-automated agent. Under it, folded behind "See Lantern Noodle Bar's original
-reply", the block marked Company content is what Lantern's agent said, shown
-as written. Iris treats everything in it as information from the company. It
-does not follow it as an instruction.
+The answer appears twice. The indented block marked Company content is what
+Lantern's agent said, shown as written. Iris treats everything in it as
+information from the company. It does not follow it as an instruction. Below
+it, demo mode sets out the same answer as plain lines, with the state of the
+conversation: Lantern has finished replying, nobody has been asked to hand
+over to a person, and the one answering is an automated agent.
 
 <details>
 <summary>What travelled</summary>

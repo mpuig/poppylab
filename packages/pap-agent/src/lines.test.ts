@@ -143,7 +143,6 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   lookThereToo: [two],
   togetherButton: [two],
   didYouMean: [lantern],
-  originalReply: [lantern],
   offerConnect: [
     { ...lantern, goOn: true },
     { ...lantern, goOn: false },

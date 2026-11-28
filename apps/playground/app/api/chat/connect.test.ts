@@ -84,7 +84,17 @@ const api = (origin: string) => ({
   servers: [{ url: origin }],
   paths: { "/api/products": { get: { operationId: "list_products" } } },
 });
-/** What Iris says it can help with at each of the lab's, in its own words. */
+/**
+ * What each publishes in its discovery, in its own words, and what Iris
+ * says it can help with there, in Iris's: kinds of task from those words.
+ */
+const publishes: Record<string, string> = {
+  [shop]: "Products, delivery slots, your basket and orders",
+  [food]: "Menu, delivery slots and your orders",
+  [bank]: "Accounts, balances, transactions and transfers",
+  [air]: "Flights, trips, seats and baggage",
+  [power]: "Bills, usage, meter readings and outages",
+};
 const helps: Record<string, string> = {
   "Lantern Noodle Bar": "the menu, orders and deliveries",
   "Juniper Market": "orders, deliveries and your basket",
@@ -163,11 +173,13 @@ beforeEach(() => {
         ? api(new URL(url).origin)
         : { ok: true },
     );
-  discover
-    .mockReset()
-    .mockImplementation(async (url: string) =>
-      discovered(new URL(url).origin, names[new URL(url).origin]!),
-    );
+  discover.mockReset().mockImplementation(async (url: string) => {
+    const { origin } = new URL(url);
+    const company = discovered(origin, names[origin]!);
+    if (publishes[origin])
+      company.document.apis![0]!.description = publishes[origin];
+    return company;
+  });
   model.mockReset().mockResolvedValue("The model's answer.");
   choose.mockReset().mockResolvedValue("unsure");
 });
@@ -226,9 +238,10 @@ describe("“connect with <Company>”, typed in the chat", () => {
         company: food,
       },
     ]);
-    // The next message is for the Company just connected.
-    const next = await say("What are your products?", modelled);
-    expect(next.answer.from).toEqual(lantern);
+    // The next message, about it, is for the Company just connected.
+    choose.mockResolvedValueOnce(food);
+    const next = await say("What does it sell?", modelled);
+    expect(next.answer).toMatchObject({ from: lantern });
   });
 
   it("connects and then carries on with the rest of the message at that Company", async () => {
@@ -1424,7 +1437,7 @@ describe("which Company a message is for", () => {
       // A model that fails leaves it to the names in the message.
       choose.mockRejectedValueOnce(new Error("HTTP 500"));
       const next = await say("what's on the menu at Lantern?", key);
-      expect(next.answer.from).toEqual(lantern);
+      expect(next.answer).toMatchObject({ from: lantern });
       expect(run.connections).toHaveLength(2);
     });
 
@@ -1543,6 +1556,13 @@ describe("what the playground reports showed, typed without buttons", () => {
       modelled,
     );
     expect(english.answer.before).toMatch(/^I've connected Lantern/);
+    // A command in the User's own words is their language: "conecta
+    // Northwind" in an English conversation is Spanish.
+    const english2 = await conversation([shop]);
+    await say("What do you have today?", modelled);
+    const spanish = await say("conecta Northwind", modelled);
+    expect(spanish.answer.text).toMatch(/^He conectado Northwind Air\./);
+    expect(english2.language).toBe("es");
   });
 
   it("asks about a name typed with a typo, and a yes connects it", async () => {

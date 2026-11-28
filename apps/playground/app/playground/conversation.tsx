@@ -18,6 +18,7 @@ import { shownCompanies } from "./answers";
 import {
   labCompanies,
   labCompany,
+  shownBefore,
   type Choice,
   type Message,
 } from "./companies";
@@ -390,17 +391,14 @@ export function Conversation({
     talkingAbout.direct.invitation === null
       ? talkingAbout
       : undefined;
-  // The Company's own words an answer of Iris's was made from: folded
-  // under the answer, still marked as the Company's, open on demand.
+  // The Company's own words a model's answer was made from: folded under
+  // the answer, still marked as the Company's, open on demand. The message
+  // inside keeps its ID.
   const message = (m: Message, index: number) =>
     m.original ? (
-      <details
-        key={`m${index}`}
-        id={`message-${index}`}
-        className="company-original"
-      >
+      <details key={`m${index}`} className="company-original">
         <summary>
-          {say(p.language ?? "en", "originalReply", {
+          {pageSay(language, "originalReply", {
             name: m.from?.name ?? m.author ?? "",
           })}
         </summary>
@@ -664,8 +662,13 @@ export function Conversation({
         )}
         {rows.map((row) => {
           if (row.kind === "message") {
-            // A question a newer one replaced keeps its place, unseen.
-            if (messages[row.index]!.replaced) return null;
+            // A question a newer one replaced keeps its place, unseen, and
+            // so does a Company's message said again word for word.
+            if (
+              messages[row.index]!.replaced ||
+              shownBefore(messages, row.index)
+            )
+              return null;
             return message(messages[row.index]!, row.index);
           }
           if (row.item.held) return card(row.item.held);

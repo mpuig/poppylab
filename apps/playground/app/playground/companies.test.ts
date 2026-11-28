@@ -5,7 +5,31 @@ import {
   recordTurn,
   shownTranscript,
 } from "@poppy-lab/pap-agent/transcript";
-import { historyToMessages } from "./companies";
+import { historyToMessages, shownBefore } from "./companies";
+
+describe("a Company's message said again word for word", () => {
+  it("is shown once on the page, and kept in the conversation", () => {
+    const hello = {
+      role: "Company" as const,
+      author: "Lantern · automated agent",
+      text: "Hi, I'm Lantern's automated agent.",
+    };
+    const messages = [
+      hello,
+      { role: "Agent" as const, text: "Until 21:30." },
+      hello,
+      { ...hello, text: "Delivery starts at 18:00." },
+      { ...hello, direct: true },
+    ];
+    expect(messages.map((_, i) => shownBefore(messages, i))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+  });
+});
 
 const company = "Lantern Noodle Bar";
 const agent = `${company} · automated agent`;
@@ -77,10 +101,16 @@ describe("a conversation restored from its transcript", () => {
     const messages = historyToMessages(
       JSON.parse(JSON.stringify(shownTranscript(run))),
     ).map(({ from: _from, ...message }) => message);
-    // Iris's answer first; the Company's agent's words it was made from
-    // folded after it, and its invitation after them, open.
+    // A demo answer says the reply is shown above it: the order stays.
     expect(messages).toEqual([
       { role: "You", text: "My order never arrived" },
+      { role: "Company", author: agent, text: "Sorry to hear that." },
+      {
+        role: "Company",
+        author: company,
+        text: "",
+        note: "Asks to talk with you directly.",
+      },
       {
         role: "Demo",
         text: "Protocol demo (no LLM). Told.",
@@ -93,18 +123,6 @@ describe("a conversation restored from its transcript", () => {
             state: "done",
           },
         ],
-      },
-      {
-        role: "Company",
-        author: agent,
-        text: "Sorry to hear that.",
-        original: true,
-      },
-      {
-        role: "Company",
-        author: company,
-        text: "",
-        note: "Asks to talk with you directly.",
       },
       // Accepting was a button: the question comes first, then Iris's line.
       {

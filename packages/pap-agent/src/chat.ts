@@ -9,7 +9,6 @@ import {
   needTool,
   signsIn,
 } from "./account-needs";
-import { accountCommand } from "./account-command";
 import { accountNote } from "./account-permissions";
 import {
   answerStream,
@@ -363,11 +362,7 @@ async function reply(
     // What the User typed, and nothing else, says the language the agent's
     // own lines are in: never a button's label, a Company's words or a
     // model's answer. Before the label, which is in that language.
-    if (!pressed)
-      noteLanguage(
-        run,
-        ownWords(run, request.written, lab, body.companies === true),
-      );
+    if (!pressed) noteLanguage(run, ownWords(run, request.written, lab));
     const message = pressed ? answerLabel(run, pressed, lab) : request.written;
     if (!pressed) run.title ??= message.trim().slice(0, 80);
     if (run.calls >= 20)
@@ -682,31 +677,38 @@ async function reply(
 }
 
 /**
- * The words of the User's message that say which language they write in.
- * A command's own fixed words ("connect with", "sign out of") and a
- * Company's name say nothing once the conversation has a language: "connect
- * with Fernwick" in a Spanish conversation keeps Iris's lines in Spanish,
- * and only what else the message asks is read. The first message of a
- * conversation is read whole.
+ * The agent's commands as the page spells them out, in English ("connect
+ * with Lantern", "sign out of Harborline"): words a person types as the
+ * page shows them, whatever language they write in.
+ */
+const SHOWN_COMMANDS =
+  /\b(?:(?:also\s+)?connect(?:\s+(?:with|to))?|disconnect\s+from|sign\s+(?:in\s+to|out\s+of))\b/gi;
+
+/**
+ * The words of the User's message that say which language they write in:
+ * all of it but the Companies' names, which are no language's, and the
+ * commands as the page spells them. "connect with Fernwick" in a Spanish
+ * conversation keeps Iris's lines in Spanish; "conecta Lantern" in an
+ * English one is Spanish.
  */
 function ownWords(
   run: Run,
   written: string,
   lab: ReturnType<typeof labCompanies>,
-  companies: boolean,
 ) {
-  const begun =
-    run.language !== undefined ||
-    run.history.length > 0 ||
-    (run.transcript?.length ?? 0) > 0;
-  if (!begun) return written;
-  const named = run.connections.map((c) => nameable(c, lab));
-  if (accountCommand(written, named)) return "";
-  const command = companies
-    ? connectCommand(written, { connected: named, lab })
-    : undefined;
-  if (!command) return written;
-  return "rest" in command ? command.rest : "";
+  const names = [
+    ...lab.flatMap((c) => [c.name, c.alias ?? ""]),
+    ...run.connections.map((c) => nameable(c, lab).name),
+  ]
+    // Each word of a name stands for it too ("connect with Fernwick").
+    .flatMap((name) => name.split(/[^\p{L}\p{N}]+/u))
+    .filter((word) => word.length > 2)
+    .sort((x, y) => y.length - x.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const without = names.length
+    ? written.replace(new RegExp(`\\b(?:${names.join("|")})\\b`, "gi"), " ")
+    : written;
+  return without.replace(SHOWN_COMMANDS, " ");
 }
 
 /**

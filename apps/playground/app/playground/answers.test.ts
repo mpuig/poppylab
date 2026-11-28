@@ -11,7 +11,7 @@ const lantern = { origin: "https://lantern.example", name: "Lantern" };
 const harborline = { origin: "https://harbor.example", name: "Harborline" };
 
 describe("what a chat answer adds to the conversation", () => {
-  it("shows Iris's own line first, then its answer, then the Company's own words it was made from, folded", () => {
+  it("keeps a demo answer after the Company's words it says are shown above it", () => {
     const messages = turnMessages({
       text: "Protocol demo (no LLM). Dishes.",
       mode: "demo",
@@ -26,10 +26,10 @@ describe("what a chat answer adds to the conversation", () => {
       messages.map((m) => [m.role, m.from?.name, m.original ?? false]),
     ).toEqual([
       ["Own", undefined, false],
+      ["Company", "Lantern", false],
       ["Demo", "Lantern", false],
-      ["Company", "Lantern", true],
     ]);
-    expect(messages[1]!.steps).toHaveLength(1);
+    expect(messages[2]!.steps).toHaveLength(1);
   });
 
   it("puts a model's answer before the two messages of the Company's agent it read, still the Company's", () => {

@@ -744,14 +744,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Rouvrir la page de Lantern Noodle Bar",
     },
   ],
-  "originalReply": [
-    {
-      "ca": "Veure la resposta original de Lantern Noodle Bar",
-      "en": "See Lantern Noodle Bar's original reply",
-      "es": "Ver respuesta original de Lantern Noodle Bar",
-      "fr": "Voir la réponse d'origine de Lantern Noodle Bar",
-    },
-  ],
   "outcomeUnknown": [
     {
       "ca": "Es va aprovar the $88.00 change at Lantern Noodle Bar, però encara no se sap si s'ha fet. Torna a provar aquesta mateixa aprovació; no he enviat res de nou.",

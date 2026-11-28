@@ -160,6 +160,10 @@ beforeEach(() => {
     const { origin } = new URL(url);
     const company = discovered(origin, names[origin]!);
     company.profile!.tasksEndpoint = `${origin}/poppy/tasks`;
+    // What Lantern publishes, which Iris says what it can do there from.
+    if (origin === food)
+      company.document.apis![0]!.description =
+        "Menu, delivery slots and your orders";
     return company;
   });
   model.mockReset().mockResolvedValue("The model's answer.");

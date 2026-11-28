@@ -194,13 +194,14 @@ function earlierTurn(m: Omit<TranscriptEntry, "using">): Message[] | undefined {
 }
 
 /**
- * Iris's answer first, and the Company content it was made from after it,
- * folded (`original`): a Company's agent's own messages of a turn, which
- * came before the answer, no longer stand between the User's line and
- * the answer. They stay, marked as the Company's, for the User to open.
- * A Direct Conversation's lines are the conversation itself: as they came.
- * A Company's request with a note of the page's (an invitation to talk)
- * follows the answer, open: it asks the User something.
+ * A model's answer first, and the Company content it was made from after
+ * it, folded (`original`): a Company's agent's own messages of a turn,
+ * which came before the answer, no longer stand between the User's line
+ * and the answer. They stay, marked as the Company's, for the User to
+ * open. A demo answer says the reply is shown above it: there the order
+ * stays. A Direct Conversation's lines are the conversation itself: as
+ * they came. A Company's request with a note of the page's (an invitation
+ * to talk) follows the answer, open: it asks the User something.
  */
 export function answerFirst(messages: readonly Message[]): Message[] {
   const out: Message[] = [];
@@ -214,11 +215,7 @@ export function answerFirst(messages: readonly Message[]): Message[] {
     )
       end++;
     const answer = messages[end];
-    if (
-      end > i &&
-      answer &&
-      (answer.role === "Agent" || answer.role === "Demo")
-    ) {
+    if (end > i && answer?.role === "Agent") {
       out.push(
         answer,
         ...messages
@@ -232,6 +229,25 @@ export function answerFirst(messages: readonly Message[]): Message[] {
     i = Math.max(end, i + 1);
   }
   return out;
+}
+
+/**
+ * A Company's message the page shows already, said again word for word
+ * (its agent's introduction on each turn): the page shows it once. The
+ * conversation keeps it, and so does what any other client reads.
+ */
+export function shownBefore(messages: readonly Message[], index: number) {
+  const m = messages[index];
+  if (!m || m.role !== "Company" || m.direct || m.note || !m.text) return false;
+  return messages
+    .slice(0, index)
+    .some(
+      (e) =>
+        e.role === "Company" &&
+        !e.direct &&
+        e.author === m.author &&
+        e.text === m.text,
+    );
 }
 
 /**

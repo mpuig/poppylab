@@ -370,9 +370,9 @@ describe("a model turn with two Companies", () => {
     ]);
   });
 
-  it("uses both for a task whose words each alone has, and keeps both for its follow-ups", async () => {
+  it("asks before using a second Company the model didn't choose, and keeps both for the task's follow-ups", async () => {
     // As the playground report had it: the model chose the bill's Company
-    // alone, then had no bank balance for the follow-up.
+    // alone for a question that needs the bank's balance too.
     const run = await conversation();
     const describe = (origin: string, description: string) => {
       run.connections.find((c) => c.url === origin)!.company!.document.apis = [
@@ -383,20 +383,52 @@ describe("a model turn with two Companies", () => {
     describe(bank, "Accounts, balances, transfers and bill payments");
     await seedRun("s".repeat(43), id, run);
     choose.mockResolvedValue(power);
-    model.mockResolvedValue("You owe $183.78, and checking covers it.");
-    const first = await say(
-      "How much do I owe for electricity, and can I afford it from checking? Only look, don't pay.",
-    );
+    model.mockResolvedValue("You owe $183.78, and your balance covers it.");
+    const message =
+      "How much do I owe for electricity, and is my balance enough? Only look, don't pay.";
+    const asked = await say(message);
+    // Words only the bank publishes never add it: Iris asks, and nothing
+    // is sent to either until the User answers.
+    expect(asked.answer).toMatchObject({
+      mode: "own",
+      text: "Shall I look at Kestrel Bank as well?",
+      choices: [
+        {
+          label: "Look at Kestrel Bank and Ashby Power",
+          answer: { together: [bank, power] },
+        },
+        { label: "Ashby Power", answer: { company: power } },
+      ],
+    });
+    expect(model).not.toHaveBeenCalled();
+    // "yes": the request that waited, at both.
+    const first = await say("yes");
     expect(first.answer.using).toEqual([kestrel, ashby]);
     expect(Object.keys(given().tools)).toEqual(
       expect.arrayContaining(["ashby_power__bills", "kestrel_bank__accounts"]),
     );
-    // The follow-up says nothing of either: the task's Companies go on.
-    choose.mockResolvedValue("unsure");
-    const next = await say("how much would I have left, exactly?");
-    expect(next.answer.using).toEqual([kestrel, ashby]);
+    const [, turns] = model.mock.calls.at(-1)! as [
+      string,
+      Array<{ content: string }>,
+    ];
+    expect(turns.at(-1)!.content).toBe(message);
+    // A follow-up that points back, that the model puts at one of them,
+    // goes on with both.
     choose.mockResolvedValue(bank);
-    const third = await say("and in euros?");
-    expect(third.answer.using).toEqual([kestrel, ashby]);
+    const next = await say("how much is left?");
+    expect(next.answer.using).toEqual([kestrel, ashby]);
+    // The model unsure: asked, not taken for the task.
+    choose.mockResolvedValue("unsure");
+    const unsure = await say("how much is left?");
+    expect(unsure.answer.mode).toBe("own");
+    expect(unsure.answer).not.toHaveProperty("using");
+  });
+
+  it("uses both when the model says the task needs both", async () => {
+    await conversation();
+    choose.mockResolvedValue(`${power} ${bank}`);
+    model.mockResolvedValue("You owe $183.78, and checking covers it.");
+    const turn = await say("Can I cover my power bill from checking?");
+    expect(turn.answer.using).toEqual([ashby, kestrel]);
   });
 });
