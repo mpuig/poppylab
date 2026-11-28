@@ -21,6 +21,7 @@ import { connectCompany } from "./connecting";
 import { conversationEnded, overBudget } from "./limits";
 import { notSaved } from "./run-size";
 import { publicMode, serving } from "./deployment";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
 // Single-process safeguards, not a substitute for shared edge rate limiting.
 let activeRequests = 0;
@@ -103,7 +104,12 @@ export async function discover(
     windowStarted = Date.now();
     requestsInWindow = 0;
   }
-  const isolate = process.env.POPPY_PUBLIC === "true" ? 10 : 1;
+  const snapshot = activeAgentRuntime();
+  const isolate = (
+    snapshot ? snapshot.publicMode : process.env.POPPY_PUBLIC === "true"
+  )
+    ? 10
+    : 1;
   if (activeRequests >= 4 * isolate || requestsInWindow >= 30 * isolate) {
     const response = json({ error: "Discovery is busy. Retry shortly." }, 429);
     response.headers.set("Retry-After", "60");
@@ -134,9 +140,10 @@ export async function discover(
     if (typeof url !== "string" || !url.trim() || url.length > 2048) {
       return json({ error: "Enter a valid Company URL" }, 400);
     }
-    const allowedPrivateOrigins =
-      process.env.NODE_ENV === "development" &&
-      process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
+    const allowedPrivateOrigins = snapshot
+      ? [...snapshot.localOrigins]
+      : process.env.NODE_ENV === "development" &&
+          process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
         ? [...LOCAL_COMPANY_ORIGINS]
         : [];
     // A request that names a running conversation adds the Company to it.

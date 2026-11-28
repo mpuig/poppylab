@@ -2,7 +2,7 @@
  * The visitor's conversations, and the action that starts the demo over.
  * The work is the agent core's (`@poppy-lab/pap-agent/conversation-list`).
  */
-import "@/lib/agent";
+import { withAgentRuntime } from "@/lib/agent";
 import { cookies } from "next/headers";
 import {
   conversationAction,
@@ -12,9 +12,11 @@ import {
 export const runtime = "nodejs";
 
 export async function GET() {
-  return conversationList(await cookies());
+  return withAgentRuntime(async () => conversationList(await cookies()));
 }
 
 export async function POST(request: Request) {
-  return conversationAction(request, await cookies());
+  return withAgentRuntime(async () =>
+    conversationAction(request, await cookies()),
+  );
 }

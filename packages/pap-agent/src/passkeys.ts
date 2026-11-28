@@ -39,7 +39,7 @@ import {
   type Passkey,
 } from "./account-store";
 import { endRevoked } from "./api-sessions";
-import { publicMode } from "./deployment";
+import { configuredPublicOrigin, publicMode } from "./deployment";
 
 /** Who the passkeys are for: this deployment's host and origin. */
 export type RelyingParty = { id: string; origin: string };
@@ -48,9 +48,11 @@ export type RelyingParty = { id: string; origin: string };
  * request says; elsewhere the request's own (`http://localhost:3991`).
  */
 export function relyingParty(requestOrigin: string): RelyingParty {
-  const origin = publicMode()
-    ? new URL(process.env.AGENT_PUBLIC_ORIGIN!).origin
-    : new URL(requestOrigin).origin;
+  const configured = configuredPublicOrigin();
+  const origin =
+    publicMode() && configured
+      ? new URL(configured).origin
+      : new URL(requestOrigin).origin;
   return { id: new URL(origin).hostname, origin };
 }
 

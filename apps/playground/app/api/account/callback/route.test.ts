@@ -103,7 +103,8 @@ vi.mock("node:fs/promises", () => ({
     throw Object.assign(new Error("fixture"), { code: "ENOENT" });
   }),
 }));
-vi.mock("@poppy-lab/pap-agent/deployment", () => ({
+vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@poppy-lab/pap-agent/deployment")>()),
   serving: () => process.env.NODE_ENV === "development",
   publicMode: () => false,
   isAccountCompany: (origin: string) =>

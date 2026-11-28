@@ -11,6 +11,12 @@ export { openApiDocument } from "./openapi";
 export * from "./identity";
 export { configureAgent, agentName, type AgentProfile } from "./agent";
 export {
+  configureAgentRuntime,
+  withAgentRuntime,
+  type AgentRuntimeConfig,
+  type FreeModelRuntimeConfig,
+} from "./deployment";
+export {
   configureBackend,
   configureStorage,
   type Backend,

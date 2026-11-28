@@ -22,6 +22,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { storage, type Backend } from "./runs";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
 const global = globalThis as typeof globalThis & {
   poppyAccountStorage?: () => Backend;
@@ -33,6 +34,9 @@ export function configureAccountStorage(open: () => Backend) {
   delete global.poppyAccountBackend;
 }
 export function accountBackend(): Backend {
+  const snapshot = activeAgentRuntime();
+  if (snapshot?.accountStorage) return snapshot.accountStorage;
+  if (snapshot?.storage) return snapshot.storage;
   if (!global.poppyAccountStorage) return storage();
   return (global.poppyAccountBackend ??= global.poppyAccountStorage());
 }

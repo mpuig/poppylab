@@ -7,6 +7,7 @@ import {
 import { companyProfile } from "@poppy-lab/pap-core";
 import { localOrigins } from "./deployment";
 import type { Connection } from "./run-types";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import { sessionHeaders } from "./session";
 import { UserFacingError } from "./user-error";
 
@@ -17,11 +18,20 @@ export async function mcpConnect(
   trace: string[],
 ) {
   const profile = companyProfile(connection.company!);
+  const snapshot = activeAgentRuntime();
   let policies: unknown;
-  try {
-    policies = JSON.parse(process.env.PAP_MCP_READ_TOOLS ?? "{}");
-  } catch {
-    throw Error("Invalid PAP_MCP_READ_TOOLS policy");
+  if (snapshot?.mcpReadTools !== undefined) {
+    policies = snapshot.mcpReadTools;
+  } else {
+    try {
+      policies = JSON.parse(
+        (snapshot
+          ? snapshot.mcpReadToolsRaw
+          : process.env.PAP_MCP_READ_TOOLS) ?? "{}",
+      );
+    } catch {
+      throw Error("Invalid PAP_MCP_READ_TOOLS policy");
+    }
   }
   const approved =
     policies && typeof policies === "object" && !Array.isArray(policies)

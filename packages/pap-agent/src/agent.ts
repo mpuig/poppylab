@@ -9,6 +9,8 @@
  * that call having run in every bundle, so a build may also set the name
  * in `AGENT_NAME`, which the bundler writes into the code.
  */
+import { activeAgentRuntime } from "./runtime-snapshot";
+
 export type AgentProfile = {
   /** How the agent is named to the User, as in "Iris connected it". */
   name: string;
@@ -26,6 +28,8 @@ export function configureAgent(profile: AgentProfile) {
 export const DEFAULT_AGENT_NAME = "Agent";
 
 export function agentName() {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.agentName;
   return (
     global.papAgentProfile?.name ??
     (typeof process === "undefined" ? undefined : process.env.AGENT_NAME) ??

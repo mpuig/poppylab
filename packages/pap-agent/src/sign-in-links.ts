@@ -26,7 +26,11 @@ import { accountBackend, takeOnce } from "./account-store";
 import { startSignIn, type Result } from "./api";
 import { heldSession, sessionOfAccessToken } from "./api-sessions";
 import { connectionNamed, originOf } from "./connections";
-import { isAccountCompany, publicMode } from "./deployment";
+import {
+  configuredPublicOrigin,
+  isAccountCompany,
+  publicMode,
+} from "./deployment";
 import { readConversation } from "./runs";
 import { APP_SIGN_IN_END, rememberAppSignIn } from "./sign-in-cookie";
 import {
@@ -41,10 +45,12 @@ import {
  * In public mode the deployment's configured origin, whatever the request
  * says; elsewhere the request's own.
  */
-const publicOrigin = (fallback: string) =>
-  publicMode()
-    ? new URL(process.env.AGENT_PUBLIC_ORIGIN!).origin
+const publicOrigin = (fallback: string) => {
+  const configured = configuredPublicOrigin();
+  return publicMode() && configured
+    ? new URL(configured).origin
     : new URL(fallback).origin;
+};
 
 /** A link works this long after it is asked for. */
 export const SIGN_IN_LINK_MS = 3 * 60000;

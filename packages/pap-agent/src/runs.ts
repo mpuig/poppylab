@@ -21,6 +21,7 @@ import {
   originOf,
 } from "./connections";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
 export type Versioned<T = unknown> = { value: T; version: number };
 export interface Backend {
@@ -391,6 +392,8 @@ export function configureStorage(open: () => Backend) {
   global.poppyStorage = open;
 }
 function backend(): Backend {
+  const snapshot = activeAgentRuntime();
+  if (snapshot?.storage) return snapshot.storage;
   return (global.poppyBackend ??=
     // Tests never touch the developer's vault, whatever NODE_ENV they stub.
     process.env.NODE_ENV === "test" || process.env.VITEST
@@ -411,9 +414,14 @@ function unconfigured(): never {
 }
 
 // ---- Visitor cookie --------------------------------------------------------
-export const secureCookies = () =>
-  (process.env.AGENT_PUBLIC_ORIGIN ?? "").startsWith("https://") &&
-  process.env.NODE_ENV === "production";
+export const secureCookies = () => {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.secureCookies;
+  return (
+    (process.env.AGENT_PUBLIC_ORIGIN ?? "").startsWith("https://") &&
+    process.env.NODE_ENV === "production"
+  );
+};
 export const visitorCookie = () =>
   secureCookies() ? "__Host-poppy_visitor" : "poppy_visitor";
 type CookieStore = {
