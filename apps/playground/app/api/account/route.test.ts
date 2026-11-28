@@ -427,7 +427,7 @@ describe("Human-controlled account boundary", () => {
         code_challenge_method: "S256",
       });
       // The code is bound to the sign-in's DPoP key.
-      expect(dpop).toBe(
+      expect(dpop).toEqual(
         (state.connection as { auth?: { dpop?: unknown } }).auth?.dpop,
       );
     } finally {
@@ -497,7 +497,7 @@ describe("Human-controlled account boundary", () => {
       }),
     );
     const waiting = state.connection as { resume?: unknown; company?: unknown };
-    const company = waiting.company;
+    const company = structuredClone(waiting.company);
     waiting.resume = {
       asked: "my transactions",
       access: "read",

@@ -24,6 +24,23 @@ import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
 import { activeAgentRuntime } from "./runtime-snapshot";
 
 export type Versioned<T = unknown> = { value: T; version: number };
+/**
+ * Where the conversations and everything beside them are kept, in buckets
+ * (a visitor, an account) of keyed values. Every store keeps the same
+ * contract, which `backend-contract.ts` checks against each of them:
+ *
+ * - A value is kept as it was when it was written, and each read or
+ *   listing hands out a copy of its own: what a request changes in what it
+ *   holds is never stored until it is written, however the store keeps it.
+ * - A value's version counts its writes, from 1. A write names the version
+ *   it replaces (null: none), and writes nothing when that isn't the one
+ *   stored; a value removed and written again starts over at 1.
+ * - A write or a removal that fails throws, and changes nothing: the value
+ *   and its version stay as they were, so a request told it wasn't saved
+ *   finds the conversation as it was last stored.
+ *
+ * Counters (`count`) are kept apart from the values, and aren't versioned.
+ */
 export interface Backend {
   get(visitor: string, key: string): Promise<Versioned | undefined>;
   /**
@@ -45,9 +62,43 @@ export interface Backend {
   count(visitor: string, key: string, windowMs: number): Promise<number>;
 }
 
-type Entry = { value: unknown; version: number; expires?: number };
+type Entry = {
+  value: unknown;
+  version: number;
+  expires?: number;
+  /** TEST ONLY: the value is a test's own object (`seed`). */
+  seeded?: true;
+};
 const MEMORY_SWEEP_MS = 60_000;
-/** In-process backend. Values are kept by reference (single process). */
+type Tree = Record<string, unknown>;
+const isTree = (x: unknown): x is Tree =>
+  !!x &&
+  typeof x === "object" &&
+  (Array.isArray(x) || Object.getPrototypeOf(x) === Object.prototype);
+/**
+ * TEST ONLY: makes `target` hold what `source` holds, keeping each object
+ * and list in it that is still there, so what a test holds of a seeded
+ * value (a connection, its proposals) reads as stored.
+ */
+function copyInto(target: unknown, source: unknown) {
+  if (!isTree(target) || !isTree(source)) return;
+  for (const key of Object.keys(target))
+    if (!Object.hasOwn(source, key)) delete target[key];
+  for (const [key, value] of Object.entries(source)) {
+    const had = target[key];
+    if (isTree(had) && isTree(value) && Array.isArray(had) === Array.isArray(value))
+      copyInto(had, value);
+    else target[key] = value;
+  }
+  if (Array.isArray(target) && Array.isArray(source))
+    target.length = source.length;
+}
+/**
+ * In-process backend. It keeps a copy of each value written and hands out
+ * copies, as a store outside the process does (`Backend`). `persist` is
+ * called after each change; when it throws, the change is undone and the
+ * write throws with it.
+ */
 export function memoryBackend(persist?: () => void) {
   const data = new Map<string, Map<string, Entry>>();
   const counters = new Map<string, { n: number; until: number }>();
@@ -119,13 +170,49 @@ export function memoryBackend(persist?: () => void) {
     sweepEntries(now);
     sweepCounters(now);
   };
-  const backend: Backend & { data: typeof data } = {
+  /**
+   * Makes a change, then keeps it: when `persist` fails, the entry is put
+   * back as it was, and the failure goes to the writer.
+   */
+  const commit = (visitor: string, key: string, change: () => void) => {
+    const before = data.get(visitor)?.get(key);
+    change();
+    try {
+      persist?.();
+    } catch (error) {
+      if (before) {
+        bucket(visitor).set(key, before);
+        if (before.expires !== undefined) expiringBuckets.add(visitor);
+      } else {
+        const b = data.get(visitor);
+        if (b) drop(visitor, b, key);
+      }
+      throw error;
+    }
+  };
+  const copy = (entry: Entry): Versioned => ({
+    value: structuredClone(entry.value),
+    version: entry.version,
+  });
+  const backend: Backend & {
+    data: typeof data;
+    seed(visitor: string, key: string, value: object): void;
+  } = {
     data,
+    /**
+     * TEST ONLY: keeps a test's own object as the value, at version 1. The
+     * test's changes to it are stored as it makes them, and each write is
+     * copied into it, so the test reads what was stored. Reads still hand
+     * out copies (`seedRun`).
+     */
+    seed(visitor, key, value) {
+      bucket(visitor).set(key, { value, version: 1, seeded: true });
+    },
     async get(visitor, key) {
       const now = Date.now();
       sweepAll(now);
       const entry = live(visitor, key, now);
-      return entry ? { value: entry.value, version: entry.version } : undefined;
+      return entry ? copy(entry) : undefined;
     },
     async put(visitor, key, value, expected, expires) {
       const now = Date.now();
@@ -133,29 +220,49 @@ export function memoryBackend(persist?: () => void) {
       const current = live(visitor, key, now);
       if ((current?.version ?? null) !== expected) return false;
       if (expires !== undefined && expires <= now) {
-        const b = data.get(visitor);
-        if (b) drop(visitor, b, key);
-        persist?.();
+        commit(visitor, key, () => {
+          const b = data.get(visitor);
+          if (b) drop(visitor, b, key);
+        });
         return true;
       }
-      const b = bucket(visitor);
-      b.set(key, {
-        value,
-        version: (current?.version ?? 0) + 1,
-        ...(expires !== undefined ? { expires } : {}),
-      });
+      // Copied before anything changes: a value that can't be copied
+      // isn't stored at all.
+      const kept = structuredClone(value);
+      if (current?.seeded && expires === undefined) {
+        // A test's own object (`seed`): it takes what is written, in
+        // place, so the test reads what was stored.
+        const was = structuredClone(current.value);
+        copyInto(current.value, kept);
+        current.version++;
+        try {
+          persist?.();
+        } catch (error) {
+          copyInto(current.value, was);
+          current.version--;
+          throw error;
+        }
+        return true;
+      }
+      commit(visitor, key, () =>
+        bucket(visitor).set(key, {
+          value: kept,
+          version: (current?.version ?? 0) + 1,
+          ...(expires !== undefined ? { expires } : {}),
+        }),
+      );
       if (expires !== undefined) {
         expiringBuckets.add(visitor);
         if (expires < nextExpiry) nextExpiry = expires;
       }
-      persist?.();
       return true;
     },
     async remove(visitor, key) {
       sweepAll(Date.now());
-      const b = data.get(visitor);
-      if (b) drop(visitor, b, key);
-      persist?.();
+      commit(visitor, key, () => {
+        const b = data.get(visitor);
+        if (b) drop(visitor, b, key);
+      });
     },
     async list(visitor, prefix) {
       const now = Date.now();
@@ -168,8 +275,7 @@ export function memoryBackend(persist?: () => void) {
           b.delete(k);
           continue;
         }
-        if (k.startsWith(prefix))
-          out.push([k, { value: entry.value, version: entry.version }]);
+        if (k.startsWith(prefix)) out.push([k, copy(entry)]);
       }
       if (!b.size) {
         data.delete(visitor);
@@ -353,10 +459,14 @@ export function restoredRows(rows: Row[], now = Date.now()) {
 /**
  * Node: memory plus an encrypted snapshot (`snapshotRows`), so the
  * accounts, the channels' links and the conversations still kept outlive
- * a restart.
+ * a restart. A change the snapshot couldn't be saved with is undone.
  */
-function nodeBackend() {
-  const storage = vault<Row[]>("visitor-runs", () => []);
+export function nodeBackend(
+  storage: { value: Row[]; save(): void } = vault<Row[]>(
+    "visitor-runs",
+    () => [],
+  ),
+) {
   const persist = () => {
     storage.value.splice(
       0,
@@ -706,7 +816,7 @@ export async function acquireRun(
   const held = await loadRun(visitor, id);
   if (!held) return undefined;
   if (held.run.busy && (held.run.busyUntil ?? 0) > Date.now()) return "busy";
-  // In place: the memory backend holds this object; Workers return a copy.
+  // The request's own copy (`Backend`), locked as it is stored.
   const run = Object.assign(held.run, {
     busy: true,
     busyUntil: Date.now() + BUSY_MS,
@@ -719,8 +829,7 @@ export async function acquireRun(
 /**
  * Unlocks the conversation as it was last stored, after a save that
  * didn't happen: the next request isn't told to wait for the two minutes
- * a crashed lock takes. The memory backend holds the run itself, which is
- * unlocked already.
+ * a crashed lock takes.
  */
 async function unlockStored(visitor: string, held: Held) {
   try {
@@ -946,6 +1055,16 @@ export async function seedRun(rawCookie: string, id: string, run: Run) {
   run.visitor = visitor;
   const connections: Connection[] | undefined = run.connections;
   for (const connection of connections ?? []) connection.visitor = visitor;
-  await backend().put(visitor, `run:${id}`, run, null);
+  const store = backend();
+  // In memory the test's own object is what is stored, and what the
+  // routes write is copied into it: the test reads the conversation as
+  // stored. The routes still work on copies of their own.
+  if ("seed" in store && typeof store.seed === "function")
+    (store as ReturnType<typeof memoryBackend>).seed(
+      visitor,
+      `run:${id}`,
+      run,
+    );
+  else await store.put(visitor, `run:${id}`, run, null);
   return visitor;
 }

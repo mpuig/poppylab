@@ -715,10 +715,10 @@ describe("what the page shows of the conversation after a sign-in", () => {
 
   it("keeps a transcript stored before entries said when they were shown, as the earlier sign-in's", async () => {
     s.connection.publicHistory = structuredClone(publicTurns);
-    run.transcript = [
+    run.transcript = structuredClone([
       ...publicTurns,
       { role: "assistant", content: "Private order details" },
-    ];
+    ]);
     expect((await GET(req())).status).toBe(303);
     // It can't tell which were shown signed out: each is marked.
     expect(run.transcript).toEqual([

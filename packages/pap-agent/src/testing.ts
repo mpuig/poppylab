@@ -4,3 +4,4 @@
  */
 export * from "./company-fixture";
 export * from "./webauthn-fixture";
+export * from "./backend-contract";

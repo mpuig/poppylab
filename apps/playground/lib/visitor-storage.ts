@@ -74,7 +74,12 @@ export const workersAi = () => {
     return undefined;
   }
 };
-function plainDurableBackend(
+/**
+ * The visitor objects as a `Backend`, before sealing. Each call is an RPC,
+ * so what is written and what is read cross as copies, and an object
+ * writes a value whole or not at all: the contract holds as it is.
+ */
+export function plainDurableBackend(
   stub: (visitor: string) => VisitorObject,
 ): Backend {
   return {

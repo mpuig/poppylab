@@ -500,28 +500,13 @@ it("lists a conversation with no Company by its words, and says it has none wher
   ).toMatchObject({ company: "No company", url: "", active: false });
 });
 
-/**
- * A store that keeps copies, as the Workers' does: what a request holds
- * is its own until it is put.
- */
-function copying(): Backend {
-  const inner = memoryBackend();
-  return {
-    ...inner,
-    get: async (visitor, key) => structuredClone(await inner.get(visitor, key)),
-    put: async (visitor, key, value, expected) =>
-      inner.put(visitor, key, structuredClone(value), expected),
-    list: async (visitor, prefix) =>
-      structuredClone(await inner.list(visitor, prefix)),
-  };
-}
 type Taken = Exclude<
   Awaited<ReturnType<typeof acquireRun>>,
   "busy" | undefined
 >;
 
 it("says so when a conversation has grown too large to store, keeps what was stored and leaves it unlocked", async () => {
-  configureBackend(copying());
+  configureBackend(memoryBackend());
   const first = await createRun("v", "https://juniper.example");
   first.run.title = "What do you sell?";
   await releaseRun("v", first);
@@ -544,7 +529,7 @@ it("says so when a conversation has grown too large to store, keeps what was sto
 });
 
 it("says so when the store refuses the value, and leaves the conversation unlocked", async () => {
-  const store = copying();
+  const store = memoryBackend();
   configureBackend(store);
   const first = await createRun("v", "https://juniper.example");
   first.run.title = "What do you sell?";
@@ -568,7 +553,7 @@ it("says so when the store refuses the value, and leaves the conversation unlock
 });
 
 it("keeps a conversation of the usual size, three Companies and all", async () => {
-  configureBackend(copying());
+  configureBackend(memoryBackend());
   const held = await createRun("v", "https://juniper.example");
   addConnection(held.run, "https://food.example");
   addConnection(held.run, "https://bank.example");

@@ -472,10 +472,13 @@ describe("Use ESPI against Fernwick, end to end", () => {
         acceptEmpty: true,
       });
     });
-    const t = await tools();
-    const error = await t.espi_meters!.execute({}).then(
-      () => undefined,
-      (e: unknown) => e,
+    // Called as a turn calls it: on the conversation it holds, which is
+    // saved with what the call found.
+    const error = await withRun(async (run) =>
+      (await connect(run, [])).espi_meters!.execute({}).then(
+        () => undefined,
+        (e: unknown) => e,
+      ),
     );
     expect(error).toMatchObject({ status: 401, code: "invalid_token" });
     await withRun(async (run) => {

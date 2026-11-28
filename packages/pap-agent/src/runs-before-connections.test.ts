@@ -303,7 +303,10 @@ it("opens an ended one read-only, with its Company and how its proposals ended",
     },
   ]);
   // It is never written again: it stays as it was stored.
-  expect((await backend.get("v", "run:conversation_0004"))!.value).toBe(ended);
+  expect(await backend.get("v", "run:conversation_0004")).toEqual({
+    value: ended,
+    version: 1,
+  });
 });
 
 it("ends a running one that expired, without its tokens, keys or Session", async () => {
