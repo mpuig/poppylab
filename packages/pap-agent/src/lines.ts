@@ -1183,6 +1183,17 @@ export const LINES = {
     fr: (p) =>
       `${p.name ?? "L'entreprise"} a répondu HTTP ${p.status}${p.facts}. Je n'ai rien relancé ; voyez l'Inspector.`,
   }),
+  /** A new proposal with no place to keep it (`ProposalsFull`). */
+  proposalsFull: line<{ name?: string | undefined }>({
+    en: (p) =>
+      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there is an approval already sent whose outcome isn't known. Nothing was done. Retry those approvals, or check ${p.name ?? "the Company"}'s own records, then ask again.`,
+    es: (p) =>
+      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o mira los registros de ${p.name ?? "la empresa"}, y vuelve a pedirlo.`,
+    ca: (p) =>
+      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions ja enviades de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o mira els registres de ${p.name ?? "l'empresa"}, i torna-ho a demanar.`,
+    fr: (p) =>
+      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation déjà envoyée dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou vérifiez les registres de ${p.name ?? "l'entreprise"}, puis redemandez.`,
+  }),
   chatFailed: line({
     en: () =>
       "That didn't go through. Check the Company is running and the selected provider is configured, or try Protocol demo.",

@@ -30,7 +30,11 @@ import {
   type Approval,
 } from "@poppy-lab/pap-client";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
-import { outcomeUnknown, recordOperation } from "./operation-store";
+import {
+  outcomeUnknown,
+  ProposalsFull,
+  recordOperation,
+} from "./operation-store";
 import type { Connection, Operation } from "./runtime";
 
 /** One conversation's read position and state. */
@@ -203,7 +207,9 @@ export function conversationSession(connection: Connection, options: Options) {
               op = recordOperation(connection, operation, {
                 conversation: { endpoint: options.endpoint, id: read.id },
               });
-            } catch {
+            } catch (error) {
+              // Read, but with nowhere to keep it: the turn says so (§7).
+              if (error instanceof ProposalsFull) throw error;
               note = `Offered an operation ${agentName()} couldn't read. Nothing was done.`;
               result.approval = { status: "invalid", note };
             }

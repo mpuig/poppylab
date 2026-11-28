@@ -32,6 +32,7 @@ import {
 import { languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
+import { ProposalsFull } from "./operation-store";
 import { spokenText } from "./spoken";
 import { json } from "./web";
 
@@ -76,9 +77,12 @@ export async function severalTurn(
   }
   conversation.calls++;
   const calls: Call[] = [];
+  const stop: { full?: { connection: Connection; error: ProposalsFull } } =
+    {};
   const tools = parts.map((part) =>
     recording(part, calls, (c, error) => {
       scope.failure = { connection: c, error };
+      if (error instanceof ProposalsFull) stop.full ??= { connection: c, error };
     }),
   );
   if (provider === "demo") {
@@ -144,7 +148,15 @@ export async function severalTurn(
         ),
       ].join("\n\n"),
     },
-  );
+  ).catch((error: unknown) => {
+    throw stop.full?.error ?? error;
+  });
+  // A proposal with nowhere to keep it ends the turn with the agent's own
+  // words, whatever the model went on to say (`ProposalsFull`).
+  if (stop.full) {
+    scope.failure = stop.full;
+    throw stop.full.error;
+  }
   return severalAnswer(turn, at, text, calls, false);
 }
 

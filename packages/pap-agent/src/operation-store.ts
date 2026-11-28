@@ -55,14 +55,39 @@ export function recordOperation(
       : {}),
   };
   const ops = (connection.operations ??= {});
+  // Bounded, newest last. An approval whose outcome is unknown is never
+  // dropped to make room (§7): it stays until its outcome is known.
+  const settled = Object.keys(ops).filter(
+    (id) => id !== op.operation_id && !mustReconcile(ops[id]!),
+  );
+  const over = Object.keys(ops).length + (previous ? 0 : 1) - MAX_OPERATIONS;
+  if (!previous && over > settled.length) throw new ProposalsFull();
+  for (const id of settled.slice(0, Math.max(0, over))) delete ops[id];
   ops[op.operation_id] = op;
-  // Bounded, newest last.
-  for (const key of Object.keys(ops).slice(
-    0,
-    Math.max(0, Object.keys(ops).length - 20),
-  ))
-    delete ops[key];
   return op;
+}
+
+/** How many proposals a connection keeps. */
+export const MAX_OPERATIONS = 20;
+/**
+ * An operation the agent has to find out about before anything new is
+ * approved for its action (§7): an approval of it was sent, and what came
+ * of it isn't known.
+ */
+const mustReconcile = (op: Operation) => op.state === "uncertain";
+
+/**
+ * A new proposal with nowhere to keep it: every place a connection has
+ * for proposals holds an approval whose outcome isn't known yet, and none
+ * of those may be forgotten (§7). Nothing was recorded, and nothing was
+ * performed: the Company only proposed it.
+ */
+export class ProposalsFull extends Error {
+  readonly code = "proposals_full";
+  constructor() {
+    super("Proposals full: every one kept has an unknown outcome");
+    this.name = "ProposalsFull";
+  }
 }
 
 /**

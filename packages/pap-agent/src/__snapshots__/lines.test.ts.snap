@@ -752,6 +752,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "The $88.00 change at Lantern Noodle Bar n'est plus là, donc rien n'a été refusé.",
     },
   ],
+  "proposalsFull": [
+    {
+      "ca": "Lantern Noodle Bar ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions ja enviades de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o mira els registres de Lantern Noodle Bar, i torna-ho a demanar.",
+      "en": "Lantern Noodle Bar offered a new change, but I can't hold it for your approval yet: every proposal I keep there is an approval already sent whose outcome isn't known. Nothing was done. Retry those approvals, or check Lantern Noodle Bar's own records, then ask again.",
+      "es": "Lantern Noodle Bar ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o mira los registros de Lantern Noodle Bar, y vuelve a pedirlo.",
+      "fr": "Lantern Noodle Bar a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation déjà envoyée dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou vérifiez les registres de Lantern Noodle Bar, puis redemandez.",
+    },
+    {
+      "ca": "L'empresa ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions ja enviades de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o mira els registres de l'empresa, i torna-ho a demanar.",
+      "en": "The Company offered a new change, but I can't hold it for your approval yet: every proposal I keep there is an approval already sent whose outcome isn't known. Nothing was done. Retry those approvals, or check the Company's own records, then ask again.",
+      "es": "La empresa ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o mira los registros de la empresa, y vuelve a pedirlo.",
+      "fr": "L'entreprise a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation déjà envoyée dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou vérifiez les registres de l'entreprise, puis redemandez.",
+    },
+  ],
   "readGone": [
     {
       "ca": "El que vaig llegir amb el teu compte allà ja no apareix aquí.",
