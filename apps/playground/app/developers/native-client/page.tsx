@@ -274,7 +274,11 @@ request.userVerificationPreference = .required`)}
               &quot;approve the Lantern one&quot;. The agent&apos;s code, never
               the model, reads a short answer to the question just asked; any
               other message drops the question and goes on as a message. A voice
-              client sends a spoken &quot;yes&quot; the same way, as text.
+              client sends a spoken &quot;yes&quot; the same way, as text. A yes
+              to a sign-in, in words or with its <code>signin</code> choice,
+              starts it at once: the turn&apos;s result carries{" "}
+              <code>signIn</code> with the Company&apos;s page, to open as you
+              would a sign-in link.
             </p>
 
             <h2 id="voice">Hear the answer as it is written</h2>
@@ -379,11 +383,13 @@ session.start()`)}
               link replaces it.
             </p>
             <p>
-              When a request stopped for the sign-in, the agent asks once it is
-              done whether to go on with it, and sends nothing until the person
-              says so. The question comes on the events as a{" "}
-              <code>message</code> with a <code>resume</code> choice; the person
-              presses it or says &quot;yes&quot; within 30 minutes.
+              When a request stopped for the sign-in, the agent picks it up once
+              it is done. A read goes on by itself: the <code>message</code> on
+              the events says so and carries <code>goOn</code>, an answer to
+              send to {ref("answerChoice", "answers")} at once. A change waits
+              for the person: the message asks, with a <code>resume</code>{" "}
+              choice, and the agent sends nothing until they press it or say
+              &quot;yes&quot; within 30 minutes.
             </p>
 
             <h2 id="proposals">Proposals and decisions</h2>
