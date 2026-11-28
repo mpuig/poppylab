@@ -1,12 +1,10 @@
 import {
-  discoverCompany,
   extensionsHeader,
   POPPY_VERSION,
-  protocolRequest,
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import { companyProfile, FDX_EXTENSION } from "@poppy-lab/pap-core";
-import { agentOrigin } from "./agent-keys";
+import { configuredAgentOrigin } from "./agent-keys";
 import {
   excludedTasksTool,
   feedbackEndpoint,
@@ -22,7 +20,7 @@ import {
   type CompanyEntry,
   type DirectAction,
 } from "./conversations";
-import { localOrigins, proposalsAllowed } from "./deployment";
+import { proposalsAllowed } from "./deployment";
 import { espiConnect } from "./espi-runtime";
 import { fdxConnect, fdxShaped, under } from "./fdx-runtime";
 import { mcpConnect } from "./mcp-runtime";
@@ -34,7 +32,11 @@ import {
   espiEntry,
   fdxEntry,
 } from "./session";
-import { papRequest } from "./transport";
+import {
+  outgoingDiscoverCompany,
+  outgoingProtocolRequest,
+  papRequest,
+} from "./transport";
 import { UserFacingError } from "./user-error";
 
 // Each part of the runtime is a module of its own. This one connects a
@@ -43,9 +45,8 @@ import { UserFacingError } from "./user-error";
 // what they use of the runtime from here too.
 export {
   agentFor,
-  agentOrigin,
   clientFor,
-  clientId,
+  configuredAgentOrigin,
   identity,
   operatorKey,
   userFor,
@@ -98,7 +99,7 @@ export { excludedTasksTool, feedbackTool } from "./company-tasks";
 export type { Addressed } from "./addressed";
 export { tokenResponse } from "./token-response";
 export { recordOperation } from "./operation-store";
-export { localOrigins } from "./deployment";
+export { allowedLocalOrigins } from "./deployment";
 
 /**
  * Connects one Company for a turn: discovery, the Session, the tasks of
@@ -122,9 +123,7 @@ export async function connect(
   shown: CompanyEntry[] = [],
   addressed?: Addressed,
 ): Promise<Record<string, ApiTool>> {
-  const company = await discoverCompany(connection.url, {
-    allowedPrivateOrigins: localOrigins,
-  });
+  const company = await outgoingDiscoverCompany(connection.url);
   connection.company = company;
   const profile = companyProfile(company);
   await ensureSession(connection);
@@ -145,7 +144,7 @@ export async function connect(
       if (item.type !== "openapi") continue;
       const described = under(item.url, listed.base_url)
         ? undefined
-        : await protocolRequest(item.url, {}, localOrigins);
+        : await outgoingProtocolRequest(item.url);
       if (described === undefined || fdxShaped(described, item.url, listed)) {
         trace.push(
           `Not loading ${new URL(item.url).pathname} as API tools · FDX-shaped (${FDX_EXTENSION}), native adapter only`,
@@ -201,7 +200,7 @@ export async function connect(
     isSandbox(new URL(connection.url).origin) &&
     profile.issuer === new URL(connection.url).origin &&
     new URL(api.url).origin === new URL(connection.url).origin;
-  if (sandbox && !agentOrigin.startsWith("https://"))
+  if (sandbox && !configuredAgentOrigin().startsWith("https://"))
     throw new UserFacingError(
       "Set AGENT_PUBLIC_ORIGIN to a publicly reachable HTTPS origin before using Poppy Sandbox Sessions. Do not expose an unprotected playground.",
     );

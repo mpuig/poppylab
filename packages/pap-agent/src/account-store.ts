@@ -14,7 +14,7 @@
  * `sign-in-cookie.ts`), are written with their `expires`, so a store
  * keeps them minutes, not as long as an account.
  *
- * A channel names the store with `configureAccountStorage`; the
+ * A channel supplies `accountStorage` via `configureAgentRuntime`; the
  * playground's is a Durable Object per bucket that outlives the visitor's
  * (`apps/playground/lib/visitor-storage.ts`), and one holding only
  * one-time records goes when they do. Without one, accounts are
@@ -22,19 +22,12 @@
  */
 import { randomBytes } from "node:crypto";
 import { storage, type Backend } from "./runs";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
-const global = globalThis as typeof globalThis & {
-  poppyAccountStorage?: () => Backend;
-  poppyAccountBackend?: Backend;
-};
-/** Where accounts are kept, opened on the first request that needs them. */
-export function configureAccountStorage(open: () => Backend) {
-  global.poppyAccountStorage = open;
-  delete global.poppyAccountBackend;
-}
 export function accountBackend(): Backend {
-  if (!global.poppyAccountStorage) return storage();
-  return (global.poppyAccountBackend ??= global.poppyAccountStorage());
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.accountStorage ?? snapshot.storage ?? storage();
+  return storage();
 }
 
 /** An opaque random ID: 16 bytes, base64url. */

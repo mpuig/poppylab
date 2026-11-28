@@ -19,7 +19,7 @@ vi.mock("./runtime", async (original) => ({
   identity: async () => ({ privateKey: {} }),
   clientFor: () => "https://identity.example/agent/client.json",
   agentFor: () => "https://identity.example",
-  localOrigins: [],
+  allowedLocalOrigins: () => [],
   accountConfiguration: () => ({
     issuer: "https://food.papsandbox.com",
     token_endpoint: "https://food.papsandbox.com/oauth/token",

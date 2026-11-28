@@ -5,7 +5,7 @@
  *
  * Backends (`Backend`): in Node, an in-process map snapshotted to the
  * encrypted vault (local development or a single VPS process); elsewhere
- * the one a channel configures (`configureStorage`), such as the
+ * the `storage` backend a channel supplies via `configureAgentRuntime`, such as the
  * playground's Durable Object per visitor on Workers. Run locking is a
  * compare-and-set on a version, so it holds across Worker isolates.
  */
@@ -21,6 +21,7 @@ import {
   originOf,
 } from "./connections";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
 export type Versioned<T = unknown> = { value: T; version: number };
 export interface Backend {
@@ -374,46 +375,43 @@ function nodeBackend() {
 
 const global = globalThis as typeof globalThis & {
   poppyBackend?: Backend;
-  poppyStorage?: () => Backend;
 };
 /** Replace the backend (tests, a channel with a store of its own). */
 export function configureBackend(backend: Backend) {
   global.poppyBackend = backend;
 }
-/**
- * Where conversations are kept, opened on the first request that needs
- * them: a Worker's bindings are only there while it serves one. The
- * playground keeps them in a Durable Object per visitor
- * (`apps/playground/lib/visitor-storage.ts`); a Node process that
- * configures nothing keeps them in memory and the encrypted vault.
- */
-export function configureStorage(open: () => Backend) {
-  global.poppyStorage = open;
-}
 function backend(): Backend {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) {
+    if (snapshot.storage) return snapshot.storage;
+    if (onWorkers()) unconfigured();
+  }
   return (global.poppyBackend ??=
     // Tests never touch the developer's vault, whatever NODE_ENV they stub.
     process.env.NODE_ENV === "test" || process.env.VITEST
       ? memoryBackend()
-      : global.poppyStorage
-        ? global.poppyStorage()
-        : onWorkers()
-          ? unconfigured()
-          : nodeBackend());
+      : onWorkers()
+        ? unconfigured()
+        : nodeBackend());
 }
 /** The store as configured: for what the core keeps beside conversations. */
 export const storage = () => backend();
 /** A Worker has no file system for the vault: its store has to be named. */
 function unconfigured(): never {
   throw new Error(
-    "No storage for conversations: call configureStorage before the first request.",
+    "No storage for conversations: call configureAgentRuntime before handling requests.",
   );
 }
 
 // ---- Visitor cookie --------------------------------------------------------
-export const secureCookies = () =>
-  (process.env.AGENT_PUBLIC_ORIGIN ?? "").startsWith("https://") &&
-  process.env.NODE_ENV === "production";
+export const secureCookies = () => {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.secureCookies;
+  return (
+    (process.env.AGENT_PUBLIC_ORIGIN ?? "").startsWith("https://") &&
+    process.env.NODE_ENV === "production"
+  );
+};
 export const visitorCookie = () =>
   secureCookies() ? "__Host-poppy_visitor" : "poppy_visitor";
 type CookieStore = {

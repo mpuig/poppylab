@@ -4,7 +4,6 @@
  * reads the Company's public documents with no credential of anyone's, so
  * nothing the conversation holds for another Company is sent.
  */
-import { discoverCompany } from "@poppy-lab/pap-client";
 import {
   addConnection,
   companyName,
@@ -13,6 +12,7 @@ import {
 } from "./connections";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import type { Connection, Run } from "./runtime";
+import { outgoingDiscoverCompany } from "./transport";
 
 /** Why a Company can't be connected, in words the page can show. */
 export type ConnectRefusal = {
@@ -59,7 +59,7 @@ export async function connectCompany(
 ): Promise<Connection | ConnectRefusal> {
   const refusal = connectRefusal(run, url);
   if (refusal) return refusal;
-  const company = await discoverCompany(url, { allowedPrivateOrigins });
+  const company = await outgoingDiscoverCompany(url, { allowedPrivateOrigins });
   const settled = connectRefusal(run, company.requestedUrl);
   if (settled) return settled;
   // What the Company publishes is kept with the conversation, and a

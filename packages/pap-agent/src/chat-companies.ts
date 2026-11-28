@@ -23,7 +23,7 @@ import {
   originOf,
 } from "./connections";
 import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
-import { localOrigins } from "./deployment";
+import { allowedLocalOrigins } from "./deployment";
 import { modelProvider } from "./free-model";
 import { nameable } from "./lab-companies";
 import { languageOf } from "./language";
@@ -169,7 +169,13 @@ export async function chooseCompany(
   if (command) {
     scope.stage = "connect";
     const answered = performed(
-      await performCommand(run, command, lab, localOrigins, confirmed),
+      await performCommand(
+        run,
+        command,
+        lab,
+        [...allowedLocalOrigins()],
+        confirmed,
+      ),
     );
     if (answered) return answered;
   }
@@ -294,7 +300,9 @@ export async function chooseCompany(
     return performed(
       run.connections.length >= MAX_CONNECTIONS
         ? noRoomFor(run, route.connect, lab)
-        : await connectFor(run, route.connect, asked, localOrigins),
+        : await connectFor(run, route.connect, asked, [
+            ...allowedLocalOrigins(),
+          ]),
     );
   }
   if (!run.connections.length) {

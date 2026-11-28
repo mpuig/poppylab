@@ -2,7 +2,6 @@ import {
   identity,
   clientFor,
   agentFor,
-  localOrigins,
   accountConfiguration,
   newSession,
   papRequest,
@@ -13,12 +12,8 @@ import {
 import { connectionForState, originOf } from "./connections";
 import { labCompanies } from "./lab-companies";
 import { APP_SIGN_IN_END, appSignIn, peekAppSignIn } from "./sign-in-cookie";
-import {
-  assertion,
-  proof,
-  protocolRequest,
-  ProtocolError,
-} from "@poppy-lab/pap-client";
+import { outgoingProtocolRequest } from "./transport";
+import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
 import { keepTokenFields, tokenResponse } from "./token-response";
 import { serving } from "./deployment";
 import { acquireRun, releaseRun, runForState } from "./runs";
@@ -217,7 +212,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     const dpop = usesDpop(connection) ? pending.dpop : undefined;
     if (usesDpop(connection) && !dpop) throw Error("Missing DPoP key");
     // §4.2: authorization_code with PKCE and private_key_jwt; no session_id.
-    const raw = (await protocolRequest(
+    const raw = (await outgoingProtocolRequest(
       endpoint,
       {
         method: "POST",
@@ -241,7 +236,6 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
           code_verifier: pending.verifier,
         }).toString(),
       },
-      localOrigins,
       dpop
         ? {
             key: dpop,

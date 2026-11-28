@@ -49,7 +49,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   isAccountCompany: () => true,
   proposalsAllowed: () => true,
   // Fernwick's feedback address is on this machine, as in development.
-  localOrigins: ["http://fernwick.localhost:4500"],
+  allowedLocalOrigins: () => ["http://fernwick.localhost:4500"],
 }));
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";

@@ -7,7 +7,6 @@ vi.mock("./deployment", async (importOriginal) => ({
 import {
   addNeurons,
   admitFreeTurn,
-  configureFreeModel,
   dailyNeurons,
   FREE_LIMITS,
   FREE_NEURONS,
@@ -15,6 +14,12 @@ import {
   neuronsToday,
 } from "./free-model";
 import { configureBackend, memoryBackend } from "./runs";
+import {
+  clearAgentRuntime,
+  configureAgentRuntime,
+  runWithAgentRuntime,
+  withAgentRuntime,
+} from "./runtime-config";
 
 const binding = { run: vi.fn() };
 let answer: Record<string, unknown> = {};
@@ -41,7 +46,19 @@ beforeEach(() => {
       return backend.put(bucket, key, value, expected);
     },
   });
-  configureFreeModel({ binding: () => binding });
+  configureAgentRuntime(() => ({
+    freeModel: {
+      binding,
+      turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || undefined,
+      turnstileSecretKey: process.env.TURNSTILE_SECRET_KEY || undefined,
+      dailyNeurons: process.env.FREE_MODEL_DAILY_NEURONS
+        ? Number(process.env.FREE_MODEL_DAILY_NEURONS)
+        : undefined,
+      paidUsdPerDay: process.env.FREE_MODEL_PAID_USD_PER_DAY
+        ? Number(process.env.FREE_MODEL_PAID_USD_PER_DAY)
+        : undefined,
+    },
+  }));
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
   vi.stubGlobal("fetch", siteverify);
@@ -51,6 +68,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 3 * 86400000) });
 });
 afterEach(() => {
+  clearAgentRuntime();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -60,7 +78,7 @@ const admit = (
   visitor = "visitor-a",
   token = "token",
   from: { ip: string | null; origin: string } = caller,
-) => admitFreeTurn(from, visitor, token, Date.now());
+) => withAgentRuntime(() => admitFreeTurn(from, visitor, token, Date.now()));
 const notice = async (...args: Parameters<typeof admit>) => {
   const admitted = await admit(...args);
   return "notice" in admitted ? admitted.notice : undefined;
@@ -68,14 +86,31 @@ const notice = async (...args: Parameters<typeof admit>) => {
 
 describe("what the free model needs", () => {
   it("is off without the binding, or until both Turnstile keys are set", () => {
-    expect(freeModelStatus()).toEqual({ available: true, siteKey: "site-key" });
+    expect(withAgentRuntime(() => freeModelStatus())).toEqual({
+      available: true,
+      siteKey: "site-key",
+    });
     vi.stubEnv("TURNSTILE_SECRET_KEY", "");
-    expect(freeModelStatus()).toMatchObject({ available: false });
+    expect(withAgentRuntime(() => freeModelStatus())).toMatchObject({
+      available: false,
+    });
     vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
     vi.stubEnv("TURNSTILE_SITE_KEY", "");
-    expect(freeModelStatus()).toMatchObject({ available: false });
-    configureFreeModel({ binding: () => undefined });
-    expect(freeModelStatus()).toMatchObject({
+    expect(withAgentRuntime(() => freeModelStatus())).toMatchObject({
+      available: false,
+    });
+    expect(
+      runWithAgentRuntime(
+        {
+          freeModel: {
+            binding: undefined,
+            turnstileSiteKey: "site-key",
+            turnstileSecretKey: "secret-key",
+          },
+        },
+        () => freeModelStatus(),
+      ),
+    ).toMatchObject({
       reason: expect.stringMatching(
         /^The free model runs only on the deployed site/,
       ),

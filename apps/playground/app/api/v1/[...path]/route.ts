@@ -5,20 +5,20 @@
  * (`/api/v1/openapi.json`, docs/pap-agent.md). The work is the agent
  * core's (`@poppy-lab/pap-agent/api-http`).
  */
-import "@/lib/agent";
+import { withAgentRuntime } from "@/lib/agent";
 import { cookies } from "next/headers";
 import { v1 } from "@poppy-lab/pap-agent/api-http";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  return v1(request, await cookies());
+  return withAgentRuntime(async () => v1(request, await cookies()));
 }
 
 export async function POST(request: Request) {
-  return v1(request, await cookies());
+  return withAgentRuntime(async () => v1(request, await cookies()));
 }
 
 export async function DELETE(request: Request) {
-  return v1(request, await cookies());
+  return withAgentRuntime(async () => v1(request, await cookies()));
 }

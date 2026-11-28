@@ -47,7 +47,7 @@ import {
 } from "./agent-account-http";
 import { sessionOfAccessToken, stillSignedIn } from "./api-sessions";
 import { apiSessionCaller } from "./identity";
-import { serving } from "./deployment";
+import { serving, withAgentRuntime } from "./deployment";
 import openApiDocumentJson from "../openapi.json" with { type: "json" };
 import { readPublicInput } from "./public-input";
 import { storage } from "./runs";
@@ -207,6 +207,10 @@ const bearer = (authorization: string) =>
  * client app's with its bearer token.
  */
 export async function v1(request: Request, cookies: CookieStore) {
+  return withAgentRuntime(() => handleV1(request, cookies));
+}
+
+async function handleV1(request: Request, cookies: CookieStore) {
   const url = new URL(request.url);
   const route = match(request.method, url.pathname);
   if (!route)

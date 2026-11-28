@@ -31,14 +31,34 @@ type Namespace = {
 };
 
 const env = () => getCloudflareContext().env as Record<string, unknown>;
+const stateKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function cachedStateKey(secret: string | undefined): Promise<CryptoKey> {
+  if (!secret) return importStateKey(undefined);
+  let cached = stateKeyCache.get(secret);
+  if (!cached) {
+    cached = importStateKey(secret);
+    cached.catch(() => stateKeyCache.delete(secret));
+    if (stateKeyCache.size >= 4) stateKeyCache.clear();
+    stateKeyCache.set(secret, cached);
+  }
+  return cached;
+}
+
+/** Reads Cloudflare Worker bindings for the active request. */
+export function cloudflareEnv(): Record<string, unknown> {
+  return env();
+}
+
 function durableStorage(binding: string): Backend {
+  const bindings = env();
   const stub = (bucket: string) => {
-    const ns = env()[binding] as Namespace;
+    const ns = bindings[binding] as Namespace;
     return ns.get(ns.idFromName(bucket));
   };
-  const key = importStateKey(
-    typeof env().POPPY_STATE_KEY === "string"
-      ? (env().POPPY_STATE_KEY as string)
+  const key = cachedStateKey(
+    typeof bindings.POPPY_STATE_KEY === "string"
+      ? bindings.POPPY_STATE_KEY
       : undefined,
   );
   key.catch(() => {});
@@ -47,7 +67,13 @@ function durableStorage(binding: string): Backend {
 export const visitorStorage = () => durableStorage("POPPY_VISITORS");
 export const accountStorage = () => durableStorage("POPPY_ACCOUNTS");
 /** The free model's Workers AI binding (`[ai]` in wrangler.toml). */
-export const workersAi = () => env().AI as WorkersAiBinding | undefined;
+export const workersAi = () => {
+  try {
+    return env().AI as WorkersAiBinding | undefined;
+  } catch {
+    return undefined;
+  }
+};
 function plainDurableBackend(
   stub: (visitor: string) => VisitorObject,
 ): Backend {

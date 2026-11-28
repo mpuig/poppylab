@@ -39,18 +39,32 @@ import {
   type Passkey,
 } from "./account-store";
 import { endRevoked } from "./api-sessions";
-import { publicMode } from "./deployment";
+import {
+  configuredPublicOrigin,
+  isHttpsOrigin,
+  publicMode,
+} from "./deployment";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
 /** Who the passkeys are for: this deployment's host and origin. */
 export type RelyingParty = { id: string; origin: string };
 /**
- * In public mode the deployment's configured origin, whatever the
+ * In public mode the deployment's configured HTTPS origin, whatever the
  * request says; elsewhere the request's own (`http://localhost:3991`).
+ * Never falls back to the request origin when public mode is requested.
  */
 export function relyingParty(requestOrigin: string): RelyingParty {
-  const origin = publicMode()
-    ? new URL(process.env.AGENT_PUBLIC_ORIGIN!).origin
-    : new URL(requestOrigin).origin;
+  const snapshot = activeAgentRuntime();
+  const wantsPublic =
+    snapshot?.publicFlag ??
+    (publicMode() || process.env.POPPY_PUBLIC === "true");
+  if (wantsPublic) {
+    const configured = configuredPublicOrigin();
+    if (!isHttpsOrigin(configured))
+      throw new Error("Public mode requires an HTTPS AGENT_PUBLIC_ORIGIN.");
+    return { id: new URL(configured).hostname, origin: configured };
+  }
+  const origin = new URL(requestOrigin).origin;
   return { id: new URL(origin).hostname, origin };
 }
 

@@ -5,8 +5,8 @@
  * it only past Cloudflare Turnstile and within the limits below; any other
  * turn asked of it runs in demo mode, with one line that says why.
  *
- * Configuration: the binding, named by the channel with
- * `configureFreeModel` (on Workers it exists only while a request is
+ * Configuration: the binding, supplied by the channel in `freeModel.binding`
+ * via `configureAgentRuntime` (on Workers it exists only while a request is
  * served); `TURNSTILE_SITE_KEY` (public) and the secret
  * `TURNSTILE_SECRET_KEY`; `FREE_MODEL_DAILY_NEURONS`, the day's cap for
  * all visitors, and `FREE_MODEL_PAID_USD_PER_DAY`, the only way past
@@ -19,6 +19,7 @@ import { publicMode } from "./deployment";
 import type { Language } from "./language";
 import { say, type LineParams } from "./lines";
 import { allow, storage, type Limit } from "./runs";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Caller } from "./web";
 
 const hour = 3600000,
@@ -63,30 +64,30 @@ const TEST_SECRET = "1x0000000000000000000000000000000AA";
 export const modelProvider = (provider: string) =>
   provider === "free" ? "workers-ai" : provider;
 
-const global = globalThis as typeof globalThis & {
-  papFreeModel?: () => WorkersAiBinding | undefined;
-};
-
-/**
- * Names the Workers AI binding. Called once, before the first request; the
- * binding is asked for on each request that needs it.
- */
-export function configureFreeModel(options: {
-  binding: () => WorkersAiBinding | undefined;
-}) {
-  global.papFreeModel = options.binding;
-}
-
 const env = (name: string) =>
   typeof process === "undefined" ? undefined : process.env[name] || undefined;
 
 function binding() {
-  try {
-    return global.papFreeModel?.();
-  } catch {
-    return undefined;
-  }
+  return activeAgentRuntime()?.freeModel.binding;
 }
+
+function turnstileSiteKey() {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.freeModel.turnstileSiteKey;
+  return env("TURNSTILE_SITE_KEY");
+}
+
+function turnstileSecretKey() {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.freeModel.turnstileSecretKey;
+  return env("TURNSTILE_SECRET_KEY");
+}
+
+const nonNegative = (value: number | string | undefined, fallback: number) => {
+  if (value === undefined || value === "") return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
 
 /**
  * Whether the free model can be used here, with the Turnstile site key the
@@ -100,8 +101,8 @@ export function freeModelStatus():
       reason:
         "The free model runs only on the deployed site, where Workers AI is bound. Here, use Demo mode or your own model.",
     };
-  const siteKey = env("TURNSTILE_SITE_KEY");
-  if (!siteKey || !env("TURNSTILE_SECRET_KEY"))
+  const siteKey = turnstileSiteKey();
+  if (!siteKey || !turnstileSecretKey())
     return {
       available: false,
       reason:
@@ -115,17 +116,21 @@ export function freeModelStatus():
  * cap, never past the free allocation unless a paid budget is set.
  */
 export function dailyNeurons() {
-  const number = (name: string, fallback: number) => {
-    const value = Number(env(name) ?? fallback);
-    return Number.isFinite(value) && value >= 0 ? value : fallback;
-  };
-  const paid = number("FREE_MODEL_PAID_USD_PER_DAY", 0) / USD_PER_NEURON;
-  return Math.floor(
-    Math.min(
-      number("FREE_MODEL_DAILY_NEURONS", DEFAULT_DAILY_NEURONS),
-      FREE_NEURONS + paid,
-    ),
-  );
+  const snapshot = activeAgentRuntime();
+  const paidDollars = snapshot
+    ? nonNegative(
+        snapshot.freeModel.paidUsdPerDay ?? snapshot.freeModel.paidUsdPerDayRaw,
+        0,
+      )
+    : nonNegative(env("FREE_MODEL_PAID_USD_PER_DAY"), 0);
+  const configuredDaily = snapshot
+    ? nonNegative(
+        snapshot.freeModel.dailyNeurons ?? snapshot.freeModel.dailyNeuronsRaw,
+        DEFAULT_DAILY_NEURONS,
+      )
+    : nonNegative(env("FREE_MODEL_DAILY_NEURONS"), DEFAULT_DAILY_NEURONS);
+  const paid = paidDollars / USD_PER_NEURON;
+  return Math.floor(Math.min(configuredDaily, FREE_NEURONS + paid));
 }
 
 /** The UTC day, as Workers AI counts its allocation. */
@@ -268,7 +273,7 @@ export async function admitFreeTurn(
 ): Promise<FreeTurn | { notice: string }> {
   const status = freeModelStatus();
   const ai = binding();
-  const secret = env("TURNSTILE_SECRET_KEY");
+  const secret = turnstileSecretKey();
   const notice = (why: LineParams<"freeModel">["why"], count?: number) => ({
     notice: say(language, "freeModel", { why, count }),
   });

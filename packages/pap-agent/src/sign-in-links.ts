@@ -26,8 +26,14 @@ import { accountBackend, takeOnce } from "./account-store";
 import { startSignIn, type Result } from "./api";
 import { heldSession, sessionOfAccessToken } from "./api-sessions";
 import { connectionNamed, originOf } from "./connections";
-import { isAccountCompany, publicMode } from "./deployment";
+import {
+  configuredPublicOrigin,
+  isAccountCompany,
+  isHttpsOrigin,
+  publicMode,
+} from "./deployment";
 import { readConversation } from "./runs";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import { APP_SIGN_IN_END, rememberAppSignIn } from "./sign-in-cookie";
 import {
   browserAccount,
@@ -38,13 +44,23 @@ import {
 } from "./web";
 
 /**
- * In public mode the deployment's configured origin, whatever the request
- * says; elsewhere the request's own.
+ * In public mode the deployment's configured HTTPS origin, whatever the
+ * request says; elsewhere the request's own. Never falls back to the
+ * request origin in public mode.
  */
-const publicOrigin = (fallback: string) =>
-  publicMode()
-    ? new URL(process.env.AGENT_PUBLIC_ORIGIN!).origin
-    : new URL(fallback).origin;
+const publicOrigin = (fallback: string) => {
+  const snapshot = activeAgentRuntime();
+  const wantsPublic =
+    snapshot?.publicFlag ??
+    (publicMode() || process.env.POPPY_PUBLIC === "true");
+  if (wantsPublic) {
+    const configured = configuredPublicOrigin();
+    if (!isHttpsOrigin(configured))
+      throw new Error("Public mode requires an HTTPS AGENT_PUBLIC_ORIGIN.");
+    return configured;
+  }
+  return new URL(fallback).origin;
+};
 
 /** A link works this long after it is asked for. */
 export const SIGN_IN_LINK_MS = 3 * 60000;

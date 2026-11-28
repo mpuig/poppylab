@@ -1,13 +1,10 @@
-import {
-  mcpRequest,
-  mcpResourcePolicy,
-  mcpTools,
-  protocolRequest,
-} from "@poppy-lab/pap-client";
+import { mcpRequest, mcpResourcePolicy, mcpTools } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
-import { localOrigins } from "./deployment";
+import { allowedLocalOrigins } from "./deployment";
 import type { Connection } from "./run-types";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import { sessionHeaders } from "./session";
+import { outgoingProtocolRequest } from "./transport";
 import { UserFacingError } from "./user-error";
 
 /** MCP over Streamable HTTP with a local read-only allowlist (signed out). */
@@ -17,11 +14,20 @@ export async function mcpConnect(
   trace: string[],
 ) {
   const profile = companyProfile(connection.company!);
+  const snapshot = activeAgentRuntime();
   let policies: unknown;
-  try {
-    policies = JSON.parse(process.env.PAP_MCP_READ_TOOLS ?? "{}");
-  } catch {
-    throw Error("Invalid PAP_MCP_READ_TOOLS policy");
+  if (snapshot?.mcpReadTools !== undefined) {
+    policies = snapshot.mcpReadTools;
+  } else {
+    try {
+      policies = JSON.parse(
+        (snapshot
+          ? snapshot.mcpReadToolsRaw
+          : process.env.PAP_MCP_READ_TOOLS) ?? "{}",
+      );
+    } catch {
+      throw Error("Invalid PAP_MCP_READ_TOOLS policy");
+    }
   }
   const approved =
     policies && typeof policies === "object" && !Array.isArray(policies)
@@ -50,7 +56,7 @@ export async function mcpConnect(
     metadataUrl.search = "";
     metadataUrl.hash = "";
     mcpResourcePolicy(
-      await protocolRequest(metadataUrl.href, {}, localOrigins),
+      await outgoingProtocolRequest(metadataUrl.href),
       url,
       profile.issuer,
     );
@@ -69,7 +75,7 @@ export async function mcpConnect(
           },
           body: JSON.stringify(body),
         },
-        localOrigins,
+        [...allowedLocalOrigins()],
       ),
   });
   if (!Object.keys(tools).length)

@@ -9,70 +9,97 @@ import {
 import { isLocalCompany, LOCAL_AGENT_ORIGIN } from "@poppy-lab/pap-core";
 import type { JWK } from "jose";
 import type { Connection } from "./run-types";
+import { activeAgentRuntime } from "./runtime-snapshot";
 
-export const agentOrigin = (
-  process.env.AGENT_PUBLIC_ORIGIN ?? LOCAL_AGENT_ORIGIN
-).replace(/\/$/, "");
-if (
-  new URL(agentOrigin).origin !== agentOrigin ||
-  !["https:", "http:"].includes(new URL(agentOrigin).protocol)
-)
-  throw Error(
-    "Invalid AGENT_PUBLIC_ORIGIN: use an origin without credentials, path, query or fragment",
-  );
-export const clientId = `${agentOrigin}/agent/client.json`;
+/**
+ * The agent's configured public origin for the active request (falling back
+ * to `AGENT_PUBLIC_ORIGIN` or the local development origin outside a scope).
+ */
+export function configuredAgentOrigin(): string {
+  const snapshot = activeAgentRuntime();
+  const raw =
+    (snapshot ? snapshot.publicOrigin : process.env.AGENT_PUBLIC_ORIGIN) ??
+    LOCAL_AGENT_ORIGIN;
+  const normalized = raw.replace(/\/$/, "");
+  const parsed = new URL(normalized);
+  if (
+    parsed.origin !== normalized ||
+    !["https:", "http:"].includes(parsed.protocol)
+  )
+    throw Error(
+      "Invalid AGENT_PUBLIC_ORIGIN: use an origin without credentials, path, query or fragment",
+    );
+  return normalized;
+}
 export function agentFor(connection: Connection) {
   return isLocalCompany(new URL(connection.url).origin)
     ? LOCAL_AGENT_ORIGIN
-    : agentOrigin;
+    : configuredAgentOrigin();
 }
 export function clientFor(connection: Connection) {
   return `${agentFor(connection)}/agent/client.json`;
 }
-let identityPromise: Promise<{ publicKey: JWK; privateKey: JWK }> | undefined;
+type IdentityKeys = { publicKey: JWK; privateKey: JWK };
+const identityByRaw = new Map<string, Promise<IdentityKeys>>();
+let localIdentityPromise: Promise<IdentityKeys> | undefined;
 /**
  * §5.3: the Web Bot Auth operator key, derived from the identity secret so
  * a deployment needs no other secret. It is not a jwks_uri key and never
  * signs Session JWTs or assertions.
  */
-let operator: Promise<OperatorKey> | undefined;
-export function operatorKey() {
-  return (operator ??= identity().then((keys) =>
-    deriveOperatorKey(Buffer.from(String(keys.privateKey.d), "base64url")),
-  ));
+const operatorBySecret = new Map<string, Promise<OperatorKey>>();
+export async function operatorKey(): Promise<OperatorKey> {
+  const keys = await identity();
+  const secret = String(keys.privateKey.d);
+  let cached = operatorBySecret.get(secret);
+  if (!cached) {
+    cached = deriveOperatorKey(Buffer.from(secret, "base64url"));
+    if (operatorBySecret.size >= 8) operatorBySecret.clear();
+    operatorBySecret.set(secret, cached);
+  }
+  return cached;
 }
 
 /**
  * The jwks_uri key: signs only delegations and client assertions (§4.1,
- * §5.2). A deployment sets `POPPY_IDENTITY` (a Worker secret); otherwise a
- * local key file is created once.
+ * §5.2). A deployment sets `POPPY_IDENTITY` (a Worker secret, passed through
+ * the request snapshot); otherwise a local key file is created once.
  */
-export function identity() {
-  return (identityPromise ??= (async () => {
-    if (process.env.POPPY_IDENTITY) {
-      const parsed = JSON.parse(process.env.POPPY_IDENTITY) as {
-        publicKey?: JWK;
-        privateKey?: JWK;
-      };
-      if (
-        parsed.publicKey?.kty !== "EC" ||
-        "d" in parsed.publicKey ||
-        !parsed.privateKey?.d
-      )
-        throw Error("Invalid POPPY_IDENTITY");
-      return parsed as { publicKey: JWK; privateKey: JWK };
+export function identity(): Promise<IdentityKeys> {
+  const snapshot = activeAgentRuntime();
+  const raw = snapshot ? snapshot.identity : process.env.POPPY_IDENTITY;
+  if (raw) {
+    let cached = identityByRaw.get(raw);
+    if (!cached) {
+      cached = (async () => {
+        const parsed = JSON.parse(raw) as {
+          publicKey?: JWK;
+          privateKey?: JWK;
+        };
+        if (
+          parsed.publicKey?.kty !== "EC" ||
+          "d" in parsed.publicKey ||
+          !parsed.privateKey?.d
+        )
+          throw Error("Invalid POPPY_IDENTITY");
+        return parsed as IdentityKeys;
+      })();
+      cached.catch(() => identityByRaw.delete(raw));
+      if (identityByRaw.size >= 8) identityByRaw.clear();
+      identityByRaw.set(raw, cached);
     }
-    if (onWorkers()) throw Error("Set the POPPY_IDENTITY secret");
+    return cached;
+  }
+  if (onWorkers())
+    return Promise.reject(Error("Set the POPPY_IDENTITY secret"));
+  return (localIdentityPromise ??= (async () => {
     const { mkdir, readFile, writeFile } = await import("node:fs/promises");
     const path = await import("node:path");
     const directory = stateDirectory();
     const filename = path.join(directory, "identity.json");
     await mkdir(directory, { recursive: true, mode: 0o700 });
     try {
-      return JSON.parse(await readFile(filename, "utf8")) as {
-        publicKey: JWK;
-        privateKey: JWK;
-      };
+      return JSON.parse(await readFile(filename, "utf8")) as IdentityKeys;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }

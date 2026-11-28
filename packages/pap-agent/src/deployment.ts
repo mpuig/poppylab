@@ -6,41 +6,71 @@
  */
 import { isLocalCompany, LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
 import { isSandbox } from "./company-policy";
+import {
+  activeAgentRuntime,
+  configureAgentRuntime,
+  isHttpsOrigin,
+  parseAccountOrigins,
+  runWithAgentRuntime,
+  withAgentRuntime,
+  type AgentRuntimeConfig,
+  type FreeModelRuntimeConfig,
+} from "./runtime-config";
 
-export const localOrigins: string[] =
-  process.env.NODE_ENV === "development" &&
-  process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
+export {
+  configureAgentRuntime,
+  isHttpsOrigin,
+  runWithAgentRuntime,
+  withAgentRuntime,
+  type AgentRuntimeConfig,
+  type FreeModelRuntimeConfig,
+};
+
+/** Local development Company origins allowed for the active request. */
+export function allowedLocalOrigins(): readonly string[] {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.localOrigins;
+  return process.env.NODE_ENV === "development" &&
+    process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
     ? [...LOCAL_COMPANY_ORIGINS]
     : [];
+}
+
+/** Configured public origin for the active request, if any. */
+export function configuredPublicOrigin(): string | undefined {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.publicOrigin;
+  return process.env.AGENT_PUBLIC_ORIGIN;
+}
 
 /** Public mode needs an HTTPS identity; it never trusts a plain-HTTP one. */
-export const publicMode = () =>
-  process.env.POPPY_PUBLIC === "true" &&
-  (process.env.AGENT_PUBLIC_ORIGIN ?? "").startsWith("https://");
-export const serving = () =>
-  process.env.NODE_ENV === "development" || publicMode();
+export const publicMode = () => {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.publicMode;
+  return (
+    process.env.POPPY_PUBLIC === "true" &&
+    isHttpsOrigin(process.env.AGENT_PUBLIC_ORIGIN)
+  );
+};
+export const serving = () => {
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.serving;
+  return process.env.NODE_ENV === "development" || publicMode();
+};
 
 /** Exact HTTPS origins of test Companies trusted for sign-in and proposals. */
 export function accountOrigins(): string[] {
-  return (process.env.PAP_ACCOUNT_ORIGINS ?? "")
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .filter((o) => {
-      try {
-        const u = new URL(o);
-        return u.protocol === "https:" && u.origin === o;
-      } catch {
-        return false;
-      }
-    });
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return [...snapshot.accountOrigins];
+  return parseAccountOrigins(process.env.PAP_ACCOUNT_ORIGINS);
 }
 /** Companies this Poppy may sign in to. */
 export const isAccountCompany = (origin: string) =>
   isSandbox(origin) ||
-  (isLocalCompany(origin) && localOrigins.includes(origin)) ||
+  (isLocalCompany(origin) && allowedLocalOrigins().includes(origin)) ||
   accountOrigins().includes(origin);
 /** Companies whose proposals may become approval cards (still Operations v3 only). */
 export const proposalsAllowed = (origin: string) =>
   isSandbox(origin) ||
-  (isLocalCompany(origin) && localOrigins.includes(origin)) ||
+  (isLocalCompany(origin) && allowedLocalOrigins().includes(origin)) ||
   accountOrigins().includes(origin);

@@ -9,6 +9,7 @@
 import { onWorkers } from "@poppy-lab/pap-client";
 import { BROWSER_MS, sessionOfCookie } from "./api-sessions";
 import { secureCookies, visitorOf } from "./runs";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import { signInCookie, signInCookieOptions } from "./sign-in-cookie";
 import { UserFacingError } from "./user-error";
 
@@ -51,7 +52,12 @@ const HEADER_NAME = /^[a-z0-9-]+$/i;
  */
 export const clientAddress = (request: Request): string | null => {
   if (onWorkers()) return request.headers.get("cf-connecting-ip");
-  const header = process.env.POPPY_TRUSTED_PROXY_HEADER?.trim();
+  const snapshot = activeAgentRuntime();
+  const header = (
+    snapshot
+      ? snapshot.trustedProxyHeader
+      : process.env.POPPY_TRUSTED_PROXY_HEADER
+  )?.trim();
   if (!header || !HEADER_NAME.test(header)) return null;
   const last = request.headers
     .get(header)
@@ -166,8 +172,8 @@ export async function browserCaller(
     authentic: request.headers.get("origin") === url.origin,
     origin: url.origin,
     localDev:
-      process.env.NODE_ENV === "development" &&
-      ["localhost", "127.0.0.1"].includes(url.hostname),
+      (activeAgentRuntime()?.nodeEnv ?? process.env.NODE_ENV) ===
+        "development" && ["localhost", "127.0.0.1"].includes(url.hostname),
     ip: clientAddress(request),
     signIns: cookieSignIns(cookies),
   };
