@@ -11,7 +11,6 @@ import {
   keepCompanies,
   performCommand,
   swapCompanies,
-  swapWhich,
   typedAnswer,
   type Answer,
   type Performed,
@@ -21,6 +20,7 @@ import {
   companyName as nameOf,
   connectionAt,
   MAX_CONNECTIONS,
+  MAX_TURN_COMPANIES,
   originOf,
 } from "./connections";
 import type { Nameable } from "./company-names";
@@ -198,25 +198,22 @@ export async function chooseCompany(
       (already
         ? nameable(already, lab)
         : { url: askedAbout ? swapping : at, name: nameOf({ url: at }) });
-    // The very swap Iris asked about: the User's answer confirms it.
+    // The very swap Iris asked about, with what removing that Company
+    // takes with it: the User's answer confirms it. A pick from the list
+    // of "Choose another" confirms nothing yet.
     const asked =
       askedAbout &&
+      !removing!.which &&
       decided.swap.remove !== undefined &&
       answers(removing!, [decided.swap.remove]);
     const rest = (askedAbout && removing?.rest) || "";
     scope.stage = "connect";
+    // With room, it is connected at once; without, and no Company named
+    // to remove, Iris asks which.
     const answered = performed(
-      decided.swap.remove === undefined
-        ? swapWhich(run, company, lab, rest)
-        : await swapCompanies(
-            run,
-            decided.swap.remove,
-            company,
-            rest,
-            asked,
-            lab,
-            [...allowedLocalOrigins()],
-          ),
+      await swapCompanies(run, decided.swap.remove, company, rest, asked, lab, [
+        ...allowedLocalOrigins(),
+      ]),
     );
     if (answered) return answered;
   }
@@ -388,6 +385,17 @@ export async function chooseCompany(
       words,
       route.ask.map((c) => choice(run, { company: originOf(c) }, lab)),
     );
+  }
+  if ("tooMany" in route) {
+    // More Companies than one turn works with: Iris says so, and nothing
+    // is sent to any of them.
+    const words = say(languageOf(run), "tooManyAtOnce", {
+      names: route.tooMany.map(nameOf),
+      most: MAX_TURN_COMPANIES,
+    });
+    recordOwn(run, undefined, asked, words, words, typed !== null);
+    run.history = run.history.slice(-10);
+    return own(words);
   }
   scope.connection = route.connection;
   if (route.fallback) scope.fallback = true;

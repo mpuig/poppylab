@@ -33,7 +33,13 @@
  */
 import { agentName } from "./agent";
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { namedBy, plain, pointsAt, type Nameable } from "./company-names";
+import {
+  namedBy,
+  namedFully,
+  plain,
+  pointsAt,
+  type Nameable,
+} from "./company-names";
 import { topicFit } from "./company-topics";
 import {
   companyName,
@@ -264,6 +270,8 @@ export type Routed =
       fallback?: true;
     }
   | { ask: Connection[]; why: "both" | "none" }
+  /** The model says the task needs more Companies than one turn takes. */
+  | { tooMany: Connection[] }
   | {
       connect: LabCompany;
       /** The message was its name and nothing more: nothing else to ask. */
@@ -341,8 +349,8 @@ function modelQuestion(
 
 /**
  * The model's choice: a Company of the question's, by its origin, or
- * several connected ones (`together`, each once, at most
- * `MAX_TURN_COMPANIES`), or `unsure`. Its answer is read strictly, as the
+ * several connected ones (`together`, each once; `tooMany` when they are
+ * more than `MAX_TURN_COMPANIES`), or `unsure`. Its answer is read strictly, as the
  * one line it was asked for; anything else is no answer, and nor is an
  * error or a model that takes too long. Then the names in the message
  * choose.
@@ -353,7 +361,7 @@ async function modelChoice(
   origins: readonly string[],
   together: readonly string[],
   timeout: number,
-): Promise<string | string[] | "unsure" | undefined> {
+): Promise<string | string[] | { tooMany: string[] } | "unsure" | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const answer = await Promise.race([
@@ -372,12 +380,14 @@ async function modelChoice(
       .join(" ");
     if (line === "unsure" || origins.includes(line)) return line;
     const several = line.split(/ +/);
-    return several.length > 1 &&
-      several.length <= MAX_TURN_COMPANIES &&
-      new Set(several).size === several.length &&
-      several.every((origin) => together.includes(origin))
-      ? several
-      : undefined;
+    if (
+      several.length < 2 ||
+      new Set(several).size !== several.length ||
+      !several.every((origin) => together.includes(origin))
+    )
+      return undefined;
+    // More than a turn takes: said so, never cut short or dropped.
+    return several.length > MAX_TURN_COMPANIES ? { tooMany: several } : several;
   } catch {
     return undefined;
   } finally {
@@ -386,14 +396,16 @@ async function modelChoice(
 }
 
 /** One of the Companies a message can name: the conversation's or the lab's. */
-type Named<T> = { item: T; names: Nameable };
+type Named<T> = { item: T; names: Nameable; whole?: boolean };
 
 /**
  * The Companies a message names, by their names or, failing those, by the
- * lab's plain word for their kind ("my bank account"). No other words.
+ * lab's plain word for their kind ("my bank account"). No other words. A
+ * Company outside the lab counts by its whole name only (`whole`): the
+ * word its name begins with can be any word ("Yes Please Pay").
  */
 function namedIn<T>(message: string, companies: readonly Named<T>[]): T[] {
-  const points = companies.map((c) => pointsAt(message, c.names));
+  const points = companies.map((c) => pointsAt(message, c.names, c.whole));
   const by = (how: "name" | "kind") =>
     companies.flatMap((c, i) => (points[i] === how ? [c.item] : []));
   const byName = by("name");
@@ -465,12 +477,27 @@ export async function turnConnection(
   const example = lab.find((c) => c.id === how.example);
   if (example) return labRoute(example);
   // A message that is a Company's name and nothing more ("lantern") is for
-  // that Company, whatever the model would make of it: a connected one, or
-  // one of the lab's, to connect.
-  const alone = namedBy(message, [
-    ...run.connections.map((c) => ({ ...nameable(c, lab), item: c })),
-    ...others.map((c) => ({ ...c, item: c })),
-  ]);
+  // that Company, whatever the model would make of it: one of the lab's,
+  // by the lab's names for it, connected or to connect; or a connected
+  // Company outside the lab by its whole name, never by words it begins
+  // with (a Company called "Yes Please Pay" is no answer to "yes"), and
+  // not when the message is as much a short follow-up of the last turn.
+  const last = lastTurnCompany(run);
+  const byLab = namedBy(
+    message,
+    lab.map((c) => ({ ...c, item: connectionAt(run, c.url) ?? c })),
+  );
+  const outside = run.connections.filter(
+    (c) => !lab.some((l) => originOf(l) === originOf(c)),
+  );
+  const byWhole =
+    last && followsOn(message)
+      ? []
+      : namedFully(
+          message,
+          outside.map((c) => ({ ...nameable(c, lab), item: c })),
+        );
+  const alone = byLab.length ? byLab : byWhole;
   if (alone.length === 1) {
     const { item } = alone[0]!;
     return run.connections.includes(item as Connection)
@@ -483,6 +510,7 @@ export async function turnConnection(
     ...connected.map((c) => ({
       item: c.connection,
       names: nameable(c.connection, lab),
+      whole: outside.includes(c.connection),
     })),
     ...others.map((c) => ({ item: c, names: c })),
   ]);
@@ -496,7 +524,6 @@ export async function turnConnection(
       ? { connect: one as LabCompany }
       : { connection: only, fallback: true };
   }
-  const last = lastTurnCompany(run);
   const among = named.filter((c): c is Connection =>
     run.connections.includes(c as Connection),
   );
@@ -518,6 +545,10 @@ export async function turnConnection(
     const all = chosen.map((origin) => connectionAt(run, origin)!);
     return { connection: all.at(-1)!, also: all.slice(0, -1) };
   }
+  if (chosen && typeof chosen === "object")
+    return {
+      tooMany: chosen.tooMany.map((origin) => connectionAt(run, origin)!),
+    };
   if (chosen && chosen !== "unsure") {
     const at = connectionAt(run, chosen);
     const connect = others.find((c) => originOf(c) === chosen);

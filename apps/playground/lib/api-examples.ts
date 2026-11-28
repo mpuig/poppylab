@@ -353,9 +353,9 @@ export const EXAMPLES = {
         { from: "user", text: "What can you do?" },
         {
           from: "agent",
-          text: "Demo mode runs the examples below, without a model. To ask anything in your own words, press “Use your own model”.",
+          text: "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
           spoken:
-            "Demo mode runs the examples below, without a model. To ask anything in your own words, press “Use your own model”.",
+            "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
           choices: [
             {
               label: "What’s on the menu?",

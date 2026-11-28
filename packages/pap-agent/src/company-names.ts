@@ -65,16 +65,21 @@ const wordSet = (list: string) =>
 /**
  * The words of a text, as names are matched: plain, each as its singular,
  * and an elided article apart from its word ("l'aerolínia", "d'électricité").
- * A possessive is no plural: "the bank's hours" says "banks", as it always
- * did, and names no bank.
+ * A possessive names its owner ("Harborline's rates" is Harborline's);
+ * with `owners` false it is kept as it was said, and no plural either, so
+ * "the bank's hours" says "banks" and points at no kind of company.
  */
-const tokens = (text: string) =>
+const tokens = (text: string, owners = true) =>
   text
     .replace(/(^|[^\p{L}])([ld])['’](?=\p{L})/giu, "$1$2 ")
     .split(/\s+/)
     .flatMap((word) => {
-      const words = plain(word).split(" ").filter(Boolean);
-      return /\p{L}['’]s\P{L}*$/iu.test(word) ? words : words.map(singular);
+      const possessive = /\p{L}['’]s\P{L}*$/iu.test(word);
+      if (possessive && !owners) return plain(word).split(" ").filter(Boolean);
+      return plain(possessive ? word.replace(/['’]s(\P{L}*)$/iu, "$1") : word)
+        .split(" ")
+        .filter(Boolean)
+        .map(singular);
     });
 
 /** Articles and possessives, which say nothing about which Company is meant. */
@@ -144,7 +149,7 @@ const nameWords = (company: Nameable) =>
   new Set(
     names(company)
       .filter((name) => !isHost(name))
-      .flatMap(tokens)
+      .flatMap((name) => tokens(name))
       .filter((word) => !FILLER.has(word)),
   );
 
@@ -165,6 +170,18 @@ export function namedBy<T extends Nameable>(
   return whole.length
     ? whole
     : companies.filter((c) => nameWays(c).includes(words));
+}
+
+/**
+ * The Companies these words are the whole name of, and no shorter way of
+ * saying it: "Yes Please Pay" is named by those three words, never by "yes".
+ */
+export function namedFully<T extends Nameable>(
+  text: string,
+  companies: readonly T[],
+): T[] {
+  const words = said(text);
+  return words ? companies.filter((c) => wholeNames(c).includes(words)) : [];
 }
 
 /**
@@ -210,10 +227,18 @@ export function namedHow<T extends Nameable>(
   };
 }
 
-/** The words of a text, spaced at both ends, to find whole words in. */
+/**
+ * The words of a text, spaced at both ends, to find whole words in: a name
+ * with a possessive's owner ("Lantern's menu"), a kind word without it
+ * ("the bank's hours" is no bank).
+ */
 const within = (text: string) => {
-  const spaced = ` ${tokens(text).join(" ")} `;
-  return (way: string) => spaced.includes(` ${way} `);
+  const named = ` ${tokens(text).join(" ")} `;
+  const kinds = ` ${tokens(text, false).join(" ")} `;
+  return {
+    name: (way: string) => named.includes(` ${way} `),
+    kind: (way: string) => kinds.includes(` ${way} `),
+  };
 };
 
 /**
@@ -227,10 +252,10 @@ export function namedIn<T extends Nameable>(
   companies: readonly T[],
 ): T[] {
   const has = within(text);
-  const byName = companies.filter((c) => nameWays(c).some(has));
+  const byName = companies.filter((c) => nameWays(c).some(has.name));
   return byName.length
     ? byName
-    : companies.filter((c) => kindWays(c).some(has));
+    : companies.filter((c) => kindWays(c).some(has.kind));
 }
 
 /**
@@ -244,10 +269,13 @@ export function namedIn<T extends Nameable>(
 export function pointsAt(
   text: string,
   company: Nameable,
+  /** Only its whole names count: a Company that isn't the lab's. */
+  whole = false,
 ): "name" | "kind" | undefined {
   const has = within(text);
-  if (nameWays(company).some(has)) return "name";
-  return kindWays(company).some(has) ? "kind" : undefined;
+  if ((whole ? wholeNames(company) : nameWays(company)).some(has.name))
+    return "name";
+  return kindWays(company).some(has.kind) ? "kind" : undefined;
 }
 
 /**

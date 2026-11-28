@@ -3,6 +3,10 @@
  * table: the snapshot is the whole of what a User can read from the
  * agent's own code. Facts are the ones given, exactly, in each language.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { LANGUAGES } from "./language";
 import { LINES, say, type LineKey, type LineParams } from "./lines";
@@ -166,6 +170,17 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   swapKept: [lantern],
   noRoomLeft: [{ ...lantern, most: 6 }],
   notConnectedThen: [two],
+  tooManyAtOnce: [
+    {
+      names: [
+        "Lantern Noodle Bar",
+        "Harborline Bank",
+        "Juniper Market",
+        "Fernwick Power & Light",
+      ],
+      most: 3,
+    },
+  ],
   alreadyConnected: [lantern],
   couldntConnect: [lantern],
   connected: [two],
@@ -234,6 +249,29 @@ const SAMPLES_FACTS = [
   "Fernwick Power & Light",
 ];
 
+/**
+ * A control named by its label or where it sits on a page, in each
+ * language: a box, a button, a bar, a link, a tab or a field, below, to
+ * press or click. A voice or another app has none of them.
+ */
+const controlWords = (list: string) =>
+  new RegExp(`(?<!\\p{L})(?:${list})(?!\\p{L})`, "iu");
+const CONTROLS: Record<"en" | "es" | "ca" | "fr", RegExp> = {
+  en: controlWords(
+    "box|boxes|button|buttons|press|click|bar|link|links|below|tab|tabs|field|fields",
+  ),
+  es: controlWords(
+    "cuadro|casilla|botón|botones|pulsa|pulse|clic|barra|enlace|enlaces|abajo|pestaña|pestañas|campo|campos",
+  ),
+  ca: controlWords(
+    "quadre|casella|botó|botons|prem|clica|clic|barra|enllaç|enllaços|sota|pestanya|pestanyes|camp|camps",
+  ),
+  fr: controlWords(
+    "case|bouton|boutons|appuyez|appuie|cliquez|clique|clic|barre|lien|liens|ci-dessous|onglet|onglets|champ|champs",
+  ),
+};
+const here = path.dirname(fileURLToPath(import.meta.url));
+
 const render = (key: LineKey) =>
   LINES[key] as Record<string, (p: unknown) => string>;
 
@@ -271,19 +309,16 @@ describe("the agent's own lines", () => {
     // voice or another app has none: the lines say what to do instead
     // ("say its name", "give me its address"). The facts filled in (a
     // Company's name, "Lantern Noodle Bar") are left out of the check.
-    const words = (list: string) =>
-      new RegExp(`(?<!\\p{L})(?:${list})(?!\\p{L})`, "iu");
-    const controls: Record<string, RegExp> = {
-      en: words("box|boxes|button|buttons|press|click|bar"),
-      es: words("cuadro|casilla|botón|botones|pulsa|pulse|clic|barra"),
-      ca: words("quadre|casella|botó|botons|prem|clica|clic|barra"),
-      fr: words("case|bouton|boutons|appuyez|appuie|cliquez|clique|clic|barre"),
-    };
     // The check itself finds what it is for.
-    expect("type it in the address box").toMatch(controls.en!);
-    expect("Usa el botón de abajo").toMatch(controls.es!);
-    expect("Fes servir el botó de sota").toMatch(controls.ca!);
-    expect("tapez-la dans la barre d'adresse").toMatch(controls.fr!);
+    expect("type it in the address box").toMatch(CONTROLS.en);
+    expect("Open it with the link below").toMatch(CONTROLS.en);
+    expect("is open in a new tab").toMatch(CONTROLS.en);
+    expect("Usa el botón de abajo").toMatch(CONTROLS.es);
+    expect("Ábrela con el enlace").toMatch(CONTROLS.es);
+    expect("Fes servir el botó de sota").toMatch(CONTROLS.ca);
+    expect("en una pestanya nova").toMatch(CONTROLS.ca);
+    expect("tapez-la dans la barre d'adresse").toMatch(CONTROLS.fr);
+    expect("avec le lien ci-dessous").toMatch(CONTROLS.fr);
     const facts = SAMPLES_FACTS;
     for (const key of Object.keys(LINES) as LineKey[])
       for (const params of SAMPLES[key])
@@ -292,8 +327,40 @@ describe("the agent's own lines", () => {
             (text, fact) => text.replaceAll(fact, ""),
             render(key)[language]!(params),
           );
-          expect(line, `${key} (${language})`).not.toMatch(controls[language]!);
+          expect(line, `${key} (${language})`).not.toMatch(CONTROLS[language]);
         }
+  });
+
+  it("and neither do the demo's own words, which are English", () => {
+    // Every string the demo's code writes, read from its source.
+    const files = readdirSync(here).filter((file) =>
+      /^(?:demo-[\w-]+|chat-demo)\.ts$/.test(file),
+    );
+    expect(files).toContain("demo-examples.ts");
+    // Kept only to recognise answers stored before it was reworded.
+    const stored = new Set([
+      "The Company holds a change until you click Approve. ",
+    ]);
+    for (const file of files) {
+      const source = ts.createSourceFile(
+        file,
+        readFileSync(path.join(here, file), "utf8"),
+        ts.ScriptTarget.Latest,
+      );
+      const visit = (node: ts.Node) => {
+        if (
+          (ts.isStringLiteral(node) ||
+            ts.isNoSubstitutionTemplateLiteral(node) ||
+            ts.isTemplateHead(node) ||
+            ts.isTemplateMiddle(node) ||
+            ts.isTemplateTail(node)) &&
+          !stored.has(node.text)
+        )
+          expect(node.text, file).not.toMatch(CONTROLS.en);
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
   });
 
   it("keep the facts they are given, exactly, in every language", () => {

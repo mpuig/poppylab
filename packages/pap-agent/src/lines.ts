@@ -143,13 +143,13 @@ export const LINES = {
   }),
   askUnderway: line<Name>({
     en: (p) =>
-      `Finish signing in on ${p.name}'s own page, in its tab. I never see your password.`,
+      `Finish signing in on ${p.name}'s own page. I never see your password.`,
     es: (p) =>
-      `Termina de iniciar sesión en la página de ${p.name}, en su pestaña. Nunca veo tu contraseña.`,
+      `Termina de iniciar sesión en la página de ${p.name}. Nunca veo tu contraseña.`,
     ca: (p) =>
-      `Acaba d'iniciar sessió a la pàgina de ${p.name}, a la seva pestanya. Mai no veig la teva contrasenya.`,
+      `Acaba d'iniciar sessió a la pàgina de ${p.name}. Mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `Terminez la connexion sur la page de ${p.name}, dans son onglet. Je ne vois jamais votre mot de passe.`,
+      `Terminez la connexion sur la page de ${p.name}. Je ne vois jamais votre mot de passe.`,
   }),
   askLost: line<Name>({
     en: (p) =>
@@ -352,23 +352,23 @@ export const LINES = {
   }),
   signInTabOpen: line<Name & { write: boolean }>({
     en: (p) =>
-      `${p.name}'s own page is open in a new tab${p.write ? " for the change permission" : ""}. Sign in there; I never see your password.`,
+      `I've opened ${p.name}'s own page${p.write ? " for the change permission" : ""}. Sign in there; I never see your password.`,
     es: (p) =>
-      `La página de ${p.name} está abierta en una pestaña nueva${p.write ? " para el permiso de cambios" : ""}. Inicia sesión allí; nunca veo tu contraseña.`,
+      `He abierto la página de ${p.name}${p.write ? " para el permiso de cambios" : ""}. Inicia sesión allí; nunca veo tu contraseña.`,
     ca: (p) =>
-      `La pàgina de ${p.name} és oberta en una pestanya nova${p.write ? " per al permís de canvis" : ""}. Inicia-hi sessió; mai no veig la teva contrasenya.`,
+      `He obert la pàgina de ${p.name}${p.write ? " per al permís de canvis" : ""}. Inicia-hi sessió; mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `La page de ${p.name} est ouverte dans un nouvel onglet${p.write ? " pour l'autorisation de modifier" : ""}. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.`,
+      `J'ai ouvert la page de ${p.name}${p.write ? " pour l'autorisation de modifier" : ""}. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.`,
   }),
   signInTabBlocked: line<Name>({
     en: (p) =>
-      `Your browser didn't open ${p.name}'s page in a new tab. Open it with the link below to sign in; I never see your password.`,
+      `Your browser didn't let me open ${p.name}'s page. Open ${p.name}'s sign-in page yourself to sign in; I never see your password.`,
     es: (p) =>
-      `Tu navegador no ha abierto la página de ${p.name} en una pestaña nueva. Ábrela con el enlace de abajo para iniciar sesión; nunca veo tu contraseña.`,
+      `Tu navegador no me ha dejado abrir la página de ${p.name}. Abre tú la página de inicio de sesión de ${p.name} para iniciar sesión; nunca veo tu contraseña.`,
     ca: (p) =>
-      `El teu navegador no ha obert la pàgina de ${p.name} en una pestanya nova. Obre-la amb l'enllaç de sota per iniciar sessió; mai no veig la teva contrasenya.`,
+      `El teu navegador no m'ha deixat obrir la pàgina de ${p.name}. Obre tu la pàgina d'inici de sessió de ${p.name} per iniciar sessió; mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `Votre navigateur n'a pas ouvert la page de ${p.name} dans un nouvel onglet. Ouvrez-la avec le lien ci-dessous pour vous connecter ; je ne vois jamais votre mot de passe.`,
+      `Votre navigateur ne m'a pas laissé ouvrir la page de ${p.name}. Ouvrez vous-même la page de connexion de ${p.name} pour vous connecter ; je ne vois jamais votre mot de passe.`,
   }),
   signInLink: line<Name>({
     en: (p) => `Open ${p.name}'s sign-in page`,
@@ -751,13 +751,13 @@ export const LINES = {
   }),
   outcomeUnknown: line<Name & { what: string }>({
     en: (p) =>
-      `${capital(p.what)} was approved, but there's no word yet on whether it was carried out. Retry the same approval on its card; I sent nothing new.`,
+      `${capital(p.what)} was approved, but there's no word yet on whether it was carried out. Retry that same approval; I sent nothing new.`,
     es: (p) =>
-      `Se aprobó ${p.what}, pero aún no se sabe si se ha llevado a cabo. Reintenta la misma aprobación desde su tarjeta; no he enviado nada nuevo.`,
+      `Se aprobó ${p.what}, pero aún no se sabe si se ha llevado a cabo. Reintenta esa misma aprobación; no he enviado nada nuevo.`,
     ca: (p) =>
-      `Es va aprovar ${p.what}, però encara no se sap si s'ha fet. Torna a provar la mateixa aprovació des de la seva targeta; no he enviat res de nou.`,
+      `Es va aprovar ${p.what}, però encara no se sap si s'ha fet. Torna a provar aquesta mateixa aprovació; no he enviat res de nou.`,
     fr: (p) =>
-      `L'approbation de ${p.what} a été envoyée, mais on ne sait pas encore si c'est fait. Relancez la même approbation depuis sa carte ; je n'ai rien envoyé de nouveau.`,
+      `L'approbation de ${p.what} a été envoyée, mais on ne sait pas encore si c'est fait. Relancez cette même approbation ; je n'ai rien envoyé de nouveau.`,
   }),
   expired: line<{ what: string } & Done>({
     en: (p) =>
@@ -957,6 +957,16 @@ export const LINES = {
     fr: (p) =>
       `Cette conversation a déjà ${p.most} entreprises et aucune ne peut être retirée pour l'instant, je n'ai donc pas connecté ${p.name}.`,
   }),
+  tooManyAtOnce: line<Names & { most: number }>({
+    en: (p) =>
+      `That needs ${list("en", p.names)} at once, and I work with at most ${p.most} companies in one request, so I haven't sent it anywhere. Ask for it in parts.`,
+    es: (p) =>
+      `Eso necesita a la vez ${list("es", p.names)}, y trabajo con ${p.most} empresas como máximo en una petición, así que no lo he enviado a ninguna parte. Pídelo por partes.`,
+    ca: (p) =>
+      `Això necessita alhora ${list("ca", p.names)}, i treballo amb ${p.most} empreses com a màxim en una petició, així que no ho he enviat enlloc. Demana-ho per parts.`,
+    fr: (p) =>
+      `Cela demande à la fois ${list("fr", p.names)}, et je travaille avec ${p.most} entreprises au plus par demande, je ne l'ai donc envoyé nulle part. Demandez-le en plusieurs fois.`,
+  }),
   notConnectedThen: line<Names>({
     en: (p) => `I haven't connected ${list("en", p.names)}.`,
     es: (p) => `No he conectado ${list("es", p.names)}.`,
@@ -1083,19 +1093,19 @@ export const LINES = {
   noAnswer: line<Names & { did: "nothing" | "read" | "agent" | "proposed" }>({
     en: (p) =>
       p.did === "proposed"
-        ? `${list("en", p.names)} ${p.names.length > 1 ? "have" : "has"} the change ready, and its exact terms wait below for you to approve or decline.`
+        ? `${list("en", p.names)} ${p.names.length > 1 ? "have" : "has"} the change ready, and its exact terms wait for you to approve or decline.`
         : `${{ nothing: "I couldn't put an answer together this time.", read: `I looked this up at ${list("en", p.names)}, but couldn't put an answer together from it.`, agent: `I asked ${list("en", p.names)} about this, but couldn't put an answer together from the reply.` }[p.did]} Ask me again, or tell me in other words what you'd like done.`,
     es: (p) =>
       p.did === "proposed"
-        ? `${list("es", p.names)} ${p.names.length > 1 ? "tienen" : "tiene"} el cambio listo; sus condiciones exactas te esperan abajo para que las apruebes o rechaces.`
+        ? `${list("es", p.names)} ${p.names.length > 1 ? "tienen" : "tiene"} el cambio listo; sus condiciones exactas te esperan para que las apruebes o rechaces.`
         : `${{ nothing: "Esta vez no he podido darte una respuesta.", read: `Lo he consultado en ${list("es", p.names)}, pero no he podido darte una respuesta con eso.`, agent: `Se lo he preguntado a ${list("es", p.names)}, pero no he podido darte una respuesta con lo que ha dicho.` }[p.did]} Pregúntamelo otra vez, o dime con otras palabras qué quieres hacer.`,
     ca: (p) =>
       p.did === "proposed"
-        ? `${list("ca", p.names)} ${p.names.length > 1 ? "tenen" : "té"} el canvi a punt; les condicions exactes t'esperen a sota perquè les aprovis o les rebutgis.`
+        ? `${list("ca", p.names)} ${p.names.length > 1 ? "tenen" : "té"} el canvi a punt; les condicions exactes t'esperen perquè les aprovis o les rebutgis.`
         : `${{ nothing: "Aquest cop no t'he pogut donar una resposta.", read: `Ho he consultat a ${list("ca", p.names)}, però no t'he pogut donar una resposta amb això.`, agent: `Ho he preguntat a ${list("ca", p.names)}, però no t'he pogut donar una resposta amb el que ha dit.` }[p.did]} Torna-m'ho a preguntar, o digues-me amb altres paraules què vols fer.`,
     fr: (p) =>
       p.did === "proposed"
-        ? `${list("fr", p.names)} ${p.names.length > 1 ? "ont" : "a"} préparé la modification ; ses conditions exactes vous attendent ci-dessous pour que vous les approuviez ou les refusiez.`
+        ? `${list("fr", p.names)} ${p.names.length > 1 ? "ont" : "a"} préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.`
         : `${{ nothing: "Je n'ai pas pu vous donner de réponse cette fois.", read: `J'ai consulté ${list("fr", p.names)}, mais je n'ai pas pu en tirer de réponse.`, agent: `J'ai posé la question à ${list("fr", p.names)}, mais je n'ai pas pu tirer de réponse de ce qui a été dit.` }[p.did]} Redemandez-moi, ou dites-moi autrement ce que vous voulez faire.`,
   }),
   noCompanyToAsk: line<Names>({

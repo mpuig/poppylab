@@ -258,7 +258,7 @@ describe("connecting a Company in the User's own language", () => {
       /That's one for Harborline Bank, so I connected it/,
     ],
     [
-      "conéctate con Lantern Noodle Bar",
+      "muéstrame el menú de Lantern Noodle Bar",
       food,
       /Eso es cosa de Lantern Noodle Bar, así que la he conectado/,
     ],

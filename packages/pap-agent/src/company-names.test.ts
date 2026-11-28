@@ -183,9 +183,15 @@ describe("the words a person uses for a Company, where only a Company is meant",
     expect(pointsAt("what's new at the Lantern Noodle Bar?", lantern)).toBe(
       "name",
     );
-    // A possessive is no plural, and one word of a name is what a
-    // request says about what a Company sells.
+    // A possessive names its owner, but is no plural of a kind word; and
+    // one word of a name is what a request says about what a Company sells.
+    expect(pointsAt("what's on Lantern's menu", lantern)).toBe("name");
+    expect(pointsAt("Harborline's rates", harborline)).toBe("name");
     expect(pointsAt("the bank's hours", harborline)).toBeUndefined();
+    // A Company outside the lab, by its whole name only.
+    const yes = { url: "https://a.example", name: "Yes Please Pay" };
+    expect(pointsAt("yes please", yes, true)).toBeUndefined();
+    expect(pointsAt("pay with Yes Please Pay", yes, true)).toBe("name");
     expect(pointsAt("two noodles please", lantern)).toBeUndefined();
     expect(pointsAt("more power", fernwick)).toBeUndefined();
   });

@@ -86,6 +86,9 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
     ["Conecta con Harborline, por favor", "connect", "Harborline Bank"],
     ["Afegeix Northwind", "connect", "Northwind Air"],
     ["ajoute Harborline", "connect", "Harborline Bank"],
+    ["conéctate con Lantern", "connect", "Lantern Noodle Bar"],
+    ["connecta't amb Harborline", "connect", "Harborline Bank"],
+    ["connecte-toi à Northwind", "connect", "Northwind Air"],
   ])("%j: %s %s, after the User confirms", (message, verb, name) => {
     expect(connectCommand(message, { connected: [], lab })).toMatchObject({
       verb,
@@ -520,7 +523,8 @@ describe("the ways a person names one of the lab's Companies after “connect wi
       "Lantern Noodle Bar",
       "",
     ]);
-    // Only after words that are only ever meant for connecting.
+    // Only after words that are only ever meant for connecting, or the
+    // plainest of them in Spanish, Catalan and French.
     expect(read("add shop.example", none)).toBeUndefined();
     expect(read("disconnect from shop.example", none)).toEqual([
       "remove",
@@ -530,7 +534,59 @@ describe("the ways a person names one of the lab's Companies after “connect wi
     for (const no of [
       "connect to e.g",
       "connect to https://user:pw@shop.example",
+      "connect to javascript:alert(1)",
+      "connect to file:///etc/passwd",
     ])
       expect(read(no, none)?.[1], no).toBe("unknown");
+  });
+
+  it.each([
+    // The address is read as one, never for a word of the lab's in it.
+    ["connect to https://bank.example", "https://bank.example"],
+    ["connect to https://shop.example/bank", "https://shop.example/bank"],
+    ["connect to https://harborline.evil", "https://harborline.evil"],
+    ["connect to lantern.example", "https://lantern.example"],
+    ["connect with northwind.example", "https://northwind.example"],
+    ["connect to <https://shop.example>.", "https://shop.example"],
+    ["connect to http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+  ])(
+    "takes “%s” for the address %s and no Company of the lab's",
+    (message, address) => {
+      expect(connectCommand(message, none)).toEqual({
+        verb: "connect",
+        sure: true,
+        companies: [{ url: address, name: new URL(address).host }],
+        rest: "",
+      });
+    },
+  );
+
+  it.each([
+    "conecta con https://shop.example",
+    "conéctate a shop.example",
+    "connecta amb https://shop.example",
+    "connecta't amb shop.example",
+    "connecte-toi à https://shop.example",
+    "ajoute shop.example",
+    // A message that is an address and nothing more.
+    "https://shop.example",
+    "shop.example.",
+  ])("takes “%s” for that address, in any of the four languages", (message) => {
+    expect(connectCommand(message, none)).toMatchObject({
+      verb: "connect",
+      companies: [{ url: "https://shop.example", name: "shop.example" }],
+      rest: "",
+    });
+  });
+
+  it("never reads an address from a model's words, or a name out of one", () => {
+    for (const name of ["https://lantern.example", "lantern.example"])
+      expect(namedCommand("connect", name, none)).toEqual({
+        verb: "connect",
+        sure: true,
+        unknown: name,
+      });
+    // An address alone that isn't one is no request at all.
+    expect(connectCommand("javascript:alert(1)", none)).toBeUndefined();
   });
 });

@@ -75,7 +75,7 @@ it("matches whatever the case, the spaces, the quotes or the last punctuation", 
 it("answers anything else with the examples of the Companies connected", () => {
   const reply = demoGuidedReply(["northwind"]);
   expect(reply.text).toBe(
-    "Demo mode runs the examples below, without a model. To ask anything in your own words, press “Use your own model”.",
+    "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
   );
   expect(reply.choices).toEqual([
     { label: "my upcoming trips", message: "my upcoming trips" },

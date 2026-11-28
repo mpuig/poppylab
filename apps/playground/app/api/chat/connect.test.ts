@@ -1119,6 +1119,115 @@ describe("making room for one more Company, at six", () => {
     expect(other.answer.code).toBe("invalid_answer");
     expect(run.connections).toHaveLength(6);
   });
+
+  it("lets the User choose another for an address they typed, and keeps what else they asked", async () => {
+    const run = await conversation([shop, food, bank, air, power, books]);
+    const asked = await say(
+      "connect to https://travel.example and what do you offer?",
+    );
+    const which = await press(asked.answer.choices[1]);
+    expect(which.answer.text).toBe(
+      "Which company shall I remove to connect travel.example: Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light or Birch Books?",
+    );
+    expect(run.removing).toMatchObject({
+      connect: travel,
+      which: true,
+      rest: "what do you offer?",
+    });
+    // A yes says nothing about which: nothing is removed.
+    expect((await say("yes")).answer.text).not.toMatch(/removed/);
+    expect(run.connections).toHaveLength(6);
+    // Asked again, the pick removes Harborline and connects the address,
+    // then asks the rest of the message there.
+    const again = await press(
+      (await say("connect to https://travel.example and what do you offer?"))
+        .answer.choices[1],
+    );
+    const picked = await press(again.answer.choices[2]);
+    expect(picked.status).toBe(200);
+    expect(picked.answer.before).toMatch(
+      /^I've removed Harborline Bank from this conversation\..* I've connected Acme Travel\./,
+    );
+    expect(picked.answer.from).toEqual({ origin: travel, name: "Acme Travel" });
+    expect(run.connections.map((c) => c.url)).toEqual([
+      shop,
+      food,
+      air,
+      power,
+      books,
+      travel,
+    ]);
+  });
+
+  it("keeps all of them on a no to “which one”", async () => {
+    const run = await conversation([shop, food, bank, air, power, books]);
+    const asked = await say("connect to https://travel.example");
+    await press(asked.answer.choices[1]);
+    expect((await say("no")).answer.text).toBe(
+      "OK, this conversation's companies stay as they are, and I haven't connected travel.example.",
+    );
+    expect(run.connections).toHaveLength(6);
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("connects at once with “Choose another” when there is room by then", async () => {
+    const run = await conversation([food, bank]);
+    const done = await press({ answer: { swap: { connect: shop } } });
+    expect(done.answer.text).toMatch(/^I've connected Juniper Market\./);
+    expect(done.answer).not.toHaveProperty("choices");
+    expect(run.connections.map((c) => c.url)).toEqual([food, bank, shop]);
+  });
+
+  it("says a button for an address is stale once its question is gone, and connects nothing", async () => {
+    const run = await conversation([shop, food, bank, air, power, books]);
+    const asked = await say("connect to https://travel.example");
+    await say("what's new?", modelled);
+    const stale = await press(asked.answer.choices[0]);
+    expect(stale).toEqual({
+      status: 400,
+      answer: {
+        code: "invalid_answer",
+        error:
+          "That question is no longer open, so nothing was removed or connected. To connect that company, give its address again.",
+      },
+    });
+    expect(run.connections).toHaveLength(6);
+  });
+});
+
+describe("an address the User types", () => {
+  it("is read as an address, never for a word of the lab's in it", async () => {
+    const run = await conversation([shop]);
+    discover.mockImplementation(async (url: string) =>
+      discovered(new URL(url).origin, "Bank Example"),
+    );
+    const turn = await say("connect to https://bank.example");
+    expect(turn.answer.text).toMatch(/^I've connected Bank Example\./);
+    expect(discover).toHaveBeenCalledWith("https://bank.example", {
+      allowedPrivateOrigins: [],
+    });
+    expect(run.connections.map((c) => c.url)).toEqual([
+      shop,
+      "https://bank.example",
+    ]);
+  });
+
+  it.each([
+    ["en", "https://travel.example"],
+    ["es", "conecta con https://travel.example"],
+    ["ca", "connecta amb travel.example"],
+    ["fr", "connecte-toi à https://travel.example"],
+  ])(
+    "connects it alone or after the words for connecting (%s)",
+    async (language, message) => {
+      const run = await conversation([shop]);
+      run.language = language as NonNullable<Run["language"]>;
+      const turn = await say(message);
+      expect(turn.answer.mode).toBe("own");
+      expect(run.connections.map((c) => c.url)).toEqual([shop, travel]);
+      expect(model).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("which Company a message is for", () => {

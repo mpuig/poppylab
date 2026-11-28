@@ -100,6 +100,12 @@ export type Removing = {
    * lab's, or an address the User typed. Connected once they are removed.
    */
   connect?: string;
+  /**
+   * Iris asked which of `remove` to remove for `connect` ("Choose
+   * another"): a button answers it, a "no" keeps them all, and a "yes"
+   * says nothing about which.
+   */
+  which?: true;
 };
 
 export type Performed = {
@@ -385,7 +391,7 @@ export function typedAnswer(
   asked: Removing,
 ): { remove: string[] } | { keep: string[] } | undefined {
   const answer = yesOrNo(message, SAYS_REMOVE.yes, SAYS_REMOVE.no);
-  if (answer === "yes") return { remove: asked.remove };
+  if (answer === "yes" && !asked.which) return { remove: asked.remove };
   if (answer === "no") return { keep: asked.remove };
   return undefined;
 }
@@ -657,8 +663,10 @@ export function swapQuestion(
 
 /**
  * "Choose another": which of the conversation's Companies to remove for
- * `company`, with a button for each that can be removed. The rest of the
- * message that asked is no longer asked.
+ * `company`, with a button for each that can be removed. The question is
+ * kept as the removal question is (`Removing.which`), with the Company to
+ * connect, which may be an address the User typed, and what else the
+ * message asked.
  */
 export function swapWhich(
   run: Run,
@@ -670,10 +678,10 @@ export function swapWhich(
   const removable = run.connections.filter((c) => !removalRefusal(c));
   const name = connectName(run, company.url, lab);
   if (!removable.length) return swapQuestion(run, company, rest ?? "", lab);
-  const words = [
-    say(language, "swapWhich", { name, names: removable.map(companyName) }),
-    ...(rest ? [say(language, "restDropped")] : []),
-  ].join(" ");
+  const words = say(language, "swapWhich", {
+    name,
+    names: removable.map(companyName),
+  });
   return {
     say: words,
     told: words,
@@ -682,6 +690,12 @@ export function swapWhich(
     choices: removable.map((c) =>
       choice(run, { swap: { remove: originOf(c), connect: company.url } }, lab),
     ),
+    ask: {
+      remove: removable.map(originOf),
+      connect: company.url,
+      which: true,
+      ...(rest ? { rest } : {}),
+    },
   };
 }
 
@@ -696,7 +710,7 @@ export function swapWhich(
  */
 export async function swapCompanies(
   run: Run,
-  removeOrigin: string,
+  removeOrigin: string | undefined,
   company: Nameable,
   rest: string,
   confirmed: boolean,
@@ -709,6 +723,8 @@ export async function swapCompanies(
   // Room was made, or the Company was connected, since Iris asked.
   if (already || run.connections.length < MAX_CONNECTIONS)
     return connect(run, [company], rest, allowedPrivateOrigins, lab);
+  // None named to remove: Iris asks which.
+  if (removeOrigin === undefined) return swapWhich(run, company, lab, rest);
   const target = connectionAt(run, removeOrigin);
   if (!target) return swapQuestion(run, company, rest, lab);
   const removal = await remove(

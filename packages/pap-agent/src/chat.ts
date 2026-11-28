@@ -47,6 +47,7 @@ import {
   companyRef,
   connectionAt,
   connectionNamed,
+  MAX_CONNECTIONS,
   newConnection,
   originOf,
 } from "./connections";
@@ -330,7 +331,9 @@ async function reply(
       return refuse({
         code: "invalid_answer",
         error:
-          "That button is for a company the lab doesn't list. To connect another company, give its address in a message.",
+          pressed && "swap" in pressed
+            ? "That question is no longer open, so nothing was removed or connected. To connect that company, give its address again."
+            : "That button is for a company the lab doesn't list. To connect another company, give its address in a message.",
       });
     // A conversation with no Company yet is for a page that can show one
     // and let the User choose its Companies. A page that shows one
@@ -399,12 +402,16 @@ async function reply(
             !!run.removing &&
             answers(run.removing, pressed.remove) &&
             !!run.removing.rest) ||
-          // A swap Iris asked about, and the rest of the message after it.
+          // A swap Iris asked about, with the rest of the message to ask
+          // once the Company is connected; not "Choose another" at a full
+          // conversation, which only asks which.
           ("swap" in pressed &&
-            pressed.swap.remove !== undefined &&
+            (pressed.swap.remove !== undefined ||
+              run.connections.length < MAX_CONNECTIONS) &&
             !!run.removing?.connect &&
-            answers(run.removing, [pressed.swap.remove]) &&
-            !!run.removing.rest)
+            !!run.removing.rest &&
+            originOf({ url: run.removing.connect }) ===
+              originOf({ url: pressed.swap.connect }))
         : !typedOnly);
     if (provider === "free" && typedOnly) provider = "demo";
     if (provider === "free" && needsModel) {

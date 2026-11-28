@@ -137,7 +137,9 @@ const said = (routed: Routed) =>
     ? routed.connection.company!.document.organization.name
     : "connect" in routed
       ? `connect ${routed.connect.name}`
-      : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+      : "tooMany" in routed
+        ? "too many"
+        : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
 /** A model that gives no answer in time, as a slow reasoning model did. */
 const slow: AskModel = () => new Promise<string>(() => {});
 

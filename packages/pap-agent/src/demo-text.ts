@@ -208,12 +208,12 @@ export function notSentReply(
   const reason = notSent(value);
   if (!reason) return undefined;
   if (reason === "sign_in")
-    return `This needs your account at ${company}, and you are not signed in. ${agentName()} didn't send this request to the Company, and asks you below to sign in; it can then go on with it.`;
+    return `This needs your account at ${company}, and you are not signed in. ${agentName()} didn't send this request to the Company, and asks you next to sign in; it can then go on with it.`;
   const missing = (value as Json).missing;
   return Array.isArray(missing) &&
     missing.some((scope) => typeof scope === "string" && changes(scope))
-    ? `This needs the change permission, which your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you below for that permission; it can then go on with it.`
-    : `This needs a permission your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you below for it; it can then go on with it.`;
+    ? `This needs the change permission, which your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you next for that permission; it can then go on with it.`
+    : `This needs a permission your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you next for it; it can then go on with it.`;
 }
 
 /** How the demo words a change the Company holds for the User's approval. */
@@ -273,7 +273,7 @@ export function readable(value: unknown): string {
   // §7): nothing is held for a new approval. The note that says so is
   // hidden with the other bookkeeping, so it is said here.
   if (value.status === "outcome_unknown")
-    return `The company offered this change again, but an approval for it was already sent and its outcome is unknown. Nothing new is waiting for your approval. Press “Retry the same approval” on its card, or check the company's own records to see whether it was made.${typeof value.summary === "string" ? `\n${value.summary}` : ""}`;
+    return `The company offered this change again, but an approval for it was already sent and its outcome is unknown. Nothing new is waiting for your approval. Retry that same approval, or check the company's own records to see whether it was made.${typeof value.summary === "string" ? `\n${value.summary}` : ""}`;
   if (typeof value.error === "string")
     return `The company answered with an error: ${value.error.replace(/_/g, " ")}${typeof value.message === "string" ? ` (${value.message})` : ""}.`;
   const out = lines(value, undefined, 0);

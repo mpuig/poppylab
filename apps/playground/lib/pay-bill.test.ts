@@ -303,7 +303,7 @@ describe("Pay my Fernwick bill from checking, in demo mode", () => {
     const turn = await say();
     expect(turn.data).toMatchObject({ from: harbor, operations: [] });
     expect(turn.data.text).toContain(
-      "didn't send it to the Company: your access to this Company doesn't include the permission it needs. Iris asks you below for the change permission",
+      "didn't send it to the Company: your access to this Company doesn't include the permission it needs. Iris asks you next for the change permission",
     );
     // And asks, in its own question, with its button.
     expect(turn.data.question.choices[0].answer).toEqual({
@@ -357,7 +357,7 @@ describe("Pay my Fernwick bill from checking, in demo mode", () => {
       `From Fernwick Power & Light, Iris sent Harborline Bank the bill's amount, ${dollars}, its reference, FPL-2041-7731-202610, and its month, October 2026, in the memo, and nothing else.`,
     );
     expect(turn.data.text).toContain(
-      "The Company holds a change until you click Approve.",
+      "The Company holds the change until you approve it.",
     );
     // The proposal is Harborline's, with the bill's amount and reference.
     expect(turn.data.operations).toHaveLength(1);

@@ -210,10 +210,10 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "askUnderway": [
     {
-      "ca": "Acaba d'iniciar sessió a la pàgina de Lantern Noodle Bar, a la seva pestanya. Mai no veig la teva contrasenya.",
-      "en": "Finish signing in on Lantern Noodle Bar's own page, in its tab. I never see your password.",
-      "es": "Termina de iniciar sesión en la página de Lantern Noodle Bar, en su pestaña. Nunca veo tu contraseña.",
-      "fr": "Terminez la connexion sur la page de Lantern Noodle Bar, dans son onglet. Je ne vois jamais votre mot de passe.",
+      "ca": "Acaba d'iniciar sessió a la pàgina de Lantern Noodle Bar. Mai no veig la teva contrasenya.",
+      "en": "Finish signing in on Lantern Noodle Bar's own page. I never see your password.",
+      "es": "Termina de iniciar sesión en la página de Lantern Noodle Bar. Nunca veo tu contraseña.",
+      "fr": "Terminez la connexion sur la page de Lantern Noodle Bar. Je ne vois jamais votre mot de passe.",
     },
   ],
   "askWrite": [
@@ -508,10 +508,10 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "J'ai posé la question à Lantern Noodle Bar, mais je n'ai pas pu tirer de réponse de ce qui a été dit. Redemandez-moi, ou dites-moi autrement ce que vous voulez faire.",
     },
     {
-      "ca": "Lantern Noodle Bar té el canvi a punt; les condicions exactes t'esperen a sota perquè les aprovis o les rebutgis.",
-      "en": "Lantern Noodle Bar has the change ready, and its exact terms wait below for you to approve or decline.",
-      "es": "Lantern Noodle Bar tiene el cambio listo; sus condiciones exactas te esperan abajo para que las apruebes o rechaces.",
-      "fr": "Lantern Noodle Bar a préparé la modification ; ses conditions exactes vous attendent ci-dessous pour que vous les approuviez ou les refusiez.",
+      "ca": "Lantern Noodle Bar té el canvi a punt; les condicions exactes t'esperen perquè les aprovis o les rebutgis.",
+      "en": "Lantern Noodle Bar has the change ready, and its exact terms wait for you to approve or decline.",
+      "es": "Lantern Noodle Bar tiene el cambio listo; sus condiciones exactas te esperan para que las apruebes o rechaces.",
+      "fr": "Lantern Noodle Bar a préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.",
     },
   ],
   "noChangePermission": [
@@ -716,10 +716,10 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "outcomeUnknown": [
     {
-      "ca": "Es va aprovar the $88.00 change at Lantern Noodle Bar, però encara no se sap si s'ha fet. Torna a provar la mateixa aprovació des de la seva targeta; no he enviat res de nou.",
-      "en": "The $88.00 change at Lantern Noodle Bar was approved, but there's no word yet on whether it was carried out. Retry the same approval on its card; I sent nothing new.",
-      "es": "Se aprobó the $88.00 change at Lantern Noodle Bar, pero aún no se sabe si se ha llevado a cabo. Reintenta la misma aprobación desde su tarjeta; no he enviado nada nuevo.",
-      "fr": "L'approbation de the $88.00 change at Lantern Noodle Bar a été envoyée, mais on ne sait pas encore si c'est fait. Relancez la même approbation depuis sa carte ; je n'ai rien envoyé de nouveau.",
+      "ca": "Es va aprovar the $88.00 change at Lantern Noodle Bar, però encara no se sap si s'ha fet. Torna a provar aquesta mateixa aprovació; no he enviat res de nou.",
+      "en": "The $88.00 change at Lantern Noodle Bar was approved, but there's no word yet on whether it was carried out. Retry that same approval; I sent nothing new.",
+      "es": "Se aprobó the $88.00 change at Lantern Noodle Bar, pero aún no se sabe si se ha llevado a cabo. Reintenta esa misma aprobación; no he enviado nada nuevo.",
+      "fr": "L'approbation de the $88.00 change at Lantern Noodle Bar a été envoyée, mais on ne sait pas encore si c'est fait. Relancez cette même approbation ; je n'ai rien envoyé de nouveau.",
     },
   ],
   "performed": [
@@ -974,24 +974,24 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "signInTabBlocked": [
     {
-      "ca": "El teu navegador no ha obert la pàgina de Lantern Noodle Bar en una pestanya nova. Obre-la amb l'enllaç de sota per iniciar sessió; mai no veig la teva contrasenya.",
-      "en": "Your browser didn't open Lantern Noodle Bar's page in a new tab. Open it with the link below to sign in; I never see your password.",
-      "es": "Tu navegador no ha abierto la página de Lantern Noodle Bar en una pestaña nueva. Ábrela con el enlace de abajo para iniciar sesión; nunca veo tu contraseña.",
-      "fr": "Votre navigateur n'a pas ouvert la page de Lantern Noodle Bar dans un nouvel onglet. Ouvrez-la avec le lien ci-dessous pour vous connecter ; je ne vois jamais votre mot de passe.",
+      "ca": "El teu navegador no m'ha deixat obrir la pàgina de Lantern Noodle Bar. Obre tu la pàgina d'inici de sessió de Lantern Noodle Bar per iniciar sessió; mai no veig la teva contrasenya.",
+      "en": "Your browser didn't let me open Lantern Noodle Bar's page. Open Lantern Noodle Bar's sign-in page yourself to sign in; I never see your password.",
+      "es": "Tu navegador no me ha dejado abrir la página de Lantern Noodle Bar. Abre tú la página de inicio de sesión de Lantern Noodle Bar para iniciar sesión; nunca veo tu contraseña.",
+      "fr": "Votre navigateur ne m'a pas laissé ouvrir la page de Lantern Noodle Bar. Ouvrez vous-même la page de connexion de Lantern Noodle Bar pour vous connecter ; je ne vois jamais votre mot de passe.",
     },
   ],
   "signInTabOpen": [
     {
-      "ca": "La pàgina de Lantern Noodle Bar és oberta en una pestanya nova. Inicia-hi sessió; mai no veig la teva contrasenya.",
-      "en": "Lantern Noodle Bar's own page is open in a new tab. Sign in there; I never see your password.",
-      "es": "La página de Lantern Noodle Bar está abierta en una pestaña nueva. Inicia sesión allí; nunca veo tu contraseña.",
-      "fr": "La page de Lantern Noodle Bar est ouverte dans un nouvel onglet. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.",
+      "ca": "He obert la pàgina de Lantern Noodle Bar. Inicia-hi sessió; mai no veig la teva contrasenya.",
+      "en": "I've opened Lantern Noodle Bar's own page. Sign in there; I never see your password.",
+      "es": "He abierto la página de Lantern Noodle Bar. Inicia sesión allí; nunca veo tu contraseña.",
+      "fr": "J'ai ouvert la page de Lantern Noodle Bar. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.",
     },
     {
-      "ca": "La pàgina de Lantern Noodle Bar és oberta en una pestanya nova per al permís de canvis. Inicia-hi sessió; mai no veig la teva contrasenya.",
-      "en": "Lantern Noodle Bar's own page is open in a new tab for the change permission. Sign in there; I never see your password.",
-      "es": "La página de Lantern Noodle Bar está abierta en una pestaña nueva para el permiso de cambios. Inicia sesión allí; nunca veo tu contraseña.",
-      "fr": "La page de Lantern Noodle Bar est ouverte dans un nouvel onglet pour l'autorisation de modifier. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.",
+      "ca": "He obert la pàgina de Lantern Noodle Bar per al permís de canvis. Inicia-hi sessió; mai no veig la teva contrasenya.",
+      "en": "I've opened Lantern Noodle Bar's own page for the change permission. Sign in there; I never see your password.",
+      "es": "He abierto la página de Lantern Noodle Bar para el permiso de cambios. Inicia sesión allí; nunca veo tu contraseña.",
+      "fr": "J'ai ouvert la page de Lantern Noodle Bar pour l'autorisation de modifier. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.",
     },
   ],
   "signOutAsk": [
@@ -1132,6 +1132,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "this change",
       "es": "este cambio",
       "fr": "cette modification",
+    },
+  ],
+  "tooManyAtOnce": [
+    {
+      "ca": "Això necessita alhora Lantern Noodle Bar, Harborline Bank, Juniper Market i Fernwick Power & Light, i treballo amb 3 empreses com a màxim en una petició, així que no ho he enviat enlloc. Demana-ho per parts.",
+      "en": "That needs Lantern Noodle Bar, Harborline Bank, Juniper Market and Fernwick Power & Light at once, and I work with at most 3 companies in one request, so I haven't sent it anywhere. Ask for it in parts.",
+      "es": "Eso necesita a la vez Lantern Noodle Bar, Harborline Bank, Juniper Market y Fernwick Power & Light, y trabajo con 3 empresas como máximo en una petición, así que no lo he enviado a ninguna parte. Pídelo por partes.",
+      "fr": "Cela demande à la fois Lantern Noodle Bar, Harborline Bank, Juniper Market et Fernwick Power & Light, et je travaille avec 3 entreprises au plus par demande, je ne l'ai donc envoyé nulle part. Demandez-le en plusieurs fois.",
     },
   ],
   "waitingForYou": [

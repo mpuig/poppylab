@@ -78,6 +78,8 @@ const WORDINGS: Array<{
   verb: "connect" | "remove";
   sure: boolean;
   start: RegExp;
+  /** An address after these words is one, though they aren't `sure`. */
+  addresses?: true;
 }> = [
   {
     verb: "connect",
@@ -98,12 +100,14 @@ const WORDINGS: Array<{
     start: /^(?:disconnect|remove|drop|leave|stop\s+using)\s+/i,
   },
   // The plainest of the same in Spanish, Catalan and French: a name must
-  // follow, and nothing else ("añade 2 gyoza" is about an order).
+  // follow, and nothing else ("añade 2 gyoza" is about an order), or an
+  // address, which can't be about an order.
   {
     verb: "connect",
     sure: false,
+    addresses: true,
     start:
-      /^(?:con[eé]ctame\s+(?:con|a)|conecta(?:\s+(?:con|a))?|a[ñn]ade|agrega|connecta'?m\s+(?:amb|a)|connecta(?:\s+(?:amb|a))?|afegeix|connecte-moi\s+(?:[àa]|avec)|connecte(?:\s+(?:[àa]|avec))?|ajoute)\s+/i,
+      /^(?:con[eé]cta(?:me|te)\s+(?:con|a)|conecta(?:\s+(?:con|a))?|a[ñn]ade|agrega|connecta['’]?(?:m|t)\s+(?:amb|a)|connecta-(?:m|t)\s+(?:amb|a)|connecta(?:\s+(?:amb|a))?|afegeix|connecte-(?:moi|toi)\s+(?:[àa]|avec)|connecte(?:\s+(?:[àa]|avec))?|ajoute)\s+/i,
   },
   {
     verb: "remove",
@@ -203,6 +207,27 @@ function named(words: string, pool: readonly Nameable[], sure: boolean) {
     : undefined;
 }
 
+/** The first word of some words, without the brackets or stop around it. */
+const firstWord = (words: string) =>
+  /^<?(\S+?)>?[.!?,;]*(?=\s|$)/.exec(words.trim());
+
+/**
+ * A host as a person types one: "shop.example", "shop.example:8443/menu",
+ * "127.0.0.1:8080". Not "e.g" or "i.e": a name ends in two letters or more.
+ */
+const HOST =
+  /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:[/?#]\S*)?$/i;
+
+/**
+ * Whether the words begin with an address, or with what is written as one
+ * ("javascript:…", "file:///…"): it is read as an address and nothing else,
+ * never for a name it holds ("https://bank.example" is no bank of the lab's).
+ */
+const addressFirst = (words: string) => {
+  const token = firstWord(words)?.[1] ?? "";
+  return /^[a-z][a-z0-9+.-]*:\S/i.test(token) || HOST.test(token);
+};
+
 /**
  * An address the User typed after "connect with" ("connect to
  * https://shop.example", "connect with shop.example"), as the page's own
@@ -212,13 +237,11 @@ function named(words: string, pool: readonly Nameable[], sure: boolean) {
  * made into one.
  */
 function typedAddress(words: string) {
-  const said = /^<?(\S+?)>?[.!?,;]*(?=\s|$)/.exec(words.trim());
+  const said = firstWord(words);
   const token = said?.[1] ?? "";
   const full = /^https?:\/\//i.test(token)
     ? token
-    : /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/\S*)?$/i.test(token) &&
-        // "e.g", "i.e": a host has a name of two letters or more at the end.
-        /\.[a-z]{2,}(?::\d+)?(?:\/|$)/i.test(token)
+    : HOST.test(token)
       ? `https://${token}`
       : undefined;
   if (!full) return undefined;
@@ -231,15 +254,17 @@ function typedAddress(words: string) {
   if (!/^https?:$/.test(url.protocol) || url.username || url.password)
     return undefined;
   const after = words.trim().slice(said![0].length);
-  const rest = tidy(
-    after.replace(
-      /^\s*(?:[,;]\s*)?(?:and\s+then|and\s+also|and|then)?\s*/i,
-      "",
-    ),
-  );
+  // What else is asked, in the User's words, as after a name.
+  const rest = after
+    .replace(/^\s*(?:[,;]\s*)?(?:and\s+then|and\s+also|and|then)?\s*/i, "")
+    .trim();
   return {
     company: { url: url.href.replace(/\/$/, ""), name: url.host },
-    rest: /^(?:please|thanks|thank you|now)?$/i.test(rest) ? "" : rest,
+    rest: /^(?:please|thanks|thank you|now|por favor|si us plau|s'il (?:te|vous) pla[iî]t)?[.!]*$/i.test(
+      rest,
+    )
+      ? ""
+      : rest,
   };
 }
 
@@ -286,10 +311,37 @@ export function connectCommand(
 ): ConnectCommand | undefined {
   const text = message.trim().replace(polite(), "");
   const pool = namePool(known);
-  for (const { verb, sure, start } of WORDINGS) {
+  // An address the User typed: connected as the page's field for an
+  // address connects it, by discovery. One of the Companies it knows goes
+  // by its own name.
+  const byAddress = (
+    address: NonNullable<ReturnType<typeof typedAddress>>,
+    sure: boolean,
+  ): ConnectCommand => ({
+    verb: "connect",
+    sure,
+    companies: [
+      pool.find((c) => place(c.url) === place(address.company.url)) ??
+        address.company,
+    ],
+    rest: address.rest,
+  });
+  // A message that is an address and nothing more: it can't be about an
+  // order, and is only ever meant for this.
+  const alone = addressFirst(text) ? typedAddress(text) : undefined;
+  if (alone && !alone.rest) return byAddress(alone, true);
+  for (const { verb, sure, start, addresses } of WORDINGS) {
     const begins = start.exec(text);
     if (!begins) continue;
     const words = text.slice(begins[0].length);
+    // After words for connecting, an address is read as an address, never
+    // for a name in it.
+    if (verb === "connect" && (sure || addresses) && addressFirst(words)) {
+      const address = typedAddress(words);
+      if (address) return byAddress(address, sure);
+      const said = tidy(firstWord(words)?.[1] ?? "");
+      return { verb, sure, unknown: said.slice(0, 80) };
+    }
     const found = named(words, pool, sure);
     if (found && "which" in found) return { verb, sure, which: found.which };
     if (found)
@@ -301,20 +353,6 @@ export function connectCommand(
         rest: found.rest,
       };
     if (!sure) continue;
-    // An address, typed by the User after "connect with": connected as the
-    // page's field for an address connects it, by discovery.
-    const address = verb === "connect" ? typedAddress(words) : undefined;
-    if (address)
-      return {
-        verb,
-        sure,
-        // One of the Companies it knows goes by its own name.
-        companies: [
-          pool.find((c) => place(c.url) === place(address.company.url)) ??
-            address.company,
-        ],
-        rest: address.rest,
-      };
     const said = tidy(words.split(NEXT)[0] ?? "");
     return {
       verb,
@@ -345,6 +383,11 @@ export function namedCommand(
   known: Known,
 ): ConnectCommand {
   const sure = verb === "connect";
+  // A model's words are never an address, nor a name read out of one.
+  if (addressFirst(name)) {
+    const said = tidy(name);
+    return { verb, sure, unknown: said.slice(0, 80) };
+  }
   const found = named(name, namePool(known), true);
   if (found && "which" in found) return { verb, sure, which: found.which };
   if (found && !found.rest)
