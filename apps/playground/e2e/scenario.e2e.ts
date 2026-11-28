@@ -29,6 +29,7 @@ const LANTERN = "Lantern Noodle Bar";
 /**
  * The transcript as a list of what it shows, in order: `you: <words>`,
  * `iris` (or `iris?` for one of Iris's questions), `company`, `error`;
+ * `company open|folded` for a Company's own words under Iris's answer;
  * `card <Company> open|folded`; `ask <kind> <Company> open|waiting|done`.
  */
 function rows(page: Page) {
@@ -48,6 +49,8 @@ function rows(page: Page) {
           return /¿|\?$/.test(text) ? "iris?" : "iris";
         return [...e.classList].filter((c) => c !== "message").join(" ");
       }
+      if (e.matches("details.company-original"))
+        return `company ${(e as HTMLDetailsElement).open ? "open" : "folded"}`;
       if (e.matches("details.operation-review"))
         return `card ${company(e.id)} ${(e as HTMLDetailsElement).open ? "open" : "folded"}`;
       if (e.matches(".ask-block")) {
@@ -164,9 +167,14 @@ test("one long conversation keeps everything where it arose", async ({
   // 1. Fernwick ---------------------------------------------------------
   const fernwick: string[] = [];
   await send(page, "¿Qué tarifas tiene Fernwick?");
-  // Iris connects it and says so, its agent answers, then Iris does; the
-  // guide's sign-in follows.
-  fernwick.push("you: ¿Qué tarifas tiene Fernwick?", "iris", "company", "iris");
+  // Iris connects it and says so, then answers, with its agent's own words
+  // folded under the answer; the guide's sign-in follows.
+  fernwick.push(
+    "you: ¿Qué tarifas tiene Fernwick?",
+    "iris",
+    "iris",
+    "company folded",
+  );
   await expectRows(page, [...fernwick, "ask signin Fernwick open"]);
   await expectWaiting(page, 0);
   await expectTalkTo(page, FERNWICK);
@@ -224,14 +232,14 @@ test("one long conversation keeps everything where it arose", async ({
   const lantern: string[] = [];
   await send(page, "¿Qué hay en el menú de Lantern?");
   // With Fernwick connected, Iris connects Lantern, says so, and asks the
-  // question there: its agent answers, then Iris does. This turn, shown
-  // signed out at Lantern while Fernwick is signed in, has to stay where
-  // it is through the sign-in that follows.
+  // question there: Iris answers, its agent's words folded under it. This
+  // turn, shown signed out at Lantern while Fernwick is signed in, has to
+  // stay where it is through the sign-in that follows.
   lantern.push(
     "you: ¿Qué hay en el menú de Lantern?",
     "iris",
-    "company",
     "iris",
+    "company folded",
   );
   await expectRows(page, [...fernwick, ...lantern, "ask signin Lantern open"]);
   await expectWaiting(page, 0);
