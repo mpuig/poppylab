@@ -30,7 +30,12 @@ import {
   type Approval,
 } from "@poppy-lab/pap-client";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
-import { outcomeUnknown, recordOperation } from "./operation-store";
+import {
+  outcomeUnknown,
+  recordOperation,
+  UnchangedProposal,
+  unchangedResult,
+} from "./operation-store";
 import type { Connection, Operation } from "./runtime";
 
 /** One conversation's read position and state. */
@@ -211,9 +216,16 @@ export function conversationSession(connection: Connection, options: Options) {
               op = recordOperation(connection, operation, {
                 conversation: { endpoint: options.endpoint, id: read.id },
               });
-            } catch {
-              note = `Offered an operation ${agentName()} couldn't read. Nothing was done.`;
-              result.approval = { status: "invalid", note };
+            } catch (refused) {
+              if (refused instanceof UnchangedProposal) {
+                // Its before is its after: never a card to approve.
+                note =
+                  "Offered an operation that changes nothing. Nothing was done.";
+                result.approval = unchangedResult();
+              } else {
+                note = `Offered an operation ${agentName()} couldn't read. Nothing was done.`;
+                result.approval = { status: "invalid", note };
+              }
             }
             if (op?.state === "uncertain") {
               // §7: an approval for it is out, so no new proposal was

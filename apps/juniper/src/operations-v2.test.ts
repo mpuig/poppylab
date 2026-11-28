@@ -57,6 +57,29 @@ it("refuses without approval, performs nothing, and repeats the same revision fo
   await x.app.close();
 });
 
+it.each([
+  ["/api/account/delivery-change", { day: "Thursday" }],
+  [
+    "/api/account/delivery-items-change",
+    { product_id: "oranges", quantity: 1 },
+  ],
+  ["/api/account/basket-change", { product_id: "coffee", quantity: 1 }],
+  ["/api/account/basket-change", { product_id: "apples", quantity: 0 }],
+])(
+  "refuses a change to what is already so, and proposes nothing: %s %j",
+  async (url, payload) => {
+    const x = setup();
+    const r = await x.post(url, payload);
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toEqual({
+      error: "no_change",
+      message: expect.stringMatching(/^Nothing to change: .+ already\b/),
+    });
+    expect(x.state.records).toEqual({});
+    await x.app.close();
+  },
+);
+
 it("performs an approved revision once and replays the first response on retries", async () => {
   const x = setup();
   const op = (await x.post("/api/account/checkout", { day: "Saturday" })).json()
