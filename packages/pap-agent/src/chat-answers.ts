@@ -748,7 +748,8 @@ async function answerOpen(
     return read ? onDecision(turn, caller, read, said) : undefined;
   }
   if (open && "correction" in open) {
-    const answer = yesOrNo(written, SAYS_YES.approve);
+    // A plain yes or no: "approve" would answer the proposal, not this.
+    const answer = yesOrNo(written);
     const { approve: ref, rest } = open.correction;
     if (answer === "yes")
       return decide(turn, caller, ref, "decline", said, true, rest);
@@ -1563,8 +1564,7 @@ export function withoutModel(
     !!d && !("decision" in d.read && d.read.rest);
   if (open && "approve" in open)
     return decided(typedDecision(run, open, written, lab));
-  if (open && "correction" in open)
-    return yesOrNo(written, SAYS_YES.approve) === "no";
+  if (open && "correction" in open) return yesOrNo(written) === "no";
   if (open && ("signin" in open || "signout" in open || "invitation" in open))
     if (yesOrNo(written, Object.values(SAYS_YES).flat())) return true;
   if (open && "resume" in open && yesOrNo(written) === "no") return true;
