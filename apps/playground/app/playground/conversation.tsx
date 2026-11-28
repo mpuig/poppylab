@@ -390,7 +390,26 @@ export function Conversation({
     talkingAbout.direct.invitation === null
       ? talkingAbout
       : undefined;
-  const message = (m: Message, index: number) => (
+  // The Company's own words an answer of Iris's was made from: folded
+  // under the answer, still marked as the Company's, open on demand.
+  const message = (m: Message, index: number) =>
+    m.original ? (
+      <details
+        key={`m${index}`}
+        id={`message-${index}`}
+        className="company-original"
+      >
+        <summary>
+          {say(p.language ?? "en", "originalReply", {
+            name: m.from?.name ?? m.author ?? "",
+          })}
+        </summary>
+        {shownMessage(m, index)}
+      </details>
+    ) : (
+      shownMessage(m, index)
+    );
+  const shownMessage = (m: Message, index: number) => (
     <article
       key={`m${index}`}
       id={`message-${index}`}

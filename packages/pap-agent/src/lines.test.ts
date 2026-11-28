@@ -141,6 +141,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   labCompanies: [two],
   whichOneMeant: [two],
   didYouMean: [lantern],
+  originalReply: [lantern],
   offerConnect: [
     { ...lantern, goOn: true },
     { ...lantern, goOn: false },

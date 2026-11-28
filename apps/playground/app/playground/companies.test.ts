@@ -77,15 +77,10 @@ describe("a conversation restored from its transcript", () => {
     const messages = historyToMessages(
       JSON.parse(JSON.stringify(shownTranscript(run))),
     ).map(({ from: _from, ...message }) => message);
+    // Iris's answer first; the Company's agent's words it was made from
+    // folded after it, and its invitation after them, open.
     expect(messages).toEqual([
       { role: "You", text: "My order never arrived" },
-      { role: "Company", author: agent, text: "Sorry to hear that." },
-      {
-        role: "Company",
-        author: company,
-        text: "",
-        note: "Asks to talk with you directly.",
-      },
       {
         role: "Demo",
         text: "Protocol demo (no LLM). Told.",
@@ -98,6 +93,18 @@ describe("a conversation restored from its transcript", () => {
             state: "done",
           },
         ],
+      },
+      {
+        role: "Company",
+        author: agent,
+        text: "Sorry to hear that.",
+        original: true,
+      },
+      {
+        role: "Company",
+        author: company,
+        text: "",
+        note: "Asks to talk with you directly.",
       },
       // Accepting was a button: the question comes first, then Iris's line.
       {
