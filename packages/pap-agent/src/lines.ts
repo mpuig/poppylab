@@ -797,6 +797,13 @@ export const LINES = {
     ca: (p) => `Quina vols dir: ${list("ca", p.names, "or")}?`,
     fr: (p) => `Laquelle voulez-vous dire : ${list("fr", p.names, "or")} ?`,
   }),
+  /** The fold over a Company's own words that an answer was made from. */
+  originalReply: line<Name>({
+    en: (p) => `See ${p.name}'s original reply`,
+    es: (p) => `Ver respuesta original de ${p.name}`,
+    ca: (p) => `Veure la resposta original de ${p.name}`,
+    fr: (p) => `Voir la réponse d'origine de ${p.name}`,
+  }),
   didYouMean: line<Name>({
     en: (p) => `Do you mean ${p.name}?`,
     es: (p) => `¿Te refieres a ${p.name}?`,

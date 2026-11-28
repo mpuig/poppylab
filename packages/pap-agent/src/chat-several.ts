@@ -20,7 +20,7 @@ import {
   type Call,
   type Part,
 } from "./several";
-import { recordTurn } from "./transcript";
+import { newCompanyWords, recordTurn } from "./transcript";
 import { withoutTerms } from "./approval-question";
 import { askAfter, before, freshProposals } from "./chat-answers";
 import {
@@ -176,6 +176,13 @@ function severalAnswer(
     ? JSON.stringify(calls).slice(0, 20000)
     : undefined;
   const steps = severalSteps(parts, trace);
+  // A Company's agent's words the conversation shows already are shown once.
+  for (const part of parts)
+    part.shown.splice(
+      0,
+      part.shown.length,
+      ...newCompanyWords(conversation, part.shown),
+    );
   const content = parts.flatMap((part) =>
     part.shown.map((entry) => ({ ...entry, company: part.ref.origin })),
   );
