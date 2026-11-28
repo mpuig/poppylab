@@ -14,7 +14,14 @@ import {
   signSessionHeader,
 } from "@poppy-lab/pap-client/core";
 import { origin, type setup } from "./test-company.ts";
-import { hash, type BrowserJoin, type CompanyDefinition } from "./types.ts";
+import {
+  emptyBusiness,
+  hash,
+  type BrowserJoin,
+  type CompanyDefinition,
+  type CompanyState,
+  type InitializableState,
+} from "./types.ts";
 
 export const PAGE = "/poppy/browser-session";
 export const AUTHORIZE = `${PAGE}/authorize`;
@@ -152,15 +159,17 @@ export function later(ms: number) {
  * Its logins are kept as every Company keeps them: under `webSessions`, by
  * the hash of the login's cookie.
  */
-export const site: Partial<CompanyDefinition> = {
+type BrowserTestState = {
+  webSessions?: Record<string, { account: string }>;
+  copy?: string;
+  notes?: string[];
+};
+export const site: Partial<CompanyDefinition<BrowserTestState>> = {
   persona: (id) => (id === "elena" || id === "tomas" ? { id } : undefined),
   mount: (app, ctx) => {
-    const logins = (ctx.state.webSessions ??= {}) as Record<
-      string,
-      { account: string }
-    >;
+    const logins = (ctx.state.webSessions ??= {});
     ctx.state.copy ??= randomId();
-    const notes = (ctx.state.notes ??= []) as string[];
+    const notes = (ctx.state.notes ??= []);
     const web = (c: Context) =>
       hash(/\bweb=(\w+)/.exec(c.req.header("cookie") ?? "")?.[1] ?? "");
     // §6: the join's account first, then the browser's own login.
@@ -290,14 +299,16 @@ export async function join(x: Lab, b: Browser, who: Who = {}) {
  * value in place of each parameter: the Company's routes are mounted on an
  * app of their own, with nothing behind them, and listed.
  */
-export function writingRoutes(def: CompanyDefinition) {
+export function writingRoutes<
+  State extends InitializableState<State> = CompanyState,
+>(def: CompanyDefinition<State>) {
   const probe = new Hono();
   const none = () => {
     throw new Error("Only the routes are listed");
   };
   def.mount(probe, {
     sessionFor: none,
-    state: {},
+    state: emptyBusiness<State>(),
     gate: none,
     refused: none,
     grants: { list: () => [], revoke: () => false },

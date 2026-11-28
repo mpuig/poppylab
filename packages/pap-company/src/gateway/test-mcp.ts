@@ -9,7 +9,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { mcpToolsOf } from "./mcp.ts";
 import { setup } from "./test-company.ts";
-import type { CompanyDefinition } from "./types.ts";
+import type {
+  CompanyDefinition,
+  CompanyState,
+  InitializableState,
+} from "./types.ts";
 
 type Json = Record<string, unknown>;
 
@@ -39,7 +43,9 @@ const scopeOf = (r: Response) =>
  * What differs between `def`'s MCP server and its API, one line each, or
  * none. `def` must list the MCP server in `poppy.json` (`MCP_PATH`).
  */
-export async function mcpMismatches(def: CompanyDefinition) {
+export async function mcpMismatches<
+  State extends InitializableState<State> = CompanyState,
+>(def: CompanyDefinition<State>) {
   const x = await setup({}, def);
   const problems: string[] = [];
   const tools = mcpToolsOf(def);

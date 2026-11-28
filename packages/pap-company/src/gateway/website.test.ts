@@ -16,10 +16,11 @@ import type { CompanyDefinition } from "./types.ts";
  * A website that logs a browser in (as Elena, or as `?as=`), says which
  * copy it shows, and lists and disconnects that customer's agents.
  */
-const site: Partial<CompanyDefinition> = {
+type SiteState = { webSessions?: Record<string, string>; copy?: string };
+const site: Partial<CompanyDefinition<SiteState>> = {
   persona: (id) => (id === "elena" || id === "tomas" ? { id } : undefined),
   mount: (app, ctx) => {
-    const logins = (ctx.state.webSessions ??= {}) as Record<string, string>;
+    const logins = (ctx.state.webSessions ??= {});
     ctx.state.copy ??= randomId();
     const web = (c: Context) =>
       /\bweb=(\w+)/.exec(c.req.header("cookie") ?? "")?.[1] ?? "";

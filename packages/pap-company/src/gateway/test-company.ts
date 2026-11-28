@@ -15,7 +15,12 @@ import {
 } from "@poppy-lab/pap-client/core";
 import { createCompany } from "../gateway.ts";
 import { memoryStore } from "../memory.ts";
-import type { CompanyDefinition, Deployment } from "./types.ts";
+import type {
+  CompanyDefinition,
+  CompanyState,
+  Deployment,
+  InitializableState,
+} from "./types.ts";
 
 export const origin = "https://company.test",
   client = "https://agent.test/client.json",
@@ -38,13 +43,15 @@ const company: CompanyDefinition = {
 };
 
 /** `overrides` replace fields of the test Company's definition. */
-export async function setup(
-  deploy: Partial<Deployment> = {},
-  overrides: Partial<CompanyDefinition> = {},
+export async function setup<
+  State extends InitializableState<State> = CompanyState,
+>(
+  deploy: Partial<Deployment<State>> = {},
+  overrides: Partial<CompanyDefinition<State>> = {},
 ) {
   const keys = await createIdentity();
   const dpop = await createIdentity();
-  const store = memoryStore();
+  const store = memoryStore<State>();
   /**
    * A test sets `wait` to hold metadata fetches, so requests interleave, and
    * `other` to answer for a second Personal Agent's documents.
@@ -53,8 +60,8 @@ export async function setup(
     wait?: () => Promise<void>;
     other?: (url: string) => unknown;
   } = {};
-  const app = createCompany(
-    { ...company, ...overrides },
+  const app = createCompany<State>(
+    { ...(company as CompanyDefinition<State>), ...overrides },
     {
       origin,
       store,

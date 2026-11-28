@@ -13,14 +13,14 @@
  * `accountPrefixes`, `requiredScopes`).
  */
 import type { Context, Hono } from "hono";
-import type { CompanyDefinition, GrantView } from "@poppy-lab/pap-company";
+import type { CompanyMountContext, GrantView } from "@poppy-lab/pap-company";
 import {
   accountLast4,
   FICTION_NOTICE,
   type Account,
   type Transaction,
 } from "./data.ts";
-import type { CustomerState } from "./harborline.ts";
+import type { CustomerState, State } from "./harborline.ts";
 import { statementPdf } from "./statement-pdf.ts";
 import { statementsFor, type Statement } from "./statements.ts";
 
@@ -38,8 +38,6 @@ const ACCOUNT_CLUSTERS = [
   "TRANSACTIONS",
   "STATEMENTS",
 ] as const;
-
-type Mount = Parameters<CompanyDefinition["mount"]>[1];
 
 /**
  * Whole cents as a decimal amount, exactly: built from the digits rather
@@ -204,7 +202,7 @@ const page = (offset: number, limit: number, total: number) => ({
 
 export function mountFdx(
   app: Hono,
-  ctx: Mount,
+  ctx: CompanyMountContext<State>,
   { customerFor }: { customerFor: (id: string) => CustomerState },
 ) {
   /**

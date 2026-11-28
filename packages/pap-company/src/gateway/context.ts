@@ -17,14 +17,19 @@ import {
 import { calculateJwkThumbprint } from "jose";
 import {
   BROWSER_SIGN_IN,
+  emptyBusiness,
   hash,
   isChallenge,
   MCP_PATH,
   SHARED_TENANT,
+  type CompanyBase,
   type CompanyDefinition,
+  type CompanyState,
   type Deployment,
   type GatewayState,
+  type InitializableState,
   type RequestSession,
+  type WebSessionsView,
 } from "./types.ts";
 
 /** The longest `client_id` taken, in characters. */
@@ -110,13 +115,15 @@ export function attemptLimit(mine: number, mineMs: number, all: number) {
   };
 }
 
-export function createContext(def: CompanyDefinition, deploy: Deployment) {
+export function createContext<
+  State extends InitializableState<State> = CompanyState,
+>(def: CompanyDefinition<State>, deploy: Deployment<State>) {
   const { origin, store } = deploy;
-  const state: GatewayState = store.value;
+  const state: GatewayState<State> = store.value;
   state.tenants ??= {};
   if (state.business || state.operations) {
     state.tenants[SHARED_TENANT] ??= {
-      business: state.business ?? {},
+      business: state.business ?? emptyBusiness<State>(),
       operations: state.operations ?? {},
       used: 0,
     };
@@ -488,4 +495,15 @@ export function createContext(def: CompanyDefinition, deploy: Deployment) {
     removed: [] as string[],
   };
 }
-export type Ctx = ReturnType<typeof createContext>;
+/** Full gateway context carrying the Company's `State` (used by `createTenancy`). */
+export type MountedCtx<State extends InitializableState<State> = CompanyState> =
+  ReturnType<typeof createContext<State>>;
+/**
+ * Gateway context shared by modules that don't mount business routes:
+ * reads `CompanyBase` (everything except `mount`) and views tenant business
+ * state through `WebSessionsView`. Every `MountedCtx<State>` is assignable
+ * to `Ctx` without `never` or casts.
+ */
+export type Ctx = Omit<MountedCtx<WebSessionsView>, "def"> & {
+  def: CompanyBase;
+};

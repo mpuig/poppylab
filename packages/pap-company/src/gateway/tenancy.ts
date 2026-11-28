@@ -11,18 +11,22 @@ import { randomId } from "@poppy-lab/pap-client/core";
 import { approvals, type OperationRecord } from "../approvals.ts";
 import { activityOf, agentActivity, keepActivity } from "./activity.ts";
 import { browserJoin, joinedBrowser } from "./browser-session.ts";
-import type { Ctx } from "./context.ts";
+import type { MountedCtx } from "./context.ts";
 import { when } from "./feedback.ts";
 import {
+  emptyBusiness,
   hash,
   SHARED_TENANT,
+  type CompanyState,
   type ConversationHandler,
   type Gate,
   type Grant,
   type GrantAccess,
   type GrantView,
+  type InitializableState,
   type Refused,
   type Tenant,
+  type WebSessionsView,
   viewOf,
 } from "./types.ts";
 
@@ -34,7 +38,9 @@ const isAgentTenant = (key: string) =>
 const isReadOnly = (method: string) =>
   method === "GET" || method === "HEAD" || method === "OPTIONS";
 
-export function createTenancy(ctx: Ctx) {
+export function createTenancy<
+  State extends InitializableState<State> = CompanyState,
+>(ctx: MountedCtx<State>) {
   const { def, deploy, origin, state, isolated } = ctx;
   const maxTenants = deploy.maxTenants ?? 500,
     maxBrowserTenants = Math.min(maxTenants, 200),
@@ -154,12 +160,12 @@ export function createTenancy(ctx: Ctx) {
   type Entry = {
     app: Hono;
     engine: ReturnType<typeof approvals>;
-    tenant: Tenant;
+    tenant: Tenant<State>;
     converse?: ConversationHandler;
   };
   const apps = new Map<string, Entry>();
   let guest: Entry | undefined;
-  function mountEntry(key: string, tenant: Tenant): Entry {
+  function mountEntry(key: string, tenant: Tenant<State>): Entry {
     tenant.operations ??= {};
     const kept = (tenant.activity ??= activityOf(tenant.operations));
     const sub = new Hono();
@@ -206,7 +212,7 @@ export function createTenancy(ctx: Ctx) {
    */
   function guestApp() {
     return (guest ??= mountEntry(GUEST_TENANT, {
-      business: {},
+      business: emptyBusiness<State>(),
       operations: {},
       used: 0,
     }));
@@ -251,7 +257,11 @@ export function createTenancy(ctx: Ctx) {
           }
         }
       }
-      tenant = state.tenants[key] = { business: {}, operations: {}, used: now };
+      tenant = state.tenants[key] = {
+        business: emptyBusiness<State>(),
+        operations: {},
+        used: now,
+      };
       ctx.markDirty(request);
     }
     // Persist the idle clock hourly, not on every read.
@@ -275,12 +285,14 @@ export function createTenancy(ctx: Ctx) {
    * connecting an agent doesn't log the customer out of the website, and
    * its own copy is dropped.
    */
-  function follow(request: Request, own: string, to: Tenant) {
+  function follow(request: Request, own: string, to: Tenant<State>) {
     const from = state.tenants[own];
     if (!from || from === to) return;
     const logins = from.business.webSessions;
-    if (logins && typeof logins === "object")
-      Object.assign((to.business.webSessions ??= {}) as object, logins);
+    if (logins && typeof logins === "object") {
+      const target: WebSessionsView = to.business;
+      Object.assign((target.webSessions ??= {}), logins);
+    }
     delete state.tenants[own];
     apps.delete(own);
     ctx.removed.push(own);
@@ -340,10 +352,7 @@ export function createTenancy(ctx: Ctx) {
         createdBrowser &&
         response.status >= 400 &&
         !Object.keys(entry.tenant.operations).length &&
-        !Object.keys(
-          (entry.tenant.business.webSessions as
-            Record<string, unknown> | undefined) ?? {},
-        ).length
+        !Object.keys(entry.tenant.business.webSessions ?? {}).length
       ) {
         delete state.tenants[own!];
         apps.delete(own!);
@@ -366,4 +375,4 @@ export function createTenancy(ctx: Ctx) {
     viewer.run(undefined, () => enter(request).app.fetch(request));
   return { enter, gate, grantOf, mountDispatch, forward };
 }
-export type Tenancy = ReturnType<typeof createTenancy>;
+export type Tenancy = ReturnType<typeof createTenancy<WebSessionsView>>;

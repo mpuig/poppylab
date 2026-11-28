@@ -44,7 +44,12 @@ import {
   mountBrowserGuard,
   mountBrowserSession,
 } from "./gateway/browser-session.ts";
-import type { CompanyDefinition, Deployment } from "./gateway/types.ts";
+import type {
+  CompanyDefinition,
+  CompanyState,
+  Deployment,
+  InitializableState,
+} from "./gateway/types.ts";
 
 export * from "./gateway/types.ts";
 export { addressKey } from "@poppy-lab/pap-client/core";
@@ -63,7 +68,9 @@ export {
   type ActivityItem,
 } from "./gateway/activity.ts";
 
-export function createCompany(def: CompanyDefinition, deploy: Deployment) {
+export function createCompany<
+  State extends InitializableState<State> = CompanyState,
+>(def: CompanyDefinition<State>, deploy: Deployment<State>) {
   const ctx = createContext(def, deploy);
   const app = new Hono();
   mountPersistence(app, ctx);

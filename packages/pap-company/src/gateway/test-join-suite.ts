@@ -19,48 +19,56 @@ import {
   type Lab,
 } from "./test-browser.ts";
 import { client, origin, redirect, setup } from "./test-company.ts";
-import type { CompanyDefinition, Deployment } from "./types.ts";
+import type {
+  CompanyDefinition,
+  CompanyState,
+  Deployment,
+  InitializableState,
+} from "./types.ts";
 
-export type JoinSuite = {
-  company: CompanyDefinition;
-  /** The Company as its scope description names it: "Lantern". */
-  name: string;
-  /** A test customer, and the header its page's script names it with. */
-  account: string;
-  accountHeader: string;
-  /** Every scope of the Company's own that the widest token here has. */
-  scopes: string;
-  /** What its consent form posts besides the gateway's fields. */
-  consent?: Record<string, string>;
-  /**
-   * The parts of the account page an agent's browser sees with a scope:
-   * its name on the page's notice, the scope, the ids of its elements, and
-   * the fields of `/site/state` it fills with what they hold without it.
-   */
-  parts: Array<{
+export type JoinSuite<State extends InitializableState<State> = CompanyState> =
+  {
+    company: CompanyDefinition<State>;
+    /** The Company as its scope description names it: "Lantern". */
     name: string;
-    scope: string;
-    ids: string[];
-    state: Record<string, unknown>;
-  }>;
-  /** Ids only a customer's own browser gets: its controls and its agents. */
-  own: string[];
-  /** Fields of `/site/state` that are the customer's own. */
-  ownState: string[];
-  /** Every route of the website that writes, so a new one is noticed. */
-  writes: Array<[string, string]>;
-};
+    /** A test customer, and the header its page's script names it with. */
+    account: string;
+    accountHeader: string;
+    /** Every scope of the Company's own that the widest token here has. */
+    scopes: string;
+    /** What its consent form posts besides the gateway's fields. */
+    consent?: Record<string, string>;
+    /**
+     * The parts of the account page an agent's browser sees with a scope:
+     * its name on the page's notice, the scope, the ids of its elements, and
+     * the fields of `/site/state` it fills with what they hold without it.
+     */
+    parts: Array<{
+      name: string;
+      scope: string;
+      ids: string[];
+      state: Record<string, unknown>;
+    }>;
+    /** Ids only a customer's own browser gets: its controls and its agents. */
+    own: string[];
+    /** Fields of `/site/state` that are the customer's own. */
+    ownState: string[];
+    /** Every route of the website that writes, so a new one is noticed. */
+    writes: Array<[string, string]>;
+  };
 
 const html = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const modes: Array<[string, Partial<Deployment>]> = [
+const modes: Array<[string, Partial<Omit<Deployment, "store">>]> = [
   ["a copy per visitor", { isolation: "visitor" }],
   ["one copy for everyone", {}],
 ];
 
-export function browserJoinSuite(suite: JoinSuite) {
+export function browserJoinSuite<
+  State extends InitializableState<State> = CompanyState,
+>(suite: JoinSuite<State>) {
   const { company, account } = suite;
-  const lab = (deploy: Partial<Deployment> = { isolation: "visitor" }) =>
+  const lab = (deploy: Partial<Deployment<State>> = { isolation: "visitor" }) =>
     setup(deploy, company);
   /** A sign-in for `scopes` and the browser's own, as the customer allows it. */
   const signIn = async (x: Lab, scopes = suite.scopes, approver?: string) => {

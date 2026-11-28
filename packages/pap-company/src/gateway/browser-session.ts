@@ -326,10 +326,7 @@ export function mountBrowserSession(app: Hono, ctx: Ctx) {
     const saw = !isolated
       ? SHARED_TENANT
       : browser && (state.links?.[browser]?.tenant ?? `browser:${browser}`);
-    const logins = saw
-      ? (state.tenants[saw]?.business.webSessions as
-          Record<string, unknown> | undefined)
-      : undefined;
+    const logins = saw ? state.tenants[saw]?.business.webSessions : undefined;
     if (!saw || !logins || typeof logins !== "object") return [];
     const names: string[] = [];
     for (const [name, value] of cookies(c).slice(0, MAX_COOKIES)) {

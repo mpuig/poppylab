@@ -1,7 +1,9 @@
 import {
   emptyState,
   type Changes,
+  type CompanyState,
   type GatewayState,
+  type InitializableState,
   type Store,
   type Tenant,
 } from "./gateway.ts";
@@ -49,14 +51,17 @@ export const valueBytes = (value: unknown) =>
  * visitors are many). A save that has a value over the bound writes nothing
  * and fails, as one storage refused would.
  */
-export async function splitStore(kv: KeyValue): Promise<Store> {
-  const core = (await kv.get<GatewayState>("state")) ?? emptyState();
+export async function splitStore<
+  State extends InitializableState<State> = CompanyState,
+>(kv: KeyValue): Promise<Store<State>> {
+  const core =
+    (await kv.get<GatewayState<State>>("state")) ?? emptyState<State>();
   // A state saved before the collections had rows of their own has them in
   // `state`; a row, once written, is newer.
-  const value: GatewayState = { ...core, tenants: {} };
+  const value: GatewayState<State> = { ...core, tenants: {} };
   for (const [key, rows] of await kv.list<unknown>({ prefix: ROW }))
     (value as Record<string, unknown>)[key.slice(ROW.length)] = rows;
-  for (const [key, tenant] of await kv.list<Tenant>({ prefix: PREFIX }))
+  for (const [key, tenant] of await kv.list<Tenant<State>>({ prefix: PREFIX }))
     value.tenants[key.slice(PREFIX.length)] = tenant;
   return {
     value,

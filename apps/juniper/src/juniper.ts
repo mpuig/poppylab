@@ -102,11 +102,13 @@ const policies = {
     "Fresh produce issues can be reported within 48 hours for a replacement or refund.",
 };
 
+type State = { commerce?: Commerce };
+
 export function juniperCompany(options: {
   portal: boolean;
   /** On Workers, where only Cloudflare sets `CF-Connecting-IP`. */
   workers?: boolean;
-}): CompanyDefinition {
+}): CompanyDefinition<State> {
   // Outside `mount`, which runs once for each visitor's copy.
   const logins = loginLimit(
     options.workers ? (c) => c.req.header("cf-connecting-ip") ?? "" : undefined,
@@ -138,7 +140,7 @@ export function juniperCompany(options: {
       },
     };
   };
-  const company: CompanyDefinition = {
+  const company = {
     name: "Juniper Market",
     readScope: "poppy:read",
     writeScope: "poppy:write",
@@ -266,18 +268,17 @@ export function juniperCompany(options: {
     landing: (publicOrigin) =>
       homePage(publicOrigin, { products, delivery, policies }),
     pages: {
-      "/for-agents": (publicOrigin) =>
+      "/for-agents": (publicOrigin): string =>
         forAgentsPage(publicOrigin, mcpToolRowsHtml(company)),
       "/how-it-works": (publicOrigin) =>
         howItWorksPage(publicOrigin, guide(publicOrigin)),
     },
     mount(app, ctx) {
-      const business = ctx.state as { commerce?: Commerce };
-      business.commerce ??= { customers: {}, records: {} };
+      ctx.state.commerce ??= { customers: {}, records: {} };
       const commerce = operations(
         app,
         ctx.sessionFor,
-        business.commerce,
+        ctx.state.commerce,
         ctx.gate,
         ctx.activity,
       );
@@ -307,6 +308,6 @@ export function juniperCompany(options: {
       );
       ctx.converse(juniperAgent(commerce, { ...policies, delivery }));
     },
-  };
+  } satisfies CompanyDefinition<State>;
   return company;
 }

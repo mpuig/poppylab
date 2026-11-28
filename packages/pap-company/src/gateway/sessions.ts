@@ -21,7 +21,7 @@ import {
   hash,
   isChallenge,
   SESSION_MS,
-  type CompanyDefinition,
+  type CompanyBase,
   type ExtensionVersion,
   type Token,
 } from "./types.ts";
@@ -95,12 +95,11 @@ export type RouteAnswer =
 const isReadMethod = (method: string) =>
   method === "GET" || method === "HEAD" || method === "OPTIONS";
 
+/** Storage ceiling and live-session cap for `state.sessions`. */
+const MAX_SESSIONS = 2000;
+
 /** The scopes an account route needs, or `undefined` for another route. */
-export const routeScopes = (
-  def: CompanyDefinition,
-  path: string,
-  method: string,
-) =>
+export const routeScopes = (def: CompanyBase, path: string, method: string) =>
   (def.accountPrefixes ?? ["/api/account"]).some((prefix) =>
     path.startsWith(prefix),
   )
@@ -163,19 +162,25 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
       if (isClientBusy(e)) return clientBusyResponse(c);
       return c.json({ error: "invalid_session" }, 400);
     }
-    const now = Date.now();
+    let now = Date.now();
     // §5.3: a Session is named by client_id, sid and User ID; another User
     // ID with a known sid is another Session.
     const sid = hash(
       `${verified.clientId}\n${verified.sessionId}\n${verified.userId}`,
     );
-    let session = state.sessions[sid];
-    // §5.5: an ended Session gets session_ended; the agent starts a new one.
-    if (session && session.expires < now)
-      return c.json({ error: "session_ended" }, 400);
-    // Its Agent ID is fixed when it starts (guides: Sessions).
-    if (session && (session.agent ?? null) !== (verified.agentId ?? null))
-      return c.json({ error: "invalid_session" }, 400);
+    const lookup = (at: number) => {
+      const found = state.sessions[sid];
+      // §5.5: an ended Session gets session_ended; the agent starts a new one.
+      if (found && found.expires < at)
+        return { refused: c.json({ error: "session_ended" }, 400) };
+      // Its Agent ID is fixed when it starts (guides: Sessions).
+      if (found && (found.agent ?? null) !== (verified.agentId ?? null))
+        return { refused: c.json({ error: "invalid_session" }, 400) };
+      return { session: found };
+    };
+    let found = lookup(now);
+    if (found.refused) return found.refused;
+    let session = found.session;
     // §3.3: a route the Company handles only with an extension refuses a
     // request that doesn't declare it, in a JSON body, not as a token error
     // (§7). It comes after the version and the Session, which say what the
@@ -217,7 +222,7 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
         );
       // Errors of the DPoP proof name DPoP only: a Bearer token has none.
       const dpop = { metadata: service.metadata };
-      if (record.binding)
+      if (record.binding) {
         try {
           await ctx.proofOf(
             c.req.header("dpop") ?? "",
@@ -241,6 +246,13 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
             ),
           });
         }
+        // Re-read after awaiting proof verification so concurrent first
+        // requests for the same sid cannot overwrite each other.
+        now = Date.now();
+        found = lookup(now);
+        if (found.refused) return found.refused;
+        session = found.session;
+      }
       // One account per Session: a second one ends it (§5.4).
       if (session?.account && session.account !== record.accountId)
         return c.json({ error: "session_ended" }, 400);
@@ -255,8 +267,19 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     if (!session) {
       for (const [k, v] of Object.entries(state.sessions))
         if (v.expires < now - 86400000) delete state.sessions[k];
-      if (ctx.overShare(Object.values(state.sessions), verified.clientId, 2000))
+      const entries = Object.entries(state.sessions);
+      const live = entries
+        .filter(([, v]) => v.expires >= now)
+        .map(([, v]) => v);
+      if (ctx.overShare(live, verified.clientId, MAX_SESSIONS))
         return c.body(null, 429);
+      if (entries.length >= MAX_SESSIONS) {
+        const expired = entries
+          .filter(([, v]) => v.expires < now)
+          .sort((a, b) => a[1].expires - b[1].expires);
+        for (const [k] of expired.slice(0, entries.length - MAX_SESSIONS + 1))
+          delete state.sessions[k];
+      }
       session = state.sessions[sid] = {
         client: verified.clientId,
         user: verified.userId,
