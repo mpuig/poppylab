@@ -46,6 +46,10 @@ export {
   registrationCredentialSchema,
   sessionPathSchema,
   signInInputSchema,
+  STEP_UP_HEADER,
+  stepUpInputSchema,
+  stepUpOperationSchema,
+  stepUpOptionsInputSchema,
   type AccountOperationContract,
 } from "./accounts.ts";
 export {

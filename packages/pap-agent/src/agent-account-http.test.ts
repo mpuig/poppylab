@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   vi.stubEnv("NODE_ENV", "development");
 });
-import { loadAccount } from "./account-store";
+import { loadAccount, loadSession } from "./account-store";
 import {
   configureLinkingChannel,
   forgetLinkingChannels,
@@ -24,7 +24,7 @@ import { sessionOfAccessToken } from "./api-sessions";
 import { connected } from "./company-fixture";
 import { apiSessionCaller } from "./identity";
 import { channelUser } from "./link-codes";
-import { configureBackend, memoryBackend } from "./runs";
+import { configureBackend, memoryBackend, type Backend } from "./runs";
 import type { Run } from "./runtime";
 import { rememberAppSignIn } from "./sign-in-cookie";
 import { softwareAuthenticator } from "./webauthn-fixture";
@@ -76,11 +76,13 @@ async function call(
     cookies?: Jar;
     token?: string;
     ip?: string;
+    stepUp?: string;
   } = {},
 ) {
   const headers: Record<string, string> = {};
   if (options.origin) headers.origin = options.origin;
   if (options.token) headers.authorization = `Bearer ${options.token}`;
+  if (options.stepUp) headers["poppy-step-up"] = options.stepUp;
   if (options.ip) headers["cf-connecting-ip"] = options.ip;
   if (options.body !== undefined) headers["content-type"] = "application/json";
   const response = await v1(
@@ -152,6 +154,145 @@ async function signIn(
   });
 }
 
+type Authenticator = ReturnType<typeof softwareAuthenticator>;
+type Device = { origin?: string; cookies?: Jar; token?: string; ip?: string };
+type StepUpOperation = "addPasskey" | "removePasskey" | "createLinkCode";
+
+/**
+ * A step-up for `operation`, answered with the authenticator's passkey
+ * (`pick`, or its last): the answer, and `grant` when it was given one.
+ */
+async function stepUp(
+  from: Device,
+  authenticator: Authenticator,
+  operation: StepUpOperation,
+  passkey?: string,
+  answer: Parameters<Authenticator["get"]>[1] = {},
+) {
+  const started = await call("POST", "/account/step-up/options", {
+    ...from,
+    body: { operation, ...(passkey ? { passkey } : {}) },
+  });
+  if (started.status !== 200) return { ...started, grant: undefined };
+  const proved = await call("POST", "/account/step-up", {
+    ...from,
+    body: {
+      ceremony: started.data.ceremony,
+      credential: await authenticator.get(
+        started.data.options as { challenge: string },
+        answer,
+      ),
+    },
+  });
+  return {
+    ...proved,
+    grant: proved.status === 200 ? (proved.data.stepUp as string) : undefined,
+  };
+}
+/** The grant of a step-up that must succeed. */
+async function grant(
+  from: Device,
+  authenticator: Authenticator,
+  operation: StepUpOperation,
+  passkey?: string,
+) {
+  const proved = await stepUp(from, authenticator, operation, passkey);
+  expect(proved.status, JSON.stringify(proved.data)).toBe(200);
+  return proved.grant!;
+}
+/**
+ * Adds a new passkey (`added`, a new authenticator) to the account `from`
+ * is signed in to, stepping up with `proof`'s passkey first.
+ */
+async function addPasskeyWith(
+  from: Device,
+  proof: Authenticator,
+  added = softwareAuthenticator(site),
+  device = "iPhone",
+) {
+  const started = await call("POST", "/account/passkeys/options", {
+    ...from,
+    body: {},
+    stepUp: await grant(from, proof, "addPasskey"),
+  });
+  expect(started.status).toBe(200);
+  const done = await call("POST", "/account/passkeys", {
+    ...from,
+    body: {
+      ceremony: started.data.ceremony,
+      credential: await added.create(
+        started.data.options as Parameters<Authenticator["create"]>[0],
+      ),
+      device,
+    },
+  });
+  expect(done.status).toBe(201);
+  return {
+    authenticator: added,
+    passkey: (done.data.passkey as { id: string }).id,
+    account: done.data.account as { passkeys: Array<{ id: string }> },
+  };
+}
+/** Removes a passkey, stepping up with `proof`'s passkey first. */
+async function removePasskeyWith(
+  from: Device,
+  proof: Authenticator,
+  passkey: string,
+) {
+  return call("DELETE", `/account/passkeys/${passkey}`, {
+    ...from,
+    stepUp: await grant(from, proof, "removePasskey", passkey),
+  });
+}
+
+/**
+ * From now on, deleting a session fails, after the first `spared` (a
+ * store that goes away in the middle of a removal's cleanup).
+ */
+function failSessionDeletes(spared = 0) {
+  let deleted = 0;
+  const failing: Backend = {
+    ...store,
+    remove: async (bucket, key) => {
+      if (key.startsWith("session:") && ++deleted > spared)
+        throw new Error("The store is unavailable");
+      return store.remove(bucket, key);
+    },
+  };
+  configureBackend(failing);
+  return () => configureBackend(store);
+}
+/** The session records the store still holds for the account. */
+const sessionRecords = (account: string) =>
+  [...(store.data.get(`account:${account}`)?.keys() ?? [])].filter((key) =>
+    key.startsWith("session:"),
+  );
+const accountId = (created: { data: Data }) =>
+  (created.data.account as { id: string }).id;
+/**
+ * The next `count` reads of an account answer `stale(account)`, as if
+ * they were made before a write another request is landing; every read
+ * after them sees the store as it is.
+ */
+function staleAccountReads(
+  count: number,
+  stale: (account: { passkeys: Array<{ id: string }> }) => unknown,
+) {
+  let reads = 0;
+  configureBackend({
+    ...store,
+    get: async (bucket, key) => {
+      const entry = await store.get(bucket, key);
+      if (key !== "account" || !entry || ++reads > count) return entry;
+      return {
+        ...entry,
+        value: stale(structuredClone(entry.value) as never),
+      };
+    },
+  });
+  return () => configureBackend(store);
+}
+
 describe("in a browser", () => {
   it("creates an account with a passkey and keeps its session in a cookie, never in the body", async () => {
     const cookies = visitor();
@@ -191,6 +332,8 @@ describe("in a browser", () => {
       ["POST", "/account/claim"],
       ["POST", "/account/link-codes"],
       ["POST", "/account/passkeys/options"],
+      ["POST", "/account/step-up/options"],
+      ["POST", "/account/step-up"],
       ["DELETE", "/account/sessions"],
     ] as const) {
       const refused = await call(method, path, { ...elsewhere, body: {} });
@@ -558,6 +701,30 @@ describe("a company's sign-in from a client app", () => {
     expect((await open(url)).location).toBe(FAILED);
   });
 
+  it("opens nothing once the passkey the device signed in with was removed, even if its session wasn't deleted", async () => {
+    const owner = await app();
+    const lost = await addPasskeyWith(
+      { token: owner.token },
+      owner.authenticator,
+    );
+    const phone = await signIn({}, lost.authenticator);
+    const url = (await link(phone.data.tokens!.accessToken as string)).data
+      .url as string;
+    const restore = failSessionDeletes();
+    expect(
+      (
+        await removePasskeyWith(
+          { token: owner.token },
+          owner.authenticator,
+          lost.passkey,
+        )
+      ).status,
+    ).toBe(200);
+    expect(sessionRecords(accountId(owner))).toHaveLength(2);
+    expect((await open(url)).location).toBe(FAILED);
+    restore();
+  });
+
   it("counts the links asked for, like the account's other requests", async () => {
     const { token } = await app();
     for (let i = 0; i < 20; i++) expect((await link(token)).status).toBe(200);
@@ -614,37 +781,27 @@ describe("devices", () => {
   it("adds and removes passkeys, keeping the last one", async () => {
     const cookies = visitor();
     const created = await create(page(cookies));
-    const started = await call("POST", "/account/passkeys/options", {
-      ...page(cookies),
-      body: {},
-    });
-    const { ceremony, options } = started.data as {
-      ceremony: string;
-      options: Parameters<
-        ReturnType<typeof softwareAuthenticator>["create"]
-      >[0];
-    };
-    const phone = softwareAuthenticator(site);
-    const added = await call("POST", "/account/passkeys", {
-      ...page(cookies),
-      body: {
-        ceremony,
-        credential: await phone.create(options),
-        device: "iPhone",
-      },
-    });
-    expect(added.status).toBe(201);
-    const passkeys = (added.data.account as { passkeys: Array<{ id: string }> })
-      .passkeys;
+    const phone = await addPasskeyWith(page(cookies), created.authenticator);
+    const passkeys = phone.account.passkeys;
     expect(passkeys).toHaveLength(2);
-    const removed = await call(
-      "DELETE",
-      `/account/passkeys/${passkeys[0]!.id}`,
+    const removed = await removePasskeyWith(
       page(cookies),
+      created.authenticator,
+      passkeys[0]!.id,
     );
     expect(removed.status).toBe(200);
     // This browser had signed in with it, so it signs in again.
-    expect((await signIn(page(cookies), phone)).status).toBe(201);
+    expect(cookies.map.has("poppy_account")).toBe(false);
+    expect((await signIn(page(cookies), phone.authenticator)).status).toBe(201);
+    // The last one can't be removed, so no passkey is asked for it.
+    expect(
+      await stepUp(
+        page(cookies),
+        phone.authenticator,
+        "removePasskey",
+        passkeys[1]!.id,
+      ),
+    ).toMatchObject({ status: 409, data: { code: "last_passkey" } });
     const last = await call(
       "DELETE",
       `/account/passkeys/${passkeys[1]!.id}`,
@@ -655,7 +812,7 @@ describe("devices", () => {
     expect((await signIn({}, created.authenticator)).data.code).toBe(
       "passkey_not_verified",
     );
-    expect((await signIn({}, phone)).status).toBe(201);
+    expect((await signIn({}, phone.authenticator)).status).toBe(201);
   });
 
   it("keeps 25 devices signed in, ending the one used least recently for another", async () => {
@@ -680,36 +837,48 @@ describe("devices", () => {
     );
   });
 
+  it("counts only sessions that hold toward the 25: a removed passkey's leftovers take no device's place", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(Date.now() + 5000);
+      expect((await signIn({}, lost.authenticator, `Lost ${i}`)).status).toBe(
+        201,
+      );
+    }
+    const restore = failSessionDeletes();
+    await removePasskeyWith(page(laptop), created.authenticator, lost.passkey);
+    restore();
+    expect(sessionRecords(accountId(created))).toHaveLength(4);
+    // 24 more devices: with the laptop, 25 that hold.
+    for (let i = 0; i < 24; i++) {
+      vi.setSystemTime(Date.now() + 5000);
+      expect(
+        (await signIn({}, created.authenticator, `Phone ${i}`)).status,
+      ).toBe(201);
+    }
+    expect((await call("GET", "/account", { cookies: laptop })).status).toBe(
+      200,
+    );
+    expect(sessionRecords(accountId(created))).toHaveLength(25);
+  });
+
   it("ends every session a removed passkey started, this device's too", async () => {
     const laptop = visitor();
     const created = await create(page(laptop));
-    const started = await call("POST", "/account/passkeys/options", {
-      ...page(laptop),
-      body: {},
-    });
-    const { ceremony, options } = started.data as {
-      ceremony: string;
-      options: Parameters<
-        ReturnType<typeof softwareAuthenticator>["create"]
-      >[0];
-    };
-    const lost = softwareAuthenticator(site);
-    const added = await call("POST", "/account/passkeys", {
-      ...page(laptop),
-      body: { ceremony, credential: await lost.create(options), device: "x" },
-    });
-    const [kept, gone] = (
-      added.data.account as { passkeys: Array<{ id: string }> }
-    ).passkeys;
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    const [kept, gone] = lost.account.passkeys;
     // The lost phone signed in an app and a browser with its passkey.
-    const app = (await signIn({}, lost)).data.tokens!;
+    const app = (await signIn({}, lost.authenticator)).data.tokens!;
     const browser = visitor();
-    expect((await signIn(page(browser), lost)).status).toBe(201);
+    expect((await signIn(page(browser), lost.authenticator)).status).toBe(201);
 
-    const removed = await call(
-      "DELETE",
-      `/account/passkeys/${gone!.id}`,
+    const removed = await removePasskeyWith(
       page(laptop),
+      created.authenticator,
+      gone!.id,
     );
     expect(removed.status).toBe(200);
     const token = app.accessToken as string;
@@ -732,25 +901,11 @@ describe("devices", () => {
     // Removing the passkey this browser signed in with signs it out.
     const other = visitor();
     expect((await signIn(page(other), created.authenticator)).status).toBe(201);
-    const more = await call("POST", "/account/passkeys/options", {
-      ...page(other),
-      body: {},
-    });
-    const spare = softwareAuthenticator(site);
-    await call("POST", "/account/passkeys", {
-      ...page(other),
-      body: {
-        ceremony: more.data.ceremony,
-        credential: await spare.create(
-          more.data.options as Parameters<typeof spare.create>[0],
-        ),
-        device: "y",
-      },
-    });
-    const self = await call(
-      "DELETE",
-      `/account/passkeys/${kept!.id}`,
+    await addPasskeyWith(page(other), created.authenticator);
+    const self = await removePasskeyWith(
       page(other),
+      created.authenticator,
+      kept!.id,
     );
     expect(self.status).toBe(200);
     expect(other.map.has("poppy_account")).toBe(false);
@@ -878,9 +1033,9 @@ describe("what is kept and said", () => {
     expect(refused[0]).toBe(400);
   });
 
-  it("keeps a ceremony or a link code only as long as it can be used", async () => {
+  it("keeps a ceremony, a step-up or a link code only as long as it can be used", async () => {
     const cookies = visitor();
-    await create(page(cookies));
+    const created = await create(page(cookies));
     // Every write from here on, with the time it may be dropped.
     const kept: Array<{ bucket: string; expires?: number }> = [];
     configureBackend({
@@ -898,13 +1053,25 @@ describe("what is kept and said", () => {
         (await call("POST", "/sessions/options", { body: {} })).status,
       ).toBe(200);
     }
-    await call("POST", "/account/passkeys/options", {
+    // A step-up's ceremony and grant, each written and then taken.
+    const stepped = await call("POST", "/account/passkeys/options", {
       ...page(cookies),
       body: {},
+      stepUp: await grant(page(cookies), created.authenticator, "addPasskey"),
     });
-    await call("POST", "/account/link-codes", { ...page(cookies), body: {} });
+    expect(stepped.status).toBe(200);
+    const linked = await call("POST", "/account/link-codes", {
+      ...page(cookies),
+      body: {},
+      stepUp: await grant(
+        page(cookies),
+        created.authenticator,
+        "createLinkCode",
+      ),
+    });
+    expect(linked.status).toBe(201);
     const oneTime = kept.filter((w) => !w.bucket.startsWith("account:"));
-    expect(oneTime).toHaveLength(12);
+    expect(oneTime).toHaveLength(20);
     for (const write of oneTime)
       expect(write.expires).toBeLessThanOrEqual(Date.now() + 5 * 60000);
   });
@@ -1077,6 +1244,24 @@ describe("a conversation's event stream", () => {
     expect(heard.done).toBe(true);
   });
 
+  it("ends a stream when the passkey its device signed in with is removed, even if its session wasn't deleted", async () => {
+    fake();
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    const token = (await signIn({}, lost.authenticator)).data.tokens!
+      .accessToken as string;
+    const started = await call("POST", "/conversations", { token, body: {} });
+    const heard = await listen(started.data.id as string, { token });
+    await until(heard, "event: state");
+    const restore = failSessionDeletes();
+    await removePasskeyWith(page(laptop), created.authenticator, lost.passkey);
+    await until(heard, "event: session.ended");
+    expect(heard.text).toContain('"code":"session_revoked"');
+    expect(sessionRecords(accountId(created))).toHaveLength(2);
+    restore();
+  });
+
   it("ends an app's stream when its access token is replaced, so it refreshes", async () => {
     fake();
     const created = await create({});
@@ -1233,6 +1418,7 @@ describe("linking a channel with a one-time code", () => {
     const issued = await call("POST", "/account/link-codes", {
       token,
       body: {},
+      stepUp: await grant({ token }, created.authenticator, "createLinkCode"),
     });
     expect(issued.status).toBe(201);
     const code = issued.data.code as string;
@@ -1283,7 +1469,11 @@ describe("linking a channel with a one-time code", () => {
         .status,
     ).toBe(400);
     // And for five minutes.
-    const late = await call("POST", "/account/link-codes", { token, body: {} });
+    const late = await call("POST", "/account/link-codes", {
+      token,
+      body: {},
+      stepUp: await grant({ token }, created.authenticator, "createLinkCode"),
+    });
     vi.setSystemTime(Date.now() + 5 * 60000 + 1);
     expect(
       (
@@ -1293,6 +1483,58 @@ describe("linking a channel with a one-time code", () => {
         )
       ).status,
     ).toBe(400);
+  });
+
+  it("redeems no code once the session that asked for it is signed out, or its passkey removed", async () => {
+    configureLinkingChannel({
+      name: "telegram",
+      authenticate: (request) =>
+        request.headers.get("x-channel-secret") === "s3cret",
+    });
+    const redeem = (code: unknown, user: string) =>
+      v1(
+        new Request(`${site}/api/v1/link-codes/redeem`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-channel-secret": "s3cret",
+          },
+          body: JSON.stringify({ channel: "telegram", user, code }),
+        }),
+        jar(),
+      );
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    const phone = { token: "" };
+    phone.token = (await signIn({}, lost.authenticator)).data.tokens!
+      .accessToken as string;
+    // Asked for on the phone, with the phone's own passkey.
+    const code = async () =>
+      (
+        await call("POST", "/account/link-codes", {
+          ...phone,
+          body: {},
+          stepUp: await grant(phone, lost.authenticator, "createLinkCode"),
+        })
+      ).data.code;
+    const before = await code();
+    const restore = failSessionDeletes();
+    await removePasskeyWith(page(laptop), created.authenticator, lost.passkey);
+    restore();
+    expect((await redeem(before, "chat-1")).status).toBe(400);
+
+    const signedOut = await call("POST", "/account/link-codes", {
+      ...page(laptop),
+      body: {},
+      stepUp: await grant(
+        page(laptop),
+        created.authenticator,
+        "createLinkCode",
+      ),
+    });
+    await call("POST", "/account/sign-out", { ...page(laptop), body: {} });
+    expect((await redeem(signedOut.data.code, "chat-2")).status).toBe(400);
   });
 
   it("budgets authenticated channel redemptions per channel user and globally, not by shared channel IP", async () => {
@@ -1322,6 +1564,7 @@ describe("linking a channel with a one-time code", () => {
     const issued = await call("POST", "/account/link-codes", {
       token,
       body: {},
+      stepUp: await grant({ token }, created.authenticator, "createLinkCode"),
     });
     expect(issued.status).toBe(201);
     const code = issued.data.code as string;
@@ -1395,5 +1638,698 @@ describe("linking a channel with a one-time code", () => {
         )
       ).status,
     ).toBe(429);
+  });
+});
+
+describe("removing a passkey (a lost device)", () => {
+  /**
+   * An account made on a laptop, with a second passkey on a phone that is
+   * then lost, signed in on the phone as two apps and a browser.
+   */
+  async function lostPhone() {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    const apps = [
+      (await signIn({}, lost.authenticator)).data.tokens!,
+      (await signIn({}, lost.authenticator, "iPad")).data.tokens!,
+    ];
+    const browser = visitor();
+    expect((await signIn(page(browser), lost.authenticator)).status).toBe(201);
+    return {
+      laptop,
+      created,
+      lost,
+      apps,
+      browser,
+      account: accountId(created),
+    };
+  }
+  /** Whether any of the lost phone's credentials still opens or renews anything. */
+  async function stillWorks(phone: Awaited<ReturnType<typeof lostPhone>>) {
+    const answers = [];
+    for (const tokens of phone.apps) {
+      answers.push(
+        await call("GET", "/account", { token: tokens.accessToken as string }),
+        await call("POST", "/conversations", {
+          token: tokens.accessToken as string,
+          body: {},
+        }),
+        await call("POST", "/sessions/refresh", {
+          body: { refreshToken: tokens.refreshToken },
+        }),
+      );
+    }
+    answers.push(await call("GET", "/account", { cookies: phone.browser }));
+    return answers.map((a) => [a.status, a.data.code]);
+  }
+
+  it("ends its sessions at once, even when deleting them fails halfway, and asking again finishes it", async () => {
+    const phone = await lostPhone();
+    expect(sessionRecords(phone.account)).toHaveLength(4);
+    // The store fails after the first of the phone's sessions is deleted.
+    const restore = failSessionDeletes(1);
+    const removed = await removePasskeyWith(
+      page(phone.laptop),
+      phone.created.authenticator,
+      phone.lost.passkey,
+    );
+    expect(removed.status).toBe(200);
+    expect(removed.data.passkeys).toHaveLength(1);
+    // Two of the phone's three sessions are still stored, and hold nothing.
+    expect(sessionRecords(phone.account)).toHaveLength(3);
+    // A refresh is `session_revoked` while the record is left, and
+    // `invalid_token` once it is gone: either way, sign in again.
+    const refused = expect.stringMatching(/^(session_revoked|invalid_token)$/);
+    expect(await stillWorks(phone)).toEqual([
+      [401, "invalid_token"],
+      [401, "invalid_token"],
+      [401, refused],
+      [401, "invalid_token"],
+      [401, "invalid_token"],
+      [401, refused],
+      [401, "not_signed_in"],
+    ]);
+    // The devices list shows the laptop alone.
+    const listed = await call("GET", "/account/sessions", page(phone.laptop));
+    expect(
+      (listed.data.sessions as Array<{ device: string }>).map((s) => s.device),
+    ).toEqual(["Chrome on macOS"]);
+    expect(sessionRecords(phone.account)).toHaveLength(3);
+
+    // With the store back, asking again finishes the cleanup, and needs no
+    // step-up: it takes nothing more away. The passkey is gone, so the
+    // answer says so, as for any ID that isn't on the account.
+    restore();
+    const again = await call(
+      "DELETE",
+      `/account/passkeys/${phone.lost.passkey}`,
+      page(phone.laptop),
+    );
+    expect(again).toMatchObject({
+      status: 404,
+      data: { code: "passkey_not_found" },
+    });
+    expect(sessionRecords(phone.account)).toHaveLength(1);
+    expect(
+      (await call("GET", "/account", { cookies: phone.laptop })).status,
+    ).toBe(200);
+  });
+
+  it("deletes a session that was left behind the next time it is used", async () => {
+    const phone = await lostPhone();
+    const restore = failSessionDeletes();
+    await removePasskeyWith(
+      page(phone.laptop),
+      phone.created.authenticator,
+      phone.lost.passkey,
+    );
+    expect(sessionRecords(phone.account)).toHaveLength(4);
+    restore();
+    expect(
+      (
+        await call("GET", "/account", {
+          token: phone.apps[0]!.accessToken as string,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call("POST", "/sessions/refresh", {
+          body: { refreshToken: phone.apps[1]!.refreshToken },
+        })
+      ).data.code,
+    ).toBe("session_revoked");
+    expect(sessionRecords(phone.account)).toHaveLength(2);
+    // Reading the devices deletes the rest.
+    await call("GET", "/account/sessions", page(phone.laptop));
+    expect(sessionRecords(phone.account)).toHaveLength(1);
+  });
+
+  it("ends them when two devices remove it at once", async () => {
+    const phone = await lostPhone();
+    const tablet = (await signIn({}, phone.created.authenticator, "Tablet"))
+      .data.tokens!.accessToken as string;
+    const grants = [
+      await grant(
+        page(phone.laptop),
+        phone.created.authenticator,
+        "removePasskey",
+        phone.lost.passkey,
+      ),
+      await grant(
+        { token: tablet },
+        phone.created.authenticator,
+        "removePasskey",
+        phone.lost.passkey,
+      ),
+    ];
+    const both = await Promise.all([
+      call("DELETE", `/account/passkeys/${phone.lost.passkey}`, {
+        ...page(phone.laptop),
+        stepUp: grants[0]!,
+      }),
+      call("DELETE", `/account/passkeys/${phone.lost.passkey}`, {
+        token: tablet,
+        stepUp: grants[1]!,
+      }),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 404]);
+    expect((await stillWorks(phone)).every(([status]) => status === 401)).toBe(
+      true,
+    );
+    expect(
+      (await loadAccount(phone.account))!.account.passkeys.map((p) => p.id),
+    ).toEqual([(phone.lost.account.passkeys[0] as { id: string }).id]);
+    expect(sessionRecords(phone.account)).toHaveLength(2);
+  });
+
+  it("removes two passkeys at once and keeps the third, ending only their sessions", async () => {
+    const phone = await lostPhone();
+    const watch = await addPasskeyWith(
+      page(phone.laptop),
+      phone.created.authenticator,
+      undefined,
+      "Watch",
+    );
+    const worn = (await signIn({}, watch.authenticator, "Watch")).data.tokens!;
+    const kept = (phone.lost.account.passkeys[0] as { id: string }).id;
+    const grants = [
+      await grant(
+        page(phone.laptop),
+        phone.created.authenticator,
+        "removePasskey",
+        phone.lost.passkey,
+      ),
+      await grant(
+        page(phone.laptop),
+        phone.created.authenticator,
+        "removePasskey",
+        watch.passkey,
+      ),
+    ];
+    const both = await Promise.all([
+      call("DELETE", `/account/passkeys/${phone.lost.passkey}`, {
+        ...page(phone.laptop),
+        stepUp: grants[0]!,
+      }),
+      call("DELETE", `/account/passkeys/${watch.passkey}`, {
+        ...page(phone.laptop),
+        stepUp: grants[1]!,
+      }),
+    ]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(
+      (await loadAccount(phone.account))!.account.passkeys.map((p) => p.id),
+    ).toEqual([kept]);
+    expect(
+      (await call("GET", "/account", { token: worn.accessToken as string }))
+        .status,
+    ).toBe(401);
+    expect((await stillWorks(phone)).every(([status]) => status === 401)).toBe(
+      true,
+    );
+    expect(
+      (await call("GET", "/account", { cookies: phone.laptop })).status,
+    ).toBe(200);
+  });
+});
+
+describe("a step-up before the account's passkeys change", () => {
+  it("is asked for adding or removing a passkey and for a link code, and not for anything else", async () => {
+    const cookies = visitor();
+    const created = await create(page(cookies));
+    const phone = await addPasskeyWith(page(cookies), created.authenticator);
+    for (const [method, path] of [
+      ["POST", "/account/passkeys/options"],
+      ["DELETE", `/account/passkeys/${phone.passkey}`],
+      ["POST", "/account/link-codes"],
+    ] as const)
+      expect(
+        await call(method, path, {
+          ...page(cookies),
+          ...(method === "POST" ? { body: {} } : {}),
+        }),
+        path,
+      ).toMatchObject({ status: 403, data: { code: "step_up_required" } });
+    expect(
+      (await loadAccount(accountId(created)))!.account.passkeys,
+    ).toHaveLength(2);
+    // Ending sessions takes access away, so it needs none.
+    const app = await signIn({}, phone.authenticator);
+    expect(
+      (
+        await call(
+          "DELETE",
+          `/account/sessions/${app.data.tokens!.session}`,
+          page(cookies),
+        )
+      ).status,
+    ).toBe(200);
+  });
+
+  it("can't be answered by a session alone: a copied cookie can't add its own passkey", async () => {
+    const cookies = visitor();
+    const created = await create(page(cookies));
+    const account = accountId(created);
+    // Someone with a copy of the cookie and a passkey of their own (one
+    // made for their own account, and one claiming this account's ID).
+    const copy = jar({ poppy_account: cookies.map.get("poppy_account")! });
+    const theirs = await create({});
+    const impostor = softwareAuthenticator(site);
+    await impostor.create({ challenge: "x", rp: {}, user: { id: account } });
+    for (const authenticator of [theirs.authenticator, impostor])
+      expect(
+        await stepUp(page(copy), authenticator, "addPasskey"),
+      ).toMatchObject({ status: 400, data: { code: "passkey_not_verified" } });
+    // Without user verification, the account's own passkey proves nothing.
+    expect(
+      await stepUp(page(copy), created.authenticator, "addPasskey", undefined, {
+        uv: false,
+      }),
+    ).toMatchObject({ status: 400, data: { code: "passkey_not_verified" } });
+    expect(
+      await call("POST", "/account/passkeys/options", {
+        ...page(copy),
+        body: {},
+      }),
+    ).toMatchObject({ status: 403, data: { code: "step_up_required" } });
+    expect((await loadAccount(account))!.account.passkeys).toHaveLength(1);
+  });
+
+  it("offers only the account's passkeys, with user verification, and takes each challenge once", async () => {
+    const cookies = visitor();
+    const created = await create(page(cookies));
+    const started = await call("POST", "/account/step-up/options", {
+      ...page(cookies),
+      body: { operation: "addPasskey" },
+    });
+    const options = started.data.options as {
+      challenge: string;
+      userVerification: string;
+      rpId: string;
+      allowCredentials: Array<{ id: string }>;
+    };
+    expect(options).toMatchObject({
+      userVerification: "required",
+      rpId: "localhost",
+    });
+    const { account } = (await loadAccount(accountId(created)))!;
+    expect(options.allowCredentials.map((c) => c.id)).toEqual(
+      account.passkeys.map((p) => p.credentialId),
+    );
+    const answer = {
+      ceremony: started.data.ceremony,
+      credential: await created.authenticator.get(options, { counts: true }),
+    };
+    expect(
+      (
+        await call("POST", "/account/step-up", {
+          ...page(cookies),
+          body: answer,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      await call("POST", "/account/step-up", {
+        ...page(cookies),
+        body: answer,
+      }),
+    ).toMatchObject({ status: 400, data: { code: "ceremony_expired" } });
+    // The passkey's use is written, and the session notes the proof.
+    const after = (await loadAccount(account.id))!.account.passkeys[0]!;
+    expect(after.counter).toBe(1);
+    const current = (await call("GET", "/account", { cookies })).data
+      .session as string;
+    const stored = (await loadSession(account.id, current))!.session;
+    expect(Date.now() - stored.verified).toBeLessThan(5000);
+  });
+
+  it("gives a grant that works once, for two minutes", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const cookies = visitor();
+    const created = await create(page(cookies));
+    const given = await stepUp(
+      page(cookies),
+      created.authenticator,
+      "addPasskey",
+    );
+    expect(given.data).toEqual({
+      stepUp: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      operation: "addPasskey",
+      expiresAt: Date.now() + 2 * 60000,
+    });
+    const options = (stepUp: string) =>
+      call("POST", "/account/passkeys/options", {
+        ...page(cookies),
+        body: {},
+        stepUp,
+      });
+    expect((await options(given.grant!)).status).toBe(200);
+    expect(await options(given.grant!)).toMatchObject({
+      status: 403,
+      data: { code: "step_up_invalid" },
+    });
+    const late = await grant(
+      page(cookies),
+      created.authenticator,
+      "addPasskey",
+    );
+    vi.setSystemTime(Date.now() + 2 * 60000 + 1);
+    expect(await options(late)).toMatchObject({
+      status: 403,
+      data: { code: "step_up_invalid" },
+    });
+    expect(await options("x".repeat(43))).toMatchObject({
+      status: 403,
+      data: { code: "step_up_invalid" },
+    });
+  });
+
+  it("is bound to the session that asked, and to its operation and passkey", async () => {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const phone = await addPasskeyWith(page(laptop), created.authenticator);
+    const tablet = await addPasskeyWith(page(laptop), created.authenticator);
+    const app = {
+      token: (await signIn({}, phone.authenticator)).data.tokens!
+        .accessToken as string,
+    };
+    const refused = { status: 403, data: { code: "step_up_invalid" } };
+
+    // Another session of the same account can't use the laptop's grant.
+    const laptops = await grant(
+      page(laptop),
+      created.authenticator,
+      "createLinkCode",
+    );
+    expect(
+      await call("POST", "/account/link-codes", {
+        ...app,
+        body: {},
+        stepUp: laptops,
+      }),
+    ).toMatchObject(refused);
+    // A grant to add a passkey doesn't make a link code.
+    expect(
+      await call("POST", "/account/link-codes", {
+        ...page(laptop),
+        body: {},
+        stepUp: await grant(page(laptop), created.authenticator, "addPasskey"),
+      }),
+    ).toMatchObject(refused);
+    // A grant to remove the phone's passkey doesn't remove the tablet's.
+    expect(
+      await call("DELETE", `/account/passkeys/${tablet.passkey}`, {
+        ...page(laptop),
+        stepUp: await grant(
+          page(laptop),
+          created.authenticator,
+          "removePasskey",
+          phone.passkey,
+        ),
+      }),
+    ).toMatchObject(refused);
+    expect(
+      (await loadAccount(accountId(created)))!.account.passkeys,
+    ).toHaveLength(3);
+
+    // A step-up the laptop started can't be answered by the app.
+    const started = await call("POST", "/account/step-up/options", {
+      ...page(laptop),
+      body: { operation: "addPasskey" },
+    });
+    expect(
+      await call("POST", "/account/step-up", {
+        ...app,
+        body: {
+          ceremony: started.data.ceremony,
+          credential: await phone.authenticator.get(
+            started.data.options as { challenge: string },
+          ),
+        },
+      }),
+    ).toMatchObject({ status: 400, data: { code: "ceremony_expired" } });
+    // Nor a new passkey's ceremony.
+    const adding = await call("POST", "/account/passkeys/options", {
+      ...page(laptop),
+      body: {},
+      stepUp: await grant(page(laptop), created.authenticator, "addPasskey"),
+    });
+    expect(
+      await call("POST", "/account/passkeys", {
+        ...app,
+        body: {
+          ceremony: adding.data.ceremony,
+          credential: await softwareAuthenticator(site).create(
+            adding.data.options as Parameters<Authenticator["create"]>[0],
+          ),
+        },
+      }),
+    ).toMatchObject({ status: 400, data: { code: "ceremony_expired" } });
+  });
+
+  it("is asked for when a passkey is added while a removal is under way, so a session alone removes nothing", async () => {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const account = accountId(created);
+    const x = (await loadAccount(account))!.account.passkeys[0]!.id;
+    // The owner adds a second passkey (with a step-up of their own).
+    await addPasskeyWith(page(laptop), created.authenticator);
+    // A copied cookie, with no passkey, asks to remove the first while the
+    // add is landing: the reads that check it still see X alone, the
+    // last passkey, for which no step-up is asked.
+    const copy = jar({ poppy_account: laptop.map.get("poppy_account")! });
+    const restore = staleAccountReads(2, (a) => ({
+      ...a,
+      passkeys: a.passkeys.filter((p) => p.id === x),
+    }));
+    const removed = await call("DELETE", `/account/passkeys/${x}`, page(copy));
+    restore();
+    expect(removed).toMatchObject({
+      status: 403,
+      data: { code: "step_up_required" },
+    });
+    expect(
+      (await loadAccount(account))!.account.passkeys.map((p) => p.id),
+    ).toContain(x);
+  });
+
+  it("changes nothing for a session whose passkey is removed while its request is under way", async () => {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const account = accountId(created);
+    const phone = await addPasskeyWith(page(laptop), created.authenticator);
+    const x = (await loadAccount(account))!.account.passkeys[0]!;
+    // Someone holding the laptop steps up and asks for a new passkey's
+    // options; meanwhile the owner removes the laptop's passkey.
+    const started = await call("POST", "/account/passkeys/options", {
+      ...page(laptop),
+      body: {},
+      stepUp: await grant(page(laptop), created.authenticator, "addPasskey"),
+    });
+    expect(started.status).toBe(200);
+    const owner = {
+      token: (await signIn({}, phone.authenticator)).data.tokens!
+        .accessToken as string,
+    };
+    const restoreDeletes = failSessionDeletes();
+    expect(
+      (await removePasskeyWith(owner, phone.authenticator, x.id)).status,
+    ).toBe(200);
+    restoreDeletes();
+    // The laptop's request was checked before the removal landed: every
+    // read it makes before its write still sees X.
+    const restore = staleAccountReads(3, (a) => ({
+      ...a,
+      passkeys: [x, ...a.passkeys.filter((p) => p.id !== x.id)],
+    }));
+    const added = await call("POST", "/account/passkeys", {
+      ...page(laptop),
+      body: {
+        ceremony: started.data.ceremony,
+        credential: await softwareAuthenticator(site).create(
+          started.data.options as Parameters<Authenticator["create"]>[0],
+        ),
+        device: "Someone else's",
+      },
+    });
+    restore();
+    expect(added).toMatchObject({
+      status: 401,
+      data: { code: "session_revoked" },
+    });
+    expect(
+      (await loadAccount(account))!.account.passkeys.map((p) => p.name),
+    ).toEqual(["iPhone"]);
+
+    // The same for a removal: a session whose passkey just went removes
+    // nothing, with a step-up it took before.
+    const tablet = await addPasskeyWith(owner, phone.authenticator);
+    const tablets = {
+      token: (await signIn({}, tablet.authenticator, "Tablet")).data.tokens!
+        .accessToken as string,
+    };
+    const removal = await grant(
+      tablets,
+      tablet.authenticator,
+      "removePasskey",
+      phone.passkey,
+    );
+    const tabletKey = (await loadAccount(account))!.account.passkeys.find(
+      (p) => p.id === tablet.passkey,
+    )!;
+    const restoreAgain = failSessionDeletes();
+    await removePasskeyWith(owner, phone.authenticator, tablet.passkey);
+    restoreAgain();
+    const back = staleAccountReads(3, (a) => ({
+      ...a,
+      passkeys: [...a.passkeys, tabletKey],
+    }));
+    const gone = await call("DELETE", `/account/passkeys/${phone.passkey}`, {
+      ...tablets,
+      stepUp: removal,
+    });
+    back();
+    expect(gone).toMatchObject({
+      status: 401,
+      data: { code: "session_revoked" },
+    });
+    expect(
+      (await loadAccount(account))!.account.passkeys.map((p) => p.id),
+    ).toEqual([phone.passkey]);
+  });
+
+  it("isn't started for a change that couldn't be made", async () => {
+    const cookies = visitor();
+    const created = await create(page(cookies));
+    const only = (await loadAccount(accountId(created)))!.account.passkeys[0]!;
+    const options = (body: object) =>
+      call("POST", "/account/step-up/options", { ...page(cookies), body });
+    expect(await options({ operation: "removePasskey" })).toMatchObject({
+      status: 400,
+      data: { code: "invalid_request" },
+    });
+    expect(
+      await options({ operation: "addPasskey", passkey: only.id }),
+    ).toMatchObject({ status: 400, data: { code: "invalid_request" } });
+    expect(await options({ operation: "signOut" })).toMatchObject({
+      status: 400,
+      data: { code: "invalid_request" },
+    });
+    expect(
+      await options({ operation: "removePasskey", passkey: "p".repeat(22) }),
+    ).toMatchObject({ status: 404, data: { code: "passkey_not_found" } });
+    expect(
+      await options({ operation: "removePasskey", passkey: only.id }),
+    ).toMatchObject({ status: 409, data: { code: "last_passkey" } });
+    // And not for a browser that isn't signed in.
+    expect(
+      await call("POST", "/account/step-up/options", {
+        ...page(visitor()),
+        body: { operation: "addPasskey" },
+      }),
+    ).toMatchObject({ status: 401, data: { code: "not_signed_in" } });
+  });
+
+  it("can't be asked for by a session whose passkey was removed", async () => {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    const phone = {
+      token: (await signIn({}, lost.authenticator)).data.tokens!
+        .accessToken as string,
+    };
+    const restore = failSessionDeletes();
+    await removePasskeyWith(page(laptop), created.authenticator, lost.passkey);
+    restore();
+    expect(
+      await call("POST", "/account/step-up/options", {
+        ...phone,
+        body: { operation: "addPasskey" },
+      }),
+    ).toMatchObject({ status: 401, data: { code: "invalid_token" } });
+  });
+
+  it("keeps the grant only as a hash, and logs no grant, challenge or credential", async () => {
+    const said: string[] = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map(
+      (level) =>
+        vi
+          .spyOn(console, level)
+          .mockImplementation(
+            (...args: unknown[]) => void said.push(args.map(String).join(" ")),
+          ),
+    );
+    try {
+      const cookies = visitor();
+      const created = await create(page(cookies));
+      const started = await call("POST", "/account/step-up/options", {
+        ...page(cookies),
+        body: { operation: "createLinkCode" },
+      });
+      const credential = await created.authenticator.get(
+        started.data.options as { challenge: string },
+      );
+      const proved = await call("POST", "/account/step-up", {
+        ...page(cookies),
+        body: { ceremony: started.data.ceremony, credential },
+      });
+      const stepUp = proved.data.stepUp as string;
+      const kept = JSON.stringify([...store.data].map(([k, v]) => [k, [...v]]));
+      expect(kept).toContain("step-up:");
+      expect(kept).not.toContain(stepUp);
+      const linked = await call("POST", "/account/link-codes", {
+        ...page(cookies),
+        body: {},
+        stepUp,
+      });
+      expect(linked.status).toBe(201);
+      // What the step-up answers says nothing of the credential.
+      expect(JSON.stringify(proved.data)).not.toContain(
+        credential.response.signature as string,
+      );
+      expect(JSON.stringify(linked.data)).not.toContain(stepUp);
+      const challenge = (started.data.options as { challenge: string })
+        .challenge;
+      for (const line of said)
+        for (const secret of [
+          stepUp,
+          challenge,
+          credential.response.signature as string,
+        ])
+          expect(line).not.toContain(secret);
+
+      // A malformed answer or grant is refused without being repeated.
+      const sentinels = [
+        "sentinel-step-up-credential-5521",
+        "sentinel-step-up-grant-6630",
+      ];
+      const responses = [
+        await call("POST", "/account/step-up", {
+          ...page(cookies),
+          body: {
+            ceremony: started.data.ceremony,
+            credential: { id: { submitted: sentinels[0] } },
+          },
+        }),
+        await call("POST", "/account/passkeys/options", {
+          ...page(cookies),
+          body: {},
+          stepUp: sentinels[1]!,
+        }),
+      ];
+      expect(responses.map((r) => [r.status, r.data.code])).toEqual([
+        [400, "invalid_request"],
+        [403, "step_up_invalid"],
+      ]);
+      const shown = JSON.stringify(responses);
+      for (const sentinel of sentinels) {
+        expect(shown).not.toContain(sentinel);
+        for (const line of said) expect(line).not.toContain(sentinel);
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });

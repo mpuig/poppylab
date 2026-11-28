@@ -16,6 +16,19 @@ import { softwareAuthenticator } from "./webauthn-fixture";
 
 const origin = "http://localhost:3991";
 const rp = relyingParty(origin);
+/** The session that asks, for the ceremonies only it may answer. */
+const session = "S".repeat(22);
+/** That session, signed in with the account's first passkey. */
+const by = (account: { passkeys: Array<{ id: string }> }) => ({
+  session,
+  passkey: account.passkeys[0]!.id,
+});
+/** The same, with a step-up for the removal. */
+const steppedUpWith = (passkey: string) => ({
+  session,
+  passkey,
+  steppedUp: true,
+});
 beforeEach(() => configureBackend(memoryBackend()));
 afterEach(() => {
   vi.useRealTimers();
@@ -238,12 +251,12 @@ describe("an account's passkeys", () => {
   it("adds one, signs in with either, and keeps at least one", async () => {
     const { authenticator, account } = await newAccount();
     const phone = softwareAuthenticator(origin);
-    const started = await addOptions(rp, account);
+    const started = await addOptions(rp, account, session);
     if ("status" in started) throw new Error(started.error);
     expect(started.options.excludeCredentials).toEqual([
       expect.objectContaining({ id: account.passkeys[0]!.credentialId }),
     ]);
-    const added = await addPasskey(rp, account, {
+    const added = await addPasskey(rp, account, by(account), {
       ceremony: started.ceremony,
       credential: await phone.create(started.options),
       device: "iPhone",
@@ -264,11 +277,21 @@ describe("an account's passkeys", () => {
     }
 
     const first = added.account.passkeys[0]!;
-    const left = await removePasskey(account.id, first.id);
+    const left = await removePasskey(
+      account.id,
+      first.id,
+      steppedUpWith(added.passkey.id),
+    );
     expect("account" in left && left.account.passkeys.map((p) => p.id)).toEqual(
       [added.passkey.id],
     );
-    expect(await removePasskey(account.id, added.passkey.id)).toMatchObject({
+    expect(
+      await removePasskey(
+        account.id,
+        added.passkey.id,
+        steppedUpWith(added.passkey.id),
+      ),
+    ).toMatchObject({
       status: 409,
       code: "last_passkey",
     });
@@ -285,9 +308,9 @@ describe("an account's passkeys", () => {
   it("keeps one when two devices remove the last two at once", async () => {
     const { account } = await newAccount();
     const phone = softwareAuthenticator(origin);
-    const started = await addOptions(rp, account);
+    const started = await addOptions(rp, account, session);
     if ("status" in started) throw new Error(started.error);
-    const added = await addPasskey(rp, account, {
+    const added = await addPasskey(rp, account, by(account), {
       ceremony: started.ceremony,
       credential: await phone.create(started.options),
       device: "iPhone",
@@ -295,8 +318,8 @@ describe("an account's passkeys", () => {
     if ("status" in added) throw new Error(added.error);
     const [a, b] = added.account.passkeys;
     const results = await Promise.all([
-      removePasskey(account.id, a!.id),
-      removePasskey(account.id, b!.id),
+      removePasskey(account.id, a!.id, steppedUpWith(b!.id)),
+      removePasskey(account.id, b!.id, steppedUpWith(a!.id)),
     ]);
     expect(results.filter((r) => "code" in r)).toHaveLength(1);
     expect((await loadAccount(account.id))!.account.passkeys).toHaveLength(1);
@@ -305,9 +328,9 @@ describe("an account's passkeys", () => {
   it("starts no session for a sign-in its passkey was removed under", async () => {
     const { account } = await newAccount();
     const phone = softwareAuthenticator(origin);
-    const started = await addOptions(rp, account);
+    const started = await addOptions(rp, account, session);
     if ("status" in started) throw new Error(started.error);
-    const added = await addPasskey(rp, account, {
+    const added = await addPasskey(rp, account, by(account), {
       ceremony: started.ceremony,
       credential: await phone.create(started.options),
       device: "iPhone",
@@ -320,7 +343,11 @@ describe("an account's passkeys", () => {
     });
     if ("status" in proved) throw new Error(proved.error);
     // Removed on another device after the sign-in was verified.
-    await removePasskey(account.id, added.passkey.id);
+    await removePasskey(
+      account.id,
+      added.passkey.id,
+      steppedUpWith(account.passkeys[0]!.id),
+    );
     expect(
       await startSession(proved.account, {
         kind: "app",
@@ -331,13 +358,55 @@ describe("an account's passkeys", () => {
     expect(await listSessions(account.id)).toEqual([]);
   });
 
+  it("decides the step-up and the asking session's own passkey on the account as it is written", async () => {
+    const { account } = await newAccount();
+    const phone = softwareAuthenticator(origin);
+    const started = await addOptions(rp, account, session);
+    if ("status" in started) throw new Error(started.error);
+    const added = await addPasskey(rp, account, by(account), {
+      ceremony: started.ceremony,
+      credential: await phone.create(started.options),
+      device: "iPhone",
+    });
+    if ("status" in added) throw new Error(added.error);
+    const [laptop, iphone] = added.account.passkeys;
+    // Without a step-up, nothing is removed, whatever was read before.
+    expect(
+      await removePasskey(account.id, iphone!.id, {
+        session,
+        passkey: laptop!.id,
+        steppedUp: false,
+      }),
+    ).toMatchObject({ status: 403, code: "step_up_required" });
+    // A session whose passkey is gone changes nothing.
+    const stranger = "Z".repeat(22);
+    expect(
+      await removePasskey(account.id, iphone!.id, steppedUpWith(stranger)),
+    ).toMatchObject({ status: 401, code: "session_revoked" });
+    const more = await addOptions(rp, added.account, session);
+    if ("status" in more) throw new Error(more.error);
+    expect(
+      await addPasskey(
+        rp,
+        added.account,
+        { session, passkey: stranger },
+        {
+          ceremony: more.ceremony,
+          credential: await softwareAuthenticator(origin).create(more.options),
+          device: "x",
+        },
+      ),
+    ).toMatchObject({ status: 401, code: "session_revoked" });
+    expect((await loadAccount(account.id))!.account.passkeys).toHaveLength(2);
+  });
+
   it("is refused for a ceremony started for another account", async () => {
     const one = await newAccount();
     const two = await newAccount();
-    const started = await addOptions(rp, one.account);
+    const started = await addOptions(rp, one.account, session);
     if ("status" in started) throw new Error(started.error);
     expect(
-      await addPasskey(rp, two.account, {
+      await addPasskey(rp, two.account, by(two.account), {
         ceremony: started.ceremony,
         credential: await softwareAuthenticator(origin).create(started.options),
         device: "x",

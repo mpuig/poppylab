@@ -476,12 +476,12 @@ export const ERROR_CODES = [
   [
     "invalid_token",
     "401",
-    "Access token expired, rotated, or invalid. Call `POST /api/v1/sessions/refresh` and retry.",
+    "Access token expired, rotated, or invalid. Call `POST /api/v1/sessions/refresh` and retry; if the refresh is refused too, sign in again.",
   ],
   [
     "session_revoked",
     "401",
-    "Device session ended (signed out, passkey removed, or refresh token reused). Sign in again with a passkey.",
+    "Device session ended (signed out, its passkey removed, or refresh token reused). Sign in again with a passkey. A removed passkey's session may answer `invalid_token` instead once its record is gone.",
   ],
   ["not_signed_in", "401", "Endpoint requires an authenticated agent account."],
   [
@@ -518,6 +518,16 @@ export const ERROR_CODES = [
     "last_passkey",
     "409",
     "Cannot delete the only remaining passkey on an account.",
+  ],
+  [
+    "step_up_required",
+    "403",
+    "Adding or removing a passkey, or creating a link code, needs a step-up grant in the `Poppy-Step-Up` header. Call `POST /api/v1/account/step-up/options`, answer with a passkey already on the account, and retry with the grant.",
+  ],
+  [
+    "step_up_invalid",
+    "403",
+    "The step-up grant was already used, expired (2 minutes), or was for another session, operation or passkey. Step up again.",
   ],
   [
     "company_not_connected",

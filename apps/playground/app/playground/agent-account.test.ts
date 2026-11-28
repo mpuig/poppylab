@@ -1,10 +1,99 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+vi.mock("@simplewebauthn/browser", () => ({
+  browserSupportsWebAuthn: () => true,
+  startAuthentication: vi.fn(async () => ({ id: "assertion" })),
+  startRegistration: vi.fn(async () => ({ id: "registration" })),
+}));
 import {
   AccountError,
+  addPasskey,
   broughtSentence,
   ceremonyFailure,
   deviceName,
+  removePasskey,
+  stepUpStale,
 } from "./agent-account";
+
+afterEach(() => vi.unstubAllGlobals());
+
+/** The page's requests, each answered in turn with `answers`. */
+function server(answers: unknown[]) {
+  const sent: Array<{
+    method: string;
+    path: string;
+    body?: unknown;
+    stepUp?: string;
+  }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init: RequestInit) => {
+      const headers = init.headers as Record<string, string>;
+      sent.push({
+        method: init.method!,
+        path,
+        ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+        ...(headers["Poppy-Step-Up"]
+          ? { stepUp: headers["Poppy-Step-Up"] }
+          : {}),
+      });
+      return Response.json(answers[sent.length - 1]);
+    }),
+  );
+  vi.stubGlobal("navigator", { userAgent: "Chrome/131 Macintosh" });
+  return sent;
+}
+
+it("removes a passkey after a step-up for that passkey, sending its grant", async () => {
+  const sent = server([
+    { ceremony: "c1", options: { challenge: "x" } },
+    { stepUp: "grant-1", operation: "removePasskey", expiresAt: 1 },
+    { id: "account" },
+  ]);
+  await removePasskey("pk_lost");
+  expect(sent).toEqual([
+    {
+      method: "POST",
+      path: "/api/v1/account/step-up/options",
+      body: { operation: "removePasskey", passkey: "pk_lost" },
+    },
+    {
+      method: "POST",
+      path: "/api/v1/account/step-up",
+      body: { ceremony: "c1", credential: { id: "assertion" } },
+    },
+    {
+      method: "DELETE",
+      path: "/api/v1/account/passkeys/pk_lost",
+      stepUp: "grant-1",
+    },
+  ]);
+});
+
+it("adds a passkey with the grant it is given", async () => {
+  const sent = server([
+    { ceremony: "c2", options: { challenge: "y" } },
+    { account: { id: "account" } },
+  ]);
+  expect(await addPasskey("grant-2")).toEqual({ id: "account" });
+  expect(sent[0]).toEqual({
+    method: "POST",
+    path: "/api/v1/account/passkeys/options",
+    body: {},
+    stepUp: "grant-2",
+  });
+  expect(sent[1]).toMatchObject({
+    path: "/api/v1/account/passkeys",
+    body: { ceremony: "c2", credential: { id: "registration" } },
+  });
+  expect(sent[1]).not.toHaveProperty("stepUp");
+});
+
+it("tells a step-up that is missing or ran out from other refusals", () => {
+  expect(stepUpStale(new AccountError("x", "step_up_invalid"))).toBe(true);
+  expect(stepUpStale(new AccountError("x", "step_up_required"))).toBe(true);
+  expect(stepUpStale(new AccountError("x", "last_passkey"))).toBe(false);
+  expect(stepUpStale(new Error("x"))).toBe(false);
+});
 
 it("names a device by its browser and system, and nothing finer", () => {
   expect(

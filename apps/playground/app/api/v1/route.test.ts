@@ -1065,10 +1065,40 @@ describe("the agent account", () => {
     expect(reused.status).toBe(401);
     fits("refreshSession", reused);
 
-    const code = await call("POST", "/account/link-codes", {});
+    /** A step-up for `operation`, from the page, answered by its passkey. */
+    const stepUp = async (operation: string) => {
+      const options = await call("POST", "/account/step-up/options", {
+        operation,
+      });
+      fits("stepUpOptions", options);
+      const proved = await call("POST", "/account/step-up", {
+        ceremony: options.data.ceremony as string,
+        credential: await authenticator.get(
+          options.data.options as { challenge: string },
+        ),
+      });
+      expect(proved.status).toBe(200);
+      fits("stepUp", proved);
+      return { "poppy-step-up": proved.data.stepUp as string };
+    };
+    const unproved = await call("POST", "/account/link-codes", {});
+    expect(unproved.status).toBe(403);
+    fits("createLinkCode", unproved);
+    const code = await call(
+      "POST",
+      "/account/link-codes",
+      {},
+      await stepUp("createLinkCode"),
+    );
     expect(code.status).toBe(201);
     fits("createLinkCode", code);
-    const passkeyOptions = await call("POST", "/account/passkeys/options", {});
+    const passkeyOptions = await call(
+      "POST",
+      "/account/passkeys/options",
+      {},
+      await stepUp("addPasskey"),
+    );
+    expect(passkeyOptions.status).toBe(200);
     fits("passkeyOptions", passkeyOptions);
     const passkeys = (read.data.passkeys as Array<{ id: string }>).map(
       (p) => p.id,

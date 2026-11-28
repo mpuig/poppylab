@@ -152,6 +152,90 @@ request.userVerificationPreference = .required`)}
               ends the one used least recently.
             </p>
 
+            <h2 id="passkeys">Add or remove a passkey</h2>
+            <p>
+              A person adds a passkey for another device, and removes the one on
+              a device they lost. Either change needs a step-up first: the
+              person proves, with a passkey already on the account, that they
+              are there now. A session alone, a copied token say, can&apos;t add
+              a passkey of its own or remove theirs. Asking for a link code for
+              a channel needs one too. Ask for step-up options, naming the
+              operation, and for a removal the passkey:
+            </p>
+            {example("stepUpOptions")}
+            <p>
+              Pass the challenge to{" "}
+              <code>createCredentialAssertionRequest(challenge:)</code> with the
+              account&apos;s passkeys as its allowed credentials, so the system
+              offers only those: decode each{" "}
+              <code>options.allowCredentials[].id</code> from base64url into an{" "}
+              <code>ASAuthorizationPlatformPublicKeyCredentialDescriptor</code>.
+              Require user verification.
+            </p>
+            {swift(`extension Data {
+  /// base64url without padding, as WebAuthn sends it.
+  init?(base64URL text: String) {
+    var b64 = text.replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/")
+    b64 += String(repeating: "=", count: (4 - b64.count % 4) % 4)
+    self.init(base64Encoded: b64)
+  }
+}
+
+let request = provider.createCredentialAssertionRequest(challenge: challenge)
+request.allowedCredentials = options.allowCredentials.compactMap { credential in
+  Data(base64URL: credential.id).map {
+    ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: $0)
+  }
+}
+request.userVerificationPreference = .required`)}
+            <p>
+              Send the AuthenticationResponseJSON with the <code>ceremony</code>
+              , from the same session, within five minutes and once. The answer
+              is a grant for that one operation.
+            </p>
+            {example("stepUp")}
+            <p>
+              Send the grant in the <code>Poppy-Step-Up</code> header with the
+              operation, within two minutes. It works once, for this session and
+              this operation, and for a removal this passkey. To add a passkey,
+              ask for its options with the grant, create it with{" "}
+              <code>createCredentialRegistrationRequest</code> as when the
+              account was created, and send it to{" "}
+              {ref("addPasskey", "POST /account/passkeys")} from the same
+              session.
+            </p>
+            {example("passkeyOptions")}
+            <p>
+              Without a grant, the request is refused with 403{" "}
+              <code>step_up_required</code>; with one that was used, ran out or
+              was for something else, with <code>step_up_invalid</code>. Step up
+              again and retry.
+            </p>
+            {example("stepUpRequired")}
+            {example("removePasskey")}
+            <p>
+              A passkey removed ends every session it started at once: the lost
+              device&apos;s requests and refreshes are refused from that request
+              on, with <code>invalid_token</code> or{" "}
+              <code>session_revoked</code>, its event streams end, and its
+              sign-in links and link codes stop working. A session whose passkey
+              is removed while its own request is under way changes nothing (401{" "}
+              <code>session_revoked</code>). Removing it again needs no step-up,
+              finishes any cleanup left over, and answers 404{" "}
+              <code>passkey_not_found</code>. The last passkey can&apos;t be
+              removed (409 <code>last_passkey</code>).
+            </p>
+            <p>
+              A link code for a channel, a messaging app say, is asked for the
+              same way: a step-up with{" "}
+              <code>{'{ "operation": "createLinkCode" }'}</code>, then the grant
+              with the request. The code works once, for five minutes, and only
+              while this device stays signed in.
+            </p>
+            {example("stepUpLinkCode")}
+            {example("createLinkCode")}
+
             <h2 id="talk">Start a conversation</h2>
             <p>
               A conversation starts empty or with one Company, named by its
@@ -368,6 +452,15 @@ session.start()`)}
               from the Keychain.
             </p>
             {example("signOut")}
+
+            <h2 id="changes">Changes</h2>
+            <p>
+              28 November 2026: adding a passkey, removing one and asking for a
+              link code need a step-up. Until an app sends{" "}
+              <code>Poppy-Step-Up</code>, they are refused with 403{" "}
+              <code>step_up_required</code>. A removed passkey&apos;s sessions
+              are refused at once.
+            </p>
 
             <h2 id="coming">What is coming</h2>
             <p>

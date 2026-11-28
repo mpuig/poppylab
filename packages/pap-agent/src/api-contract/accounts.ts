@@ -62,6 +62,30 @@ export const redeemLinkCodeInputSchema = z.object({
   code: z.string().max(32),
 });
 
+/**
+ * What a step-up is asked for: adding a passkey, removing one (named), or
+ * a link code for a channel.
+ */
+export const stepUpOperationSchema = z.enum([
+  "addPasskey",
+  "removePasskey",
+  "createLinkCode",
+]);
+export const stepUpOptionsInputSchema = z.object({
+  operation: stepUpOperationSchema,
+  passkey: opaqueIdSchema.optional(),
+});
+export const stepUpInputSchema = z.object({
+  ceremony: opaqueIdSchema,
+  credential: authenticationCredentialSchema,
+});
+/**
+ * The header that carries a step-up's grant to the operation it was for
+ * (`POST /account/passkeys/options`, `DELETE /account/passkeys/{passkey}`,
+ * `POST /account/link-codes`).
+ */
+export const STEP_UP_HEADER = "Poppy-Step-Up";
+
 export const passkeyPathSchema = z.object({ passkey: opaqueIdSchema });
 export const sessionPathSchema = z.object({ session: opaqueIdSchema });
 
@@ -77,6 +101,15 @@ const messages = {
     label: "label must be a string.",
   },
   passkeyAnswer: passkeyAnswerMessages,
+  stepUpOptions: {
+    operation: "operation must be addPasskey, removePasskey or createLinkCode.",
+    passkey: "passkey must be a passkey ID from the account.",
+  },
+  stepUp: {
+    ceremony:
+      "ceremony must be the ID returned by POST /api/v1/account/step-up/options.",
+    credential: "credential must be a valid WebAuthn response object.",
+  },
   refreshSession: {
     refreshToken: "refreshToken must be a valid refresh token string.",
   },
@@ -126,6 +159,20 @@ export const accountOperations = {
     method: "GET",
     path: "/account",
     operationId: "getAccount",
+  }),
+  stepUpOptions: defineOperation({
+    method: "POST",
+    path: "/account/step-up/options",
+    operationId: "stepUpOptions",
+    body: stepUpOptionsInputSchema,
+    messages: messages.stepUpOptions,
+  }),
+  stepUp: defineOperation({
+    method: "POST",
+    path: "/account/step-up",
+    operationId: "stepUp",
+    body: stepUpInputSchema,
+    messages: messages.stepUp,
   }),
   passkeyOptions: defineOperation({
     method: "POST",
