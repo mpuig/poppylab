@@ -2973,7 +2973,7 @@
           },
           "text": {
             "type": "string",
-            "description": "What it is, in the agent's own words (never a Company's summary), such as `Approve or decline the $88.00 change`."
+            "description": "What it is, in the agent's own words and the conversation's language (never a Company's summary), such as `Approve or decline the $88.00 change`."
           },
           "expiresAt": {
             "type": "string",

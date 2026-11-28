@@ -174,5 +174,50 @@ describe("what waits for the User", () => {
     expect(openAsk({ ...run, asking: { resume: food.origin } }, now)).toBe(
       undefined,
     );
+    // Each item in its conversation's language.
+    expect(
+      pendingOf("c1", { ...run, language: "es" }, now).map((i) => i.text),
+    ).toEqual([
+      "Aprueba o rechaza el cambio de $88.00",
+      "Termina de iniciar sesión en la propia página de la empresa",
+    ]);
+  });
+
+  it("says each item in the conversation's language, the facts as they are", () => {
+    const company = [
+      { company: food, operations: [op("op_1")] },
+      { company: bank, operations: [], signingIn: true as const },
+    ];
+    const say = (language: "es" | "ca" | "fr") =>
+      pendingItems("c1", company, { which: true }, now, language).map(
+        (i) => i.text,
+      );
+    expect(say("es")).toEqual([
+      "Aprueba o rechaza el cambio de $88.00",
+      "Termina de iniciar sesión en la propia página de la empresa",
+      "Di para qué empresa es tu petición",
+    ]);
+    expect(say("ca")[0]).toBe("Aprova o rebutja el canvi de $88.00");
+    expect(
+      pendingItems("c1", company, { swapping: [food.origin] }, now, "es").at(-1)
+        ?.text,
+    ).toBe("Di si quito una empresa para hacer sitio a otra");
+    expect(say("fr")[0]).toBe("Approuvez ou refusez la modification de $88.00");
+    expect(
+      proposalText(
+        op("op_t", {
+          state: "uncertain",
+          terms: {
+            source_name: "Checking",
+            destination_name: "Savings",
+            amount_cents: 50000,
+            currency: "USD",
+          },
+        }),
+        "es",
+      ),
+    ).toBe(
+      "Comprueba la transferencia de $500.00 que aprobaste: su resultado es desconocido",
+    );
   });
 });

@@ -4,6 +4,7 @@
  */
 import { RESUME_MS } from "./chat-answers";
 import { companyRef, originOf } from "./connections";
+import { languageOf } from "./language";
 import { pendingItems, type OpenAsk, type PendingItem } from "./pending";
 import { storedConversations } from "./runs";
 import type { Run } from "./runtime";
@@ -47,6 +48,7 @@ export function pendingOf(
     })),
     openAsk(run, now),
     now,
+    languageOf(run),
   );
 }
 

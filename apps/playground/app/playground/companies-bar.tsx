@@ -12,18 +12,21 @@ import {
   type CompanyState,
 } from "./company-state";
 import { useProposalClock } from "./guide";
+import { pageSay } from "@/lib/page-lines";
+import { say } from "@poppy-lab/pap-agent/lines";
+import type { Language } from "@poppy-lab/pap-agent/language";
 import type { Playground } from "./use-playground";
 
 /** What discovery proved of a Company, as the line under its name says. */
-function found(c: CompanyState) {
+function found(c: CompanyState, language: Language) {
   const document = c.company?.document;
   if (!document) return new URL(c.url).host;
   const apis = document.apis?.length ?? 0;
   return [
     document.organization.domain,
-    `${apis} ${apis === 1 ? "API" : "APIs"}`,
+    pageSay(language, "foundApis", { count: apis }),
     ...(document.agent?.protocols.some((p) => p.type === "poppy")
-      ? ["Company agent"]
+      ? [pageSay(language, "foundAgent")]
       : []),
     `Poppy ${document.protocol_version}`,
   ].join(" · ");
@@ -44,6 +47,7 @@ export function CompaniesBar({
   onInspect: () => void;
 }) {
   const { companies, busy } = p;
+  const language = p.language ?? "en";
   // The open panel: a Company's, by origin, or the one that adds one.
   const { panel: open, setPanel: setOpen } = p;
   /** The Company whose removal waits for the User's confirmation. */
@@ -70,7 +74,7 @@ export function CompaniesBar({
     setOpen(open === which ? undefined : which);
   };
   const shown = companies.find((c) => c.origin === open);
-  const loss = shown ? removalLoss(shown, now) : [];
+  const loss = shown ? removalLoss(shown, now, language) : [];
   const toAdd = notConnected(companies);
   const remove = (c: CompanyState) => {
     // Asked first when it takes something with it; the server removes at
@@ -85,7 +89,7 @@ export function CompaniesBar({
   return (
     <div className="companies-bar">
       <div className="companies-row">
-        <ul aria-label="Companies in this conversation">
+        <ul aria-label={pageSay(language, "companiesLabel")}>
           {companies.map((c) => (
             <li key={c.origin}>
               <button
@@ -98,7 +102,9 @@ export function CompaniesBar({
                 <CompanyMark origin={c.origin} />
                 <strong>{c.name}</strong>
                 <span className={c.signingIn ? "waits" : undefined}>
-                  {p.readOnly ? "Ended" : stateWords(c)}
+                  {p.readOnly
+                    ? pageSay(language, "ended")
+                    : stateWords(c, language)}
                 </span>
                 <ChevronDown size={14} aria-hidden="true" />
               </button>
@@ -108,10 +114,11 @@ export function CompaniesBar({
             <li className="quiet">
               {p.discovering ? (
                 <>
-                  <LoaderCircle className="spin" size={13} /> Connecting…
+                  <LoaderCircle className="spin" size={13} />{" "}
+                  {pageSay(language, "connecting")}
                 </>
               ) : (
-                "No company yet"
+                pageSay(language, "noCompanyYet")
               )}
             </li>
           )}
@@ -130,7 +137,7 @@ export function CompaniesBar({
                 ) : (
                   <Plus size={14} aria-hidden="true" />
                 )}
-                Add a company
+                {pageSay(language, "addCompany")}
               </button>
             </li>
           )}
@@ -150,13 +157,14 @@ export function CompaniesBar({
           <p className="company-found">
             <CompanyMark origin={shown.origin} />
             <strong>{shown.name}</strong>
-            <span>· {found(shown)}</span>
+            <span>· {found(shown, language)}</span>
             <button
               type="button"
               className="text-button inspect-link"
               onClick={onInspect}
             >
-              Inspect connection <ArrowUpRight size={13} />
+              {pageSay(language, "inspectConnection")}{" "}
+              <ArrowUpRight size={13} />
             </button>
           </p>
           {!p.readOnly &&
@@ -164,15 +172,15 @@ export function CompaniesBar({
               <AccountRow p={p} c={shown} named={false} now={now} />
             ) : (
               <p className="panel-text">
-                {shown.name} doesn’t offer sign-in to agents, so Iris can only
-                ask its public questions.
+                {pageSay(language, "noAgentSignIn", { name: shown.name })}
               </p>
             ))}
           {!p.readOnly &&
             (confirming === shown.origin ? (
               <div className="remove-confirm" role="group">
                 <p>
-                  Remove {shown.name} from this conversation? {loss.join(" ")}
+                  {pageSay(language, "removeQuestion", { name: shown.name })}{" "}
+                  {loss.join(" ")}
                 </p>
                 <div className="direct-actions">
                   <button
@@ -181,14 +189,14 @@ export function CompaniesBar({
                     disabled={busy}
                     onClick={() => remove(shown)}
                   >
-                    Remove {shown.name}
+                    {say(language, "removeButton", { names: [shown.name] })}
                   </button>
                   <button
                     type="button"
                     className="text-button"
                     onClick={() => setConfirming(undefined)}
                   >
-                    Keep it
+                    {pageSay(language, "keepIt")}
                   </button>
                 </div>
               </div>
@@ -199,7 +207,7 @@ export function CompaniesBar({
                 disabled={busy}
                 onClick={() => remove(shown)}
               >
-                Remove from this conversation
+                {pageSay(language, "removeFromConversation")}
               </button>
             ))}
           {p.removeError?.origin === shown.origin && (
@@ -213,19 +221,18 @@ export function CompaniesBar({
         <section
           id="company-panel"
           className="company-panel"
-          aria-label="Add a company"
+          aria-label={pageSay(language, "addCompany")}
         >
           {companies.length >= MAX_COMPANIES ? (
             <p className="panel-text">
-              A conversation works with at most {MAX_COMPANIES} companies.
-              Remove one to add another.
+              {pageSay(language, "atMost", { most: MAX_COMPANIES })}
             </p>
           ) : (
             <>
               <p className="panel-text">
                 {companies.length
-                  ? "Iris keeps what this conversation holds; the company you add starts signed out."
-                  : "Pick a company for this conversation."}
+                  ? pageSay(language, "addKeeps")
+                  : pageSay(language, "pickForConversation")}
               </p>
               <div className="add-options">
                 {toAdd.map((lab) => (
@@ -238,7 +245,9 @@ export function CompaniesBar({
                   >
                     <CompanyMark origin={lab.url} />
                     <strong>{lab.name}</strong>
-                    <span>{lab.sector}</span>
+                    <span>
+                      {pageSay(language, "sector", { sector: lab.sector })}
+                    </span>
                   </button>
                 ))}
                 <button
@@ -253,7 +262,7 @@ export function CompaniesBar({
                     setOpen(undefined);
                   }}
                 >
-                  Use another address
+                  {pageSay(language, "useAnotherAddress")}
                 </button>
               </div>
             </>

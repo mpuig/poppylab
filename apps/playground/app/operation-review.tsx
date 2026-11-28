@@ -4,31 +4,26 @@ import { ArrowRight, Check } from "lucide-react";
 import {
   amountToApprove,
   changes,
-  declinedReason,
   money,
   summaryDisagreements,
   operationTitle,
   outcome,
   ownLayout,
+  genericTitle,
   termRows,
   termValue,
   type ReviewOperation,
 } from "@poppy-lab/pap-agent/operation-presentation";
-import { agentName } from "@poppy-lab/pap-agent/agent";
+import type { Language } from "@poppy-lab/pap-agent/language";
+import { say } from "@poppy-lab/pap-agent/lines";
 import { valueIn } from "@poppy-lab/pap-agent/words";
-/** The amounts of Juniper's and Lantern's terms, as their cards name them. */
-const moneyRows = [
-  ["subtotal_cents", "Products"],
-  ["delivery_fee_cents", "Delivery"],
-  ["tax_cents", "Tax"],
-  ["total_cents", "Total"],
-  ["fee_cents", "Change fee"],
-  ["unit_price_cents", "Unit price"],
-  ["before_total_cents", "Previous total"],
-  ["price_difference_cents", "Difference"],
-  ["new_total_cents", "New total"],
-  ["refund_cents", "Refund"],
-] as const;
+import {
+  dateTimeIn,
+  MONEY_KEYS,
+  pageSay,
+  saysReason,
+  whenIn,
+} from "@/lib/page-lines";
 
 /** "17:42": a time of today, as the card says when something happened. */
 export function hourOf(at: number | undefined) {
@@ -38,13 +33,19 @@ export function hourOf(at: number | undefined) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** "17:42", or "27 Nov, 17:42" when it isn't today. */
-export function whenOf(at: number, now = Date.now()) {
-  const d = new Date(at);
-  return d.toDateString() === new Date(now).toDateString()
-    ? hourOf(at)
-    : `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${hourOf(at)}`;
+/** The operation without who approved it, which the card's state says. */
+function unsigned(op: ReviewOperation): ReviewOperation {
+  const rest = { ...op };
+  delete rest.approvedBy;
+  return rest;
 }
+
+/** The headline amount's label: "Total", "Amount due", in the language. */
+const headline = (language: Language, total: { key: string; text: string }) =>
+  pageSay(language, "amountLabel", total);
+
+/** "17:42", or "27 Nov, 17:42" when it isn't today. */
+export const whenOf = (at: number, now = Date.now()) => whenIn("en", at, now);
 
 /**
  * What the card says of where its proposal stands, in a few words, and
@@ -54,11 +55,13 @@ export function whenOf(at: number, now = Date.now()) {
 export function cardState(
   op: ReviewOperation,
   now = Date.now(),
+  language: Language = "en",
 ): { words: string; tone: "waiting" | "done" | "ended" } {
   const pending = op.state === "proposed" && Date.parse(op.expires_at) > now;
-  if (pending) return { words: "Waiting for you", tone: "waiting" };
+  if (pending)
+    return { words: pageSay(language, "cardWaiting"), tone: "waiting" };
   const at = (time: number | undefined) =>
-    time !== undefined ? ` · ${whenOf(time, now)}` : "";
+    time !== undefined ? whenIn(language, time, now) : undefined;
   // An approval's time is in seconds, as it was sent to the Company.
   const approved =
     op.approval?.approved_at !== undefined
@@ -67,28 +70,34 @@ export function cardState(
   switch (op.state) {
     case "proposed":
     case "expired":
-      return { words: "Expired", tone: "ended" };
+      return { words: pageSay(language, "cardExpired"), tone: "ended" };
     case "uncertain":
-      return { words: "Outcome unknown", tone: "waiting" };
+      return { words: pageSay(language, "cardUnknown"), tone: "waiting" };
     case "succeeded":
       return {
         words:
           op.approvedBy?.approver === "agent"
-            ? `Approved by ${agentName()} on your standing instruction${at(approved)}`
+            ? pageSay(language, "cardApprovedByAgent", { when: at(approved) })
             : op.approvedBy?.approver === "user"
-              ? `Approved by you${at(approved)}`
-              : "Done by the Company",
+              ? pageSay(language, "cardApprovedByYou", { when: at(approved) })
+              : pageSay(language, "cardDoneByCompany"),
         tone: "done",
       };
     case "declined":
-      return { words: `Declined by you${at(op.changed)}`, tone: "ended" };
+      return {
+        words: pageSay(language, "cardDeclinedByYou", { when: at(op.changed) }),
+        tone: "ended",
+      };
     case "refused":
-      return { words: "Declined by the Company", tone: "ended" };
+      return {
+        words: pageSay(language, "cardDeclinedByCompany"),
+        tone: "ended",
+      };
     case "failed":
-      return { words: "Not applied", tone: "ended" };
+      return { words: pageSay(language, "cardNotApplied"), tone: "ended" };
     // The Company answered an approval with new terms under another ID.
     case "superseded":
-      return { words: "Replaced by new terms", tone: "ended" };
+      return { words: pageSay(language, "cardReplaced"), tone: "ended" };
     default:
       return { words: op.state, tone: "ended" };
   }
@@ -112,6 +121,7 @@ export function OperationReview({
   mark,
   error,
   id,
+  language = "en",
 }: {
   op: ReviewOperation;
   company: string;
@@ -135,6 +145,11 @@ export function OperationReview({
   error?: string | undefined;
   /** The card's element ID, for the inbox to bring it into view. */
   id?: string | undefined;
+  /**
+   * The conversation's language, for the card's own words. The Company's
+   * name, its summary and its exact terms are shown as they came.
+   */
+  language?: Language;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -155,31 +170,36 @@ export function OperationReview({
     read = own ? undefined : termRows(op);
   // A slot's code or a day is said as a person says it ("Sunday at
   // 13:00"); the exact terms below keep the Company's own values.
-  const diff = (read ? read.changes : changes(op)).map((row) => ({
+  const diff = (read ? read.changes : changes(op, language)).map((row) => ({
       ...row,
-      before: valueIn("en", row.before),
-      after: valueIn("en", row.after),
+      before: valueIn(language, row.before),
+      after: valueIn(language, row.after),
     })),
     t = op.terms ?? {};
   const active = pending || state === "uncertain";
   const total = amountToApprove(op);
-  const disagreements = summaryDisagreements(op);
-  const stand = cardState(op, now);
+  // The amounts a summary names that the terms don't hold.
+  const disagreements = summaryDisagreements(op).map((line) => {
+    const amount = /^The summary mentions (.+), which is not/.exec(line)?.[1];
+    return amount ? pageSay(language, "summaryAmount", { amount }) : line;
+  });
+  const stand = cardState(op, now, language);
   // A finished operation says how it ended on its closed entry. Who
   // approved it is in its state already.
-  const told = active ? {} : outcome(op, state, company);
-  const ended = {
-    says: told.says,
-    note:
-      (state === "succeeded"
-        ? told.note?.replace(/\s*Approved by [^.]*\.$/, "").trim()
-        : told.note) || undefined,
-  };
+  const told = active
+    ? {}
+    : outcome(
+        state === "succeeded" ? unsigned(op) : op,
+        state,
+        company,
+        language,
+      );
+  const ended = { says: told.says, note: told.note || undefined };
   // The generic title says nothing a closed card needs: its first change does.
   const title =
-    operationTitle(op) === "Review Company proposal" && diff[0]
+    genericTitle(op) && diff[0]
       ? `${diff[0].label}: ${diff[0].before} → ${diff[0].after}`
-      : operationTitle(op);
+      : operationTitle(op, language);
   const act = (action: string) => (event: MouseEvent<HTMLButtonElement>) =>
     // A click from the keyboard has no pointer, and no click count.
     onAction(action, op, event.detail === 0);
@@ -203,7 +223,10 @@ export function OperationReview({
           {pending && (
             <span className="operation-expiry">
               {" "}
-              · expires {whenOf(Date.parse(op.expires_at), now)}
+              ·{" "}
+              {pageSay(language, "cardExpires", {
+                when: whenIn(language, Date.parse(op.expires_at), now),
+              })}
             </span>
           )}
         </span>
@@ -213,7 +236,7 @@ export function OperationReview({
             {ended.says && (
               // The Company's words, marked as they are in the open card.
               <span className="company-says">
-                <small>{company} says:</small>
+                <small>{pageSay(language, "says", { name: company })}</small>
                 {ended.says}
               </span>
             )}
@@ -224,7 +247,7 @@ export function OperationReview({
       <div className="operation-content">
         {total && pending && (
           <p className="operation-headline" data-total>
-            <span>{total.text}</span>
+            <span>{headline(language, total)}</span>
             <strong>{total.label}</strong>
           </p>
         )}
@@ -233,12 +256,12 @@ export function OperationReview({
             <strong>{row.label}</strong>
             <div>
               <span>
-                <small>Before</small>
+                <small>{pageSay(language, "before")}</small>
                 {row.before}
               </span>
               <ArrowRight size={18} aria-hidden="true" />
               <span>
-                <small>After</small>
+                <small>{pageSay(language, "after")}</small>
                 {row.after}
               </span>
             </div>
@@ -249,21 +272,20 @@ export function OperationReview({
           // Markdown, links or images never render.
           <figure className="company-says">
             <figcaption>
-              {company} says:{" "}
-              <span className="company-badge">Company content</span>
+              {pageSay(language, "says", { name: company })}{" "}
+              <span className="company-badge">
+                {pageSay(language, "companyContent")}
+              </span>
             </figcaption>
             <blockquote>{op.summary}</blockquote>
           </figure>
         ) : (
-          <p>
-            {company} sent no summary. Review its exact terms below before you
-            approve.
-          </p>
+          <p>{pageSay(language, "noSummary", { name: company })}</p>
         )}
         {disagreements.length > 0 && (
           <div className="operation-warning" role="alert">
             <strong>
-              Check before you approve: the terms and {company}’s summary differ
+              {pageSay(language, "summaryDiffers", { name: company })}
             </strong>
             <ul>
               {disagreements.map((line) => (
@@ -284,15 +306,19 @@ export function OperationReview({
         )}
         {own && (t.items !== undefined || t.next_items !== undefined) && (
           <div className="operation-items">
-            <h3>{t.next_items ? "Resulting delivery" : "Order items"}</h3>
+            <h3>
+              {pageSay(
+                language,
+                t.next_items ? "resultingDelivery" : "orderItems",
+              )}
+            </h3>
             <p>{termValue("items", t.next_items ?? t.items, t)}</p>
           </div>
         )}
-        {own && moneyRows.some(([k]) => typeof t[k] === "number") && (
+        {own && MONEY_KEYS.some((k) => typeof t[k] === "number") && (
           <dl className="operation-money">
-            {moneyRows
-              .filter(([key]) => typeof t[key] === "number")
-              .map(([key, label]) => (
+            {MONEY_KEYS.filter((key) => typeof t[key] === "number").map(
+              (key) => (
                 <div
                   key={key}
                   className={
@@ -301,43 +327,44 @@ export function OperationReview({
                       : ""
                   }
                 >
-                  <dt>{label}</dt>
+                  <dt>{pageSay(language, "moneyRow", { key })}</dt>
                   <dd>{money(t[key], t.currency)}</dd>
                 </div>
-              ))}
+              ),
+            )}
           </dl>
         )}
         {op.approvedBy?.approver === "agent" && (
           <p className="operation-ledger">
-            Approved by Iris on your standing instruction
-            {op.approvedBy.rule ? ` (${op.approvedBy.rule})` : ""}, not by a
-            tap. {company} received approver “agent”
+            {pageSay(language, "ledgerAgent", {
+              name: company,
+              rule: op.approvedBy.rule,
+            })}
             {op.approvedBy.reference ? (
               <>
                 {" "}
-                and ledger reference <code>{op.approvedBy.reference}</code>
+                {pageSay(language, "ledgerReference")}{" "}
+                <code>{op.approvedBy.reference}</code>
               </>
             ) : null}
             .
           </p>
         )}
         <details className="operation-terms" open={!op.summary}>
-          <summary>All exact terms</summary>
+          <summary>{pageSay(language, "allExactTerms")}</summary>
           <pre className="operation-exact">
             {JSON.stringify(op.terms ?? {}, null, 2)}
           </pre>
         </details>
         {pending && (
           <p className="quiet">
-            Approving covers exactly these terms. They expire{" "}
-            {new Date(op.expires_at).toLocaleString()}.
+            {pageSay(language, "approvingCovers", {
+              when: dateTimeIn(language, Date.parse(op.expires_at)),
+            })}
           </p>
         )}
         {state === "uncertain" && (
-          <p className="quiet">
-            Your approval was sent but the result is unknown. Retrying sends the
-            same approval; the Company performs it at most once.
-          </p>
+          <p className="quiet">{pageSay(language, "uncertainNote")}</p>
         )}
         {error && (
           <p className="operation-error" role="alert">
@@ -349,18 +376,16 @@ export function OperationReview({
           <div className="operation-foot">
             {pending && op.agentDeclined && (
               <p className="operation-ledger declined" role="status">
-                {company} declined the approval Iris sent on your standing
-                instruction, and did nothing.
-                {declinedReason(op.agentDeclined.reason)} It&apos;s up to you
-                now.
+                {pageSay(language, "agentDeclinedNote", {
+                  name: company,
+                  reason: saysReason(language, op.agentDeclined.reason),
+                })}
               </p>
             )}
             {pending && op.agentSuperseded && (
               // Not a decline, but the same kind of note: it waits for the User.
               <p className="operation-ledger declined" role="status">
-                {company} answered the approval Iris sent on your standing
-                instruction with new terms, and did nothing. It&apos;s up to you
-                now.
+                {pageSay(language, "agentSupersededNote", { name: company })}
               </p>
             )}
             {pending &&
@@ -369,8 +394,7 @@ export function OperationReview({
               !op.agentSuperseded && (
                 // The two notes above already say it for a decline and new terms.
                 <p className="operation-ledger declined" role="status">
-                  Your standing instruction did not apply: {notApplied}.
-                  It&apos;s up to you now.
+                  {pageSay(language, "notAppliedNote", { why: notApplied })}
                 </p>
               )}
             {op.result && (
@@ -390,7 +414,9 @@ export function OperationReview({
                     disabled={busy || !signedIn}
                     onClick={act("approve")}
                   >
-                    {total ? `Approve ${total.label}` : "Approve this change"}
+                    {say(language, "approveButton", {
+                      what: total ? total.label : say(language, "thisChange"),
+                    })}
                   </button>
                   <button
                     type="button"
@@ -398,7 +424,7 @@ export function OperationReview({
                     disabled={busy}
                     onClick={act("decline")}
                   >
-                    Decline
+                    {pageSay(language, "decline")}
                   </button>
                 </>
               ) : (
@@ -408,7 +434,7 @@ export function OperationReview({
                   disabled={busy || !signedIn}
                   onClick={act("retry")}
                 >
-                  Retry the same approval
+                  {pageSay(language, "retrySame")}
                 </button>
               )}
             </div>

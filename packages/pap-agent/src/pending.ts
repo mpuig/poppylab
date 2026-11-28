@@ -7,10 +7,13 @@
  *
  * Each item says what it is in the agent's own words, made by fixed rules
  * from what the agent holds: never a Company's summary, never a token,
- * code or OAuth `state`. Plain data and no I/O, safe for a page to load;
- * a stored run is read in `pending-runs.ts`.
+ * code or OAuth `state`. Each item is in the language of the conversation
+ * it is in (`language.ts`, `card-words.ts`). Plain data and no I/O, safe
+ * for a page to load; a stored run is read in `pending-runs.ts`.
  */
 import { firstChange, proposalNoun, questionCents } from "./approval-question";
+import { PENDING_WORDS } from "./card-words";
+import type { Language } from "./language";
 import {
   money,
   needsYou,
@@ -66,37 +69,44 @@ const iso = (ms: number) => new Date(ms).toISOString();
  * "the $88.00 change", "the transfer", "the change of plan from Time of
  * use to Flat rate": one proposal, its Company aside.
  */
-function proposalWords(op: ReviewOperation) {
+function proposalWords(op: ReviewOperation, language: Language) {
   const amount = questionCents(op);
   const currency = op.terms?.currency;
   const noun = proposalNoun(op);
+  const words = PENDING_WORDS[language];
   const priced =
     amount !== undefined &&
     typeof currency === "string" &&
     /^[A-Z]{3}$/.test(currency);
-  if (priced) return `the ${money(amount, currency)} ${noun}`;
-  const what = noun === "change" ? firstChange(op) : undefined;
-  return what ? `the change of ${what}` : `the ${noun}`;
+  if (priced) return words.proposal(noun, money(amount, currency));
+  // What the change is, in English only: its labels are the terms' own.
+  const what =
+    noun === "change" && language === "en" ? firstChange(op) : undefined;
+  return what ? `the change of ${what}` : words.proposal(noun);
 }
 
-/** What a waiting proposal asks of the User. */
-export function proposalText(op: ReviewOperation) {
+/** What a waiting proposal asks of the User, in the language. */
+export function proposalText(op: ReviewOperation, language: Language = "en") {
+  const words = PENDING_WORDS[language];
   return op.state === "uncertain"
-    ? `Check ${proposalWords(op)} you approved: its outcome is unknown`
-    : `Approve or decline ${proposalWords(op)}`;
+    ? words.check(proposalWords(op, language))
+    : words.approve(proposalWords(op, language));
 }
 
 /**
  * Everything that waits in one conversation: its proposals in the order
  * they came, then sign-ins, then the open question. An ask about a sign-in
- * already under way at that Company is listed once, as the sign-in.
+ * already under way at that Company is listed once, as the sign-in. Each
+ * says what it is in the conversation's language.
  */
 export function pendingItems(
   conversation: string,
   companies: readonly PendingCompany[],
   ask: OpenAsk | undefined,
   now = Date.now(),
+  language: Language = "en",
 ): PendingItem[] {
+  const words = PENDING_WORDS[language];
   const items: PendingItem[] = [];
   for (const { company, operations } of companies)
     for (const op of operations)
@@ -105,7 +115,7 @@ export function pendingItems(
           conversation,
           kind: "proposal",
           company,
-          text: proposalText(op),
+          text: proposalText(op, language),
           // An approval with an unknown outcome waits until it is known.
           ...(op.state === "proposed" ? { expiresAt: op.expires_at } : {}),
           proposal: { id: op.operation_id, revision: op.revision },
@@ -118,7 +128,7 @@ export function pendingItems(
         conversation,
         kind: "signin",
         company,
-        text: "Finish signing in on the company’s own page",
+        text: words.finishSignIn,
         ...(signingIn !== true ? { expiresAt: iso(signingIn) } : {}),
       });
     } else if (accessLost)
@@ -126,7 +136,7 @@ export function pendingItems(
         conversation,
         kind: "signin",
         company,
-        text: "Sign in again: the company no longer takes your sign-in",
+        text: words.signInAgain,
       });
   }
   const at = (origin: string) =>
@@ -138,10 +148,7 @@ export function pendingItems(
         conversation,
         kind: "signin",
         company,
-        text:
-          ask.signin.access === "write"
-            ? "Give change permission, if you want the change"
-            : "Sign in, read only, to go on",
+        text: ask.signin.access === "write" ? words.giveWrite : words.signIn,
       });
   }
   if (ask && "resume" in ask && (ask.until === undefined || ask.until > now)) {
@@ -151,7 +158,7 @@ export function pendingItems(
         conversation,
         kind: "question",
         company,
-        text: "Say whether to go on with your request",
+        text: words.goOn,
         ...(ask.until !== undefined ? { expiresAt: iso(ask.until) } : {}),
       });
   }
@@ -162,7 +169,7 @@ export function pendingItems(
         conversation,
         kind: "question",
         company,
-        text: "Answer the invitation to talk with it directly",
+        text: words.invitation,
       });
   }
   if (ask && "signout" in ask) {
@@ -171,7 +178,7 @@ export function pendingItems(
       conversation,
       kind: "question",
       ...(named.length === 1 ? { company: named[0]! } : {}),
-      text: "Say whether to sign out",
+      text: words.signOut,
     });
   }
   if (ask && "removing" in ask) {
@@ -180,7 +187,7 @@ export function pendingItems(
       conversation,
       kind: "question",
       ...(named.length === 1 ? { company: named[0]! } : {}),
-      text: "Say whether to remove it from the conversation",
+      text: words.remove,
     });
   }
   if (ask && "swapping" in ask) {
@@ -189,14 +196,14 @@ export function pendingItems(
       conversation,
       kind: "question",
       ...(named.length === 1 ? { company: named[0]! } : {}),
-      text: "Say whether to remove a company to make room for another",
+      text: words.swap,
     });
   }
   if (ask && "which" in ask)
     items.push({
       conversation,
       kind: "question",
-      text: "Say which company your request is for",
+      text: words.which,
     });
   return items;
 }

@@ -4,6 +4,7 @@ import {
   changes,
   termValue,
   operationTitle,
+  outcome,
   type ReviewOperation,
 } from "./operation-presentation";
 const op = (terms: Record<string, unknown>) => ({ terms }) as ReviewOperation;
@@ -582,4 +583,52 @@ it("puts a list or nested fields into lines, and leaves an unknown currency unna
     "Passengers: - Elena Maren\n  Seat: 12A\n  Fare: 312.00",
     "Price: 500 cents (currency not provided)",
   ]);
+});
+
+it("says a card's own words in the conversation's language, and the Company's values as they are", () => {
+  const slot = {
+    operation_id: "op_1",
+    revision: "r1",
+    state: "declined",
+    expires_at: new Date(0).toISOString(),
+    terms: {
+      order_id: "L-1042",
+      from_slot: "sat-1230",
+      to_slot: "sun-1300",
+      from_items: [{ name: "Shoyu ramen", quantity: 1 }],
+      to_items: [{ name: "Matcha ice cream", quantity: 1 }],
+    },
+  } satisfies ReviewOperation;
+  expect(operationTitle(slot, "es")).toBe("Revisar el cambio de pedido");
+  expect(operationTitle(op({ kind: "basket" }), "fr")).toBe(
+    "Mettre à jour le panier",
+  );
+  expect(changes(slot, "ca")).toEqual([
+    { label: "Shoyu ramen", before: "1", after: "Tret", item: true },
+    {
+      label: "Matcha ice cream",
+      before: "No és a la comanda",
+      after: "1",
+      item: true,
+    },
+    { label: "Franja d'entrega", before: "sat-1230", after: "sun-1300" },
+  ]);
+  // English is what the agent's questions read, unchanged.
+  expect(changes(slot).at(-1)?.label).toBe("Delivery slot");
+  expect(outcome(slot, "declined", "Lantern Noodle Bar", "es").note).toMatch(
+    /^La rechazaste, así que .+ no envió ninguna aprobación a Lantern Noodle Bar/,
+  );
+  expect(
+    outcome(
+      { ...slot, state: "proposed", notPerformed: "refused" },
+      "expired",
+      "Lantern Noodle Bar",
+      "fr",
+    ).note,
+  ).toBe(
+    "Cette proposition a été approuvée, mais Lantern Noodle Bar a refusé l'approbation et n'a rien fait. Ses conditions ont ensuite expiré. Redemandez la modification pour obtenir de nouvelles conditions.",
+  );
+  expect(waitsAgain({ ...slot, notPerformed: "new_terms" }, null, "es")).toBe(
+    "Volvió con términos nuevos",
+  );
 });

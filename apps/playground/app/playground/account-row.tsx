@@ -11,24 +11,24 @@ import { FromCompany } from "./company-mark";
 import type { CompanyState, Operation } from "./company-state";
 import { openQuestion, signInOf } from "./typed";
 import { extensionOf, type Playground } from "./use-playground";
+import { pageSay } from "@/lib/page-lines";
+import type { Language } from "@poppy-lab/pap-agent/language";
+import { say } from "@poppy-lab/pap-agent/lines";
 
-/** What the account row says of each domain extension's grant. */
-export const GRANT_WORDS = {
-  fdx: {
-    revoked: (company: string) =>
-      `FDX consent revoked. ${company} ended the grant and its tokens, and ${company} is signed out in this conversation.`,
-    ended: (company: string) =>
-      `This FDX consent had already ended at ${company}. ${company} is signed out in this conversation.`,
-    again: "Sign in again to share accounts over FDX",
-  },
-  espi: {
-    revoked: (company: string) =>
-      `ESPI access revoked. ${company} ended the authorization, its subscription and its tokens, and ${company} is signed out in this conversation.`,
-    ended: (company: string) =>
-      `This ESPI authorization had already ended at ${company}. ${company} is signed out in this conversation.`,
-    again: "Sign in again to share meters over ESPI",
-  },
-} as const;
+/** What the page says of a domain extension's grant that ended. */
+export const grantEndedWords = (
+  language: Language,
+  grant: "fdx" | "espi",
+  c: Pick<CompanyState, "name" | "grantRevoked">,
+) =>
+  pageSay(
+    language,
+    c.grantRevoked === "revoked" ? "grantRevoked" : "grantEnded",
+    {
+      name: c.name,
+      grant,
+    },
+  );
 
 /** The currency the Company's own proposals use; USD until it has made one. */
 function currencyOf(operations: Array<{ terms?: Record<string, unknown> }>) {
@@ -69,6 +69,7 @@ export function AccountRow({
   now: number;
 }) {
   const { busy } = p;
+  const language = p.language ?? "en";
   const signedIn = c.signedIn;
   const waiting = !!c.signingIn;
   const extension = extensionOf(c);
@@ -89,12 +90,15 @@ export function AccountRow({
       )}
       <span>
         {signedIn
-          ? `${canWrite ? "Reading and change proposals" : "Read-only access"} · ${c.scopes.split(" ").join(", ")}`
+          ? pageSay(language, "accessNow", {
+              write: canWrite,
+              scopes: c.scopes.split(" ").join(", "),
+            })
           : waiting
-            ? `Finish sign-in in the ${c.name} tab.`
+            ? pageSay(language, "finishInTab", { name: c.name })
             : asked
-              ? "Iris asks about this in the chat: answer “yes” there, or press the button · only connect accounts you trust"
-              : "Account access is optional · only connect accounts you trust"}
+              ? pageSay(language, "askedInChat")
+              : pageSay(language, "accessOptional")}
       </span>
       {extension && (
         // Use FDX or Use ESPI, per Company: the domain extension is
@@ -109,10 +113,12 @@ export function AccountRow({
             }
           />
           <span>
-            Use {extension.label}
+            {pageSay(language, "useExtension", { label: extension.label })}
             <small>
-              {extension.shape} read tools ({extension.name} v1). Changing it
-              starts a new Session.
+              {pageSay(language, "extensionTools", {
+                shape: extension.shape,
+                name: extension.name,
+              })}
             </small>
           </span>
         </label>
@@ -149,10 +155,8 @@ export function AccountRow({
       )}
       {!signedIn && !waiting && c.grantRevoked && extension && (
         <p className="permission-note" role="status">
-          {GRANT_WORDS[extension.key][
-            c.grantRevoked === "revoked" ? "revoked" : "ended"
-          ](c.name)}{" "}
-          {GRANT_WORDS[extension.key].again}.
+          {grantEndedWords(language, extension.key, c)}{" "}
+          {pageSay(language, "grantAgain", { grant: extension.key })}.
         </p>
       )}
       {p.extensionSignIn(c) && extension && (
@@ -169,7 +173,7 @@ export function AccountRow({
             )
           }
         >
-          {GRANT_WORDS[extension.key].again}
+          {pageSay(language, "grantAgain", { grant: extension.key })}
         </button>
       )}
       {signedIn && moreAccess && (
@@ -181,7 +185,7 @@ export function AccountRow({
             void p.accountAction("signin", c.origin, undefined, "write")
           }
         >
-          Request change permission
+          {say(language, "requestChangeButton")}
         </button>
       )}
       <button
@@ -194,11 +198,11 @@ export function AccountRow({
       >
         {signedIn
           ? named
-            ? `Sign out of ${c.name}`
-            : "Sign out"
+            ? say(language, "signOutButton", { name: c.name })
+            : pageSay(language, "signOut")
           : waiting
-            ? "Retry sign-in"
-            : `Sign in to ${c.name} · read only`}
+            ? pageSay(language, "retrySignIn")
+            : say(language, "signInButton", { name: c.name })}
       </button>
       {signedIn && canWrite && (
         <StandingInstruction
@@ -209,14 +213,11 @@ export function AccountRow({
           onChange={(next) => p.setLimit(c.origin, next)}
           operations={c.operations}
           leftToUser={leftOutAt(p, c, now)}
+          language={language}
         />
       )}
       {signedIn && moreAccess && (
-        <p className="permission-note">
-          This opens a new Company consent. Afterwards Iris asks whether to go
-          on with the request that waited for it; you will approve the change
-          itself separately.
-        </p>
+        <p className="permission-note">{pageSay(language, "permissionNote")}</p>
       )}
     </div>
   );

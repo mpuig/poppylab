@@ -5,10 +5,9 @@ import {
   parseLimit,
   type Instruction,
 } from "@poppy-lab/pap-agent/standing-instructions";
-import {
-  declinedReason,
-  type ReviewOperation,
-} from "@poppy-lab/pap-agent/operation-presentation";
+import { type ReviewOperation } from "@poppy-lab/pap-agent/operation-presentation";
+import type { Language } from "@poppy-lab/pap-agent/language";
+import { pageSay, saysReason } from "@/lib/page-lines";
 
 /**
  * One rule the User can write for this Company: approve exchanges up to an
@@ -21,6 +20,7 @@ export function StandingInstruction({
   onChange,
   operations = [],
   leftToUser = () => null,
+  language = "en",
 }: {
   instruction: Instruction | undefined;
   currency: string;
@@ -29,6 +29,8 @@ export function StandingInstruction({
   operations?: ReviewOperation[];
   /** Why the instruction left a waiting operation to the User, if it did. */
   leftToUser?: (op: ReviewOperation) => string | null;
+  /** The conversation's language, for the page's own words here. */
+  language?: Language;
 }) {
   // The ledger (Operations v3 §6): each approval Iris sent as the agent,
   // with the reference the Company received, and each waiting operation the
@@ -44,24 +46,21 @@ export function StandingInstruction({
   return (
     <details className="standing-instruction">
       <summary>
-        Standing instruction
-        {instruction ? ` · up to ${formatLimit(instruction)}` : " · none"}
+        {pageSay(language, "instruction", {
+          limit: instruction ? formatLimit(instruction) : undefined,
+        })}
       </summary>
       {instruction ? (
         <p>
-          Iris approves exchanges here up to {formatLimit(instruction)} without
-          asking, and says so in the log each time. The limit is for the amount
-          you pay or move. Any other amount over it (fees included), refunds,
-          other currencies, terms Iris can&apos;t read and anything that does
-          not match its summary still come to you, and so does everything after
-          5 approvals an hour or three times the limit in total. A change left
-          to you says why, here and on its card.{" "}
+          {pageSay(language, "instructionOn", {
+            limit: formatLimit(instruction),
+          })}{" "}
           <button
             type="button"
             className="text-button"
             onClick={() => onChange(null)}
           >
-            Remove
+            {pageSay(language, "remove")}
           </button>
         </p>
       ) : (
@@ -77,7 +76,7 @@ export function StandingInstruction({
           }}
         >
           <label htmlFor="standing-limit">
-            Approve exchanges up to ({currency})
+            {pageSay(language, "instructionLimit", { currency })}
           </label>
           <input
             id="standing-limit"
@@ -88,29 +87,27 @@ export function StandingInstruction({
             placeholder="20"
           />
           <button type="submit" className="text-button">
-            Save
+            {pageSay(language, "save")}
           </button>
           {invalid && (
-            <span role="alert">
-              Enter an amount above 0, such as 20 or 14.50.
-            </span>
+            <span role="alert">{pageSay(language, "instructionInvalid")}</span>
           )}
         </form>
       )}
       {!!ledger.length && (
         <ol
           className="instruction-ledger"
-          aria-label="Approved on this instruction, or left to you"
+          aria-label={pageSay(language, "instructionLedger")}
         >
           {ledger.map(({ op, why }) => (
             <li key={`${op.operation_id}:${op.revision}`}>
               <span>{op.summary ?? op.operation_id}</span>
               <small>
                 {op.approvedBy?.approver === "agent"
-                  ? `Approved by Iris${op.approvedBy.rule ? ` · ${op.approvedBy.rule}` : ""}${op.approvedBy.reference ? ` · ${op.approvedBy.reference}` : ""}`
+                  ? `${pageSay(language, "approvedByAgentShort")}${op.approvedBy.rule ? ` · ${op.approvedBy.rule}` : ""}${op.approvedBy.reference ? ` · ${op.approvedBy.reference}` : ""}`
                   : why
-                    ? `Left to you: ${why}.${declinedReason(op.agentDeclined?.reason)}`
-                    : "Declined by the Company · left to you"}
+                    ? `${pageSay(language, "leftToYou", { why })}${saysReason(language, op.agentDeclined?.reason)}`
+                    : pageSay(language, "declinedLeftToYou")}
               </small>
             </li>
           ))}

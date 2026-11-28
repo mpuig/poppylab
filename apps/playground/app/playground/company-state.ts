@@ -13,6 +13,8 @@ import { canChange } from "@poppy-lab/pap-agent/account-permissions";
 import { directView } from "@poppy-lab/pap-agent/direct-state";
 import { domainExtension } from "@poppy-lab/pap-agent/domain-extension";
 import type { GuideOperation } from "@/lib/guide";
+import { pageSay } from "@/lib/page-lines";
+import type { Language } from "@poppy-lab/pap-agent/language";
 import type { ReviewOperation } from "@poppy-lab/pap-agent/operation-presentation";
 import type { ShownSkill, ShownTask } from "@poppy-lab/pap-agent/shown-tasks";
 import type { FdxConsentRecord } from "./fdx-consent";
@@ -247,16 +249,15 @@ export const mayChange = (company: CompanyState) =>
 
 /**
  * The Company's state in a few plain words, for its item in the Companies
- * bar: how Iris may use it now.
+ * bar: how Iris may use it now, in the conversation's language.
  */
-export function stateWords(company: CompanyState) {
-  if (company.signingIn) return "Sign-in under way";
-  if (company.recovery && !company.signedIn) return "Access lost";
+export function stateWords(company: CompanyState, language: Language = "en") {
+  if (company.signingIn) return pageSay(language, "stateSigningIn");
+  if (company.recovery && !company.signedIn)
+    return pageSay(language, "stateAccessLost");
   if (company.signedIn)
-    return mayChange(company)
-      ? "Signed in · can propose changes"
-      : "Signed in · read only";
-  return "Public access";
+    return pageSay(language, "stateSignedIn", { write: mayChange(company) });
+  return pageSay(language, "publicAccess");
 }
 
 /** The lab's colour for a Company, when it is one of the lab's. */
@@ -274,21 +275,19 @@ export const notConnected = (companies: Pick<CompanyState, "origin">[]) =>
  * may want to keep: the sign-in, and proposals that wait. Nothing for a
  * Company that is public only, which goes without asking.
  */
-export function removalLoss(company: CompanyState, now = Date.now()) {
+export function removalLoss(
+  company: CompanyState,
+  now = Date.now(),
+  language: Language = "en",
+) {
   const waiting = company.operations.filter(
     (op) => op.state === "proposed" && Date.parse(op.expires_at) > now,
   ).length;
   const lost: string[] = [];
   if (company.signedIn)
-    lost.push(
-      `That revokes the access you gave Iris at ${company.name}, and what Iris read with your account there no longer shows.`,
-    );
+    lost.push(pageSay(language, "lossAccess", { name: company.name }));
   if (waiting)
-    lost.push(
-      waiting === 1
-        ? "The proposal that waits for your approval goes too; nothing in it was approved."
-        : `The ${waiting} proposals that wait for your approval go too; nothing in them was approved.`,
-    );
+    lost.push(pageSay(language, "lossProposals", { count: waiting }));
   return lost;
 }
 
