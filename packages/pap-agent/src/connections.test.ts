@@ -12,7 +12,10 @@ import {
   onlyConnection,
   originOf,
 } from "./connections";
-import { keepLines } from "./inspector-log";
+import { connected } from "./company-fixture";
+import { keepLines, LOG_LIMITS } from "./inspector-log";
+import { offeredTools } from "./routing";
+import { bytesOf, RUN_LIMITS } from "./run-size";
 import type { Connection, Operation, Run } from "./runtime";
 import {
   accountsIn,
@@ -24,6 +27,7 @@ import {
   recordTurn,
   removeConnection,
   shownTranscript,
+  TRANSCRIPT_LIMITS,
 } from "./transcript";
 
 const juniper = "https://juniper.example";
@@ -656,7 +660,8 @@ describe("connecting a Company to a conversation", () => {
     expect([run.transcript, run.history, a]).toEqual(before);
   });
 
-  it("holds each Company once, and three at most", () => {
+  it("holds each Company once, and six at most: the lab's five and one more", () => {
+    expect(MAX_CONNECTIONS).toBe(6);
     const run = empty();
     addConnection(run, juniper);
     // The origin names the Company, whatever the rest of the address.
@@ -665,9 +670,12 @@ describe("connecting a Company to a conversation", () => {
     );
     addConnection(run, lantern);
     addConnection(run, "https://harborline.example");
+    addConnection(run, "https://northwind.example");
+    addConnection(run, "https://fernwick.example");
+    addConnection(run, "https://acme.example");
     expect(run.connections).toHaveLength(MAX_CONNECTIONS);
-    expect(() => addConnection(run, "https://fernwick.example")).toThrow(
-      "three Companies",
+    expect(() => addConnection(run, "https://seventh.example")).toThrow(
+      "6 Companies",
     );
     // The routes that take a conversation's one connection say so here.
     expect(() => onlyConnection(run)).toThrow("Expected one connection");
@@ -698,5 +706,44 @@ describe("the Company a request is for", () => {
       expect(connectionNamed(run, other)).toMatchObject({
         code: "company_not_connected",
       });
+  });
+});
+
+describe("a conversation at its most Companies", () => {
+  it("stores six, each with as many tools as it keeps, within the size a further Company is taken at", () => {
+    const run = empty();
+    // Each lists more tools than are kept, every one at its longest.
+    const long = (n: number) => "x".repeat(n);
+    const tools = Object.fromEntries(
+      Array.from({ length: 80 }, (_, i) => [
+        `${long(70)}${i}`,
+        {
+          description: long(400),
+          schema: {
+            type: "object" as const,
+            required: Array.from({ length: 20 }, (_, k) => `${long(60)}${k}`),
+            properties: {
+              kind: { enum: Array.from({ length: 30 }, () => long(60)) },
+            },
+          },
+          execute: async () => ({}),
+        },
+      ]),
+    );
+    for (const name of ["grocery", "food", "bank", "air", "energy", "travel"]) {
+      const connection = connected(
+        `https://${name}.example`,
+        name,
+        "poppy:read",
+      );
+      connection.offered = offeredTools(tools);
+      run.connections.push(connection);
+    }
+    expect(run.connections).toHaveLength(MAX_CONNECTIONS);
+    expect(bytesOf(run)).toBeLessThan(RUN_LIMITS.connect);
+    // What else a conversation keeps has bounds of its own, which fit too.
+    expect(
+      bytesOf(run) + TRANSCRIPT_LIMITS.bytes + LOG_LIMITS.bytes,
+    ).toBeLessThan(RUN_LIMITS.bytes);
   });
 });

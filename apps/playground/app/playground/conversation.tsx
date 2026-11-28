@@ -111,6 +111,12 @@ export function askOfChoices(choices: readonly Choice[] | undefined) {
     typeof a.signout === "string" ? [a.signout] : [],
   );
   if (signout.length) return { signout } satisfies OpenAsk;
+  // Whether to remove a Company to make room for another.
+  const swapping = answers.flatMap((a) => {
+    const swap = a.swap as { remove?: unknown } | undefined;
+    return typeof swap?.remove === "string" ? [swap.remove] : [];
+  });
+  if (swapping.length) return { swapping } satisfies OpenAsk;
   const removing = answers.find((a) => Array.isArray(a.remove))?.remove;
   if (Array.isArray(removing))
     return { removing: removing as string[] } satisfies OpenAsk;

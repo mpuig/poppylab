@@ -27,7 +27,7 @@ export type CompanyRef = { origin: string; name: string };
 export type Operation = ReviewOperation & GuideOperation;
 
 /** At most this many Companies in one conversation, as the server holds. */
-export const MAX_COMPANIES = 3;
+export { MAX_CONNECTIONS as MAX_COMPANIES } from "@poppy-lab/pap-agent/connections";
 
 /** One of the conversation's Companies, as a reload or an answer tells it. */
 export type ConnectionView = CompanyRef & {

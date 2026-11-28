@@ -242,7 +242,7 @@ describe("Iris asks, and the User answers in words", () => {
     const yes = await say("yes");
     expect(yes.data).toMatchObject({
       mode: "own",
-      text: "Use the button below to open Lantern Noodle Bar's own page and sign in, read only. I never see your password.",
+      text: "Open Lantern Noodle Bar's own page to sign in, read only. I never see your password.",
       choices: orders.data.question.choices,
     });
     expect(since(from)).toEqual([]);

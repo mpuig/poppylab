@@ -134,6 +134,16 @@ describe("what waits for the User", () => {
       kind: "question",
       text: "Say which company your request is for",
     });
+    // Whether to remove one to make room for another, at a full
+    // conversation: the one Iris would remove, when it named one.
+    expect(
+      pendingItems("c1", company, { swapping: [food.origin] }, now)[0],
+    ).toEqual({
+      conversation: "c1",
+      kind: "question",
+      company: food,
+      text: "Say whether to remove a company to make room for another",
+    });
   });
 
   it("reads a stored conversation, and nothing of one that ended", () => {

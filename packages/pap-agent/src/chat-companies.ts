@@ -9,8 +9,9 @@ import {
   companiesAt,
   connectFor,
   keepCompanies,
-  noRoomFor,
   performCommand,
+  swapCompanies,
+  swapWhich,
   typedAnswer,
   type Answer,
   type Performed,
@@ -22,6 +23,7 @@ import {
   MAX_CONNECTIONS,
   originOf,
 } from "./connections";
+import type { Nameable } from "./company-names";
 import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
 import { modelProvider } from "./free-model";
@@ -90,23 +92,37 @@ export async function chooseCompany(
   // What the User answers about a removal: a button, by origin, or
   // "yes" or "no" typed while Iris's question is open.
   // The agent's other questions were answered before (`chat-answers.ts`).
+  const typedAnswerTo =
+    removing && !pressed ? typedAnswer(message, removing) : undefined;
+  // The question Iris asked was whether to make room for another Company:
+  // a yes is that swap, a no keeps the Companies and connects nothing.
+  const swapping = removing?.connect;
   const decided:
     | Extract<
         Answer,
-        { connect: string } | { remove: string[] } | { keep: string[] }
+        | { connect: string }
+        | { remove: string[] }
+        | { keep: string[] }
+        | { swap: { connect: string; remove?: string | undefined } }
       >
     | undefined =
     pressed &&
-    ("connect" in pressed || "remove" in pressed || "keep" in pressed)
+    ("connect" in pressed ||
+      "remove" in pressed ||
+      "keep" in pressed ||
+      "swap" in pressed)
       ? pressed
-      : removing && !pressed
-        ? typedAnswer(message, removing)
-        : undefined;
+      : typedAnswerTo && "remove" in typedAnswerTo && swapping
+        ? { swap: { connect: swapping, remove: typedAnswerTo.remove[0]! } }
+        : typedAnswerTo;
   if (decided && "keep" in decided) {
+    const asked = !!removing && answers(removing, decided.keep);
     const done = keepCompanies(
       run,
       decided.keep,
-      removing && answers(removing, decided.keep) ? removing.rest : undefined,
+      asked ? removing.rest : undefined,
+      asked ? removing.connect : undefined,
+      lab,
     );
     recordOwn(run, done.about, message, done.say, done.told);
     run.history = run.history.slice(-10);
@@ -118,33 +134,37 @@ export async function chooseCompany(
     !!decided &&
     "remove" in decided &&
     !!removing &&
+    !swapping &&
     answers(removing, decided.remove);
   // A button's answer is carried out as the same request typed in
   // words only ever meant for it, with the Companies it names.
-  const command: ConnectCommand | undefined = decided
-    ? "connect" in decided
-      ? {
-          verb: "connect",
-          sure: true,
-          companies: [
-            lab.find(
-              (c) => originOf(c) === originOf({ url: decided.connect }),
-            ) ?? { url: decided.connect, name: decided.connect },
-          ],
-          rest: "",
-        }
-      : {
-          verb: "remove",
-          sure: true,
-          companies: companiesAt(run, decided.remove),
-          rest: (confirmed && removing?.rest) || "",
-        }
-    : body.companies === true
-      ? connectCommand(message, {
-          connected: run.connections.map((c) => nameable(c, lab)),
-          lab,
-        })
-      : undefined;
+  const command: ConnectCommand | undefined =
+    decided && "swap" in decided
+      ? undefined
+      : decided
+        ? "connect" in decided
+          ? {
+              verb: "connect",
+              sure: true,
+              companies: [
+                lab.find(
+                  (c) => originOf(c) === originOf({ url: decided.connect }),
+                ) ?? { url: decided.connect, name: decided.connect },
+              ],
+              rest: "",
+            }
+          : {
+              verb: "remove",
+              sure: true,
+              companies: companiesAt(run, decided.remove),
+              rest: (confirmed && removing?.rest) || "",
+            }
+        : body.companies === true
+          ? connectCommand(message, {
+              connected: run.connections.map((c) => nameable(c, lab)),
+              lab,
+            })
+          : undefined;
   // What Iris did about the Companies, said as its own line. When the
   // message asks for something else as well, the turn carries on with
   // that, and the line is shown first.
@@ -166,6 +186,40 @@ export async function chooseCompany(
     scope.connection = done.at;
     return undefined;
   };
+  if (decided && "swap" in decided) {
+    // The Company to connect: one of the lab's, or the address the User
+    // typed, which Iris asked about (`chat.ts` refuses any other).
+    const at = originOf({ url: decided.swap.connect });
+    // The Company of the question that was open, whoever's it is.
+    const askedAbout = !!swapping && originOf({ url: swapping }) === at;
+    const already = connectionAt(run, at);
+    const company: Nameable =
+      lab.find((c) => originOf(c) === at) ??
+      (already
+        ? nameable(already, lab)
+        : { url: askedAbout ? swapping : at, name: nameOf({ url: at }) });
+    // The very swap Iris asked about: the User's answer confirms it.
+    const asked =
+      askedAbout &&
+      decided.swap.remove !== undefined &&
+      answers(removing!, [decided.swap.remove]);
+    const rest = (askedAbout && removing?.rest) || "";
+    scope.stage = "connect";
+    const answered = performed(
+      decided.swap.remove === undefined
+        ? swapWhich(run, company, lab, rest)
+        : await swapCompanies(
+            run,
+            decided.swap.remove,
+            company,
+            rest,
+            asked,
+            lab,
+            [...allowedLocalOrigins()],
+          ),
+    );
+    if (answered) return answered;
+  }
   if (command) {
     scope.stage = "connect";
     const answered = performed(
@@ -295,14 +349,18 @@ export async function chooseCompany(
     // A request clearly for one of the lab's Companies, which isn't
     // connected: Iris connects it, as "connect with" it does, and
     // asks the request there. At as many Companies as a conversation
-    // works with, it says so and offers to remove one.
+    // works with, it asks whether to remove the one used least recently
+    // to make room, and the request waits with the question.
     scope.stage = "connect";
+    // A message that was its name alone asks nothing more of it.
     return performed(
-      run.connections.length >= MAX_CONNECTIONS
-        ? noRoomFor(run, route.connect, lab)
-        : await connectFor(run, route.connect, asked, [
-            ...allowedLocalOrigins(),
-          ]),
+      await connectFor(
+        run,
+        route.connect,
+        route.alone ? "" : asked,
+        [...allowedLocalOrigins()],
+        lab,
+      ),
     );
   }
   if (!run.connections.length) {

@@ -9,8 +9,28 @@
  */
 import type { Connection, FormerConnection, Run } from "./runtime";
 
-/** A conversation works with at most this many Companies at a time. */
-export const MAX_CONNECTIONS = 3;
+/**
+ * A conversation works with at most this many Companies at a time: every
+ * one of the lab's five, and one more connected by its address.
+ *
+ * Why there is a bound at all: each connected Company adds its discovery
+ * and its state to the one stored value a conversation is (`run-size.ts`),
+ * one more candidate for the choice of which Company a turn is for
+ * (`routing.ts`), and one more name a request can be ambiguous between.
+ * Its tools are no part of that: a turn loads the tools of the Company it
+ * is for and nothing else (`connect` in `chat.ts`), and a turn whose task
+ * needs several loads those of at most `MAX_TURN_COMPANIES`, within one
+ * bound for all of them (`SEVERAL_LIMITS` in `several.ts`). Over the
+ * bound, the agent offers to remove the one used least recently.
+ */
+export const MAX_CONNECTIONS = 6;
+
+/**
+ * At most this many of the conversation's Companies in one turn, when its
+ * task needs several at once: what keeps the tools a turn loads bounded
+ * however many Companies the conversation holds.
+ */
+export const MAX_TURN_COMPANIES = 3;
 
 /**
  * What names a connection: its Company's origin. Discovery reads a Company
@@ -221,7 +241,9 @@ export function addConnection(run: Run, url: string): Connection {
   if (connectionAt(run, url))
     throw new Error("The conversation is already connected to this Company");
   if (run.connections.length >= MAX_CONNECTIONS)
-    throw new Error("The conversation has its three Companies already");
+    throw new Error(
+      `The conversation has its ${MAX_CONNECTIONS} Companies already`,
+    );
   const connection = newConnection(run, url);
   run.connections.push(connection);
   // Its name comes from the connection again.

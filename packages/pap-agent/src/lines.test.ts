@@ -24,6 +24,8 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   talkButton: [lantern],
   notNowButton: [{}],
   removeButton: [two],
+  swapButton: [{ remove: "Juniper Market", connect: "Lantern Noodle Bar" }],
+  chooseAnotherButton: [{}],
   keepButton: [two],
   signInAsk: [lantern, { ...lantern, request: "my orders" }],
   signInAskSpoken: [
@@ -156,7 +158,14 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   ],
   nothingRemoved: [{}],
   connectedFor: [lantern],
-  noRoomFor: [{ ...lantern, most: 3 }],
+  swapAsk: [
+    { ...lantern, most: 6, remove: "Juniper Market", least: true },
+    { ...lantern, most: 6, remove: "Juniper Market", least: false },
+  ],
+  swapWhich: [{ ...lantern, ...two }],
+  swapKept: [lantern],
+  noRoomLeft: [{ ...lantern, most: 6 }],
+  notConnectedThen: [two],
   alreadyConnected: [lantern],
   couldntConnect: [lantern],
   connected: [two],
@@ -217,6 +226,14 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   ],
 };
 
+/** The facts the samples fill in, which are no words of the lines' own. */
+const SAMPLES_FACTS = [
+  "Lantern Noodle Bar",
+  "Harborline Bank",
+  "Juniper Market",
+  "Fernwick Power & Light",
+];
+
 const render = (key: LineKey) =>
   LINES[key] as Record<string, (p: unknown) => string>;
 
@@ -249,6 +266,36 @@ describe("the agent's own lines", () => {
         }
   });
 
+  it("never point at a control by its label: they say what to do in words", () => {
+    // A box, a button or a bar to press or click is the page's, and a
+    // voice or another app has none: the lines say what to do instead
+    // ("say its name", "give me its address"). The facts filled in (a
+    // Company's name, "Lantern Noodle Bar") are left out of the check.
+    const words = (list: string) =>
+      new RegExp(`(?<!\\p{L})(?:${list})(?!\\p{L})`, "iu");
+    const controls: Record<string, RegExp> = {
+      en: words("box|boxes|button|buttons|press|click|bar"),
+      es: words("cuadro|casilla|botón|botones|pulsa|pulse|clic|barra"),
+      ca: words("quadre|casella|botó|botons|prem|clica|clic|barra"),
+      fr: words("case|bouton|boutons|appuyez|appuie|cliquez|clique|clic|barre"),
+    };
+    // The check itself finds what it is for.
+    expect("type it in the address box").toMatch(controls.en!);
+    expect("Usa el botón de abajo").toMatch(controls.es!);
+    expect("Fes servir el botó de sota").toMatch(controls.ca!);
+    expect("tapez-la dans la barre d'adresse").toMatch(controls.fr!);
+    const facts = SAMPLES_FACTS;
+    for (const key of Object.keys(LINES) as LineKey[])
+      for (const params of SAMPLES[key])
+        for (const language of LANGUAGES) {
+          const line = facts.reduce(
+            (text, fact) => text.replaceAll(fact, ""),
+            render(key)[language]!(params),
+          );
+          expect(line, `${key} (${language})`).not.toMatch(controls[language]!);
+        }
+  });
+
   it("keep the facts they are given, exactly, in every language", () => {
     for (const language of LANGUAGES) {
       expect(
@@ -257,9 +304,14 @@ describe("the agent's own lines", () => {
       expect(say(language, "performed", { ...lantern, ...what })).toContain(
         what.what,
       );
-      expect(say(language, "noRoomFor", { ...lantern, most: 3 })).toContain(
-        "3",
-      );
+      expect(
+        say(language, "swapAsk", {
+          ...lantern,
+          most: 6,
+          remove: "Juniper Market",
+          least: true,
+        }),
+      ).toMatch(/6[\s\S]*Juniper Market[\s\S]*Lantern Noodle Bar/);
       expect(
         say(language, "describesOffer", { words: "Noodles, delivered." }),
       ).toContain("Noodles, delivered.");
