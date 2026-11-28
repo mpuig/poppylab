@@ -388,6 +388,39 @@ describe("A client app signs in to Harborline from its API session", () => {
     });
   }, 20000);
 
+  it("gives the same one-time link for a typed yes to the agent's sign-in question", async () => {
+    const started = await api("POST", "/conversations", token, {
+      company: bank,
+    });
+    const id = started.data.id as string;
+    const asked = await api("POST", `/conversations/${id}/messages`, token, {
+      text: "sign in to Harborline",
+    });
+    expect(asked.status).toBe(200);
+    const yes = await api("POST", `/conversations/${id}/messages`, token, {
+      text: "yes",
+    });
+    expect(yes.status).toBe(200);
+    const signIn = yes.data.signIn as {
+      company: string;
+      access: string;
+      url: string;
+      endUrl: string;
+    };
+    // The link an app opens, as the sign-ins route gives it: never a
+    // Company page bound to a browser the app doesn't have.
+    expect(signIn).toMatchObject({ company: bank, access: "read" });
+    expect(signIn.url).toMatch(
+      new RegExp(`^${agent}/api/v1/sign-ins/[A-Za-z0-9_-]{43}$`),
+    );
+    expect(signIn.endUrl).toBe(`${agent}${END}`);
+    // Opened in the app's browser, it goes to the bank, bound to it.
+    const browser: Jar = new Map();
+    const toBank = await inBrowser(browser, GET, signIn.url);
+    expect(new URL(toBank!).origin).toBe(bank);
+    expect([...browser.keys()]).toEqual([expect.stringMatching(/^pap_oauth_/)]);
+  }, 20000);
+
   // Last: it signs the app's session out.
   it("completes no sign-in once the device that asked for the link is signed out", async () => {
     const started = await api("POST", "/conversations", token, {

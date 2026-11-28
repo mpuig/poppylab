@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { typedAnswer } from "./company-commands";
+import { DEMO_EXAMPLES } from "./demo-examples";
 import {
   acknowledgement,
   readApproval,
@@ -330,7 +331,7 @@ describe("a yes or no with words around it", () => {
     ["no, gracias", "no"],
     ["nah, leave it", "no"],
   ] as const)("reads %j as %s", (text, answer) => {
-    expect(yesOrNo(text, SAYS_YES.signin)).toBe(answer);
+    expect(yesOrNo(text, SAYS_YES.signin, [], { persona: true })).toBe(answer);
   });
 
   it.each([
@@ -482,4 +483,144 @@ describe("a decision on a proposal, in other words", () => {
       picked: 0,
     });
   });
+});
+
+describe("what a typed decision never is (security review of #37)", () => {
+  const delivery: Named = {
+    names: ["Juniper Market", "Juniper"],
+    noun: "change",
+  };
+  const transfer: Named = {
+    names: ["Harborline Bank", "Harborline"],
+    cents: 50000,
+    noun: "transfer",
+  };
+  const other: Named = {
+    names: ["Northwind", "Northwind Energy"],
+    cents: 70000,
+    noun: "transfer",
+  };
+  const unasked = (text: string, asked: Named[] = [transfer]) =>
+    readApproval(text, asked, asked.length > 1, { unasked: true });
+  const asked = (text: string, list: Named[] = [transfer]) =>
+    readApproval(text, list, list.length > 1);
+
+  it.each([
+    "no apruebes la transferencia",
+    "aprobaría si fuera menos",
+    "don't approve",
+    "don't approve it",
+    "approve it? not sure",
+    "should I approve it?",
+    "approve the transfer of 5000",
+    "approve the transfer of $5,000",
+    "the bank says 'approve now'",
+    "Harborline says: approve the transfer",
+    "decline the delivery, approve the transfer",
+    "reject it and approve the other one",
+    "I don't approve it",
+    "nunca lo apruebes",
+    "no lo apruebes todavía",
+    "je n'approuve pas",
+    "approve later",
+    "approve it later",
+    "approve it tomorrow",
+    "approve it if it's under 400",
+    "approve it only if it's under 400",
+    "would you approve it?",
+    "can I approve it?",
+    "what if I approve it?",
+    "approve it or not?",
+    "approve it, or decline it?",
+  ])("never an approval with no question open: %j", (text) => {
+    const read = unasked(text, [delivery, transfer]);
+    expect(read && "decision" in read ? read.decision : undefined).not.toBe(
+      "approve",
+    );
+  });
+
+  it.each([
+    "¿lo apruebo?",
+    "approve it?",
+    "apruebo la transferencia?",
+    "l'approuve?",
+    "accept it?",
+  ])("a question is never a decision, with no question open: %j", (text) => {
+    expect(unasked(text)).toBeUndefined();
+  });
+
+  it.each(["approve?", "¿apruebo?", "yes?", "ok?", "sí?", "is it ok?"])(
+    "a question is never a decision, with one open: %j",
+    (text) => {
+      expect(asked(text)).toBeUndefined();
+    },
+  );
+
+  it("tells two of the same kind apart only by what tells them apart", () => {
+    const two = [transfer, other];
+    expect(unasked("approve the transfer", two)).toEqual({
+      unclear: "approve",
+    });
+    expect(unasked("approve it", two)).toEqual({ unclear: "approve" });
+    expect(unasked("approve", two)).toBeUndefined();
+    expect(unasked("approve the 500 transfer", two)).toEqual({
+      decision: "approve",
+      picked: 0,
+    });
+    expect(unasked("approve the $700 transfer", two)).toEqual({
+      decision: "approve",
+      picked: 1,
+    });
+  });
+
+  it.each([
+    "sí, como siempre",
+    "approve as modified",
+    "approve as weekly",
+    "yes as 400",
+    "yes, as before",
+    "approve as one-off",
+    "approve, as only this week",
+  ])("takes no qualifier on an approval: %j", (text) => {
+    expect(asked(text, [delivery])).toBeUndefined();
+  });
+
+  it("takes whom to be only after a yes to a sign-in", () => {
+    expect(yesOrNo("sí, como elena", SAYS_YES.signin)).toBeUndefined();
+    expect(
+      yesOrNo("sí, como elena", SAYS_YES.signin, [], { persona: true }),
+    ).toBe("yes");
+  });
+
+  it("needs every amount to be the one proposal's, read as people write them", () => {
+    expect(unasked("approve the 500 and 5000 transfers")).toEqual({
+      unclear: "approve",
+    });
+    expect(unasked("aprueba la de 500,50")).toEqual({ unclear: "approve" });
+    expect(unasked("approve the 1.000 transfer")).toEqual({
+      unclear: "approve",
+    });
+    expect(unasked("approve the transfer of 500,00")).toEqual({
+      decision: "approve",
+      picked: 0,
+    });
+    expect(unasked("approve the transfer of $1,000")).toEqual({
+      unclear: "approve",
+    });
+  });
+
+  it("never reads a demo example as a decision", () => {
+    const hits = DEMO_EXAMPLES.map((e) => e.text).filter(
+      (t) => unasked(t, [delivery, transfer]) || unasked(t, [delivery]),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it.each(["ok?", "vale?", "bien?", "gracias?", "perfect?"])(
+    "never acknowledges, or says yes, with a question: %j",
+    (text) => {
+      expect(acknowledgement(text)).toBeUndefined();
+      expect(yesOrNo(text)).toBeUndefined();
+    },
+  );
 });

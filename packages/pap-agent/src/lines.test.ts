@@ -76,6 +76,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   acknowledged: [{ thanks: true }, { thanks: false }],
   correctionAsk: [{ ...what, request: "only this week" }],
   correctionKept: [what],
+  restNotAsked: [{ request: "only this week" }],
   earlierSignIn: [lantern],
   changeReady: [{}],
   approvedOnInstruction: [what],

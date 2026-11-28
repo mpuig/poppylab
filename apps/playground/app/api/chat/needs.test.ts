@@ -438,6 +438,31 @@ describe("the User's words about a proposal that waits", () => {
   });
 });
 
+describe("a turn that fails after a proposal came", () => {
+  it("shows the proposal and asks about it, so none waits unseen", async () => {
+    await conversation("poppy:read poppy:write");
+    model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
+      await tools.add_to_basket!.execute({ product: "oranges", quantity: 1 });
+      throw new Error("The model stopped");
+    });
+    const failed = await say("añade una bolsa de naranjas");
+    expect(failed.status).not.toBe(200);
+    const body = failed.answer as {
+      question?: { choices: Array<{ answer: Record<string, unknown> }> };
+      proposals?: unknown;
+    };
+    expect(body.question?.choices.map((c) => Object.keys(c.answer)[0])).toEqual(
+      ["approve", "decline"],
+    );
+    expect(body.proposals).toEqual([
+      { company: shop, proposal: "op_oranges", revision: "r1" },
+    ]);
+    // Kept with its card, for a reload and for what the User was shown.
+    const shown = await transcript();
+    expect(shown.at(-1)!.proposals).toEqual(body.proposals);
+  });
+});
+
 describe("the request a sign-in waits for", () => {
   it("is the User's request, not the yes that answered the model's own question", async () => {
     await conversation("");

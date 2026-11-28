@@ -567,11 +567,17 @@ function buildSchemas(): Record<string, Schema> {
             company: str("Company origin."),
             access: { type: "string", enum: ["read", "write"] },
             url: str(
-              "The Company's own sign-in or consent page: open it at once, in a browser tab or an `ASWebAuthenticationSession`.",
+              "For an API session, the one-time link `startSignIn` gives, to open at once in an `ASWebAuthenticationSession` or browser sheet; for a browser, the Company's own page.",
+            ),
+            expiresAt: int(
+              "API sessions only: milliseconds since 1970; open the link before then.",
+            ),
+            endUrl: str(
+              "API sessions only: where the browser ends, with `?result=done` or `?result=failed`.",
             ),
           },
           ["company", "access", "url"],
-          "The user said yes to a sign-in, typed or with its `signin` choice, and the sign-in has started, as `startSignIn` starts it. `signin.completed` follows on the events.",
+          "The user said yes to a sign-in, typed or with its `signin` choice: the same as `startSignIn` gives. `signin.completed` follows on the events.",
         ),
       },
       ["conversation", "messages", "replaced", "state"],

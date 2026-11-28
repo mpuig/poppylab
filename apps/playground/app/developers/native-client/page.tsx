@@ -389,7 +389,9 @@ session.start()`)}
               send to {ref("answerChoice", "answers")} at once. A change waits
               for the person: the message asks, with a <code>resume</code>{" "}
               choice, and the agent sends nothing until they press it or say
-              &quot;yes&quot; within 30 minutes.
+              &quot;yes&quot; within 30 minutes. The proposal the request brings
+              then waits for the person&apos;s approval, unless their standing
+              instruction approves it within its limits, as it would any other.
             </p>
 
             <h2 id="proposals">Proposals and decisions</h2>

@@ -33,7 +33,7 @@ Lantern lets a customer's agent move a scheduled order to another delivery slot 
 ## Outcomes
 
 - **New terms.** If the order changed after the proposal, for example on Lantern's website, the approved request gets another \`approval_required\` with new terms. The earlier approval doesn't cover them: show the customer the new terms.
-- **Refused.** 400 \`invalid_change\` means the request can't be made as asked: an unknown slot or dish, a dish to remove that isn't in the order, a quantity outside 1 to 5, a change that would leave the order empty, or one that changes nothing. 404 \`order_not_found\` means the order isn't this customer's. Nothing changed; tell the customer which it was.
+- **Refused.** 400 \`invalid_change\` means the request can't be made as asked: an unknown slot or dish, a dish to remove that isn't in the order, a quantity outside 1 to 5, or a change that would leave the order empty. 400 \`no_change\` means the change leaves the order as it is: it has that slot and those dishes already. 404 \`order_not_found\` means the order isn't this customer's. Nothing changed; tell the customer which it was.
 - **Expired.** A proposal lasts 10 minutes, until \`expires_at\`. After that, send the request again without an approval to get a new proposal, and ask the customer again.
 - **Sent twice.** Repeating an approved request returns the first answer. The order isn't changed twice.
 
