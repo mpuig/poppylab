@@ -9,21 +9,20 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { createIdentity } from "@poppy-lab/pap-client";
-import { labSites } from "@poppy-lab/pap-core";
+import { labSites, LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
 import type {
   ConversationState,
   CookieStore,
   TurnResult,
 } from "@poppy-lab/pap-agent";
-import { configureAgent } from "@poppy-lab/pap-agent/agent";
+import {
+  configureAgentRuntime,
+  withAgentRuntime,
+} from "@poppy-lab/pap-agent/deployment";
 import { identity } from "@poppy-lab/pap-agent/runtime";
 import { account } from "@poppy-lab/pap-agent/account";
 import { v1 } from "@poppy-lab/pap-agent/api-http";
-import {
-  configureFreeModel,
-  FREE_LIMITS,
-  neuronsToday,
-} from "@poppy-lab/pap-agent/free-model";
+import { FREE_LIMITS, neuronsToday } from "@poppy-lab/pap-agent/free-model";
 import { demoExamplesFor } from "@poppy-lab/pap-agent/demo-examples";
 import { LANGUAGES } from "@poppy-lab/pap-agent/language";
 import { say } from "@poppy-lab/pap-agent/lines";
@@ -150,17 +149,19 @@ async function api<T = Record<string, unknown>>(
 
 /** The page's own `/api/account`, for signing out after a case. */
 async function signOut(jar: Jar, conversation: string, origin: string) {
-  const response = await account(
-    new Request(`${AGENT}/api/account`, {
-      method: "POST",
-      headers: {
-        origin: AGENT,
-        "content-type": "application/json",
-        "x-poppy-conversation": conversation,
-      },
-      body: JSON.stringify({ action: "signout", company: origin }),
-    }),
-    jar,
+  const response = await withAgentRuntime(() =>
+    account(
+      new Request(`${AGENT}/api/account`, {
+        method: "POST",
+        headers: {
+          origin: AGENT,
+          "content-type": "application/json",
+          "x-poppy-conversation": conversation,
+        },
+        body: JSON.stringify({ action: "signout", company: origin }),
+      }),
+      jar,
+    ),
   );
   await response.body?.cancel();
   return response.status;
@@ -356,7 +357,9 @@ async function runCase(
       const back = await new CompanyBrowser(origin).allow(begun.body.url);
       if (back.origin !== AGENT || back.pathname !== "/api/account/callback")
         throw new Error(`Allow led to ${shown(back.href)}, not the callback`);
-      const landed = await signInCallback(new Request(back.href), jar);
+      const landed = await withAgentRuntime(() =>
+        signInCallback(new Request(back.href), jar),
+      );
       await landed.body?.cancel();
       if (landed.status !== 303)
         throw new Error(
@@ -646,8 +649,26 @@ export async function main(argv: string[]) {
 
   // Conversations and accounts in memory only: the developer's vault is
   // left alone.
-  configureBackend(memoryBackend());
-  configureAgent({ name: AGENT_NAME });
+  const store = memoryBackend();
+  let freeBinding: Awaited<ReturnType<typeof startWorkersAi>> | undefined;
+  configureBackend(store);
+  configureAgentRuntime(() => ({
+    agentName: AGENT_NAME,
+    serving: true,
+    localOrigins: [...LOCAL_COMPANY_ORIGINS],
+    storage: store,
+    identity: process.env.POPPY_IDENTITY,
+    ...(freeBinding
+      ? {
+          freeModel: {
+            binding: freeBinding,
+            turnstileSiteKey: "1x00000000000000000000AA",
+            turnstileSecretKey: "1x0000000000000000000000000000000AA",
+            dailyNeurons: options.maxNeurons,
+          },
+        }
+      : {}),
+  }));
   recordRequests();
   if (modelId === "openai" || modelId === "anthropic") countTokens();
 
@@ -690,19 +711,17 @@ export async function main(argv: string[]) {
     if (modelId === "free") {
       // Cloudflare's published test keys, which always pass, in this
       // process only: never a deployment's configuration.
-      process.env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
-      process.env.TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
-      process.env.FREE_MODEL_DAILY_NEURONS = String(options.maxNeurons);
-      delete process.env.FREE_MODEL_PAID_USD_PER_DAY;
-      const binding = await startWorkersAi(log);
-      configureFreeModel({ binding: () => binding });
+      freeBinding = await startWorkersAi(log);
     }
 
     console.log(`\nModel: ${modelLine}. ${chosen.length} cases.\n`);
     const outcomes: Outcome[] = [];
     const began = Date.now();
     for (const c of chosen) {
-      if (modelId === "free" && (await neuronsToday()) >= options.maxNeurons) {
+      if (
+        modelId === "free" &&
+        (await withAgentRuntime(() => neuronsToday())) >= options.maxNeurons
+      ) {
         log(`stopped: ${options.maxNeurons} Neurons used`);
         break;
       }

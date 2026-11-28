@@ -20,6 +20,7 @@ import {
   MAX_VISITOR_STREAMS,
 } from "./api-events";
 import { v1 } from "./api-http";
+import { clearAgentRuntime, configureAgentRuntime } from "./runtime-config";
 import { sessionOfAccessToken } from "./api-sessions";
 import { connected } from "./company-fixture";
 import { apiSessionCaller } from "./identity";
@@ -38,11 +39,14 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  clearAgentRuntime();
   forgetLinkingChannels();
 });
 /** On Workers, where Cloudflare sets `cf-connecting-ip` and it is believed. */
-const onWorkers = () =>
+const onWorkers = () => {
   vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
+  configureAgentRuntime(() => ({ serving: true, storage: store }));
+};
 
 /** A browser's cookies, as Next's `cookies()` keeps them for a request. */
 function jar(values: Record<string, string> = {}) {

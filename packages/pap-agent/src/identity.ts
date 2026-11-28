@@ -30,7 +30,6 @@ export type {
   PushDevice,
 } from "./account-store";
 export { createLinkCode, redeemLinkCode } from "./link-codes";
-export { configureAccountStorage } from "./account-store";
 export { configureLinkingChannel } from "./agent-account-http";
 
 /**

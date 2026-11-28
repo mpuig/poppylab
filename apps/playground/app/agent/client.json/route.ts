@@ -1,16 +1,17 @@
-import { withAgentRuntime } from "@/lib/agent";
+import { withAgentIdentity } from "@/lib/agent-identity";
 import { agentName } from "@poppy-lab/pap-agent/agent";
-import { agentOrigin } from "@poppy-lab/pap-agent/runtime";
+import { configuredAgentOrigin } from "@poppy-lab/pap-agent/runtime";
 import { publicMode } from "@poppy-lab/pap-agent/deployment";
 import { LOCAL_AGENT_ORIGIN } from "@poppy-lab/pap-core";
 
 export function GET(request: Request) {
-  return withAgentRuntime(() => {
+  return withAgentIdentity(() => {
+    const configured = configuredAgentOrigin();
     const origin =
       publicMode() ||
       request.headers.get("x-pap-public-identity") === "1" ||
-      new URL(request.url).origin === agentOrigin
-        ? agentOrigin
+      new URL(request.url).origin === configured
+        ? configured
         : LOCAL_AGENT_ORIGIN;
     return Response.json(
       {

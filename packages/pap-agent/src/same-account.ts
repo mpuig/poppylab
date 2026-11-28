@@ -5,7 +5,7 @@
  * (`sameOwner` in `sign-in-callback.ts`).
  */
 import { protocolRequest } from "@poppy-lab/pap-client";
-import { localOrigins, probeSession, type Connection } from "./runtime";
+import { allowedLocalOrigins, probeSession, type Connection } from "./runtime";
 
 /**
  * The URL a Session check reads in an OpenAPI description: a GET with no
@@ -72,7 +72,7 @@ async function sessionCheckTarget(
   if (!api || !issuer) return undefined;
   if (new URL(api.url).origin !== new URL(issuer).origin) return undefined;
   return checkTarget(
-    await protocolRequest(api.url, {}, localOrigins),
+    await protocolRequest(api.url, {}, [...allowedLocalOrigins()]),
     issuer,
     scopes,
     api.url,

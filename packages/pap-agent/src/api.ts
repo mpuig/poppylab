@@ -18,7 +18,7 @@ import type { AgentStep } from "./agent-steps";
 import { connectCompany } from "./connecting";
 import { originOf, type CompanyRef } from "./connections";
 import type { ConnectionView, FormerView } from "./conversation-view";
-import { localOrigins, serving } from "./deployment";
+import { allowedLocalOrigins, serving } from "./deployment";
 import { overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
@@ -368,7 +368,9 @@ export async function startConversation(
   if (input.company !== undefined) {
     let added: Awaited<ReturnType<typeof connectCompany>>;
     try {
-      added = await connectCompany(held.run, input.company, localOrigins);
+      added = await connectCompany(held.run, input.company, [
+        ...allowedLocalOrigins(),
+      ]);
     } catch (error) {
       await releaseRun(user, held).catch(() => {});
       return refused(

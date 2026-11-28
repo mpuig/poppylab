@@ -64,7 +64,7 @@ vi.mock("@poppy-lab/pap-agent/runtime", () => {
     identity: async () => ({ privateKey: {} }),
     clientFor: () => "https://identity.example/agent/client.json",
     agentFor: () => "https://identity.example",
-    localOrigins: [],
+    allowedLocalOrigins: () => [],
     accountConfiguration: () => ({
       issuer: "https://food.papsandbox.com",
       token_endpoint: "https://food.papsandbox.com/oauth/token",
@@ -112,7 +112,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
       origin,
     ),
   proposalsAllowed: () => true,
-  localOrigins: ["http://juniper.localhost:4100"],
+  allowedLocalOrigins: () => ["http://juniper.localhost:4100"],
 }));
 import { GET } from "./route";
 import {

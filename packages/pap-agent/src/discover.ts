@@ -22,6 +22,7 @@ import { conversationEnded, overBudget } from "./limits";
 import { notSaved } from "./run-size";
 import { publicMode, serving } from "./deployment";
 import { activeAgentRuntime } from "./runtime-snapshot";
+import { ensureRetryStore } from "./transport";
 
 // Single-process safeguards, not a substitute for shared edge rate limiting.
 let activeRequests = 0;
@@ -106,7 +107,7 @@ export async function discover(
   }
   const snapshot = activeAgentRuntime();
   const isolate = (
-    snapshot ? snapshot.publicMode : process.env.POPPY_PUBLIC === "true"
+    snapshot ? snapshot.publicFlag : process.env.POPPY_PUBLIC === "true"
   )
     ? 10
     : 1;
@@ -146,6 +147,7 @@ export async function discover(
           process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
         ? [...LOCAL_COMPANY_ORIGINS]
         : [];
+    ensureRetryStore();
     // A request that names a running conversation adds the Company to it.
     // One that names none, or one unknown here, starts a conversation.
     const named = request.headers.get("x-poppy-conversation");

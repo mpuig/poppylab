@@ -10,7 +10,7 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   protocolRequest: transport,
 }));
 vi.mock("./runtime", () => ({
-  localOrigins: [],
+  allowedLocalOrigins: () => [],
   probeSession: probe,
 }));
 

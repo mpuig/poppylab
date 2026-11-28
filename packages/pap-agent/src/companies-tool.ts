@@ -20,7 +20,7 @@ import type { HeldTurn } from "./chat-turn";
 import { performCommand, type Choice } from "./company-commands";
 import { namedCommand } from "./connect-command";
 import { companyName, originOf } from "./connections";
-import { localOrigins } from "./deployment";
+import { allowedLocalOrigins } from "./deployment";
 import { nameable } from "./lab-companies";
 import { languageOf } from "./language";
 import { spokenText } from "./spoken";
@@ -84,7 +84,13 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
         reason: `Companies are connected by name, never by an address. The lab's companies are ${labNames}. The user can type another company's address in the address box.`,
       };
     const command = namedCommand(action, company, known());
-    const done = await performCommand(run, command, lab, localOrigins, false);
+    const done = await performCommand(
+      run,
+      command,
+      lab,
+      [...allowedLocalOrigins()],
+      false,
+    );
     // The same bookkeeping as the typed request's (`chooseCompany`).
     if (done.ask) run.removing = done.ask;
     if (done.changed) turn.scope.did.changed = true;

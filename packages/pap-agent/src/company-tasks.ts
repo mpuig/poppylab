@@ -6,7 +6,7 @@ import {
 } from "@poppy-lab/pap-core";
 import { misaddressed, type Addressed } from "./addressed";
 import type { CompanyEntry } from "./conversations";
-import { localOrigins } from "./deployment";
+import { allowedLocalOrigins } from "./deployment";
 import type { Connection } from "./run-types";
 import { papRequest } from "./transport";
 import { UserFacingError } from "./user-error";
@@ -27,7 +27,9 @@ export async function readTasks(connection: Connection, trace: string[]) {
     });
     connection.tasks = {
       sid: connection.sessionId!,
-      value: parseTasks(value, connection.company!.document, localOrigins),
+      value: parseTasks(value, connection.company!.document, [
+        ...allowedLocalOrigins(),
+      ]),
     };
     const skills = connection.tasks.value.skills.length;
     trace.push(
@@ -241,7 +243,7 @@ export function feedbackTool(
       const alternative = parseAlternative(
         reply,
         connection.company!.document,
-        localOrigins,
+        [...allowedLocalOrigins()],
       );
       trace.push(
         `POST ${new URL(endpoint).pathname} · feedback · ${alternative ? "200 with an alternative" : "202 accepted"}`,

@@ -9,13 +9,13 @@ import {
   ESPI_EXTENSION,
   FDX_EXTENSION,
 } from "@poppy-lab/pap-core";
-import { localOrigins, proposalsAllowed } from "./deployment";
+import { allowedLocalOrigins, proposalsAllowed } from "./deployment";
 import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
 import { outcomeUnknown, recordOperation } from "./operation-store";
 import { refusedLine } from "./protocol-log";
 import type { Connection } from "./run-types";
-import { papRequest } from "./transport";
+import { ensureRetryStore, papRequest } from "./transport";
 import { UserFacingError } from "./user-error";
 
 export async function openApiConnect(
@@ -29,7 +29,10 @@ export async function openApiConnect(
   const company = connection.company!;
   const profile = companyProfile(company);
   const api = { url };
-  const spec = described ?? (await protocolRequest(api.url, {}, localOrigins));
+  ensureRetryStore();
+  const spec =
+    described ??
+    (await protocolRequest(api.url, {}, [...allowedLocalOrigins()]));
   const fdx = profile.extensions?.[FDX_EXTENSION];
   const espi = profile.extensions?.[ESPI_EXTENSION];
   // §4.5: the service is the URL in the description's servers.

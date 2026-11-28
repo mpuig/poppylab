@@ -16,14 +16,6 @@ export type AgentProfile = {
   name: string;
 };
 
-const global = globalThis as typeof globalThis & {
-  papAgentProfile?: AgentProfile;
-};
-
-export function configureAgent(profile: AgentProfile) {
-  global.papAgentProfile = { ...profile };
-}
-
 /** The name used when no channel configured one. */
 export const DEFAULT_AGENT_NAME = "Agent";
 
@@ -31,7 +23,6 @@ export function agentName() {
   const snapshot = activeAgentRuntime();
   if (snapshot) return snapshot.agentName;
   return (
-    global.papAgentProfile?.name ??
     (typeof process === "undefined" ? undefined : process.env.AGENT_NAME) ??
     DEFAULT_AGENT_NAME
   );

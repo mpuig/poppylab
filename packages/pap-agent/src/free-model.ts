@@ -64,31 +64,11 @@ const TEST_SECRET = "1x0000000000000000000000000000000AA";
 export const modelProvider = (provider: string) =>
   provider === "free" ? "workers-ai" : provider;
 
-const global = globalThis as typeof globalThis & {
-  papFreeModel?: () => WorkersAiBinding | undefined;
-};
-
-/**
- * Names the Workers AI binding. Called once, before the first request; the
- * binding is asked for on each request that needs it.
- */
-export function configureFreeModel(options: {
-  binding: () => WorkersAiBinding | undefined;
-}) {
-  global.papFreeModel = options.binding;
-}
-
 const env = (name: string) =>
   typeof process === "undefined" ? undefined : process.env[name] || undefined;
 
 function binding() {
-  const snapshot = activeAgentRuntime();
-  if (snapshot) return snapshot.freeModel.binding;
-  try {
-    return global.papFreeModel?.();
-  } catch {
-    return undefined;
-  }
+  return activeAgentRuntime()?.freeModel.binding;
 }
 
 function turnstileSiteKey() {

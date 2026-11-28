@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkersAiBinding } from "@poppy-lab/llm-adapters/server";
-import { accountBackend, configureAccountStorage } from "./account-store";
-import { agentName, configureAgent, DEFAULT_AGENT_NAME } from "./agent";
+import { createIdentity } from "@poppy-lab/pap-client";
+import { accountBackend } from "./account-store";
+import { agentName } from "./agent";
+import { configuredAgentOrigin, identity, operatorKey } from "./agent-keys";
 import { v1 } from "./api-http";
+import { startSession } from "./api-sessions";
 import {
   accountOrigins,
+  allowedLocalOrigins,
   configureAgentRuntime,
   isAccountCompany,
   proposalsAllowed,
@@ -13,24 +17,16 @@ import {
   withAgentRuntime,
   type AgentRuntimeConfig,
 } from "./deployment";
-import {
-  configureFreeModel,
-  dailyNeurons,
-  freeModelStatus,
-} from "./free-model";
+import { dailyNeurons, freeModelStatus } from "./free-model";
 import {
   configureAgentRuntime as indexConfigureAgentRuntime,
   withAgentRuntime as indexWithAgentRuntime,
 } from "./index";
-import { relyingParty } from "./passkeys";
-import {
-  configureBackend,
-  configureStorage,
-  memoryBackend,
-  secureCookies,
-  storage,
-} from "./runs";
-import { clearAgentRuntime } from "./runtime-config";
+import { createOptions, createWithPasskey, relyingParty } from "./passkeys";
+import { memoryBackend, secureCookies, storage } from "./runs";
+import { clearAgentRuntime, runWithAgentRuntime } from "./runtime-config";
+import { resetRetryStoreForTest } from "./transport";
+import { softwareAuthenticator } from "./webauthn-fixture";
 import type { CookieStore } from "./web";
 
 const globalState = globalThis as typeof globalThis & {
@@ -439,39 +435,248 @@ describe("request-scoped runtime configuration", () => {
     expect(provide).toHaveBeenCalledTimes(2);
   });
 
-  it("remains backwards-compatible with direct configurators outside withAgentRuntime", () => {
-    const directStore = memoryBackend();
-    const directAccountStore = memoryBackend();
-    const aiBinding: WorkersAiBinding = { run: vi.fn() };
+  it("refuses to serve a misconfigured public deployment even with serving: true and never falls back to request origin for passkey RP", async () => {
+    for (const badOrigin of [undefined, "http://plain.example"]) {
+      configureAgentRuntime(() => ({
+        publicMode: true,
+        serving: true,
+        ...(badOrigin ? { publicOrigin: badOrigin } : {}),
+      }));
+      withAgentRuntime(() => {
+        expect(publicMode()).toBe(false);
+        expect(serving()).toBe(false);
+        expect(() => relyingParty("https://attacker.example")).toThrow(
+          /HTTPS AGENT_PUBLIC_ORIGIN/,
+        );
+      });
+      const response = await v1(
+        new Request("https://attacker.example/api/v1/pending"),
+        emptyCookies(),
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: "disabled" });
+    }
 
-    vi.stubEnv("AGENT_NAME", undefined);
-    expect(agentName()).toBe(DEFAULT_AGENT_NAME);
-    configureAgent({ name: "Legacy" });
-    expect(agentName()).toBe("Legacy");
-
-    configureBackend(directStore);
-    expect(storage()).toBe(directStore);
-
-    configureStorage(() => memoryBackend());
-    // configureBackend still takes precedence as before once set.
-    expect(storage()).toBe(directStore);
-
-    configureAccountStorage(() => directAccountStore);
-    expect(accountBackend()).toBe(directAccountStore);
-
-    configureFreeModel({ binding: () => aiBinding });
-    vi.stubEnv("TURNSTILE_SITE_KEY", "legacy-site");
-    vi.stubEnv("TURNSTILE_SECRET_KEY", "legacy-secret");
-    expect(freeModelStatus()).toEqual({
-      available: true,
-      siteKey: "legacy-site",
+    configureAgentRuntime(() => ({
+      publicMode: true,
+      publicOrigin: "https://trusted.example",
+    }));
+    withAgentRuntime(() => {
+      expect(publicMode()).toBe(true);
+      expect(serving()).toBe(true);
+      expect(relyingParty("https://attacker.example")).toEqual({
+        id: "trusted.example",
+        origin: "https://trusted.example",
+      });
+      expect(configuredAgentOrigin()).toBe("https://trusted.example");
     });
+  });
 
+  it("fails closed on Workers when no runtime provider is registered", () => {
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
     vi.stubEnv("POPPY_PUBLIC", "true");
-    vi.stubEnv("AGENT_PUBLIC_ORIGIN", "https://legacy.example");
-    vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://legacy-company.example");
-    expect(publicMode()).toBe(true);
-    expect(serving()).toBe(true);
-    expect(isAccountCompany("https://legacy-company.example")).toBe(true);
+    vi.stubEnv("AGENT_PUBLIC_ORIGIN", "https://poppylab.dev");
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      withAgentRuntime(() => {
+        expect(serving()).toBe(false);
+        expect(publicMode()).toBe(false);
+        expect(allowedLocalOrigins()).toEqual([]);
+        expect(() => storage()).toThrow(/configureAgentRuntime/);
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("supports local development from environment when no provider is registered", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("PAP_ALLOW_PRIVATE_NETWORK", "true");
+    vi.stubEnv("POPPY_PUBLIC", "");
+    withAgentRuntime(() => {
+      expect(serving()).toBe(true);
+      expect(publicMode()).toBe(false);
+      expect(allowedLocalOrigins().length).toBeGreaterThan(0);
+      expect(isAccountCompany(allowedLocalOrigins()[0]!)).toBe(true);
+    });
+  });
+
+  it("does not inherit env vars implicitly when a partial provider is registered", () => {
+    const providerStore = memoryBackend();
+    vi.stubEnv("POPPY_PUBLIC", "true");
+    vi.stubEnv("AGENT_PUBLIC_ORIGIN", "https://env.example");
+    vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://company.example");
+    vi.stubEnv("TURNSTILE_SITE_KEY", "env-site");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "env-secret");
+
+    configureAgentRuntime(() => ({
+      agentName: "ProviderAgent",
+      storage: providerStore,
+    }));
+    withAgentRuntime(() => {
+      expect(agentName()).toBe("ProviderAgent");
+      expect(publicMode()).toBe(false);
+      expect(accountOrigins()).toEqual([]);
+      expect(accountBackend()).toBe(providerStore);
+      expect(freeModelStatus().available).toBe(false);
+    });
+  });
+
+  it("loads identity and operatorKey from the request snapshot across concurrent requests", async () => {
+    const [pairA, pairB] = await Promise.all([
+      createIdentity(),
+      createIdentity(),
+    ]);
+    const configs: AgentRuntimeConfig[] = [
+      { identity: JSON.stringify(pairA) },
+      { identity: JSON.stringify(pairB) },
+    ];
+    let i = 0;
+    configureAgentRuntime(() => configs[i++]!);
+
+    const [resultA, resultB] = await Promise.all([
+      withAgentRuntime(async () => {
+        const id = await identity();
+        await Promise.resolve();
+        const op = await operatorKey();
+        return { x: id.publicKey.x, opX: op.publicKey.x };
+      }),
+      withAgentRuntime(async () => {
+        const id = await identity();
+        await Promise.resolve();
+        const op = await operatorKey();
+        return { x: id.publicKey.x, opX: op.publicKey.x };
+      }),
+    ]);
+
+    expect(resultA.x).toBe(pairA.publicKey.x);
+    expect(resultB.x).toBe(pairB.publicKey.x);
+    expect(resultA.opX).not.toBe(resultB.opX);
+  });
+
+  it("retains the request snapshot in a ReadableStream that outlives its handler", async () => {
+    let call = 0;
+    configureAgentRuntime(() =>
+      ++call === 1
+        ? { agentName: "StreamOne", publicOrigin: "https://one.example" }
+        : { agentName: "StreamTwo", publicOrigin: "https://two.example" },
+    );
+
+    const stream = withAgentRuntime(
+      () =>
+        new ReadableStream<string>({
+          async pull(controller) {
+            await Promise.resolve();
+            controller.enqueue(`${agentName()}|${configuredAgentOrigin()}`);
+            controller.close();
+          },
+        }),
+    );
+
+    // Run a second request with a different snapshot before reading the stream.
+    const second = withAgentRuntime(
+      () => `${agentName()}|${configuredAgentOrigin()}`,
+    );
+    expect(second).toBe("StreamTwo|https://two.example");
+
+    const reader = stream.getReader();
+    const firstChunk = await reader.read();
+    expect(firstChunk.value).toBe("StreamOne|https://one.example");
+  });
+
+  it("initializes Retry-After persistence before the first discovery request after restart", async () => {
+    resetRetryStoreForTest();
+    const papClient = await import("@poppy-lab/pap-client");
+    const spy = vi.spyOn(papClient, "configureRetryStore");
+    const discoverSpy = vi
+      .spyOn(papClient, "discoverCompany")
+      .mockRejectedValueOnce(new Error("stop-after-check"));
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("VITEST", "");
+    try {
+      const { connectCompany } = await import("./connecting");
+      const run = {
+        protocol: "1.0" as const,
+        connections: [],
+        history: [],
+        log: [],
+        calls: 0,
+        busy: false,
+        expires: Date.now() + 60000,
+      };
+      await expect(
+        runWithAgentRuntime({ serving: true }, () =>
+          connectCompany(run, "https://company.example", []),
+        ),
+      ).rejects.toThrow("stop-after-check");
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(discoverSpy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.invocationCallOrder[0]!).toBeLessThan(
+        discoverSpy.mock.invocationCallOrder[0]!,
+      );
+    } finally {
+      spy.mockRestore();
+      discoverSpy.mockRestore();
+      resetRetryStoreForTest();
+    }
+  });
+});
+
+describe("account storage migration compatibility", () => {
+  it("reads an existing session from a separate accountStorage backend through v1()", async () => {
+    const visitorStore = memoryBackend();
+    const accountStore = memoryBackend();
+    const origin = "http://localhost:3991";
+
+    // Seed an existing account and API session in the dedicated account store.
+    const seeded = await runWithAgentRuntime(
+      { serving: true, storage: visitorStore, accountStorage: accountStore },
+      async () => {
+        const rp = relyingParty(origin);
+        const { ceremony, options } = await createOptions(rp, {
+          label: "Migrated",
+        });
+        const created = await createWithPasskey(rp, {
+          ceremony,
+          credential: await softwareAuthenticator(origin).create(options),
+          device: "iPhone",
+        });
+        if ("status" in created) throw new Error(created.error);
+        const started = await startSession(created.account, {
+          kind: "app",
+          device: "iPhone",
+          passkey: created.passkey,
+        });
+        if (!started || started.kind !== "app")
+          throw new Error("Expected app session");
+        return {
+          accountId: created.account.id,
+          accessToken: started.tokens.accessToken,
+        };
+      },
+    );
+
+    // Visitor store holds none of the account records.
+    expect(visitorStore.data.size).toBe(0);
+    expect(accountStore.data.size).toBeGreaterThan(0);
+
+    // After migrating to configureAgentRuntime with two distinct backends,
+    // v1() still authenticates and returns the existing account session.
+    configureAgentRuntime(() => ({
+      serving: true,
+      storage: visitorStore,
+      accountStorage: accountStore,
+    }));
+    const response = await v1(
+      new Request(`${origin}/api/v1/account`, {
+        headers: { authorization: `Bearer ${seeded.accessToken}` },
+      }),
+      emptyCookies(),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      id: seeded.accountId,
+      label: "Migrated",
+    });
   });
 });

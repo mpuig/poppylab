@@ -37,7 +37,8 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
-import { configureFreeModel } from "@poppy-lab/pap-agent/free-model";
+import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
+import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
@@ -142,7 +143,13 @@ beforeEach(async () => {
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
   vi.stubGlobal("fetch", siteverify);
-  configureFreeModel({ binding: () => binding });
+  configureAgentRuntime(() => {
+    const base = buildPlaygroundRuntimeConfig();
+    return {
+      ...base,
+      freeModel: { ...base.freeModel, binding },
+    };
+  });
   streams = true;
   asked.length = 0;
   transport.mockReset().mockImplementation(async (url) => {

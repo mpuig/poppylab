@@ -13,6 +13,7 @@ import {
 } from "./connections";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import type { Connection, Run } from "./runtime";
+import { ensureRetryStore } from "./transport";
 
 /** Why a Company can't be connected, in words the page can show. */
 export type ConnectRefusal = {
@@ -59,6 +60,7 @@ export async function connectCompany(
 ): Promise<Connection | ConnectRefusal> {
   const refusal = connectRefusal(run, url);
   if (refusal) return refusal;
+  ensureRetryStore();
   const company = await discoverCompany(url, { allowedPrivateOrigins });
   const settled = connectRefusal(run, company.requestedUrl);
   if (settled) return settled;

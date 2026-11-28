@@ -8,7 +8,7 @@
  * across async hops and concurrent overlapping requests).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { WorkersAiBinding } from "@poppy-lab/llm-adapters/server";
+import { onWorkers } from "@poppy-lab/pap-client";
 import { LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
 import { DEFAULT_AGENT_NAME } from "./agent";
 import {
@@ -32,8 +32,6 @@ const RUNTIME_PROVIDER = Symbol.for("poppy.papAgent.runtimeProvider");
 const host = globalThis as typeof globalThis & {
   [RUNTIME_STORE]?: AsyncLocalStorage<AgentRuntimeSnapshot>;
   [RUNTIME_PROVIDER]?: RuntimeProvider;
-  papAgentProfile?: { name?: string };
-  papFreeModel?: () => WorkersAiBinding | undefined;
 };
 
 const runtimeStore = (host[RUNTIME_STORE] ??=
@@ -63,29 +61,25 @@ const nonEmptyEnv = (name: string): string | undefined => {
   return value ? value : undefined;
 };
 
+/** True only for an exact HTTPS origin without credentials, path, query or fragment. */
+export function isHttpsOrigin(value: string | undefined): value is string {
+  if (!value) return false;
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && u.origin === value;
+  } catch {
+    return false;
+  }
+}
+
 /** Keeps only exact HTTPS origins (`https://host[:port]`, no path/query/hash). */
 export function filterAccountOrigins(origins: readonly string[]): string[] {
-  return origins.filter((o) => {
-    try {
-      const u = new URL(o);
-      return u.protocol === "https:" && u.origin === o;
-    } catch {
-      return false;
-    }
-  });
+  return origins.filter((o) => isHttpsOrigin(o));
 }
 
 /** Parses whitespace- or comma-separated exact HTTPS account Company origins. */
 export function parseAccountOrigins(raw: string | undefined): string[] {
   return filterAccountOrigins((raw ?? "").split(/[\s,]+/).filter(Boolean));
-}
-
-function legacyFreeModelBinding(): WorkersAiBinding | undefined {
-  try {
-    return host.papFreeModel?.();
-  } catch {
-    return undefined;
-  }
 }
 
 function freezeMcpReadTools(
@@ -100,20 +94,56 @@ function freezeMcpReadTools(
 
 function buildSnapshot(
   provided: AgentRuntimeConfig | undefined,
+  fromProvider: boolean,
 ): AgentRuntimeSnapshot {
+  // On Workers without a registered provider, fail closed: serve no routes
+  // and allow no implicit env/global fallback.
+  if (!fromProvider && onWorkers()) {
+    return Object.freeze({
+      agentName: DEFAULT_AGENT_NAME,
+      nodeEnv: readEnv("NODE_ENV"),
+      publicOrigin: undefined,
+      publicFlag: false,
+      publicMode: false,
+      serving: false,
+      secureCookies: true,
+      localOrigins: Object.freeze([]),
+      accountOrigins: Object.freeze([]),
+      storage: undefined,
+      accountStorage: undefined,
+      freeModel: Object.freeze({
+        binding: undefined,
+        turnstileSiteKey: undefined,
+        turnstileSecretKey: undefined,
+        dailyNeurons: undefined,
+        paidUsdPerDay: undefined,
+        dailyNeuronsRaw: undefined,
+        paidUsdPerDayRaw: undefined,
+      }),
+      trustedProxyHeader: undefined,
+      mcpReadTools: undefined,
+      mcpReadToolsRaw: undefined,
+      identity: undefined,
+    });
+  }
+
   const nodeEnv = readEnv("NODE_ENV");
-  const publicOrigin =
-    provided?.publicOrigin !== undefined
-      ? provided.publicOrigin
-      : readEnv("AGENT_PUBLIC_ORIGIN");
-  const isHttpsPublicOrigin = (publicOrigin ?? "").startsWith("https://");
-  const isPublicMode =
-    provided?.publicMode !== undefined
-      ? provided.publicMode &&
-        (provided.publicOrigin === undefined || isHttpsPublicOrigin)
-      : readEnv("POPPY_PUBLIC") === "true" && isHttpsPublicOrigin;
-  const isServing =
-    provided?.serving !== undefined
+  const publicOrigin = fromProvider
+    ? provided?.publicOrigin
+    : readEnv("AGENT_PUBLIC_ORIGIN");
+  const isHttpsPublicOrigin = isHttpsOrigin(publicOrigin);
+  // Public mode always requires a valid HTTPS publicOrigin; never trust
+  // plain HTTP or fall back to the request origin.
+  const publicFlag = fromProvider
+    ? provided?.publicMode === true
+    : readEnv("POPPY_PUBLIC") === "true";
+  const isPublicMode = publicFlag && isHttpsPublicOrigin;
+  // A misconfigured public deployment (publicMode requested without a valid
+  // HTTPS publicOrigin) must never serve, even if serving: true was passed.
+  const misconfiguredPublic = publicFlag && !isHttpsPublicOrigin;
+  const isServing = misconfiguredPublic
+    ? false
+    : provided?.serving !== undefined
       ? provided.serving
       : nodeEnv === "development" || isPublicMode;
   const isSecureCookies =
@@ -121,47 +151,42 @@ function buildSnapshot(
       ? provided.secureCookies
       : isHttpsPublicOrigin && nodeEnv === "production";
   const resolvedLocalOrigins = Object.freeze(
-    provided?.localOrigins !== undefined
-      ? [...provided.localOrigins]
+    fromProvider
+      ? [...(provided?.localOrigins ?? [])]
       : nodeEnv === "development" &&
           readEnv("PAP_ALLOW_PRIVATE_NETWORK") === "true"
         ? [...LOCAL_COMPANY_ORIGINS]
         : [],
   );
   const resolvedAccountOrigins = Object.freeze(
-    provided?.accountOrigins !== undefined
-      ? filterAccountOrigins(provided.accountOrigins)
+    fromProvider
+      ? filterAccountOrigins(provided?.accountOrigins ?? [])
       : parseAccountOrigins(readEnv("PAP_ACCOUNT_ORIGINS")),
   );
   const providedFreeModel = provided?.freeModel;
-  const freeModelBinding =
-    providedFreeModel && "binding" in providedFreeModel
-      ? providedFreeModel.binding
-      : legacyFreeModelBinding();
   const freeModel = Object.freeze({
-    binding: freeModelBinding,
-    turnstileSiteKey:
-      providedFreeModel?.turnstileSiteKey !== undefined
-        ? providedFreeModel.turnstileSiteKey || undefined
-        : nonEmptyEnv("TURNSTILE_SITE_KEY"),
-    turnstileSecretKey:
-      providedFreeModel?.turnstileSecretKey !== undefined
-        ? providedFreeModel.turnstileSecretKey || undefined
-        : nonEmptyEnv("TURNSTILE_SECRET_KEY"),
+    binding: fromProvider ? providedFreeModel?.binding : undefined,
+    turnstileSiteKey: fromProvider
+      ? providedFreeModel?.turnstileSiteKey || undefined
+      : nonEmptyEnv("TURNSTILE_SITE_KEY"),
+    turnstileSecretKey: fromProvider
+      ? providedFreeModel?.turnstileSecretKey || undefined
+      : nonEmptyEnv("TURNSTILE_SECRET_KEY"),
     dailyNeurons: providedFreeModel?.dailyNeurons,
     paidUsdPerDay: providedFreeModel?.paidUsdPerDay,
-    dailyNeuronsRaw: nonEmptyEnv("FREE_MODEL_DAILY_NEURONS"),
-    paidUsdPerDayRaw: nonEmptyEnv("FREE_MODEL_PAID_USD_PER_DAY"),
+    dailyNeuronsRaw: fromProvider
+      ? undefined
+      : nonEmptyEnv("FREE_MODEL_DAILY_NEURONS"),
+    paidUsdPerDayRaw: fromProvider
+      ? undefined
+      : nonEmptyEnv("FREE_MODEL_PAID_USD_PER_DAY"),
   });
-  const resolvedAgentName =
-    provided?.agentName ??
-    host.papAgentProfile?.name ??
-    readEnv("AGENT_NAME") ??
-    DEFAULT_AGENT_NAME;
-  const trustedProxyHeader =
-    provided?.trustedProxyHeader !== undefined
-      ? provided.trustedProxyHeader.trim() || undefined
-      : readEnv("POPPY_TRUSTED_PROXY_HEADER")?.trim() || undefined;
+  const resolvedAgentName = fromProvider
+    ? (provided?.agentName ?? DEFAULT_AGENT_NAME)
+    : (readEnv("AGENT_NAME") ?? DEFAULT_AGENT_NAME);
+  const trustedProxyHeader = fromProvider
+    ? provided?.trustedProxyHeader?.trim() || undefined
+    : readEnv("POPPY_TRUSTED_PROXY_HEADER")?.trim() || undefined;
   const mcpReadTools =
     provided?.mcpReadTools !== undefined
       ? freezeMcpReadTools(provided.mcpReadTools)
@@ -171,6 +196,7 @@ function buildSnapshot(
     agentName: resolvedAgentName,
     nodeEnv,
     publicOrigin,
+    publicFlag,
     publicMode: isPublicMode,
     serving: isServing,
     secureCookies: isSecureCookies,
@@ -181,8 +207,21 @@ function buildSnapshot(
     freeModel,
     trustedProxyHeader,
     mcpReadTools,
-    mcpReadToolsRaw: readEnv("PAP_MCP_READ_TOOLS"),
+    mcpReadToolsRaw: fromProvider ? undefined : readEnv("PAP_MCP_READ_TOOLS"),
+    identity: fromProvider ? provided?.identity : nonEmptyEnv("POPPY_IDENTITY"),
   });
+}
+
+/**
+ * Runs `fn` with an explicit one-request configuration snapshot (for lightweight
+ * routes such as metadata/JWKS that do not load full storage/model providers).
+ */
+export function runWithAgentRuntime<T>(
+  config: AgentRuntimeConfig,
+  fn: () => T,
+): T {
+  if (runtimeStore.getStore()) return fn();
+  return runtimeStore.run(buildSnapshot(config, true), fn);
 }
 
 /**
@@ -194,7 +233,7 @@ function buildSnapshot(
  */
 export function withAgentRuntime<T>(fn: () => T): T {
   if (runtimeStore.getStore()) return fn();
-  const provided = host[RUNTIME_PROVIDER]?.();
-  const snapshot = buildSnapshot(provided);
+  const provider = host[RUNTIME_PROVIDER];
+  const snapshot = buildSnapshot(provider?.(), provider !== undefined);
   return runtimeStore.run(snapshot, fn);
 }

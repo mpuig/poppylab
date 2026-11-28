@@ -1,6 +1,9 @@
-import { withAgentRuntime } from "@/lib/agent";
+import { withAgentIdentity } from "@/lib/agent-identity";
 import { operatorDirectoryResponse } from "@poppy-lab/pap-client";
-import { agentOrigin, operatorKey } from "@poppy-lab/pap-agent/runtime";
+import {
+  configuredAgentOrigin,
+  operatorKey,
+} from "@poppy-lab/pap-agent/runtime";
 import { publicMode } from "@poppy-lab/pap-agent/deployment";
 export const dynamic = "force-dynamic";
 /**
@@ -9,9 +12,9 @@ export const dynamic = "force-dynamic";
  * over the public authority and the body's digest.
  */
 export async function GET(request: Request) {
-  return withAgentRuntime(async () => {
+  return withAgentIdentity(async () => {
     const authority = publicMode()
-      ? new URL(agentOrigin).host
+      ? new URL(configuredAgentOrigin()).host
       : new URL(request.url).host;
     const { body, headers } = await operatorDirectoryResponse({
       keys: [await operatorKey()],

@@ -17,7 +17,8 @@ import {
 import type { JWK } from "jose";
 import { clientFor, identity } from "./agent-keys";
 import { approveInConversation } from "./conversations";
-import { localOrigins } from "./deployment";
+import { allowedLocalOrigins } from "./deployment";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation } from "./run-types";
 import { accountConfiguration, newSession, sessionHeaders } from "./session";
 import { keepTokenFields, tokenResponse } from "./token-response";
@@ -25,15 +26,34 @@ import { UserFacingError } from "./user-error";
 
 const globalState = globalThis as typeof globalThis & {
   papRetry?: ReturnType<typeof vault<RetryState>>;
+  papRetryConfigured?: boolean;
 };
-// Retry-After cooldowns: durable in Node; per isolate in Workers.
-if (!onWorkers() && process.env.NODE_ENV !== "test" && !process.env.VITEST)
-  configureRetryStore(
-    (globalState.papRetry ??= vault<RetryState>("retry-after", () => ({
-      until: 0,
-      entries: [],
-    }))),
-  );
+// Retry-After cooldowns: durable in Node; per isolate in Workers. Initialized
+// lazily before the first outgoing protocol or discovery request rather than
+// at module load.
+export function ensureRetryStore() {
+  if (globalState.papRetryConfigured) return;
+  globalState.papRetryConfigured = true;
+  const nodeEnv = activeAgentRuntime()?.nodeEnv ?? process.env.NODE_ENV;
+  if (!onWorkers() && nodeEnv !== "test" && !process.env.VITEST)
+    configureRetryStore(
+      (globalState.papRetry ??= vault<RetryState>("retry-after", () => ({
+        until: 0,
+        entries: [],
+      }))),
+    );
+}
+
+/** TEST ONLY: resets lazy Retry-After store initialization to simulate restart. */
+export function resetRetryStoreForTest() {
+  delete globalState.papRetryConfigured;
+  delete globalState.papRetry;
+}
+
+function privateOrigins(): string[] {
+  ensureRetryStore();
+  return [...allowedLocalOrigins()];
+}
 
 /** The headers a DPoP nonce retry signs again: the Session JWT and its operator signature. */
 const RESIGNED = [
@@ -86,7 +106,7 @@ async function serviceResource(connection: Connection, service: string) {
   let resource: string | undefined;
   let ttl = 3600000;
   try {
-    const value = (await protocolRequest(metadata, {}, localOrigins)) as {
+    const value = (await protocolRequest(metadata, {}, privateOrigins())) as {
       resource?: unknown;
     };
     if (typeof value?.resource === "string" && sameUrl(value.resource, service))
@@ -187,7 +207,7 @@ export async function probeSession(
     await protocolRequest(
       url,
       { method: "GET", headers },
-      localOrigins,
+      privateOrigins(),
       token.type === "DPoP"
         ? {
             key: token.key!,
@@ -280,7 +300,7 @@ export async function papRequest(
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      localOrigins,
+      privateOrigins(),
       token?.type === "DPoP"
         ? {
             key: token.key!,
@@ -334,7 +354,7 @@ export async function papRequest(
       // The same one: stop sending it.
       const before = connection.company!.profile.version;
       const fresh = await discoverCompany(connection.url, {
-        allowedPrivateOrigins: localOrigins,
+        allowedPrivateOrigins: privateOrigins(),
       });
       if (fresh.profile.version !== before) {
         connection.company = fresh;
@@ -386,7 +406,7 @@ async function tokenRequest(
       },
       body: body.toString(),
     },
-    localOrigins,
+    privateOrigins(),
     dpop
       ? {
           key: dpop,
@@ -430,7 +450,7 @@ export async function pushAuthorizationRequest(
         ),
       }).toString(),
     },
-    localOrigins,
+    privateOrigins(),
     dpop
       ? {
           key: dpop,
@@ -600,7 +620,7 @@ export async function revokeRefreshToken(
         ),
       }).toString(),
     },
-    localOrigins,
+    privateOrigins(),
     undefined,
     { acceptEmpty: true },
   );

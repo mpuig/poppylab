@@ -31,13 +31,32 @@ type Namespace = {
 };
 
 const env = () => getCloudflareContext().env as Record<string, unknown>;
+const stateKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function cachedStateKey(secret: string | undefined): Promise<CryptoKey> {
+  if (!secret) return importStateKey(undefined);
+  let cached = stateKeyCache.get(secret);
+  if (!cached) {
+    cached = importStateKey(secret);
+    cached.catch(() => stateKeyCache.delete(secret));
+    if (stateKeyCache.size >= 4) stateKeyCache.clear();
+    stateKeyCache.set(secret, cached);
+  }
+  return cached;
+}
+
+/** Reads Cloudflare Worker bindings for the active request. */
+export function cloudflareEnv(): Record<string, unknown> {
+  return env();
+}
+
 function durableStorage(binding: string): Backend {
   const bindings = env();
   const stub = (bucket: string) => {
     const ns = bindings[binding] as Namespace;
     return ns.get(ns.idFromName(bucket));
   };
-  const key = importStateKey(
+  const key = cachedStateKey(
     typeof bindings.POPPY_STATE_KEY === "string"
       ? bindings.POPPY_STATE_KEY
       : undefined,

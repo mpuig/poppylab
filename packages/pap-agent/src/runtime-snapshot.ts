@@ -18,9 +18,10 @@ export type FreeModelRuntimeConfig = {
 
 /**
  * Per-request runtime configuration returned by the provider registered with
- * `configureAgentRuntime`. Any omitted field falls back to the environment or
- * legacy process-level configuration, captured once when the request enters
- * `withAgentRuntime`.
+ * `configureAgentRuntime`. There is no implicit inheritance from `process.env`
+ * or global state when a provider is registered: omitted fields fail closed
+ * (`publicMode: false`, empty `localOrigins`/`accountOrigins`, no free-model
+ * binding, no storage on Workers, and `serving: false` outside development).
  */
 export type AgentRuntimeConfig = {
   /** How the agent is named to the User, as in "Mira connected it". */
@@ -47,6 +48,8 @@ export type AgentRuntimeConfig = {
   trustedProxyHeader?: string | undefined;
   /** Exact-origin MCP read-only tool allowlist (`PAP_MCP_READ_TOOLS`). */
   mcpReadTools?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** Raw JSON agent signing identity (`POPPY_IDENTITY`). */
+  identity?: string | undefined;
 };
 
 /** Frozen, resolved configuration snapshot held for one in-flight request. */
@@ -54,6 +57,8 @@ export type AgentRuntimeSnapshot = {
   readonly agentName: string;
   readonly nodeEnv: string | undefined;
   readonly publicOrigin: string | undefined;
+  /** Whether public mode was requested (before requiring an HTTPS origin). */
+  readonly publicFlag: boolean;
   readonly publicMode: boolean;
   readonly serving: boolean;
   readonly secureCookies: boolean;
@@ -74,6 +79,7 @@ export type AgentRuntimeSnapshot = {
   readonly mcpReadTools:
     Readonly<Record<string, readonly string[]>> | undefined;
   readonly mcpReadToolsRaw: string | undefined;
+  readonly identity: string | undefined;
 };
 
 const RUNTIME_READER = Symbol.for("poppy.papAgent.runtimeSnapshotReader");

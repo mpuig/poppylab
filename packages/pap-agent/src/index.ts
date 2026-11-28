@@ -9,17 +9,14 @@ export * from "./api-events";
 export { API_PREFIX, ROUTES, v1 } from "./api-http";
 export { openApiDocument } from "./openapi";
 export * from "./identity";
-export { configureAgent, agentName, type AgentProfile } from "./agent";
+export { agentName, type AgentProfile } from "./agent";
 export {
   configureAgentRuntime,
+  runWithAgentRuntime,
   withAgentRuntime,
   type AgentRuntimeConfig,
   type FreeModelRuntimeConfig,
 } from "./deployment";
-export {
-  configureBackend,
-  configureStorage,
-  type Backend,
-  type Versioned,
-} from "./runs";
+export { configuredAgentOrigin } from "./agent-keys";
+export { configureBackend, type Backend, type Versioned } from "./runs";
 export type { Caller, CookieStore, Reply } from "./web";

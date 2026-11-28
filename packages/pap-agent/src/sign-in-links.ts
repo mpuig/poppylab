@@ -29,9 +29,11 @@ import { connectionNamed, originOf } from "./connections";
 import {
   configuredPublicOrigin,
   isAccountCompany,
+  isHttpsOrigin,
   publicMode,
 } from "./deployment";
 import { readConversation } from "./runs";
+import { activeAgentRuntime } from "./runtime-snapshot";
 import { APP_SIGN_IN_END, rememberAppSignIn } from "./sign-in-cookie";
 import {
   browserAccount,
@@ -42,14 +44,22 @@ import {
 } from "./web";
 
 /**
- * In public mode the deployment's configured origin, whatever the request
- * says; elsewhere the request's own.
+ * In public mode the deployment's configured HTTPS origin, whatever the
+ * request says; elsewhere the request's own. Never falls back to the
+ * request origin in public mode.
  */
 const publicOrigin = (fallback: string) => {
-  const configured = configuredPublicOrigin();
-  return publicMode() && configured
-    ? new URL(configured).origin
-    : new URL(fallback).origin;
+  const snapshot = activeAgentRuntime();
+  const wantsPublic =
+    snapshot?.publicFlag ??
+    (publicMode() || process.env.POPPY_PUBLIC === "true");
+  if (wantsPublic) {
+    const configured = configuredPublicOrigin();
+    if (!isHttpsOrigin(configured))
+      throw new Error("Public mode requires an HTTPS AGENT_PUBLIC_ORIGIN.");
+    return configured;
+  }
+  return new URL(fallback).origin;
 };
 
 /** A link works this long after it is asked for. */

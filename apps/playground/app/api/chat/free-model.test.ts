@@ -37,13 +37,14 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import {
   addNeurons,
-  configureFreeModel,
   dailyNeurons,
   FREE_LIMITS,
   neuronsToday,
 } from "@poppy-lab/pap-agent/free-model";
+import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
@@ -148,7 +149,13 @@ beforeEach(async () => {
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
   vi.stubGlobal("fetch", siteverify);
-  configureFreeModel({ binding: () => binding });
+  configureAgentRuntime(() => {
+    const base = buildPlaygroundRuntimeConfig();
+    return {
+      ...base,
+      freeModel: { ...base.freeModel, binding },
+    };
+  });
   asked.length = 0;
   binding.run.mockClear();
   siteverify.mockClear();
@@ -299,7 +306,13 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
   });
 
   it("where there is no binding, saying the free model runs only on the deployed site", async () => {
-    configureFreeModel({ binding: () => undefined });
+    configureAgentRuntime(() => {
+      const base = buildPlaygroundRuntimeConfig();
+      return {
+        ...base,
+        freeModel: { ...base.freeModel, binding: undefined },
+      };
+    });
     const turn = await say("What do you sell?", "good");
     expect(turn.answer.before).toBe(
       `The free model runs only on the deployed site, ${demo}.`,

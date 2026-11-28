@@ -24,21 +24,10 @@ import { randomBytes } from "node:crypto";
 import { storage, type Backend } from "./runs";
 import { activeAgentRuntime } from "./runtime-snapshot";
 
-const global = globalThis as typeof globalThis & {
-  poppyAccountStorage?: () => Backend;
-  poppyAccountBackend?: Backend;
-};
-/** Where accounts are kept, opened on the first request that needs them. */
-export function configureAccountStorage(open: () => Backend) {
-  global.poppyAccountStorage = open;
-  delete global.poppyAccountBackend;
-}
 export function accountBackend(): Backend {
   const snapshot = activeAgentRuntime();
-  if (snapshot?.accountStorage) return snapshot.accountStorage;
-  if (snapshot?.storage) return snapshot.storage;
-  if (!global.poppyAccountStorage) return storage();
-  return (global.poppyAccountBackend ??= global.poppyAccountStorage());
+  if (snapshot) return snapshot.accountStorage ?? snapshot.storage ?? storage();
+  return storage();
 }
 
 /** An opaque random ID: 16 bytes, base64url. */

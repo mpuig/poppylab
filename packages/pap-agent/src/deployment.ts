@@ -9,7 +9,9 @@ import { isSandbox } from "./company-policy";
 import {
   activeAgentRuntime,
   configureAgentRuntime,
+  isHttpsOrigin,
   parseAccountOrigins,
+  runWithAgentRuntime,
   withAgentRuntime,
   type AgentRuntimeConfig,
   type FreeModelRuntimeConfig,
@@ -17,20 +19,21 @@ import {
 
 export {
   configureAgentRuntime,
+  isHttpsOrigin,
+  runWithAgentRuntime,
   withAgentRuntime,
   type AgentRuntimeConfig,
   type FreeModelRuntimeConfig,
 };
 
-export const localOrigins: string[] =
-  process.env.NODE_ENV === "development" &&
-  process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
-    ? [...LOCAL_COMPANY_ORIGINS]
-    : [];
-
 /** Local development Company origins allowed for the active request. */
 export function allowedLocalOrigins(): readonly string[] {
-  return activeAgentRuntime()?.localOrigins ?? localOrigins;
+  const snapshot = activeAgentRuntime();
+  if (snapshot) return snapshot.localOrigins;
+  return process.env.NODE_ENV === "development" &&
+    process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
+    ? [...LOCAL_COMPANY_ORIGINS]
+    : [];
 }
 
 /** Configured public origin for the active request, if any. */
@@ -46,7 +49,7 @@ export const publicMode = () => {
   if (snapshot) return snapshot.publicMode;
   return (
     process.env.POPPY_PUBLIC === "true" &&
-    (process.env.AGENT_PUBLIC_ORIGIN ?? "").startsWith("https://")
+    isHttpsOrigin(process.env.AGENT_PUBLIC_ORIGIN)
   );
 };
 export const serving = () => {

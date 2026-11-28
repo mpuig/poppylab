@@ -2,7 +2,7 @@ import {
   identity,
   clientFor,
   agentFor,
-  localOrigins,
+  allowedLocalOrigins,
   accountConfiguration,
   newSession,
   papRequest,
@@ -241,7 +241,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
           code_verifier: pending.verifier,
         }).toString(),
       },
-      localOrigins,
+      [...allowedLocalOrigins()],
       dpop
         ? {
             key: dpop,

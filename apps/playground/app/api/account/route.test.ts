@@ -112,7 +112,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
       origin,
     ),
   proposalsAllowed: () => true,
-  localOrigins: ["http://juniper.localhost:4100"],
+  allowedLocalOrigins: () => ["http://juniper.localhost:4100"],
 }));
 
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
@@ -121,7 +121,7 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 }));
 
 vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
-  localOrigins: ["http://juniper.localhost:4100"],
+  allowedLocalOrigins: () => ["http://juniper.localhost:4100"],
   sendApproval: state.request,
   recordOperation: (
     await vi.importActual<typeof OperationStore>(
@@ -136,8 +136,7 @@ vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
   revokeRefreshToken: state.revoke,
   pushAuthorizationRequest: state.push,
   identity: vi.fn(async () => ({ privateKey: {} })),
-  clientId: "http://localhost:3000/agent/client.json",
-  agentOrigin: "http://localhost:3000",
+  configuredAgentOrigin: () => "http://localhost:3000",
   // Use FDX (poppylab.dev/fdx v1): the runtime's own rules.
   fdxEntry: (
     await vi.importActual<typeof Runtime>("@poppy-lab/pap-agent/runtime")
