@@ -1183,6 +1183,17 @@ export const LINES = {
     fr: (p) =>
       `${p.name ?? "L'entreprise"} a répondu HTTP ${p.status}${p.facts}. Je n'ai rien relancé ; voyez l'Inspector.`,
   }),
+  /** No place for a new conversation (`ConversationLimit`). */
+  conversationLimit: line<{ count: number }>({
+    en: (p) =>
+      `You have ${p.count} conversations running and each is answering a request, so I didn't start a new one. Try again once one of them has answered.`,
+    es: (p) =>
+      `Tienes ${p.count} conversaciones en marcha y cada una está respondiendo a una petición, así que no he empezado otra. Vuelve a probar cuando una de ellas haya respondido.`,
+    ca: (p) =>
+      `Tens ${p.count} converses en marxa i cadascuna està responent una petició, així que no n'he començat cap altra. Torna-ho a provar quan una d'elles hagi respost.`,
+    fr: (p) =>
+      `Vous avez ${p.count} conversations en cours et chacune répond à une demande, je n'en ai donc pas commencé de nouvelle. Réessayez quand l'une d'elles aura répondu.`,
+  }),
   /** A new proposal with no place to keep it (`ProposalsFull`). */
   proposalsFull: line<{ name?: string | undefined }>({
     en: (p) =>

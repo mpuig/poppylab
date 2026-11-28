@@ -77,12 +77,12 @@ export async function severalTurn(
   }
   conversation.calls++;
   const calls: Call[] = [];
-  const stop: { full?: { connection: Connection; error: ProposalsFull } } =
-    {};
+  const stop: { full?: { connection: Connection; error: ProposalsFull } } = {};
   const tools = parts.map((part) =>
     recording(part, calls, (c, error) => {
       scope.failure = { connection: c, error };
-      if (error instanceof ProposalsFull) stop.full ??= { connection: c, error };
+      if (error instanceof ProposalsFull)
+        stop.full ??= { connection: c, error };
     }),
   );
   if (provider === "demo") {

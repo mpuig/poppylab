@@ -3,6 +3,7 @@ import {
   acquireRun,
   allow,
   configureBackend,
+  ConversationLimit,
   createRun,
   endedConversation,
   listConversations,
@@ -15,7 +16,6 @@ import {
   runForState,
   snapshotRows,
   visitorOf,
-  type Backend,
 } from "./runs";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import { addConnection, connectionAt, onlyConnection } from "./connections";
@@ -99,6 +99,57 @@ it("keeps at most five runs running per visitor, ending the oldest", async () =>
     true,
     true,
   ]);
+});
+
+it("starts no sixth conversation while the five running are each answering a request", async () => {
+  configureBackend(memoryBackend());
+  const busy: Taken[] = [];
+  for (let i = 0; i < 5; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    const held = await createRun("v", "https://juniper.example");
+    held.run.title = `Request ${i}`;
+    busy.push(held);
+  }
+  // Each of the five is locked by the request it is answering.
+  await expect(createRun("v", "https://juniper.example")).rejects.toThrow(
+    ConversationLimit,
+  );
+  const listed = await listConversations("v");
+  expect(listed.filter((c) => c.active)).toHaveLength(5);
+  // None of them was ended under the request that holds it.
+  for (const held of busy) expect(await releaseRun("v", held)).toBe(true);
+  // Once one is idle, the oldest idle one ends to make room.
+  const next = await createRun("v", "https://juniper.example");
+  await releaseRun("v", next);
+  const after = await listConversations("v");
+  expect(after.filter((c) => c.active)).toHaveLength(5);
+  expect(after.find((c) => c.id === busy[0]!.id)).toMatchObject({
+    active: false,
+  });
+});
+
+it("gives the last place to one of two conversations started at once", async () => {
+  configureBackend(memoryBackend());
+  for (let i = 0; i < 4; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    const held = await createRun("v", "https://juniper.example");
+    held.run.title = `Request ${i}`;
+    // Still answering: none of the four can be ended to make room.
+  }
+  const started = await Promise.allSettled([
+    createRun("v", "https://juniper.example"),
+    createRun("v", "https://lantern.example"),
+  ]);
+  expect(started.map((s) => s.status).sort()).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  expect(started.find((s) => s.status === "rejected")?.reason).toBeInstanceOf(
+    ConversationLimit,
+  );
+  expect((await listConversations("v")).filter((c) => c.active)).toHaveLength(
+    5,
+  );
 });
 
 it("counts budgets per visitor and globally", async () => {
@@ -699,6 +750,30 @@ it("skips all runs and leaves them intact when the destination is at MAX_CONVERS
   expect(kept).not.toBe("busy");
   expect(kept).toBeDefined();
   await releaseRun(visitor, kept as Taken);
+});
+
+it("counts a conversation started in the account while one is moved into it, for its last place", async () => {
+  configureBackend(memoryBackend());
+  const visitor = "visitor-race",
+    account = "account-race";
+  // Four running in the account, each answering a request.
+  for (let i = 0; i < 4; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    (await createRun(account, "https://shop.example")).run.title = `${i}`;
+  }
+  const mine = await createRun(visitor, "https://shop.example");
+  mine.run.title = "Move my delivery";
+  await releaseRun(visitor, mine);
+  const [move, start] = await Promise.allSettled([
+    moveConversations(visitor, account),
+    createRun(account, "https://shop.example"),
+  ]);
+  const active = (await listConversations(account)).filter((c) => c.active);
+  expect(active).toHaveLength(5);
+  // One of the two took the place; the other was refused or left as it was.
+  const movedIn = move.status === "fulfilled" && move.value.moved === 1;
+  expect(movedIn).toBe(start.status === "rejected");
+  if (!movedIn) expect(await loadRun(visitor, mine.id)).toBeDefined();
 });
 
 it("partially claims conversations up to the destination's remaining active and total capacity", async () => {

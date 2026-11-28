@@ -233,6 +233,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
       facts: " insufficient_funds (available balance: 3,210.55)",
     },
   ],
+  conversationLimit: [{ count: 5 }],
   proposalsFull: [lantern, {}],
   chatFailed: [{}],
   freeModel: [

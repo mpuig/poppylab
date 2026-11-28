@@ -49,8 +49,10 @@ vi.mock("next/headers", () => ({
 }));
 import { ROUTES } from "@poppy-lab/pap-agent/api-http";
 import { openApiDocument } from "@poppy-lab/pap-agent/openapi";
+import { createHash } from "node:crypto";
 import {
   configureBackend,
+  createRun,
   memoryBackend,
   seedRun,
 } from "@poppy-lab/pap-agent/runs";
@@ -629,6 +631,22 @@ describe("a new conversation in demo mode", () => {
     expect(ownMessages).toHaveLength(2);
     expect(ownMessages[0]).toEqual({ from: "user", text: "this tab turn" });
     expect(ownMessages.some((m) => m.text === "other tab turn")).toBe(false);
+  });
+
+  it("starts none while five are running and each is answering a request", async () => {
+    const visitor = createHash("sha256")
+      .update("t".repeat(43))
+      .digest("base64url");
+    // Five turns under way, each holding its conversation.
+    for (let i = 0; i < 5; i++) await createRun(visitor);
+    const refused = await call("POST", "/conversations", {});
+    expect(refused.status).toBe(409);
+    fits("startConversation", refused);
+    expect(refused.data).toEqual({
+      code: "too_many_conversations",
+      error:
+        "You have 5 conversations running and each is answering a request, so a new one wasn't started. Try again once one of them has answered.",
+    });
   });
 
   it("refuses what isn't the user's own, and what isn't there", async () => {

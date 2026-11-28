@@ -294,6 +294,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "C'est une demande pour Lantern Noodle Bar, je l'ai donc connectée à cette conversation. Je demande sans votre compte jusqu'à ce que vous vous y connectiez.",
     },
   ],
+  "conversationLimit": [
+    {
+      "ca": "Tens 5 converses en marxa i cadascuna està responent una petició, així que no n'he començat cap altra. Torna-ho a provar quan una d'elles hagi respost.",
+      "en": "You have 5 conversations running and each is answering a request, so I didn't start a new one. Try again once one of them has answered.",
+      "es": "Tienes 5 conversaciones en marcha y cada una está respondiendo a una petición, así que no he empezado otra. Vuelve a probar cuando una de ellas haya respondido.",
+      "fr": "Vous avez 5 conversations en cours et chacune répond à une demande, je n'en ai donc pas commencé de nouvelle. Réessayez quand l'une d'elles aura répondu.",
+    },
+  ],
   "couldntConnect": [
     {
       "ca": "No he pogut connectar Lantern Noodle Bar. No respon.",

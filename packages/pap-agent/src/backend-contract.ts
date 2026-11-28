@@ -113,9 +113,9 @@ export function backendContract(
         value: { title: "Oranges" },
         version: 1,
       });
-      expect(
-        (await backend.list(visitor, "run:")).map(([, v]) => v),
-      ).toEqual([{ value: { title: "Oranges" }, version: 1 }]);
+      expect((await backend.list(visitor, "run:")).map(([, v]) => v)).toEqual([
+        { value: { title: "Oranges" }, version: 1 },
+      ]);
       // The next write over that version goes through.
       expect(await backend.put(visitor, "run:a", { title: "Pears" }, 1)).toBe(
         true,

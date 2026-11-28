@@ -86,7 +86,11 @@ function copyInto(target: unknown, source: unknown) {
     if (!Object.hasOwn(source, key)) delete target[key];
   for (const [key, value] of Object.entries(source)) {
     const had = target[key];
-    if (isTree(had) && isTree(value) && Array.isArray(had) === Array.isArray(value))
+    if (
+      isTree(had) &&
+      isTree(value) &&
+      Array.isArray(had) === Array.isArray(value)
+    )
       copyInto(had, value);
     else target[key] = value;
   }
@@ -562,8 +566,9 @@ export function visitorOf(store: CookieStore, create = false) {
 // A run is one conversation, with a connection for each Company it works
 // with. Its ID is in the page's URL (`/playground/<id>`); only the visitor
 // who started it can name it.
+/** How many conversations a user has running at most. */
+export const MAX_RUNS = 5;
 const RUN_MS = 1800000,
-  MAX_RUNS = 5,
   BUSY_MS = 120000,
   /** An ended conversation stays readable this long, counted from its start. */
   KEEP_MS = 7 * 86400000,
@@ -903,29 +908,34 @@ export async function releaseRun(visitor: string, held: Held) {
 /**
  * A new, locked run, connected to one Company, or to none yet when no
  * address is given. The visitor keeps at most five running; the oldest
- * idle ones end (and stay readable) to make room.
+ * idle ones end (and stay readable) to make room. When each of the five
+ * is answering a request, none is ended under it and no conversation
+ * starts: this throws `ConversationLimit`.
  */
 export async function createRun(visitor: string, url?: string): Promise<Held> {
   const b = backend();
-  const running: Held[] = [];
   for (const held of await sweep(visitor, 1)) {
-    if (held.run.archived) continue;
     // Connecting again and again leaves no trail: a conversation nothing
     // was said or signed in doesn't outlive the next one.
-    if (untouched(held.run) && !locked(held.run))
+    if (!held.run.archived && untouched(held.run) && !locked(held.run))
       await b.remove(visitor, `run:${held.id}`);
-    else running.push(held);
-  }
-  running.sort((a, c) => a.run.expires - c.run.expires);
-  // A run another request holds right now is never ended under it.
-  let over = running.length - (MAX_RUNS - 1);
-  for (const held of running) {
-    if (over <= 0) break;
-    if (locked(held.run)) continue;
-    if (await b.put(visitor, `run:${held.id}`, ended(held.run), held.version))
-      over--;
   }
   const id = randomId();
+  if (!(await holdPlace(visitor, id, true))) throw new ConversationLimit();
+  try {
+    return await storeNewRun(visitor, id, url);
+  } finally {
+    await freePlace(visitor, id);
+  }
+}
+
+/** A new conversation's run, stored locked under `id`. */
+async function storeNewRun(
+  visitor: string,
+  id: string,
+  url: string | undefined,
+): Promise<Held> {
+  const b = backend();
   const epoch = (
     (await b.get(visitor, DEMO))?.value as { epoch?: string } | undefined
   )?.epoch;
@@ -947,6 +957,95 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
   if (!(await b.put(visitor, `run:${id}`, run, null)))
     throw new Error("Run conflict");
   return { id, run, version: 1 };
+}
+
+/**
+ * No place for another running conversation: each of the five the user
+ * has is answering a request, and none is ended under it. Nothing was
+ * started (`conversationLimit` says so to the request).
+ */
+export class ConversationLimit extends Error {
+  readonly code = "too_many_conversations";
+  constructor() {
+    super(`${MAX_RUNS} conversations are running, each answering a request`);
+    this.name = "ConversationLimit";
+  }
+}
+/** What a request that would start a conversation is told without a place. */
+export const conversationLimit = {
+  status: 409,
+  code: "too_many_conversations",
+  error: `You have ${MAX_RUNS} conversations running and each is answering a request, so a new one wasn't started. Try again once one of them has answered.`,
+} as const;
+
+/**
+ * The places held for running conversations that are being started or
+ * moved in, before they are stored: one record per user, so that two
+ * starting at once count each other.
+ */
+const STARTING = "starting";
+/** A place held for a conversation that never got stored lapses then. */
+const STARTING_MS = 60_000;
+type Starting = Array<{ id: string; until: number }>;
+
+/**
+ * Holds one of the user's `MAX_RUNS` places for the running conversation
+ * `id`, about to be stored. The running conversations are counted, and so
+ * are the places held for others not stored yet. Those places are one
+ * record, changed with a compare-and-set, so two conversations started at
+ * once can't both take the last place (as `holdStream` holds a stream's).
+ * With `makeRoom`, the oldest idle conversations end, and stay readable,
+ * to make room; one another request holds is never ended under it. False
+ * when no place is free. `freePlace` gives the place back once stored.
+ */
+async function holdPlace(visitor: string, id: string, makeRoom: boolean) {
+  const b = backend();
+  for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+    const record = await b.get(visitor, STARTING);
+    const all = await sweep(visitor);
+    const now = Date.now();
+    const stored = new Set(all.map((held) => held.id));
+    const running = all
+      .filter((held) => !held.run.archived)
+      .sort((a, c) => a.run.expires - c.run.expires);
+    const starting = ((record?.value as Starting | undefined) ?? []).filter(
+      (place) => place.until > now && place.id !== id && !stored.has(place.id),
+    );
+    let over = running.length + starting.length - (MAX_RUNS - 1);
+    for (const held of makeRoom ? running : []) {
+      if (over <= 0) break;
+      if (locked(held.run, now)) continue;
+      if (await b.put(visitor, `run:${held.id}`, ended(held.run), held.version))
+        over--;
+    }
+    if (over > 0) return false;
+    if (
+      await b.put(
+        visitor,
+        STARTING,
+        [...starting, { id, until: now + STARTING_MS }],
+        record?.version ?? null,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+/** Gives back the place `holdPlace` held, once its conversation is stored. */
+async function freePlace(visitor: string, id: string) {
+  const b = backend();
+  try {
+    for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+      const record = await b.get(visitor, STARTING);
+      const now = Date.now();
+      const places = (record?.value as Starting | undefined) ?? [];
+      const left = places.filter((p) => p.id !== id && p.until > now);
+      if (!record || left.length === places.length) return;
+      if (await b.put(visitor, STARTING, left, record.version)) return;
+    }
+  } catch {
+    // The place then lapses by itself (`STARTING_MS`).
+  }
 }
 
 /**
@@ -987,9 +1086,7 @@ export async function pendingSignIns(visitor: string) {
  */
 export async function moveConversations(from: string, to: string) {
   const b = backend();
-  const existing = await sweep(to);
-  let total = existing.length;
-  let active = existing.filter((held) => !held.run.archived).length;
+  let total = (await sweep(to)).length;
   let moved = 0,
     skipped = 0;
   for (const { id } of await sweep(from)) {
@@ -998,8 +1095,14 @@ export async function moveConversations(from: string, to: string) {
       skipped++;
       continue;
     }
+    // A running one takes one of the destination's places, held as a new
+    // conversation's is, so one started there meanwhile counts it; none
+    // of the destination's own is ended for it.
     const isActive = !held.run.archived;
-    if (total >= MAX_CONVERSATIONS || (isActive && active >= MAX_RUNS)) {
+    if (
+      total >= MAX_CONVERSATIONS ||
+      (isActive && !(await holdPlace(to, id, false)))
+    ) {
       await unlockStored(from, held);
       skipped++;
       continue;
@@ -1007,14 +1110,17 @@ export async function moveConversations(from: string, to: string) {
     const { busyUntil, ...rest } = held.run;
     void busyUntil;
     const run = { ...rest, busy: false };
-    if (await b.put(to, `run:${id}`, run, null)) {
-      await b.remove(from, `run:${id}`);
-      moved++;
-      total++;
-      if (isActive) active++;
-    } else {
-      await unlockStored(from, held);
-      skipped++;
+    try {
+      if (await b.put(to, `run:${id}`, run, null)) {
+        await b.remove(from, `run:${id}`);
+        moved++;
+        total++;
+      } else {
+        await unlockStored(from, held);
+        skipped++;
+      }
+    } finally {
+      if (isActive) await freePlace(to, id);
     }
   }
   return { moved, skipped };
@@ -1060,11 +1166,7 @@ export async function seedRun(rawCookie: string, id: string, run: Run) {
   // routes write is copied into it: the test reads the conversation as
   // stored. The routes still work on copies of their own.
   if ("seed" in store && typeof store.seed === "function")
-    (store as ReturnType<typeof memoryBackend>).seed(
-      visitor,
-      `run:${id}`,
-      run,
-    );
+    (store as ReturnType<typeof memoryBackend>).seed(visitor, `run:${id}`, run);
   else await store.put(visitor, `run:${id}`, run, null);
   return visitor;
 }

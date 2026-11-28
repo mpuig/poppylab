@@ -2,7 +2,10 @@
  * The playground's store on Workers, a Durable Object per visitor, held to
  * the agent's `Backend` contract, bare and sealed as the Worker uses it.
  */
-import { backendContract, type ContractStore } from "@poppy-lab/pap-agent/testing";
+import {
+  backendContract,
+  type ContractStore,
+} from "@poppy-lab/pap-agent/testing";
 import { importStateKey, sealedBackend } from "@poppy-lab/pap-agent/sealed";
 import { vi } from "vitest";
 import { plainDurableBackend } from "./visitor-storage";
@@ -94,7 +97,8 @@ function durable(): ContractStore {
       );
     const target = object;
     return new Proxy(target, {
-      get: (o, method: keyof VisitorObject) =>
+      get:
+        (o, method: keyof VisitorObject) =>
         async (...args: unknown[]) =>
           structuredClone(
             await (o[method] as (...a: unknown[]) => Promise<unknown>).apply(

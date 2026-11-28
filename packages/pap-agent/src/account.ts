@@ -33,6 +33,8 @@ import { removeCompany } from "./removing";
 import { notSaved } from "./run-size";
 import {
   acquireRun,
+  ConversationLimit,
+  conversationLimit,
   createRun,
   readConversation,
   releaseRun,
@@ -238,7 +240,18 @@ async function letIn(
         ),
       };
     }
-    held = await createRun(visitor, origin);
+    try {
+      held = await createRun(visitor, origin);
+    } catch (error) {
+      if (!(error instanceof ConversationLimit)) throw error;
+      const { status, code, error: words } = conversationLimit;
+      return {
+        refused: json(
+          { code, error: words },
+          { status, headers: { "Cache-Control": "no-store" } },
+        ),
+      };
+    }
   }
   started.id = held.id;
   const run = held.run;

@@ -1086,6 +1086,11 @@ export function openApiDocument() {
               ...json(ref("Error")),
             },
             ...errors,
+            "409": {
+              description:
+                "The user has five conversations running and each is answering a request (`too_many_conversations`): none is ended under its request, and no conversation was started. Try again once one has answered. Or the Company cannot be added.",
+              ...json(ref("Error")),
+            },
           },
         },
       },

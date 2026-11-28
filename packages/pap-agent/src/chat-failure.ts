@@ -9,6 +9,7 @@ import { languageOf } from "./language";
 import { say } from "./lines";
 import { ProposalsFull } from "./operation-store";
 import { refusalFacts } from "./protocol-log";
+import { ConversationLimit, conversationLimit, MAX_RUNS } from "./runs";
 import { UserFacingError } from "./user-error";
 import { json, type Reply } from "./web";
 
@@ -91,6 +92,21 @@ export function failedTurn(error: unknown, scope: TurnScope): Reply {
       { status: recovery.status, headers: { "Cache-Control": "no-store" } },
     );
   }
+  // No place for a new conversation: none was started, none was ended.
+  if (error instanceof ConversationLimit)
+    return json(
+      {
+        error: say(language, "conversationLimit", { count: MAX_RUNS }),
+        code: error.code,
+        stage,
+        trace: lines,
+        ...turn,
+      },
+      {
+        status: conversationLimit.status,
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
   // A proposal with nowhere to keep it (§7): nothing was recorded or done.
   if (error instanceof ProposalsFull)
     return json(
