@@ -152,6 +152,57 @@ request.userVerificationPreference = .required`)}
               ends the one used least recently.
             </p>
 
+            <h2 id="passkeys">Add or remove a passkey</h2>
+            <p>
+              A person adds a passkey for another device, and removes the one on
+              a device they lost. Either change needs a step-up first: the
+              person proves, with a passkey already on the account, that they
+              are there now. A session alone, a copied token say, can&apos;t add
+              a passkey of its own or remove theirs. Asking for a link code for
+              a channel needs one too. Ask for step-up options, naming the
+              operation, and for a removal the passkey:
+            </p>
+            {example("stepUpOptions")}
+            <p>
+              Pass the challenge to{" "}
+              <code>createCredentialAssertionRequest(challenge:)</code> with{" "}
+              <code>allowedCredentials</code> set to{" "}
+              <code>options.allowCredentials</code>, so the system offers only
+              this account&apos;s passkeys, and user verification required. Send
+              the AuthenticationResponseJSON with the <code>ceremony</code>,
+              from the same session, within five minutes and once. The answer is
+              a grant for that one operation.
+            </p>
+            {example("stepUp")}
+            <p>
+              Send the grant in the <code>Poppy-Step-Up</code> header with the
+              operation, within two minutes. It works once, for this session and
+              this operation, and for a removal this passkey. To add a passkey,
+              ask for its options with the grant, create it with{" "}
+              <code>createCredentialRegistrationRequest</code> as when the
+              account was created, and send it to{" "}
+              {ref("addPasskey", "POST /account/passkeys")} from the same
+              session.
+            </p>
+            {example("passkeyOptions")}
+            <p>
+              Without a grant, the request is refused with 403{" "}
+              <code>step_up_required</code>; with one that was used, ran out or
+              was for something else, with <code>step_up_invalid</code>. Step up
+              again and retry.
+            </p>
+            {example("stepUpRequired")}
+            {example("removePasskey")}
+            <p>
+              A passkey removed ends every session it started at once: the lost
+              device&apos;s requests and refreshes are refused from that request
+              on, with <code>invalid_token</code> or{" "}
+              <code>session_revoked</code>, its event streams end, and its
+              sign-in links and link codes stop working. Removing it again needs
+              no step-up and finishes any cleanup left over. The last passkey
+              can&apos;t be removed (409 <code>last_passkey</code>).
+            </p>
+
             <h2 id="talk">Start a conversation</h2>
             <p>
               A conversation starts empty or with one Company, named by its

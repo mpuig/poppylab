@@ -13,14 +13,20 @@
  *   carries `Authorization: Bearer <access token>`.
  *
  * A request from another origin is refused before anything is read.
+ *
+ * Adding or removing a passkey, and asking for a link code, also need a
+ * step-up (`step-up.ts`): a grant from a passkey already on the account,
+ * just now, sent in the `Poppy-Step-Up` header.
  */
 import {
   accountOperations,
+  STEP_UP_HEADER,
   type InvalidRequest,
 } from "./api-contract/index.ts";
 import {
   addOptions,
   addPasskey,
+  changeRefused,
   claimedAccount,
   createOptions,
   createWithPasskey,
@@ -29,12 +35,16 @@ import {
   removePasskey,
   SIGN_IN_REFUSED,
   signInOptions,
+  stepUpOptions,
   verifySignIn,
+  verifyStepUp,
   type Refusal,
+  type StepUpFor,
 } from "./passkeys";
 import { overAccountBudget, type AccountBudget } from "./account-limits";
 import { loadAccount, type AgentAccount, type Passkey } from "./account-store";
 import {
+  heldSession,
   refreshAccount,
   refreshSession,
   revokeAll,
@@ -45,6 +55,7 @@ import {
 import { createLinkCode, isChannelName, redeemLinkCode } from "./link-codes";
 import { readPublicInput } from "./public-input";
 import { listConversations, moveConversations, visitorOf } from "./runs";
+import { grantStepUp, takeStepUp } from "./step-up";
 import {
   accountCookie,
   accountCookieOptions,
@@ -323,6 +334,8 @@ export async function openOperation(
 /** The operations of a signed-in account. */
 export const ACCOUNT_OPERATIONS = [
   "getAccount",
+  "stepUpOptions",
+  "stepUp",
   "passkeyOptions",
   "addPasskey",
   "removePasskey",
@@ -337,6 +350,37 @@ export type AccountOperation = (typeof ACCOUNT_OPERATIONS)[number];
 
 export const NOT_SIGNED_IN = () =>
   refuse(401, "not_signed_in", "Sign in to your account with a passkey first.");
+
+/**
+ * Takes the step-up grant the request carries for `purpose`, or answers
+ * why not: 403 `step_up_required` without one, 403 `step_up_invalid` for
+ * one that was used, ran out, or was for another device or change.
+ */
+async function steppedUp(
+  request: Request,
+  account: string,
+  session: string,
+  purpose: StepUpFor,
+): Promise<Response | undefined> {
+  const taken = await takeStepUp(
+    request.headers.get(STEP_UP_HEADER),
+    account,
+    session,
+    purpose,
+  );
+  if (taken === "ok") return undefined;
+  return taken === "missing"
+    ? refuse(
+        403,
+        "step_up_required",
+        "Confirm it's you with a passkey already on this account first: ask for a step-up, then send its grant with this request.",
+      )
+    : refuse(
+        403,
+        "step_up_invalid",
+        "That confirmation was used already, ran out, or was for another change. Confirm with your passkey again.",
+      );
+}
 
 /** An operation of the account `caller` is signed in to. */
 export async function accountOperation(
@@ -360,11 +404,69 @@ export async function accountOperation(
   switch (operation) {
     case "getAccount":
       return answer(await shown(account));
+    case "stepUpOptions": {
+      const contract = accountOperations.stepUpOptions;
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        contract.body,
+        contract.messages,
+      );
+      if (!parsed.ok) return invalid(parsed.error);
+      const { operation, passkey } = parsed.value;
+      if ((operation === "removePasskey") !== !!passkey)
+        return refuse(
+          400,
+          "invalid_request",
+          "passkey names the passkey to remove, and is sent only for removePasskey.",
+        );
+      const purpose: StepUpFor = { operation, ...(passkey ? { passkey } : {}) };
+      const why = changeRefused(account, purpose);
+      if (why) return refused(why);
+      return answer(
+        await stepUpOptions(
+          relyingParty(caller.origin),
+          account,
+          signed.session,
+          purpose,
+        ),
+      );
+    }
+    case "stepUp": {
+      const contract = accountOperations.stepUp;
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        contract.body,
+        contract.messages,
+      );
+      if (!parsed.ok) return invalid(parsed.error);
+      const proved = await verifyStepUp(
+        relyingParty(caller.origin),
+        account.id,
+        signed.session,
+        parsed.value,
+      );
+      if ("status" in proved) return refused(proved);
+      return answer(
+        await grantStepUp(account.id, signed.session, proved.purpose),
+      );
+    }
     case "passkeyOptions": {
       const contract = accountOperations.passkeyOptions;
       const parsed = await readPublicInput(request, 16000, contract.body);
       if (!parsed.ok) return invalid(parsed.error);
-      const options = await addOptions(relyingParty(caller.origin), account);
+      const full = changeRefused(account, { operation: "addPasskey" });
+      if (full) return refused(full);
+      const stepUp = await steppedUp(request, account.id, signed.session, {
+        operation: "addPasskey",
+      });
+      if (stepUp) return stepUp;
+      const options = await addOptions(
+        relyingParty(caller.origin),
+        account,
+        signed.session,
+      );
       return "status" in options ? refused(options) : answer(options);
     }
     case "addPasskey": {
@@ -376,11 +478,16 @@ export async function accountOperation(
         contract.messages,
       );
       if (!parsed.ok) return invalid(parsed.error);
-      const added = await addPasskey(relyingParty(caller.origin), account, {
-        ceremony: parsed.value.ceremony,
-        credential: parsed.value.credential,
-        device: deviceLabel(parsed.value.device),
-      });
+      const added = await addPasskey(
+        relyingParty(caller.origin),
+        account,
+        signed.session,
+        {
+          ceremony: parsed.value.ceremony,
+          credential: parsed.value.credential,
+          device: deviceLabel(parsed.value.device),
+        },
+      );
       if ("status" in added) return refused(added);
       return answer(
         {
@@ -391,10 +498,21 @@ export async function accountOperation(
       );
     }
     case "removePasskey": {
-      const removed = await removePasskey(account.id, names.passkey ?? "");
+      const passkey = names.passkey ?? "";
+      // A passkey that is on the account, and not its last, is removed
+      // only with a step-up. One that isn't changes nothing: the removal
+      // finishes the cleanup of one removed before, or is refused.
+      if (!changeRefused(account, { operation: "removePasskey", passkey })) {
+        const stepUp = await steppedUp(request, account.id, signed.session, {
+          operation: "removePasskey",
+          passkey,
+        });
+        if (stepUp) return stepUp;
+      }
+      const removed = await removePasskey(account.id, passkey);
       if ("status" in removed) return refused(removed);
       // This browser signed in with it: it is signed out with the rest.
-      if (browser && removed.ended.includes(signed.session))
+      if (browser && !(await heldSession(account.id, signed.session)))
         cookies.set(accountCookie(), "", accountCookieOptions(0));
       return answer(await shown(removed.account));
     }
@@ -446,7 +564,16 @@ export async function accountOperation(
       const contract = accountOperations.createLinkCode;
       const parsed = await readPublicInput(request, 16000, contract.body);
       if (!parsed.ok) return invalid(parsed.error);
-      return answer(await createLinkCode(account), 201);
+      // A linked channel reaches the account from then on, so linking one
+      // asks for the passkey as adding one does.
+      const stepUp = await steppedUp(request, account.id, signed.session, {
+        operation: "createLinkCode",
+      });
+      if (stepUp) return stepUp;
+      return answer(
+        await createLinkCode(account, { session: signed.session }),
+        201,
+      );
     }
   }
 }

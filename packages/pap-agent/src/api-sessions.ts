@@ -7,9 +7,16 @@
  * is.
  *
  * A token is `<kind>.<account>.<session>.<secret>`: the IDs find the
- * session with one read and the secret proves it. Only SHA-256 hashes
- * are kept, compared in constant time. Tokens travel in headers, cookies
- * and bodies, never in an address, and are never logged.
+ * session and its account, read together, and the secret proves it. Only
+ * SHA-256 hashes are kept, compared in constant time. Tokens travel in
+ * headers, cookies and bodies, never in an address, and are never logged.
+ *
+ * A session holds only while the passkey it was started with is still on
+ * its account: every check reads the account with the session and looks.
+ * So removing a passkey revokes its sessions in the same write that
+ * removes it, and deleting their records afterwards is cleanup that a
+ * failure may leave half done: the next use of one, or the removal asked
+ * again, finishes it.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -139,13 +146,12 @@ export async function startSession(
 }
 /**
  * Whether the new session's passkey is still on the account, read after
- * the session is written. Removing a passkey ends the sessions it
- * started (`endSessionsOf`), so a sign-in that raced the removal is
- * either ended by it or ends itself here.
+ * the session is written: a sign-in that raced the passkey's removal ends
+ * itself here (and would hold nothing anyway, since every check looks).
  */
 async function stillHeld(session: ApiSession) {
   const found = await loadAccount(session.account);
-  if (found?.account.passkeys.some((p) => p.id === session.passkey)) {
+  if (found && holds(found.account, session)) {
     await endLeastRecent(session);
     return true;
   }
@@ -175,6 +181,43 @@ const tokensOf = (
 const live = (session: ApiSession, now = Date.now()) =>
   session.expires > now && session.until > now;
 
+/** The session's passkey is still on its account. */
+const holds = (account: AgentAccount, session: ApiSession) =>
+  account.id === session.account &&
+  account.passkeys.some((p) => p.id === session.passkey);
+
+/**
+ * The session a token names, read with its account: `revoked` when the
+ * passkey it was started with has left the account, and its record is
+ * deleted then, as the removal meant to (a failure there is left for the
+ * next time).
+ */
+async function loadHeld(named: {
+  account: string;
+  session: string;
+}): Promise<{ session: ApiSession; version: number } | "revoked" | undefined> {
+  const [found, owner] = await Promise.all([
+    loadSession(named.account, named.session),
+    loadAccount(named.account),
+  ]);
+  if (!found) return undefined;
+  if (owner && holds(owner.account, found.session)) return found;
+  await removeSession(named.account, named.session).catch(() => {});
+  return "revoked";
+}
+
+/**
+ * The account's session `id`, while it lasts and its passkey is still on
+ * the account; for a record that names a session (an app's sign-in link,
+ * a link code) and is checked when it is used.
+ */
+export async function heldSession(account: string, id: string) {
+  const found = await loadHeld({ account, session: id });
+  return typeof found === "object" && live(found.session)
+    ? found.session
+    : undefined;
+}
+
 /**
  * Writes the session's last use, at most every few minutes. Its end
  * stays: a browser's cookie has a fixed life, and an app's session is
@@ -190,10 +233,10 @@ async function touch(session: ApiSession, version: number) {
 export async function sessionOfCookie(cookie: unknown) {
   const named = parse("bs", cookie);
   if (!named) return undefined;
-  const found = await loadSession(named.account, named.session);
-  const session = found?.session;
+  const found = await loadHeld(named);
+  if (typeof found !== "object") return undefined;
+  const session = found.session;
   if (
-    !session ||
     session.kind !== "browser" ||
     !session.cookie ||
     !live(session) ||
@@ -208,10 +251,10 @@ export async function sessionOfCookie(cookie: unknown) {
 export async function sessionOfAccessToken(token: unknown) {
   const named = parse("at", token);
   if (!named) return undefined;
-  const found = await loadSession(named.account, named.session);
-  const session = found?.session;
+  const found = await loadHeld(named);
+  if (typeof found !== "object") return undefined;
+  const session = found.session;
   if (
-    !session ||
     session.kind !== "app" ||
     !session.access ||
     !live(session) ||
@@ -227,8 +270,8 @@ export async function sessionOfAccessToken(token: unknown) {
  * Why a credential no longer signs its request in, or undefined while it
  * does: for a stream opened with it, which outlasts the check at its
  * start. An app's access token that ran out or was replaced is
- * `invalid_token` (it refreshes); a session that ended is
- * `session_revoked`.
+ * `invalid_token` (it refreshes); a session that ended, or whose passkey
+ * was removed, is `session_revoked`.
  */
 export async function stillSignedIn(
   via: "cookie" | "bearer",
@@ -238,8 +281,10 @@ export async function stillSignedIn(
     return (await sessionOfCookie(credential)) ? undefined : "session_revoked";
   if (await sessionOfAccessToken(credential)) return undefined;
   const named = parse("at", credential);
-  const found = named && (await loadSession(named.account, named.session));
-  return found && live(found.session) ? "invalid_token" : "session_revoked";
+  const found = named && (await loadHeld(named));
+  return typeof found === "object" && live(found.session)
+    ? "invalid_token"
+    : "session_revoked";
 }
 
 /** The account a refresh token names, for its budget, before it is checked. */
@@ -247,7 +292,9 @@ export const refreshAccount = (token: unknown) => parse("rt", token)?.account;
 
 /**
  * New tokens for an app, in exchange for its refresh token, which stops
- * working. One that was replaced already ends the whole session.
+ * working. One that was replaced already ends the whole session, and so
+ * does a session whose passkey was removed (`session_revoked`), even if
+ * the removal is under way while it refreshes.
  */
 export async function refreshSession(
   token: unknown,
@@ -258,7 +305,8 @@ export async function refreshSession(
   const named = parse("rt", token);
   if (!named) return { ok: false, code: "invalid_token" };
   for (let attempt = 0; attempt < 3; attempt++) {
-    const found = await loadSession(named.account, named.session);
+    const found = await loadHeld(named);
+    if (found === "revoked") return { ok: false, code: "session_revoked" };
     if (!found?.session.refresh || found.session.kind !== "app")
       return { ok: false, code: "invalid_token" };
     const session = found.session;
@@ -285,12 +333,20 @@ export async function refreshSession(
       },
     };
     // Two refreshes at once: one wins, and the other finds its token used.
-    if (await putSession(next, found.version))
+    if (await putSession(next, found.version)) {
+      // Its passkey removed while it was written: the new tokens would
+      // hold nothing, so none are given.
+      const owner = await loadAccount(next.account);
+      if (!owner || !holds(owner.account, next)) {
+        await removeSession(next.account, next.id).catch(() => {});
+        return { ok: false, code: "session_revoked" };
+      }
       return {
         ok: true,
         tokens: tokensOf(next, access, refresh),
         session: next,
       };
+    }
   }
   return { ok: false, code: "invalid_token" };
 }
@@ -316,8 +372,18 @@ export const viewOf = (session: ApiSession, current?: string): SessionView => ({
   current: session.id === current,
 });
 
+/**
+ * The account's sessions, the ones a removed passkey started left out
+ * (and ended, if they weren't yet).
+ */
 export async function sessionsOf(account: string, current?: string) {
-  return (await listSessions(account)).map((s) => viewOf(s, current));
+  const [sessions, owner] = await Promise.all([
+    listSessions(account),
+    loadAccount(account),
+  ]);
+  const held = owner ? sessions.filter((s) => holds(owner.account, s)) : [];
+  if (held.length < sessions.length) await endRevoked(account);
+  return held.map((s) => viewOf(s, current));
 }
 
 /** Ends one session; true when there was one. */
@@ -330,17 +396,30 @@ export async function revokeSession(account: string, id: string) {
 }
 
 /**
- * Ends every session started with this passkey, once it is off the
- * account: a lost phone's cookie and tokens stop working with it.
- * Answers the sessions it ended.
+ * Deletes every session whose passkey is no longer on the account: a
+ * lost phone's cookie and tokens, after its passkey was removed. They
+ * stopped working when it was removed; this is the cleanup, which a
+ * storage failure may leave half done and any later call finishes. It
+ * never throws, and answers the sessions it deleted.
  */
-export async function endSessionsOf(account: string, passkey: string) {
+export async function endRevoked(account: string) {
   const ended: string[] = [];
-  for (const session of await listSessions(account))
-    if (session.passkey === passkey) {
-      await removeSession(account, session.id);
-      ended.push(session.id);
-    }
+  try {
+    const [sessions, owner] = await Promise.all([
+      listSessions(account),
+      loadAccount(account),
+    ]);
+    for (const session of sessions)
+      if (!owner || !holds(owner.account, session))
+        try {
+          await removeSession(account, session.id);
+          ended.push(session.id);
+        } catch {
+          // Left for the next use of the session, or the next removal.
+        }
+  } catch {
+    // The same.
+  }
   return ended;
 }
 

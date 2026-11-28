@@ -1,6 +1,8 @@
 /**
  * Passkeys (WebAuthn): creating an account with one, signing in with
- * one, and adding one to an account. Each ceremony is two requests: the
+ * one, adding one to an account, and proving again, with one already on
+ * the account, that its owner is there before its passkeys change (a
+ * step-up, `step-up.ts`). Each ceremony is two requests: the
  * options, with a challenge kept here for five minutes and taken once,
  * then the authenticator's answer, verified against it by
  * `@simplewebauthn/server`.
@@ -36,7 +38,7 @@ import {
   type AgentAccount,
   type Passkey,
 } from "./account-store";
-import { endSessionsOf } from "./api-sessions";
+import { endRevoked } from "./api-sessions";
 import { publicMode } from "./deployment";
 
 /** Who the passkeys are for: this deployment's host and origin. */
@@ -55,15 +57,36 @@ export function relyingParty(requestOrigin: string): RelyingParty {
 /** A ceremony waits at most this long for the authenticator. */
 const CEREMONY_MS = 5 * 60000;
 type Ceremony = {
-  kind: "create" | "sign-in" | "add";
+  kind: "create" | "sign-in" | "add" | "step-up";
   challenge: string;
   rp: string;
   expires: number;
   used?: true;
-  /** For `create`: the new account's ID and label; for `add`: the account. */
+  /**
+   * For `create`: the new account's ID and label; for `add` and `step-up`:
+   * the account.
+   */
   account?: string;
   label?: string;
+  /** For `add` and `step-up`: the session that asked, the only one it serves. */
+  session?: string;
+  /** For `step-up`: what it is for (`StepUpFor`). */
+  purpose?: StepUpFor;
 };
+/**
+ * What a step-up is for: one operation, and for a removal the passkey it
+ * removes.
+ */
+export type StepUpFor = {
+  operation: StepUpOperation;
+  passkey?: string;
+};
+export const STEP_UP_OPERATIONS = [
+  "addPasskey",
+  "removePasskey",
+  "createLinkCode",
+] as const;
+export type StepUpOperation = (typeof STEP_UP_OPERATIONS)[number];
 const ceremonyBucket = (id: string) => `ceremony:${id}`;
 async function begin(ceremony: Omit<Ceremony, "expires">) {
   const id = opaqueId();
@@ -176,17 +199,22 @@ export async function createOptions(
   return { ceremony, options };
 }
 
-/** Options for one more passkey on an account the request is signed in to. */
+const TOO_MANY = refusal(
+  409,
+  "too_many_passkeys",
+  `An account keeps at most ${MAX_PASSKEYS} passkeys. Remove one to add another.`,
+);
+
+/**
+ * Options for one more passkey on an account the request is signed in
+ * to, answered only by the same session (`session`).
+ */
 export async function addOptions(
   rp: RelyingParty,
   account: AgentAccount,
+  session: string,
 ): Promise<CeremonyOptions<PublicKeyCredentialCreationOptionsJSON> | Refusal> {
-  if (account.passkeys.length >= MAX_PASSKEYS)
-    return refusal(
-      409,
-      "too_many_passkeys",
-      `An account keeps at most ${MAX_PASSKEYS} passkeys. Remove one to add another.`,
-    );
+  if (account.passkeys.length >= MAX_PASSKEYS) return TOO_MANY;
   const options = await generateRegistrationOptions({
     rpName: rp.id,
     rpID: rp.id,
@@ -204,6 +232,7 @@ export async function addOptions(
     challenge: options.challenge,
     rp: rp.id,
     account: account.id,
+    session,
   });
   return { ceremony, options };
 }
@@ -270,14 +299,23 @@ export async function createWithPasskey(
   return { account, passkey };
 }
 
-/** One more passkey on the account the ceremony was started for. */
+/**
+ * One more passkey on the account the ceremony was started for, by the
+ * session that started it.
+ */
 export async function addPasskey(
   rp: RelyingParty,
   account: AgentAccount,
+  session: string,
   input: { ceremony: unknown; credential: unknown; device: string },
 ): Promise<{ account: AgentAccount; passkey: Passkey } | Refusal> {
   const ceremony = await take(input.ceremony, "add", rp);
-  if (!ceremony || ceremony.account !== account.id) return EXPIRED;
+  if (
+    !ceremony ||
+    ceremony.account !== account.id ||
+    ceremony.session !== session
+  )
+    return EXPIRED;
   const passkey = await registered(
     rp,
     ceremony,
@@ -294,14 +332,7 @@ export async function addPasskey(
           "This passkey is on the account already.",
         ),
       };
-    if (current.passkeys.length >= MAX_PASSKEYS)
-      return {
-        refused: refusal(
-          409,
-          "too_many_passkeys",
-          `An account keeps at most ${MAX_PASSKEYS} passkeys. Remove one to add another.`,
-        ),
-      };
+    if (current.passkeys.length >= MAX_PASSKEYS) return { refused: TOO_MANY };
     return { ...current, passkeys: [...current.passkeys, passkey] };
   });
   if (!next) return EXPIRED;
@@ -309,9 +340,24 @@ export async function addPasskey(
   return { account: next, passkey };
 }
 
+const NO_SUCH_PASSKEY = refusal(
+  404,
+  "passkey_not_found",
+  "There is no such passkey on this account.",
+);
+const LAST_PASSKEY = refusal(
+  409,
+  "last_passkey",
+  "An account keeps at least one passkey. Add another before you remove this one.",
+);
+
 /**
- * Removes a passkey, and ends every session it started (`ended`, by
- * ID); the account keeps at least one.
+ * Removes a passkey; the account keeps at least one. Its sessions stop
+ * working in the same write, since every session check looks for its
+ * passkey on the account (`api-sessions.ts`); their records are deleted
+ * afterwards (`ended`, by ID), and if that fails halfway, asking to
+ * remove the same passkey again finishes it, and so does each one's next
+ * use.
  */
 export async function removePasskey(
   account: string,
@@ -319,21 +365,8 @@ export async function removePasskey(
 ): Promise<{ account: AgentAccount; ended: string[] } | Refusal> {
   const next = await updateAccount<Refusal>(account, (current) => {
     if (!current.passkeys.some((p) => p.id === passkey))
-      return {
-        refused: refusal(
-          404,
-          "passkey_not_found",
-          "There is no such passkey on this account.",
-        ),
-      };
-    if (current.passkeys.length <= 1)
-      return {
-        refused: refusal(
-          409,
-          "last_passkey",
-          "An account keeps at least one passkey. Add another before you remove this one.",
-        ),
-      };
+      return { refused: NO_SUCH_PASSKEY };
+    if (current.passkeys.length <= 1) return { refused: LAST_PASSKEY };
     return {
       ...current,
       passkeys: current.passkeys.filter((p) => p.id !== passkey),
@@ -341,8 +374,32 @@ export async function removePasskey(
   });
   if (!next)
     return refusal(404, "account_not_found", "There is no such account.");
-  if ("refused" in next) return next.refused;
-  return { account: next, ended: await endSessionsOf(account, passkey) };
+  if ("refused" in next) {
+    if (next.refused !== NO_SUCH_PASSKEY) return next.refused;
+    // Removed already, maybe by a request whose cleanup didn't finish.
+    const ended = await endRevoked(account);
+    const found = ended.length ? await loadAccount(account) : undefined;
+    return found ? { account: found.account, ended } : NO_SUCH_PASSKEY;
+  }
+  return { account: next, ended: await endRevoked(account) };
+}
+
+/**
+ * Why a passkey change can't be asked for now, whatever a step-up would
+ * prove: there is no such passkey to remove, or it is the last one, or
+ * there is no room for another. Checked before the step-up too, so the
+ * person isn't asked for a passkey for nothing.
+ */
+export function changeRefused(
+  account: AgentAccount,
+  purpose: StepUpFor,
+): Refusal | undefined {
+  if (purpose.operation === "addPasskey")
+    return account.passkeys.length >= MAX_PASSKEYS ? TOO_MANY : undefined;
+  if (purpose.operation !== "removePasskey") return undefined;
+  if (!account.passkeys.some((p) => p.id === purpose.passkey))
+    return NO_SUCH_PASSKEY;
+  return account.passkeys.length <= 1 ? LAST_PASSKEY : undefined;
 }
 
 /** Options for signing in: no username, any of the site's passkeys. */
@@ -371,6 +428,56 @@ export function claimedAccount(credential: unknown) {
 }
 
 /**
+ * Whether `credential` is `passkey`'s answer to `challenge`, with user
+ * verification: its new counter if so (one that went back is refused).
+ */
+async function asserted(
+  rp: RelyingParty,
+  challenge: string,
+  passkey: Passkey,
+  credential: AuthenticationResponseJSON,
+): Promise<number | undefined> {
+  try {
+    const verified = await verifyAuthenticationResponse({
+      response: credential,
+      expectedChallenge: challenge,
+      expectedOrigin: rp.origin,
+      expectedRPID: rp.id,
+      requireUserVerification: true,
+      credential: {
+        id: passkey.credentialId,
+        publicKey: new Uint8Array(Buffer.from(passkey.publicKey, "base64url")),
+        counter: passkey.counter,
+        transports: passkey.transports as AuthenticatorTransport[],
+      },
+    });
+    return verified.verified
+      ? verified.authenticationInfo.newCounter
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Writes a passkey's new counter and last use, unless it was removed in
+ * the meantime (on another device, say): then it proves nothing.
+ */
+async function used(account: string, passkey: string, counter: number) {
+  const next = await updateAccount<true>(account, (current) =>
+    current.passkeys.some((p) => p.id === passkey)
+      ? {
+          ...current,
+          passkeys: current.passkeys.map((p) =>
+            p.id === passkey ? { ...p, counter, lastUsed: Date.now() } : p,
+          ),
+        }
+      : { refused: true },
+  );
+  return next && !("refused" in next) ? next : undefined;
+}
+
+/**
  * The account a sign-in's answer proves, and the passkey it used, with
  * the passkey's counter and last use written back.
  */
@@ -387,39 +494,81 @@ export async function verifySignIn(
     (p) => typeof response?.id === "string" && p.credentialId === response.id,
   );
   if (!found || !passkey) return SIGN_IN_REFUSED;
-  let newCounter: number;
-  try {
-    const verified = await verifyAuthenticationResponse({
-      response,
-      expectedChallenge: ceremony.challenge,
-      expectedOrigin: rp.origin,
-      expectedRPID: rp.id,
-      requireUserVerification: true,
-      credential: {
-        id: passkey.credentialId,
-        publicKey: new Uint8Array(Buffer.from(passkey.publicKey, "base64url")),
-        counter: passkey.counter,
-        transports: passkey.transports as AuthenticatorTransport[],
-      },
-    });
-    if (!verified.verified) return SIGN_IN_REFUSED;
-    newCounter = verified.authenticationInfo.newCounter;
-  } catch {
-    return SIGN_IN_REFUSED;
-  }
-  // Removed on another device in the meantime: it signs in no one.
-  const next = await updateAccount<true>(found.account.id, (current) =>
-    current.passkeys.some((p) => p.id === passkey.id)
-      ? {
-          ...current,
-          passkeys: current.passkeys.map((p) =>
-            p.id === passkey.id
-              ? { ...p, counter: newCounter, lastUsed: Date.now() }
-              : p,
-          ),
-        }
-      : { refused: true },
+  const counter = await asserted(rp, ceremony.challenge, passkey, response);
+  if (counter === undefined) return SIGN_IN_REFUSED;
+  const next = await used(found.account.id, passkey.id, counter);
+  return next ? { account: next, passkey } : SIGN_IN_REFUSED;
+}
+
+// ---- Step-up ---------------------------------------------------------------
+
+/**
+ * Options for a step-up: an assertion from one of the account's own
+ * passkeys (only those are offered), with user verification, for one
+ * operation and answered only by the session that asked.
+ */
+export async function stepUpOptions(
+  rp: RelyingParty,
+  account: AgentAccount,
+  session: string,
+  purpose: StepUpFor,
+): Promise<CeremonyOptions<PublicKeyCredentialRequestOptionsJSON>> {
+  const options = await generateAuthenticationOptions({
+    rpID: rp.id,
+    challenge: challenge(),
+    userVerification: "required",
+    timeout: CEREMONY_MS,
+    allowCredentials: account.passkeys.map((p) => ({
+      id: p.credentialId,
+      transports: p.transports as AuthenticatorTransport[],
+    })),
+  });
+  const ceremony = await begin({
+    kind: "step-up",
+    challenge: options.challenge,
+    rp: rp.id,
+    account: account.id,
+    session,
+    purpose,
+  });
+  return { ceremony, options };
+}
+
+const STEP_UP_REFUSED = refusal(
+  400,
+  "passkey_not_verified",
+  "That passkey couldn't be verified for this account. Use a passkey already on it, and try again.",
+);
+
+/**
+ * What a step-up's answer proves: that a passkey already on the account
+ * answered the ceremony this session started, with user verification;
+ * with what it was for, and the passkey's counter and last use written
+ * back.
+ */
+export async function verifyStepUp(
+  rp: RelyingParty,
+  account: string,
+  session: string,
+  input: { ceremony: unknown; credential: unknown },
+): Promise<{ account: AgentAccount; purpose: StepUpFor } | Refusal> {
+  const ceremony = await take(input.ceremony, "step-up", rp);
+  if (
+    !ceremony?.purpose ||
+    ceremony.account !== account ||
+    ceremony.session !== session
+  )
+    return EXPIRED;
+  const response = input.credential as AuthenticationResponseJSON;
+  const handle = response?.response?.userHandle;
+  if (handle && handle !== account) return STEP_UP_REFUSED;
+  const found = await loadAccount(account);
+  const passkey = found?.account.passkeys.find(
+    (p) => typeof response?.id === "string" && p.credentialId === response.id,
   );
-  if (!next || "refused" in next) return SIGN_IN_REFUSED;
-  return { account: next, passkey };
+  if (!found || !passkey) return STEP_UP_REFUSED;
+  const counter = await asserted(rp, ceremony.challenge, passkey, response);
+  if (counter === undefined) return STEP_UP_REFUSED;
+  const next = await used(account, passkey.id, counter);
+  return next ? { account: next, purpose: ceremony.purpose } : STEP_UP_REFUSED;
 }

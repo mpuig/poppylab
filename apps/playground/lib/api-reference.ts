@@ -520,6 +520,16 @@ export const ERROR_CODES = [
     "Cannot delete the only remaining passkey on an account.",
   ],
   [
+    "step_up_required",
+    "403",
+    "Adding or removing a passkey, or creating a link code, needs a step-up grant in the `Poppy-Step-Up` header. Call `POST /api/v1/account/step-up/options`, answer with a passkey already on the account, and retry with the grant.",
+  ],
+  [
+    "step_up_invalid",
+    "403",
+    "The step-up grant was already used, expired (2 minutes), or was for another session, operation or passkey. Step up again.",
+  ],
+  [
     "company_not_connected",
     "400",
     "The conversation does not have a Company connected at that origin.",

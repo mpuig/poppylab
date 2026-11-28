@@ -16,6 +16,8 @@ import { softwareAuthenticator } from "./webauthn-fixture";
 
 const origin = "http://localhost:3991";
 const rp = relyingParty(origin);
+/** The session that asks, for the ceremonies only it may answer. */
+const session = "S".repeat(22);
 beforeEach(() => configureBackend(memoryBackend()));
 afterEach(() => {
   vi.useRealTimers();
@@ -238,12 +240,12 @@ describe("an account's passkeys", () => {
   it("adds one, signs in with either, and keeps at least one", async () => {
     const { authenticator, account } = await newAccount();
     const phone = softwareAuthenticator(origin);
-    const started = await addOptions(rp, account);
+    const started = await addOptions(rp, account, session);
     if ("status" in started) throw new Error(started.error);
     expect(started.options.excludeCredentials).toEqual([
       expect.objectContaining({ id: account.passkeys[0]!.credentialId }),
     ]);
-    const added = await addPasskey(rp, account, {
+    const added = await addPasskey(rp, account, session, {
       ceremony: started.ceremony,
       credential: await phone.create(started.options),
       device: "iPhone",
@@ -285,9 +287,9 @@ describe("an account's passkeys", () => {
   it("keeps one when two devices remove the last two at once", async () => {
     const { account } = await newAccount();
     const phone = softwareAuthenticator(origin);
-    const started = await addOptions(rp, account);
+    const started = await addOptions(rp, account, session);
     if ("status" in started) throw new Error(started.error);
-    const added = await addPasskey(rp, account, {
+    const added = await addPasskey(rp, account, session, {
       ceremony: started.ceremony,
       credential: await phone.create(started.options),
       device: "iPhone",
@@ -305,9 +307,9 @@ describe("an account's passkeys", () => {
   it("starts no session for a sign-in its passkey was removed under", async () => {
     const { account } = await newAccount();
     const phone = softwareAuthenticator(origin);
-    const started = await addOptions(rp, account);
+    const started = await addOptions(rp, account, session);
     if ("status" in started) throw new Error(started.error);
-    const added = await addPasskey(rp, account, {
+    const added = await addPasskey(rp, account, session, {
       ceremony: started.ceremony,
       credential: await phone.create(started.options),
       device: "iPhone",
@@ -334,10 +336,10 @@ describe("an account's passkeys", () => {
   it("is refused for a ceremony started for another account", async () => {
     const one = await newAccount();
     const two = await newAccount();
-    const started = await addOptions(rp, one.account);
+    const started = await addOptions(rp, one.account, session);
     if ("status" in started) throw new Error(started.error);
     expect(
-      await addPasskey(rp, two.account, {
+      await addPasskey(rp, two.account, session, {
         ceremony: started.ceremony,
         credential: await softwareAuthenticator(origin).create(started.options),
         device: "x",

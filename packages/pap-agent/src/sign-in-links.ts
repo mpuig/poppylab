@@ -22,9 +22,9 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { overAccountBudget } from "./account-limits";
-import { accountBackend, loadSession, takeOnce } from "./account-store";
+import { accountBackend, takeOnce } from "./account-store";
 import { startSignIn, type Result } from "./api";
-import { sessionOfAccessToken } from "./api-sessions";
+import { heldSession, sessionOfAccessToken } from "./api-sessions";
 import { connectionNamed, originOf } from "./connections";
 import { isAccountCompany, publicMode } from "./deployment";
 import { readConversation } from "./runs";
@@ -177,8 +177,8 @@ const failed = () => go(`${APP_SIGN_IN_END}?result=failed`);
  * ticket, starts the sign-in there as the page would (PAR when the Company
  * offers it), binds it to this browser with its cookie, and goes on to the
  * Company. A ticket that is unknown, used, expired, of a session that has
- * ended, or opened in a browser signed in to another account goes to the
- * failed end instead, spent all the same.
+ * ended or whose passkey was removed, or opened in a browser signed in to
+ * another account goes to the failed end instead, spent all the same.
  */
 export async function openSignInLink(
   request: Request,
@@ -191,9 +191,9 @@ export async function openSignInLink(
     ? await takeOnce<Ticket>(ticketBucket(ticket), "ticket")
     : undefined;
   if (!record) return failed();
-  const session = (await loadSession(record.account, record.session))?.session;
-  if (!session || session.expires <= Date.now() || session.until <= Date.now())
-    return failed();
+  // The device's session still holds: not ended, and its passkey still
+  // on the account.
+  if (!(await heldSession(record.account, record.session))) return failed();
   // A browser that says whose it is must be the same account's: by a
   // bearer token the app added to the request, or by the playground's
   // account cookie.

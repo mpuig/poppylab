@@ -8,7 +8,9 @@
  * A code is eight characters from an alphabet without look-alikes, lasts
  * five minutes and is kept only as a hash. Redeeming is counted per
  * channel user (`account-limits.ts`), so guessing one in its five
- * minutes doesn't pay.
+ * minutes doesn't pay. A code asked for over a session works only while
+ * that session holds: one signed out, or whose passkey was removed, takes
+ * its codes with it.
  */
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import {
@@ -18,6 +20,7 @@ import {
   updateAccount,
   type AgentAccount,
 } from "./account-store";
+import { heldSession } from "./api-sessions";
 import { storage } from "./runs";
 
 // ---- Channel users ---------------------------------------------------------
@@ -99,7 +102,13 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LENGTH = 8;
 export const LINK_CODE_MS = 5 * 60000;
 
-type LinkCode = { account: string; expires: number; used?: true };
+type LinkCode = {
+  account: string;
+  /** The session that asked for it, which must still hold when it is redeemed. */
+  session?: string;
+  expires: number;
+  used?: true;
+};
 /** As the person may type it: any case, with spaces or a dash. */
 const normal = (code: string) =>
   code
@@ -110,8 +119,14 @@ const normal = (code: string) =>
 const bucketOf = (code: string) =>
   `link-code:${createHash("sha256").update(normal(code)).digest("base64url")}`;
 
-/** A new code for the account, and when it stops working. */
-export async function createLinkCode(account: AgentAccount) {
+/**
+ * A new code for the account, and when it stops working; asked for `by`
+ * a session, it works only while that session holds.
+ */
+export async function createLinkCode(
+  account: AgentAccount,
+  by?: { session: string },
+) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = Array.from(
       { length: LENGTH },
@@ -122,7 +137,11 @@ export async function createLinkCode(account: AgentAccount) {
       await accountBackend().put(
         bucketOf(code),
         "code",
-        { account: account.id, expires } satisfies LinkCode,
+        {
+          account: account.id,
+          ...(by ? { session: by.session } : {}),
+          expires,
+        } satisfies LinkCode,
         null,
         expires,
       )
@@ -161,6 +180,11 @@ export async function redeemLinkCode(input: {
   )
     return { ok: false, code: "link_code_invalid" };
   const record = await takeOnce<LinkCode>(bucketOf(typed), "code");
+  if (
+    record?.session !== undefined &&
+    !(await heldSession(record.account, record.session))
+  )
+    return { ok: false, code: "link_code_invalid" };
   const found = record ? await loadAccount(record.account) : undefined;
   if (!found) return { ok: false, code: "link_code_invalid" };
   const { account } = found;

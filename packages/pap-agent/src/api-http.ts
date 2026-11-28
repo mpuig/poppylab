@@ -103,6 +103,12 @@ export const ROUTES = [
   { method: "GET", path: "/account", operation: "getAccount" },
   {
     method: "POST",
+    path: "/account/step-up/options",
+    operation: "stepUpOptions",
+  },
+  { method: "POST", path: "/account/step-up", operation: "stepUp" },
+  {
+    method: "POST",
     path: "/account/passkeys/options",
     operation: "passkeyOptions",
   },

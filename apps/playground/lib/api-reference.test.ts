@@ -220,6 +220,8 @@ describe("the native-client guide", () => {
       signInOptions: accountOperations.signInOptions.body,
       signIn: accountOperations.signIn.body,
       refreshSession: accountOperations.refreshSession.body,
+      stepUpOptions: accountOperations.stepUpOptions.body,
+      stepUp: accountOperations.stepUp.body,
       passkeyOptions: accountOperations.passkeyOptions.body,
       addPasskey: accountOperations.addPasskey.body,
       signOut: accountOperations.signOut.body,

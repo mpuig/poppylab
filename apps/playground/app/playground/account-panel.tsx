@@ -15,6 +15,8 @@ import {
   revokeSession,
   signIn,
   signOut,
+  stepUp,
+  stepUpStale,
   type AccountView,
   type SessionView,
 } from "./agent-account";
@@ -74,6 +76,11 @@ export function AccountPanel({
   const [status, setStatus] = useState("");
   const [sessions, setSessions] = useState<SessionView[] | null>(null);
   const [everywhere, setEverywhere] = useState(false);
+  /**
+   * A step-up's grant for adding a passkey, between the two prompts: each
+   * gets a click of its own, as Safari asks of a passkey prompt.
+   */
+  const [adding, setAdding] = useState<string | null>(null);
   const [supported, setSupported] = useState(true);
   useEffect(() => setSupported(passkeysWork()), []);
 
@@ -96,6 +103,8 @@ export function AccountPanel({
     try {
       await work();
     } catch (failure) {
+      // A grant that ran out is asked for again from the start.
+      if (stepUpStale(failure)) setAdding(null);
       setError(ceremonyFailure(failure, name));
     } finally {
       setWorking(null);
@@ -236,6 +245,10 @@ export function AccountPanel({
       )}
 
       <h3>Passkeys</h3>
+      <p className="quiet">
+        Adding or removing a passkey asks for one already on the account first,
+        so a device that is only signed in can&apos;t change them.
+      </p>
       <ul className="account-list">
         {account.passkeys.map((passkey) => (
           <li key={passkey.id}>
@@ -267,19 +280,51 @@ export function AccountPanel({
         ))}
       </ul>
       <div className="account-actions">
-        <button
-          type="button"
-          className="ghost-button"
-          disabled={!!working}
-          onClick={() =>
-            void act("Adding the passkey", async () => {
-              onChange(await addPasskey());
-              setStatus("Passkey added. You can sign in with either one.");
-            })
-          }
-        >
-          {working === "Adding the passkey" ? "Adding…" : "Add a passkey"}
-        </button>
+        {adding ? (
+          <>
+            <span>Confirmed. Now create the new passkey.</span>
+            <button
+              type="button"
+              className="connect-button"
+              disabled={!!working}
+              onClick={() =>
+                void act("Adding the passkey", async () => {
+                  const next = await addPasskey(adding);
+                  setAdding(null);
+                  onChange(next);
+                  setStatus("Passkey added. You can sign in with either one.");
+                })
+              }
+            >
+              {working === "Adding the passkey"
+                ? "Adding…"
+                : "Create the new passkey"}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={!!working}
+              onClick={() => setAdding(null)}
+            >
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="ghost-button"
+            disabled={!!working}
+            onClick={() =>
+              void act("Confirming it’s you", async () => {
+                setAdding(await stepUp("addPasskey"));
+              })
+            }
+          >
+            {working === "Confirming it’s you"
+              ? "Confirming…"
+              : "Add a passkey"}
+          </button>
+        )}
         {one && (
           <span className="quiet">
             An account keeps at least one passkey, so this one can’t be removed.

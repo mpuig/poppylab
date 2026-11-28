@@ -3,7 +3,8 @@
  * with its cookie, the passkey ceremonies in the browser
  * (`@simplewebauthn/browser`), and the words for what went wrong. The
  * server keeps the account; the browser holds only its session cookie,
- * which scripts can't read.
+ * which scripts can't read, and for a moment a step-up's grant, which
+ * goes with the one change it was asked for.
  */
 import {
   browserSupportsWebAuthn,
@@ -51,10 +52,14 @@ async function call<T>(
   method: "GET" | "POST" | "DELETE",
   path: string,
   body?: unknown,
+  stepUp?: string,
 ): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(stepUp ? { "Poppy-Step-Up": stepUp } : {}),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const data = (await response.json().catch(() => ({}))) as {
@@ -165,10 +170,42 @@ export async function signIn() {
   ).account;
 }
 
-export async function addPasskey() {
+/** What a step-up is for. */
+export type StepUpOperation = "addPasskey" | "removePasskey" | "createLinkCode";
+
+/**
+ * A step-up: the person proves with a passkey already on the account that
+ * they are here, for one change (`passkey`: the one a removal removes).
+ * Answers the grant, which works once, for two minutes.
+ */
+export async function stepUp(operation: StepUpOperation, passkey?: string) {
+  const started = await call<
+    Ceremony<Parameters<typeof startAuthentication>[0]["optionsJSON"]>
+  >("POST", "/account/step-up/options", {
+    operation,
+    ...(passkey ? { passkey } : {}),
+  });
+  const credential = await startAuthentication({
+    optionsJSON: started.options,
+  });
+  return (
+    await call<{ stepUp: string }>("POST", "/account/step-up", {
+      ceremony: started.ceremony,
+      credential,
+    })
+  ).stepUp;
+}
+
+/** A step-up that was missing, used or ran out: ask for a new one. */
+export const stepUpStale = (error: unknown) =>
+  error instanceof AccountError &&
+  (error.code === "step_up_required" || error.code === "step_up_invalid");
+
+/** A new passkey, with the grant of a step-up for `addPasskey`. */
+export async function addPasskey(grant: string) {
   const started = await call<
     Ceremony<Parameters<typeof startRegistration>[0]["optionsJSON"]>
-  >("POST", "/account/passkeys/options", {});
+  >("POST", "/account/passkeys/options", {}, grant);
   const credential = await startRegistration({ optionsJSON: started.options });
   return (
     await call<{ account: AccountView }>("POST", "/account/passkeys", {
@@ -179,8 +216,16 @@ export async function addPasskey() {
   ).account;
 }
 
-export const removePasskey = (id: string) =>
-  call<AccountView>("DELETE", `/account/passkeys/${encodeURIComponent(id)}`);
+/** Removes a passkey, after a step-up for removing that one. */
+export async function removePasskey(id: string) {
+  const grant = await stepUp("removePasskey", id);
+  return call<AccountView>(
+    "DELETE",
+    `/account/passkeys/${encodeURIComponent(id)}`,
+    undefined,
+    grant,
+  );
+}
 export const signOut = () => call("POST", "/account/sign-out", {});
 export const revokeSession = (id: string) =>
   call("DELETE", `/account/sessions/${encodeURIComponent(id)}`);

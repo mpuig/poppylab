@@ -73,11 +73,16 @@ it("derives path parameters and request bodies for every api-contract operation"
         ).properties,
       );
       expect(
-        spec!.parameters?.map((param) => param.name),
+        spec!.parameters
+          ?.filter((param) => param.in === "path")
+          .map((param) => param.name),
         contract.operationId,
       ).toEqual(expectedNames);
     } else {
-      expect(spec!.parameters, contract.operationId).toBeUndefined();
+      expect(
+        spec!.parameters?.filter((param) => param.in === "path") ?? [],
+        contract.operationId,
+      ).toEqual([]);
     }
 
     if (contract.body) {

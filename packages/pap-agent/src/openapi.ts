@@ -16,6 +16,7 @@ import {
   opaqueIdSchema,
   proposalRefInputSchema,
   registrationCredentialSchema,
+  STEP_UP_HEADER,
 } from "./api-contract/index.ts";
 
 type Schema = Record<string, unknown>;
@@ -879,6 +880,21 @@ function buildSchemas(): Record<string, Schema> {
       undefined,
       "An active device session signed in to an account.",
     ),
+    StepUpGrant: object(
+      {
+        stepUp: str(
+          `Single-use grant for the operation, valid for 2 minutes, for this session only. Send it in the \`${STEP_UP_HEADER}\` header; never log it or place it in a URL.`,
+        ),
+        operation: {
+          type: "string",
+          enum: ["addPasskey", "removePasskey", "createLinkCode"],
+          description: "The operation the grant is for.",
+        },
+        expiresAt: int("Unix timestamp (ms) when `stepUp` expires."),
+      },
+      undefined,
+      "Proof that a passkey already on the account was used just now, for one operation of this session.",
+    ),
     LinkCode: object(
       {
         code: str(
@@ -923,6 +939,22 @@ const errors = {
   },
   "410": {
     description: "Conversation has ended and is now read-only.",
+    ...json(ref("Error")),
+  },
+};
+/** The step-up grant an operation that changes how the account is reached needs. */
+const stepUpParameter = {
+  name: STEP_UP_HEADER,
+  in: "header",
+  required: true,
+  description:
+    "`StepUpGrant.stepUp` from `POST /api/v1/account/step-up`, for this operation, this session and (for a removal) this passkey.",
+  schema: string,
+};
+const stepUpErrors = {
+  "403": {
+    description:
+      "Cross-origin browser request rejected (`forbidden`), no step-up grant (`step_up_required`), or a grant that was used, expired, or is for another session, operation or passkey (`step_up_invalid`). Ask for a new step-up.",
     ...json(ref("Error")),
   },
 };
@@ -991,7 +1023,7 @@ const tags = [
   {
     name: "Passkeys",
     description:
-      "Register additional WebAuthn passkeys on an account or remove compromised ones (ending every session they started).",
+      "Register additional WebAuthn passkeys on an account or remove compromised ones (ending every session they started). Both need a step-up: a fresh assertion from a passkey already on the account.",
   },
   {
     name: "Devices",
@@ -1418,14 +1450,73 @@ function accountPaths() {
         },
       },
     },
+    "/api/v1/account/step-up/options": {
+      post: {
+        tags: ["Passkeys"],
+        operationId: "stepUpOptions",
+        summary: "Create step-up options",
+        description:
+          "Starts a step-up for one operation that changes how the account is reached: adding a passkey, removing one (named by `passkey`), or creating a channel link code. Returns WebAuthn request options listing only the account's own passkeys, with user verification required, and a single-use ceremony ID valid for 5 minutes that only this session can answer. Refused up front (`passkey_not_found`, `last_passkey`, `too_many_passkeys`) when the operation could not succeed anyway.",
+        security: bearer,
+        requestBody: body(
+          fromZod(accountOperations.stepUpOptions.body, {
+            properties: {
+              operation: "The operation the step-up is for.",
+              passkey:
+                "For `removePasskey` only: the ID of the passkey to remove.",
+            },
+          }),
+        ),
+        responses: {
+          ...ok(
+            "WebAuthn request options and ceremony ID.",
+            ref("RequestOptions"),
+          ),
+          "404": {
+            description: "Passkey not found on this account.",
+            ...json(ref("Error")),
+          },
+          "409": {
+            description:
+              "The passkey is the account's last (`last_passkey`), or the account holds the maximum number of passkeys (`too_many_passkeys`).",
+            ...json(ref("Error")),
+          },
+          ...accountErrors,
+        },
+      },
+    },
+    "/api/v1/account/step-up": {
+      post: {
+        tags: ["Passkeys"],
+        operationId: "stepUp",
+        summary: "Answer a step-up",
+        description:
+          "Verifies an assertion from a passkey already on the account (user verification required, same relying party and origin as sign-in) against the step-up ceremony this session started, and returns a single-use grant for its operation, valid for 2 minutes. A passkey that isn't on the account is refused (`passkey_not_verified`); a ceremony that expired, was used, or was started by another session is `ceremony_expired`.",
+        security: bearer,
+        requestBody: body(
+          fromZod(accountOperations.stepUp.body, {
+            properties: {
+              ceremony:
+                "Ceremony ID from `POST /api/v1/account/step-up/options`.",
+              credential:
+                "`AuthenticationResponseJSON` from one of the account's passkeys.",
+            },
+          }),
+        ),
+        responses: {
+          ...ok("Step-up grant.", ref("StepUpGrant")),
+          ...accountErrors,
+        },
+      },
+    },
     "/api/v1/account/passkeys/options": {
       post: {
         tags: ["Passkeys"],
         operationId: "passkeyOptions",
         summary: "Create passkey options",
-        description:
-          "Starts adding a new passkey to the authenticated account. Accounts hold up to 10 passkeys.",
+        description: `Starts adding a new passkey to the authenticated account. Needs a step-up grant for \`addPasskey\` in the \`${STEP_UP_HEADER}\` header; the ceremony it returns can only be answered by this session. Accounts hold up to 10 passkeys.`,
         security: bearer,
+        parameters: [stepUpParameter],
         requestBody: body(fromZod(accountOperations.passkeyOptions.body)),
         responses: {
           ...ok(
@@ -1438,6 +1529,7 @@ function accountPaths() {
             ...json(ref("Error")),
           },
           ...accountErrors,
+          ...stepUpErrors,
         },
       },
     },
@@ -1447,7 +1539,7 @@ function accountPaths() {
         operationId: "addPasskey",
         summary: "Add a passkey",
         description:
-          "Verifies the WebAuthn registration response and attaches the new passkey to the account.",
+          "Verifies the WebAuthn registration response and attaches the new passkey to the account. Only the session that asked for the options can answer them.",
         security: bearer,
         requestBody: answerBody,
         responses: {
@@ -1472,12 +1564,14 @@ function accountPaths() {
         tags: ["Passkeys"],
         operationId: "removePasskey",
         summary: "Remove a passkey",
-        description:
-          "Deletes a passkey and immediately revokes every session started with it (including the current one). Fails with `409 last_passkey` if it is the account's only remaining passkey.",
+        description: `Deletes a passkey. Every session started with it stops authenticating and renewing in the same request (including the current one), even if deleting their records is interrupted; asking again finishes that cleanup, without a step-up, and answers the account. Needs a step-up grant for \`removePasskey\` and this passkey in the \`${STEP_UP_HEADER}\` header. Fails with \`409 last_passkey\` if it is the account's only remaining passkey.`,
         security: bearer,
-        parameters: pathParameters(accountOperations.removePasskey.parameters, {
-          passkey: "Passkey ID from `Account.passkeys`.",
-        }),
+        parameters: [
+          ...pathParameters(accountOperations.removePasskey.parameters, {
+            passkey: "Passkey ID from `Account.passkeys`.",
+          }),
+          { ...stepUpParameter, required: false },
+        ],
         responses: {
           ...ok("Passkey removed.", ref("Account")),
           "404": {
@@ -1489,6 +1583,7 @@ function accountPaths() {
             ...json(ref("Error")),
           },
           ...accountErrors,
+          ...stepUpErrors,
         },
       },
     },
@@ -1564,13 +1659,14 @@ function accountPaths() {
         tags: ["Channels"],
         operationId: "createLinkCode",
         summary: "Create a channel link code",
-        description:
-          "Issues an 8-character single-use code valid for 5 minutes. Entering it in a supported channel links that channel user to this account.",
+        description: `Issues an 8-character single-use code valid for 5 minutes. Entering it in a supported channel links that channel user to this account. Needs a step-up grant for \`createLinkCode\` in the \`${STEP_UP_HEADER}\` header. The code works only while the session that asked for it stays signed in and its passkey stays on the account.`,
         security: bearer,
+        parameters: [stepUpParameter],
         requestBody: body(fromZod(accountOperations.createLinkCode.body)),
         responses: {
           ...ok("Link code created.", ref("LinkCode"), "201"),
           ...accountErrors,
+          ...stepUpErrors,
         },
       },
     },

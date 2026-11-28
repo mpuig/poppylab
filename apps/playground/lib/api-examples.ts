@@ -23,6 +23,11 @@ const ACCOUNT = "c0rOAOzr0jtlGGeGpluvjQ";
 const SESSION = "nsDf4rxOjzq3NFKVJdG2AQ";
 const ACCESS = `poppy_at.${ACCOUNT}.${SESSION}.KNGQT617OSA3c-i9As0a4HxastNzn0rb3CX977GSDSo`;
 const BEARER = { Authorization: `Bearer ${ACCESS}` };
+/** A step-up's grant, for the one operation it was asked for. */
+const GRANT = "DXywh8exf_v48LgLUuZsJcNAfNK7ncbY2h3OZdzO_HA";
+/** The iPhone's passkey, and one added later on a Mac. */
+const IPHONE_PASSKEY = "dwA7sfRJQDk5IN4eJgtesA";
+const MAC_PASSKEY = "JFD8WiiKpmt0b9ZqlYiRjg";
 const CONVERSATION = "hKhgaC-veINpeBH3fJQO4-ewBMbIdw9j";
 /** The ID a streamed answer's sentences come under. */
 const DELTA = "q7Vb2YxkS1mR0cJtE4uWnA";
@@ -181,6 +186,106 @@ export const EXAMPLES = {
       accessTokenExpiresAt: 1795774588698,
       refreshToken: `poppy_rt.${ACCOUNT}.${SESSION}.bo44NTfc5jOxs2-yDukmbRzcI2rgfPBV8j9g8y9FzRc`,
     },
+  },
+  stepUpOptions: {
+    operation: "stepUpOptions",
+    headers: BEARER,
+    request: { operation: "addPasskey" },
+    status: 200,
+    response: {
+      ceremony: "D6-QL51kdLWdIIuDnPTlBA",
+      options: {
+        rpId: "poppylab.dev",
+        challenge: "TUpLVpyd_86pCp-8uKIOD9_KznmhV2aFj5UuU2Ghe3k",
+        allowCredentials: [
+          {
+            id: IPHONE_PASSKEY,
+            type: "public-key",
+            transports: ["internal", "hybrid"],
+          },
+        ],
+        timeout: 300000,
+        userVerification: "required",
+      },
+    },
+  },
+  stepUp: {
+    operation: "stepUp",
+    headers: BEARER,
+    request: {
+      ceremony: "D6-QL51kdLWdIIuDnPTlBA",
+      credential: {
+        id: IPHONE_PASSKEY,
+        rawId: IPHONE_PASSKEY,
+        type: "public-key",
+        response: {
+          clientDataJSON: "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoi…",
+          authenticatorData:
+            "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAA",
+          signature: "MEYCIQCx3wlT7lH0n5bK9vA2rG1sQyq8a1tCq0B3d0vGq5nQ1gIh…",
+          userHandle: ACCOUNT,
+        },
+        clientExtensionResults: {},
+      },
+    },
+    status: 200,
+    response: {
+      stepUp: GRANT,
+      operation: "addPasskey",
+      expiresAt: 1795772908698,
+    },
+  },
+  passkeyOptions: {
+    operation: "passkeyOptions",
+    headers: { ...BEARER, "Poppy-Step-Up": GRANT },
+    request: {},
+    status: 200,
+    response: {
+      ceremony: "QJ_FB8aSDc399Dz7OrMf0A",
+      options: {
+        challenge: "83yShCulaHDMoGyAqpmXgGdz9tAw46W8ndGneiWSuHU",
+        rp: { name: "poppylab.dev", id: "poppylab.dev" },
+        user: { id: ACCOUNT, name: "Home", displayName: "Home" },
+        pubKeyCredParams: [
+          { alg: -7, type: "public-key" },
+          { alg: -257, type: "public-key" },
+        ],
+        timeout: 300000,
+        attestation: "none",
+        excludeCredentials: [
+          {
+            id: IPHONE_PASSKEY,
+            type: "public-key",
+            transports: ["internal", "hybrid"],
+          },
+        ],
+        authenticatorSelection: {
+          residentKey: "required",
+          userVerification: "required",
+          requireResidentKey: true,
+        },
+        extensions: { credProps: true },
+        hints: [],
+      },
+    },
+  },
+  stepUpRequired: {
+    operation: "removePasskey",
+    headers: BEARER,
+    path: { passkey: MAC_PASSKEY },
+    status: 403,
+    response: {
+      code: "step_up_required",
+      error:
+        "Confirm it's you with a passkey already on this account first: ask for a step-up, then send its grant with this request.",
+    },
+  },
+  removePasskey: {
+    operation: "removePasskey",
+    headers: { ...BEARER, "Poppy-Step-Up": GRANT },
+    path: { passkey: MAC_PASSKEY },
+    status: 200,
+    response: account,
   },
   refreshReused: {
     operation: "refreshSession",
