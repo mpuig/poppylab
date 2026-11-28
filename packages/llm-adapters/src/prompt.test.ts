@@ -76,8 +76,25 @@ describe("the model's instructions", () => {
       "apologies",
       "read aloud",
       "markdown headings",
+      // One principle each, for a class of answers, never one report's.
+      // Only what was asked: earlier turns explain it, they add nothing.
+      "Earlier turns explain the question; they add no questions to answer.",
+      // A Company's own name for a thing, framed in the user's words.
+      "A Company's name for a thing is a label: say what it is in the user's words, then the name.",
+      // A notice once, not on every read.
+      "repeat a notice already given, such as that the data is fictional, unless it matters to a decision",
     ])
       expect(voice).toContain(words);
+  });
+
+  it("never give something else in place of what was asked for", () => {
+    expect(TOOL_USE.join(" ")).toContain(
+      "If what was asked for isn't there, say so and offer to look further; never pass off something else as it.",
+    );
+  });
+
+  it("stay about as long as they were: rules are merged, not added", () => {
+    expect(systemPrompt("Iris").length).toBeLessThan(6700);
   });
 
   it("keep the tool rules the prompt had", () => {
@@ -110,8 +127,6 @@ describe("the model's instructions", () => {
       // connect_company's result is Iris's, never "Harborline Bank says".
       "connect_company and report_unsupported_task are your own tools, not a Company's",
       "never to quote as a Company's",
-      // "Harborline Bank doesn't have a menu", in a turn at Lantern.
-      "Don't say what another company has or lacks unless the user asked about it.",
     ])
       expect(tools).toContain(words);
   });

@@ -209,6 +209,11 @@ it("tells the model a signed-in user is signed in, and that the agent asks for a
   // Only with no sign-in, or one the Company no longer takes, is signing
   // in what the user does.
   expect(note(false)).toContain("the user is not signed in at Lantern");
+  // A request the Company answers signed out, such as its opening hours,
+  // brings no word of a sign-in.
+  expect(note(false)).toContain(
+    "Any other request needs no sign-in: say nothing of one.",
+  );
   expect(note(true, "orders:read", true)).toContain(
     "Lantern no longer accepts the user's sign-in",
   );
