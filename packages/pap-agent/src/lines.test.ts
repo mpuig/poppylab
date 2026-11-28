@@ -140,6 +140,8 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   noLongerWaits: [{ ...what, approve: false }],
   labCompanies: [two],
   whichOneMeant: [two],
+  lookThereToo: [two],
+  togetherButton: [two],
   didYouMean: [lantern],
   originalReply: [lantern],
   offerConnect: [

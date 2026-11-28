@@ -126,7 +126,12 @@ export type HeldTurn = {
    * on with the request that waited (`Asking`'s `connect`): the User said
    * yes, by the button or in their words.
    */
-  offer?: { company: string; asked: string };
+  offer?: { company: string; name: string; asked: string };
+  /**
+   * The Companies the User chose in answer to Iris asking whether to look
+   * at another one too (`Asking`'s `together`), the turn's own last.
+   */
+  together?: string[];
   /** Where the model's answer goes as it is written, when it is streamed. */
   stream?: TurnStream | undefined;
 };

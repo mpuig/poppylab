@@ -40,6 +40,13 @@ export const LAB_AUTHOR = {
  * "connect with", "connect to" and "disconnect from". Elsewhere they only
  * tell which Company a request is for, when no model says ("my bank
  * account").
+ *
+ * `topics` sum up, in English, the kinds of task each Company's APIs and
+ * tasks publish ("menu", "balance"): a request can be matched to one that
+ * isn't connected yet, before any of its documents is read, and Iris only
+ * ever asks before connecting one for it. `area` is the kind of task, as
+ * Iris names it in each language when it asks which Company a request is
+ * for ("¿pedidos, banco o viajes?").
  */
 export function labSites(origin: string) {
   const local = /(^|\.)localhost$/.test(new URL(origin).hostname);
@@ -67,24 +74,56 @@ export function labSites(origin: string) {
         "supermarché",
         "épicerie",
       ],
+      topics: ["grocery", "basket", "product", "delivery", "slot", "order"],
+      area: {
+        en: "groceries",
+        es: "la compra",
+        ca: "la compra",
+        fr: "courses",
+      },
       url: local ? LOCAL_ORIGINS.juniper : "https://grocery-demo.poppylab.dev",
     },
     {
       id: "lantern" as const,
       label: "Lantern Noodle Bar",
       words: ["restaurant", "noodle bar", "restaurante"],
+      topics: [
+        "menu",
+        "dish",
+        "noodle",
+        "delivery",
+        "order",
+        "hour",
+        "opening",
+      ],
+      area: { en: "orders", es: "pedidos", ca: "comandes", fr: "commandes" },
       url: local ? LOCAL_ORIGINS.lantern : "https://food-demo.poppylab.dev",
     },
     {
       id: "harborline" as const,
       label: "Harborline Bank",
       words: ["bank", "banco", "banc", "banque"],
+      topics: [
+        "balance",
+        "checking",
+        "saving",
+        "transfer",
+        "card",
+        "transaction",
+        "spending",
+        "budget",
+        "recipient",
+        "payment",
+      ],
+      area: { en: "banking", es: "banco", ca: "banc", fr: "banque" },
       url: local ? LOCAL_ORIGINS.harborline : "https://bank-demo.poppylab.dev",
     },
     {
       id: "northwind" as const,
       label: "Northwind Air",
       words: ["airline", "aerolínea", "aerolínia", "compagnie aérienne"],
+      topics: ["flight", "baggage", "trip", "seat"],
+      area: { en: "travel", es: "viajes", ca: "viatges", fr: "voyages" },
       url: local
         ? LOCAL_ORIGINS.northwind
         : "https://airline-demo.poppylab.dev",
@@ -100,6 +139,8 @@ export function labSites(origin: string) {
         "companyia elèctrica",
         "fournisseur d’électricité",
       ],
+      topics: ["bill", "usage", "meter", "electricity", "outage", "payment"],
+      area: { en: "electricity", es: "luz", ca: "llum", fr: "électricité" },
       url: local ? LOCAL_ORIGINS.fernwick : "https://energy-demo.poppylab.dev",
     },
   ];

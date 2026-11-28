@@ -833,31 +833,3 @@ describe("tracking one turn's own entries", () => {
     ]);
   });
 });
-
-describe("a Company's agent's words, turn after turn", () => {
-  const agent = "Lantern · automated agent";
-  const hello: CompanyEntry = {
-    author: agent,
-    human: false,
-    text: "Hi, I'm Lantern's automated agent.",
-  };
-  it("shows its introduction once in a conversation, and anything new each time", () => {
-    const r = started();
-    recordTurn(r, "hours?", "Until 21:30.", {
-      company: [hello, { author: agent, human: false, text: "Sun 12–21:30" }],
-    });
-    const next: CompanyEntry[] = [
-      hello,
-      { author: agent, human: false, text: "Delivery from 18:00." },
-      // Its data, a Direct Conversation's line and an invitation, always.
-      { ...hello, data: "{}" },
-      { ...hello, direct: true },
-      { ...hello, invitation: true },
-    ];
-    expect(transcript.newCompanyWords(r, next)).toEqual(next.slice(1));
-    // Another Company's agent saying the same words is another's.
-    expect(
-      transcript.newCompanyWords(r, [{ ...hello, author: "Juniper · agent" }]),
-    ).toHaveLength(1);
-  });
-});

@@ -56,6 +56,8 @@ export type ConnectCommand = {
       companies: Nameable[];
       /** What else the message asks for, in the User's words, or "". */
       rest: string;
+      /** A name typed with a typo among them, to ask about. */
+      near?: Nameable;
     }
   /** The words fit several Companies: the User is asked which. */
   | { which: Nameable[] }
@@ -148,11 +150,12 @@ const ALSO = /^(?:also|too|tambi[eé]n|tamb[eé]|aussi)\s+/i;
 /**
  * What else a message asks after the Companies it connects, in words that
  * can only be a request to Iris ("y dime mi saldo", "and show me the
- * menu", "et montre-moi le solde"): never more of an order ("and an iced
- * tea", "et le menu").
+ * menu", "et montre-moi le solde"), or a question: never more of an order
+ * ("and an iced tea", "et le menu"), and never a wish for one ("y que me
+ * traigan pan": "que" without its accent is no question word).
  */
 const ASKS =
-  /^(?:(?:tell|show|give|get|find|check|read|look|see|what|whats|what's|how|when|where|which|who|is|are|do|does|can|could|dime|dinos|mu[eé]strame|ens[eé][ñn]ame|mira|consulta|revisa|busca|qu[eé]|cu[aá]nto|cu[aá]nta|cu[aá]l|cu[aá]ndo|d[oó]nde|c[oó]mo|digues|digue'?m|mostra'?m|ensenya'?m|quin|quina|quant|quan|on|com|dis-moi|dites-moi|montre-moi|montrez-moi|regarde|v[eé]rifie|quel|quelle|combien|quand|o[uù]|comment)\b|[¿?])/i;
+  /^(?:(?:tell|show|give|get|find|check|read|look|see|what|whats|what's|how|when|where|which|who|is|are|do|does|can|could|dime|dinos|mu[eé]strame|ens[eé][ñn]ame|mira|consulta|revisa|busca|qué|cuánto|cuánta|cuál|cuándo|dónde|cómo|digues|digue'?m|mostra'?m|ensenya'?m|què|quin|quina|quant|dis-moi|dites-moi|montre-moi|montrez-moi|regarde|v[eé]rifie|quel|quelle|combien|comment)\b|[¿?])|\?\s*$/i;
 
 /** "a company", "another one": the message names nothing. */
 const NOTHING =
@@ -222,6 +225,9 @@ function named(
   if (whole.length === 1) return { companies: whole, rest: "", loose };
   loose = false;
   const companies: Nameable[] = [];
+  // A name typed with a typo among others ("Junipr and Lantern"), after
+  // words only ever meant for this: asked about, the others connected.
+  let near: Nameable | undefined;
   let left = words;
   while (left.trim()) {
     const next = NEXT.exec(left);
@@ -234,6 +240,15 @@ function named(
       first.trim().split(/\s+/).length <= 4
     )
       fits = distinct(namedIn(first, pool));
+    const typo =
+      !fits.length && sure && !near && first.trim().split(/\s+/).length <= 4
+        ? nearlyNamed(tidy(first), pool)
+        : undefined;
+    if (typo) {
+      near = typo;
+      left = next ? left.slice(next.index + next[0].length) : "";
+      continue;
+    }
     if (!fits.length) break;
     if (fits.length > 1) return { which: fits };
     const one = fits[0]!;
@@ -244,7 +259,7 @@ function named(
   // "…, please" asks for nothing else.
   const rest = MANNERS.test(tidy(left)) || !tidy(left) ? "" : left.trim();
   return companies.length && (sure || !rest || (more && ASKS.test(rest)))
-    ? { companies, rest, loose }
+    ? { companies, rest, loose, ...(near ? { near } : {}) }
     : undefined;
 }
 
@@ -399,6 +414,7 @@ export function connectCommand(
         sure: sure && !(verb === "remove" && found.loose),
         companies: found.companies,
         rest: found.rest,
+        ...(verb === "connect" && found.near ? { near: found.near } : {}),
       };
     if (!sure) continue;
     const said = tidy(words.split(NEXT)[0] ?? "");

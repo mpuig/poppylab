@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_SUGGESTIONS } from "./demo-examples";
-import type { Nameable } from "./company-names";
+import { nearlyNamed, type Nameable } from "./company-names";
 import { connectCommand, namedCommand } from "./connect-command";
 import { labCompanies, nameable } from "./lab-companies";
 
@@ -180,6 +180,67 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
     expect(
       connectCommand("connect with Acme", { connected: [], lab }),
     ).not.toHaveProperty("near");
+    // Among other names, the others are connected and the typo asked about.
+    expect(
+      connectCommand("connect with Junipr and Lantern", { connected: [], lab }),
+    ).toMatchObject({
+      companies: [{ name: "Lantern Noodle Bar" }],
+      near: { name: "Juniper Market" },
+    });
+  });
+
+  it.each([
+    ["Junipr", "Juniper Market"],
+    ["lanterna", "Lantern Noodle Bar"],
+    ["Lantren", "Lantern Noodle Bar"],
+    ["Harbrline", "Harborline Bank"],
+    ["Northwnd", "Northwind Air"],
+    ["Fernwik", "Fernwick Power & Light"],
+  ])("reads %j as a typo of %s", (word, name) => {
+    expect(nearlyNamed(word, lab)?.name).toBe(name);
+  });
+
+  it.each([
+    // Spelt right, a plural, or a plain word near a short name.
+    "juniper",
+    "lanterns",
+    "Junior",
+    "fernweh",
+    "market",
+    "harbor",
+    "Noodle",
+    "strip",
+    "strike",
+  ])("reads %j as no typo of any Company", (word) => {
+    const outside = { url: "https://stripe.example", name: "Stripe" };
+    expect(nearlyNamed(word, [...lab, outside])).toBeUndefined();
+  });
+
+  it.each([
+    // More of an order, or a wish for one: never a request to Iris.
+    "añade el banco y que me traigan pan",
+    "añade Juniper y pan y leche",
+    "añade pan y leche",
+    "añade el restaurante a mi pedido",
+    "añade una mesa en el restaurante",
+    "conecta Lantern y pide ramen",
+    "añade Lantern y un té helado",
+    "ajoute Lantern et un thé glacé",
+    "añade dos cafés",
+  ])("leaves %j to the turn", (message) => {
+    expect(read(message)).toBeUndefined();
+  });
+
+  it("reads a whole name that holds a “y” as that name", () => {
+    const ms = { url: "https://ms.example", name: "Marks y Spencer" };
+    expect(
+      read("añade Marks y Spencer", { connected, lab: [...lab, ms] }),
+    ).toEqual(["connect", "Marks y Spencer", ""]);
+    expect(read("quita Marks y Spencer", { connected: [ms], lab })).toEqual([
+      "remove",
+      "Marks y Spencer",
+      "",
+    ]);
   });
 
   it.each([

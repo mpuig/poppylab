@@ -35,6 +35,7 @@ import {
   companyName,
   connectionAt,
   MAX_CONNECTIONS,
+  MAX_TURN_COMPANIES,
   nameFor,
   originOf,
 } from "./connections";
@@ -50,6 +51,9 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  * read as a request ("Disconnect from Harborline Bank").
  *
  * - `company`: the Company the request that waits is for.
+ * - `together`: the Companies the request that waits is for, the turn's
+ *   own last: the User said yes to Iris asking whether to look at another
+ *   one too.
  * - `connect`: connect this Company, one of the lab's.
  * - `remove`: take these Companies out of the conversation.
  * - `keep`: leave them in.
@@ -71,6 +75,7 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  */
 export type Answer =
   | { company: string }
+  | { together: string[] }
   | { connect: string }
   | { remove: string[] }
   | { keep: string[] }
@@ -137,7 +142,7 @@ export type Performed = {
    * Iris asked whether to connect this Company, and go on with `asked`
    * once it is: nothing was connected yet (`Asking`'s `connect`).
    */
-  offer?: { company: string; asked: string };
+  offer?: { company: string; name: string; asked: string };
 };
 
 /** "A", "A and B", "A, B and C". */
@@ -226,6 +231,14 @@ export function readAnswer(value: unknown): Answer | undefined {
         }
       : undefined;
   }
+  if (kind === "together")
+    return Array.isArray(named) &&
+      named.length > 1 &&
+      named.length <= MAX_TURN_COMPANIES &&
+      named.every(origin) &&
+      new Set(named).size === named.length
+      ? { together: named }
+      : undefined;
   if (kind === "company" || kind === "connect")
     return !origin(named)
       ? undefined
@@ -272,6 +285,10 @@ export function answerLabel(
 ) {
   if ("message" in answer) return answer.message;
   if ("company" in answer) return buttonName(run, answer.company);
+  if ("together" in answer)
+    return say(languageOf(run), "togetherButton", {
+      names: answer.together.map((origin) => buttonName(run, origin)),
+    });
   const language = languageOf(run);
   if ("approve" in answer || "decline" in answer) {
     const ref = "approve" in answer ? answer.approve : answer.decline;
@@ -469,7 +486,7 @@ export async function performCommand(
       changed: false,
       trace: [],
       choices: [choice(run, { connect: originOf(command.near) }, lab)],
-      offer: { company: command.near.url, asked: "" },
+      offer: { company: command.near.url, name: command.near.name, asked: "" },
     };
   }
   if ("unknown" in command) {
@@ -498,6 +515,29 @@ export async function performCommand(
           : run.connections.map((c) =>
               choice(run, { remove: [originOf(c)] }, lab),
             ),
+    };
+  }
+  if (connecting && command.near) {
+    // The others connected, and the one typed with a typo asked about. The
+    // rest of the message waits with the question.
+    const done = await connect(
+      run,
+      command.companies,
+      "",
+      allowedPrivateOrigins,
+      lab,
+    );
+    const asked = say(language, "didYouMean", { name: command.near.name });
+    return {
+      ...done,
+      say: `${done.say} ${asked}`,
+      told: `${done.told} ${asked}`,
+      choices: [choice(run, { connect: originOf(command.near) }, lab)],
+      offer: {
+        company: command.near.url,
+        name: command.near.name,
+        asked: command.rest,
+      },
     };
   }
   return connecting
@@ -828,14 +868,7 @@ async function connect(
   // What Iris can do there, in its own words and the conversation's
   // language, from what each publishes: never the Company's sentences.
   const offers = added.flatMap((connection) => {
-    const listed = lab.find((c) => originOf(c) === originOf(connection));
-    const topics = topicsOf(
-      connection,
-      language,
-      listed && "id" in listed && typeof listed.id === "string"
-        ? listed.id
-        : undefined,
-    );
+    const topics = topicsOf(connection, language);
     return topics.length
       ? [
           say(language, "canHelpWith", {

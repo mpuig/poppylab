@@ -80,7 +80,6 @@ import {
   beginTurn,
   endTurn,
   forgetLostAccount,
-  newCompanyWords,
   recordAsked,
   recordDirect,
   recordOwnTurn,
@@ -306,6 +305,12 @@ async function reply(
       pressed && "company" in pressed ? pressed.company : body.company;
     if (picked !== undefined && !connectionAt(within, picked))
       return refuse(connectionNamed(within, picked));
+    // So has each Company a button for several picks.
+    const outside =
+      pressed && "together" in pressed
+        ? pressed.together.find((origin) => !connectionAt(within, origin))
+        : undefined;
+    if (outside !== undefined) return refuse(connectionNamed(within, outside));
     // A button connects a Company of the lab's and no other: an address
     // is never taken from a request as something to read. One that is
     // connected already is answered so. A button that makes room for one
@@ -402,6 +407,7 @@ async function reply(
       !direct &&
       (pressed
         ? ("company" in pressed && !!run.waiting) ||
+          ("together" in pressed && !!run.waiting) ||
           // The request that waited for a sign-in, asked now.
           "resume" in pressed ||
           // The request that waited for Iris to connect its Company.
@@ -518,9 +524,6 @@ async function reply(
           );
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
-    // A Company's agent's words the conversation shows already, such as
-    // its introduction on each turn, are shown once.
-    shown.splice(0, shown.length, ...newCompanyWords(run, shown));
     // The agent's question about the proposals this turn brought says
     // their terms exactly, with their cards: a model's answer doesn't say
     // them again. What else it said stays, in its words.

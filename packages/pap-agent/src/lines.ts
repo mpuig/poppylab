@@ -804,6 +804,19 @@ export const LINES = {
     ca: (p) => `Veure la resposta original de ${p.name}`,
     fr: (p) => `Voir la réponse d'origine de ${p.name}`,
   }),
+  /** Whether to look at these Companies too, for the request that waits. */
+  lookThereToo: line<Names>({
+    en: (p) => `Shall I look at ${list("en", p.names)} as well?`,
+    es: (p) => `¿Miro también en ${list("es", p.names)}?`,
+    ca: (p) => `Miro també a ${list("ca", p.names)}?`,
+    fr: (p) => `Je regarde aussi chez ${list("fr", p.names)} ?`,
+  }),
+  togetherButton: line<Names>({
+    en: (p) => `Look at ${list("en", p.names)}`,
+    es: (p) => `Mirar en ${list("es", p.names)}`,
+    ca: (p) => `Mirar a ${list("ca", p.names)}`,
+    fr: (p) => `Regarder chez ${list("fr", p.names)}`,
+  }),
   didYouMean: line<Name>({
     en: (p) => `Do you mean ${p.name}?`,
     es: (p) => `¿Te refieres a ${p.name}?`,

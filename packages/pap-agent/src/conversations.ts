@@ -49,6 +49,12 @@ export type ConversationState = Thread & {
   invitation?: { event: string; reason?: string };
   /** §8.10: the User's own Direct Conversation, while it's open. */
   direct?: Thread & { id: string };
+  /**
+   * What the Company's agent answered `{"request":"help"}` with in this
+   * conversation, as the model got it (JSON, bounded): asked once, and
+   * given again from here rather than sent again each turn.
+   */
+  help?: string;
 };
 /** One Company message or event, as the chat shows it. */
 export type CompanyEntry = {
@@ -488,7 +494,28 @@ export function conversationSession(connection: Connection, options: Options) {
             : undefined;
         if (!text && !data)
           return { error: "invalid_request", note: "Send text or data." };
-        return send({ ...(text ? { text } : {}), ...(data ? { data } : {}) });
+        // The list of requests it handles is asked once a conversation: the
+        // same question again would only show the User its answer again.
+        const help =
+          !text &&
+          !!data &&
+          Object.keys(data).length === 1 &&
+          data.request === "help";
+        const s = state();
+        const earlier: unknown = s.help ? JSON.parse(s.help) : undefined;
+        if (help && s.id && object(earlier))
+          return {
+            ...earlier,
+            note: `${company}'s agent gave this list earlier in this conversation; it wasn't asked again.`,
+          };
+        const out = await send({
+          ...(text ? { text } : {}),
+          ...(data ? { data } : {}),
+        });
+        const kept =
+          help && object(out) && !("error" in out) ? JSON.stringify(out) : "";
+        if (kept && kept.length <= 8000) state().help = kept;
+        return out;
       },
     },
     company_agent_read: {

@@ -87,6 +87,25 @@ export async function chooseCompany(
     turn.typed = message;
     return undefined;
   }
+  // The User's answer to Iris asking whether to look at another Company
+  // too: the Companies they chose, by a button or a yes or no typed.
+  const together =
+    pressed && "together" in pressed ? pressed.together : turn.together;
+  if (together && waiting) {
+    const at = together.flatMap((origin) => connectionAt(run, origin) ?? []);
+    if (at.length) {
+      scope.connection = at.at(-1)!;
+      turn.also = at.slice(0, -1);
+      turn.asked = waiting;
+      turn.typed = message;
+      return undefined;
+    }
+  }
+  if (pressed && "together" in pressed) {
+    const words = say(languageOf(run), "noRequestWaiting");
+    recordOwn(run, undefined, message, words, false);
+    return own(words);
+  }
   // The User's own words can connect a Company or remove one. They are
   // read here, before any model or rule of the demo, and nothing else
   // is ever read for it: not Company content, not a model's answer.
@@ -189,8 +208,17 @@ export async function chooseCompany(
     return undefined;
   };
   if (turn.offer) {
-    // Yes to Iris's question whether to connect a Company: connected as
-    // "connect with" it is, and the request that waited goes on there.
+    // Yes to Iris's question whether a Company is the one meant: one that
+    // is connected already is asked the request, or its name.
+    const already = connectionAt(run, turn.offer.company);
+    if (already) {
+      scope.connection = already;
+      turn.asked = turn.offer.asked || nameOf(already);
+      turn.typed = message;
+      return undefined;
+    }
+    // Any other is connected as "connect with" it is, and the request that
+    // waited goes on there.
     const at = originOf({ url: turn.offer.company });
     const company: Nameable = lab.find((c) => originOf(c) === at) ?? {
       url: turn.offer.company,
@@ -271,8 +299,8 @@ export async function chooseCompany(
     waiting && !command && !byName.length
       ? answeredByArea(
           message,
-          run.connections.map(
-            (c) => lab.find((l) => originOf(l) === originOf(c))?.id,
+          run.connections.map((c) =>
+            lab.find((l) => originOf(l) === originOf(c)),
           ),
         )
       : -1;
@@ -400,9 +428,10 @@ export async function chooseCompany(
     );
   }
   if ("offer" in route) {
-    // One of the lab's looks like the one: Iris asks once whether to
-    // connect it, and the request waits with the question. A name typed
-    // with a typo asks nothing more of it.
+    // A Company looks like the one: Iris asks once whether it is, and the
+    // request waits with the question. A name typed with a typo asks
+    // nothing more of it. One that is connected is asked by its button
+    // (`company`), any other connected by "connect".
     const goOn = route.why === "topic";
     const words =
       route.why === "typo"
@@ -411,12 +440,39 @@ export async function chooseCompany(
             name: route.offer.name,
             goOn,
           });
+    const origin = originOf(route.offer);
+    const already = connectionAt(run, origin);
     run.asking = {
-      connect: { company: route.offer.url, asked: goOn ? asked : "" },
+      connect: {
+        company: route.offer.url,
+        name: route.offer.name,
+        asked: goOn ? asked : "",
+      },
     };
+    if (already) run.waiting = nameOf(already);
     recordOwn(run, undefined, asked, words, words, typed !== null);
     run.history = run.history.slice(-10);
-    return own(words, [choice(run, { connect: originOf(route.offer) }, lab)]);
+    return own(words, [
+      choice(run, already ? { company: origin } : { connect: origin }, lab),
+    ]);
+  }
+  if ("suggest" in route) {
+    // The model chose one Company, and words of the request only others
+    // publish: Iris asks once whether to look there too, and the request
+    // waits. Nothing is sent anywhere until the User answers.
+    const { at, also } = route.suggest;
+    const words = say(languageOf(run), "lookThereToo", {
+      names: also.map(nameOf),
+    });
+    const all = [...also, at].map(originOf);
+    run.waiting = asked;
+    run.asking = { together: { at: originOf(at), also: also.map(originOf) } };
+    recordOwn(run, undefined, asked, words, false, typed !== null);
+    run.history = run.history.slice(-10);
+    return own(words, [
+      choice(run, { together: all }, lab),
+      choice(run, { company: originOf(at) }, lab),
+    ]);
   }
   if (!run.connections.length) {
     const words = say(languageOf(run), "noCompanyToAsk", {
@@ -439,7 +495,7 @@ export async function chooseCompany(
     const areas =
       route.ask.length > 2 &&
       areasOf(
-        route.ask.map((c) => lab.find((l) => originOf(l) === originOf(c))?.id),
+        route.ask.map((c) => lab.find((l) => originOf(l) === originOf(c))),
         languageOf(run),
       );
     const words = areas

@@ -204,6 +204,18 @@ describe("conversations (§8) in Iris", () => {
       "Lantern Noodle Bar · automated agent",
       "Lantern Noodle Bar · automated agent",
     ]);
+    // Asked for its list again, a later turn gets the first answer: nothing
+    // is sent, so nothing new is shown to the User.
+    const sent = request.mock.calls.length;
+    const again = (await t.company_agent_send!.execute({
+      data: { request: "help" },
+    })) as { replies: Array<{ text: string }>; note: string };
+    expect(request.mock.calls).toHaveLength(sent);
+    expect(again.replies.map((r) => r.text)).toEqual([
+      "Lantern answers structured requests.",
+    ]);
+    expect(again.note).toMatch(/earlier in this conversation/);
+    expect(shown).toHaveLength(2);
   });
 
   it("turns an authorization event into a need the agent asks about, signed out a sign-in", async () => {

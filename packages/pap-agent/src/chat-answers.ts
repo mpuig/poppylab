@@ -71,6 +71,8 @@ import type { Caller, Reply } from "./web";
  * - `resume`: go on with the request that waited for the sign-in there.
  * - `invitation`: the Company's invitation to a Direct Conversation.
  * - `retry`: the message that failed, to ask again.
+ * - `together`: whether to look at `also` too, as well as `at`, which the
+ *   model chose; the request waits in `Run.waiting`.
  * - `connect`: connect this Company, one of the lab's that the request
  *   looked like it was for or whose name was typed with a typo, and go on
  *   with the request that waited (`asked`, "" for none). Asked once; any
@@ -83,7 +85,8 @@ export type Asking =
   | { resume: string }
   | { invitation: string }
   | { retry: { asked: string; company?: string } }
-  | { connect: { company: string; asked: string } };
+  | { connect: { company: string; name: string; asked: string } }
+  | { together: { at: string; also: string[] } };
 
 /**
  * A question of the agent's own: its words, the words to say, its buttons,
@@ -663,20 +666,28 @@ export async function answerQuestion(
     if (answer) return invitation(turn, open.invitation, answer === "yes");
     return undefined;
   }
+  if (open && "together" in open) {
+    // "sí": there too; "no": only where the model chose. Any other words
+    // drop the question, and the request with it (`chooseCompany`).
+    const answer = yesOrNo(written);
+    if (answer)
+      turn.together =
+        answer === "yes"
+          ? [...open.together.also, open.together.at]
+          : [open.together.at];
+    return undefined;
+  }
   if (open && "connect" in open) {
     const answer = yesOrNo(written, SAYS_CONNECT);
     if (answer === "yes") offered(turn, open.connect);
-    if (answer === "no")
+    // "No" to one that isn't connected: nothing is connected, and said so.
+    if (answer === "no" && !connectionAt(run, open.connect.company))
       return says(
         turn,
         undefined,
         [
           say(languageOf(run), "notConnectedThen", {
-            names: [
-              turn.lab.find(
-                (c) => originOf(c) === originOf({ url: open.connect.company }),
-              )?.name ?? nameFor(run, originOf({ url: open.connect.company })),
-            ],
+            names: [open.connect.name],
           }),
           ...(open.connect.asked ? [say(languageOf(run), "restDropped")] : []),
         ].join(" "),
@@ -701,7 +712,10 @@ export async function answerQuestion(
  * turn connects it (`chooseCompany`) and asks the request that waited
  * there, the User's own words of an earlier message.
  */
-function offered(turn: HeldTurn, offer: { company: string; asked: string }) {
+function offered(
+  turn: HeldTurn,
+  offer: { company: string; name: string; asked: string },
+) {
   turn.offer = offer;
 }
 
@@ -1338,7 +1352,12 @@ export function withoutModel(
   commands: (message: string) => boolean,
 ) {
   const { pressed, written } = request;
-  if (pressed) return !("company" in pressed) && !("resume" in pressed);
+  if (pressed)
+    return (
+      !("company" in pressed) &&
+      !("together" in pressed) &&
+      !("resume" in pressed)
+    );
   // Only an example's button runs its script: the same words typed are
   // for the selected model.
   if (request.example && demoExamplesFor(written).length) return true;
@@ -1368,9 +1387,9 @@ export function withoutModel(
   if (open && ("signin" in open || "signout" in open || "invitation" in open))
     if (yesOrNo(written, Object.values(SAYS_YES).flat())) return true;
   if (open && "resume" in open && yesOrNo(written) === "no") return true;
-  // Whether to connect a Company: a no, or a yes with no request waiting,
-  // needs no model.
-  if (open && "connect" in open) {
+  // Whether to connect a Company that isn't connected: a no, or a yes with
+  // no request waiting, needs no model.
+  if (open && "connect" in open && !connectionAt(run, open.connect.company)) {
     const answer = yesOrNo(written, SAYS_CONNECT);
     if (answer === "no" || (answer === "yes" && !open.connect.asked))
       return true;

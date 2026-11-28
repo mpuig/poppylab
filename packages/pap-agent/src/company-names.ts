@@ -242,6 +242,16 @@ const within = (text: string) => {
 };
 
 /**
+ * Whether a text holds a phrase as whole words, read as names are (case,
+ * accents, plurals and the articles before it aside): "la del banco, por
+ * favor" holds "banco", "the travel one" holds "travel".
+ */
+export const holds = (text: string, phrase: string) => {
+  const way = said(phrase);
+  return !!way && within(text).kind(way);
+};
+
+/**
  * The Companies named somewhere in these words, as whole words: "Lantern
  * or the bank" names two. A Company's name wins over a plain word for
  * another: "Harborline Bank" names one bank, not every one. Like
@@ -304,8 +314,9 @@ export function typoDistance(a: string, b: string): number {
 /**
  * The Company a word is a typo of: the word a Company's name begins with
  * ("Juniper", "Harborline"), which is what a person types for it, with a
- * letter or two wrong. One letter in a word of five letters or more, two
- * in one of eight or more; never a word spelt right, which is for
+ * letter or two wrong. One letter in a name word of seven letters or
+ * more, two in one of eight or more: a shorter one ("Stripe") is too near
+ * plain words ("strip", "strike"). Never a word spelt right, which is for
  * `namedBy`. Only one Company can fit: a word near two names is no typo
  * of either, and the caller keeps its list.
  */
@@ -323,7 +334,7 @@ export function nearlyNamed<T extends Nameable>(
       .map((name) => tokens(name)[0] ?? "")
       .some(
         (first) =>
-          first.length >= 5 &&
+          first.length >= 7 &&
           typed.some((word) => {
             const apart = typoDistance(word, first);
             return (

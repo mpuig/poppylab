@@ -482,6 +482,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Les entreprises du laboratoire sont Lantern Noodle Bar et Harborline Bank. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.",
     },
   ],
+  "lookThereToo": [
+    {
+      "ca": "Miro també a Lantern Noodle Bar i Harborline Bank?",
+      "en": "Shall I look at Lantern Noodle Bar and Harborline Bank as well?",
+      "es": "¿Miro también en Lantern Noodle Bar y Harborline Bank?",
+      "fr": "Je regarde aussi chez Lantern Noodle Bar et Harborline Bank ?",
+    },
+  ],
   "needsTwo": [
     {
       "ca": "Això necessita dues empreses: Fernwick Power & Light, on llegeixo la teva factura, i Harborline Bank, on proposo el pagament. Fernwick Power & Light encara no és en aquesta conversa. Connecta-la, inicia sessió a totes dues i torna a preguntar. No he enviat res a cap empresa.",
@@ -1162,6 +1170,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "this change",
       "es": "este cambio",
       "fr": "cette modification",
+    },
+  ],
+  "togetherButton": [
+    {
+      "ca": "Mirar a Lantern Noodle Bar i Harborline Bank",
+      "en": "Look at Lantern Noodle Bar and Harborline Bank",
+      "es": "Mirar en Lantern Noodle Bar y Harborline Bank",
+      "fr": "Regarder chez Lantern Noodle Bar et Harborline Bank",
     },
   ],
   "tooManyAtOnce": [

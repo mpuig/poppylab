@@ -726,32 +726,6 @@ export function forgetLostAccount(
   };
 }
 
-/**
- * A Company's agent's words this turn that the conversation hasn't shown
- * already: its introduction, said again on each turn, is shown once. What
- * was shown stays in the transcript, the Company's own words (§10.1); an
- * entry with data of its own, an invitation or a Direct Conversation's
- * line is shown again.
- */
-export function newCompanyWords<T extends CompanyEntry>(
-  run: Pick<Run, "transcript">,
-  entries: readonly T[],
-): T[] {
-  const shown = new Set(
-    (run.transcript ?? [])
-      .filter((e) => e.role === "company" && e.content)
-      .map((e) => `${e.author ?? ""}\n${e.content}`),
-  );
-  return entries.filter(
-    (entry) =>
-      !entry.text ||
-      !!entry.data ||
-      !!entry.invitation ||
-      !!entry.direct ||
-      !shown.has(`${entry.author}\n${entry.text}`),
-  );
-}
-
 /** A turn's Company content, as the page showed it. */
 const companyEntries = (shown: Shown): TranscriptEntry[] =>
   (shown.company ?? []).map((entry) => ({
