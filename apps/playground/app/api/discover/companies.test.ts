@@ -41,6 +41,9 @@ const names: Record<string, string> = {
   [food]: "Lantern Noodle Bar",
   "https://bank.example": "Harborline Bank",
   "https://air.example": "Northwind Air",
+  "https://energy.example": "Fernwick Power & Light",
+  "https://travel.example": "Acme Travel",
+  "https://books.example": "Birch Books",
 };
 
 let count = 0;
@@ -146,24 +149,26 @@ describe("discovery for a conversation that is going on", () => {
     expect(run.connections).toHaveLength(1);
   });
 
-  it("refuses a fourth Company, before fetching anything", async () => {
+  it("refuses a seventh Company, before fetching anything", async () => {
     const run = await conversation();
-    expect((await connect(food)).status).toBe(200);
-    expect((await connect("https://bank.example")).status).toBe(200);
-    discover.mockClear();
-    const fourth = await connect("https://air.example");
-    expect(fourth.status).toBe(409);
-    expect(await fourth.json()).toEqual({
-      code: "too_many_companies",
-      error:
-        "A conversation works with at most 3 companies. Remove one to connect another.",
-    });
-    expect(discover).not.toHaveBeenCalled();
-    expect(run.connections.map((c) => c.url)).toEqual([
-      shop,
+    const more = [
       food,
       "https://bank.example",
-    ]);
+      "https://air.example",
+      "https://energy.example",
+      "https://travel.example",
+    ];
+    for (const url of more) expect((await connect(url)).status).toBe(200);
+    discover.mockClear();
+    const seventh = await connect("https://books.example");
+    expect(seventh.status).toBe(409);
+    expect(await seventh.json()).toEqual({
+      code: "too_many_companies",
+      error:
+        "A conversation works with at most 6 companies. Remove one to connect another.",
+    });
+    expect(discover).not.toHaveBeenCalled();
+    expect(run.connections.map((c) => c.url)).toEqual([shop, ...more]);
   });
 
   it("refuses a Company whose documents the stored conversation has no room for", async () => {

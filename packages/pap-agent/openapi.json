@@ -2601,7 +2601,7 @@
             "properties": {
               "remove": {
                 "minItems": 1,
-                "maxItems": 3,
+                "maxItems": 6,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -2620,17 +2620,46 @@
             "properties": {
               "keep": {
                 "minItems": 1,
-                "maxItems": 3,
+                "maxItems": 6,
                 "type": "array",
                 "items": {
                   "type": "string",
                   "maxLength": 2048
                 },
-                "description": "Keeps only the listed Company origins when replacing a full conversation."
+                "description": "Keeps the listed Company origins: the answer to the agent's question whether to remove them, or to remove one to make room for another."
               }
             },
             "required": [
               "keep"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "swap": {
+                "type": "object",
+                "properties": {
+                  "connect": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "description": "Origin URL of the Company to connect."
+                  },
+                  "remove": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "description": "Origin URL of the connected Company to remove for it."
+                  }
+                },
+                "required": [
+                  "connect"
+                ],
+                "additionalProperties": false,
+                "description": "At a conversation that holds as many Companies as it can, removes `remove` and connects `connect` in its place; without `remove`, the agent asks which one to remove. `connect` is one of the lab's Companies, or the address the user typed that the agent asked about."
+              }
+            },
+            "required": [
+              "swap"
             ],
             "additionalProperties": false
           },

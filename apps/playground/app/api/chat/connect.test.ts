@@ -66,12 +66,17 @@ const food = "http://noodles.localhost:4200";
 const bank = "http://harbor.localhost:4300";
 const air = "http://northwind.localhost:4400";
 const power = "http://fernwick.localhost:4500";
+// Two Companies outside the lab, connected by their addresses.
+const travel = "https://travel.example";
+const books = "https://books.example";
 const names: Record<string, string> = {
   [shop]: "Juniper Market",
   [food]: "Lantern Noodle Bar",
   [bank]: "Harborline Bank",
   [air]: "Northwind Air",
   [power]: "Fernwick Power & Light",
+  [travel]: "Acme Travel",
+  [books]: "Birch Books",
 };
 const juniper = { origin: shop, name: "Juniper Market" };
 const lantern = { origin: food, name: "Lantern Noodle Bar" };
@@ -279,14 +284,40 @@ describe("“connect with <Company>”, typed in the chat", () => {
     expect(run.connections.map((c) => c.url)).toEqual([food, bank]);
   });
 
-  it("connects several at once, up to three in the conversation", async () => {
+  it("connects several at once, every one of the lab's in one conversation", async () => {
     const run = await conversation();
-    const turn = await say("connect with Lantern, the bank and the airline");
-    expect(turn.answer.text).toBe(
-      `I've connected Lantern Noodle Bar and Harborline Bank. Lantern Noodle Bar describes what it offers as ${offers("Lantern Noodle Bar")}. Harborline Bank describes what it offers as ${offers("Harborline Bank")}. A conversation works with at most 3 companies. Remove one to connect another. You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
+    const turn = await say(
+      "connect with Lantern, the bank, the airline and the utility",
     );
+    expect(turn.answer.text).toBe(
+      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `${name} describes what it offers as ${offers(name)}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
+    );
+    expect(run.connections.map((c) => c.url)).toEqual([
+      shop,
+      food,
+      bank,
+      air,
+      power,
+    ]);
+    expect(discover).toHaveBeenCalledTimes(4);
+  });
+
+  it("connects the words a person uses for a Company: the noodles bar, la banque", async () => {
+    const run = await conversation();
+    const turn = await say("connect to the noodles bar");
+    expect(turn.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
+    await say("connect to la banque");
     expect(run.connections.map((c) => c.url)).toEqual([shop, food, bank]);
-    expect(discover).toHaveBeenCalledTimes(2);
+  });
+
+  it("connects an address the User types, by discovery, as the page's field does", async () => {
+    const run = await conversation();
+    const turn = await say("connect to https://travel.example/");
+    expect(turn.answer.text).toMatch(/^I've connected Acme Travel\./);
+    expect(discover).toHaveBeenCalledWith(travel, {
+      allowedPrivateOrigins: [],
+    });
+    expect(run.connections.map((c) => c.url)).toEqual([shop, travel]);
   });
 
   it("says so when the Company is connected already, and connects nothing", async () => {
@@ -310,12 +341,11 @@ describe("“connect with <Company>”, typed in the chat", () => {
     const run = await conversation();
     for (const [message, said] of [
       ["connect with Acme", "Acme"],
-      ["connect with food-demo.poppylab.dev", "food-demo.poppylab.dev"],
-      ["connect to https://evil.example/", "https://evil.example/"],
+      ["connect to the pizza place", "the pizza place"],
     ]) {
       const turn = await say(message!);
       expect(turn.answer.text).toBe(
-        `The lab has no company called “${said}”. The lab's companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. To connect another company, type its address in the address box.`,
+        `The lab has no company called “${said}”. The lab's companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. To connect one, say its name; to connect another company, give me its address.`,
       );
       // A button for each one that isn't connected.
       expect(
@@ -835,6 +865,262 @@ describe("removing a Company on words that could also be about an order", () => 
   });
 });
 
+describe("making room for one more Company, at six", () => {
+  /** Six Companies, Juniper not among them, each asked something once. */
+  async function full(signedIn: string[] = []) {
+    const run = await conversation(
+      [food, bank, air, power, travel, books],
+      signedIn,
+    );
+    // Lantern was used longest ago; the others since, Birch Books last.
+    for (const connection of run.connections)
+      recordTurn(run, connection, "what's new?", "Nothing new.");
+    return run;
+  }
+  const swapButtons = (remove: string, removeName: string) => [
+    {
+      label: `Remove ${removeName} and connect Juniper Market`,
+      answer: { swap: { remove, connect: shop } },
+    },
+    { label: "Choose another", answer: { swap: { connect: shop } } },
+    { label: `Keep ${removeName}`, answer: { keep: [remove] } },
+  ];
+
+  it("asks once whether to remove the one used least recently, and connects nothing until the User answers", async () => {
+    const run = await full();
+    const asked = await say("connect with Juniper");
+    expect(asked.answer).toMatchObject({
+      text: "This conversation already has 6 companies. Shall I remove Lantern Noodle Bar, the one you haven't used for longest, and connect Juniper Market?",
+      mode: "own",
+      choices: swapButtons(food, "Lantern Noodle Bar"),
+    });
+    expect(asked.answer).not.toHaveProperty("from");
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    expect(run.connections).toHaveLength(6);
+    expect(run.removing).toEqual({ remove: [food], connect: shop });
+    // Another message drops the question: nothing is removed.
+    await say("never mind", modelled);
+    expect(run.removing).toBeUndefined();
+    expect(run.connections).toHaveLength(6);
+  });
+
+  it("removes that one and connects the new one on a typed yes", async () => {
+    const run = await full();
+    await say("connect with Juniper");
+    const done = await say("yes");
+    expect(done.answer).toMatchObject({
+      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. It describes what it offers as ${offers("Juniper Market")}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
+      mode: "own",
+    });
+    expect(run.connections.map((c) => c.url)).toEqual([
+      bank,
+      air,
+      power,
+      travel,
+      books,
+      shop,
+    ]);
+    expect(discover).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Companies as they are on a no, or with the button", async () => {
+    const run = await full();
+    await say("connect with Juniper");
+    const kept = await say("no");
+    expect(kept.answer.text).toBe(
+      "OK, this conversation's companies stay as they are, and I haven't connected Juniper Market.",
+    );
+    const again = await say("connect with Juniper");
+    const pressed = await press(again.answer.choices[2]);
+    expect(pressed.answer.text).toBe(kept.answer.text);
+    expect(run.connections).toHaveLength(6);
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("lets the User choose another to remove", async () => {
+    const run = await full();
+    const asked = await say("connect with Juniper");
+    const which = await press(asked.answer.choices[1]);
+    expect(which.answer.text).toBe(
+      "Which company shall I remove to connect Juniper Market: Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light, Acme Travel or Birch Books?",
+    );
+    expect(which.answer.choices).toHaveLength(6);
+    expect(which.answer.choices[4]).toEqual({
+      label: "Remove Acme Travel and connect Juniper Market",
+      answer: { swap: { remove: travel, connect: shop } },
+    });
+    expect(run.connections).toHaveLength(6);
+    await press(which.answer.choices[4]);
+    expect(run.connections.map((c) => c.url)).toEqual([
+      food,
+      bank,
+      air,
+      power,
+      books,
+      shop,
+    ]);
+  });
+
+  it("follows the removal's rules: asks with what it takes, and never removes one whose approval's outcome is unknown", async () => {
+    const run = await full([food, travel]);
+    run.connections[1]!.operations = {
+      op_1: {
+        operation_id: "op_1",
+        revision: "r1",
+        state: "uncertain",
+        expires_at: "2030-01-01T00:00:00Z",
+        approval: { approved_at: 1, reference: "apr_1" },
+      },
+    };
+    const asked = await say("connect with Juniper");
+    // Lantern is signed in: the question says what removing it takes.
+    expect(asked.answer.text).toBe(
+      "This conversation already has 6 companies. Shall I remove Lantern Noodle Bar, the one you haven't used for longest, and connect Juniper Market? That revokes the access you gave me there, and what I read with your account will be gone from here.",
+    );
+    // Harborline can't be removed, so it isn't offered.
+    const which = await press(asked.answer.choices[1]);
+    expect(
+      which.answer.choices.map(
+        (c: { answer: { swap: { remove: string } } }) => c.answer.swap.remove,
+      ),
+    ).toEqual([food, air, power, travel, books]);
+    // Acme Travel is signed in: chosen from the list, it is asked about
+    // first, with what it takes, and only the yes removes it.
+    const chosen = await press(which.answer.choices[3]);
+    expect(chosen.answer.text).toBe(
+      "This conversation already has 6 companies. Shall I remove Acme Travel and connect Juniper Market? That revokes the access you gave me there, and what I read with your account will be gone from here.",
+    );
+    expect(run.connections).toHaveLength(6);
+    const done = await say("yes, remove it");
+    expect(done.answer.text).toMatch(
+      /^I've removed Acme Travel from this conversation and revoked the access you gave me there\..* I've connected Juniper Market\./,
+    );
+    expect(run.connections.map((c) => c.url)).toEqual([
+      food,
+      bank,
+      air,
+      power,
+      books,
+      shop,
+    ]);
+    // With every one blocked, nothing is offered and nothing removed.
+    const stuck = await full();
+    for (const connection of stuck.connections)
+      connection.operations = run.connections[1]!.operations;
+    expect((await say("connect with Juniper")).answer.text).toBe(
+      "This conversation already has 6 companies, and none of them can be removed right now, so I haven't connected Juniper Market.",
+    );
+    expect(stuck.connections).toHaveLength(6);
+  });
+
+  it.each([
+    [
+      "es",
+      "conecta con Juniper",
+      "Esta conversación ya tiene 6 empresas. ¿Quito Lantern Noodle Bar, la que hace más tiempo que no usas, y conecto Juniper Market?",
+      [
+        "Quitar Lantern Noodle Bar y conectar Juniper Market",
+        "Elegir otra",
+        "Mantener Lantern Noodle Bar",
+      ],
+      "sí",
+      "no",
+      "De acuerdo, las empresas de esta conversación siguen igual y no he conectado Juniper Market.",
+    ],
+    [
+      "ca",
+      "connecta amb Juniper",
+      "Aquesta conversa ja té 6 empreses. Trec Lantern Noodle Bar, la que fa més temps que no fas servir, i connecto Juniper Market?",
+      [
+        "Treure Lantern Noodle Bar i connectar Juniper Market",
+        "Triar-ne una altra",
+        "Mantenir Lantern Noodle Bar",
+      ],
+      "d'acord",
+      "no",
+      "D'acord, les empreses d'aquesta conversa es queden igual i no he connectat Juniper Market.",
+    ],
+    [
+      "fr",
+      "connecte avec Juniper",
+      "Cette conversation a déjà 6 entreprises. Je retire Lantern Noodle Bar, celle que vous n'avez pas utilisée depuis le plus longtemps, et je connecte Juniper Market ?",
+      [
+        "Retirer Lantern Noodle Bar et connecter Juniper Market",
+        "En choisir une autre",
+        "Garder Lantern Noodle Bar",
+      ],
+      "oui",
+      "non",
+      "D'accord, les entreprises de cette conversation restent telles quelles, et je n'ai pas connecté Juniper Market.",
+    ],
+    [
+      "en",
+      "connect with Juniper",
+      "This conversation already has 6 companies. Shall I remove Lantern Noodle Bar, the one you haven't used for longest, and connect Juniper Market?",
+      [
+        "Remove Lantern Noodle Bar and connect Juniper Market",
+        "Choose another",
+        "Keep Lantern Noodle Bar",
+      ],
+      "yes",
+      "no",
+      "OK, this conversation's companies stay as they are, and I haven't connected Juniper Market.",
+    ],
+  ] as const)(
+    "asks in the conversation's language (%s), and takes its yes and no",
+    async (language, command, question, labels, yes, no, kept) => {
+      const run = await full();
+      run.language = language;
+      const asked = await say(command);
+      expect(asked.answer.text).toBe(question);
+      expect(
+        asked.answer.choices.map((c: { label: string }) => c.label),
+      ).toEqual(labels);
+      // "Choose another", in the same language.
+      expect(
+        (await press(asked.answer.choices[1])).answer.choices,
+      ).toHaveLength(6);
+      await say(command);
+      expect((await say(no)).answer.text).toBe(kept);
+      expect(run.connections).toHaveLength(6);
+      await say(command);
+      await say(yes);
+      expect(run.connections.map((c) => c.url)).not.toContain(food);
+      expect(run.connections.map((c) => c.url)).toContain(shop);
+    },
+  );
+
+  it("asks the same for an address the User typed, and connects that address", async () => {
+    const run = await conversation([shop, food, bank, air, power, books]);
+    const asked = await say("connect to https://travel.example");
+    expect(asked.answer.text).toBe(
+      "This conversation already has 6 companies. Shall I remove Juniper Market, the one you haven't used for longest, and connect travel.example?",
+    );
+    expect(asked.answer.choices[0]).toEqual({
+      label: "Remove Juniper Market and connect travel.example",
+      answer: { swap: { remove: shop, connect: travel } },
+    });
+    await press(asked.answer.choices[0]);
+    expect(run.connections.map((c) => c.url)).toEqual([
+      food,
+      bank,
+      air,
+      power,
+      books,
+      travel,
+    ]);
+    // A button may name only that address, or one of the lab's.
+    const other = await press({
+      answer: { swap: { remove: food, connect: "https://evil.example" } },
+    });
+    expect(other.status).toBe(400);
+    expect(other.answer.code).toBe("invalid_answer");
+    expect(run.connections).toHaveLength(6);
+  });
+});
+
 describe("which Company a message is for", () => {
   const harborline = { origin: bank, name: "Harborline Bank" };
   const northwind = { origin: air, name: "Northwind Air" };
@@ -938,30 +1224,69 @@ describe("which Company a message is for", () => {
       ]);
     });
 
-    it("connects none at three Companies, and offers to remove one", async () => {
-      const run = await conversation([shop, food, bank]);
+    it("at six Companies, asks to make room for it, and asks the request there once it has", async () => {
+      const run = await conversation([shop, food, bank, power, travel, books]);
       const turn = await say(upgrade);
       expect(turn.answer).toMatchObject({
-        text: "That's one for Northwind Air, which isn't in this conversation. It already has 3 companies, the most it can hold: remove one, ask again, and I'll connect Northwind Air.",
+        text: "This conversation already has 6 companies. Shall I remove Juniper Market, the one you haven't used for longest, and connect Northwind Air? I'll ask the rest of your message after that.",
         mode: "own",
         choices: [
-          { label: "Remove Juniper Market", answer: { remove: [shop] } },
-          { label: "Remove Lantern Noodle Bar", answer: { remove: [food] } },
-          { label: "Remove Harborline Bank", answer: { remove: [bank] } },
+          {
+            label: "Remove Juniper Market and connect Northwind Air",
+            answer: { swap: { remove: shop, connect: air } },
+          },
+          { label: "Choose another", answer: { swap: { connect: air } } },
+          { label: "Keep Juniper Market", answer: { keep: [shop] } },
         ],
       });
+      expect(turn.answer).not.toHaveProperty("from");
       expect(discover).not.toHaveBeenCalled();
       expect(transport).not.toHaveBeenCalled();
-      // Removed, the same request connects it.
-      await press(turn.answer.choices[0]);
-      const again = await say(upgrade);
-      expect(again.answer.from).toEqual(northwind);
-      expect(run.connections.map((c) => c.url)).toEqual([food, bank, air]);
+      expect(run.connections).toHaveLength(6);
+      // The User's yes: Juniper goes, Northwind comes, and the request
+      // that waited is asked there.
+      const swapped = await press(turn.answer.choices[0]);
+      expect(swapped.answer.before).toBe(
+        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. It describes what it offers as “What Northwind Air offers to agents.”. If a request needs your account there, I'll offer you a sign-in.",
+      );
+      expect(swapped.answer.from).toEqual(northwind);
+      expect(run.connections.map((c) => c.url)).toEqual([
+        food,
+        bank,
+        power,
+        travel,
+        books,
+        air,
+      ]);
+      for (const request of sent())
+        expect(new URL(request.url).origin).toBe(air);
     });
   });
 
   describe("with a model selected", () => {
     const key = { provider: "anthropic", apiKey: "sk-test-not-a-secret-4242" };
+
+    it("takes a lab Company's name alone for it, and connects it in Iris's own words, not as the last turn's Company", async () => {
+      // Three Companies, Fernwick's the last turn, as when the User first
+      // typed "connect to the noodles bar" and then "lantern".
+      const run = await conversation([shop, bank, power]);
+      recordTurn(run, run.connections[2]!, "my bill", "Your bill is $80.");
+      const turn = await say("lantern", key);
+      expect(turn.answer).toMatchObject({
+        mode: "own",
+        text: expect.stringMatching(/^I've connected Lantern Noodle Bar\./),
+      });
+      expect(turn.answer).not.toHaveProperty("from");
+      expect(choose).not.toHaveBeenCalled();
+      expect(model).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(run.connections.map((c) => c.url)).toEqual([
+        shop,
+        bank,
+        power,
+        food,
+      ]);
+    });
 
     it("goes where the model chooses, and the model is told no key or token", async () => {
       const run = await conversation([bank, food], [bank, food]);

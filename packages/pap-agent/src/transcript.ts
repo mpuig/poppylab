@@ -857,6 +857,36 @@ export function recordOwn(
 }
 
 /**
+ * A model's turn whose answer is about the conversation's Companies and
+ * nothing else: it connected or removed one with Iris's own tool, and
+ * asked the turn's Company nothing. The answer is Iris's own, from no
+ * Company, as the same request typed gets (`recordOwn`), so it carries no
+ * Company's label and doesn't make that Company the last turn's. The
+ * model was sent the conversation's last turns, so the answer is kept
+ * with the accounts whose words those could hold, as any model turn's.
+ */
+export function recordOwnTurn(
+  run: Run,
+  connection: Connection,
+  said: string,
+  answer: string,
+  shown: Pick<Shown, "context" | "typed"> = {},
+) {
+  const user = { role: "user" as const, content: said };
+  const accounts = turnAccounts(run, [connection], shown.context);
+  show(
+    run,
+    undefined,
+    accounts,
+    ...(shown.typed === null
+      ? []
+      : [shown.typed === undefined ? user : { ...user, content: shown.typed }]),
+    { role: "assistant", content: answer },
+  );
+  tell(run, undefined, accounts, user, { role: "assistant", content: answer });
+}
+
+/**
  * A question of Iris's own, or its answer to one, that can hold what a
  * Company's account showed: a proposal's terms, the request a sign-in
  * stopped. `about` is the Company it is about, and `accounts` the

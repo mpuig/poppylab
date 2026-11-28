@@ -394,8 +394,39 @@ describe("the Company a message is for, among the lab's", () => {
       },
     });
     expect(question!.system).toContain(
-      "When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them.",
+      "When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them, at most 3 of them.",
     );
+    // However many the conversation holds, a turn is with three at most:
+    // the tools it loads stay bounded.
+    const four = companies([juniper, harborline, lantern, fernwick], lantern);
+    const all = `${juniper} ${harborline} ${lantern} ${fernwick}`;
+    expect(
+      await turnConnection(four, "Pay my Fernwick bill.", undefined, {
+        lab,
+        ask: model(async () => all),
+      }),
+    ).not.toHaveProperty("also");
+  });
+
+  it("is the Company a message names and nothing more, without asking the model", async () => {
+    const asked: string[] = [];
+    const ask = model(async () => {
+      asked.push("model");
+      return fernwick;
+    });
+    const run = companies([juniper, harborline, fernwick], fernwick);
+    // One of the lab's that isn't connected: connected, with nothing to ask.
+    expect(
+      await turnConnection(run, "lantern", undefined, { lab, ask }),
+    ).toEqual({ connect: at("Lantern"), alone: true });
+    // A connected one: that one, not the last turn's.
+    expect(
+      await turnConnection(run, "Harborline", undefined, { lab, ask }),
+    ).toEqual({ connection: connectionAt(run, harborline) });
+    expect(asked).toEqual([]);
+    // With more than the name, the model weighs it as before.
+    await turnConnection(run, "lantern menu please", undefined, { lab, ask });
+    expect(asked).toEqual(["model"]);
   });
 
   it.each([

@@ -47,7 +47,8 @@ export type OpenAsk =
   | { invitation: string }
   | { signout: string[] }
   | { which: true }
-  | { removing: string[] };
+  | { removing: string[] }
+  | { swapping: string[] };
 
 /** What one Company of a conversation holds that can wait for the User. */
 export type PendingCompany = {
@@ -180,6 +181,15 @@ export function pendingItems(
       kind: "question",
       ...(named.length === 1 ? { company: named[0]! } : {}),
       text: "Say whether to remove it from the conversation",
+    });
+  }
+  if (ask && "swapping" in ask) {
+    const named = ask.swapping.flatMap((origin) => at(origin) ?? []);
+    items.push({
+      conversation,
+      kind: "question",
+      ...(named.length === 1 ? { company: named[0]! } : {}),
+      text: "Say whether to remove a company to make room for another",
     });
   }
   if (ask && "which" in ask)
