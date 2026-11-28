@@ -317,9 +317,11 @@ has no metadata, use the default token. Drop cached tokens with the sign-in they
 came from, and keep the services' resource metadata, which is public.
 
 **The line:** when a tool needs a scope the agent lacks, return
-`sign_in_required` or `insufficient_scope` with `sent: false` and an instruction
-for the model to ask the user. Send nothing to the Company, and log "Not sent"
-rather than naming a request.
+`sign_in_required` or `insufficient_scope` with `sent: false`, naming the exact
+scopes, and have the agent itself ask the user for them, keeping the request
+that waited so it can go on after consent. The model is told the agent asks; it
+never asks for credentials or names a control. Send nothing to the Company, and
+log "Not sent" rather than naming a request.
 
 You know it works when the consent page shows your agent's name next to your
 host, and a tool with a missing scope returns `sent: false` and no URL.

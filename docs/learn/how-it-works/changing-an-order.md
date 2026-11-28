@@ -115,8 +115,9 @@ Lantern: one order for Friday evening, 37 dollars.
 
 The Companies bar above the conversation shows what Iris may do at this
 point: signed in, read only. To change anything Elena has to give a second,
-separate permission, which is what the Request change permission button in
-the block asks for. After that consent, Iris asks whether to go on with any
+separate permission. Iris asks for it in the conversation, naming the request
+that waits; Elena can press its button, answer "yes", or ask for it in her own
+words. After that consent, Iris asks whether to go on with any
 request that waited for it.
 
 <details>
@@ -143,7 +144,7 @@ one record, kept by Lantern. Iris keeps no copy that could drift from it.
 
 ![Lantern's consent page now has a ticked box: propose changes to scheduled orders](../../../apps/playground/public/learn-media/how-it-works/changing-an-order/06-permission-to-propose-changes.webp "The second consent adds one permission, named in Lantern's words.")
 
-Elena presses Request change permission and Lantern's page opens again. This
+Elena says yes to Iris's question and Lantern's page opens again. This
 time it names one more thing Iris could do: propose changes to scheduled
 orders. The permission lets Iris ask. Each change will still need Elena's
 approval.

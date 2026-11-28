@@ -84,7 +84,8 @@ The sign-in block at the top now reads "Signed in at Juniper Market · read
 only", and the Companies bar above the conversation shows the access: signed
 in, read only. Sign out is there too. In the conversation, a new block says
 that to ask Juniper for a change Iris needs change permission there, with a
-Request change permission button.
+button to ask for it; Elena can also answer Iris's question with "yes", or ask
+for it in her own words.
 
 <details>
 <summary>What travelled</summary>
