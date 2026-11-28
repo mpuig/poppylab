@@ -5,6 +5,7 @@ import {
   agentActivity,
   approvals,
   keepActivity,
+  noChange,
   type Action,
   type ActivityEntry,
   type ActivityItem,
@@ -249,6 +250,8 @@ export function operations(
     if (!validDay(to)) return ctx.json({ error: "invalid_day" }, 400);
     const s = sessionFor(ctx),
       c = customer(s);
+    if (to === c.day)
+      return noChange(`the recurring delivery is on ${to} already`);
     return gate(
       ctx,
       s,
@@ -273,6 +276,10 @@ export function operations(
       quantity = b?.quantity;
     if (!p || !validQuantity(quantity, p.stock))
       return ctx.json({ error: "invalid_quantity_or_product" }, 400);
+    if ((c.deliveryItems[p.id] ?? 0) === quantity)
+      return noChange(
+        `the recurring delivery has ${quantity} ${p.unit}(s) of ${p.name} already`,
+      );
     const nextItems = { ...c.deliveryItems, [p.id]: quantity! };
     const next = basket({ ...c, basket: nextItems });
     return gate(
@@ -309,6 +316,10 @@ export function operations(
       quantity = b?.quantity;
     if (!p || !validQuantity(quantity, p.stock))
       return ctx.json({ error: "invalid_quantity_or_product" }, 400);
+    if ((c.basket[p.id] ?? 0) === quantity)
+      return noChange(
+        `the basket has ${quantity} ${p.unit}(s) of ${p.name} already`,
+      );
     return gate(
       ctx,
       s,

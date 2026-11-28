@@ -12,7 +12,7 @@ import type {
   CompanyMountContext,
   Session,
 } from "@poppy-lab/pap-company";
-import { MCP_PATH, mcpToolRowsHtml } from "@poppy-lab/pap-company";
+import { MCP_PATH, mcpToolRowsHtml, noChange } from "@poppy-lab/pap-company";
 import {
   consentExpiredPage,
   consentPage,
@@ -137,13 +137,16 @@ function changed(order: Pick<Order, "slot" | "lines">, body: unknown) {
     }
   }
   if (!Object.keys(lines).length) return undefined;
-  if (
-    slot === order.slot &&
-    JSON.stringify(lines) === JSON.stringify(order.lines)
-  )
-    return undefined;
   return { slot, lines };
 }
+
+/** The change leaves the order as it is: the same slot and dishes. */
+const unchanged = (
+  order: Pick<Order, "slot" | "lines">,
+  next: Pick<Order, "slot" | "lines">,
+) =>
+  next.slot === order.slot &&
+  JSON.stringify(next.lines) === JSON.stringify(order.lines);
 
 const read = (
   operationId: string,
@@ -314,6 +317,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     }
     const next = changed(o, body);
     if (!next) return c.json({ error: "invalid_change" }, 400);
+    if (unchanged(o, next))
+      return noChange("the order has this slot and these dishes already");
     const before = priced(o.lines),
       after = priced(next.lines);
     const difference = after.total_cents - before.total_cents;

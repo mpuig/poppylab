@@ -122,6 +122,19 @@ const approvalOf = (approval: string | Approval | undefined) =>
     ? parseApprovalHeader(approval)
     : approval;
 
+/**
+ * A proposal route's answer to a request for what is already so ("move
+ * Thursday's delivery to Thursday"): `400 no_change`, and nothing is
+ * proposed, so no one is ever asked to approve a change that changes
+ * nothing. `already` says what is so, for the User: "the delivery is on
+ * Thursday already".
+ */
+export const noChange = (already: string) =>
+  Response.json(
+    { error: "no_change", message: `Nothing to change: ${already}.` },
+    { status: 400 },
+  );
+
 export function approvals(
   records: Record<string, OperationRecord>,
   options: {
