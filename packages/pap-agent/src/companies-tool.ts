@@ -53,6 +53,8 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
   const labNames = lab.map((c) => c.name).join(", ");
   let queue: Promise<unknown> = Promise.resolve();
   let calls = 0;
+  /** What each request of this turn did, by what it asked. */
+  const results = new Map<string, Record<string, unknown>>();
   const known = () => ({
     connected: run.connections.map((c) => nameable(c, lab)),
     lab,
@@ -85,6 +87,27 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
         reason: `Companies are connected by name, never by an address. The lab's companies are ${labNames}. The user can connect another company by giving its address in their own message ("connect to https://…").`,
       };
     const command = namedCommand(action, company, known());
+    // The same Company twice in one turn: the User asked once, and what
+    // was done the first time is what happened.
+    const key = `${action} ${
+      "companies" in command
+        ? command.companies.map((c) => originOf(c)).join(" ")
+        : company.trim().toLowerCase()
+    }`;
+    const before = results.get(key);
+    if (before)
+      return {
+        ...before,
+        note: "Already done in this turn, as the result says: nothing more was changed. Say what happened once.",
+      };
+    const result = await carryOutCommand(action, command);
+    results.set(key, result);
+    return result;
+  };
+  async function carryOutCommand(
+    action: "connect" | "remove",
+    command: ReturnType<typeof namedCommand>,
+  ): Promise<Record<string, unknown>> {
     const done = await performCommand(
       run,
       command,
@@ -94,8 +117,9 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     );
     // The same bookkeeping as the typed request's (`chooseCompany`).
     if (done.ask) run.removing = done.ask;
+    if (done.offer) run.asking = { connect: done.offer };
     if (done.changed) turn.scope.did.changed = true;
-    if (done.choices?.length && (done.ask || "which" in command))
+    if (done.choices?.length && (done.ask || done.offer || "which" in command))
       use.question = {
         text: done.say,
         spoken: spokenText(done.say, languageOf(run)),
@@ -134,9 +158,13 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
           ? {
               note: `Nothing was removed. ${agentName()} asks the user itself, right after your answer, to confirm or keep it; never name a button or control.`,
             }
-          : {}),
+          : done.offer
+            ? {
+                note: `Nothing was connected: the name fits none exactly. ${agentName()} asks the user itself, right after your answer, whether they meant the company it names; never name a button or control.`,
+              }
+            : {}),
     };
-  };
+  }
   return {
     description: `Connect a company to this conversation, or remove one, when the user asks for it in any language ("conéctate con …", "connecte-toi à …", "treu …"). Give the company's name as the lab or the conversation calls it, never an address. The lab's companies are ${labNames}. Connecting reads the company's public discovery and nothing else; removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {

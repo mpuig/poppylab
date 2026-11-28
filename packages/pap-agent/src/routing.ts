@@ -36,11 +36,12 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import {
   namedBy,
   namedFully,
+  nearlyNamed,
   plain,
   pointsAt,
   type Nameable,
 } from "./company-names";
-import { topicFit } from "./company-topics";
+import { labTopicFit, topicFit } from "./company-topics";
 import {
   companyName,
   connectionAt,
@@ -276,7 +277,14 @@ export type Routed =
       connect: LabCompany;
       /** The message was its name and nothing more: nothing else to ask. */
       alone?: true;
-    };
+    }
+  /**
+   * One of the lab's that isn't connected, which the request looks like
+   * it is for, by what it is about (`topic`) or by a name typed with a
+   * typo (`typo`, the message is that name alone): Iris asks once whether
+   * to connect it, and connects nothing until the User says yes.
+   */
+  | { offer: LabCompany; why: "topic" | "typo" };
 
 /**
  * A question to the selected model, answered in words: what the chat
@@ -412,9 +420,62 @@ function namedIn<T>(message: string, companies: readonly Named<T>[]): T[] {
   return byName.length ? byName : by("kind");
 }
 
-/** "yes", "do it", "and the other one?": words that go on from the last turn. */
-const followsOn = (message: string) =>
-  plain(message).split(" ").filter(Boolean).length <= 4;
+/**
+ * Words that point back at what was just said: an answer ("yes", "vale"),
+ * a pronoun for it or for the Company ("it", "eso", "ho", "ça", "you"),
+ * an "and" or "also" that adds to it, or an amount asked of it ("how
+ * much", "cuánto"). Plain, as `plain` leaves them.
+ */
+const BACK = new Set(
+  `yes no ok okay sure please do it its that this those these them they one
+   ones same other and also then you your yours how much
+   si vale lo la los las le eso esto ese esa esos esas aquel otro otra otros
+   mismo misma y tambien entonces tu tus te usted ustedes cuanto cuanta
+   cuantos cuantas
+   ho el els les aixo aquest aquesta aquell altre altra mateix i tambe doncs
+   teu teva us quant quanta
+   oui non le ca cela ceci celui celle ceux autre meme et aussi alors vous
+   votre vos toi combien`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+/** A question, by its marks or the word it opens with, in the four languages. */
+const QUESTION =
+  /[?¿]|^\s*(?:what|which|who|where|when|how|que|qué|cual|cuál|quien|quién|donde|dónde|cuando|cuándo|como|cómo|què|quin|quina|qui|on|quan|com|quoi|quel|quelle|qui|où|quand|comment)\b/i;
+
+/**
+ * "yes", "do it", "and the other one?", "¿cuánto sería?", "pork": a few
+ * words that go on from the last turn, an answer or a question that points
+ * back at it. "qué tengo pendiente?" is short, and asks anew: the last
+ * turn's Company is a hint, not enough for it.
+ */
+const followsOn = (message: string) => {
+  const words = plain(message).split(" ").filter(Boolean);
+  return (
+    words.length <= 4 &&
+    (!QUESTION.test(message) || words.some((word) => BACK.has(word)))
+  );
+};
+
+/**
+ * The Companies the last turn's task used together, when it used several
+ * and each is still connected: the follow-up to a task across a bill and
+ * a bank account ("¿y cuánto me sobraría?") goes on with both.
+ */
+export function lastTask(
+  run: Pick<Run, "connections" | "transcript" | "history">,
+): Connection[] {
+  const last = (run.transcript ?? [])
+    .filter((entry) => entry.company !== undefined)
+    .at(-1);
+  const origins = last?.using ?? [];
+  const used = origins.flatMap((origin) => {
+    const at = connectionAt(run, origin);
+    return at ? [at] : [];
+  });
+  return used.length > 1 && used.length === origins.length ? used : [];
+}
 
 /**
  * The Company a turn is for. `hint` is the Company the request names (any
@@ -504,6 +565,22 @@ export async function turnConnection(
       ? { connection: item as Connection }
       : { connect: item as LabCompany, alone: true };
   }
+  // "Junipr": a name and nothing more, typed with a typo. A connected one
+  // is that one; one of the lab's is asked about before it is connected.
+  if (!alone.length && plain(message).split(" ").length <= 3) {
+    const near = nearlyNamed(
+      message,
+      [
+        ...run.connections.map((c) => ({ ...nameable(c, lab), item: c })),
+        ...others.map((c) => ({ ...c, item: c })),
+      ],
+      true,
+    );
+    if (near)
+      return run.connections.includes(near.item as Connection)
+        ? { connection: near.item as Connection }
+        : { offer: near.item as LabCompany, why: "typo" };
+  }
   const connected = candidates(run);
   // The Companies the message names, the connected ones before the lab's.
   const named = namedIn<Connection | LabCompany>(message, [
@@ -539,6 +616,27 @@ export async function turnConnection(
           how.timeout ?? MODEL_CHOICE_MS,
         )
       : undefined;
+  // The Companies only one of them publishes words of the message for,
+  // each for words of its own: "the electricity bill" at one and "my
+  // checking account" at another is a task that needs both.
+  const own = run.connections.filter((_, i) => fit.alone[i]! > 0);
+  // The last turn's task used several together: a follow-up that names
+  // no other, and that no other alone fits, goes on with all of them.
+  const task = lastTask(run);
+  const inTask = (c: Connection | LabCompany) => task.includes(c as Connection);
+  if (
+    task.length &&
+    named.every(inTask) &&
+    own.every(inTask) &&
+    (chosen === undefined ||
+      chosen === "unsure" ||
+      (Array.isArray(chosen)
+        ? chosen.every((o) => inTask(connectionAt(run, o)!))
+        : typeof chosen === "string" &&
+          !!connectionAt(run, chosen) &&
+          inTask(connectionAt(run, chosen)!)))
+  )
+    return { connection: task.at(-1)!, also: task.slice(0, -1) };
   // Several connected Companies, in the order the task uses them: the
   // turn is the last one's, where the task ends, with the others.
   if (Array.isArray(chosen)) {
@@ -553,6 +651,25 @@ export async function turnConnection(
     const at = connectionAt(run, chosen);
     const connect = others.find((c) => originOf(c) === chosen);
     if (at) {
+      // The model chose one, and the words of the message are as much
+      // another's alone: the task needs both, the model's choice last.
+      const besides = own.filter((c) => c !== at);
+      if (
+        besides.length &&
+        besides.length < MAX_TURN_COMPANIES &&
+        (own.includes(at) || among.includes(at))
+      )
+        return { connection: at, also: besides };
+      // The last turn's Company, for a request that says nothing of it,
+      // fits no Company's words and doesn't go on from that turn ("what
+      // do I have pending?"): a hint, not enough. The User is asked.
+      if (
+        at === last &&
+        !named.length &&
+        fit.any.every((n) => n === 0) &&
+        !followsOn(message)
+      )
+        return { ask: [...run.connections], why: "none" };
       // "When can you deliver?" with a shop and a restaurant: the model
       // chose one, though nothing in the message names it, and the words
       // it is about are another's as much. Unless the last turn asked it
@@ -577,6 +694,16 @@ export async function turnConnection(
       ? { connection: one as Connection }
       : { connect: one as LabCompany };
   }
+  // Several that each alone fit words of their own: a task that needs each
+  // of them, whether the model was unsure or gave no answer. In the order
+  // of the conversation; the last of them is the turn's.
+  if (
+    (!chosen || chosen === "unsure") &&
+    !among.length &&
+    own.length > 1 &&
+    own.length <= MAX_TURN_COMPANIES
+  )
+    return { connection: own.at(-1)!, also: own.slice(0, -1) };
   // Without the model's answer and without a name: what the message is
   // about, against what each Company publishes about what it does. Its
   // words one Company alone uses count first, then those several use.
@@ -593,6 +720,12 @@ export async function turnConnection(
         : { ask: fitting, why: "both" };
     }
   if (last && followsOn(message)) return { connection: last, fallback: true };
+  // No Company yet: one of the lab's that the request is about, by what
+  // each one does, is offered, to connect once the User says yes.
+  const offered = run.connections.length
+    ? undefined
+    : labTopicFit(message, others);
+  if (offered) return { offer: offered, why: "topic" };
   return among.length > 1
     ? { ask: among, why: "both" }
     : { ask: [...run.connections], why: "none" };

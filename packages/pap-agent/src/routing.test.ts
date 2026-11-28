@@ -144,7 +144,9 @@ describe("the Company a message is for, among the lab's", () => {
         ? `connect ${routed.connect.name}`
         : "tooMany" in routed
           ? `too many: ${routed.tooMany.map((c) => c.company!.document.organization.name).join(", ")}`
-          : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+          : "offer" in routed
+            ? `offer ${routed.why}: ${routed.offer.name}`
+            : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
   const asked: Array<{ system: string; prompt: string }> = [];
   /** A fake model that answers each question with `answer`. */
   const model =

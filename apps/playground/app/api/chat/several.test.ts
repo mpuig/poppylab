@@ -369,4 +369,34 @@ describe("a model turn with two Companies", () => {
       "pay_bill",
     ]);
   });
+
+  it("uses both for a task whose words each alone has, and keeps both for its follow-ups", async () => {
+    // As the playground report had it: the model chose the bill's Company
+    // alone, then had no bank balance for the follow-up.
+    const run = await conversation();
+    const describe = (origin: string, description: string) => {
+      run.connections.find((c) => c.url === origin)!.company!.document.apis = [
+        { type: "openapi", url: `${origin}/poppy/openapi.json`, description },
+      ];
+    };
+    describe(power, "Electricity bills, usage and meter readings");
+    describe(bank, "Accounts, balances, transfers and bill payments");
+    await seedRun("s".repeat(43), id, run);
+    choose.mockResolvedValue(power);
+    model.mockResolvedValue("You owe $183.78, and checking covers it.");
+    const first = await say(
+      "How much do I owe for electricity, and can I afford it from checking? Only look, don't pay.",
+    );
+    expect(first.answer.using).toEqual([kestrel, ashby]);
+    expect(Object.keys(given().tools)).toEqual(
+      expect.arrayContaining(["ashby_power__bills", "kestrel_bank__accounts"]),
+    );
+    // The follow-up says nothing of either: the task's Companies go on.
+    choose.mockResolvedValue("unsure");
+    const next = await say("how much would I have left, exactly?");
+    expect(next.answer.using).toEqual([kestrel, ashby]);
+    choose.mockResolvedValue(bank);
+    const third = await say("and in euros?");
+    expect(third.answer.using).toEqual([kestrel, ashby]);
+  });
 });

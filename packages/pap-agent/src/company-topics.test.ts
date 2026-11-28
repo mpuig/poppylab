@@ -13,6 +13,8 @@ const at = (name: string) => lab.find((c) => c.name.startsWith(name))!;
 const juniper = at("Juniper");
 const lantern = at("Lantern");
 const harborline = at("Harborline");
+const fernwick = at("Fernwick");
+const northwind = at("Northwind");
 
 /**
  * What each of these three publishes about itself, in its own words, as
@@ -48,6 +50,21 @@ const published: Record<
       "transfers:request":
         "Propose transfers between your own accounts. You approve each one.",
     },
+  },
+  [fernwick.url]: {
+    apis: [
+      "Fictional electricity service: bills, usage, meter readings, outages and approval-gated bill payments",
+    ],
+    agent:
+      "Fernwick's automated agent: your bill, your usage and planned outages.",
+    scopes: {
+      "usage:read": "See your bills and usage. Read only.",
+    },
+  },
+  [northwind.url]: {
+    apis: ["Fictional flights, bookings, seats and baggage"],
+    agent: "Northwind's automated agent: flight status and baggage rules.",
+    scopes: { "trips:read": "See your trips and seats. Read only." },
   },
   [juniper.url]: {
     apis: [
@@ -139,7 +156,9 @@ const said = (routed: Routed) =>
       ? `connect ${routed.connect.name}`
       : "tooMany" in routed
         ? "too many"
-        : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+        : "offer" in routed
+          ? `offer ${routed.offer.name}`
+          : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
 /** A model that gives no answer in time, as a slow reasoning model did. */
 const slow: AskModel = () => new Promise<string>(() => {});
 
@@ -189,12 +208,170 @@ describe("what a message is about, against what each Company publishes", () => {
   it.each([
     ["When can you deliver?", [juniper, lantern]],
     ["¿Cuándo hacéis la entrega?", [juniper, lantern]],
-    ["Show me my balance and the menu", [harborline, lantern]],
   ])("asks about %j when several of them fit", async (message, sites) => {
     const run = conversation(sites);
     expect(said(await turnConnection(run, message, undefined, { lab }))).toBe(
       `ask both: ${sites.map((s) => s.name).join(", ")}`,
     );
+  });
+
+  it.each([
+    ["Show me my balance and the menu", [harborline, lantern]],
+    // The User's own case: the bill at one, whether the money is there at
+    // the other, with the model unsure or choosing only one of them.
+    ["¿me llega para pagar la luz?", [fernwick, harborline]],
+    [
+      "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
+      [fernwick, harborline],
+    ],
+    ["Can I afford my electricity bill from checking?", [harborline, fernwick]],
+  ])(
+    "takes %j as a task for both when each alone fits words of it",
+    async (message, sites) => {
+      for (const ask of [
+        undefined,
+        async () => "unsure",
+        async () => sites[0]!.url,
+        async () => sites[1]!.url,
+      ]) {
+        const run = conversation(sites);
+        const routed = await turnConnection(run, message, undefined, {
+          lab,
+          ...(ask ? { ask } : {}),
+        });
+        expect(routed, String(ask)).toHaveProperty("also");
+        const used =
+          "connection" in routed
+            ? [...(routed.also ?? []), routed.connection].map((c) => c.url)
+            : [];
+        expect(used.sort()).toEqual(sites.map((s) => s.url).sort());
+      }
+    },
+  );
+
+  it("keeps a task's Companies for its follow-ups, not only the last one's", async () => {
+    const run = conversation([lantern, fernwick, harborline]);
+    const bank = connectionAt(run, harborline.url)!;
+    const power = connectionAt(run, fernwick.url)!;
+    recordTurn(
+      run,
+      bank,
+      "¿me llega para pagar la luz?",
+      "Sí: después de pagar los 183,78 $ te quedarían 12.661,22 $.",
+      { turn: [power, bank] },
+    );
+    for (const ask of [
+      undefined,
+      async () => "unsure",
+      async () => harborline.url,
+      async () => fernwick.url,
+      async () => `${fernwick.url} ${harborline.url}`,
+    ])
+      expect(
+        await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
+          lab,
+          ...(ask ? { ask } : {}),
+        }),
+      ).toEqual({ connection: bank, also: [power] });
+    // Words of another Company's, or its name, leave the task.
+    expect(
+      said(
+        await turnConnection(run, "what's on the menu?", undefined, { lab }),
+      ),
+    ).toBe("Lantern Noodle Bar");
+    expect(
+      said(
+        await turnConnection(run, "and at Lantern?", undefined, {
+          lab,
+          ask: async () => lantern.url,
+        }),
+      ),
+    ).toBe("Lantern Noodle Bar");
+  });
+
+  it("asks an open question the last turn's Company is only a hint for", async () => {
+    const sites = [lantern, harborline, northwind];
+    for (const ask of [
+      undefined,
+      async () => "unsure",
+      async () => northwind.url,
+    ])
+      expect(
+        said(
+          await turnConnection(
+            conversation(sites, northwind),
+            "qué tengo pendiente?",
+            undefined,
+            { lab, ...(ask ? { ask } : {}) },
+          ),
+        ),
+      ).toBe("ask none: Lantern Noodle Bar, Harborline Bank, Northwind Air");
+    // A follow-up that points back at it goes on there.
+    for (const message of ["¿y cuánto cuesta eso?", "do it", "yes"])
+      expect(
+        said(
+          await turnConnection(
+            conversation(sites, northwind),
+            message,
+            undefined,
+            { lab, ask: async () => "unsure" },
+          ),
+        ),
+      ).toBe("Northwind Air");
+  });
+
+  it("offers the one lab Company a request is about when none is connected", async () => {
+    const none = conversation([]);
+    for (const [message, expected] of [
+      [
+        "mañna no estare en casa, puedes mover la compra al sabado?",
+        "Juniper Market",
+      ],
+      ["is my flight on time?", "Northwind Air"],
+      ["combien coûte la carte de nouilles ?", "Lantern Noodle Bar"],
+      ["quant val la factura de la llum?", "Fernwick Power & Light"],
+    ] as const)
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).toBe(`offer ${expected}`);
+    // Words several could have, or none's: the User is asked as before.
+    expect(
+      said(
+        await turnConnection(none, "when is my next delivery?", undefined, {
+          lab,
+        }),
+      ),
+    ).toBe("ask none: ");
+    expect(said(await turnConnection(none, "hello", undefined, { lab }))).toBe(
+      "ask none: ",
+    );
+    // Nothing of it without the lab's list: no other Company is guessed.
+    expect(
+      said(await turnConnection(none, "is my flight on time?", undefined, {})),
+    ).toBe("ask none: ");
+  });
+
+  it("asks about a name typed with a typo, and keeps the list for real doubt", async () => {
+    const none = conversation([]);
+    for (const [message, expected] of [
+      ["Junipr", "Juniper Market"],
+      ["harbrline", "Harborline Bank"],
+      ["lnatern", "Lantern Noodle Bar"],
+      ["the northwnd", "Northwind Air"],
+    ] as const)
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).toBe(`offer ${expected}`);
+    // A connected one is that one.
+    const run = conversation([juniper, lantern]);
+    expect(said(await turnConnection(run, "junipr", undefined, { lab }))).toBe(
+      "Juniper Market",
+    );
+    // Far from every name, or a plain word: no typo of any.
+    for (const message of ["jupiter", "bank", "lights", "hello there"])
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).not.toMatch(/^offer/);
   });
 
   it("asks when the model chooses one that fits no better than another", async () => {
