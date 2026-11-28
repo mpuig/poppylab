@@ -236,16 +236,23 @@ describe("Iris asks, and the User answers in words", () => {
       content: orders.data.question.text,
       choices: orders.data.question.choices,
     });
-    // A "yes" that reaches the server can't open a tab: Iris offers the
-    // button again, and nothing goes to Lantern.
+    // A "yes" that reaches the server does what the button does: the
+    // sign-in starts, and the answer carries Lantern's page to open at
+    // once. No request of the User's goes to Lantern, and no model runs.
     const from = net.seen.length;
     const yes = await say("yes");
     expect(yes.data).toMatchObject({
       mode: "own",
-      text: "Open Lantern Noodle Bar's own page to sign in, read only. I never see your password.",
+      text: "Opening Lantern Noodle Bar so you can sign in with read-only access.",
       choices: orders.data.question.choices,
+      signIn: {
+        company: food,
+        access: "read",
+        url: expect.stringContaining(`${food}/oauth/authorize?`),
+      },
     });
-    expect(since(from)).toEqual([]);
+    expect(JSON.stringify(yes.data)).not.toMatch(/button below/i);
+    expect(since(from).filter((r) => r.url.includes("/api/"))).toEqual([]);
     expect(model.asked).toBe(0);
   });
 
@@ -262,14 +269,15 @@ describe("Iris asks, and the User answers in words", () => {
       "I've opened Lantern Noodle Bar's own page. Sign in there; I never see your password.",
     );
     await consent(food, started.data.url);
-    // The sign-in finished in its own tab: Iris asks, and a reload (or the
-    // page's poll) shows it.
+    // The sign-in finished in its own tab. "my orders" only reads, so Iris
+    // says it goes on, and the page sends the answer itself; a reload (or
+    // the page's poll) shows it.
     const after = (await reload()).history;
     expect(after.at(-1)).toMatchObject({
       role: "assistant",
-      content:
-        "You're signed in at Lantern Noodle Bar. Shall I go on with “my orders”?",
+      content: "I can read Lantern Noodle Bar now. Going on with “my orders”.",
       choices: [{ label: "Yes, go on", answer: { resume: food } }],
+      goOn: { auto: true },
     });
     expect(after.map((e) => e.content)).toContain("yes");
     const from = net.seen.length;

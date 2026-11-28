@@ -118,6 +118,13 @@ export type AgentMessage = {
    * that Company and access.
    */
   choices?: Choice[];
+  /**
+   * The agent goes on by itself with the request this message names, a
+   * read the User asked for before signing in: send this answer with
+   * `answerChoice` as soon as the message is shown, without waiting for
+   * the User. It is one of `choices`, for a client that can't.
+   */
+  goOn?: Answer;
   /** The addresses in the text, with any token or signature in them hidden. */
   links?: string[];
   /** What the agent did for this answer. */
@@ -166,6 +173,13 @@ export type TurnResult = {
    */
   replaced: boolean;
   state: ConversationState;
+  /**
+   * The User said yes to a sign-in, typed or with its `signin` choice:
+   * the sign-in has started, as `startSignIn` starts it. Open `url`, the
+   * Company's own page, at once (in a browser tab, or an
+   * ASWebAuthenticationSession); `signin.completed` follows on the events.
+   */
+  signIn?: { company: string; access: "read" | "write"; url: string };
 };
 
 /**
@@ -190,6 +204,7 @@ type PageEntry = {
   data?: string;
   spoken?: string;
   proposals?: ProposalRef[];
+  goOn?: { auto?: true };
 };
 const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
 /** A kept entry of the page's, as a message any channel can show. */
@@ -200,6 +215,9 @@ export function messageOf(
   const links = [...entry.content.matchAll(LINK)].map((m) =>
     hideLinkSecrets(m[0]),
   );
+  const goOn = entry.goOn?.auto
+    ? entry.choices?.find((c) => "resume" in c.answer)?.answer
+    : undefined;
   return {
     from:
       entry.role === "assistant"
@@ -217,6 +235,7 @@ export function messageOf(
     ...(entry.author ? { author: entry.author } : {}),
     ...(entry.direct ? { direct: true } : {}),
     ...(entry.choices?.length ? { choices: entry.choices } : {}),
+    ...(goOn ? { goOn } : {}),
     ...(links.length ? { links } : {}),
     ...(entry.steps?.length ? { steps: entry.steps } : {}),
     ...(entry.data ? { data: entry.data } : {}),
@@ -428,6 +447,7 @@ async function turn(
   if (!state.ok) return state;
   const doneBody = done.body && typeof done.body === "object" ? done.body : {};
   const replaced = "history" in doneBody;
+  const started = signInOf(doneBody);
   const language = done.language ?? "en";
   const messages =
     done.entries !== undefined
@@ -440,8 +460,21 @@ async function turn(
       messages,
       replaced,
       state: state.value,
+      ...(started ? { signIn: started } : {}),
     },
   };
+}
+
+/** The sign-in a turn's answer started, as `TurnResult.signIn` gives it. */
+function signInOf(body: object): TurnResult["signIn"] {
+  const started = "signIn" in body ? body.signIn : undefined;
+  if (!started || typeof started !== "object") return undefined;
+  const { company, access, url } = started as Record<string, unknown>;
+  return typeof company === "string" &&
+    (access === "read" || access === "write") &&
+    typeof url === "string"
+    ? { company, access, url }
+    : undefined;
 }
 const model = (choice: ModelChoice | undefined) => ({
   provider: choice?.provider ?? "demo",
