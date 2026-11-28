@@ -185,10 +185,14 @@ export function match(method: string, pathname: string) {
   return undefined;
 }
 
+const OPEN_OPERATION_SET: ReadonlySet<Operation> = new Set(OPEN_OPERATIONS);
+const ACCOUNT_OPERATION_SET: ReadonlySet<Operation> = new Set(
+  ACCOUNT_OPERATIONS,
+);
 const isOpen = (operation: Operation): operation is OpenOperation =>
-  (OPEN_OPERATIONS as readonly string[]).includes(operation);
+  OPEN_OPERATION_SET.has(operation);
 const ofAccount = (operation: Operation): operation is AccountOperation =>
-  (ACCOUNT_OPERATIONS as readonly string[]).includes(operation);
+  ACCOUNT_OPERATION_SET.has(operation);
 const bearer = (authorization: string) =>
   /^Bearer ([A-Za-z0-9._-]{1,200})$/.exec(authorization)?.[1];
 

@@ -8,30 +8,27 @@ import { subscribe } from "node:diagnostics_channel";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { createIdentity } from "../../packages/pap-client/src/index.ts";
-import { labSites } from "../../packages/pap-core/src/index.ts";
-import { configureAgent } from "../../packages/pap-agent/src/agent.ts";
-import { identity } from "../../packages/pap-agent/src/agent-keys.ts";
-import { account } from "../../packages/pap-agent/src/account.ts";
-import { v1 } from "../../packages/pap-agent/src/api-http.ts";
+import { createIdentity } from "@poppy-lab/pap-client";
+import { labSites } from "@poppy-lab/pap-core";
 import type {
   ConversationState,
+  CookieStore,
   TurnResult,
-} from "../../packages/pap-agent/src/api.ts";
+} from "@poppy-lab/pap-agent";
+import { configureAgent } from "@poppy-lab/pap-agent/agent";
+import { identity } from "@poppy-lab/pap-agent/runtime";
+import { account } from "@poppy-lab/pap-agent/account";
+import { v1 } from "@poppy-lab/pap-agent/api-http";
 import {
   configureFreeModel,
   FREE_LIMITS,
   neuronsToday,
-} from "../../packages/pap-agent/src/free-model.ts";
-import { demoExamplesFor } from "../../packages/pap-agent/src/demo-examples.ts";
-import { LANGUAGES } from "../../packages/pap-agent/src/language.ts";
-import { say } from "../../packages/pap-agent/src/lines.ts";
-import {
-  configureBackend,
-  memoryBackend,
-} from "../../packages/pap-agent/src/runs.ts";
-import { signInCallback } from "../../packages/pap-agent/src/sign-in-callback.ts";
-import type { CookieStore } from "../../packages/pap-agent/src/web.ts";
+} from "@poppy-lab/pap-agent/free-model";
+import { demoExamplesFor } from "@poppy-lab/pap-agent/demo-examples";
+import { LANGUAGES } from "@poppy-lab/pap-agent/language";
+import { say } from "@poppy-lab/pap-agent/lines";
+import { configureBackend, memoryBackend } from "@poppy-lab/pap-agent/runs";
+import { signInCallback } from "@poppy-lab/pap-agent/sign-in-callback";
 import { AGENT_NAME } from "../../apps/playground/lib/agent-name.ts";
 import { GET as clientMetadata } from "../../apps/playground/app/agent/client.json/route.ts";
 import { GET as agentKeys } from "../../apps/playground/app/agent/jwks.json/route.ts";
