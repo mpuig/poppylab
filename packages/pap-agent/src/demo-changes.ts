@@ -687,7 +687,9 @@ export async function demoChange(
 
 /** The parts of the demo's answer about a change that the page reads again. */
 const ANSWERED = "The company answered:\n\n",
-  HOLDS = "The Company holds a change until you click Approve. ",
+  HOLDS = "The Company holds the change until you approve it. ",
+  /** The same, as answers stored before it was said without a control. */
+  OLD_HOLDS = "The Company holds a change until you click Approve. ",
   MODEL = "For natural-language reasoning, select a model.";
 
 /**
@@ -705,7 +707,7 @@ export function demoChangeReply(
 ) {
   const error = refusal(result);
   if (error)
-    return `The demo read your account and prepared this change, but didn't send it to the Company: ${unsent(error)}.${error === "insufficient_scope" ? ` ${agentName()} asks you below for the change permission, and can then go on with it.` : ""}`;
+    return `The demo read your account and prepared this change, but didn't send it to the Company: ${unsent(error)}.${error === "insufficient_scope" ? ` ${agentName()} asks you next for the change permission, and can then go on with it.` : ""}`;
   const held =
     (result as { status?: unknown } | null)?.status !== "outcome_unknown";
   return `${plan.because}\n\n${ANSWERED}${show(result)}\n\n${held ? HOLDS : ""}${MODEL}`;
@@ -746,8 +748,9 @@ export function demoChangeReplyNow(
     `${ANSWERED}${HOLDING}`,
     () => `${ANSWERED}The company held this change until it was approved:`,
   );
-  return said.endsWith(HOLDS + MODEL)
-    ? `${said.slice(0, -(HOLDS + MODEL).length)}${agentName()} approved this change on your standing instruction, so there is nothing for you to approve. ${MODEL}`
+  const held = [HOLDS, OLD_HOLDS].find((h) => said.endsWith(h + MODEL));
+  return held
+    ? `${said.slice(0, -(held + MODEL).length)}${agentName()} approved this change on your standing instruction, so there is nothing for you to approve. ${MODEL}`
     : said;
 }
 

@@ -239,7 +239,7 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
       `The browser check for the free model hadn't finished, ${demo}. Send it again in a moment.`,
     );
     // Demo mode's own answer follows the line, with its examples.
-    expect(turn.answer.text).toMatch(/^Demo mode runs the examples below/);
+    expect(turn.answer.text).toMatch(/^Demo mode runs these examples/);
     expect(turn.answer.choices.length).toBeGreaterThan(0);
     expect(siteverify).not.toHaveBeenCalled();
     expect(binding.run).not.toHaveBeenCalled();

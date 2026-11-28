@@ -33,7 +33,7 @@ describe("what Iris says when the model wrote no answer", () => {
         },
       ]),
     ).toBe(
-      "Lantern Noodle Bar tiene el cambio listo; sus condiciones exactas te esperan abajo para que las apruebes o rechaces.",
+      "Lantern Noodle Bar tiene el cambio listo; sus condiciones exactas te esperan para que las apruebes o rechaces.",
     );
   });
 

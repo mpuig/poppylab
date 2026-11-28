@@ -95,6 +95,18 @@ export const LINES = {
     ca: (p) => `Treure ${list("ca", p.names)}`,
     fr: (p) => `Retirer ${list("fr", p.names)}`,
   }),
+  swapButton: line<{ remove: string; connect: string }>({
+    en: (p) => `Remove ${p.remove} and connect ${p.connect}`,
+    es: (p) => `Quitar ${p.remove} y conectar ${p.connect}`,
+    ca: (p) => `Treure ${p.remove} i connectar ${p.connect}`,
+    fr: (p) => `Retirer ${p.remove} et connecter ${p.connect}`,
+  }),
+  chooseAnotherButton: line({
+    en: () => "Choose another",
+    es: () => "Elegir otra",
+    ca: () => "Triar-ne una altra",
+    fr: () => "En choisir une autre",
+  }),
   keepButton: line<Names>({
     en: (p) => `Keep ${list("en", p.names)}`,
     es: (p) => `Mantener ${list("es", p.names)}`,
@@ -131,13 +143,13 @@ export const LINES = {
   }),
   askUnderway: line<Name>({
     en: (p) =>
-      `Finish signing in on ${p.name}'s own page, in its tab. I never see your password.`,
+      `Finish signing in on ${p.name}'s own page. I never see your password.`,
     es: (p) =>
-      `Termina de iniciar sesión en la página de ${p.name}, en su pestaña. Nunca veo tu contraseña.`,
+      `Termina de iniciar sesión en la página de ${p.name}. Nunca veo tu contraseña.`,
     ca: (p) =>
-      `Acaba d'iniciar sessió a la pàgina de ${p.name}, a la seva pestanya. Mai no veig la teva contrasenya.`,
+      `Acaba d'iniciar sessió a la pàgina de ${p.name}. Mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `Terminez la connexion sur la page de ${p.name}, dans son onglet. Je ne vois jamais votre mot de passe.`,
+      `Terminez la connexion sur la page de ${p.name}. Je ne vois jamais votre mot de passe.`,
   }),
   askLost: line<Name>({
     en: (p) =>
@@ -330,33 +342,33 @@ export const LINES = {
   }),
   signInOpen: line<Name & { write: boolean }>({
     en: (p) =>
-      `Use the button below to open ${p.name}'s own page and ${p.write ? "give the change permission" : "sign in, read only"}. I never see your password.`,
+      `Open ${p.name}'s own page to ${p.write ? "give the change permission" : "sign in, read only"}. I never see your password.`,
     es: (p) =>
-      `Usa el botón de abajo para abrir la página de ${p.name} y ${p.write ? "dar el permiso para hacer cambios" : "iniciar sesión, solo lectura"}. Nunca veo tu contraseña.`,
+      `Abre la página de ${p.name} para ${p.write ? "dar el permiso para hacer cambios" : "iniciar sesión, solo lectura"}. Nunca veo tu contraseña.`,
     ca: (p) =>
-      `Fes servir el botó de sota per obrir la pàgina de ${p.name} i ${p.write ? "donar el permís per fer canvis" : "iniciar sessió, només de lectura"}. Mai no veig la teva contrasenya.`,
+      `Obre la pàgina de ${p.name} per ${p.write ? "donar el permís per fer canvis" : "iniciar sessió, només de lectura"}. Mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `Utilisez le bouton ci-dessous pour ouvrir la page de ${p.name} et ${p.write ? "donner l'autorisation de faire des modifications" : "vous connecter, en lecture seule"}. Je ne vois jamais votre mot de passe.`,
+      `Ouvrez la page de ${p.name} pour ${p.write ? "donner l'autorisation de faire des modifications" : "vous connecter, en lecture seule"}. Je ne vois jamais votre mot de passe.`,
   }),
   signInTabOpen: line<Name & { write: boolean }>({
     en: (p) =>
-      `${p.name}'s own page is open in a new tab${p.write ? " for the change permission" : ""}. Sign in there; I never see your password.`,
+      `I've opened ${p.name}'s own page${p.write ? " for the change permission" : ""}. Sign in there; I never see your password.`,
     es: (p) =>
-      `La página de ${p.name} está abierta en una pestaña nueva${p.write ? " para el permiso de cambios" : ""}. Inicia sesión allí; nunca veo tu contraseña.`,
+      `He abierto la página de ${p.name}${p.write ? " para el permiso de cambios" : ""}. Inicia sesión allí; nunca veo tu contraseña.`,
     ca: (p) =>
-      `La pàgina de ${p.name} és oberta en una pestanya nova${p.write ? " per al permís de canvis" : ""}. Inicia-hi sessió; mai no veig la teva contrasenya.`,
+      `He obert la pàgina de ${p.name}${p.write ? " per al permís de canvis" : ""}. Inicia-hi sessió; mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `La page de ${p.name} est ouverte dans un nouvel onglet${p.write ? " pour l'autorisation de modifier" : ""}. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.`,
+      `J'ai ouvert la page de ${p.name}${p.write ? " pour l'autorisation de modifier" : ""}. Connectez-vous là-bas ; je ne vois jamais votre mot de passe.`,
   }),
   signInTabBlocked: line<Name>({
     en: (p) =>
-      `Your browser didn't open ${p.name}'s page in a new tab. Open it with the link below to sign in; I never see your password.`,
+      `Your browser didn't let me open ${p.name}'s page. Open ${p.name}'s sign-in page yourself to sign in; I never see your password.`,
     es: (p) =>
-      `Tu navegador no ha abierto la página de ${p.name} en una pestaña nueva. Ábrela con el enlace de abajo para iniciar sesión; nunca veo tu contraseña.`,
+      `Tu navegador no me ha dejado abrir la página de ${p.name}. Abre tú la página de inicio de sesión de ${p.name} para iniciar sesión; nunca veo tu contraseña.`,
     ca: (p) =>
-      `El teu navegador no ha obert la pàgina de ${p.name} en una pestanya nova. Obre-la amb l'enllaç de sota per iniciar sessió; mai no veig la teva contrasenya.`,
+      `El teu navegador no m'ha deixat obrir la pàgina de ${p.name}. Obre tu la pàgina d'inici de sessió de ${p.name} per iniciar sessió; mai no veig la teva contrasenya.`,
     fr: (p) =>
-      `Votre navigateur n'a pas ouvert la page de ${p.name} dans un nouvel onglet. Ouvrez-la avec le lien ci-dessous pour vous connecter ; je ne vois jamais votre mot de passe.`,
+      `Votre navigateur ne m'a pas laissé ouvrir la page de ${p.name}. Ouvrez vous-même la page de connexion de ${p.name} pour vous connecter ; je ne vois jamais votre mot de passe.`,
   }),
   signInLink: line<Name>({
     en: (p) => `Open ${p.name}'s sign-in page`,
@@ -739,13 +751,13 @@ export const LINES = {
   }),
   outcomeUnknown: line<Name & { what: string }>({
     en: (p) =>
-      `${capital(p.what)} was approved, but there's no word yet on whether it was carried out. Retry the same approval on its card; I sent nothing new.`,
+      `${capital(p.what)} was approved, but there's no word yet on whether it was carried out. Retry that same approval; I sent nothing new.`,
     es: (p) =>
-      `Se aprobó ${p.what}, pero aún no se sabe si se ha llevado a cabo. Reintenta la misma aprobación desde su tarjeta; no he enviado nada nuevo.`,
+      `Se aprobó ${p.what}, pero aún no se sabe si se ha llevado a cabo. Reintenta esa misma aprobación; no he enviado nada nuevo.`,
     ca: (p) =>
-      `Es va aprovar ${p.what}, però encara no se sap si s'ha fet. Torna a provar la mateixa aprovació des de la seva targeta; no he enviat res de nou.`,
+      `Es va aprovar ${p.what}, però encara no se sap si s'ha fet. Torna a provar aquesta mateixa aprovació; no he enviat res de nou.`,
     fr: (p) =>
-      `L'approbation de ${p.what} a été envoyée, mais on ne sait pas encore si c'est fait. Relancez la même approbation depuis sa carte ; je n'ai rien envoyé de nouveau.`,
+      `L'approbation de ${p.what} a été envoyée, mais on ne sait pas encore si c'est fait. Relancez cette même approbation ; je n'ai rien envoyé de nouveau.`,
   }),
   expired: line<{ what: string } & Done>({
     en: (p) =>
@@ -771,13 +783,13 @@ export const LINES = {
   // ── The conversation's Companies ───────────────────────────────────
   labCompanies: line<Names>({
     en: (p) =>
-      `The lab's companies are ${list("en", p.names)}. To connect another company, type its address in the address box.`,
+      `The lab's companies are ${list("en", p.names)}. To connect one, say its name; to connect another company, give me its address.`,
     es: (p) =>
-      `Las empresas del laboratorio son ${list("es", p.names)}. Para conectar otra, escribe su dirección en el cuadro de dirección.`,
+      `Las empresas del laboratorio son ${list("es", p.names)}. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.`,
     ca: (p) =>
-      `Les empreses del laboratori són ${list("ca", p.names)}. Per connectar-ne una altra, escriu-ne l'adreça al quadre d'adreça.`,
+      `Les empreses del laboratori són ${list("ca", p.names)}. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.`,
     fr: (p) =>
-      `Les entreprises du laboratoire sont ${list("fr", p.names)}. Pour en connecter une autre, tapez son adresse dans la barre d'adresse.`,
+      `Les entreprises du laboratoire sont ${list("fr", p.names)}. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.`,
   }),
   whichOneMeant: line<Names>({
     en: (p) => `Which one do you mean: ${list("en", p.names, "or")}?`,
@@ -905,15 +917,61 @@ export const LINES = {
     fr: (p) =>
       `C'est une demande pour ${p.name}, je l'ai donc connectée à cette conversation. Je demande sans votre compte jusqu'à ce que vous vous y connectiez.`,
   }),
-  noRoomFor: line<Name & { most: number }>({
+  swapAsk: line<Name & { most: number; remove: string; least: boolean }>({
     en: (p) =>
-      `That's one for ${p.name}, which isn't in this conversation. It already has ${p.most} companies, the most it can hold: remove one, ask again, and I'll connect ${p.name}.`,
+      `This conversation already has ${p.most} companies. Shall I remove ${p.remove}${p.least ? ", the one you haven't used for longest," : ""} and connect ${p.name}?`,
     es: (p) =>
-      `Eso es cosa de ${p.name}, que no está en esta conversación. Ya tiene ${p.most} empresas, el máximo: quita una, vuelve a preguntar y conecto ${p.name}.`,
+      `Esta conversación ya tiene ${p.most} empresas. ¿Quito ${p.remove}${p.least ? ", la que hace más tiempo que no usas," : ""} y conecto ${p.name}?`,
     ca: (p) =>
-      `Això és cosa de ${p.name}, que no és en aquesta conversa. Ja té ${p.most} empreses, el màxim: treu-ne una, torna a preguntar i connecto ${p.name}.`,
+      `Aquesta conversa ja té ${p.most} empreses. Trec ${p.remove}${p.least ? ", la que fa més temps que no fas servir," : ""} i connecto ${p.name}?`,
     fr: (p) =>
-      `C'est une demande pour ${p.name}, qui n'est pas dans cette conversation. Elle a déjà ${p.most} entreprises, le maximum : retirez-en une, redemandez, et je connecterai ${p.name}.`,
+      `Cette conversation a déjà ${p.most} entreprises. Je retire ${p.remove}${p.least ? ", celle que vous n'avez pas utilisée depuis le plus longtemps," : ""} et je connecte ${p.name} ?`,
+  }),
+  swapWhich: line<Name & Names>({
+    en: (p) =>
+      `Which company shall I remove to connect ${p.name}: ${list("en", p.names, "or")}?`,
+    es: (p) =>
+      `¿Qué empresa quito para conectar ${p.name}: ${list("es", p.names, "or")}?`,
+    ca: (p) =>
+      `Quina empresa trec per connectar ${p.name}: ${list("ca", p.names, "or")}?`,
+    fr: (p) =>
+      `Quelle entreprise dois-je retirer pour connecter ${p.name} : ${list("fr", p.names, "or")} ?`,
+  }),
+  swapKept: line<Name>({
+    en: (p) =>
+      `OK, this conversation's companies stay as they are, and I haven't connected ${p.name}.`,
+    es: (p) =>
+      `De acuerdo, las empresas de esta conversación siguen igual y no he conectado ${p.name}.`,
+    ca: (p) =>
+      `D'acord, les empreses d'aquesta conversa es queden igual i no he connectat ${p.name}.`,
+    fr: (p) =>
+      `D'accord, les entreprises de cette conversation restent telles quelles, et je n'ai pas connecté ${p.name}.`,
+  }),
+  noRoomLeft: line<Name & { most: number }>({
+    en: (p) =>
+      `This conversation already has ${p.most} companies, and none of them can be removed right now, so I haven't connected ${p.name}.`,
+    es: (p) =>
+      `Esta conversación ya tiene ${p.most} empresas y ahora no se puede quitar ninguna, así que no he conectado ${p.name}.`,
+    ca: (p) =>
+      `Aquesta conversa ja té ${p.most} empreses i ara no se'n pot treure cap, així que no he connectat ${p.name}.`,
+    fr: (p) =>
+      `Cette conversation a déjà ${p.most} entreprises et aucune ne peut être retirée pour l'instant, je n'ai donc pas connecté ${p.name}.`,
+  }),
+  tooManyAtOnce: line<Names & { most: number }>({
+    en: (p) =>
+      `That needs ${list("en", p.names)} at once, and I work with at most ${p.most} companies in one request, so I haven't sent it anywhere. Ask for it in parts.`,
+    es: (p) =>
+      `Eso necesita a la vez ${list("es", p.names)}, y trabajo con ${p.most} empresas como máximo en una petición, así que no lo he enviado a ninguna parte. Pídelo por partes.`,
+    ca: (p) =>
+      `Això necessita alhora ${list("ca", p.names)}, i treballo amb ${p.most} empreses com a màxim en una petició, així que no ho he enviat enlloc. Demana-ho per parts.`,
+    fr: (p) =>
+      `Cela demande à la fois ${list("fr", p.names)}, et je travaille avec ${p.most} entreprises au plus par demande, je ne l'ai donc envoyé nulle part. Demandez-le en plusieurs fois.`,
+  }),
+  notConnectedThen: line<Names>({
+    en: (p) => `I haven't connected ${list("en", p.names)}.`,
+    es: (p) => `No he conectado ${list("es", p.names)}.`,
+    ca: (p) => `No he connectat ${list("ca", p.names)}.`,
+    fr: (p) => `Je n'ai pas connecté ${list("fr", p.names)}.`,
   }),
   alreadyConnected: line<Name>({
     en: (p) => `This conversation is already connected to ${p.name}.`,
@@ -1035,30 +1093,30 @@ export const LINES = {
   noAnswer: line<Names & { did: "nothing" | "read" | "agent" | "proposed" }>({
     en: (p) =>
       p.did === "proposed"
-        ? `${list("en", p.names)} ${p.names.length > 1 ? "have" : "has"} the change ready, and its exact terms wait below for you to approve or decline.`
+        ? `${list("en", p.names)} ${p.names.length > 1 ? "have" : "has"} the change ready, and its exact terms wait for you to approve or decline.`
         : `${{ nothing: "I couldn't put an answer together this time.", read: `I looked this up at ${list("en", p.names)}, but couldn't put an answer together from it.`, agent: `I asked ${list("en", p.names)} about this, but couldn't put an answer together from the reply.` }[p.did]} Ask me again, or tell me in other words what you'd like done.`,
     es: (p) =>
       p.did === "proposed"
-        ? `${list("es", p.names)} ${p.names.length > 1 ? "tienen" : "tiene"} el cambio listo; sus condiciones exactas te esperan abajo para que las apruebes o rechaces.`
+        ? `${list("es", p.names)} ${p.names.length > 1 ? "tienen" : "tiene"} el cambio listo; sus condiciones exactas te esperan para que las apruebes o rechaces.`
         : `${{ nothing: "Esta vez no he podido darte una respuesta.", read: `Lo he consultado en ${list("es", p.names)}, pero no he podido darte una respuesta con eso.`, agent: `Se lo he preguntado a ${list("es", p.names)}, pero no he podido darte una respuesta con lo que ha dicho.` }[p.did]} Pregúntamelo otra vez, o dime con otras palabras qué quieres hacer.`,
     ca: (p) =>
       p.did === "proposed"
-        ? `${list("ca", p.names)} ${p.names.length > 1 ? "tenen" : "té"} el canvi a punt; les condicions exactes t'esperen a sota perquè les aprovis o les rebutgis.`
+        ? `${list("ca", p.names)} ${p.names.length > 1 ? "tenen" : "té"} el canvi a punt; les condicions exactes t'esperen perquè les aprovis o les rebutgis.`
         : `${{ nothing: "Aquest cop no t'he pogut donar una resposta.", read: `Ho he consultat a ${list("ca", p.names)}, però no t'he pogut donar una resposta amb això.`, agent: `Ho he preguntat a ${list("ca", p.names)}, però no t'he pogut donar una resposta amb el que ha dit.` }[p.did]} Torna-m'ho a preguntar, o digues-me amb altres paraules què vols fer.`,
     fr: (p) =>
       p.did === "proposed"
-        ? `${list("fr", p.names)} ${p.names.length > 1 ? "ont" : "a"} préparé la modification ; ses conditions exactes vous attendent ci-dessous pour que vous les approuviez ou les refusiez.`
+        ? `${list("fr", p.names)} ${p.names.length > 1 ? "ont" : "a"} préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.`
         : `${{ nothing: "Je n'ai pas pu vous donner de réponse cette fois.", read: `J'ai consulté ${list("fr", p.names)}, mais je n'ai pas pu en tirer de réponse.`, agent: `J'ai posé la question à ${list("fr", p.names)}, mais je n'ai pas pu tirer de réponse de ce qui a été dit.` }[p.did]} Redemandez-moi, ou dites-moi autrement ce que vous voulez faire.`,
   }),
   noCompanyToAsk: line<Names>({
     en: (p) =>
-      `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: ${list("en", p.names, "or")} from the lab, or another by typing its address in the address box.`,
+      `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of ${list("en", p.names, "or")} from the lab, or give me another company's address.`,
     es: (p) =>
-      `Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: ${list("es", p.names, "or")} del laboratorio, u otra escribiendo su dirección en el cuadro de dirección.`,
+      `Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: di el nombre de ${list("es", p.names, "or")} del laboratorio, o dame la dirección de otra empresa.`,
     ca: (p) =>
-      `Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: ${list("ca", p.names, "or")} del laboratori, o una altra escrivint-ne l'adreça al quadre d'adreça.`,
+      `Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: digues el nom de ${list("ca", p.names, "or")} del laboratori, o dona'm l'adreça d'una altra empresa.`,
     fr: (p) =>
-      `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : ${list("fr", p.names, "or")} du laboratoire, ou une autre en tapant son adresse dans la barre d'adresse.`,
+      `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : dites le nom de ${list("fr", p.names, "or")} du laboratoire, ou donnez-moi l'adresse d'une autre entreprise.`,
   }),
   needsTwo: line<{
     reads: string;
@@ -1103,13 +1161,13 @@ export const LINES = {
   }),
   signInRequired: line({
     en: () =>
-      "That needs your account at the Company, and it didn't take the request without it. Use Sign in in the chat if the Company offers it, then ask again.",
+      "That needs your account at the Company, and it didn't take the request without it. If the Company offers a sign-in, ask me to sign you in there, then ask again.",
     es: () =>
-      "Eso necesita tu cuenta en la empresa, y no ha aceptado la petición sin ella. Usa Iniciar sesión en el chat si la empresa lo ofrece y vuelve a preguntar.",
+      "Eso necesita tu cuenta en la empresa, y no ha aceptado la petición sin ella. Si la empresa ofrece iniciar sesión, pídeme que inicie tu sesión allí y vuelve a preguntar.",
     ca: () =>
-      "Això necessita el teu compte a l'empresa, i no ha acceptat la petició sense. Fes servir Iniciar sessió al xat si l'empresa ho ofereix i torna a preguntar.",
+      "Això necessita el teu compte a l'empresa, i no ha acceptat la petició sense. Si l'empresa ofereix iniciar sessió, demana'm que hi iniciï la teva sessió i torna a preguntar.",
     fr: () =>
-      "Cela demande votre compte chez l'entreprise, qui n'a pas accepté la demande sans lui. Utilisez Se connecter dans le chat si l'entreprise le propose, puis redemandez.",
+      "Cela demande votre compte chez l'entreprise, qui n'a pas accepté la demande sans lui. Si l'entreprise propose une connexion, demandez-moi de vous y connecter, puis redemandez.",
   }),
   companyError: line<{
     name?: string | undefined;

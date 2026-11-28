@@ -10,6 +10,13 @@
  * or has a proposal waiting, and before any removal the User asked for in
  * words that are also said about an order ("remove Lantern"): nothing is
  * revoked or removed until the User confirms.
+ *
+ * A conversation that already has as many Companies as it works with
+ * (`MAX_CONNECTIONS`) connects one more only in place of another: Iris asks
+ * once whether to remove the one used least recently and connect the new
+ * one, and offers to choose another or to keep things as they are. The
+ * question is the removal question, with the same rules: nothing is
+ * removed or connected until the User answers.
  */
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { languageOf, type Language } from "./language";
@@ -45,6 +52,9 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  * - `connect`: connect this Company, one of the lab's.
  * - `remove`: take these Companies out of the conversation.
  * - `keep`: leave them in.
+ * - `swap`: at a conversation that has as many Companies as it can hold,
+ *   remove `remove` and connect `connect` in its place; without `remove`,
+ *   ask which one to remove for it.
  * - `message`: one of demo mode's scripted examples, sent as the User's
  *   message. Its words are the demo's own (`demo-examples.ts`), and the
  *   chat route takes no others.
@@ -63,6 +73,7 @@ export type Answer =
   | { connect: string }
   | { remove: string[] }
   | { keep: string[] }
+  | { swap: { connect: string; remove?: string | undefined } }
   | { message: string }
   | { approve: ProposalRef }
   | { decline: ProposalRef }
@@ -84,6 +95,17 @@ export type Removing = {
   remove: string[];
   /** What else the message asked, to ask once they are removed. */
   rest?: string;
+  /**
+   * The Company to connect in their place, by its address: one of the
+   * lab's, or an address the User typed. Connected once they are removed.
+   */
+  connect?: string;
+  /**
+   * Iris asked which of `remove` to remove for `connect` ("Choose
+   * another"): a button answers it, a "no" keeps them all, and a "yes"
+   * says nothing about which.
+   */
+  which?: true;
 };
 
 export type Performed = {
@@ -196,6 +218,21 @@ export function readAnswer(value: unknown): Answer | undefined {
     return typeof named === "string" && named.trim() && named.length <= 2000
       ? { message: named }
       : undefined;
+  if (kind === "swap") {
+    const asked = fields(named);
+    const keys = asked ? Object.keys(asked) : [];
+    return asked &&
+      origin(asked.connect) &&
+      keys.every((key) => key === "connect" || key === "remove") &&
+      (asked.remove === undefined || origin(asked.remove))
+      ? {
+          swap: {
+            connect: asked.connect,
+            ...(asked.remove !== undefined ? { remove: asked.remove } : {}),
+          },
+        }
+      : undefined;
+  }
   if (kind === "company" || kind === "connect")
     return !origin(named)
       ? undefined
@@ -291,16 +328,30 @@ export function answerLabel(
           name: buttonName(run, answer.invitation.company),
         })
       : say(language, "notNowButton");
-  if ("connect" in answer) {
-    const at = originOf({ url: answer.connect });
-    return lab.find((c) => originOf(c) === at)?.name ?? buttonName(run, at);
-  }
+  if ("connect" in answer) return connectName(run, answer.connect, lab);
+  if ("swap" in answer)
+    return answer.swap.remove === undefined
+      ? say(language, "chooseAnotherButton")
+      : say(language, "swapButton", {
+          remove: buttonName(run, answer.swap.remove),
+          connect: connectName(run, answer.swap.connect, lab),
+        });
   const names = ("remove" in answer ? answer.remove : answer.keep).map(
     (origin) => buttonName(run, origin),
   );
   return say(language, "remove" in answer ? "removeButton" : "keepButton", {
     names,
   });
+}
+
+/** The name of a Company to connect: the lab's for it, or its host. */
+function connectName(
+  run: Pick<Run, "connections" | "former">,
+  url: string,
+  lab: readonly Nameable[],
+) {
+  const at = originOf({ url });
+  return lab.find((c) => originOf(c) === at)?.name ?? buttonName(run, at);
 }
 
 /** The button for an answer. */
@@ -340,16 +391,21 @@ export function typedAnswer(
   asked: Removing,
 ): { remove: string[] } | { keep: string[] } | undefined {
   const answer = yesOrNo(message, SAYS_REMOVE.yes, SAYS_REMOVE.no);
-  if (answer === "yes") return { remove: asked.remove };
+  if (answer === "yes" && !asked.which) return { remove: asked.remove };
   if (answer === "no") return { keep: asked.remove };
   return undefined;
 }
 
-/** The User chose to keep the Companies Iris asked about. */
+/**
+ * The User chose to keep the Companies Iris asked about, and so not to
+ * connect `instead`, the Company Iris would have connected in their place.
+ */
 export function keepCompanies(
   run: Run,
   origins: readonly string[],
   rest?: string,
+  instead?: string,
+  lab: readonly Nameable[] = [],
 ): Performed {
   const kept = origins.flatMap((origin) => {
     const connection = connectionAt(run, origin);
@@ -358,15 +414,18 @@ export function keepCompanies(
   const names = kept.map(companyName);
   const language = languageOf(run);
   const words = [
-    kept.length
-      ? say(language, "kept", {
-          names,
-          revoked: kept.some((c) => c.accountToken),
-        })
-      : say(language, "nothingRemoved"),
+    instead
+      ? say(language, "swapKept", { name: connectName(run, instead, lab) })
+      : kept.length
+        ? say(language, "kept", {
+            names,
+            revoked: kept.some((c) => c.accountToken),
+          })
+        : say(language, "nothingRemoved"),
     ...(rest ? [say(language, "restDropped")] : []),
   ].join(" ");
-  const about = kept.at(-1);
+  // Keeping them all, to connect nothing, is about no Company of them.
+  const about = instead ? undefined : kept.at(-1);
   return {
     say: words,
     told: words,
@@ -436,7 +495,7 @@ export async function performCommand(
     };
   }
   return connecting
-    ? connect(run, command.companies, command.rest, allowedPrivateOrigins)
+    ? connect(run, command.companies, command.rest, allowedPrivateOrigins, lab)
     : remove(
         run,
         command.companies,
@@ -490,15 +549,17 @@ function removalQuestion(
  * that the conversation isn't connected to (`turnConnection`), as typing
  * "connect with" it does, and the request is then asked there. Iris says
  * so in one line. Signed out: the request is asked without the User's
- * account until they sign in there.
+ * account until they sign in there. At as many Companies as the
+ * conversation works with, Iris asks whether to make room for it first.
  */
 export async function connectFor(
   run: Run,
   company: Nameable,
   rest: string,
   allowedPrivateOrigins: string[],
+  lab: readonly Nameable[] = [],
 ): Promise<Performed> {
-  const done = await connect(run, [company], rest, allowedPrivateOrigins);
+  const done = await connect(run, [company], rest, allowedPrivateOrigins, lab);
   if (!done.changed || !done.at) return done;
   const words = say(languageOf(run), "connectedFor", {
     name: companyName(done.at),
@@ -507,26 +568,193 @@ export async function connectFor(
 }
 
 /**
- * The same at a conversation that has as many Companies as it can work
- * with: nothing is connected, and the User can remove one.
+ * The one of these Companies the User has used least recently: the one
+ * whose last entry in the conversation is the oldest, and of those with
+ * none, the one connected first.
  */
-export function noRoomFor(
+export function leastRecent(
+  run: Pick<Run, "connections" | "transcript" | "history">,
+  among: readonly Connection[],
+): Connection | undefined {
+  const entries = run.transcript ?? run.history;
+  const last = (connection: Connection) => {
+    const origin = originOf(connection);
+    for (let i = entries.length - 1; i >= 0; i--)
+      if (entries[i]!.company === origin) return i;
+    return -1;
+  };
+  return [...among].sort(
+    (a, b) =>
+      last(a) - last(b) ||
+      run.connections.indexOf(a) - run.connections.indexOf(b),
+  )[0];
+}
+
+/** What a removal takes with it, said after Iris's question about it. */
+function removalCosts(language: Language, connection: Connection) {
+  const waiting = waitingAt(connection);
+  return [
+    ...(connection.accountToken ? [say(language, "removeRevokes", {})] : []),
+    ...(waiting
+      ? [say(language, "removeDropsProposals", { count: waiting, many: false })]
+      : []),
+  ];
+}
+
+/**
+ * At a conversation that has as many Companies as it works with, a request
+ * to connect one more: Iris asks once whether to remove `remove`, or the
+ * one used least recently, and connect `company` in its place, saying what
+ * the removal takes with it. The buttons remove that one, choose another,
+ * or keep things as they are; "yes" and "no" answer it too. Nothing is
+ * removed or connected until the User answers (`swapCompanies`). A Company
+ * with an approval out, whose outcome is unknown, can't be removed, and
+ * isn't offered.
+ */
+export function swapQuestion(
+  run: Run,
+  company: Nameable,
+  rest: string,
+  lab: readonly Nameable[],
+  remove?: Connection,
+): Performed {
+  const language = languageOf(run);
+  const removable = run.connections.filter((c) => !removalRefusal(c));
+  const target =
+    remove && removable.includes(remove) ? remove : leastRecent(run, removable);
+  const name = connectName(run, company.url, lab);
+  if (!target) {
+    const words = [
+      say(language, "noRoomLeft", { name, most: run.connections.length }),
+      ...(rest ? [say(language, "restDropped")] : []),
+    ].join(" ");
+    return { say: words, told: words, changed: false, trace: [] };
+  }
+  const origin = originOf(target);
+  const words = [
+    say(language, "swapAsk", {
+      name,
+      most: run.connections.length,
+      remove: companyName(target),
+      least: !remove,
+    }),
+    ...removalCosts(language, target),
+    ...(rest ? [say(language, "restAfter")] : []),
+  ].join(" ");
+  return {
+    say: words,
+    told: words,
+    changed: false,
+    trace: [],
+    choices: [
+      choice(run, { swap: { remove: origin, connect: company.url } }, lab),
+      ...(removable.length > 1
+        ? [choice(run, { swap: { connect: company.url } }, lab)]
+        : []),
+      choice(run, { keep: [origin] }, lab),
+    ],
+    ask: {
+      remove: [origin],
+      connect: company.url,
+      ...(rest ? { rest } : {}),
+    },
+  };
+}
+
+/**
+ * "Choose another": which of the conversation's Companies to remove for
+ * `company`, with a button for each that can be removed. The question is
+ * kept as the removal question is (`Removing.which`), with the Company to
+ * connect, which may be an address the User typed, and what else the
+ * message asked.
+ */
+export function swapWhich(
   run: Run,
   company: Nameable,
   lab: readonly Nameable[],
+  rest?: string,
 ): Performed {
-  const words = say(languageOf(run), "noRoomFor", {
-    name: company.name,
-    most: MAX_CONNECTIONS,
+  const language = languageOf(run);
+  const removable = run.connections.filter((c) => !removalRefusal(c));
+  const name = connectName(run, company.url, lab);
+  if (!removable.length) return swapQuestion(run, company, rest ?? "", lab);
+  const words = say(language, "swapWhich", {
+    name,
+    names: removable.map(companyName),
   });
   return {
     say: words,
     told: words,
     changed: false,
     trace: [],
-    choices: run.connections.map((c) =>
-      choice(run, { remove: [originOf(c)] }, lab),
+    choices: removable.map((c) =>
+      choice(run, { swap: { remove: originOf(c), connect: company.url } }, lab),
     ),
+    ask: {
+      remove: removable.map(originOf),
+      connect: company.url,
+      which: true,
+      ...(rest ? { rest } : {}),
+    },
+  };
+}
+
+/**
+ * The User's answer to the swap: remove the Company at `removeOrigin`,
+ * then connect `company` and ask the rest of the message there. The
+ * removal goes by the removal's own rules: unless `confirmed` (the User
+ * answered Iris's question about this very swap), a Company that is
+ * signed in or has a proposal waiting is asked about first, with what the
+ * removal takes with it; one with an approval whose outcome is unknown is
+ * refused, and nothing is connected.
+ */
+export async function swapCompanies(
+  run: Run,
+  removeOrigin: string | undefined,
+  company: Nameable,
+  rest: string,
+  confirmed: boolean,
+  lab: readonly Nameable[],
+  allowedPrivateOrigins: string[],
+): Promise<Performed> {
+  const language = languageOf(run);
+  const name = connectName(run, company.url, lab);
+  const already = connectionAt(run, company.url);
+  // Room was made, or the Company was connected, since Iris asked.
+  if (already || run.connections.length < MAX_CONNECTIONS)
+    return connect(run, [company], rest, allowedPrivateOrigins, lab);
+  // None named to remove: Iris asks which.
+  if (removeOrigin === undefined) return swapWhich(run, company, lab, rest);
+  const target = connectionAt(run, removeOrigin);
+  if (!target) return swapQuestion(run, company, rest, lab);
+  const removal = await remove(
+    run,
+    [{ url: target.url, name: companyName(target) }],
+    "",
+    true,
+    confirmed,
+    lab,
+  );
+  // Signed in there, or a proposal waits: asked first, with what it takes.
+  if (removal.ask) return swapQuestion(run, company, rest, lab, target);
+  if (!removal.changed) {
+    const words = [
+      removal.say,
+      say(language, "notConnectedThen", { names: [name] }),
+      ...(rest ? [say(language, "restDropped")] : []),
+    ].join(" ");
+    return { ...removal, say: words, told: words };
+  }
+  const added = await connect(run, [company], rest, allowedPrivateOrigins, lab);
+  return {
+    say: `${removal.say} ${added.say}`,
+    told: `${removal.told} ${added.told}`,
+    ...(added.about ? { about: added.about } : {}),
+    changed: true,
+    ...(removal.left ? { left: removal.left } : {}),
+    trace: [...removal.trace, ...added.trace],
+    ...(added.rest ? { rest: added.rest } : {}),
+    ...(added.at ? { at: added.at } : {}),
   };
 }
 
@@ -535,6 +763,7 @@ async function connect(
   companies: readonly Nameable[],
   rest: string,
   allowedPrivateOrigins: string[],
+  lab: readonly Nameable[] = [],
 ): Promise<Performed> {
   const added: Connection[] = [];
   /** What else there is to say, each a sentence. */
@@ -542,6 +771,9 @@ async function connect(
   const trace: string[] = [];
   const language = languageOf(run);
   let last: Connection | undefined;
+  /** The first Company there was no room for, and the ones named after it. */
+  let full: Nameable | undefined;
+  const after: Nameable[] = [];
   for (const company of companies) {
     const already = connectionAt(run, company.url);
     if (already) {
@@ -549,6 +781,11 @@ async function connect(
         say(language, "alreadyConnected", { name: companyName(already) }),
       );
       last = already;
+      continue;
+    }
+    if (full || run.connections.length >= MAX_CONNECTIONS) {
+      if (full) after.push(company);
+      else full = company;
       continue;
     }
     try {
@@ -593,6 +830,22 @@ async function connect(
         ]
       : [];
   });
+  if (full) {
+    // No room for it: Iris asks whether to make room, and the rest of the
+    // message waits with the question.
+    const swap = swapQuestion(run, full, rest, lab);
+    const skipped = after.length
+      ? [say(language, "notConnectedThen", { names: after.map((c) => c.name) })]
+      : [];
+    return {
+      ...swap,
+      say: [...lead, ...offers, ...notes, ...skipped, swap.say].join(" "),
+      told: [...lead, ...notes, ...skipped, swap.told].join(" "),
+      ...(last ? { about: last } : {}),
+      changed: added.length > 0,
+      trace,
+    };
+  }
   // The rest is asked of the Company the User named last, once connected.
   const carry = !!rest && !!last;
   const next = !added.length

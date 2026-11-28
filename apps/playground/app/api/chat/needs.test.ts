@@ -237,7 +237,7 @@ describe("the Juniper basket, signed in read only", () => {
     const yes = await say("sí");
     expect(model).toHaveBeenCalledTimes(1);
     expect(yes.answer.text).toBe(
-      "Usa el botón de abajo para abrir la página de Juniper Market y dar el permiso para hacer cambios. Nunca veo tu contraseña.",
+      "Abre la página de Juniper Market para dar el permiso para hacer cambios. Nunca veo tu contraseña.",
     );
     expect((yes.answer as { choices?: unknown }).choices).toEqual([
       {

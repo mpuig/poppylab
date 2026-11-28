@@ -211,6 +211,16 @@ describe("connecting a Company in the User's own language", () => {
         },
       ]);
       expect(turn.answer.text).toBe("The model's answer.");
+      // An answer about the conversation's Companies is Iris's own: no
+      // Company's label, though the turn went to Fernwick, and Fernwick
+      // isn't the last turn's Company for it.
+      expect(turn.answer.mode).toBe("own");
+      expect(turn.answer).not.toHaveProperty("from");
+      expect(run.transcript?.at(-1)).toMatchObject({
+        role: "assistant",
+        content: "The model's answer.",
+      });
+      expect(run.transcript?.at(-1)?.company).toBeUndefined();
       // Discovery of the lab's own address for it and nothing else: no
       // Session there, no sign-in started, nothing sent to Lantern.
       expect(discoveredElsewhere().map(([url]) => url)).toEqual([food]);
@@ -248,7 +258,7 @@ describe("connecting a Company in the User's own language", () => {
       /That's one for Harborline Bank, so I connected it/,
     ],
     [
-      "conéctate con Lantern Noodle Bar",
+      "muéstrame el menú de Lantern Noodle Bar",
       food,
       /Eso es cosa de Lantern Noodle Bar, así que la he conectado/,
     ],
@@ -307,10 +317,57 @@ describe("connecting a Company in the User's own language", () => {
       expect(result).toEqual({
         done: false,
         reason:
-          "Companies are connected by name, never by an address. The lab's companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light. The user can type another company's address in the address box.",
+          'Companies are connected by name, never by an address. The lab\'s companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light. The user can connect another company by giving its address in their own message ("connect to https://…").',
       });
     expect(discoveredElsewhere()).toEqual([]);
     expect(run.connections).toHaveLength(1);
+  });
+});
+
+describe("connecting one more Company than a conversation holds, in any language", () => {
+  it("asks the User, in Iris's own words after the model's, whether to make room, and changes nothing", async () => {
+    const others = [
+      "https://a.example",
+      "https://b.example",
+      "https://c.example",
+      "https://d.example",
+      "https://e.example",
+    ];
+    for (const [i, origin] of others.entries())
+      names[origin] = `Company ${"ABCDE"[i]}`;
+    const run = await conversation([power, ...others]);
+    calls(["connect_company", { action: "connect", company: "lantern" }]);
+    // The turn goes to a Company of the conversation's, as any model turn.
+    choose.mockResolvedValueOnce(power);
+    const turn = await say("conéctate con el de los noodles");
+    expect(results[0]).toMatchObject({
+      done: "swap_waits_for_the_user",
+      note: "The conversation holds as many companies as it can. Nothing was removed or connected: Iris asks the user itself, right after your answer, whether to remove one to make room. Say in one sentence that it is full; never name a button or control.",
+    });
+    expect(turn.answer.mode).toBe("own");
+    expect(turn.answer).not.toHaveProperty("from");
+    expect(turn.answer.question).toMatchObject({
+      text: "Esta conversación ya tiene 6 empresas. ¿Quito Fernwick Power & Light, la que hace más tiempo que no usas, y conecto Lantern Noodle Bar?",
+      choices: [
+        {
+          label: "Quitar Fernwick Power & Light y conectar Lantern Noodle Bar",
+          answer: { swap: { remove: power, connect: food } },
+        },
+        { label: "Elegir otra", answer: { swap: { connect: food } } },
+        {
+          label: "Mantener Fernwick Power & Light",
+          answer: { keep: [power] },
+        },
+      ],
+    });
+    expect(run.connections).toHaveLength(6);
+    expect(discoveredElsewhere()).toEqual([]);
+    // Only the User's answer makes room.
+    const done = await post({ answer: turn.answer.question.choices[0].answer });
+    expect(done.answer.text).toMatch(
+      /^He quitado Fernwick Power & Light de esta conversación\..* He conectado Lantern Noodle Bar\./,
+    );
+    expect(run.connections.map((c) => c.url)).toEqual([...others, food]);
   });
 });
 
@@ -321,10 +378,13 @@ describe("removing a Company in the User's own language", () => {
       "connect_company",
       { action: "remove", company: "Lantern Noodle Bar" },
     ]);
-    const turn = await post({ message: "treu el Lantern", company: power });
+    const turn = await post({
+      message: "pots treure el Lantern, si us plau?",
+      company: power,
+    });
     expect(results[0]).toMatchObject({
       done: "removal_waits_for_the_user",
-      note: "Nothing was removed. The user confirms or keeps it with the buttons under your answer.",
+      note: "Nothing was removed. Iris asks the user itself, right after your answer, to confirm or keep it; never name a button or control.",
     });
     expect(run.connections).toHaveLength(2);
     const question = turn.answer.question;

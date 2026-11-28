@@ -228,7 +228,7 @@ export function demoGuidedReply(companies: string[]): {
     message: example.text,
   }));
   return {
-    text: "Demo mode runs the examples below, without a model. To ask anything in your own words, press “Use your own model”.",
+    text: "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
     choices,
   };
 }

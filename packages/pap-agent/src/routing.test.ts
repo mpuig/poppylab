@@ -142,7 +142,9 @@ describe("the Company a message is for, among the lab's", () => {
       ? routed.connection.company!.document.organization.name
       : "connect" in routed
         ? `connect ${routed.connect.name}`
-        : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+        : "tooMany" in routed
+          ? `too many: ${routed.tooMany.map((c) => c.company!.document.organization.name).join(", ")}`
+          : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
   const asked: Array<{ system: string; prompt: string }> = [];
   /** A fake model that answers each question with `answer`. */
   const model =
@@ -394,8 +396,68 @@ describe("the Company a message is for, among the lab's", () => {
       },
     });
     expect(question!.system).toContain(
-      "When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them.",
+      "When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them, at most 3 of them.",
     );
+    // However many the conversation holds, a turn is with three at most:
+    // the tools it loads stay bounded. More is said so, not dropped.
+    const four = companies([juniper, harborline, lantern, fernwick], lantern);
+    const all = `${juniper} ${harborline} ${lantern} ${fernwick}`;
+    expect(
+      await turnConnection(four, "Pay my Fernwick bill.", undefined, {
+        lab,
+        ask: model(async () => all),
+      }),
+    ).toEqual({
+      tooMany: [juniper, harborline, lantern, fernwick].map((origin) =>
+        connectionAt(four, origin)!,
+      ),
+    });
+  });
+
+  it("takes a Company outside the lab by its whole name alone, never by a word it begins with, and a short follow-up for the last turn's", async () => {
+    const run = companies([lantern], lantern);
+    run.connections.unshift(connected("https://a.example", "Yes Please Pay"));
+    const outside = run.connections[0]!;
+    const onLantern = connectionAt(run, lantern);
+    for (const message of ["yes", "yes please", "Yes!"])
+      expect(
+        await turnConnection(run, message, undefined, { lab }),
+        message,
+      ).toEqual({ connection: onLantern, fallback: true });
+    // Its whole name, with no turn before to follow on from, is that one.
+    const fresh = companies([lantern]);
+    fresh.connections.unshift(outside);
+    expect(
+      await turnConnection(fresh, "Yes Please Pay", undefined, { lab }),
+    ).toEqual({ connection: outside });
+    // A word it begins with is no name of it there either.
+    expect(
+      await turnConnection(fresh, "yes", undefined, {
+        lab,
+        ask: model(async () => lantern),
+      }),
+    ).toEqual({ connection: connectionAt(fresh, lantern) });
+  });
+
+  it("is the Company a message names and nothing more, without asking the model", async () => {
+    const asked: string[] = [];
+    const ask = model(async () => {
+      asked.push("model");
+      return fernwick;
+    });
+    const run = companies([juniper, harborline, fernwick], fernwick);
+    // One of the lab's that isn't connected: connected, with nothing to ask.
+    expect(
+      await turnConnection(run, "lantern", undefined, { lab, ask }),
+    ).toEqual({ connect: at("Lantern"), alone: true });
+    // A connected one: that one, not the last turn's.
+    expect(
+      await turnConnection(run, "Harborline", undefined, { lab, ask }),
+    ).toEqual({ connection: connectionAt(run, harborline) });
+    expect(asked).toEqual([]);
+    // With more than the name, the model weighs it as before.
+    await turnConnection(run, "lantern menu please", undefined, { lab, ask });
+    expect(asked).toEqual(["model"]);
   });
 
   it.each([

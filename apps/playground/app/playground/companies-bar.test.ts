@@ -110,7 +110,7 @@ describe("the Companies bar", () => {
     expect(html).toContain("Inspect connection");
   });
 
-  it("offers the lab's other Companies, and refuses a fourth before sending", () => {
+  it("offers the lab's other Companies, and refuses a seventh before sending", () => {
     const two = bar(
       page({
         panel: "add",
@@ -124,20 +124,31 @@ describe("the Companies bar", () => {
     expect(offered).toContain("<strong>Northwind Air</strong>");
     expect(offered).not.toContain("Lantern Noodle Bar");
     expect(two).toContain("Use another address");
-    const three = bar(
+    // Every one of the lab's, and one more by its address.
+    const six = bar(
       page({
         panel: "add",
         companies: [
           at(lantern, "Lantern Noodle Bar"),
           at(harborline, "Harborline Bank"),
+          at("https://grocery.example", "Juniper Market"),
+          at("https://air.example", "Northwind Air"),
+          at("https://energy.example", "Fernwick Power & Light"),
           at("https://another.example", "Another"),
         ],
       }),
     );
-    expect(three).toContain(
-      "A conversation works with at most 3 companies. Remove one to add another.",
+    expect(six).toContain(
+      "A conversation works with at most 6 companies. Remove one to add another.",
     );
-    expect(three).not.toContain("Use another address");
+    expect(six).not.toContain("Use another address");
+    // Each of the six has its own place in the bar.
+    for (const name of [
+      "Lantern Noodle Bar",
+      "Fernwick Power &amp; Light",
+      "Another",
+    ])
+      expect(six).toContain(`<strong>${name}</strong>`);
   });
 });
 

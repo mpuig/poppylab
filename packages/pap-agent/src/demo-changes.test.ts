@@ -664,7 +664,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
   // Nothing of the Company's to show, in lines or as data.
   expect(show).not.toHaveBeenCalled();
   expect(refused).toContain("didn't send it to the Company");
-  expect(refused).toContain("asks you below for the change permission");
+  expect(refused).toContain("asks you next for the change permission");
   expect(refused).not.toContain("Request change permission");
   expect(refused).not.toContain("asked to transfer");
   expect(refused).not.toContain("until you click Approve");
@@ -677,7 +677,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
   );
   expect(held).toContain("asked to transfer $500.00");
   expect(held).toContain('"operation_id": "op_1"');
-  expect(held).toContain("until you click Approve");
+  expect(held).toContain("until you approve it");
   // Asked for again while its approval's outcome is unknown (Operations v3
   // §7): the card offers only Retry, so there is no Approve to click.
   const unknown = demoChangeReply(
@@ -687,7 +687,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
   );
   expect(unknown).toContain("asked to transfer $500.00");
   expect(unknown).toContain("its outcome is unknown");
-  expect(unknown).toContain("Retry the same approval");
+  expect(unknown).toContain("Retry that same approval");
   expect(unknown).not.toContain("until you");
   expect(unknown).not.toContain("click Approve");
 });
@@ -704,7 +704,7 @@ it("says Iris approved the change once the standing instruction did, not that it
   const text = demoChangeReply(plan, result, readable);
   const data = JSON.stringify(result);
   const waits =
-    "The Company holds a change until you click Approve. For natural-language reasoning, select a model.";
+    "The Company holds the change until you approve it. For natural-language reasoning, select a model.";
   expect(text.endsWith(waits)).toBe(true);
   // While it waits for the person, or after they approved it themselves,
   // the answer stays as it was written.
@@ -716,8 +716,14 @@ it("says Iris approved the change once the standing instruction did, not that it
   expect(now).toBe(
     `${plan.because}\n\nThe company answered:\n\nThe company held this change until it was approved:\n${summary}\n\nIris approved this change on your standing instruction, so there is nothing for you to approve. For natural-language reasoning, select a model.`,
   );
-  expect(now).not.toContain("holds a change");
-  expect(now).not.toContain("click Approve");
+  expect(now).not.toContain("holds the change");
+  expect(now).not.toContain("until you approve it");
+  // An answer stored before it was reworded is read the same way.
+  const stored = text.replace(
+    "The Company holds the change until you approve it.",
+    "The Company holds a change until you click Approve.",
+  );
+  expect(demoChangeReplyNow(stored, data, approved)).toBe(now);
   // Another operation was approved, not this answer's.
   expect(demoChangeReplyNow(text, data, (id) => id === "op_2")).toBe(text);
   // Only the demo's own sentences change, never the same words in a

@@ -47,6 +47,7 @@ import {
   companyRef,
   connectionAt,
   connectionNamed,
+  MAX_CONNECTIONS,
   newConnection,
   originOf,
 } from "./connections";
@@ -80,6 +81,7 @@ import {
   forgetLostAccount,
   recordAsked,
   recordDirect,
+  recordOwnTurn,
   recordTurn,
   shownTranscript,
   turnAccounts,
@@ -304,17 +306,34 @@ async function reply(
       return refuse(connectionNamed(within, picked));
     // A button connects a Company of the lab's and no other: an address
     // is never taken from a request as something to read. One that is
-    // connected already is answered so.
+    // connected already is answered so. A button that makes room for one
+    // connects the lab's, or the address the User typed themselves, which
+    // Iris asked about and keeps (`Run.removing`).
+    const toConnect =
+      pressed && "connect" in pressed
+        ? pressed.connect
+        : pressed && "swap" in pressed
+          ? pressed.swap.connect
+          : undefined;
+    const typedAddress =
+      held && !fresh ? held.run.removing?.connect : undefined;
     if (
-      pressed &&
-      "connect" in pressed &&
-      !lab.some((c) => originOf(c) === originOf({ url: pressed.connect })) &&
-      !connectionAt(within, pressed.connect)
+      toConnect !== undefined &&
+      !lab.some((c) => originOf(c) === originOf({ url: toConnect })) &&
+      !connectionAt(within, toConnect) &&
+      !(
+        pressed &&
+        "swap" in pressed &&
+        typedAddress !== undefined &&
+        originOf({ url: typedAddress }) === originOf({ url: toConnect })
+      )
     )
       return refuse({
         code: "invalid_answer",
         error:
-          "That button is for a company the lab doesn't list. To connect another company, type its address in the address box.",
+          pressed && "swap" in pressed
+            ? "That question is no longer open, so nothing was removed or connected. To connect that company, give its address again."
+            : "That button is for a company the lab doesn't list. To connect another company, give its address in a message.",
       });
     // A conversation with no Company yet is for a page that can show one
     // and let the User choose its Companies. A page that shows one
@@ -382,7 +401,17 @@ async function reply(
           ("remove" in pressed &&
             !!run.removing &&
             answers(run.removing, pressed.remove) &&
-            !!run.removing.rest)
+            !!run.removing.rest) ||
+          // A swap Iris asked about, with the rest of the message to ask
+          // once the Company is connected; not "Choose another" at a full
+          // conversation, which only asks which.
+          ("swap" in pressed &&
+            (pressed.swap.remove !== undefined ||
+              run.connections.length < MAX_CONNECTIONS) &&
+            !!run.removing?.connect &&
+            !!run.removing.rest &&
+            originOf({ url: run.removing.connect }) ===
+              originOf({ url: pressed.swap.connect }))
         : !typedOnly);
     if (provider === "free" && typedOnly) provider = "demo";
     if (provider === "free" && needsModel) {
@@ -487,16 +516,27 @@ async function reply(
       ? withoutTerms(modelText, brought, languageOf(run)) ||
         say(languageOf(run), "changeReady")
       : modelText;
+    // An answer about the conversation's Companies and nothing else: the
+    // model connected or removed one with Iris's tool and asked this
+    // Company nothing. It is Iris's own, as the typed request's is, and
+    // carries no Company's label.
+    const own = !!use.used && raw === undefined && !shown.length;
     // The model's context gets the two turns. The page's transcript also
     // keeps what this turn shows, to show it again after a reload.
-    recordTurn(run, connection, turn.asked, text, {
-      company: shown,
-      trace,
-      demo: turn.provider === "demo",
-      data: exact,
-      context: scope.context,
-      typed: turn.typed,
-    });
+    if (own)
+      recordOwnTurn(run, connection, turn.asked, text, {
+        context: scope.context,
+        typed: turn.typed,
+      });
+    else
+      recordTurn(run, connection, turn.asked, text, {
+        company: shown,
+        trace,
+        demo: turn.provider === "demo",
+        data: exact,
+        context: scope.context,
+        typed: turn.typed,
+      });
     run.history = run.history.slice(-10);
     // What waits for the User now, asked in the agent's own words: the
     // removal the model asked for comes first, as the typed one would.
@@ -527,10 +567,10 @@ async function reply(
               ],
             }
           : {}),
-        mode: turn.provider,
-        // The Company the turn was with: the answer came from there, and
-        // the state that follows is that Company's.
-        from,
+        // Iris's own answer is from no Company (`own`); any other is the
+        // turn's Company's: the answer came from there, and the state that
+        // follows is that Company's.
+        ...(own ? { mode: "own" } : { mode: turn.provider, from }),
         // Iris's own line from before it asked the Company, to show first.
         ...(scope.did.before ? { before: scope.did.before } : {}),
         ...turnState(connection),

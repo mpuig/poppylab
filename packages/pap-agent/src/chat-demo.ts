@@ -76,7 +76,7 @@ export async function demoReply(
           data: { request: "order_not_delivered", order_id: order },
         })
       : status;
-    text = `Protocol demo (no LLM). ${order ? `Told the Company's agent that order ${order} never arrived.` : "Asked the Company's agent for your orders first."} ${fromAgent(result)}\n\nIf the Company asks to talk with you, ${agentName()} asks you in the conversation: answer with the buttons under the question, or in words.`;
+    text = `Protocol demo (no LLM). ${order ? `Told the Company's agent that order ${order} never arrived.` : "Asked the Company's agent for your orders first."} ${fromAgent(result)}\n\nIf the Company asks to talk with you, ${agentName()} asks you in the conversation, and you can answer in words.`;
   } else if (change || aside) {
     // A change the demo can prepare comes first, whatever else the message
     // says: "for the quarterly report" in a payment is its memo, not
@@ -218,7 +218,7 @@ export async function demoReply(
       );
       text = unsent
         ? `Protocol demo (no LLM). ${unsent}`
-        : `Protocol demo (no LLM). The company answered:\n\n${show(result)}\n\n${tools.my_basket ? "Try “my basket”, “set apples in my basket to 2”, “checkout on Saturday”, “my orders”, or “my deliveries”. Basket edits and checkout are proposals only until you click Approve. Demo quantities are absolute totals, not increments." : `The demo called ${fallback}, a tool that needs no arguments.`} For natural-language reasoning, select a model.`;
+        : `Protocol demo (no LLM). The company answered:\n\n${show(result)}\n\n${tools.my_basket ? "Try “my basket”, “set apples in my basket to 2”, “checkout on Saturday”, “my orders”, or “my deliveries”. Basket edits and checkout are proposals only until you approve them. Demo quantities are absolute totals, not increments." : `The demo called ${fallback}, a tool that needs no arguments.`} For natural-language reasoning, select a model.`;
     }
   }
   return { text, raw };

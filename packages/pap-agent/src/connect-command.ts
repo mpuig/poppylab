@@ -7,7 +7,9 @@
  *
  * A Company is matched by name against the Companies it is given (the
  * lab's, and the ones the conversation is connected to), and against
- * nothing else: a name is never turned into an address.
+ * nothing else: a name is never turned into an address. An address the
+ * User types after "connect with" is taken as one, as the page's field
+ * for an address takes it, and discovery says whether a Company is there.
  *
  * In English, and in Spanish, Catalan and French only their plainest
  * wordings with a Company's name ("quita Lantern de esta conversación",
@@ -17,9 +19,10 @@
  *
  * - "connect with …", "connect to …" and "disconnect from …" are only
  *   ever meant for this (`sure`). After them a Company can be named by
- *   its name or by a plain word for the kind of company it is ("the
- *   bank"), the message can go on to ask something else, and with words
- *   that fit no Company the User is told so.
+ *   its name, by any word of it ("the noodle place"), by a plain word for
+ *   the kind of company it is ("the bank"), or by an address, the message
+ *   can go on to ask something else, and with words that fit no Company
+ *   the User is told so.
  * - "add …", "also …", "remove …", "drop …", "leave …", "… too" and the
  *   like are also what a person says to a Company about an order ("add a
  *   matcha ice cream", "remove the noodles", "leave the restaurant"). They
@@ -31,7 +34,7 @@
  * Plain data and no I/O.
  */
 import { agentName } from "./agent";
-import { namedBy, namedIn, namedPlainly, type Nameable } from "./company-names";
+import { namedBy, namedHow, namedIn, type Nameable } from "./company-names";
 
 export type ConnectCommand = {
   verb: "connect" | "remove";
@@ -75,6 +78,8 @@ const WORDINGS: Array<{
   verb: "connect" | "remove";
   sure: boolean;
   start: RegExp;
+  /** An address after these words is one, though they aren't `sure`. */
+  addresses?: true;
 }> = [
   {
     verb: "connect",
@@ -95,12 +100,14 @@ const WORDINGS: Array<{
     start: /^(?:disconnect|remove|drop|leave|stop\s+using)\s+/i,
   },
   // The plainest of the same in Spanish, Catalan and French: a name must
-  // follow, and nothing else ("añade 2 gyoza" is about an order).
+  // follow, and nothing else ("añade 2 gyoza" is about an order), or an
+  // address, which can't be about an order.
   {
     verb: "connect",
     sure: false,
+    addresses: true,
     start:
-      /^(?:con[eé]ctame\s+(?:con|a)|conecta(?:\s+(?:con|a))?|a[ñn]ade|agrega|connecta'?m\s+(?:amb|a)|connecta(?:\s+(?:amb|a))?|afegeix|connecte-moi\s+(?:[àa]|avec)|connecte(?:\s+(?:[àa]|avec))?|ajoute)\s+/i,
+      /^(?:con[eé]cta(?:me|te)\s+(?:con|a)|conecta(?:\s+(?:con|a))?|a[ñn]ade|agrega|connecta['’]?(?:m|t)\s+(?:amb|a)|connecta-(?:m|t)\s+(?:amb|a)|connecta(?:\s+(?:amb|a))?|afegeix|connecte-(?:moi|toi)\s+(?:[àa]|avec)|connecte(?:\s+(?:[àa]|avec))?|ajoute)\s+/i,
   },
   {
     verb: "remove",
@@ -153,17 +160,24 @@ function distinct(found: Nameable[]): Nameable[] {
  * whatever else is asked ("and show me the menu").
  *
  * With `sure`, a plain word for a kind of company names one too ("the
- * bank"), and so does a name inside a few first words ("the Lantern
- * restaurant"). Without it only names count, and only when nothing else
- * is asked: anything left over means the message is no request about the
- * Companies.
+ * bank"), and so do words of a name ("the noodle place") and a name
+ * inside a few first words ("the Lantern restaurant"). Without it only
+ * names count, and only when nothing else is asked: anything left over
+ * means the message is no request about the Companies. `loose` says a
+ * Company was named by words of its name only, which is less certain.
  */
 function named(words: string, pool: readonly Nameable[], sure: boolean) {
-  const fit = (text: string) =>
-    distinct((sure ? namedPlainly : namedBy)(tidy(text), pool));
+  let loose = false;
+  const fit = (text: string) => {
+    if (!sure) return distinct(namedBy(tidy(text), pool));
+    const { found, how } = namedHow(tidy(text), pool);
+    if (found.length && how === "words") loose = true;
+    return distinct(found);
+  };
   // One name can hold an "and": everything said, as one name, comes first.
   const whole = fit(words);
-  if (whole.length === 1) return { companies: whole, rest: "" };
+  if (whole.length === 1) return { companies: whole, rest: "", loose };
+  loose = false;
   const companies: Nameable[] = [];
   let left = words;
   while (left.trim()) {
@@ -188,7 +202,70 @@ function named(words: string, pool: readonly Nameable[], sure: boolean) {
   const rest = /^(?:please|thanks|thank you|now)[.!]*$/i.test(left.trim())
     ? ""
     : left.trim();
-  return companies.length && (sure || !rest) ? { companies, rest } : undefined;
+  return companies.length && (sure || !rest)
+    ? { companies, rest, loose }
+    : undefined;
+}
+
+/** The first word of some words, without the brackets or stop around it. */
+const firstWord = (words: string) =>
+  /^<?(\S+?)>?[.!?,;]*(?=\s|$)/.exec(words.trim());
+
+/**
+ * A host as a person types one: "shop.example", "shop.example:8443/menu",
+ * "127.0.0.1:8080". Not "e.g" or "i.e": a name ends in two letters or more.
+ */
+const HOST =
+  /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:[/?#]\S*)?$/i;
+
+/**
+ * Whether the words begin with an address, or with what is written as one
+ * ("javascript:…", "file:///…"): it is read as an address and nothing else,
+ * never for a name it holds ("https://bank.example" is no bank of the lab's).
+ */
+const addressFirst = (words: string) => {
+  const token = firstWord(words)?.[1] ?? "";
+  return /^[a-z][a-z0-9+.-]*:\S/i.test(token) || HOST.test(token);
+};
+
+/**
+ * An address the User typed after "connect with" ("connect to
+ * https://shop.example", "connect with shop.example"), as the page's own
+ * field for an address takes it, and what else the message asks. Only
+ * the User's words are read here, and only an address said as one:
+ * discovery then says whether there is a Company there. A name is never
+ * made into one.
+ */
+function typedAddress(words: string) {
+  const said = firstWord(words);
+  const token = said?.[1] ?? "";
+  const full = /^https?:\/\//i.test(token)
+    ? token
+    : HOST.test(token)
+      ? `https://${token}`
+      : undefined;
+  if (!full) return undefined;
+  let url: URL;
+  try {
+    url = new URL(full);
+  } catch {
+    return undefined;
+  }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password)
+    return undefined;
+  const after = words.trim().slice(said![0].length);
+  // What else is asked, in the User's words, as after a name.
+  const rest = after
+    .replace(/^\s*(?:[,;]\s*)?(?:and\s+then|and\s+also|and|then)?\s*/i, "")
+    .trim();
+  return {
+    company: { url: url.href.replace(/\/$/, ""), name: url.host },
+    rest: /^(?:please|thanks|thank you|now|por favor|si us plau|s'il (?:te|vous) pla[iî]t)?[.!]*$/i.test(
+      rest,
+    )
+      ? ""
+      : rest,
+  };
 }
 
 /** The Companies a request can name: the conversation's, then the lab's. */
@@ -234,12 +311,47 @@ export function connectCommand(
 ): ConnectCommand | undefined {
   const text = message.trim().replace(polite(), "");
   const pool = namePool(known);
-  for (const { verb, sure, start } of WORDINGS) {
+  // An address the User typed: connected as the page's field for an
+  // address connects it, by discovery. One of the Companies it knows goes
+  // by its own name.
+  const byAddress = (
+    address: NonNullable<ReturnType<typeof typedAddress>>,
+    sure: boolean,
+  ): ConnectCommand => ({
+    verb: "connect",
+    sure,
+    companies: [
+      pool.find((c) => place(c.url) === place(address.company.url)) ??
+        address.company,
+    ],
+    rest: address.rest,
+  });
+  // A message that is an address and nothing more: it can't be about an
+  // order, and is only ever meant for this.
+  const alone = addressFirst(text) ? typedAddress(text) : undefined;
+  if (alone && !alone.rest) return byAddress(alone, true);
+  for (const { verb, sure, start, addresses } of WORDINGS) {
     const begins = start.exec(text);
     if (!begins) continue;
     const words = text.slice(begins[0].length);
+    // After words for connecting, an address is read as an address, never
+    // for a name in it.
+    if (verb === "connect" && (sure || addresses) && addressFirst(words)) {
+      const address = typedAddress(words);
+      if (address) return byAddress(address, sure);
+      const said = tidy(firstWord(words)?.[1] ?? "");
+      return { verb, sure, unknown: said.slice(0, 80) };
+    }
     const found = named(words, pool, sure);
-    if (found) return { verb, sure, ...found };
+    if (found && "which" in found) return { verb, sure, which: found.which };
+    if (found)
+      return {
+        verb,
+        // A removal named by words of a name only is asked about first.
+        sure: sure && !(verb === "remove" && found.loose),
+        companies: found.companies,
+        rest: found.rest,
+      };
     if (!sure) continue;
     const said = tidy(words.split(NEXT)[0] ?? "");
     return {
@@ -271,9 +383,15 @@ export function namedCommand(
   known: Known,
 ): ConnectCommand {
   const sure = verb === "connect";
+  // A model's words are never an address, nor a name read out of one.
+  if (addressFirst(name)) {
+    const said = tidy(name);
+    return { verb, sure, unknown: said.slice(0, 80) };
+  }
   const found = named(name, namePool(known), true);
-  if (found && "which" in found) return { verb, sure, ...found };
-  if (found && !found.rest) return { verb, sure, ...found };
+  if (found && "which" in found) return { verb, sure, which: found.which };
+  if (found && !found.rest)
+    return { verb, sure, companies: found.companies, rest: "" };
   const said = tidy(name);
   return { verb, sure, unknown: NOTHING.test(said) ? "" : said.slice(0, 80) };
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_CONNECTIONS } from "../connections.ts";
 import { defineOperation } from "./operation.ts";
 import {
   companyInputSchema,
@@ -13,7 +14,7 @@ const answerMessageSchema = z
   .string()
   .max(2000)
   .refine((value) => value.trim().length > 0);
-const companiesSchema = z.array(companyInputSchema).min(1).max(3);
+const companiesSchema = z.array(companyInputSchema).min(1).max(MAX_CONNECTIONS);
 
 export const proposalRefInputSchema = z.strictObject({
   company: companyInputSchema,
@@ -30,6 +31,12 @@ export const answerInputSchema = z.union([
   z.strictObject({ connect: companyInputSchema }),
   z.strictObject({ remove: companiesSchema }),
   z.strictObject({ keep: companiesSchema }),
+  z.strictObject({
+    swap: z.strictObject({
+      connect: companyInputSchema,
+      remove: companyInputSchema.optional(),
+    }),
+  }),
   z.strictObject({ message: answerMessageSchema }),
   z.strictObject({ approve: proposalRefInputSchema }),
   z.strictObject({ decline: proposalRefInputSchema }),

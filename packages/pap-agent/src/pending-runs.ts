@@ -22,7 +22,10 @@ export function openAsk(run: Run, now = Date.now()): OpenAsk | undefined {
   if (asking && "invitation" in asking)
     return { invitation: asking.invitation };
   if (asking && "signout" in asking) return { signout: asking.signout };
-  if (run.removing) return { removing: run.removing.remove };
+  if (run.removing)
+    return run.removing.connect
+      ? { swapping: run.removing.remove }
+      : { removing: run.removing.remove };
   if (run.waiting) return { which: true };
   return undefined;
 }

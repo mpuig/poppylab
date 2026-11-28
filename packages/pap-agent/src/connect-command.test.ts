@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_SUGGESTIONS } from "./demo-examples";
 import type { Nameable } from "./company-names";
-import { connectCommand } from "./connect-command";
+import { connectCommand, namedCommand } from "./connect-command";
 import { labCompanies, nameable } from "./lab-companies";
 
 const lab: Nameable[] = labCompanies("http://localhost:3000");
@@ -86,6 +86,9 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
     ["Conecta con Harborline, por favor", "connect", "Harborline Bank"],
     ["Afegeix Northwind", "connect", "Northwind Air"],
     ["ajoute Harborline", "connect", "Harborline Bank"],
+    ["conéctate con Lantern", "connect", "Lantern Noodle Bar"],
+    ["connecta't amb Harborline", "connect", "Harborline Bank"],
+    ["connecte-toi à Northwind", "connect", "Northwind Air"],
   ])("%j: %s %s, after the User confirms", (message, verb, name) => {
     expect(connectCommand(message, { connected: [], lab })).toMatchObject({
       verb,
@@ -203,11 +206,9 @@ describe("a request to connect a Company, in words only ever meant for that", ()
   it.each([
     ["connect with Acme", "Acme"],
     ["connect to wifi please", "wifi"],
-    ["connect with food-demo.poppylab.dev", "food-demo.poppylab.dev"],
-    ["connect to https://evil.example/", "https://evil.example/"],
     ["connect with Lantern show me the menu now", "Lantern show me the menu"],
-    // What a Company sells is no name for it.
-    ["connect with noodles", "noodles"],
+    // What a Company sells is no name for it, unless it is a word of the
+    // name ("connect with noodles" is Lantern Noodle Bar).
     ["connect to flights", "flights"],
     ["connect with groceries", "groceries"],
     ["connect to electricity", "electricity"],
@@ -349,11 +350,19 @@ describe("a request to remove a Company, in the User's words", () => {
       "unknown",
       "Acme",
     ]);
-    expect(read("disconnect from the noodles", both)).toEqual([
+    expect(read("disconnect from the pizzas", both)).toEqual([
       "remove",
       "unknown",
-      "the noodles",
+      "the pizzas",
     ]);
+    // Words of a name name it, and a removal on them is asked first.
+    expect(read("disconnect from the noodles", both)).toEqual([
+      "remove",
+      "Lantern Noodle Bar",
+      "",
+    ]);
+    expect(sure("disconnect from the noodles", both)).toBe(false);
+    expect(sure("disconnect from Lantern", both)).toBe(true);
     expect(read("remove Acme", both)).toBeUndefined();
   });
 
@@ -418,5 +427,166 @@ describe("a message that is for a Company, and no request about the Companies", 
     for (const company of Object.values(DEMO_SUGGESTIONS))
       for (const phrase of [...company.open, ...company.account, company.ask])
         expect(read(phrase), phrase).toBeUndefined();
+  });
+});
+
+describe("the ways a person names one of the lab's Companies after “connect with”", () => {
+  const none = { connected: [], lab };
+  it.each([
+    // The words of a conversation that found no Company, and others like them.
+    ["the noodles bar", "Lantern Noodle Bar"],
+    ["noodle bar", "Lantern Noodle Bar"],
+    ["the noodle place", "Lantern Noodle Bar"],
+    ["lantern", "Lantern Noodle Bar"],
+    ["the one with the noodles", "Lantern Noodle Bar"],
+    ["la de los noodles", "Lantern Noodle Bar"],
+    ["noodles", "Lantern Noodle Bar"],
+    ["the bar", "Lantern Noodle Bar"],
+    ["the market", "Juniper Market"],
+    ["northwind", "Northwind Air"],
+    ["power and light", "Fernwick Power & Light"],
+    // Each kind word of the lab's, with its article, in four languages.
+    ["the grocery store", "Juniper Market"],
+    ["the supermarkets", "Juniper Market"],
+    ["el supermercado", "Juniper Market"],
+    ["el supermercat", "Juniper Market"],
+    ["le supermarché", "Juniper Market"],
+    ["l'épicerie", "Juniper Market"],
+    ["the restaurant", "Lantern Noodle Bar"],
+    ["el restaurante", "Lantern Noodle Bar"],
+    ["le restaurant", "Lantern Noodle Bar"],
+    ["the bank", "Harborline Bank"],
+    ["el banco", "Harborline Bank"],
+    ["el banc", "Harborline Bank"],
+    ["la banque", "Harborline Bank"],
+    ["the airline", "Northwind Air"],
+    ["la aerolínea", "Northwind Air"],
+    ["l'aerolínia", "Northwind Air"],
+    ["la compagnie aérienne", "Northwind Air"],
+    ["the utility", "Fernwick Power & Light"],
+    ["my energy company", "Fernwick Power & Light"],
+    ["la compañía eléctrica", "Fernwick Power & Light"],
+    ["la companyia elèctrica", "Fernwick Power & Light"],
+    ["le fournisseur d'électricité", "Fernwick Power & Light"],
+  ])("takes “connect to %s” for %s", (words, name) => {
+    expect(read(`connect to ${words}`, none)).toEqual(["connect", name, ""]);
+  });
+
+  it("asks which when several fit as well as each other", () => {
+    const twins = [
+      ...lab,
+      { url: "https://lantern-books.example", name: "Lantern Books" },
+    ];
+    expect(read("connect to lantern", { connected: [], lab: twins })).toEqual([
+      "connect",
+      "which",
+      ["Lantern Noodle Bar", "Lantern Books"],
+    ]);
+    // A word only one of them has still names that one.
+    expect(
+      read("connect to the noodle place", { connected: [], lab: twins }),
+    ).toEqual(["connect", "Lantern Noodle Bar", ""]);
+  });
+
+  it("takes them from a model's reading of any language, by the same rules", () => {
+    for (const [words, name] of [
+      ["la de los noodles", "Lantern Noodle Bar"],
+      ["el banco", "Harborline Bank"],
+      ["la aerolínea", "Northwind Air"],
+    ] as const)
+      expect(namedCommand("connect", words, none)).toMatchObject({
+        verb: "connect",
+        companies: [{ name }],
+      });
+  });
+
+  it("never makes an address of a name, and takes an address the User typed as one", () => {
+    expect(read("connect to acme", none)).toEqual([
+      "connect",
+      "unknown",
+      "acme",
+    ]);
+    expect(read("connect to https://shop.example/", none)).toEqual([
+      "connect",
+      "shop.example",
+      "",
+    ]);
+    expect(
+      connectCommand("connect with shop.example and show me the menu", none),
+    ).toMatchObject({
+      companies: [{ url: "https://shop.example", name: "shop.example" }],
+      rest: "show me the menu",
+    });
+    // The lab's own address is that Company, by its name.
+    expect(read(`connect to ${url("Lantern")}`, none)).toEqual([
+      "connect",
+      "Lantern Noodle Bar",
+      "",
+    ]);
+    // Only after words that are only ever meant for connecting, or the
+    // plainest of them in Spanish, Catalan and French.
+    expect(read("add shop.example", none)).toBeUndefined();
+    expect(read("disconnect from shop.example", none)).toEqual([
+      "remove",
+      "unknown",
+      "shop.example",
+    ]);
+    for (const no of [
+      "connect to e.g",
+      "connect to https://user:pw@shop.example",
+      "connect to javascript:alert(1)",
+      "connect to file:///etc/passwd",
+    ])
+      expect(read(no, none)?.[1], no).toBe("unknown");
+  });
+
+  it.each([
+    // The address is read as one, never for a word of the lab's in it.
+    ["connect to https://bank.example", "https://bank.example"],
+    ["connect to https://shop.example/bank", "https://shop.example/bank"],
+    ["connect to https://harborline.evil", "https://harborline.evil"],
+    ["connect to lantern.example", "https://lantern.example"],
+    ["connect with northwind.example", "https://northwind.example"],
+    ["connect to <https://shop.example>.", "https://shop.example"],
+    ["connect to http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+  ])(
+    "takes “%s” for the address %s and no Company of the lab's",
+    (message, address) => {
+      expect(connectCommand(message, none)).toEqual({
+        verb: "connect",
+        sure: true,
+        companies: [{ url: address, name: new URL(address).host }],
+        rest: "",
+      });
+    },
+  );
+
+  it.each([
+    "conecta con https://shop.example",
+    "conéctate a shop.example",
+    "connecta amb https://shop.example",
+    "connecta't amb shop.example",
+    "connecte-toi à https://shop.example",
+    "ajoute shop.example",
+    // A message that is an address and nothing more.
+    "https://shop.example",
+    "shop.example.",
+  ])("takes “%s” for that address, in any of the four languages", (message) => {
+    expect(connectCommand(message, none)).toMatchObject({
+      verb: "connect",
+      companies: [{ url: "https://shop.example", name: "shop.example" }],
+      rest: "",
+    });
+  });
+
+  it("never reads an address from a model's words, or a name out of one", () => {
+    for (const name of ["https://lantern.example", "lantern.example"])
+      expect(namedCommand("connect", name, none)).toEqual({
+        verb: "connect",
+        sure: true,
+        unknown: name,
+      });
+    // An address alone that isn't one is no request at all.
+    expect(connectCommand("javascript:alert(1)", none)).toBeUndefined();
   });
 });

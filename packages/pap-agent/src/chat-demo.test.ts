@@ -37,6 +37,6 @@ it("says where the Company's invitation to talk is answered", async () => {
   // with its own buttons: no panel sits above the message box any more.
   expect(text).not.toMatch(/above the message box/);
   expect(text).toMatch(
-    /If the Company asks to talk with you, Iris asks you in the conversation: answer with the buttons under the question, or in words\.$/,
+    /If the Company asks to talk with you, Iris asks you in the conversation, and you can answer in words\.$/,
   );
 });

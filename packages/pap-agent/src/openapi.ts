@@ -308,7 +308,15 @@ function buildSchemas(): Record<string, Schema> {
           company: "Selects an already-connected Company by origin.",
           connect: "Connects a new Company by origin URL.",
           remove: "Disconnects the listed Company origins.",
-          keep: "Keeps only the listed Company origins when replacing a full conversation.",
+          keep: "Keeps the listed Company origins: the answer to the agent's question whether to remove them, or to remove one to make room for another.",
+          swap: {
+            description:
+              "At a conversation that holds as many Companies as it can, removes `remove` and connects `connect` in its place; without `remove`, the agent asks which one to remove. `connect` is one of the lab's Companies, or the address the user typed that the agent asked about.",
+            properties: {
+              connect: "Origin URL of the Company to connect.",
+              remove: "Origin URL of the connected Company to remove for it.",
+            },
+          },
           message: "Sends a scripted prompt text as the user's turn.",
           approve: "Approves the referenced proposal.",
           decline: "Declines the referenced proposal.",

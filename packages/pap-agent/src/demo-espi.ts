@@ -223,7 +223,7 @@ export function demoEspiReply(answer: unknown, show: (v: unknown) => string) {
     error === "sign_in_required"
       ? "Sign in first; the utility's consent page asks which meters to share. "
       : error === "insufficient_scope"
-        ? `This sign-in doesn't include the ESPI-shaped scopes this needs; ${agentName()} asks you below for them. `
+        ? `This sign-in doesn't include the ESPI-shaped scopes this needs; ${agentName()} asks you next for them. `
         : error === "subscription_unknown"
           ? "This sign-in has no ESPI-shaped subscription: sign in again with Use ESPI on. "
           : "";

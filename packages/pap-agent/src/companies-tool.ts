@@ -16,10 +16,11 @@
  * the model is told that the next message can ask it.
  */
 import type { ApiTool } from "@poppy-lab/pap-client";
+import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
 import { performCommand, type Choice } from "./company-commands";
 import { namedCommand } from "./connect-command";
-import { companyName, originOf } from "./connections";
+import { companyName, MAX_CONNECTIONS, originOf } from "./connections";
 import { allowedLocalOrigins } from "./deployment";
 import { nameable } from "./lab-companies";
 import { languageOf } from "./language";
@@ -38,7 +39,7 @@ export type CompaniesUse = {
 export const newCompaniesUse = (): CompaniesUse => ({ used: false, lines: [] });
 
 /** Calls in one turn: as many as a conversation holds Companies. */
-const MOST = 3;
+const MOST = MAX_CONNECTIONS;
 
 /** An address, or anything that reads like one: never a name. */
 const ADDRESS = /:\/\/|[/\\@]|^\S+\.[a-z]{2,}(?::\d+)?$/i;
@@ -81,7 +82,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     if (ADDRESS.test(company.trim()))
       return {
         done: false,
-        reason: `Companies are connected by name, never by an address. The lab's companies are ${labNames}. The user can type another company's address in the address box.`,
+        reason: `Companies are connected by name, never by an address. The lab's companies are ${labNames}. The user can connect another company by giving its address in their own message ("connect to https://…").`,
       };
     const command = namedCommand(action, company, known());
     const done = await performCommand(
@@ -112,9 +113,11 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
         ? action === "connect"
           ? "connected"
           : "removed"
-        : done.ask
-          ? "removal_waits_for_the_user"
-          : "nothing_changed",
+        : done.ask?.connect
+          ? "swap_waits_for_the_user"
+          : done.ask
+            ? "removal_waits_for_the_user"
+            : "nothing_changed",
       // Iris's words for what happened, without a Company's own.
       what_happened: done.told,
       companies_now: connected,
@@ -123,15 +126,19 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
             note: "Discovery was read and nothing else was sent: the user is signed out there, and signing in is offered on that company's own page when a request needs their account. Its tools aren't part of this turn: the user's next message can ask it.",
           }
         : {}),
-      ...(done.ask
+      ...(done.ask?.connect
         ? {
-            note: "Nothing was removed. The user confirms or keeps it with the buttons under your answer.",
+            note: `The conversation holds as many companies as it can. Nothing was removed or connected: ${agentName()} asks the user itself, right after your answer, whether to remove one to make room. Say in one sentence that it is full; never name a button or control.`,
           }
-        : {}),
+        : done.ask
+          ? {
+              note: `Nothing was removed. ${agentName()} asks the user itself, right after your answer, to confirm or keep it; never name a button or control.`,
+            }
+          : {}),
     };
   };
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it in any language ("conéctate con …", "connecte-toi à …", "treu …"). Give the company's name as the lab or the conversation calls it, never an address. The lab's companies are ${labNames}. Connecting reads the company's public discovery and nothing else; removing only asks the user, who confirms with a button. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it in any language ("conéctate con …", "connecte-toi à …", "treu …"). Give the company's name as the lab or the conversation calls it, never an address. The lab's companies are ${labNames}. Connecting reads the company's public discovery and nothing else; removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {

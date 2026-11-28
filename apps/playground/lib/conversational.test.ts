@@ -242,7 +242,7 @@ describe("Iris asks, and the User answers in words", () => {
     const yes = await say("yes");
     expect(yes.data).toMatchObject({
       mode: "own",
-      text: "Use the button below to open Lantern Noodle Bar's own page and sign in, read only. I never see your password.",
+      text: "Open Lantern Noodle Bar's own page to sign in, read only. I never see your password.",
       choices: orders.data.question.choices,
     });
     expect(since(from)).toEqual([]);
@@ -259,7 +259,7 @@ describe("Iris asks, and the User answers in words", () => {
     });
     expect(started.status).toBe(200);
     expect(started.data.said).toBe(
-      "Lantern Noodle Bar's own page is open in a new tab. Sign in there; I never see your password.",
+      "I've opened Lantern Noodle Bar's own page. Sign in there; I never see your password.",
     );
     await consent(food, started.data.url);
     // The sign-in finished in its own tab: Iris asks, and a reload (or the
@@ -308,7 +308,7 @@ describe("Iris asks, and the User answers in words", () => {
     const history = (await reload()).history;
     expect(history.slice(-3).map((e) => e.content)).toEqual([
       "Request change permission at Lantern Noodle Bar",
-      "Lantern Noodle Bar's own page is open in a new tab for the change permission. Sign in there; I never see your password.",
+      "I've opened Lantern Noodle Bar's own page for the change permission. Sign in there; I never see your password.",
       "You're signed in at Lantern Noodle Bar. Shall I go on with “Add a matcha ice cream and move it to Sunday lunchtime”?",
     ]);
     // The button sends the request that waited, and nothing else.

@@ -188,7 +188,7 @@ describe("A standing instruction at Harborline, end to end", () => {
     const closing = "For natural-language reasoning, select a model.";
     expect(
       text.endsWith(
-        `The Company holds a change until you click Approve. ${closing}`,
+        `The Company holds the change until you approve it. ${closing}`,
       ),
     ).toBe(true);
     expect(demoChangeReplyNow(text, data, () => false)).toBe(text);
@@ -205,7 +205,7 @@ describe("A standing instruction at Harborline, end to end", () => {
         `Iris approved this change on your standing instruction, so there is nothing for you to approve. ${closing}`,
       ),
     ).toBe(true);
-    expect(approved).not.toContain("click Approve");
+    expect(approved).not.toContain("until you approve it");
     expect(op.terms).toMatchObject({
       amount_cents: 2500,
       source_balance_before_cents: expect.any(Number),

@@ -106,7 +106,7 @@ const GROUPS: {
     id: "conversations",
     title: "Conversations",
     intro:
-      "A conversation holds up to three Companies, everything said in it and every proposal. A turn answers the messages it added and the conversation as it is after them.",
+      "A conversation holds up to six Companies, everything said in it and every proposal. A turn answers the messages it added and the conversation as it is after them.",
     match: (p) =>
       p.startsWith("/api/v1/conversations") &&
       !p.endsWith("/sign-ins") &&
