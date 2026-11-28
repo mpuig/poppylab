@@ -237,7 +237,7 @@ describe("One conversation with Lantern and Harborline, end to end", () => {
     });
     expect(typed.status).toBe(200);
     expect(typed.data.text).toBe(
-      "I've connected Harborline Bank. It describes what it offers as “Fictional accounts, balances, transactions, cards, recipients, budgets, payment requests and owned-account transfers”. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.",
+      "I've connected Harborline Bank. I can help you there with balances, transactions and transfers. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.",
     );
     expect(typed.data).toMatchObject({ mode: "own" });
     expect(typed.data).not.toHaveProperty("from");

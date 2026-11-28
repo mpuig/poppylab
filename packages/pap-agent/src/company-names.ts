@@ -279,6 +279,65 @@ export function pointsAt(
 }
 
 /**
+ * How many letters differ between two words: one added, left out, changed,
+ * or two side by side swapped ("junipr", "harbrline", "lnatern").
+ */
+export function typoDistance(a: string, b: string): number {
+  const rows = [...Array(a.length + 1)].map((_, i) =>
+    [...Array(b.length + 1)].map((_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        rows[i - 1]![j]! + 1,
+        rows[i]![j - 1]! + 1,
+        rows[i - 1]![j - 1]! + cost,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        best = Math.min(best, rows[i - 2]![j - 2]! + 1);
+      rows[i]![j] = best;
+    }
+  return rows[a.length]![b.length]!;
+}
+
+/**
+ * The Company a word is a typo of: the word a Company's name begins with
+ * ("Juniper", "Harborline"), which is what a person types for it, with a
+ * letter or two wrong. One letter in a word of five letters or more, two
+ * in one of eight or more; never a word spelt right, which is for
+ * `namedBy`. Only one Company can fit: a word near two names is no typo
+ * of either, and the caller keeps its list.
+ */
+export function nearlyNamed<T extends Nameable>(
+  text: string,
+  companies: readonly T[],
+  /** The words are that name and nothing else ("the junipr"). */
+  only = false,
+): T | undefined {
+  const typed = tokens(text).filter((word) => !FILLER.has(word));
+  if (only && typed.length !== 1) return undefined;
+  const fits = companies.filter((company) =>
+    names(company)
+      .filter((name) => !isHost(name))
+      .map((name) => tokens(name)[0] ?? "")
+      .some(
+        (first) =>
+          first.length >= 5 &&
+          typed.some((word) => {
+            const apart = typoDistance(word, first);
+            return (
+              apart > 0 &&
+              Math.abs(word.length - first.length) <= 2 &&
+              apart <= (first.length >= 8 ? 2 : 1)
+            );
+          }),
+      ),
+  );
+  return fits.length === 1 ? fits[0] : undefined;
+}
+
+/**
  * The Companies a person names in answer to "Which company is this for?":
  * a name alone, or said as an answer ("for Lantern", "it's Harborline,
  * please"). Only a name counts (`namedBy`). One Company is the answer;

@@ -51,7 +51,13 @@ import { spokenText } from "./spoken";
 import { operationAccounts } from "./operation-store";
 import type { Connection, Operation, Run } from "./runtime";
 import { recordAsked, replaceGoOn } from "./transcript";
-import { readApproval, SAYS_YES, tryAgain, yesOrNo } from "./typed-answers";
+import {
+  readApproval,
+  SAYS_CONNECT,
+  SAYS_YES,
+  tryAgain,
+  yesOrNo,
+} from "./typed-answers";
 import type { Caller, Reply } from "./web";
 
 /**
@@ -65,6 +71,10 @@ import type { Caller, Reply } from "./web";
  * - `resume`: go on with the request that waited for the sign-in there.
  * - `invitation`: the Company's invitation to a Direct Conversation.
  * - `retry`: the message that failed, to ask again.
+ * - `connect`: connect this Company, one of the lab's that the request
+ *   looked like it was for or whose name was typed with a typo, and go on
+ *   with the request that waited (`asked`, "" for none). Asked once; any
+ *   other message drops it.
  */
 export type Asking =
   | { approve: ProposalRef[]; which?: true }
@@ -72,7 +82,8 @@ export type Asking =
   | { signout: string[] }
   | { resume: string }
   | { invitation: string }
-  | { retry: { asked: string; company?: string } };
+  | { retry: { asked: string; company?: string } }
+  | { connect: { company: string; asked: string } };
 
 /**
  * A question of the agent's own: its words, the words to say, its buttons,
@@ -475,6 +486,16 @@ export async function answerQuestion(
         pressed.invitation.company,
         pressed.invitation.accept,
       );
+    // The button of Iris's question whether to connect a Company: the
+    // request that waited goes on there once it is connected.
+    if (
+      "connect" in pressed &&
+      open &&
+      "connect" in open &&
+      originOf({ url: pressed.connect }) ===
+        originOf({ url: open.connect.company })
+    )
+      offered(turn, open.connect);
     dropResume(run, open);
     return undefined;
   }
@@ -642,6 +663,27 @@ export async function answerQuestion(
     if (answer) return invitation(turn, open.invitation, answer === "yes");
     return undefined;
   }
+  if (open && "connect" in open) {
+    const answer = yesOrNo(written, SAYS_CONNECT);
+    if (answer === "yes") offered(turn, open.connect);
+    if (answer === "no")
+      return says(
+        turn,
+        undefined,
+        [
+          say(languageOf(run), "notConnectedThen", {
+            names: [
+              turn.lab.find(
+                (c) => originOf(c) === originOf({ url: open.connect.company }),
+              )?.name ?? nameFor(run, originOf({ url: open.connect.company })),
+            ],
+          }),
+          ...(open.connect.asked ? [say(languageOf(run), "restDropped")] : []),
+        ].join(" "),
+        said,
+      );
+    return undefined;
+  }
   if (open && "retry" in open) {
     if (!tryAgain(written)) return undefined;
     turn.asked = open.retry.asked;
@@ -652,6 +694,15 @@ export async function answerQuestion(
     return undefined;
   }
   return undefined;
+}
+
+/**
+ * The User said yes to Iris's question whether to connect a Company: the
+ * turn connects it (`chooseCompany`) and asks the request that waited
+ * there, the User's own words of an earlier message.
+ */
+function offered(turn: HeldTurn, offer: { company: string; asked: string }) {
+  turn.offer = offer;
 }
 
 /** The one example of the demo's that is for two Companies at once. */
@@ -1317,5 +1368,12 @@ export function withoutModel(
   if (open && ("signin" in open || "signout" in open || "invitation" in open))
     if (yesOrNo(written, Object.values(SAYS_YES).flat())) return true;
   if (open && "resume" in open && yesOrNo(written) === "no") return true;
+  // Whether to connect a Company: a no, or a yes with no request waiting,
+  // needs no model.
+  if (open && "connect" in open) {
+    const answer = yesOrNo(written, SAYS_CONNECT);
+    if (answer === "no" || (answer === "yes" && !open.connect.asked))
+      return true;
+  }
   return commands(written);
 }

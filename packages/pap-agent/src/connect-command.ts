@@ -34,7 +34,13 @@
  * Plain data and no I/O.
  */
 import { agentName } from "./agent";
-import { namedBy, namedHow, namedIn, type Nameable } from "./company-names";
+import {
+  namedBy,
+  namedHow,
+  namedIn,
+  nearlyNamed,
+  type Nameable,
+} from "./company-names";
 
 export type ConnectCommand = {
   verb: "connect" | "remove";
@@ -53,8 +59,11 @@ export type ConnectCommand = {
     }
   /** The words fit several Companies: the User is asked which. */
   | { which: Nameable[] }
-  /** The words fit none; "" when the message names nothing at all. */
-  | { unknown: string }
+  /**
+   * The words fit none; "" when the message names nothing at all. `near`:
+   * the one Company they are a typo of ("Junipr"), to ask about.
+   */
+  | { unknown: string; near?: Nameable }
 );
 
 /**
@@ -64,8 +73,9 @@ export type ConnectCommand = {
 const polite = () => {
   const name = agentName().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(
-    String.raw`^(?:(?:hey|hi|hello|ok|okay)[,!]?\s+)?(?:${name}[,:]?\s+)?` +
-      String.raw`(?:please\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?|i(?:'d|’d| would)\s+like\s+(?:you\s+)?to\s+|i\s+want\s+(?:you\s+)?to\s+|let(?:'|’)?s\s+)?`,
+    String.raw`^[¿¡]?(?:(?:hey|hi|hello|ok|okay|hola|vale|bonjour|salut)[,!]?\s+)?(?:${name}[,:]?\s+)?` +
+      String.raw`(?:(?:please|por\s+favor|porfa|si\s+us\s+plau|s['’]il\s+(?:te|vous)\s+pla[iî]t)[,:]?\s+)?` +
+      String.raw`(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|i(?:'d|’d| would)\s+like\s+(?:you\s+)?to\s+|i\s+want\s+(?:you\s+)?to\s+|let(?:'|’)?s\s+|(?:me\s+)?(?:puedes|podr[ií]as|pots|podries|peux[- ]tu|pouvez[- ]vous|tu\s+peux|vous\s+pouvez)\s+|(?:quiero|vull|je\s+veux|j['’]aimerais)\s+(?:que\s+)?)?`,
     "i",
   );
 };
@@ -107,19 +117,42 @@ const WORDINGS: Array<{
     sure: false,
     addresses: true,
     start:
-      /^(?:con[eé]cta(?:me|te)\s+(?:con|a)|conecta(?:\s+(?:con|a))?|a[ñn]ade|agrega|connecta['’]?(?:m|t)\s+(?:amb|a)|connecta-(?:m|t)\s+(?:amb|a)|connecta(?:\s+(?:amb|a))?|afegeix|connecte-(?:moi|toi)\s+(?:[àa]|avec)|connecte(?:\s+(?:[àa]|avec))?|ajoute)\s+/i,
+      /^(?:con[eé]cta(?:me|te)\s+(?:con|a)|conecta(?:r|rte)?(?:\s+(?:con|a))?|a[ñn]ade|a[ñn]adir|agrega(?:r)?|connecta['’]?(?:m|t)\s+(?:amb|a)|connecta-(?:m|t)\s+(?:amb|a)|connecta(?:r)?(?:\s+(?:amb|a))?|afegeix|afegir|connecte-(?:moi|toi)\s+(?:[àa]|avec)|connecte(?:r)?(?:\s+(?:[àa]|avec))?|ajoute(?:r)?)\s+/i,
   },
   {
     verb: "remove",
     sure: false,
     start:
-      /^(?:quita|elimina|desconecta|saca|treu|desconnecta|retire|supprime|enl[èe]ve|d[ée]connecte)\s+/i,
+      /^(?:quita(?:r)?|elimina(?:r)?|desconecta(?:r)?|saca(?:r)?|treu(?:re)?|desconnecta(?:r)?|retire(?:r)?|supprime(?:r)?|enl[èe]ve(?:r)?|d[ée]connecte(?:r)?)\s+/i,
   },
 ];
 
+/** The verbs after which a kind of company names one: they only ever add. */
+const KINDS_AFTER =
+  /^(?:add|a[ñn]ad|agreg|conect(?:a|ar)\b|connect(?:a|ar)?\s(?!(?:me|us)\b)|connecte(?:r)?\s|afeg|ajout)/i;
+
 /** Where one thing asked for ends and the next begins. */
 const NEXT =
-  /\s*(?:[,;]\s*and\s+then\s+|[,;]\s*and\s+also\s+|[,;]\s*and\s+|[,;]\s*then\s+|\s+and\s+then\s+|\s+and\s+also\s+|\s+and\s+|\s+then\s+|[,;.!?]\s+)/i;
+  /\s*(?:[,;]?\s+(?:and|y|e|i|et)\s+(?:then|also|luego|despu[eé]s|tambi[eé]n|despr[eé]s|tamb[eé]|ensuite|puis|aussi)\s+|[,;]?\s+(?:and|y|e|i|et)\s+|[,;]\s*(?:then|luego|despu[eé]s|despr[eé]s|ensuite|puis)\s+|\s+(?:then|luego|despu[eé]s|despr[eé]s|ensuite|puis)\s+|[,;.!?]\s+)/i;
+
+/**
+ * Manners and nothing else, in the four languages: "…, please", "…, por
+ * favor", "…, si us plau", "…, merci".
+ */
+const MANNERS =
+  /^(?:please|thanks|thank you|now|por favor|porfa|gracias|ya|si us plau|gr[aà]cies|ara|s'il (?:te|vous) pla[iî]t|merci|maintenant)[.!]*$/i;
+
+/** "also", said after the verb: "añade también el banco". */
+const ALSO = /^(?:also|too|tambi[eé]n|tamb[eé]|aussi)\s+/i;
+
+/**
+ * What else a message asks after the Companies it connects, in words that
+ * can only be a request to Iris ("y dime mi saldo", "and show me the
+ * menu", "et montre-moi le solde"): never more of an order ("and an iced
+ * tea", "et le menu").
+ */
+const ASKS =
+  /^(?:(?:tell|show|give|get|find|check|read|look|see|what|whats|what's|how|when|where|which|who|is|are|do|does|can|could|dime|dinos|mu[eé]strame|ens[eé][ñn]ame|mira|consulta|revisa|busca|qu[eé]|cu[aá]nto|cu[aá]nta|cu[aá]l|cu[aá]ndo|d[oó]nde|c[oó]mo|digues|digue'?m|mostra'?m|ensenya'?m|quin|quina|quant|quan|on|com|dis-moi|dites-moi|montre-moi|montrez-moi|regarde|v[eé]rifie|quel|quelle|combien|quand|o[uù]|comment)\b|[¿?])/i;
 
 /** "a company", "another one": the message names nothing. */
 const NOTHING =
@@ -130,8 +163,9 @@ const tidy = (words: string) =>
   words
     .trim()
     .replace(/[.!?]+$/, "")
+    .replace(/[,;]?\s*[?]+$/, "")
     .replace(
-      /\s+(?:please|too|as well|now|for me|por favor|si us plau|s'il (?:te|vous) pla[iî]t)$/i,
+      /[,;]?\s+(?:please|too|as well|now|for me|thanks|thank you|por favor|porfa|gracias|tambi[eé]n|si us plau|gr[aà]cies|tamb[eé]|s'il (?:te|vous) pla[iî]t|merci|aussi)$/i,
       "",
     )
     // "… from this conversation", "… de esta conversación".
@@ -166,11 +200,20 @@ function distinct(found: Nameable[]): Nameable[] {
  * means the message is no request about the Companies. `loose` says a
  * Company was named by words of its name only, which is less certain.
  */
-function named(words: string, pool: readonly Nameable[], sure: boolean) {
+function named(
+  words: string,
+  pool: readonly Nameable[],
+  sure: boolean,
+  /** A plain word for a kind of company names one too ("añade el banco"). */
+  kinds = false,
+  /** What follows can be a request to Iris ("y dime mi saldo"). */
+  more = false,
+) {
   let loose = false;
   const fit = (text: string) => {
-    if (!sure) return distinct(namedBy(tidy(text), pool));
+    if (!sure && !kinds) return distinct(namedBy(tidy(text), pool));
     const { found, how } = namedHow(tidy(text), pool);
+    if (!sure && how === "words") return [];
     if (found.length && how === "words") loose = true;
     return distinct(found);
   };
@@ -199,10 +242,8 @@ function named(words: string, pool: readonly Nameable[], sure: boolean) {
     left = next ? left.slice(next.index + next[0].length) : "";
   }
   // "…, please" asks for nothing else.
-  const rest = /^(?:please|thanks|thank you|now)[.!]*$/i.test(left.trim())
-    ? ""
-    : left.trim();
-  return companies.length && (sure || !rest)
+  const rest = MANNERS.test(tidy(left)) || !tidy(left) ? "" : left.trim();
+  return companies.length && (sure || !rest || (more && ASKS.test(rest)))
     ? { companies, rest, loose }
     : undefined;
 }
@@ -333,7 +374,7 @@ export function connectCommand(
   for (const { verb, sure, start, addresses } of WORDINGS) {
     const begins = start.exec(text);
     if (!begins) continue;
-    const words = text.slice(begins[0].length);
+    const words = text.slice(begins[0].length).replace(ALSO, "");
     // After words for connecting, an address is read as an address, never
     // for a name in it.
     if (verb === "connect" && (sure || addresses) && addressFirst(words)) {
@@ -342,7 +383,14 @@ export function connectCommand(
       const said = tidy(firstWord(words)?.[1] ?? "");
       return { verb, sure, unknown: said.slice(0, 80) };
     }
-    const found = named(words, pool, sure);
+    // "add the bank": after a verb that only ever adds, the plain word for
+    // a kind of company names one. Never after "connect me to", which is
+    // also said of a person ("connect me to the restaurant").
+    const kinds =
+      verb === "connect" &&
+      !sure &&
+      KINDS_AFTER.test(begins[0].replace(/^(?:also\s+)/i, ""));
+    const found = named(words, pool, sure, kinds, verb === "connect");
     if (found && "which" in found) return { verb, sure, which: found.which };
     if (found)
       return {
@@ -354,11 +402,7 @@ export function connectCommand(
       };
     if (!sure) continue;
     const said = tidy(words.split(NEXT)[0] ?? "");
-    return {
-      verb,
-      sure,
-      unknown: NOTHING.test(said) ? "" : said.slice(0, 80),
-    };
+    return unknownName(verb, sure, said, pool);
   }
   // "Harborline too": a Company's name and nothing else.
   const too = /^(.+?)\s+(?:too|as well)[.!]?$/i.exec(text);
@@ -392,6 +436,23 @@ export function namedCommand(
   if (found && "which" in found) return { verb, sure, which: found.which };
   if (found && !found.rest)
     return { verb, sure, companies: found.companies, rest: "" };
-  const said = tidy(name);
-  return { verb, sure, unknown: NOTHING.test(said) ? "" : said.slice(0, 80) };
+  return unknownName(verb, sure, tidy(name), namePool(known));
+}
+
+/** Words that name no Company, and the one they are a typo of, if one. */
+function unknownName(
+  verb: "connect" | "remove",
+  sure: boolean,
+  said: string,
+  pool: readonly Nameable[],
+): ConnectCommand {
+  if (NOTHING.test(said)) return { verb, sure, unknown: "" };
+  const near =
+    said.split(/\s+/).length <= 4 ? nearlyNamed(said, pool) : undefined;
+  return {
+    verb,
+    sure,
+    unknown: said.slice(0, 80),
+    ...(near ? { near } : {}),
+  };
 }

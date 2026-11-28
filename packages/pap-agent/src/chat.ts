@@ -9,6 +9,7 @@ import {
   needTool,
   signsIn,
 } from "./account-needs";
+import { accountCommand } from "./account-command";
 import { accountNote } from "./account-permissions";
 import {
   answerStream,
@@ -356,7 +357,11 @@ async function reply(
     // What the User typed, and nothing else, says the language the agent's
     // own lines are in: never a button's label, a Company's words or a
     // model's answer. Before the label, which is in that language.
-    if (!pressed) noteLanguage(run, request.written);
+    if (!pressed)
+      noteLanguage(
+        run,
+        ownWords(run, request.written, lab, body.companies === true),
+      );
     const message = pressed ? answerLabel(run, pressed, lab) : request.written;
     if (!pressed) run.title ??= message.trim().slice(0, 80);
     if (run.calls >= 20)
@@ -398,6 +403,13 @@ async function reply(
         ? ("company" in pressed && !!run.waiting) ||
           // The request that waited for a sign-in, asked now.
           "resume" in pressed ||
+          // The request that waited for Iris to connect its Company.
+          ("connect" in pressed &&
+            !!open &&
+            "connect" in open &&
+            !!open.connect.asked &&
+            originOf({ url: pressed.connect }) ===
+              originOf({ url: open.connect.company })) ||
           ("remove" in pressed &&
             !!run.removing &&
             answers(run.removing, pressed.remove) &&
@@ -660,6 +672,34 @@ async function reply(
     if (free) await free.settle().catch(() => {});
     active--;
   }
+}
+
+/**
+ * The words of the User's message that say which language they write in.
+ * A command's own fixed words ("connect with", "sign out of") and a
+ * Company's name say nothing once the conversation has a language: "connect
+ * with Fernwick" in a Spanish conversation keeps Iris's lines in Spanish,
+ * and only what else the message asks is read. The first message of a
+ * conversation is read whole.
+ */
+function ownWords(
+  run: Run,
+  written: string,
+  lab: ReturnType<typeof labCompanies>,
+  companies: boolean,
+) {
+  const begun =
+    run.language !== undefined ||
+    run.history.length > 0 ||
+    (run.transcript?.length ?? 0) > 0;
+  if (!begun) return written;
+  const named = run.connections.map((c) => nameable(c, lab));
+  if (accountCommand(written, named)) return "";
+  const command = companies
+    ? connectCommand(written, { connected: named, lab })
+    : undefined;
+  if (!command) return written;
+  return "rest" in command ? command.rest : "";
 }
 
 /**
