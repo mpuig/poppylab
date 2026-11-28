@@ -282,6 +282,7 @@ type Pending = {
   invitation: string;
   signOut: string;
   remove: string;
+  swap: string;
   which: string;
 };
 
@@ -303,6 +304,7 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     invitation: "Answer the invitation to talk with it directly",
     signOut: "Say whether to sign out",
     remove: "Say whether to remove it from the conversation",
+    swap: "Say whether to remove a company to make room for another",
     which: "Say which company your request is for",
   },
   es: {
@@ -321,6 +323,7 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     invitation: "Responde a la invitación a hablar directamente",
     signOut: "Di si cierro la sesión",
     remove: "Di si la quito de la conversación",
+    swap: "Di si quito una empresa para hacer sitio a otra",
     which: "Di para qué empresa es tu petición",
   },
   ca: {
@@ -344,6 +347,7 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     invitation: "Respon la invitació a parlar-hi directament",
     signOut: "Digues si tanco la sessió",
     remove: "Digues si la trec de la conversa",
+    swap: "Digues si trec una empresa per fer lloc a una altra",
     which: "Digues per a quina empresa és la teva petició",
   },
   fr: {
@@ -368,6 +372,7 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     invitation: "Répondez à l'invitation à lui parler directement",
     signOut: "Dites s'il faut vous déconnecter",
     remove: "Dites s'il faut la retirer de la conversation",
+    swap: "Dites s'il faut retirer une entreprise pour en ajouter une autre",
     which: "Dites pour quelle entreprise est votre demande",
   },
 };

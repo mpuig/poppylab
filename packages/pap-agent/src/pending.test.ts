@@ -198,6 +198,10 @@ describe("what waits for the User", () => {
       "Di para qué empresa es tu petición",
     ]);
     expect(say("ca")[0]).toBe("Aprova o rebutja el canvi de $88.00");
+    expect(
+      pendingItems("c1", company, { swapping: [food.origin] }, now, "es").at(-1)
+        ?.text,
+    ).toBe("Di si quito una empresa para hacer sitio a otra");
     expect(say("fr")[0]).toBe("Approuvez ou refusez la modification de $88.00");
     expect(
       proposalText(

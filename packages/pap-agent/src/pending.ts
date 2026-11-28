@@ -196,7 +196,7 @@ export function pendingItems(
       conversation,
       kind: "question",
       ...(named.length === 1 ? { company: named[0]! } : {}),
-      text: "Say whether to remove a company to make room for another",
+      text: words.swap,
     });
   }
   if (ask && "which" in ask)
