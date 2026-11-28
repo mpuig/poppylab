@@ -126,6 +126,7 @@ The Poppy Lab Companies use two **local experimental OpenAPI annotations**, not 
 
 - `x-poppy-scopes` declares required account scopes for a tool.
 - `x-poppy-proposal: true` plus a declared HTTP 202 response identifies an endpoint that only proposes an operation.
+- `x-poppy-change-scope: "recurring"` on a proposal says it changes every occurrence from now on (a recurring delivery's day), never just one. The tool then takes `user_asked_for` (`every_occurrence` or `one_occurrence`), which is never sent to the Company: for a request about one occurrence nothing is sent, and the model is told to say the change is broader and ask first.
 
 Metadata alone never authorizes POST. The runtime independently allows proposal POSTs only for the exact configured Juniper, Lantern, Harborline, Northwind and Fernwick origins and the three exact PAP Sandbox example origins; other Companies’ POST tools are omitted even if their schemas claim proposal support. The Sandbox’s singular scope annotation/DPoP security scopes and HTTP 202 Operations response declaration are also recognized. See pap-sandbox.md for that compatibility profile and public-identity setup. A trusted Company must actually enforce its proposal-only contract. Checking a response after an unsafe write would not undo it; the adapter is not a sandbox for arbitrary Company writes.
 

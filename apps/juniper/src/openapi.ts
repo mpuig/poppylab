@@ -21,12 +21,15 @@ const proposal = (
   operationId: string,
   summary: string,
   properties: Record<string, unknown>,
+  /** A change to every occurrence from now on: the recurring delivery. */
+  recurring = false,
 ) => ({
   post: {
     operationId,
     summary,
     "x-poppy-scopes": ["poppy:read", "poppy:write"],
     "x-poppy-proposal": true,
+    ...(recurring ? { "x-poppy-change-scope": "recurring" } : {}),
     requestBody: {
       required: true,
       content: {
@@ -86,11 +89,13 @@ export const accountPaths = {
     "propose_delivery_item_quantity",
     "Propose setting absolute recurring weekly delivery quantity; 0 removes it. Read my_deliveries first. Does not alter basket or past orders.",
     quantities,
+    true,
   ),
   "/api/account/delivery-change": proposal(
     "propose_delivery_change",
-    "Propose a new recurring delivery day.",
+    "Propose a new day for the recurring weekly delivery: every week's delivery moves. There is no change for a single week.",
     { day },
+    true,
   ),
   "/api/account/checkout": proposal(
     "propose_checkout",
