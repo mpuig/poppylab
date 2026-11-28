@@ -236,6 +236,21 @@ function parameterOf(spec: Record<string, unknown>, p: unknown) {
   return obj(target) && target.$ref === undefined ? target : undefined;
 }
 
+/** The model's own field on a change to every occurrence: never sent. */
+const ASKED_FOR = "user_asked_for";
+const ASKED_FOR_SCHEMA: Schema = {
+  type: "string",
+  enum: ["every_occurrence", "one_occurrence"],
+};
+const RECURRING_NOTE =
+  "It changes every occurrence from now on, never just one: set user_asked_for to what the user asked to change, every occurrence or one (one date, one week).";
+/** A change to every occurrence the user didn't ask for: what the model is told. */
+const BROADER_THAN_ASKED = {
+  status: "not_sent",
+  reason: "broader_than_asked",
+  note: "Nothing was sent or proposed: this change applies to every occurrence from now on, and the user asked about one. Say plainly that this Company only offers that broader change, and ask whether they want it; ask for no permission and propose nothing until they say so.",
+};
+
 export function openApiTools(
   spec: unknown,
   specUrl: string,
@@ -437,8 +452,18 @@ export function openApiTools(
           scopes.length > 16
         )
           throw Error("Invalid scopes");
+        // A change the Company marks as one to every occurrence from now
+        // on (a recurring setting): the model says what the user asked to
+        // change, and a request about one occurrence is never sent.
+        const recurring =
+          method === "post" && op["x-poppy-change-scope"] === "recurring";
+        if (recurring) {
+          if (properties[ASKED_FOR]) throw Error("Parameter collision");
+          properties[ASKED_FOR] = ASKED_FOR_SCHEMA;
+          required.push(ASKED_FOR);
+        }
         tools[id] = {
-          description: `${String(op.summary ?? id).slice(0, 400)}${method === "post" ? " Proposal only. User must approve in the playground; never claim execution." : ""}`,
+          description: `${String(op.summary ?? id).slice(0, 400)}${recurring ? ` ${RECURRING_NOTE}` : ""}${method === "post" ? " Proposal only. User must approve in the playground; never claim execution." : ""}`,
           schema: {
             type: "object",
             properties,
@@ -460,6 +485,10 @@ export function openApiTools(
               if (/[/%\\]/.test(v) || v === "." || v === "..")
                 throw Error("Unsafe path argument");
               route = route.replaceAll(`{${p.name}}`, encodeURIComponent(v));
+            }
+            if (recurring && input[ASKED_FOR] !== "every_occurrence") {
+              options.trace(`${id} · broader than asked · nothing sent`);
+              return BROADER_THAN_ASKED;
             }
             const target = new URL(base.toString().replace(/\/$/, "") + route);
             if (target.origin !== base.origin || blocked(target.pathname))
