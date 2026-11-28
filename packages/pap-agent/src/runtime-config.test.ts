@@ -1,6 +1,15 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkersAiBinding } from "@poppy-lab/llm-adapters/server";
-import { createIdentity } from "@poppy-lab/pap-client";
+import {
+  configureRetryStore,
+  createIdentity,
+  ProtocolError,
+  vault,
+  type RetryState,
+} from "@poppy-lab/pap-client";
 import { accountBackend } from "./account-store";
 import { agentName } from "./agent";
 import { configuredAgentOrigin, identity, operatorKey } from "./agent-keys";
@@ -584,16 +593,41 @@ describe("request-scoped runtime configuration", () => {
     expect(firstChunk.value).toBe("StreamOne|https://one.example");
   });
 
-  it("initializes Retry-After persistence before the first discovery request after restart", async () => {
-    resetRetryStoreForTest();
-    const papClient = await import("@poppy-lab/pap-client");
-    const spy = vi.spyOn(papClient, "configureRetryStore");
-    const discoverSpy = vi
-      .spyOn(papClient, "discoverCompany")
-      .mockRejectedValueOnce(new Error("stop-after-check"));
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("VITEST", "");
+  it("initializes Retry-After persistence before the first discovery request after restart and holds back a persisted cooldown", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "poppy-retry-restart-"));
+    const origin = "http://127.0.0.1:49999";
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     try {
+      vi.stubEnv("POPPY_STATE_DIR", dir);
+      // Persist an active Retry-After cooldown on disk before restart.
+      vi.stubEnv("NODE_ENV", "development");
+      const saved = vault<RetryState>(
+        "retry-after",
+        () => ({ until: 0, entries: [] }),
+        dir,
+      );
+      saved.value.entries = [[origin, Date.now() + 60_000]];
+      saved.save();
+
+      // Simulate restart: clear in-memory cooldowns and lazy init state.
+      configureRetryStore({ value: { until: 0, entries: [] }, save() {} });
+      resetRetryStoreForTest();
+
+      // First call while NODE_ENV=test must NOT latch ensureRetryStore.
+      const { ensureRetryStore, outgoingProtocolRequest } =
+        await import("./transport");
+      vi.stubEnv("NODE_ENV", "test");
+      ensureRetryStore();
+
+      // Now run in Node development: first outgoing operation is discovery,
+      // which must load the persisted cooldown and hold the request back
+      // with rate_limited without touching the network.
+      vi.stubEnv("NODE_ENV", "development");
+      vi.stubEnv("VITEST", "");
+      fetchSpy.mockImplementation(async () => {
+        throw new Error("fetch must not be called during persisted cooldown");
+      });
+
       const { connectCompany } = await import("./connecting");
       const run = {
         protocol: "1.0" as const,
@@ -604,20 +638,30 @@ describe("request-scoped runtime configuration", () => {
         busy: false,
         expires: Date.now() + 60000,
       };
-      await expect(
-        runWithAgentRuntime({ serving: true }, () =>
-          connectCompany(run, "https://company.example", []),
-        ),
-      ).rejects.toThrow("stop-after-check");
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(discoverSpy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.invocationCallOrder[0]!).toBeLessThan(
-        discoverSpy.mock.invocationCallOrder[0]!,
+      const discoveryError = await runWithAgentRuntime(
+        { serving: true, localOrigins: [origin] },
+        () => connectCompany(run, origin, [origin]),
+      ).catch((e: unknown) => e);
+      expect(discoveryError).toBeInstanceOf(Error);
+      expect((discoveryError as Error).message).toMatch(
+        /HTTP 429 \(rate_limited\)/,
       );
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Outgoing protocolRequest wrapper also enforces the persisted cooldown.
+      const protoError = await runWithAgentRuntime(
+        { serving: true, localOrigins: [origin] },
+        () => outgoingProtocolRequest(`${origin}/api/account`),
+      ).catch((e: unknown) => e);
+      expect(protoError).toBeInstanceOf(ProtocolError);
+      expect((protoError as ProtocolError).status).toBe(429);
+      expect((protoError as ProtocolError).code).toBe("rate_limited");
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
-      spy.mockRestore();
-      discoverSpy.mockRestore();
+      fetchSpy.mockRestore();
+      configureRetryStore({ value: { until: 0, entries: [] }, save() {} });
       resetRetryStoreForTest();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

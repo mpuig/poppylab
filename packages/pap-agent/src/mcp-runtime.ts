@@ -1,15 +1,10 @@
-import {
-  mcpRequest,
-  mcpResourcePolicy,
-  mcpTools,
-  protocolRequest,
-} from "@poppy-lab/pap-client";
+import { mcpRequest, mcpResourcePolicy, mcpTools } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
 import { allowedLocalOrigins } from "./deployment";
 import type { Connection } from "./run-types";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import { sessionHeaders } from "./session";
-import { ensureRetryStore } from "./transport";
+import { outgoingProtocolRequest } from "./transport";
 import { UserFacingError } from "./user-error";
 
 /** MCP over Streamable HTTP with a local read-only allowlist (signed out). */
@@ -18,7 +13,6 @@ export async function mcpConnect(
   url: string,
   trace: string[],
 ) {
-  ensureRetryStore();
   const profile = companyProfile(connection.company!);
   const snapshot = activeAgentRuntime();
   let policies: unknown;
@@ -62,7 +56,7 @@ export async function mcpConnect(
     metadataUrl.search = "";
     metadataUrl.hash = "";
     mcpResourcePolicy(
-      await protocolRequest(metadataUrl.href, {}, [...allowedLocalOrigins()]),
+      await outgoingProtocolRequest(metadataUrl.href),
       url,
       profile.issuer,
     );

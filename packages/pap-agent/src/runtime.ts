@@ -1,8 +1,6 @@
 import {
-  discoverCompany,
   extensionsHeader,
   POPPY_VERSION,
-  protocolRequest,
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import { companyProfile, FDX_EXTENSION } from "@poppy-lab/pap-core";
@@ -22,7 +20,7 @@ import {
   type CompanyEntry,
   type DirectAction,
 } from "./conversations";
-import { allowedLocalOrigins, proposalsAllowed } from "./deployment";
+import { proposalsAllowed } from "./deployment";
 import { espiConnect } from "./espi-runtime";
 import { fdxConnect, fdxShaped, under } from "./fdx-runtime";
 import { mcpConnect } from "./mcp-runtime";
@@ -34,7 +32,11 @@ import {
   espiEntry,
   fdxEntry,
 } from "./session";
-import { ensureRetryStore, papRequest } from "./transport";
+import {
+  outgoingDiscoverCompany,
+  outgoingProtocolRequest,
+  papRequest,
+} from "./transport";
 import { UserFacingError } from "./user-error";
 
 // Each part of the runtime is a module of its own. This one connects a
@@ -121,10 +123,7 @@ export async function connect(
   shown: CompanyEntry[] = [],
   addressed?: Addressed,
 ): Promise<Record<string, ApiTool>> {
-  ensureRetryStore();
-  const company = await discoverCompany(connection.url, {
-    allowedPrivateOrigins: [...allowedLocalOrigins()],
-  });
+  const company = await outgoingDiscoverCompany(connection.url);
   connection.company = company;
   const profile = companyProfile(company);
   await ensureSession(connection);
@@ -145,7 +144,7 @@ export async function connect(
       if (item.type !== "openapi") continue;
       const described = under(item.url, listed.base_url)
         ? undefined
-        : await protocolRequest(item.url, {}, [...allowedLocalOrigins()]);
+        : await outgoingProtocolRequest(item.url);
       if (described === undefined || fdxShaped(described, item.url, listed)) {
         trace.push(
           `Not loading ${new URL(item.url).pathname} as API tools · FDX-shaped (${FDX_EXTENSION}), native adapter only`,

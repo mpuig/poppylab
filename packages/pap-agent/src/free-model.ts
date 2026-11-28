@@ -5,8 +5,8 @@
  * it only past Cloudflare Turnstile and within the limits below; any other
  * turn asked of it runs in demo mode, with one line that says why.
  *
- * Configuration: the binding, named by the channel with
- * `configureFreeModel` (on Workers it exists only while a request is
+ * Configuration: the binding, supplied by the channel in `freeModel.binding`
+ * via `configureAgentRuntime` (on Workers it exists only while a request is
  * served); `TURNSTILE_SITE_KEY` (public) and the secret
  * `TURNSTILE_SECRET_KEY`; `FREE_MODEL_DAILY_NEURONS`, the day's cap for
  * all visitors, and `FREE_MODEL_PAID_USD_PER_DAY`, the only way past

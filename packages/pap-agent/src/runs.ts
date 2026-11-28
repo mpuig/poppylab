@@ -5,7 +5,7 @@
  *
  * Backends (`Backend`): in Node, an in-process map snapshotted to the
  * encrypted vault (local development or a single VPS process); elsewhere
- * the one a channel configures (`configureStorage`), such as the
+ * the `storage` backend a channel supplies via `configureAgentRuntime`, such as the
  * playground's Durable Object per visitor on Workers. Run locking is a
  * compare-and-set on a version, so it holds across Worker isolates.
  */

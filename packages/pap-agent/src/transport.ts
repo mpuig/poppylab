@@ -30,24 +30,48 @@ const globalState = globalThis as typeof globalThis & {
 };
 // Retry-After cooldowns: durable in Node; per isolate in Workers. Initialized
 // lazily before the first outgoing protocol or discovery request rather than
-// at module load.
+// at module load. Only marks configured once a store is actually installed so
+// a test-mode call never permanently suppresses initialization.
 export function ensureRetryStore() {
   if (globalState.papRetryConfigured) return;
-  globalState.papRetryConfigured = true;
   const nodeEnv = activeAgentRuntime()?.nodeEnv ?? process.env.NODE_ENV;
-  if (!onWorkers() && nodeEnv !== "test" && !process.env.VITEST)
-    configureRetryStore(
-      (globalState.papRetry ??= vault<RetryState>("retry-after", () => ({
-        until: 0,
-        entries: [],
-      }))),
-    );
+  if (onWorkers() || nodeEnv === "test" || process.env.VITEST) return;
+  globalState.papRetryConfigured = true;
+  configureRetryStore(
+    (globalState.papRetry ??= vault<RetryState>("retry-after", () => ({
+      until: 0,
+      entries: [],
+    }))),
+  );
 }
 
 /** TEST ONLY: resets lazy Retry-After store initialization to simulate restart. */
 export function resetRetryStoreForTest() {
   delete globalState.papRetryConfigured;
   delete globalState.papRetry;
+}
+
+/** Shared outgoing protocol request wrapper: ensures Retry-After persistence first. */
+export function outgoingProtocolRequest(
+  url: string,
+  init: Parameters<typeof protocolRequest>[1] = {},
+  dpop?: Parameters<typeof protocolRequest>[3],
+  options?: Parameters<typeof protocolRequest>[4],
+) {
+  ensureRetryStore();
+  return protocolRequest(url, init, [...allowedLocalOrigins()], dpop, options);
+}
+
+/** Shared outgoing discovery wrapper: ensures Retry-After persistence first. */
+export function outgoingDiscoverCompany(
+  url: string,
+  options: Parameters<typeof discoverCompany>[1] = {},
+) {
+  ensureRetryStore();
+  return discoverCompany(url, {
+    allowedPrivateOrigins: [...allowedLocalOrigins()],
+    ...options,
+  });
 }
 
 function privateOrigins(): string[] {

@@ -6,8 +6,7 @@ import {
   toResponse,
   type CookieStore,
 } from "./web";
-import { discoverCompany } from "@poppy-lab/pap-client";
-import { LOCAL_COMPANY_ORIGINS, PapDiscoveryError } from "@poppy-lab/pap-core";
+import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import {
   acquireRun,
   createRun,
@@ -20,9 +19,9 @@ import { connectionAt } from "./connections";
 import { connectCompany } from "./connecting";
 import { conversationEnded, overBudget } from "./limits";
 import { notSaved } from "./run-size";
-import { publicMode, serving } from "./deployment";
+import { allowedLocalOrigins, publicMode, serving } from "./deployment";
 import { activeAgentRuntime } from "./runtime-snapshot";
-import { ensureRetryStore } from "./transport";
+import { outgoingDiscoverCompany } from "./transport";
 
 // Single-process safeguards, not a substitute for shared edge rate limiting.
 let activeRequests = 0;
@@ -141,13 +140,7 @@ export async function discover(
     if (typeof url !== "string" || !url.trim() || url.length > 2048) {
       return json({ error: "Enter a valid Company URL" }, 400);
     }
-    const allowedPrivateOrigins = snapshot
-      ? [...snapshot.localOrigins]
-      : process.env.NODE_ENV === "development" &&
-          process.env.PAP_ALLOW_PRIVATE_NETWORK === "true"
-        ? [...LOCAL_COMPANY_ORIGINS]
-        : [];
-    ensureRetryStore();
+    const allowedPrivateOrigins = [...allowedLocalOrigins()];
     // A request that names a running conversation adds the Company to it.
     // One that names none, or one unknown here, starts a conversation.
     const named = request.headers.get("x-poppy-conversation");
@@ -166,7 +159,9 @@ export async function discover(
       if (over) return toResponse(over);
     }
     // §9: tasks need a Session, so Iris reads them when it connects.
-    const result = await discoverCompany(url, { allowedPrivateOrigins });
+    const result = await outgoingDiscoverCompany(url, {
+      allowedPrivateOrigins,
+    });
     const response = json(result);
     // Connecting starts a conversation; its ID becomes the page's address.
     try {

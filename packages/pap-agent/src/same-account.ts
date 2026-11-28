@@ -4,8 +4,8 @@
  * callback asks it when no conversation with the Company's agent can say
  * (`sameOwner` in `sign-in-callback.ts`).
  */
-import { protocolRequest } from "@poppy-lab/pap-client";
-import { allowedLocalOrigins, probeSession, type Connection } from "./runtime";
+import { probeSession, type Connection } from "./runtime";
+import { outgoingProtocolRequest } from "./transport";
 
 /**
  * The URL a Session check reads in an OpenAPI description: a GET with no
@@ -72,7 +72,7 @@ async function sessionCheckTarget(
   if (!api || !issuer) return undefined;
   if (new URL(api.url).origin !== new URL(issuer).origin) return undefined;
   return checkTarget(
-    await protocolRequest(api.url, {}, [...allowedLocalOrigins()]),
+    await outgoingProtocolRequest(api.url),
     issuer,
     scopes,
     api.url,

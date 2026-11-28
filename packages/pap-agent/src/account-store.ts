@@ -14,7 +14,7 @@
  * `sign-in-cookie.ts`), are written with their `expires`, so a store
  * keeps them minutes, not as long as an account.
  *
- * A channel names the store with `configureAccountStorage`; the
+ * A channel supplies `accountStorage` via `configureAgentRuntime`; the
  * playground's is a Durable Object per bucket that outlives the visitor's
  * (`apps/playground/lib/visitor-storage.ts`), and one holding only
  * one-time records goes when they do. Without one, accounts are
