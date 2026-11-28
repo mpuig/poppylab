@@ -195,10 +195,10 @@ function notSent(value: unknown) {
 
 /**
  * What the demo says when Iris stopped before asking: what the request
- * needs, the control to press, and that the request wasn't sent. Undefined for an
- * answer of the Company's. `changes` says whether a scope lets Iris propose
- * changes (the Company's own hints): missing one, the control is “Request
- * change permission”.
+ * needs, and that the request wasn't sent. Undefined for an answer of the
+ * Company's. Iris's own question about it follows (`account-needs.ts`), so
+ * no control is named here. `changes` says whether a scope lets Iris
+ * propose changes (the Company's own hints).
  */
 export function notSentReply(
   value: unknown,
@@ -208,12 +208,12 @@ export function notSentReply(
   const reason = notSent(value);
   if (!reason) return undefined;
   if (reason === "sign_in")
-    return `This needs your account at ${company}, and you are not signed in. ${agentName()} didn't send this request to the Company. Press “Sign in to ${company}”; ${agentName()} can then go on with it.`;
+    return `This needs your account at ${company}, and you are not signed in. ${agentName()} didn't send this request to the Company, and asks you below to sign in; it can then go on with it.`;
   const missing = (value as Json).missing;
   return Array.isArray(missing) &&
     missing.some((scope) => typeof scope === "string" && changes(scope))
-    ? `This needs the change permission, which your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company. Press “Request change permission” and review the Company's consent; ${agentName()} can then go on with it.`
-    : `This needs a permission your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company. Sign out, then sign in again and keep every permission ticked on the Company's consent page.`;
+    ? `This needs the change permission, which your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you below for that permission; it can then go on with it.`
+    : `This needs a permission your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you below for it; it can then go on with it.`;
 }
 
 /** How the demo words a change the Company holds for the User's approval. */

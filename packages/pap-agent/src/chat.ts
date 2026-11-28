@@ -2,6 +2,13 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
 import { runModel } from "@poppy-lab/llm-adapters/server";
 import { agentName } from "./agent";
+import {
+  consentFor,
+  forgetNeed,
+  needOfError,
+  needTool,
+  signsIn,
+} from "./account-needs";
 import { accountNote } from "./account-permissions";
 import {
   answerStream,
@@ -429,6 +436,7 @@ async function reply(
     // A newer request here takes the place of one that waited for a
     // sign-in; this one is kept if it stops for one too.
     delete connection.resume;
+    forgetNeed(connection);
     // What "try again" asks again, should the turn fail. A User's words
     // to a Company in a Direct Conversation are theirs to send again.
     if (!direct)
@@ -494,8 +502,7 @@ async function reply(
     // removal the model asked for comes first, as the typed one would.
     const asked = use.question;
     if (asked) recordAsked(run, undefined, [], asked);
-    const question =
-      asked ?? askAfter(turn, scope.before!, [{ connection, trace }]);
+    const question = asked ?? askAfter(turn, scope.before!, [{ connection }]);
     // The turn ended with an answer though the access went during it: what
     // the page showed with the account goes all the same, this turn too.
     const lost = lostAccess(run, connection, scope.knewLost);
@@ -535,7 +542,22 @@ async function reply(
     );
   } catch (error) {
     // "Try again", typed next, asks the same request again.
-    if (scope.run && scope.retry) scope.run.asking = { retry: scope.retry };
+    if (scope.run && scope.retry) {
+      scope.run.asking = { retry: scope.retry };
+      // A refusal the User can fix at the Company, such as a sign-in it
+      // no longer takes, ends the turn: the request waits all the same,
+      // and once the User has signed in again the agent asks to go on.
+      const at = scope.failure?.connection ?? scope.connection;
+      const need = at ? needOfError(at, error) : undefined;
+      const consent = at && need ? consentFor(at, need) : undefined;
+      if (at && consent)
+        at.resume = {
+          asked: scope.retry.asked.slice(0, 2000),
+          access: consent.access,
+          at: Date.now(),
+          ...(consent.scopes ? { scopes: consent.scopes } : {}),
+        };
+    }
     return failedTurn(error, scope);
   } finally {
     const { run, connection, parts, context, proposals, did, knewLost } = scope;
@@ -717,11 +739,16 @@ async function modelReply(
       ...context.map(({ role, content }) => ({ role, content })),
       { role: "user", content: turn.asked },
     ],
-    // Iris's own tool, last, so no Company's tool takes its name. What it
-    // answers is Iris's, not the Company's, and isn't under "Data".
-    companies
-      ? { ...recorded, connect_company: companiesTool(turn, companies) }
-      : recorded,
+    // Iris's own tools, last, so no Company's tool takes their names. What
+    // they answer is Iris's, not the Company's, and isn't under "Data".
+    {
+      ...recorded,
+      ...(companies ? { connect_company: companiesTool(turn, companies) } : {}),
+      // What only the User can give at this Company, asked by Iris.
+      ...(signsIn(connection)
+        ? { ask_user_for_access: needTool(connection) }
+        : {}),
+    },
     {
       ...turn.modelConfig,
       name: agentName(),

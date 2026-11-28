@@ -14,7 +14,7 @@ export function accountRecovery(error: unknown) {
       status: 403,
       next: "permissions",
       error:
-        "This access does not include the required permission. Choose Request change permission and review the new Company consent. Each change still needs separate approval.",
+        "This access does not include the permission this needs. Give it on the Company's consent page when asked; each change still needs separate approval.",
     };
   // §7: a 401 challenge without an error code asks for sign-in.
   if (

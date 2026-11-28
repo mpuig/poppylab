@@ -1,4 +1,5 @@
 import { BROWSER_SIGN_IN, type CompanyProfile } from "@poppy-lab/pap-core";
+import { agentName } from "./agent";
 import {
   asksFor,
   DOMAIN_EXTENSIONS,
@@ -134,14 +135,14 @@ export function accountNote(
   },
 ) {
   if (account.signedIn && account.lost)
-    return `Account note: ${company} no longer accepts the user's sign-in. Requests that need the account fail until the user signs in again with the Sign in control in the chat.`;
+    return `Account note: ${company} no longer accepts the user's sign-in. Requests that need the account fail until the user signs in again; ${agentName()} asks them to itself.`;
   if (!account.signedIn)
-    return `Account note: the user is not signed in at ${company}. A request that needs the account answers sign_in_required; then ask the user to use the Sign in control in the chat.`;
+    return `Account note: the user is not signed in at ${company}. A request that needs the account answers sign_in_required; ${agentName()} then asks the user to sign in itself.`;
   const granted = account.granted.split(" ").filter(Boolean);
   const changes = canChange(account.profile, account.granted)
     ? "They include proposing changes."
     : canRequestChanges(account.profile, account.granted)
-      ? "They don't include proposing changes: when a request needs that, tell the user this permission is missing and that they can choose Request change permission in the chat."
+      ? `They don't include proposing changes. When the user asks for a change, still call the tool that proposes it: ${agentName()} stops it before the Company is asked and asks the user for change permission itself.`
       : "They don't include proposing changes, and this Company offers no permission for that.";
   return `Account note: the user is signed in at ${company}${granted.length ? `, with these permissions: ${granted.join(", ")}` : ""}. Never ask them to sign in. ${changes}`;
 }

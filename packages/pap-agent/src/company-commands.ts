@@ -264,12 +264,22 @@ export function answerLabel(
           : say(language, "thisChange"),
     });
   }
-  if ("signin" in answer)
+  if ("signin" in answer) {
+    // What the consent is for, by what the User has there now: a sign-in,
+    // a sign-in again, change permission, or more access.
+    const at = connectionAt(run, answer.signin.company);
     return say(
       language,
-      answer.signin.access === "write" ? "writeButton" : "signInButton",
+      at?.accountToken && at.accountUnavailable
+        ? "signInAgainButton"
+        : answer.signin.access === "write"
+          ? "writeButton"
+          : at?.accountToken
+            ? "accessButton"
+            : "signInButton",
       { name: buttonName(run, answer.signin.company) },
     );
+  }
   if ("signout" in answer)
     return say(language, "signOutButton", {
       name: buttonName(run, answer.signout),

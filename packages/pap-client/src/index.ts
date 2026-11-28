@@ -2,6 +2,7 @@ import {
   ProtocolError,
   errorCode,
   companyErrorCode,
+  namedScopes,
   checkCooldown,
   recordCooldown,
 } from "./protocol-error.ts";
@@ -10,6 +11,7 @@ export {
   approvalHeader,
   approvalFrom,
   parseApprovalHeader,
+  namedScopes,
   type Approval,
   configureRetryStore,
   type RetryState,
@@ -328,11 +330,20 @@ async function fetchJsonSafely(
           if (!response.ok) {
             const authenticate = response.headers.get("www-authenticate");
             const challenge = authenticate?.match(/error="([a-z_]+)"/);
+            const known = errorCode(challenge?.[1]);
             throw new ProtocolError(
               response.status,
-              errorCode(challenge?.[1]),
+              known,
               retryAt,
               response.headers.get("dpop-nonce") ?? undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              known === "insufficient_scope"
+                ? namedScopes(authenticate, undefined)
+                : undefined,
             );
           }
           if (options.acceptEmpty && response.status === 200)
@@ -424,6 +435,10 @@ async function fetchJsonSafely(
               : undefined,
             // The body's own code, to show: a token, never its free text.
             companyErrorCode(code),
+            // What a missing permission is, as the Company names it.
+            known === "insufficient_scope"
+              ? namedScopes(authenticate, parsed)
+              : undefined,
           );
         }
         if (options.binary)

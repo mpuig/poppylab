@@ -360,9 +360,11 @@ describe("a model turn with two Companies", () => {
     const turn = await say("What is my bank balance?");
     expect(turn.answer.from).toEqual(kestrel);
     expect(turn.answer).not.toHaveProperty("using");
-    // The bank's tools, and Iris's own for connecting or removing one.
+    // The bank's tools, and Iris's own: connecting or removing one, and
+    // asking the User for what only they can give at the bank.
     expect(Object.keys(given().tools).sort()).toEqual([
       "accounts",
+      "ask_user_for_access",
       "connect_company",
       "pay_bill",
     ]);

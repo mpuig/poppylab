@@ -6,6 +6,7 @@ import {
   checkCooldown,
   approvalHeader,
   parseApprovalHeader,
+  namedScopes,
 } from "./protocol-error.js";
 it("preserves only allowlisted errors and enforces Retry-After before any new wire request", async () => {
   let calls = 0,
@@ -582,5 +583,55 @@ it("ignores legacy persisted global until and clamps legacy persisted entries", 
     ).not.toThrow();
   } finally {
     vi.restoreAllMocks();
+  }
+});
+
+it("keeps the scopes an insufficient_scope answer names, from the challenge or the body, and nothing else", async () => {
+  expect(
+    namedScopes(
+      'Bearer error="insufficient_scope", scope="orders:read orders:write"',
+      undefined,
+    ),
+  ).toEqual(["orders:read", "orders:write"]);
+  expect(namedScopes(null, { scope: "fdx:TRANSACTIONS" })).toEqual([
+    "fdx:TRANSACTIONS",
+  ]);
+  expect(namedScopes(null, { scopes: ["espi:usage"] })).toEqual(["espi:usage"]);
+  // Free text, a quote or too many are no scopes.
+  expect(namedScopes(null, { scope: 'say "hi"' })).toBeUndefined();
+  expect(
+    namedScopes(null, {
+      scope: Array.from({ length: 17 }, (_, i) => `s${i}`).join(" "),
+    }),
+  ).toBeUndefined();
+  expect(namedScopes(null, {})).toBeUndefined();
+  let header = 'Bearer error="insufficient_scope", scope="poppy:write"';
+  const server = createServer((_req, res) => {
+    res.writeHead(403, {
+      "content-type": "application/json",
+      ...(header ? { "WWW-Authenticate": header } : {}),
+    });
+    res.end(
+      JSON.stringify({ error: "insufficient_scope", scope: "poppy:read" }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    await expect(
+      protocolRequest(origin + "/x", { method: "POST" }, [origin]),
+    ).rejects.toMatchObject({
+      code: "insufficient_scope",
+      scopes: ["poppy:write"],
+    });
+    header = "";
+    await expect(
+      protocolRequest(origin + "/x", { method: "POST" }, [origin]),
+    ).rejects.toMatchObject({
+      code: "insufficient_scope",
+      scopes: ["poppy:read"],
+    });
+  } finally {
+    server.close();
   }
 });

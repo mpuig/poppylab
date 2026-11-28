@@ -4,7 +4,7 @@ import { DOMAIN_EXTENSIONS } from "./domain-extension";
 import {
   extensionRequest,
   sendRevocation,
-  SIGN_IN_REQUIRED,
+  signInRequired,
 } from "./extension-request";
 import type { Connection } from "./run-types";
 import { espiEntry, hasScope } from "./session";
@@ -41,7 +41,9 @@ function espiToolset(
       {
         ...tool,
         execute: async (input?: Record<string, unknown>) =>
-          connection.accountToken ? tool.execute(input) : SIGN_IN_REQUIRED,
+          connection.accountToken
+            ? tool.execute(input)
+            : signInRequired(connection),
       },
     ]),
   );

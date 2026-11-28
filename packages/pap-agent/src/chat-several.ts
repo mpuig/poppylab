@@ -194,10 +194,10 @@ function severalAnswer(
   const question = askAfter(turn, scope.before ?? before(conversation), [
     ...parts
       .filter((part) => part.connection !== at)
-      .map((part) => ({ connection: part.connection, trace: part.trace })),
+      .map((part) => ({ connection: part.connection })),
     ...parts
       .filter((part) => part.connection === at)
-      .map((part) => ({ connection: part.connection, trace: part.trace })),
+      .map((part) => ({ connection: part.connection })),
   ]);
   // Any of them may have stopped taking the sign-in during the turn.
   let lost: Record<string, unknown> = {};

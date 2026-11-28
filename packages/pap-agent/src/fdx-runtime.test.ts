@@ -4,6 +4,7 @@
  * which errors reach the model. `fdx-harborline.test.ts` drives the real
  * Harborline app.
  */
+import { takeNeed } from "./account-needs";
 import { it, expect, vi, beforeEach, onTestFinished } from "vitest";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, ...args: unknown[]) => Promise<unknown>>(),
@@ -359,7 +360,12 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
     error: "insufficient_scope",
     sent: false,
     missing: ["fdx:ACCOUNT_DETAILED"],
-    instruction: expect.stringContaining("sign in again with Use FDX on"),
+    instruction: expect.stringContaining("asks the user for this itself"),
+  });
+  // The exact data cluster, for the agent's own question.
+  expect(takeNeed(run)).toEqual({
+    kind: "scopes",
+    scopes: ["fdx:ACCOUNT_DETAILED"],
   });
   expect(transport).not.toHaveBeenCalled();
   expect(trace.at(-1)).toBe(
@@ -394,7 +400,6 @@ it("gives the model an FDX-shaped error body as fdx_error, bounded", async () =>
 
 it.each([
   ["extension_required", new ProtocolError(403, "extension_required")],
-  ["insufficient_scope", new ProtocolError(403, "insufficient_scope")],
   ["invalid_session", new ProtocolError(400, "invalid_session")],
   ["a token error", new ProtocolError(401, "invalid_token")],
   ["a bare challenge", new ProtocolError(401, undefined)],
@@ -421,6 +426,34 @@ it.each([
   });
   await expect(tools.fdx_list_accounts!.execute({})).rejects.toBe(error);
   if (error.code === "invalid_token") expect(run.accountUnavailable).toBe(true);
+});
+
+it("turns the bank's insufficient_scope into the need it names, for the agent to ask about", async () => {
+  const run = bank({ fdx: true });
+  const tools = await connected(run);
+  serve(async () => {
+    throw new ProtocolError(
+      403,
+      "insufficient_scope",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ["fdx:TRANSACTIONS"],
+    );
+  });
+  expect(await tools.fdx_list_accounts!.execute({})).toMatchObject({
+    error: "insufficient_scope",
+    sent: true,
+    missing: ["fdx:TRANSACTIONS"],
+  });
+  expect(takeNeed(run)).toEqual({
+    kind: "scopes",
+    scopes: ["fdx:TRANSACTIONS"],
+  });
 });
 
 it("starts one new Session after session_ended from an FDX route (§5.5)", async () => {

@@ -10,6 +10,7 @@ import {
   FDX_EXTENSION,
 } from "@poppy-lab/pap-core";
 import { localOrigins, proposalsAllowed } from "./deployment";
+import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
 import { outcomeUnknown, recordOperation } from "./operation-store";
 import { refusedLine } from "./protocol-log";
@@ -75,23 +76,16 @@ export async function openApiConnect(
       // model and the demo that this is no answer of the Company's.
       if (scopes.length && !connection.accountToken) {
         notSent(trace, "sign-in needed");
-        return {
-          error: "sign_in_required",
-          sent: false,
-          instruction: "Ask the user to use the Sign in control in the chat.",
-        };
+        noteNeed(connection, { kind: "signin" });
+        return needResult({ kind: "signin" }, false);
       }
       const granted = (connection.scopes ?? "").split(" ");
       const missing = scopes.filter((s) => !granted.includes(s));
       if (missing.length) {
         notSent(trace, "permission not granted");
-        return {
-          error: "insufficient_scope",
-          sent: false,
-          missing,
-          instruction:
-            "Ask the user to choose Request change permission. A new Company consent is required; do not retry or propose changes until it completes. Reading remains available.",
-        };
+        const need = { kind: "scopes" as const, scopes: missing };
+        noteNeed(connection, need);
+        return needResult(need, false, missing);
       }
       try {
         // An error body of the Company's own is kept on the error, so the
@@ -118,6 +112,14 @@ export async function openApiConnect(
                 error.code ?? error.companyCode,
               ),
             );
+          // A refusal the User can fix at the Company (a permission the
+          // grant lacks, as the Company names it): asked about after the
+          // answer, as any need is. A lost sign-in still ends the turn.
+          const need = needOfError(connection, error);
+          if (need?.kind === "scopes") {
+            noteNeed(connection, need);
+            return needResult(need, true, need.scopes);
+          }
           throw error;
         }
         const op = recordOperation(connection, error.operation, {

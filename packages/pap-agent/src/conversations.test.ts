@@ -10,6 +10,7 @@ import {
   type CompanyEntry,
 } from "./conversations";
 import type { Connection } from "./runtime";
+import { takeNeed } from "./account-needs";
 
 const endpoint = "https://food-demo.poppylab.dev/poppy/conversations";
 const company = (protocols: Array<{ type: string; endpoint: string }>) =>
@@ -205,7 +206,7 @@ describe("conversations (§8) in Iris", () => {
     ]);
   });
 
-  it("turns an authorization event into the Sign in instruction", async () => {
+  it("turns an authorization event into a need the agent asks about, signed out a sign-in", async () => {
     const run = newRun();
     const { t, shown } = tools(run, () =>
       read([
@@ -224,7 +225,12 @@ describe("conversations (§8) in Iris", () => {
       sign_in: { scope: string; instruction: string };
     };
     expect(result.sign_in.scope).toBe("orders:read");
-    expect(result.sign_in.instruction).toContain("Sign in control");
+    // The agent asks; the model names no control.
+    expect(result.sign_in.instruction).toContain(
+      "asks the user for this itself",
+    );
+    expect(result.sign_in.instruction).not.toMatch(/Sign in control/);
+    expect(takeNeed(run)).toEqual({ kind: "signin" });
     expect(shown.at(-1)!.note).toBe("Asked for sign-in (orders:read).");
   });
 
@@ -253,9 +259,16 @@ describe("conversations (§8) in Iris", () => {
       signed_in: true,
     });
     expect(result.permission_needed!.instruction).toContain(
-      "Request change permission",
+      "asks the user for this itself",
     );
-    expect(result.permission_needed!.instruction).not.toMatch(/Sign in/);
+    expect(result.permission_needed!.instruction).not.toMatch(
+      /Sign in|Request change permission/,
+    );
+    // The scopes the Company named, for the agent's own question.
+    expect(takeNeed(run)).toEqual({
+      kind: "scopes",
+      scopes: ["orders:read", "orders:write"],
+    });
     expect(shown.at(-1)!.note).toBe(
       "Asked for a permission your sign-in doesn't include (orders:read orders:write).",
     );
@@ -1184,7 +1197,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     // The User reads this, not the model: Iris's line is never empty.
     expect(await s.direct("say", "Are you there?")).toMatchObject({
       error: "sign_in_required",
-      note: expect.stringContaining("Sign in control"),
+      note: expect.stringContaining("Sign in at the Company"),
     });
     expect(run.conversation).toEqual(both());
   });

@@ -4,6 +4,7 @@
  * the model and the User's revocation. `use-espi-fernwick.test.ts` drives
  * the real Fernwick app.
  */
+import { takeNeed } from "./account-needs";
 import { it, expect, vi, beforeEach, onTestFinished } from "vitest";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, ...args: unknown[]) => Promise<unknown>>(),
@@ -262,8 +263,10 @@ it("leads to sign-in signed out, and asks for a new sign-in without the scope or
     // Iris answered this itself: nothing was sent to the Company.
     sent: false,
     missing: ["espi:usage"],
-    instruction: expect.stringContaining("sign in again with Use ESPI on"),
+    instruction: expect.stringContaining("asks the user for this itself"),
   });
+  // The exact scope, for the agent's own question.
+  expect(takeNeed(run)).toEqual({ kind: "scopes", scopes: ["espi:usage"] });
   expect(await tools.espi_authorization!.execute({})).toMatchObject({
     error: "authorization_unknown",
   });
@@ -308,7 +311,6 @@ it("gives the model the utility's bare 404 and its own error body as espi_error"
 
 it.each([
   ["extension_required", new ProtocolError(403, "extension_required")],
-  ["insufficient_scope", new ProtocolError(403, "insufficient_scope")],
   ["invalid_session", new ProtocolError(400, "invalid_session")],
   ["a token error", new ProtocolError(401, "invalid_token")],
   ["a bare 401", new ProtocolError(401, undefined)],

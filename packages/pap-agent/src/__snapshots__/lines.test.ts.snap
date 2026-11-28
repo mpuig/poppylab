@@ -2,6 +2,42 @@
 
 exports[`the agent's own lines > are all in every language, as the table shows them 1`] = `
 {
+  "accessAsk": [
+    {
+      "ca": "Demano a Lantern Noodle Bar accés a fdx:TRANSACTIONS? Es torna a obrir la pàgina de Lantern Noodle Bar, i és només de lectura.",
+      "en": "Ask Lantern Noodle Bar for access to fdx:TRANSACTIONS? Lantern Noodle Bar's page opens again, and it's read only.",
+      "es": "¿Pido a Lantern Noodle Bar acceso a fdx:TRANSACTIONS? Se vuelve a abrir la página de Lantern Noodle Bar, y es solo lectura.",
+      "fr": "Demander à Lantern Noodle Bar l'accès à fdx:TRANSACTIONS ? La page de Lantern Noodle Bar s'ouvre à nouveau, en lecture seule.",
+    },
+    {
+      "ca": "Demano a Lantern Noodle Bar accés a orders:read i menu:read per continuar amb «my orders»? Es torna a obrir la pàgina de Lantern Noodle Bar, i és només de lectura.",
+      "en": "Ask Lantern Noodle Bar for access to orders:read and menu:read to go on with “my orders”? Lantern Noodle Bar's page opens again, and it's read only.",
+      "es": "¿Pido a Lantern Noodle Bar acceso a orders:read y menu:read para seguir con «my orders»? Se vuelve a abrir la página de Lantern Noodle Bar, y es solo lectura.",
+      "fr": "Demander à Lantern Noodle Bar l'accès à orders:read et menu:read pour continuer « my orders » ? La page de Lantern Noodle Bar s'ouvre à nouveau, en lecture seule.",
+    },
+  ],
+  "accessAskSpoken": [
+    {
+      "ca": "Demano a Lantern Noodle Bar l'accés que cal? És només de lectura.",
+      "en": "Ask Lantern Noodle Bar for the access this needs? It's read only.",
+      "es": "¿Pido a Lantern Noodle Bar el acceso que hace falta? Es solo lectura.",
+      "fr": "Demander à Lantern Noodle Bar l'accès nécessaire ? C'est en lecture seule.",
+    },
+    {
+      "ca": "Demano a Lantern Noodle Bar l'accés que cal i continuo? És només de lectura.",
+      "en": "Ask Lantern Noodle Bar for the access this needs and go on? It's read only.",
+      "es": "¿Pido a Lantern Noodle Bar el acceso que hace falta y sigo? Es solo lectura.",
+      "fr": "Demander à Lantern Noodle Bar l'accès nécessaire pour continuer ? C'est en lecture seule.",
+    },
+  ],
+  "accessButton": [
+    {
+      "ca": "Demanar accés a Lantern Noodle Bar",
+      "en": "Request access at Lantern Noodle Bar",
+      "es": "Pedir acceso en Lantern Noodle Bar",
+      "fr": "Demander l'accès chez Lantern Noodle Bar",
+    },
+  ],
   "accessUnchanged": [
     {
       "ca": "D'acord. El teu accés a Lantern Noodle Bar es queda igual.",
@@ -14,6 +50,34 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "OK. Your access at Lantern Noodle Bar stays as it is, and I haven't asked it for “my orders”.",
       "es": "De acuerdo. Tu acceso en Lantern Noodle Bar sigue igual y no le he pedido «my orders».",
       "fr": "D'accord. Votre accès chez Lantern Noodle Bar reste tel quel, et je ne lui ai pas demandé « my orders ».",
+    },
+  ],
+  "againAsk": [
+    {
+      "ca": "Lantern Noodle Bar ja no accepta la teva sessió. Tornes a iniciar sessió a la pàgina de Lantern Noodle Bar? Mai no veig la teva contrasenya.",
+      "en": "Lantern Noodle Bar no longer takes your sign-in. Sign in again on Lantern Noodle Bar's own page? I never see your password.",
+      "es": "Lantern Noodle Bar ya no acepta tu sesión. ¿Vuelves a iniciar sesión en la página de Lantern Noodle Bar? Nunca veo tu contraseña.",
+      "fr": "Lantern Noodle Bar n'accepte plus votre connexion. Vous reconnecter sur la page de Lantern Noodle Bar ? Je ne vois jamais votre mot de passe.",
+    },
+    {
+      "ca": "Lantern Noodle Bar ja no accepta la teva sessió. Tornes a iniciar sessió a la pàgina de Lantern Noodle Bar per continuar amb «move it to Sunday»? Mai no veig la teva contrasenya.",
+      "en": "Lantern Noodle Bar no longer takes your sign-in. Sign in again on Lantern Noodle Bar's own page to go on with “move it to Sunday”? I never see your password.",
+      "es": "Lantern Noodle Bar ya no acepta tu sesión. ¿Vuelves a iniciar sesión en la página de Lantern Noodle Bar para seguir con «move it to Sunday»? Nunca veo tu contraseña.",
+      "fr": "Lantern Noodle Bar n'accepte plus votre connexion. Vous reconnecter sur la page de Lantern Noodle Bar pour continuer « move it to Sunday » ? Je ne vois jamais votre mot de passe.",
+    },
+  ],
+  "againAskSpoken": [
+    {
+      "ca": "Lantern Noodle Bar ja no accepta la teva sessió. Tornes a iniciar sessió?",
+      "en": "Lantern Noodle Bar no longer takes your sign-in. Sign in again?",
+      "es": "Lantern Noodle Bar ya no acepta tu sesión. ¿Vuelves a iniciar sesión?",
+      "fr": "Lantern Noodle Bar n'accepte plus votre connexion. Vous reconnecter ?",
+    },
+    {
+      "ca": "Lantern Noodle Bar ja no accepta la teva sessió. Tornes a iniciar sessió per continuar?",
+      "en": "Lantern Noodle Bar no longer takes your sign-in. Sign in again to go on?",
+      "es": "Lantern Noodle Bar ya no acepta tu sesión. ¿Vuelves a iniciar sesión para seguir?",
+      "fr": "Lantern Noodle Bar n'accepte plus votre connexion. Vous reconnecter pour continuer ?",
     },
   ],
   "alreadyApproved": [
@@ -158,6 +222,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "To ask Lantern Noodle Bar for a change, I need change permission there. It opens Lantern Noodle Bar's consent page again, and you approve the change itself separately.",
       "es": "Para pedir un cambio a Lantern Noodle Bar, necesito permiso para hacer cambios allí. Se vuelve a abrir la página de consentimiento de Lantern Noodle Bar, y el cambio en sí lo apruebas aparte.",
       "fr": "Pour demander une modification à Lantern Noodle Bar, il me faut l'autorisation de modifier. La page de consentement de Lantern Noodle Bar s'ouvre à nouveau, et vous approuvez la modification elle-même à part.",
+    },
+  ],
+  "canChangeAlready": [
+    {
+      "ca": "La teva sessió a Lantern Noodle Bar ja inclou el permís per fer canvis. Cada canvi continua esperant la teva aprovació.",
+      "en": "Your sign-in at Lantern Noodle Bar already includes change permission. Each change still waits for your approval.",
+      "es": "Tu sesión en Lantern Noodle Bar ya incluye el permiso para hacer cambios. Cada cambio sigue esperando tu aprobación.",
+      "fr": "Votre connexion chez Lantern Noodle Bar inclut déjà l'autorisation de modifier. Chaque modification attend toujours votre approbation.",
     },
   ],
   "changeReady": [
@@ -432,6 +504,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Lantern Noodle Bar has the change ready, and its exact terms wait below for you to approve or decline.",
       "es": "Lantern Noodle Bar tiene el cambio listo; sus condiciones exactas te esperan abajo para que las apruebes o rechaces.",
       "fr": "Lantern Noodle Bar a préparé la modification ; ses conditions exactes vous attendent ci-dessous pour que vous les approuviez ou les refusiez.",
+    },
+  ],
+  "noChangePermission": [
+    {
+      "ca": "Lantern Noodle Bar no ofereix als agents cap permís per proposar canvis.",
+      "en": "Lantern Noodle Bar offers agents no permission to propose changes.",
+      "es": "Lantern Noodle Bar no ofrece a los agentes ningún permiso para proponer cambios.",
+      "fr": "Lantern Noodle Bar n'offre aux agents aucune autorisation de proposer des modifications.",
     },
   ],
   "noCompanyNow": [
@@ -1006,6 +1086,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Waiting for you",
       "es": "Te espera",
       "fr": "Vous attend",
+    },
+  ],
+  "whichChangePermission": [
+    {
+      "ca": "A quina empresa demano permís per fer canvis: Lantern Noodle Bar o Juniper Market?",
+      "en": "Which company should I ask for change permission: Lantern Noodle Bar or Juniper Market?",
+      "es": "¿A qué empresa pido permiso para hacer cambios: Lantern Noodle Bar o Juniper Market?",
+      "fr": "À quelle entreprise dois-je demander l'autorisation de modifier : Lantern Noodle Bar ou Juniper Market ?",
     },
   ],
   "whichIsItFor": [

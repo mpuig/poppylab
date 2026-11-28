@@ -38,11 +38,12 @@ export const SAFETY = {
     "To change pending terms, call the same proposal tool again with the new values; the Company returns a new revision that needs a new approval.",
   completed:
     "Only report a completed change when an explicit operation result in history says it succeeded.",
-  signIn: "For sign_in_required, ask the user to use Sign in in the chat.",
+  signIn:
+    "For sign_in_required, sign_in_again or insufficient_scope, the agent asks the user itself, in its own question right after your answer: say in one sentence what is missing, and never name a button or control, in any language.",
   accountNote:
     "The account note after these instructions, when there is one, says whether the user is signed in; a Company saying what a request needs, such as being signed in, says nothing about that.",
   scopes:
-    "Never ask a signed-in user to sign in: when a request needs a permission they lack (insufficient_scope, or the Company asks for a scope), say which permission is missing and that they can choose Request change permission in the chat.",
+    "Never ask a signed-in user to sign in. When a request needs a permission they lack, still call the tool that does it, or ask_user_for_access when no tool says so: the agent stops it before the Company is asked and asks the user for the permission itself.",
   feedback:
     "When the user's task can't be done with the Company's tools or its agent, and it isn't in excluded_tasks, call report_unsupported_task once (if offered), describing the task without names, contact details or IDs, and tell the user you reported it. Report only a task the user asked of this Company: never a request about another company, and never connecting, removing or choosing companies.",
   connect:

@@ -60,6 +60,12 @@ export class ProtocolError extends Error {
      * `code` has only the protocol's own codes, so branch on that one.
      */
     public companyCode?: string,
+    /**
+     * With `insufficient_scope`: the scopes the Company says the request
+     * needs, from the challenge's `scope` or the body's (RFC 6750 §3.1).
+     * Tokens only, at most 16; never other Company text.
+     */
+    public scopes?: string[],
   ) {
     super(
       `Remote server returned HTTP ${status}${code ? ` (${code})` : ""}${retryAt ? " — retry after " + new Date(Math.min(retryAt, 8640000000000000)).toISOString() : ""}`,
@@ -73,6 +79,35 @@ export function errorCode(value: unknown) {
 export function companyErrorCode(value: unknown) {
   return typeof value === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(value)
     ? value
+    : undefined;
+}
+/**
+ * The scopes an `insufficient_scope` answer names: the `WWW-Authenticate`
+ * challenge's `scope="…"`, else the body's `scope` (a string) or `scopes`
+ * (a list). Only scope tokens (RFC 6749 §3.3), at most 16 of them.
+ */
+export function namedScopes(
+  authenticate: string | null | undefined,
+  body: unknown,
+): string[] | undefined {
+  const fromBody =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
+  const raw =
+    authenticate?.match(/\bscope="([^"]{1,2048})"/)?.[1] ??
+    (typeof fromBody.scope === "string"
+      ? fromBody.scope
+      : Array.isArray(fromBody.scopes) &&
+          fromBody.scopes.every((s) => typeof s === "string")
+        ? (fromBody.scopes as string[]).join(" ")
+        : undefined);
+  if (raw === undefined) return undefined;
+  const scopes = [...new Set(raw.split(" ").filter(Boolean))];
+  return scopes.length &&
+    scopes.length <= 16 &&
+    scopes.every((s) => /^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/.test(s))
+    ? scopes
     : undefined;
 }
 /** Maximum accepted `Retry-After` cooldown (1 hour), so one origin cannot pin requests indefinitely. */

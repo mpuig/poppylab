@@ -158,7 +158,7 @@ it("asks only for days that have ended where the meter is", async () => {
 it("passes an error answer on, with what to do next", async () => {
   for (const [error, words] of [
     ["sign_in_required", "Sign in first"],
-    ["insufficient_scope", "sign in again with Use ESPI on"],
+    ["insufficient_scope", "Iris asks you below for them"],
     ["subscription_unknown", "no ESPI-shaped subscription"],
   ] as const) {
     const tools = espi({ error });

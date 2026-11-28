@@ -303,8 +303,12 @@ describe("Pay my Fernwick bill from checking, in demo mode", () => {
     const turn = await say();
     expect(turn.data).toMatchObject({ from: harbor, operations: [] });
     expect(turn.data.text).toContain(
-      "didn't send it to the Company: your access to this Company doesn't include the permission it needs. Press “Request change permission”",
+      "didn't send it to the Company: your access to this Company doesn't include the permission it needs. Iris asks you below for the change permission",
     );
+    // And asks, in its own question, with its button.
+    expect(turn.data.question.choices[0].answer).toEqual({
+      signin: { company: bank, access: "write" },
+    });
     expect(turn.data.steps).toContainEqual(
       expect.objectContaining({
         text: "Did not send a request to /api/account/payments (permission not granted)",

@@ -20,6 +20,7 @@
 import { companyProfile } from "@poppy-lab/pap-core";
 import { actOn } from "./account";
 import { accountCommand } from "./account-command";
+import { consentFor, signsIn, takeNeed, type Need } from "./account-needs";
 import { canChange, canRequestChanges } from "./account-permissions";
 import {
   approvalQuestion,
@@ -42,7 +43,6 @@ import {
 import { companiesView } from "./conversation-view";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor } from "./demo-examples";
-import { isAccountCompany } from "./deployment";
 import { directState } from "./direct-state";
 import { nameable } from "./lab-companies";
 import { languageOf, type Language } from "./language";
@@ -216,62 +216,94 @@ const quoted = (request: string) => {
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 };
 
-/** The Company offers agents a sign-in, and this agent may use it. */
-const signsIn = (connection: Connection) =>
-  !!connection.company &&
-  companyProfile(connection.company).signIn.direct &&
-  isAccountCompany(originOf(connection));
-
-/** What a turn stopped for at this Company: a sign-in, or change permission. */
-function stoppedFor(connection: Connection, trace: readonly string[]) {
-  const unsent = trace.filter((line) => /^Not sent\b/.test(line));
-  // §8.11: the Company's own agent asked for an account permission. Signed
-  // out, that is the sign-in; signed in, it is a permission the sign-in
-  // lacks, whatever the Company's words around it say.
-  const authorization = trace.some((line) =>
-    /^Conversation authorization event\b/.test(line),
+/**
+ * Keeps the request that waits at this Company for what only the User
+ * can do there, and asks about it: the one question per request, in the
+ * conversation's language, with its button. A newer one for the request
+ * takes the place of the older. Nothing when no consent would help.
+ */
+export function askNeed(
+  run: Run,
+  connection: Connection,
+  need: Need,
+  lab: readonly Nameable[],
+  asked: string | undefined,
+  said?: string,
+  /** The consent to ask for, when the User's words named it. */
+  named?: { access: "read" | "write"; scopes?: string[] },
+): Question | undefined {
+  const consent = named ?? consentFor(connection, need);
+  if (!consent) return undefined;
+  // The request waits with this Company, to go on with once it's done.
+  if (asked)
+    connection.resume = {
+      asked: asked.slice(0, 2000),
+      access: consent.access,
+      at: Date.now(),
+      ...(consent.scopes ? { scopes: consent.scopes } : {}),
+    };
+  const question = signInQuestion(
+    run,
+    connection,
+    consent.access,
+    lab,
+    asked,
+    consent.scopes,
   );
-  if ((!unsent.length && !authorization) || !signsIn(connection))
-    return undefined;
-  if (
-    (unsent.some((line) => line.endsWith("sign-in needed")) || authorization) &&
-    !connection.accountToken
-  )
-    return "read" as const;
-  if (
-    (unsent.some((line) => line.endsWith("permission not granted")) ||
-      authorization) &&
-    connection.accountToken &&
-    !connection.accountUnavailable &&
-    canRequestChanges(
-      companyProfile(connection.company!),
-      connection.scopes ?? "",
-    )
-  )
-    return "write" as const;
-  return undefined;
+  run.asking = {
+    signin: { company: originOf(connection), access: consent.access },
+  };
+  recordAsked(
+    run,
+    connection,
+    connection.accountToken ? [originOf(connection)] : [],
+    { ...(said ? { said } : {}), ...question },
+  );
+  return question;
 }
 
-/** The question before a sign-in, for a request or for none. */
+/**
+ * The question before a consent at a Company, for a request or for none:
+ * a sign-in, a sign-in again, change permission, or access to the exact
+ * scopes named, by what the User has there now.
+ */
 function signInQuestion(
   run: Run,
   connection: Connection,
   access: "read" | "write",
   lab: readonly Nameable[],
   request?: string,
+  scopes?: readonly string[],
 ): Question {
   const name = companyName(connection);
   const language = languageOf(run);
   const words = { name, request: request ? quoted(request) : undefined };
   const spokenWords = { name, goOn: !!request };
+  const kind = !connection.accountToken
+    ? access === "write"
+      ? "write"
+      : "signIn"
+    : connection.accountUnavailable
+      ? "again"
+      : access === "write"
+        ? "write"
+        : "access";
   const text =
-    access === "read"
+    kind === "signIn"
       ? say(language, "signInAsk", words)
-      : say(language, "writeAsk", words);
+      : kind === "again"
+        ? say(language, "againAsk", words)
+        : kind === "write"
+          ? say(language, "writeAsk", words)
+          : say(language, "accessAsk", { ...words, scopes: scopes ?? [] });
   const spoken =
-    access === "read"
+    kind === "signIn"
       ? say(language, "signInAskSpoken", spokenWords)
-      : say(language, "writeAskSpoken", spokenWords);
+      : kind === "again"
+        ? say(language, "againAskSpoken", spokenWords)
+        : kind === "write"
+          ? say(language, "writeAskSpoken", spokenWords)
+          : say(language, "accessAskSpoken", spokenWords);
   return {
     text,
     spoken,
@@ -292,7 +324,7 @@ function signInQuestion(
 export function askAfter(
   turn: HeldTurn,
   was: Before,
-  at: ReadonlyArray<{ connection: Connection; trace: readonly string[] }>,
+  at: ReadonlyArray<{ connection: Connection }>,
 ): Question | undefined {
   const { conversation: run, lab } = turn;
   const waiting = waitingProposals(run);
@@ -306,24 +338,16 @@ export function askAfter(
       waiting.filter((w) => !fresh.includes(w)),
       lab,
     );
-  for (const { connection, trace } of [...at].reverse()) {
-    const access = stoppedFor(connection, trace);
-    if (!access) continue;
-    // The request waits with this Company, to go on with once it's done.
-    connection.resume = {
-      asked: turn.asked.slice(0, 2000),
-      access,
-      at: Date.now(),
-    };
-    const question = signInQuestion(run, connection, access, lab, turn.asked);
-    run.asking = { signin: { company: originOf(connection), access } };
-    recordAsked(
-      run,
-      connection,
-      connection.accountToken ? [originOf(connection)] : [],
-      question,
-    );
-    return question;
+  // What only the User can do at a Company, whichever tool learned of it
+  // (`account-needs.ts`): the last Company the turn was at first.
+  const needs = at.map(({ connection }) => ({
+    connection,
+    need: takeNeed(connection),
+  }));
+  for (const { connection, need } of needs.reverse()) {
+    if (!need) continue;
+    const question = askNeed(run, connection, need, lab, turn.asked);
+    if (question) return question;
   }
   for (const { connection } of [...at].reverse()) {
     if (
@@ -368,9 +392,14 @@ export function askToResume(
   const profile = connection.company
     ? companyProfile(connection.company)
     : undefined;
+  const granted = (connection.scopes ?? "").split(" ");
   if (
     resume.at + RESUME_MS < now ||
-    (resume.access === "write" && !canChange(profile, connection.scopes ?? ""))
+    !connection.accountToken ||
+    (resume.access === "write" &&
+      !canChange(profile, connection.scopes ?? "")) ||
+    // The exact permissions it waited for, every one.
+    resume.scopes?.some((s) => !granted.includes(s))
   ) {
     delete connection.resume;
     return undefined;
@@ -448,6 +477,34 @@ export async function answerQuestion(
       );
     dropResume(run, open);
     return undefined;
+  }
+  // "sign out of Harborline", "request change permission", "dame acceso":
+  // asked first, whatever question is open, unless the words are a yes to
+  // the sign-in it asks about.
+  if (
+    body.companies === true &&
+    !(open && "signin" in open && yesOrNo(written, SAYS_YES.signin))
+  ) {
+    const command = accountCommand(
+      written,
+      run.connections.map((c) => nameable(c, turn.lab)),
+    );
+    // "request change permission" while the agent asks for just that, at
+    // that Company: an answer to its question, as a yes is.
+    if (
+      command &&
+      open &&
+      "signin" in open &&
+      command.verb !== "signout" &&
+      command.named.every(
+        (n) => originOf(n) === originOf({ url: open.signin.company }),
+      )
+    )
+      return signInAgain(turn, open.signin, said);
+    if (command) {
+      dropResume(run, open);
+      return accountWords(turn, command, said);
+    }
   }
   if (open && "approve" in open) {
     const asked = open.approve.map((ref) => {
@@ -593,14 +650,6 @@ export async function answerQuestion(
     if (company && connectionAt(run, company) && !pairExample(turn.asked))
       body.company = company;
     return undefined;
-  }
-  // "sign out of Harborline", "sign in to Lantern": asked first.
-  if (body.companies === true) {
-    const command = accountCommand(
-      written,
-      run.connections.map((c) => nameable(c, turn.lab)),
-    );
-    if (command) return accountWords(turn, command, said);
   }
   return undefined;
 }
@@ -1005,6 +1054,8 @@ function accountWords(
     const c = connectionAt(run, n.url);
     return c ? [c] : [];
   });
+  if (command.verb === "write" || command.verb === "access")
+    return accessWords(turn, command.verb, named, said);
   if (command.verb === "signout") {
     const signedIn = (named.length ? named : run.connections).filter(
       (c) => c.accountToken,
@@ -1106,6 +1157,122 @@ function accountWords(
 }
 
 /**
+ * "request change permission", "pide permiso para hacer cambios", "dame
+ * acceso a mis transacciones": the same ask as a tool's need would give
+ * (`askNeed`), for the Company the words name or the one there is. A
+ * request that waits at a Company for something only the User can do is
+ * asked about again, with what it waited for.
+ */
+function accessWords(
+  turn: HeldTurn,
+  verb: "write" | "access",
+  named: Connection[],
+  said: string,
+): Answered {
+  const run = turn.conversation;
+  const { lab } = turn;
+  const language = languageOf(run);
+  const reply = (question: Question) => ({
+    reply: ownAnswer(turn, question.text, question.choices, {
+      spoken: question.spoken,
+    }),
+  });
+  const pool = (named.length ? named : run.connections).filter(signsIn);
+  if (!pool.length)
+    return says(
+      turn,
+      undefined,
+      named.length
+        ? say(language, "noSignInOffered", { names: named.map(companyName) })
+        : run.connections.length
+          ? say(language, "nothingToSignIn")
+          : say(language, "noCompanyYet"),
+      said,
+    );
+  const now = Date.now();
+  const waiting = pool.filter(
+    (c) =>
+      c.resume &&
+      c.resume.at + RESUME_MS > now &&
+      (verb === "access" || c.resume.access === "write"),
+  );
+  if (waiting.length === 1) {
+    const c = waiting[0]!;
+    const waited = c.resume!;
+    const need: Need = !c.accountToken
+      ? { kind: "signin" }
+      : c.accountUnavailable
+        ? { kind: "again" }
+        : { kind: "scopes", scopes: waited.scopes ?? [] };
+    const question = askNeed(run, c, need, lab, waited.asked, said, {
+      access: waited.access,
+      ...(waited.scopes ? { scopes: waited.scopes } : {}),
+    });
+    if (question) return reply(question);
+  }
+  const profileOf = (c: Connection) => companyProfile(c.company!);
+  const lost = (c: Connection) => !!c.accountToken && !!c.accountUnavailable;
+  // What each could be asked for: change permission, or the access there.
+  const asks = pool.flatMap((c) => {
+    if (lost(c)) return [{ c, consent: consentFor(c, { kind: "again" })! }];
+    if (verb === "access")
+      return c.accountToken
+        ? []
+        : [{ c, consent: { access: "read" as const } }];
+    if (!c.accountToken) return [{ c, consent: { access: "write" as const } }];
+    return canRequestChanges(profileOf(c), c.scopes ?? "")
+      ? [{ c, consent: { access: "write" as const } }]
+      : [];
+  });
+  // The ones signed in, read only, before any that isn't.
+  const signedIn = asks.filter(({ c }) => !!c.accountToken);
+  const targets = named.length || signedIn.length === 0 ? asks : signedIn;
+  if (!targets.length) {
+    const c = pool[0]!;
+    const name = companyName(c);
+    return says(
+      turn,
+      c,
+      verb === "access"
+        ? say(language, "alreadySignedIn", { name })
+        : canChange(profileOf(c), c.scopes ?? "")
+          ? say(language, "canChangeAlready", { name })
+          : say(language, "noChangePermission", { name }),
+      said,
+    );
+  }
+  if (targets.length > 1) {
+    const question = {
+      text: say(
+        language,
+        verb === "write" ? "whichChangePermission" : "whichSignIn",
+        { names: targets.map(({ c }) => companyName(c)) },
+      ),
+      choices: targets.map(({ c, consent }) =>
+        choice(
+          run,
+          { signin: { company: originOf(c), access: consent.access } },
+          lab,
+        ),
+      ),
+    };
+    recordAsked(run, undefined, [], { said, ...question });
+    return { reply: ownAnswer(turn, question.text, question.choices) };
+  }
+  const { c, consent } = targets[0]!;
+  const question = askNeed(
+    run,
+    c,
+    lost(c) ? { kind: "again" } : { kind: "scopes", scopes: [] },
+    lab,
+    undefined,
+    said,
+    consent,
+  )!;
+  return reply(question);
+}
+
+/**
  * Whether the message can be answered with no model: a button that does
  * something itself, an answer to the open question, one of the agent's
  * own commands, or one of demo mode's scripted examples, sent by its
@@ -1124,6 +1291,14 @@ export function withoutModel(
   // Only an example's button runs its script: the same words typed are
   // for the selected model.
   if (request.example && demoExamplesFor(written).length) return true;
+  // One of the agent's own commands, whatever question is open.
+  if (
+    accountCommand(
+      written,
+      run.connections.map((c) => nameable(c, lab)),
+    )
+  )
+    return true;
   if (open && "approve" in open)
     return (
       readApproval(
@@ -1142,12 +1317,5 @@ export function withoutModel(
   if (open && ("signin" in open || "signout" in open || "invitation" in open))
     if (yesOrNo(written, Object.values(SAYS_YES).flat())) return true;
   if (open && "resume" in open && yesOrNo(written) === "no") return true;
-  if (
-    accountCommand(
-      written,
-      run.connections.map((c) => nameable(c, lab)),
-    )
-  )
-    return true;
   return commands(written);
 }

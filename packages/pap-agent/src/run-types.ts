@@ -192,13 +192,21 @@ export type Connection = {
    */
   publicHistory?: Turn[];
   /**
-   * The User's request a turn stopped for want of a sign-in here, or of
-   * the change permission (`access`), kept so that once it completes the
-   * agent can ask whether to go on with it (`chat-answers.ts`). One at a
-   * time: a newer turn here replaces it, and an answer, a sign-out or the
+   * The User's request a turn stopped for, for want of something only
+   * the User can do here (`account-needs.ts`): a sign-in, a sign-in
+   * again, or a permission the grant lacks. `access` is the consent to
+   * ask for, and `scopes` the exact ones the Company named, which that
+   * consent asks for too. Kept so that once it completes the agent can
+   * ask whether to go on with it (`chat-answers.ts`). One at a time: a
+   * newer turn here replaces it, and an answer, a sign-out or the
    * conversation's end takes it away. `at` is when it was asked.
    */
-  resume?: { asked: string; access: "read" | "write"; at: number };
+  resume?: {
+    asked: string;
+    access: "read" | "write";
+    at: number;
+    scopes?: string[];
+  };
 };
 /**
  * One turn of the model's context. `company` is the origin of the Company

@@ -57,9 +57,12 @@ export function signInAnswer(
   const choices = openQuestion(messages);
   if (choices?.length !== 1) return undefined;
   const signIn = signInOf(choices[0]!);
-  return signIn && yesOrNo(text, SAYS_YES.signin) === "yes"
-    ? signIn
-    : undefined;
+  if (!signIn) return undefined;
+  if (yesOrNo(text, SAYS_YES.signin) === "yes") return signIn;
+  // "request change permission", "dame acceso", "sign in", naming no
+  // Company: the same answer, in so many words (the server reads them so).
+  const command = accountCommand(text, []);
+  return command && command.verb !== "signout" ? signIn : undefined;
 }
 
 /**

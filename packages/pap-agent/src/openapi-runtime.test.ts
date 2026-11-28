@@ -17,6 +17,7 @@ vi.mock("node:fs/promises", () => ({
     throw Object.assign(new Error("fixture missing"), { code: "ENOENT" });
   }),
 }));
+import { takeNeed } from "./account-needs";
 import { ProtocolError, createIdentity, type JWK } from "@poppy-lab/pap-client";
 import { connect, type Operation } from "./runtime";
 import { example } from "./runtime-fixture";
@@ -169,8 +170,9 @@ it("writes no request line for a request Iris stops before asking, signed out or
     expect(await tools.my_orders!.execute({})).toEqual({
       error: "sign_in_required",
       sent: false,
-      instruction: expect.stringContaining("Sign in"),
+      instruction: expect.stringContaining("asks the user for this itself"),
     });
+    expect(takeNeed(out)).toEqual({ kind: "signin" });
     expect(transport).not.toHaveBeenCalled();
     expect(trace.at(-1)).toBe(
       "Not sent · GET /account/orders · sign-in needed",
@@ -190,7 +192,11 @@ it("writes no request line for a request Iris stops before asking, signed out or
       error: "insufficient_scope",
       sent: false,
       missing: ["orders:write"],
-      instruction: expect.stringContaining("Request change permission"),
+      instruction: expect.stringContaining("asks the user for this itself"),
+    });
+    expect(takeNeed(reader)).toEqual({
+      kind: "scopes",
+      scopes: ["orders:write"],
     });
     expect(transport).not.toHaveBeenCalled();
     expect(trace.at(-1)).toBe(

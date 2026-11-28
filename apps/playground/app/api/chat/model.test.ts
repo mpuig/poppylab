@@ -136,7 +136,7 @@ describe("what the model is told of the account", () => {
     await conversation("poppy:read");
     expect((await say("Something in my delivery was wrong.")).status).toBe(200);
     expect(told()).toBe(
-      "Account note: the user is signed in at Juniper Market, with these permissions: poppy:read. Never ask them to sign in. They don't include proposing changes: when a request needs that, tell the user this permission is missing and that they can choose Request change permission in the chat.",
+      "Account note: the user is signed in at Juniper Market, with these permissions: poppy:read. Never ask them to sign in. They don't include proposing changes. When the user asks for a change, still call the tool that proposes it: Iris stops it before the Company is asked and asks the user for change permission itself.",
     );
   });
 

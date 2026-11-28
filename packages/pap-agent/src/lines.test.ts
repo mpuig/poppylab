@@ -35,6 +35,23 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { ...lantern, goOn: false },
     { ...lantern, goOn: true },
   ],
+  againAsk: [lantern, { ...lantern, request: "move it to Sunday" }],
+  againAskSpoken: [
+    { ...lantern, goOn: false },
+    { ...lantern, goOn: true },
+  ],
+  accessAsk: [
+    { ...lantern, scopes: ["fdx:TRANSACTIONS"] },
+    { ...lantern, scopes: ["orders:read", "menu:read"], request: "my orders" },
+  ],
+  accessAskSpoken: [
+    { ...lantern, goOn: false },
+    { ...lantern, goOn: true },
+  ],
+  accessButton: [lantern],
+  canChangeAlready: [lantern],
+  noChangePermission: [lantern],
+  whichChangePermission: [{ names: ["Lantern Noodle Bar", "Juniper Market"] }],
   signInOpen: [
     { ...lantern, write: false },
     { ...lantern, write: true },

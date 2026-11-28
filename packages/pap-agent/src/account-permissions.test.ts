@@ -196,12 +196,12 @@ it("asks for the ESPI-shaped scopes its tools use only with Use ESPI on, never e
   ).toEqual([]);
 });
 
-it("tells the model a signed-in user is signed in, and that a missing permission is asked for with Request change permission", () => {
+it("tells the model a signed-in user is signed in, and that the agent asks for a missing permission itself", () => {
   const note = (signedIn: boolean, granted = "", lost = false) =>
     accountNote("Lantern", { signedIn, lost, granted, profile });
   const readOnly = note(true, "orders:read");
   expect(readOnly).toBe(
-    "Account note: the user is signed in at Lantern, with these permissions: orders:read. Never ask them to sign in. They don't include proposing changes: when a request needs that, tell the user this permission is missing and that they can choose Request change permission in the chat.",
+    "Account note: the user is signed in at Lantern, with these permissions: orders:read. Never ask them to sign in. They don't include proposing changes. When the user asks for a change, still call the tool that proposes it: Iris stops it before the Company is asked and asks the user for change permission itself.",
   );
   expect(note(true, "orders:read orders:write")).toBe(
     "Account note: the user is signed in at Lantern, with these permissions: orders:read, orders:write. Never ask them to sign in. They include proposing changes.",

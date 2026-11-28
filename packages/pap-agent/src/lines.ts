@@ -251,6 +251,83 @@ export const LINES = {
     fr: (p) =>
       `Demander à ${p.name} l'autorisation de modifier${p.goOn ? " pour continuer" : ""} ? Rien ne change tant que vous n'avez pas approuvé la modification.`,
   }),
+  againAsk: line<Name & { request?: string | undefined }>({
+    en: (p) =>
+      `${p.name} no longer takes your sign-in. Sign in again on ${p.name}'s own page${p.request ? ` to go on with ${q("en", p.request)}` : ""}? I never see your password.`,
+    es: (p) =>
+      `${p.name} ya no acepta tu sesión. ¿Vuelves a iniciar sesión en la página de ${p.name}${p.request ? ` para seguir con ${q("es", p.request)}` : ""}? Nunca veo tu contraseña.`,
+    ca: (p) =>
+      `${p.name} ja no accepta la teva sessió. Tornes a iniciar sessió a la pàgina de ${p.name}${p.request ? ` per continuar amb ${q("ca", p.request)}` : ""}? Mai no veig la teva contrasenya.`,
+    fr: (p) =>
+      `${p.name} n'accepte plus votre connexion. Vous reconnecter sur la page de ${p.name}${p.request ? ` pour continuer ${q("fr", p.request)}` : ""} ? Je ne vois jamais votre mot de passe.`,
+  }),
+  againAskSpoken: line<Name & { goOn: boolean }>({
+    en: (p) =>
+      `${p.name} no longer takes your sign-in. Sign in again${p.goOn ? " to go on" : ""}?`,
+    es: (p) =>
+      `${p.name} ya no acepta tu sesión. ¿Vuelves a iniciar sesión${p.goOn ? " para seguir" : ""}?`,
+    ca: (p) =>
+      `${p.name} ja no accepta la teva sessió. Tornes a iniciar sessió${p.goOn ? " per continuar" : ""}?`,
+    fr: (p) =>
+      `${p.name} n'accepte plus votre connexion. Vous reconnecter${p.goOn ? " pour continuer" : ""} ?`,
+  }),
+  accessAsk: line<
+    Name & { request?: string | undefined; scopes: readonly string[] }
+  >({
+    en: (p) =>
+      `Ask ${p.name} for access to ${list("en", p.scopes)}${p.request ? ` to go on with ${q("en", p.request)}` : ""}? ${p.name}'s page opens again, and it's read only.`,
+    es: (p) =>
+      `¿Pido a ${p.name} acceso a ${list("es", p.scopes)}${p.request ? ` para seguir con ${q("es", p.request)}` : ""}? Se vuelve a abrir la página de ${p.name}, y es solo lectura.`,
+    ca: (p) =>
+      `Demano a ${p.name} accés a ${list("ca", p.scopes)}${p.request ? ` per continuar amb ${q("ca", p.request)}` : ""}? Es torna a obrir la pàgina de ${p.name}, i és només de lectura.`,
+    fr: (p) =>
+      `Demander à ${p.name} l'accès à ${list("fr", p.scopes)}${p.request ? ` pour continuer ${q("fr", p.request)}` : ""} ? La page de ${p.name} s'ouvre à nouveau, en lecture seule.`,
+  }),
+  accessAskSpoken: line<Name & { goOn: boolean }>({
+    en: (p) =>
+      `Ask ${p.name} for the access this needs${p.goOn ? " and go on" : ""}? It's read only.`,
+    es: (p) =>
+      `¿Pido a ${p.name} el acceso que hace falta${p.goOn ? " y sigo" : ""}? Es solo lectura.`,
+    ca: (p) =>
+      `Demano a ${p.name} l'accés que cal${p.goOn ? " i continuo" : ""}? És només de lectura.`,
+    fr: (p) =>
+      `Demander à ${p.name} l'accès nécessaire${p.goOn ? " pour continuer" : ""} ? C'est en lecture seule.`,
+  }),
+  accessButton: line<Name>({
+    en: (p) => `Request access at ${p.name}`,
+    es: (p) => `Pedir acceso en ${p.name}`,
+    ca: (p) => `Demanar accés a ${p.name}`,
+    fr: (p) => `Demander l'accès chez ${p.name}`,
+  }),
+  canChangeAlready: line<Name>({
+    en: (p) =>
+      `Your sign-in at ${p.name} already includes change permission. Each change still waits for your approval.`,
+    es: (p) =>
+      `Tu sesión en ${p.name} ya incluye el permiso para hacer cambios. Cada cambio sigue esperando tu aprobación.`,
+    ca: (p) =>
+      `La teva sessió a ${p.name} ja inclou el permís per fer canvis. Cada canvi continua esperant la teva aprovació.`,
+    fr: (p) =>
+      `Votre connexion chez ${p.name} inclut déjà l'autorisation de modifier. Chaque modification attend toujours votre approbation.`,
+  }),
+  noChangePermission: line<Name>({
+    en: (p) => `${p.name} offers agents no permission to propose changes.`,
+    es: (p) =>
+      `${p.name} no ofrece a los agentes ningún permiso para proponer cambios.`,
+    ca: (p) =>
+      `${p.name} no ofereix als agents cap permís per proposar canvis.`,
+    fr: (p) =>
+      `${p.name} n'offre aux agents aucune autorisation de proposer des modifications.`,
+  }),
+  whichChangePermission: line<Names>({
+    en: (p) =>
+      `Which company should I ask for change permission: ${list("en", p.names, "or")}?`,
+    es: (p) =>
+      `¿A qué empresa pido permiso para hacer cambios: ${list("es", p.names, "or")}?`,
+    ca: (p) =>
+      `A quina empresa demano permís per fer canvis: ${list("ca", p.names, "or")}?`,
+    fr: (p) =>
+      `À quelle entreprise dois-je demander l'autorisation de modifier : ${list("fr", p.names, "or")} ?`,
+  }),
   signInOpen: line<Name & { write: boolean }>({
     en: (p) =>
       `Use the button below to open ${p.name}'s own page and ${p.write ? "give the change permission" : "sign in, read only"}. I never see your password.`,

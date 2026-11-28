@@ -6,6 +6,8 @@
  * id: it lists the meters the User shared, then reads each one's last seven
  * days or its bills. The tools have added the hourly intervals up already.
  */
+import { agentName } from "./agent";
+
 type Tool = { execute: (input?: Record<string, unknown>) => Promise<unknown> };
 export type EspiDemoTools = Record<string, Tool | undefined>;
 export type EspiDemoRead = "usage" | "bills";
@@ -221,7 +223,7 @@ export function demoEspiReply(answer: unknown, show: (v: unknown) => string) {
     error === "sign_in_required"
       ? "Sign in first; the utility's consent page asks which meters to share. "
       : error === "insufficient_scope"
-        ? "This sign-in doesn't include the ESPI-shaped scopes: sign in again with Use ESPI on. "
+        ? `This sign-in doesn't include the ESPI-shaped scopes this needs; ${agentName()} asks you below for them. `
         : error === "subscription_unknown"
           ? "This sign-in has no ESPI-shaped subscription: sign in again with Use ESPI on. "
           : "";

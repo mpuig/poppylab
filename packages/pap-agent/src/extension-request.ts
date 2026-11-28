@@ -4,16 +4,19 @@ import {
   type EspiRequestOptions,
   type FdxRequestOptions,
 } from "@poppy-lab/pap-client";
+import { needOfError, needResult, noteNeed } from "./account-needs";
 import type { DomainExtension } from "./domain-extension";
 import type { Connection } from "./run-types";
 import { papRequest } from "./transport";
 
-export const SIGN_IN_REQUIRED = {
-  error: "sign_in_required",
-  // Iris answered this itself: nothing was sent to the Company.
-  sent: false,
-  instruction: "Ask the user to use the Sign in control in the chat.",
-} as const;
+/**
+ * Signed out at a Company: noted as the need it is, and answered for the
+ * model with nothing sent (`account-needs.ts`).
+ */
+export function signInRequired(connection: Connection) {
+  noteNeed(connection, { kind: "signin" });
+  return needResult({ kind: "signin" }, false);
+}
 
 /**
  * A request Iris stops before asking the Company: signed out, or without a
@@ -48,20 +51,16 @@ export function extensionRequest(
     // authorization ones included.
     if (!connection.accountToken) {
       notSent(trace, "sign-in needed");
-      return { outcome: SIGN_IN_REQUIRED };
+      return { outcome: signInRequired(connection) };
     }
     const granted = (connection.scopes ?? "").split(" ");
     const missing = scopes.filter((s) => !granted.includes(s));
     if (missing.length) {
+      // The exact data clusters or scopes: the consent asks for these.
       notSent(trace, "permission not granted");
-      return {
-        outcome: {
-          error: "insufficient_scope",
-          sent: false,
-          missing,
-          instruction: `This sign-in doesn't include these ${extension.shape} ${extension.key === "fdx" ? "data clusters" : "scopes"}. Ask the user to sign in again with Use ${extension.label} on; do not retry until then.`,
-        },
-      };
+      const need = { kind: "scopes" as const, scopes: missing };
+      noteNeed(connection, need);
+      return { outcome: needResult(need, false, missing) };
     }
     try {
       // A document (a statement PDF, an Atom feed): its bytes, for the
@@ -101,6 +100,12 @@ export function extensionRequest(
         error.status !== 429
       )
         return { status: error.status, body: error.body ?? null };
+      // A permission the Company says the grant lacks, as it names it.
+      const need = needOfError(connection, error);
+      if (need?.kind === "scopes") {
+        noteNeed(connection, need);
+        return { outcome: needResult(need, true, need.scopes) };
+      }
       throw error;
     }
   };

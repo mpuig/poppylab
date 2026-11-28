@@ -219,7 +219,7 @@ export function demoFdxReply(answer: unknown, show: (v: unknown) => string) {
     error === "sign_in_required"
       ? " Sign in first; the bank's consent page asks which accounts to share."
       : error === "insufficient_scope"
-        ? " This sign-in doesn't include the FDX-shaped data clusters: sign in again with Use FDX on."
+        ? ` This sign-in doesn't include the FDX-shaped data clusters this needs; ${agentName()} asks you below for them.`
         : "";
   const download = statements
     ? `Download a statement as a PDF from Statements in the account row; ${agentName()} doesn't read the PDF. `

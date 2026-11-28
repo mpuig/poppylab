@@ -6,8 +6,9 @@
  * for the model and entries for the chat. Everything the Company says is
  * untrusted content (§10.1): bounded, never instructions.
  *
- * An `authorization` event (§8.11) becomes the usual Sign in instruction, or
- * Request change permission when the User is signed in already. An
+ * An `authorization` event (§8.11) is a need like any tool's
+ * (`account-needs.ts`): a sign-in, or, signed in already, the scopes it
+ * names; the agent asks the User about it after its answer. An
  * operation in `extensions.operations` (Operations v3) becomes the usual
  * approval card; approving sends a message carrying the User's approval, with
  * a request ID derived from that approval, so a retry after a lost response
@@ -21,6 +22,7 @@
  * parent until the User closes it.
  */
 import { agentName } from "./agent";
+import { needNote, noteNeed, type Need } from "./account-needs";
 import { createHash, randomBytes } from "node:crypto";
 import {
   ProtocolError,
@@ -249,19 +251,16 @@ export function conversationSession(connection: Connection, options: Options) {
         // whatever the Company's own words around it say.
         const signedIn =
           !!connection.accountToken && !connection.accountUnavailable;
-        if (signedIn)
-          result.permission_needed = {
-            scope,
-            signed_in: true,
-            instruction:
-              "The user is signed in. Tell them their sign-in doesn't include a permission this needs, and ask them to choose Request change permission in the chat, then send the request again. The conversation stays open.",
-          };
-        else
-          result.sign_in = {
-            scope,
-            instruction:
-              "Ask the user to use the Sign in control in the chat, then send the request again. The conversation stays open.",
-          };
+        // The same need as any tool's (`account-needs.ts`): the agent asks.
+        const need: Need = signedIn
+          ? { kind: "scopes", scopes: scope.split(" ").filter(Boolean) }
+          : { kind: "signin" };
+        noteNeed(connection, need);
+        result[signedIn ? "permission_needed" : "sign_in"] = {
+          scope,
+          ...(signedIn ? { signed_in: true } : {}),
+          instruction: `${needNote()} The conversation stays open.`,
+        };
         options.shown.push({
           author: company,
           human: false,
@@ -412,18 +411,24 @@ export function conversationSession(connection: Connection, options: Options) {
             : "Call company_agent_read to read the conversation again.",
         };
       }
-      if (error.status === 401)
+      if (error.status === 401) {
+        // The same need as any tool's: signed in, the sign-in went; signed
+        // out, the conversation needs one. The agent asks.
+        noteNeed(
+          connection,
+          connection.accountToken ? { kind: "again" } : { kind: "signin" },
+        );
         return {
           error: "sign_in_required",
-          instruction:
-            "This conversation used the user's account. Ask the user to use the Sign in control in the chat.",
+          instruction: `This conversation used the user's account. ${needNote()}`,
           // In their own thread the User reads the answer, not the model.
           ...(own
             ? {
-                note: "This direct conversation needs you signed in, so the Company didn't take your message. Use the Sign in control in the chat, then try again.",
+                note: "This direct conversation needs you signed in, so the Company didn't take your message. Sign in at the Company, then try again.",
               }
             : {}),
         };
+      }
       throw error;
     }
   }

@@ -476,6 +476,48 @@ describe("Human-controlled account boundary", () => {
       (await POST(request({ action: "signin", access: "write" }))).status,
     ).toBe(400);
   });
+  it("asks for the exact scopes a waiting request needs, as the Company named them, and only ones it lists", async () => {
+    state.connect.mockImplementationOnce(async (connection) =>
+      Object.assign(connection, {
+        company: {
+          document: {},
+          profile: {
+            version: "1.0",
+            identifier: "http://juniper.localhost:4100",
+            signIn: { direct: true, device: false },
+            scopes: ["poppy:read", "fdx:TRANSACTIONS", "poppy:write"],
+            scopeDescriptions: {},
+            scopeHints: {
+              "poppy:read": { changes: "none", personal_data: true },
+              "fdx:TRANSACTIONS": { changes: "none", personal_data: true },
+              "poppy:write": { changes: "reversible", personal_data: true },
+            },
+          },
+        },
+      }),
+    );
+    const waiting = state.connection as { resume?: unknown; company?: unknown };
+    const company = waiting.company;
+    waiting.resume = {
+      asked: "my transactions",
+      access: "read",
+      at: Date.now(),
+      scopes: ["fdx:TRANSACTIONS", "not:listed"],
+    };
+    try {
+      const r = await POST(request({ action: "signin" }));
+      expect(r.status).toBe(200);
+      // An FDX cluster is asked for only with Use FDX on, or when a
+      // request waits for it; a scope the Company doesn't list, never.
+      expect(new URL((await r.json()).url).searchParams.get("scope")).toBe(
+        "poppy:read fdx:TRANSACTIONS",
+      );
+    } finally {
+      delete waiting.resume;
+      // A started sign-in keeps the Company it read: put back the usual one.
+      waiting.company = company;
+    }
+  });
   it("rejects arbitrary scope requests", async () => {
     expect(
       (await POST(request({ action: "signin", access: "admin" }))).status,

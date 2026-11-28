@@ -298,7 +298,7 @@ it("never says the company answered when Iris stopped before asking", () => {
     "Iris didn't send this request to the Company: this needs your account, and you are not signed in.",
   );
   expect(notSentReply(signedOut, "Juniper Market", changes)).toBe(
-    "This needs your account at Juniper Market, and you are not signed in. Iris didn't send this request to the Company. Press “Sign in to Juniper Market”; Iris can then go on with it.",
+    "This needs your account at Juniper Market, and you are not signed in. Iris didn't send this request to the Company, and asks you below to sign in; it can then go on with it.",
   );
   const readOnly = {
     error: "insufficient_scope",
@@ -310,9 +310,9 @@ it("never says the company answered when Iris stopped before asking", () => {
     "Iris didn't send this request to the Company: your sign-in doesn't include a permission this needs.",
   );
   expect(notSentReply(readOnly, "Juniper Market", changes)).toBe(
-    "This needs the change permission, which your sign-in to Juniper Market doesn't include. Iris didn't send this request to the Company. Press “Request change permission” and review the Company's consent; Iris can then go on with it.",
+    "This needs the change permission, which your sign-in to Juniper Market doesn't include. Iris didn't send this request to the Company, and asks you below for that permission; it can then go on with it.",
   );
-  // A read permission left unticked at consent: no change permission helps.
+  // A read permission left unticked at consent: Iris asks for that one.
   expect(
     notSentReply(
       { ...readOnly, missing: ["cards:read"] },
@@ -320,7 +320,7 @@ it("never says the company answered when Iris stopped before asking", () => {
       changes,
     ),
   ).toBe(
-    "This needs a permission your sign-in to Harborline Bank doesn't include. Iris didn't send this request to the Company. Sign out, then sign in again and keep every permission ticked on the Company's consent page.",
+    "This needs a permission your sign-in to Harborline Bank doesn't include. Iris didn't send this request to the Company, and asks you below for it; it can then go on with it.",
   );
   // The words are for the customer: never the model's instruction.
   for (const answer of [signedOut, readOnly])

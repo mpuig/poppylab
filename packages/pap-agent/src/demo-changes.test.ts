@@ -664,7 +664,8 @@ it("never says a change is held for approval when it wasn't sent", () => {
   // Nothing of the Company's to show, in lines or as data.
   expect(show).not.toHaveBeenCalled();
   expect(refused).toContain("didn't send it to the Company");
-  expect(refused).toContain("Request change permission");
+  expect(refused).toContain("asks you below for the change permission");
+  expect(refused).not.toContain("Request change permission");
   expect(refused).not.toContain("asked to transfer");
   expect(refused).not.toContain("until you click Approve");
   expect(refused).not.toContain("Ask the user");
