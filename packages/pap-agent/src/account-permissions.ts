@@ -137,7 +137,7 @@ export function accountNote(
   if (account.signedIn && account.lost)
     return `Account note: ${company} no longer accepts the user's sign-in. Requests that need the account fail until the user signs in again; ${agentName()} asks them to itself.`;
   if (!account.signedIn)
-    return `Account note: the user is not signed in at ${company}. A request that needs the account answers sign_in_required; ${agentName()} then asks the user to sign in itself.`;
+    return `Account note: the user is not signed in at ${company}. A request that needs the account answers sign_in_required; ${agentName()} then asks the user to sign in itself. Any other request needs no sign-in: say nothing of one.`;
   const granted = account.granted.split(" ").filter(Boolean);
   const changes = canChange(account.profile, account.granted)
     ? "They include proposing changes."

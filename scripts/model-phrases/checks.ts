@@ -376,9 +376,10 @@ export function checkTurn(
   }
   if (c.expect.says && !c.expect.says.test(said))
     problems.push(`doesn't say ${c.expect.says}`);
+  if (c.expect.avoids?.test(said)) problems.push(`says ${c.expect.avoids}`);
   const expect = problems.length
     ? fail(problems.join("; "))
-    : notes.length || c.expect.says
+    : notes.length || c.expect.says || c.expect.avoids
       ? pass(notes.join("; "))
       : none();
 
