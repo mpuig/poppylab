@@ -1,15 +1,20 @@
 /**
- * Architectural boundary checks for `@poppy-lab/pap-agent`:
+ * Architectural boundary checks for `@poppy-lab/pap-agent` and workspace
+ * package boundaries:
  * - Every subpath imported across `apps/`, `packages/`, and `scripts/` is
  *   declared in `package.json` `exports` and points to an existing file.
  * - Every declared export points to an existing file, and no stale unimported
  *   exports linger outside the intentional public entry allowlist.
  * - Test-only entry points (`./testing`, `./openapi`) are never imported from
  *   production (non-test) files.
+ * - No file outside a package reaches into `packages/<pkg>/src/**` via a
+ *   relative import, and `eslint.config.mjs` enforces both package import
+ *   boundaries and assertion-free HTTP boundary files.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -86,19 +91,18 @@ function toSubpath(specifier: string): string | undefined {
   return undefined;
 }
 
-function extractImportedSubpaths(filePath: string, source: string): string[] {
+function extractModuleSpecifiers(filePath: string, source: string): string[] {
   const sourceFile = ts.createSourceFile(
     filePath,
     source,
     ts.ScriptTarget.Latest,
     true,
   );
-  const subpaths = new Set<string>();
+  const specifiers = new Set<string>();
 
   const record = (node: ts.Node | undefined) => {
     if (!node || !ts.isStringLiteralLike(node)) return;
-    const subpath = toSubpath(node.text);
-    if (subpath) subpaths.add(subpath);
+    specifiers.add(node.text);
   };
 
   const visit = (node: ts.Node) => {
@@ -128,35 +132,69 @@ function extractImportedSubpaths(filePath: string, source: string): string[] {
   };
 
   visit(sourceFile);
-  return [...subpaths];
+  return [...specifiers];
 }
 
 function isTestFile(repoRelativePath: string): boolean {
   return TEST_FILE_RE.test(repoRelativePath.replaceAll(path.sep, "/"));
 }
 
-function scanWorkspaceImports(): Map<string, string[]> {
+function scanWorkspaceImports(): {
+  importsBySubpath: Map<string, string[]>;
+  relativePackageSourceImports: Array<{
+    file: string;
+    specifier: string;
+    target: string;
+  }>;
+} {
   const importsBySubpath = new Map<string, string[]>();
+  const relativePackageSourceImports: Array<{
+    file: string;
+    specifier: string;
+    target: string;
+  }> = [];
+
   for (const root of SCAN_ROOTS) {
     for (const filePath of collectSourceFiles(path.join(REPO_ROOT, root))) {
       const source = readFileSync(filePath, "utf8");
-      if (!source.includes(PACKAGE_NAME)) continue;
       const relPath = path
         .relative(REPO_ROOT, filePath)
         .replaceAll(path.sep, "/");
-      for (const subpath of extractImportedSubpaths(filePath, source)) {
-        const files = importsBySubpath.get(subpath) ?? [];
-        files.push(relPath);
-        importsBySubpath.set(subpath, files);
+      const sourcePkg = /^packages\/([^/]+)\//.exec(relPath)?.[1];
+
+      for (const specifier of extractModuleSpecifiers(filePath, source)) {
+        const subpath = toSubpath(specifier);
+        if (subpath) {
+          const files = importsBySubpath.get(subpath) ?? [];
+          files.push(relPath);
+          importsBySubpath.set(subpath, files);
+          continue;
+        }
+
+        if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+          continue;
+        }
+        const target = path
+          .relative(REPO_ROOT, path.resolve(path.dirname(filePath), specifier))
+          .replaceAll(path.sep, "/");
+        const targetPkg = /^packages\/([^/]+)\/src(?:\/|$)/.exec(target)?.[1];
+        if (targetPkg && targetPkg !== sourcePkg) {
+          relativePackageSourceImports.push({
+            file: relPath,
+            specifier,
+            target,
+          });
+        }
       }
     }
   }
-  return importsBySubpath;
+  return { importsBySubpath, relativePackageSourceImports };
 }
 
 describe("@poppy-lab/pap-agent package exports", () => {
   const packageExports = loadPackageExports();
-  const workspaceImports = scanWorkspaceImports();
+  const { importsBySubpath: workspaceImports, relativePackageSourceImports } =
+    scanWorkspaceImports();
 
   it("declares every imported subpath in package.json exports and points to existing files", () => {
     expect(workspaceImports.size).toBeGreaterThan(0);
@@ -209,5 +247,126 @@ describe("@poppy-lab/pap-agent package exports", () => {
     }
 
     expect(violations).toEqual([]);
+  });
+
+  it("forbids relative imports reaching into another package's src/ across the workspace", () => {
+    expect(relativePackageSourceImports).toEqual([]);
+  });
+});
+
+describe("architectural ESLint boundary rules", () => {
+  const eslint = new ESLint({ cwd: REPO_ROOT });
+
+  async function lintRuleIds(code: string, repoRelativeFile: string) {
+    const [result] = await eslint.lintText(code, {
+      filePath: path.join(REPO_ROOT, repoRelativeFile),
+    });
+    return (result?.messages ?? []).map((message) => message.ruleId);
+  }
+
+  it("rejects static, re-exported, dynamic, and type-level relative imports into packages/*/src/**", async () => {
+    expect(
+      await lintRuleIds(
+        'import type { Language } from "../../packages/pap-agent/src/language.ts";\nexport type L = Language;\n',
+        "scripts/model-phrases/cases.ts",
+      ),
+    ).toContain("no-restricted-imports");
+
+    expect(
+      await lintRuleIds(
+        'export { languageOf } from "../../packages/pap-agent/src/language.ts";\n',
+        "scripts/model-phrases/checks.ts",
+      ),
+    ).toContain("no-restricted-imports");
+
+    expect(
+      await lintRuleIds(
+        'export const load = () => import("../../packages/pap-agent/src/language.ts");\n',
+        "scripts/model-phrases/checks.ts",
+      ),
+    ).toContain("no-restricted-syntax");
+
+    expect(
+      await lintRuleIds(
+        'export type L = import("../../packages/pap-agent/src/language.ts").Language;\n',
+        "scripts/model-phrases/cases.ts",
+      ),
+    ).toContain("no-restricted-syntax");
+  });
+
+  it("rejects deep @poppy-lab/*/src/** and sibling-package relative src/** imports", async () => {
+    expect(
+      await lintRuleIds(
+        'import { languageOf } from "@poppy-lab/pap-agent/src/language.ts";\nexport const fn = languageOf;\n',
+        "apps/playground/lib/example.ts",
+      ),
+    ).toContain("no-restricted-imports");
+
+    expect(
+      await lintRuleIds(
+        'export const load = () => import("@poppy-lab/pap-core/src/index.ts");\n',
+        "apps/playground/lib/example.ts",
+      ),
+    ).toContain("no-restricted-syntax");
+
+    expect(
+      await lintRuleIds(
+        'import { labSites } from "../../pap-core/src/index.ts";\nexport const fn = labSites;\n',
+        "packages/pap-agent/src/example.ts",
+      ),
+    ).toContain("no-restricted-imports");
+
+    expect(
+      await lintRuleIds(
+        'export const load = () => import("../../pap-core/src/index.ts");\n',
+        "packages/pap-agent/src/example.ts",
+      ),
+    ).toContain("no-restricted-syntax");
+  });
+
+  it("allows package public exports and intra-package relative imports", async () => {
+    expect(
+      await lintRuleIds(
+        'import type { Language } from "@poppy-lab/pap-agent/language";\nexport type L = Language;\n',
+        "scripts/model-phrases/cases.ts",
+      ),
+    ).toEqual([]);
+
+    expect(
+      await lintRuleIds(
+        'import type { Language } from "./language.ts";\nexport type L = Language;\n',
+        "packages/pap-agent/src/example.ts",
+      ),
+    ).toEqual([]);
+  });
+
+  it("forbids non-const type assertions on HTTP boundary files while allowing as const", async () => {
+    expect(
+      await lintRuleIds(
+        "export const read = (value: unknown) => value as string;\n",
+        "packages/pap-agent/src/api-http.ts",
+      ),
+    ).toContain("@typescript-eslint/consistent-type-assertions");
+
+    expect(
+      await lintRuleIds(
+        "export const read = (value: unknown) => value as never;\n",
+        "packages/pap-agent/src/agent-account-http.ts",
+      ),
+    ).toContain("@typescript-eslint/consistent-type-assertions");
+
+    expect(
+      await lintRuleIds(
+        "export const read = (value: unknown) => value as string;\n",
+        "packages/pap-agent/src/api-contract/schemas.ts",
+      ),
+    ).toContain("@typescript-eslint/consistent-type-assertions");
+
+    expect(
+      await lintRuleIds(
+        'export const MODES = ["read", "write"] as const;\n',
+        "packages/pap-agent/src/api-http.ts",
+      ),
+    ).toEqual([]);
   });
 });

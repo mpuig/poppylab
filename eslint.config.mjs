@@ -1,25 +1,57 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
-const restrictedInternalDynamicImport = {
-  selector:
-    "ImportExpression[source.value=/^@poppy-lab\\/pap-(?:agent|company)\\/src(?:\\/|$)/]",
-  message:
-    "Import from the package's public entry points instead of internal src/ paths.",
-};
+const internalSourceImportMessage =
+  "Import from the package's public entry points instead of internal src/ paths.";
 
-const restrictedBoundaryCasts = [
+const restrictedInternalImportPatterns = [
+  {
+    regex: "^@poppy-lab/[^/]+/src(?:/|$)",
+    message: internalSourceImportMessage,
+  },
+  {
+    regex: "^\\.\\.?/(?:.*/)?packages/[^/]+/src(?:/|$)",
+    message: internalSourceImportMessage,
+  },
+];
+
+const restrictedInternalDynamicImports = [
   {
     selector:
-      "TSAsExpression[typeAnnotation.type='TSNeverKeyword'], TSTypeAssertion[typeAnnotation.type='TSNeverKeyword']",
-    message:
-      "Avoid `as never` boundary casts; use the validated api-contract types instead.",
+      "ImportExpression[source.value=/^@poppy-lab\\/[^/]+\\/src(?:\\/|$)/]",
+    message: internalSourceImportMessage,
   },
   {
     selector:
-      "TSAsExpression[typeAnnotation.type='TSAnyKeyword'], TSTypeAssertion[typeAnnotation.type='TSAnyKeyword']",
-    message:
-      "Avoid `as any` boundary casts; use the validated api-contract types instead.",
+      "ImportExpression[source.value=/^\\.\\.?\\/(?:.*\\/)?packages\\/[^/]+\\/src(?:\\/|$)/]",
+    message: internalSourceImportMessage,
+  },
+  {
+    selector:
+      "TSImportType[source.value=/^(?:@poppy-lab\\/[^/]+|\\.\\.?\\/(?:.*\\/)?packages\\/[^/]+)\\/src(?:\\/|$)/]",
+    message: internalSourceImportMessage,
+  },
+];
+
+const restrictedSiblingPackageImportPatterns = [
+  ...restrictedInternalImportPatterns,
+  {
+    regex: "^(?:\\.\\./){2,}[^/.][^/]*/src(?:/|$)",
+    message: internalSourceImportMessage,
+  },
+];
+
+const restrictedSiblingPackageDynamicImports = [
+  ...restrictedInternalDynamicImports,
+  {
+    selector:
+      "ImportExpression[source.value=/^(?:\\.\\.\\/){2,}[^/.][^/]*\\/src(?:\\/|$)/]",
+    message: internalSourceImportMessage,
+  },
+  {
+    selector:
+      "TSImportType[source.value=/^(?:\\.\\.\\/){2,}[^/.][^/]*\\/src(?:\\/|$)/]",
+    message: internalSourceImportMessage,
   },
 ];
 
@@ -77,16 +109,32 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
-          patterns: [
-            {
-              regex: "^@poppy-lab/pap-(?:agent|company)/src(?:/|$)",
-              message:
-                "Import from the package's public entry points instead of internal src/ paths.",
-            },
-          ],
+          patterns: restrictedInternalImportPatterns,
         },
       ],
-      "no-restricted-syntax": ["error", restrictedInternalDynamicImport],
+      "no-restricted-syntax": ["error", ...restrictedInternalDynamicImports],
+    },
+  },
+  {
+    files: [
+      "packages/**/*.ts",
+      "packages/**/*.tsx",
+      "packages/**/*.js",
+      "packages/**/*.jsx",
+      "packages/**/*.mjs",
+      "packages/**/*.cjs",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: restrictedSiblingPackageImportPatterns,
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        ...restrictedSiblingPackageDynamicImports,
+      ],
     },
   },
   {
@@ -97,10 +145,9 @@ export default tseslint.config(
     ],
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
-      "no-restricted-syntax": [
+      "@typescript-eslint/consistent-type-assertions": [
         "error",
-        restrictedInternalDynamicImport,
-        ...restrictedBoundaryCasts,
+        { assertionStyle: "never" },
       ],
     },
   },

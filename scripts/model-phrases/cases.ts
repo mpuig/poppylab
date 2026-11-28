@@ -13,7 +13,7 @@
  * are the Companies the User addressed: a request to any other one fails
  * the privacy check.
  */
-import type { Language } from "../../packages/pap-agent/src/language.ts";
+import type { Language } from "@poppy-lab/pap-agent/language";
 
 export type Site =
   "juniper" | "lantern" | "harborline" | "northwind" | "fernwick";

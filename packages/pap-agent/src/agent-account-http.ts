@@ -464,15 +464,15 @@ export type LinkingChannel = {
   name: string;
   authenticate(request: Request): boolean | Promise<boolean>;
 };
-const global = globalThis as typeof globalThis & {
-  papLinkingChannels?: Map<string, LinkingChannel>;
-};
+declare global {
+  var papLinkingChannels: Map<string, LinkingChannel> | undefined;
+}
 export function configureLinkingChannel(channel: LinkingChannel) {
-  (global.papLinkingChannels ??= new Map()).set(channel.name, channel);
+  (globalThis.papLinkingChannels ??= new Map()).set(channel.name, channel);
 }
 /** TEST ONLY: forgets every channel. */
 export function forgetLinkingChannels() {
-  global.papLinkingChannels?.clear();
+  globalThis.papLinkingChannels?.clear();
 }
 
 /** `POST /api/v1/link-codes/redeem`, from a channel. */
@@ -486,7 +486,7 @@ export async function redeemOverHttp(request: Request): Promise<Response> {
   );
   if (!parsed.ok) return invalid(parsed.error);
   const channel = isChannelName(parsed.value.channel)
-    ? global.papLinkingChannels?.get(parsed.value.channel)
+    ? globalThis.papLinkingChannels?.get(parsed.value.channel)
     : undefined;
   if (!channel || !(await channel.authenticate(request)))
     return refuse(

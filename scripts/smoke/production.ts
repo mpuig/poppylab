@@ -23,12 +23,12 @@
  */
 import { appendFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { labSites } from "../../packages/pap-core/src/index.ts";
-import { discoverCompany } from "../../packages/pap-client/src/index.ts";
+import { labSites } from "@poppy-lab/pap-core";
+import { discoverCompany } from "@poppy-lab/pap-client";
 import {
   DEMO_SUGGESTIONS,
   demoGuidedReply,
-} from "../../packages/pap-agent/src/demo-examples.ts";
+} from "@poppy-lab/pap-agent/demo-examples";
 
 /** A request slower than this fails its check; one slower than `WARN_MS` is reported. */
 const FAIL_MS = 20_000;

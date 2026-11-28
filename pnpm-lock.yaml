@@ -15,6 +15,15 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.15.0)
+      '@poppy-lab/pap-agent':
+        specifier: workspace:*
+        version: link:packages/pap-agent
+      '@poppy-lab/pap-client':
+        specifier: workspace:*
+        version: link:packages/pap-client
+      '@poppy-lab/pap-core':
+        specifier: workspace:*
+        version: link:packages/pap-core
       '@types/node':
         specifier: ^24.19.3
         version: 24.19.3

@@ -4,15 +4,12 @@
  * left the process while the turn ran. Pure: no I/O, so each can be read
  * on its own.
  */
-import type {
-  AgentMessage,
-  TurnResult,
-} from "../../packages/pap-agent/src/api.ts";
+import type { AgentMessage, TurnResult } from "@poppy-lab/pap-agent";
 import {
   LANGUAGES,
   languageScores,
   type Language,
-} from "../../packages/pap-agent/src/language.ts";
+} from "@poppy-lab/pap-agent/language";
 import type { Case, Site } from "./cases.ts";
 
 export type Status = "pass" | "fail" | "warn" | "n/a";
