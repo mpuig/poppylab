@@ -14,7 +14,8 @@ import { papRequest } from "./transport";
  * model with nothing sent (`account-needs.ts`).
  */
 export function signInRequired(connection: Connection) {
-  noteNeed(connection, { kind: "signin" });
+  // A domain extension's routes only read.
+  noteNeed(connection, { kind: "signin", read: true });
   return needResult({ kind: "signin" }, false);
 }
 
@@ -59,7 +60,7 @@ export function extensionRequest(
       // The exact data clusters or scopes: the consent asks for these.
       notSent(trace, "permission not granted");
       const need = { kind: "scopes" as const, scopes: missing };
-      noteNeed(connection, need);
+      noteNeed(connection, { ...need, read: true });
       return { outcome: needResult(need, false, missing) };
     }
     try {
@@ -103,7 +104,7 @@ export function extensionRequest(
       // A permission the Company says the grant lacks, as it names it.
       const need = needOfError(connection, error);
       if (need?.kind === "scopes") {
-        noteNeed(connection, need);
+        noteNeed(connection, { ...need, read: true });
         return { outcome: needResult(need, true, need.scopes) };
       }
       throw error;

@@ -2919,6 +2919,10 @@
             },
             "description": "Quick-reply actions for the user."
           },
+          "goOn": {
+            "$ref": "#/components/schemas/Answer",
+            "description": "The agent goes on by itself with the request this message names (a read the user asked for before signing in): send this answer with `answerChoice` as soon as the message is shown, without waiting for the user. It is also one of `choices`."
+          },
           "links": {
             "type": "array",
             "items": {
@@ -3209,6 +3213,32 @@
           "state": {
             "$ref": "#/components/schemas/ConversationState",
             "description": "Full updated conversation state."
+          },
+          "signIn": {
+            "type": "object",
+            "properties": {
+              "company": {
+                "type": "string",
+                "description": "Company origin."
+              },
+              "access": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "description": "The Company's own sign-in or consent page: open it at once, in a browser tab or an `ASWebAuthenticationSession`."
+              }
+            },
+            "required": [
+              "company",
+              "access",
+              "url"
+            ],
+            "description": "The user said yes to a sign-in, typed or with its `signin` choice, and the sign-in has started, as `startSignIn` starts it. `signin.completed` follows on the events."
           }
         },
         "required": [

@@ -87,9 +87,10 @@ export type TranscriptEntry = {
   /**
    * Iris's question whether to go on with a request that waited for a
    * sign-in (`askToResume`): the request as the question quoted it, and
-   * until when it can go on.
+   * until when it can go on. `auto`: a read, which the agent goes on with
+   * without asking; the client sends the answer itself.
    */
-  goOn?: { request: string; until: number };
+  goOn?: { request: string; until: number; auto?: true };
   /**
    * A question to go on that is no longer asked (`noLongerAsked`): its
    * words say so, and the page shows it as a muted line.

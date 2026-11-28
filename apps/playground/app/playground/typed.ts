@@ -11,6 +11,7 @@ import { accountCommand } from "@poppy-lab/pap-agent/account-command";
 import type { Nameable } from "@poppy-lab/pap-agent/company-names";
 import { connectCommand } from "@poppy-lab/pap-agent/connect-command";
 import {
+  acknowledgement,
   readApproval,
   SAYS_YES,
   yesOrNo,
@@ -66,6 +67,24 @@ export function signInAnswer(
 }
 
 /**
+ * The answer to send at once after a sign-in completes: Iris said it goes
+ * on with a read the User asked for (`goOn.auto`), as the last thing said,
+ * with its button still there. Nothing otherwise: a change still asks.
+ */
+export function autoGoOn(history: unknown): Choice["answer"] | undefined {
+  if (!Array.isArray(history)) return undefined;
+  const last: unknown = history.at(-1);
+  if (!last || typeof last !== "object") return undefined;
+  const entry = last as {
+    role?: unknown;
+    goOn?: { auto?: unknown };
+    choices?: Choice[];
+  };
+  if (entry.role !== "assistant" || entry.goOn?.auto !== true) return undefined;
+  return entry.choices?.find((c) => "resume" in c.answer)?.answer;
+}
+
+/**
  * The buttons still worth pressing: one that decides a proposal goes once
  * the proposal no longer waits at that revision (its card or a standing
  * instruction decided it, or it ran out).
@@ -106,6 +125,17 @@ function asked(choices: readonly Choice[], companies: readonly CompanyState[]) {
   });
 }
 
+/** The proposals that wait at the Companies, as an answer can name them. */
+function waitingNamed(companies: readonly CompanyState[], now = Date.now()) {
+  return companies.flatMap((company) =>
+    company.operations
+      .filter(
+        (op) => op.state === "proposed" && Date.parse(op.expires_at) > now,
+      )
+      .map((op) => named(op, [company.name])),
+  );
+}
+
 /**
  * Whether the typed message can be answered without a model: one of
  * Iris's own commands ("connect with Lantern", "sign out of Harborline"),
@@ -126,10 +156,27 @@ export function typedWithoutModel(
   const command = connectCommand(text, { connected, lab: known.lab });
   if (command && (!("rest" in command) || !command.rest)) return true;
   const choices = openQuestion(known.messages);
-  if (!choices) return false;
+  if (!choices) {
+    // A decision in so many words on a proposal that waits, or a thanks
+    // with nothing waiting and no question just asked.
+    const waiting = waitingNamed(known.companies);
+    if (waiting.length)
+      return (
+        readApproval(text, waiting, waiting.length > 1, { unasked: true }) !==
+        undefined
+      );
+    const last = known.messages.at(-1);
+    return (
+      acknowledgement(text) !== undefined &&
+      !(last && "text" in last && /[?？]\s*$/.test(last.text ?? ""))
+    );
+  }
   const proposals = asked(choices, known.companies);
-  if (proposals.length)
-    return readApproval(text, proposals, proposals.length > 1) !== undefined;
+  if (proposals.length) {
+    const read = readApproval(text, proposals, proposals.length > 1);
+    // A decline that asks for more besides goes on to the model.
+    return read !== undefined && !("decision" in read && read.rest);
+  }
   // Go on with a request: that one needs the model, unless it is a no.
   if (choices.some((c) => "resume" in c.answer)) return yesOrNo(text) === "no";
   return yesOrNo(text, Object.values(SAYS_YES).flat()) !== undefined;

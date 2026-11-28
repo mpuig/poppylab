@@ -22,6 +22,7 @@ import {
   askAfter,
   before,
   freshProposals,
+  keepRequest,
   withoutModel,
 } from "./chat-answers";
 import { checkChatBody } from "./chat-body";
@@ -590,13 +591,7 @@ async function reply(
       const at = scope.failure?.connection ?? scope.connection;
       const need = at ? needOfError(at, error) : undefined;
       const consent = at && need ? consentFor(at, need) : undefined;
-      if (at && consent)
-        at.resume = {
-          asked: scope.retry.asked.slice(0, 2000),
-          access: consent.access,
-          at: Date.now(),
-          ...(consent.scopes ? { scopes: consent.scopes } : {}),
-        };
+      if (at && consent) keepRequest(scope.run, at, scope.retry.asked, consent);
     }
     return failedTurn(error, scope);
   } finally {

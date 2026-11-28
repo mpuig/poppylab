@@ -340,15 +340,33 @@ export const LINES = {
     fr: (p) =>
       `À quelle entreprise dois-je demander l'autorisation de modifier : ${list("fr", p.names, "or")} ?`,
   }),
-  signInOpen: line<Name & { write: boolean }>({
+  signInOpening: line<Name & { write: boolean }>({
     en: (p) =>
-      `Open ${p.name}'s own page to ${p.write ? "give the change permission" : "sign in, read only"}. I never see your password.`,
+      p.write
+        ? `Opening ${p.name} so you can give the change permission.`
+        : `Opening ${p.name} so you can sign in with read-only access.`,
     es: (p) =>
-      `Abre la página de ${p.name} para ${p.write ? "dar el permiso para hacer cambios" : "iniciar sesión, solo lectura"}. Nunca veo tu contraseña.`,
+      p.write
+        ? `Abriendo ${p.name} para dar el permiso para hacer cambios.`
+        : `Abriendo ${p.name} para iniciar sesión con acceso de solo lectura.`,
     ca: (p) =>
-      `Obre la pàgina de ${p.name} per ${p.write ? "donar el permís per fer canvis" : "iniciar sessió, només de lectura"}. Mai no veig la teva contrasenya.`,
+      p.write
+        ? `Obrint ${p.name} per donar el permís per fer canvis.`
+        : `Obrint ${p.name} per iniciar sessió amb accés de només lectura.`,
     fr: (p) =>
-      `Ouvrez la page de ${p.name} pour ${p.write ? "donner l'autorisation de faire des modifications" : "vous connecter, en lecture seule"}. Je ne vois jamais votre mot de passe.`,
+      p.write
+        ? `J'ouvre ${p.name} pour donner l'autorisation de faire des modifications.`
+        : `J'ouvre ${p.name} pour vous connecter en lecture seule.`,
+  }),
+  signInFailed: line<Name>({
+    en: (p) =>
+      `I couldn't start the sign-in at ${p.name}. Try again in a moment.`,
+    es: (p) =>
+      `No he podido empezar el inicio de sesión en ${p.name}. Vuelve a intentarlo en un momento.`,
+    ca: (p) =>
+      `No he pogut començar l'inici de sessió a ${p.name}. Torna-ho a provar d'aquí a un moment.`,
+    fr: (p) =>
+      `Je n'ai pas pu lancer la connexion chez ${p.name}. Réessayez dans un instant.`,
   }),
   signInTabOpen: line<Name & { write: boolean }>({
     en: (p) =>
@@ -385,6 +403,44 @@ export const LINES = {
       `Ja has iniciat sessió a ${p.name}. Continuo amb ${q("ca", p.request)}?`,
     fr: (p) =>
       `La connexion à ${p.name} est faite. Je continue ${q("fr", p.request)} ?`,
+  }),
+  resumeReading: line<Name & { request: string }>({
+    en: (p) => `I can read ${p.name} now. Going on with ${q("en", p.request)}.`,
+    es: (p) => `Ya puedo consultar ${p.name}. Sigo con ${q("es", p.request)}.`,
+    ca: (p) =>
+      `Ja puc consultar ${p.name}. Continuo amb ${q("ca", p.request)}.`,
+    fr: (p) =>
+      `Je peux maintenant consulter ${p.name}. Je continue ${q("fr", p.request)}.`,
+  }),
+  acknowledged: line<{ thanks: boolean }>({
+    en: (p) =>
+      p.thanks
+        ? "You're welcome."
+        : "All right. I'm here if you need anything else.",
+    es: (p) =>
+      p.thanks ? "De nada." : "De acuerdo. Aquí estoy si necesitas algo más.",
+    ca: (p) =>
+      p.thanks ? "De res." : "D'acord. Aquí em tens si necessites res més.",
+    fr: (p) =>
+      p.thanks
+        ? "Avec plaisir."
+        : "D'accord. Je reste là si vous avez besoin d'autre chose.",
+  }),
+  correctionAsk: line<{ what: string; request: string }>({
+    en: (p) =>
+      `I take it you're declining ${p.what} and asking for something else: ${q("en", p.request)}. Is that right?`,
+    es: (p) =>
+      `Entiendo que rechazas ${p.what} y que quieres otra cosa: ${q("es", p.request)}. ¿Es así?`,
+    ca: (p) =>
+      `Entenc que rebutges ${p.what} i que vols una altra cosa: ${q("ca", p.request)}. És així?`,
+    fr: (p) =>
+      `Je comprends que vous refusez ${p.what} et que vous demandez autre chose : ${q("fr", p.request)}. C'est bien ça ?`,
+  }),
+  correctionKept: line<{ what: string }>({
+    en: (p) => `All right, I declined nothing: ${p.what} is still waiting.`,
+    es: (p) => `De acuerdo, no he rechazado nada: ${p.what} sigue esperando.`,
+    ca: (p) => `D'acord, no he rebutjat res: ${p.what} encara espera.`,
+    fr: (p) => `D'accord, je n'ai rien refusé : ${p.what} attend toujours.`,
   }),
   resumeNoLonger: line<{ request: string }>({
     en: (p) =>

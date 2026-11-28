@@ -77,6 +77,42 @@ it("tells the model an API operation's terms, and its summary only when the Comp
   }
 });
 
+it("shows no card for terms that change nothing, and tells the model so", async () => {
+  const r = example("shop", false);
+  vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://shop.papsandbox.com");
+  try {
+    rediscover.mockResolvedValueOnce(r.company!);
+    transport.mockResolvedValueOnce({
+      paths: {
+        "/delivery-change": {
+          post: {
+            operationId: "propose_delivery_change",
+            "x-poppy-proposal": true,
+            responses: { "403": {} },
+          },
+        },
+      },
+    });
+    const trace: string[] = [];
+    const tools = await connect(r, trace);
+    transport.mockRejectedValueOnce(
+      new ProtocolError(403, "approval_required", undefined, undefined, {
+        operation_id: "op_day",
+        revision: "r1",
+        terms: { kind: "delivery", from: "Thursday", to: "Thursday" },
+        expires_at: new Date(Date.now() + 60000).toISOString(),
+      }),
+    );
+    expect(await tools.propose_delivery_change!.execute({})).toMatchObject({
+      status: "no_change",
+    });
+    expect(r.operations ?? {}).toEqual({});
+    expect(trace).toContain("Proposal changes nothing · not shown");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("tells the model the outcome is unknown, not that a proposal waits, when it asks again for an operation whose approval was sent (Operations v3 §7)", async () => {
   const r = example("shop", false);
   vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://shop.papsandbox.com");
@@ -172,7 +208,7 @@ it("writes no request line for a request Iris stops before asking, signed out or
       sent: false,
       instruction: expect.stringContaining("asks the user for this itself"),
     });
-    expect(takeNeed(out)).toEqual({ kind: "signin" });
+    expect(takeNeed(out)).toEqual({ kind: "signin", read: true });
     expect(transport).not.toHaveBeenCalled();
     expect(trace.at(-1)).toBe(
       "Not sent · GET /account/orders · sign-in needed",
