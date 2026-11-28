@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
+import { agentName } from "@poppy-lab/pap-agent/agent";
+import type { Language } from "@poppy-lab/pap-agent/language";
 import type { PendingItem } from "@poppy-lab/pap-agent/pending";
+import { pageSay, whenIn } from "@/lib/page-lines";
 import { CompanyMark } from "./company-mark";
-import { whenOf } from "../operation-review";
 
 /** One line of the inbox: what waits, and where the page shows it. */
 export type InboxItem = PendingItem & {
@@ -10,8 +12,9 @@ export type InboxItem = PendingItem & {
   target?: string | undefined;
 };
 
-/** "1 waiting", "3 waiting". */
-export const waitingCount = (n: number) => `${n} waiting`;
+/** "1 waiting", "3 waiting", in the conversation's language. */
+export const waitingCount = (n: number, language: Language = "en") =>
+  pageSay(language, "waitingCount", { count: n });
 
 /**
  * What waits in the visitor's other running conversations, read from
@@ -79,10 +82,13 @@ export function PendingInbox({
   items,
   onChoose,
   now = Date.now(),
+  language = "en",
 }: {
   items: readonly InboxItem[];
   onChoose: (item: InboxItem) => void;
   now?: number;
+  /** The conversation's language, for the inbox's own words. */
+  language?: Language;
 }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -140,11 +146,13 @@ export function PendingInbox({
         className="pending-toggle"
         aria-expanded={open}
         aria-controls={id}
-        aria-label={`${waitingCount(items.length)} for you`}
+        aria-label={pageSay(language, "waitingForYouCount", {
+          count: items.length,
+        })}
         onClick={() => setOpen((was) => !was)}
       >
         <span className="pending-dot" aria-hidden="true" />
-        {waitingCount(items.length)}
+        {waitingCount(items.length, language)}
       </button>
       {open && (
         <div
@@ -154,7 +162,7 @@ export function PendingInbox({
           style={place}
           role="dialog"
           aria-modal="false"
-          aria-label="Waiting for you"
+          aria-label={pageSay(language, "inboxTitle")}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation();
@@ -171,51 +179,71 @@ export function PendingInbox({
               setOpen(false);
           }}
         >
-          <div className="pending-head">
-            <h3>Waiting for you</h3>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => close()}
-            >
-              Close
-            </button>
-          </div>
-          <ul>
-            {items.map((item, index) => (
-              <li
-                key={`${item.conversation} ${item.kind} ${item.company?.origin ?? ""} ${item.proposal?.id ?? index}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    close(false);
-                    onChoose(item);
-                  }}
-                >
-                  <span className="pending-company">
-                    {item.company && (
-                      <CompanyMark origin={item.company.origin} />
-                    )}
-                    {item.company?.name ?? "Iris"}
-                  </span>
-                  <span className="pending-text">{item.text}</span>
-                  <small>
-                    {[
-                      item.expiresAt
-                        ? `Expires ${whenOf(Date.parse(item.expiresAt), now)}`
-                        : "",
-                      item.target ? "" : "In another conversation",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || "Until you answer"}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <InboxList
+            items={items}
+            now={now}
+            language={language}
+            onClose={() => close()}
+            onChoose={(item) => {
+              close(false);
+              onChoose(item);
+            }}
+          />
         </div>
       )}
     </div>
+  );
+}
+
+/** The inbox's list, opened: its heading, and one row for each item. */
+export function InboxList({
+  items,
+  now,
+  language,
+  onClose,
+  onChoose,
+}: {
+  items: readonly InboxItem[];
+  now: number;
+  language: Language;
+  onClose: () => void;
+  onChoose: (item: InboxItem) => void;
+}) {
+  return (
+    <>
+      <div className="pending-head">
+        <h3>{pageSay(language, "inboxTitle")}</h3>
+        <button type="button" className="text-button" onClick={onClose}>
+          {pageSay(language, "close")}
+        </button>
+      </div>
+      <ul>
+        {items.map((item, index) => (
+          <li
+            key={`${item.conversation} ${item.kind} ${item.company?.origin ?? ""} ${item.proposal?.id ?? index}`}
+          >
+            <button type="button" onClick={() => onChoose(item)}>
+              <span className="pending-company">
+                {item.company && <CompanyMark origin={item.company.origin} />}
+                {item.company?.name ?? agentName()}
+              </span>
+              <span className="pending-text">{item.text}</span>
+              <small>
+                {[
+                  item.expiresAt
+                    ? pageSay(language, "expires", {
+                        when: whenIn(language, Date.parse(item.expiresAt), now),
+                      })
+                    : "",
+                  item.target ? "" : pageSay(language, "inAnotherConversation"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || pageSay(language, "untilYouAnswer")}
+              </small>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

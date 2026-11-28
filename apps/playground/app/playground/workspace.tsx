@@ -15,6 +15,7 @@ import { AccountPanel } from "./account-panel";
 import { readAccount, type AccountView } from "./agent-account";
 import { ConversationList } from "./conversation-list";
 import { Guide } from "./guide";
+import { dayIn, pageSay } from "@/lib/page-lines";
 
 const copy: Record<View, { title: string; lead: string; tab: string }> = {
   run: {
@@ -38,13 +39,6 @@ const copy: Record<View, { title: string; lead: string; tab: string }> = {
     tab: "History",
   },
 };
-
-const day = (time: number) =>
-  new Date(time).toLocaleDateString(undefined, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
 
 /**
  * The transcript shows its end, where the latest message is. The Company
@@ -213,9 +207,11 @@ export function Workspace() {
             )}
             {p.readOnly && (
               <p className="conversation-note" role="status">
-                This conversation has ended and is read-only
-                {p.keptUntil ? `, kept until ${day(p.keptUntil)}` : ""}. Connect
-                again to start a new one.
+                {pageSay(p.language, "endedNote", {
+                  when: p.keptUntil
+                    ? dayIn(p.language, p.keptUntil)
+                    : undefined,
+                })}
               </p>
             )}
             <ConnectionSetup p={p} />
@@ -225,10 +221,10 @@ export function Workspace() {
             {!p.readOnly && !p.missing && <Guide p={p} />}
             <Conversation p={p} transcript={transcript} taskInput={taskInput} />
             <p className="composer-note">
-              {Object.values(p.instructions).some(Boolean)
-                ? "Your model · you approve every change unless your standing instruction covers it."
-                : "Your model · human approval for every change."}{" "}
-              <span>Enter to send · Shift + Enter for a new line</span>
+              {pageSay(p.language, "composerNote", {
+                instruction: Object.values(p.instructions).some(Boolean),
+              })}{" "}
+              <span>{pageSay(p.language, "keys")}</span>
             </p>
           </>
         )}

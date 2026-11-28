@@ -41,6 +41,7 @@ import {
   type ApprovalAnswer,
 } from "@poppy-lab/pap-agent/auto-approval";
 import { withOperations } from "@/lib/operation-list";
+import { pageSay } from "@/lib/page-lines";
 import {
   clearInstructions,
   loadApprovals,
@@ -105,13 +106,11 @@ const GRANTS = {
     read: "fdx_consent",
     revoke: "fdx_revoke",
     field: "consent",
-    name: "FDX consent",
   },
   espi: {
     read: "espi_authorization",
     revoke: "espi_revoke",
     field: "authorization",
-    name: "ESPI authorization",
   },
 } as const;
 
@@ -576,11 +575,15 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
             )?.name ?? "the company";
           for (const origin of declined)
             setError(
-              `Consent was not completed at ${nameOf(origin)}. Your previous access there has not changed. You can try again.`,
+              pageSay(language, "consentNotCompleted", {
+                name: nameOf(origin),
+              }),
             );
           for (const origin of late)
             setError(
-              `No consent completion was received from ${nameOf(origin)}. Reload to check account status before trying again.`,
+              pageSay(language, "noConsentCompletion", {
+                name: nameOf(origin),
+              }),
             );
         })
         .catch(() => {});
@@ -780,10 +783,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
               },
             },
           ]);
-        } else
-          throw new Error(
-            "Allow popups for this site, then try the sign-in or permission request again.",
-          );
+        } else throw new Error(pageSay(language, "allowPopups"));
       }
       if (action === "signout") {
         // What the conversation still shows: what came from the other
@@ -804,8 +804,8 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
         caught instanceof Error && caught.message
           ? caught.message
           : card
-            ? "That didn't reach the company. Nothing was changed; try again."
-            : "Account action failed.";
+            ? pageSay(language, "didntReach")
+            : pageSay(language, "accountActionFailed");
       if (card) setCardError({ key: card, text });
       else setError(text);
     } finally {
@@ -840,7 +840,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
           origin,
           text:
             data.error ??
-            `${nameAt(origin)} couldn't be removed. Nothing was changed; try again.`,
+            pageSay(language, "couldntRemove", { name: nameAt(origin) }),
         });
         return;
       }
@@ -850,14 +850,14 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       if (startingDirect === origin) setStartingDirect(undefined);
       if (lastTurn === origin) setLastTurn(undefined);
       setBarNote(
-        [`${name} was removed from this conversation.`, data.notice]
+        [pageSay(language, "removed", { name }), data.notice]
           .filter(Boolean)
           .join(" "),
       );
     } catch {
       setRemoveError({
         origin,
-        text: `${nameAt(origin)} couldn't be removed. Nothing was changed; try again.`,
+        text: pageSay(language, "couldntRemove", { name: nameAt(origin) }),
       });
     } finally {
       setAccountBusy(false);
@@ -896,7 +896,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       setError(
         caught instanceof Error && caught.message
           ? caught.message
-          : `Could not change Use ${label}.`,
+          : pageSay(language, "couldNotChangeUse", { label }),
       );
     } finally {
       setAccountBusy(false);
@@ -1002,7 +1002,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       setError(
         caught instanceof Error && caught.message
           ? caught.message
-          : `Could not revoke the ${grants.name}.`,
+          : pageSay(language, "couldNotRevoke", { grant: extension.key }),
       );
     } finally {
       setAccountBusy(false);
@@ -1038,7 +1038,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       setError(
         caught instanceof Error && caught.message
           ? caught.message
-          : "Could not list the statements.",
+          : pageSay(language, "couldNotList"),
       );
     } finally {
       setAccountBusy(false);
@@ -1095,7 +1095,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       setError(
         caught instanceof Error && caught.message
           ? caught.message
-          : "Could not download the statement.",
+          : pageSay(language, "couldNotDownload"),
       );
     } finally {
       setAccountBusy(false);
@@ -1240,7 +1240,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       const data = await response.json();
       if (!response.ok) {
         setFailedTrace(data.trace ?? []);
-        throw new Error(data.error ?? "Could not connect to the Company.");
+        throw new Error(data.error ?? pageSay(language, "couldNotConnect"));
       }
       if (current.current) await restore(current.current);
       setAddressOpen(false);
@@ -1250,7 +1250,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       setError(
         caught instanceof Error
           ? caught.message
-          : "Discovery failed. Try again.",
+          : pageSay(language, "discoveryFailed"),
       );
     } finally {
       setDiscovering(false);
@@ -1269,13 +1269,13 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     const origin = originOf(url.trim());
     const already = companies.find((c) => c.origin === origin);
     if (already) {
-      setAddError(`This conversation is already connected to ${already.name}.`);
+      setAddError(
+        pageSay(language, "alreadyConnected", { name: already.name }),
+      );
       return;
     }
     if (companies.length >= MAX_COMPANIES) {
-      setAddError(
-        `A conversation works with at most ${MAX_COMPANIES} companies. Remove one to connect another.`,
-      );
+      setAddError(pageSay(language, "atMostConnect", { most: MAX_COMPANIES }));
       return;
     }
     setCompanyUrl(url);
@@ -1291,7 +1291,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       if (!response.ok) {
         if (data.code === "conversation_ended") return;
         setFailedTrace(data.trace ?? []);
-        throw new Error(data.error ?? "Could not connect to the Company.");
+        throw new Error(data.error ?? pageSay(language, "couldNotConnect"));
       }
       setFailedTrace([]);
       // The conversation's Companies as the server now holds them; its
@@ -1304,7 +1304,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       setAddError(
         caught instanceof Error && caught.message
           ? caught.message
-          : "Discovery failed. Try again.",
+          : pageSay(language, "discoveryFailed"),
       );
     } finally {
       setDiscovering(false);
@@ -1474,7 +1474,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
             ...old,
             {
               role: "Error",
-              text: "Chat failed. Please try again.",
+              text: pageSay(language, "chatFailedRetry"),
               ...(retry ? { retry } : {}),
             },
           ]);
@@ -1518,7 +1518,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
             text:
               typeof data.error === "string" && data.error
                 ? data.error
-                : "Chat failed. Please try again.",
+                : pageSay(language, "chatFailedRetry"),
             ...(from ? { from } : {}),
             ...(retry ? { retry } : {}),
           },
@@ -1554,7 +1554,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
           text:
             caught instanceof Error && caught.message
               ? caught.message
-              : "Chat failed.",
+              : pageSay(language, "chatFailed"),
           ...(retry ? { retry } : {}),
         },
       ]);

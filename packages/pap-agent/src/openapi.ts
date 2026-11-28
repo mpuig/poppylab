@@ -427,7 +427,7 @@ function buildSchemas(): Record<string, Schema> {
         },
         company: ref("CompanyRef", "Company it is at, when it is at one."),
         text: str(
-          "What it is, in the agent's own words (never a Company's summary), such as `Approve or decline the $88.00 change`.",
+          "What it is, in the agent's own words and the conversation's language (never a Company's summary), such as `Approve or decline the $88.00 change`.",
         ),
         expiresAt: str(
           "ISO 8601 timestamp after which it no longer waits, when it runs out on its own.",

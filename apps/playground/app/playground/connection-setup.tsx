@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { LoaderCircle } from "lucide-react";
 import { ModelSettings } from "../model-settings";
+import { pageSay } from "@/lib/page-lines";
 import { labCompany } from "./companies";
 import type { Playground } from "./use-playground";
 
@@ -14,6 +15,7 @@ import type { Playground } from "./use-playground";
  */
 export function ConnectionSetup({ p }: { p: Playground }) {
   const { busy, discovering } = p;
+  const language = p.language ?? "en";
   const started = !!p.conversation || !!p.companies.length;
   // An address that isn't one of the cards has to be seen to be sent.
   const form =
@@ -29,10 +31,12 @@ export function ConnectionSetup({ p }: { p: Playground }) {
         <form
           className="setup company-setup"
           onSubmit={p.discover}
-          aria-label="Connect to a Company"
+          aria-label={pageSay(language, "connectLabel")}
         >
           <div className="company-field">
-            <label htmlFor="company-url">Company address</label>
+            <label htmlFor="company-url">
+              {pageSay(language, "companyAddress")}
+            </label>
             <input
               id="company-url"
               type="url"
@@ -46,10 +50,11 @@ export function ConnectionSetup({ p }: { p: Playground }) {
           <button className="connect-button" type="submit" disabled={busy}>
             {discovering ? (
               <>
-                <LoaderCircle className="spin" size={15} /> Connecting
+                <LoaderCircle className="spin" size={15} />{" "}
+                {pageSay(language, "connecting")}
               </>
             ) : (
-              "Connect"
+              pageSay(language, "connect")
             )}
           </button>
           {started && (
@@ -59,7 +64,7 @@ export function ConnectionSetup({ p }: { p: Playground }) {
               disabled={busy}
               onClick={() => p.setAddressOpen(false)}
             >
-              Cancel
+              {pageSay(language, "cancel")}
             </button>
           )}
           {started && p.addError && (
@@ -73,11 +78,17 @@ export function ConnectionSetup({ p }: { p: Playground }) {
         <div className="connection-row">
           {discovering ? (
             <span className="quiet">
-              <LoaderCircle className="spin" size={13} /> Connecting to{" "}
-              {labCompany(p.companyUrl)?.name ?? "the company"}…
+              <LoaderCircle className="spin" size={13} />{" "}
+              {pageSay(language, "connectingTo", {
+                name:
+                  labCompany(p.companyUrl)?.name ??
+                  pageSay(language, "theCompany"),
+              })}
             </span>
           ) : (
-            <span className="quiet">Not connected yet.</span>
+            <span className="quiet">
+              {pageSay(language, "notConnectedYet")}
+            </span>
           )}
           <span className="connection-actions">
             {!form && (
@@ -87,7 +98,7 @@ export function ConnectionSetup({ p }: { p: Playground }) {
                 disabled={busy}
                 onClick={() => p.setAddressOpen(true)}
               >
-                Use another address
+                {pageSay(language, "useAnotherAddress")}
               </button>
             )}
           </span>

@@ -1,7 +1,8 @@
 "use client";
 import { Check } from "lucide-react";
 import { say } from "@poppy-lab/pap-agent/lines";
-import { GRANT_WORDS } from "./account-row";
+import { grantEndedWords } from "./account-row";
+import { pageSay } from "@/lib/page-lines";
 import { endedWords, type Ask } from "./asks";
 import { CompanyMark } from "./company-mark";
 import { mayChange, type CompanyState } from "./company-state";
@@ -94,11 +95,14 @@ export function AskBlock({
         {ask.kind === "write" && say(language, "askWrite", { name: c.name })}
         {ask.kind === "lost" &&
           (c.grantRevoked && extension
-            ? `${GRANT_WORDS[extension.key][c.grantRevoked === "revoked" ? "revoked" : "ended"](c.name)}`
+            ? grantEndedWords(language, extension.key, c)
             : (c.recovery ?? say(language, "askLost", { name: c.name })))}
         {ask.kind === "extension" &&
           extension &&
-          `Use ${extension.label} is on, and your sign-in at ${c.name} doesn't share it yet.`}
+          pageSay(language, "extensionNotShared", {
+            name: c.name,
+            label: extension.label,
+          })}
         {ask.kind === "invitation" &&
           say(language, "askInvitation", {
             name: c.name,
@@ -139,7 +143,7 @@ export function AskBlock({
             {ask.kind === "write"
               ? say(language, "requestChangeButton")
               : ask.kind === "extension" && extension
-                ? GRANT_WORDS[extension.key].again
+                ? pageSay(language, "grantAgain", { grant: extension.key })
                 : ask.kind === "lost"
                   ? say(language, "signInAgainButton", { name: c.name })
                   : say(language, "signInButton", { name: c.name })}

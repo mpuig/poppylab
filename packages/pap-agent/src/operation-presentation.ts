@@ -1,5 +1,7 @@
 import { agentName } from "./agent";
+import { CARD_WORDS, type CardTitle } from "./card-words";
 import { readable } from "./demo-text";
+import type { Language } from "./language";
 
 export type ReviewOperation = {
   operation_id: string;
@@ -135,20 +137,27 @@ export function itemChanges(op: ReviewOperation) {
     .slice(0, 8);
 }
 
-export function changes(op: ReviewOperation) {
+/**
+ * What the terms of the lab's own kinds change, each field before and
+ * after, labelled in the language: English unless one is given, as the
+ * agent's questions read them (`approval-question.ts`). The Company's own
+ * values stay as they are.
+ */
+export function changes(op: ReviewOperation, language: Language = "en") {
   const t = op.terms ?? {};
+  const w = CARD_WORDS[language];
   if (typeof t.from_slot === "string" && typeof t.to_slot === "string")
     return [
       // Each dish added, taken away or changed, by the Company's name.
       ...itemChanges(op).map((item) => ({
         label: item.name,
-        before: item.before ? String(item.before) : "Not in the order",
-        after: item.after ? String(item.after) : "Removed",
+        before: item.before ? String(item.before) : w.notInOrder,
+        after: item.after ? String(item.after) : w.removed,
         item: true as const,
       })),
       ...(t.from_slot === t.to_slot
         ? []
-        : [{ label: "Delivery slot", before: t.from_slot, after: t.to_slot }]),
+        : [{ label: w.labels.slot, before: t.from_slot, after: t.to_slot }]),
     ];
   if (
     t.kind === "support_resolution" &&
@@ -157,9 +166,9 @@ export function changes(op: ReviewOperation) {
   )
     return [
       {
-        label: "Case status",
-        before: String(t.from_status ?? "Not provided"),
-        after: String(t.to_status ?? "Not provided"),
+        label: w.labels.caseStatus,
+        before: String(t.from_status ?? w.notProvided),
+        after: String(t.to_status ?? w.notProvided),
       },
     ];
   if (t.kind === "profile_change") {
@@ -175,66 +184,74 @@ export function changes(op: ReviewOperation) {
       ) as Record<string, unknown>;
     return (
       [
-        ["name", "Name"],
-        ["email", "Test email"],
-        ["address", "Future delivery address"],
+        ["name", w.labels.name],
+        ["email", w.labels.email],
+        ["address", w.labels.address],
       ] as const
     ).map(([key, label]) => ({
       label,
       before:
-        typeof before[key] === "string" ? String(before[key]) : "Not provided",
+        typeof before[key] === "string" ? String(before[key]) : w.notProvided,
       after:
-        typeof after[key] === "string" ? String(after[key]) : "Not provided",
+        typeof after[key] === "string" ? String(after[key]) : w.notProvided,
     }));
   }
   if (t.kind === "delivery")
     return [
       {
-        label: "Recurring delivery day",
-        before: String(t.from ?? "Not provided"),
-        after: String(t.to ?? "Not provided"),
+        label: w.labels.deliveryDay,
+        before: String(t.from ?? w.notProvided),
+        after: String(t.to ?? w.notProvided),
       },
     ];
   if (t.kind === "basket" || t.kind === "delivery_items")
     return [
       {
-        label: `${t.kind === "basket" ? "Basket" : "Recurring delivery"} · ${String(t.product_name ?? t.product_id ?? "Item")}`,
+        label: `${t.kind === "basket" ? w.labels.basket : w.labels.delivery} · ${String(t.product_name ?? t.product_id ?? w.labels.item)}`,
         before:
           t.from_quantity === undefined
-            ? "Not provided"
-            : `${t.from_quantity} ${t.unit ?? "unit(s)"}`,
+            ? w.notProvided
+            : `${t.from_quantity} ${t.unit ?? w.units}`,
         after:
-          t.quantity === 0 ? "Removed" : `${t.quantity} ${t.unit ?? "unit(s)"}`,
+          t.quantity === 0 ? w.removed : `${t.quantity} ${t.unit ?? w.units}`,
       },
     ];
   return [];
 }
-export function operationTitle(op: ReviewOperation) {
+/** Which title a card has, by what its terms are. */
+function titleOf(op: ReviewOperation): CardTitle {
   const t = op.terms ?? {};
   return t.kind === "profile_change"
-    ? "Update fictional profile"
+    ? "profile"
     : t.kind === "support_case"
-      ? "Open support request"
+      ? "supportCase"
       : t.kind === "support_resolution"
-        ? "Close support case"
+        ? "supportClose"
         : // Only where the refund is the amount the card leads with: a flight
           // change that charges also carries a refund of zero.
           approvalTotal(op)?.key === "refund_cents"
-          ? "Review refund"
+          ? "refund"
           : t.booking_id
-            ? "Review booking change"
+            ? "booking"
             : t.order_id
-              ? "Review order change"
+              ? "order"
               : t.kind === "checkout"
-                ? "Review checkout"
+                ? "checkout"
                 : t.kind === "delivery"
-                  ? "Change delivery day"
+                  ? "deliveryDay"
                   : t.kind === "basket"
-                    ? "Update basket"
+                    ? "basket"
                     : t.kind === "delivery_items"
-                      ? "Update recurring delivery"
-                      : "Review Company proposal";
+                      ? "delivery"
+                      : "other";
 }
+/** What a proposal's card is about, in a few words, in the language. */
+export const operationTitle = (
+  op: ReviewOperation,
+  language: Language = "en",
+) => CARD_WORDS[language].titles[titleOf(op)];
+/** The card's title says nothing a closed card needs: its first change does. */
+export const genericTitle = (op: ReviewOperation) => titleOf(op) === "other";
 /**
  * The fields that can hold the amount an approval is about, most specific
  * first. `amount_due_cents` is what this approval charges, even beside a
@@ -476,12 +493,17 @@ export function needsYou(op: ReviewOperation, now = Date.now()) {
  * which stays with the proposal. Last, a standing instruction that left it
  * to the User (`leftToUser`). Empty for a proposal nobody has answered yet.
  */
-export function waitsAgain(op: ReviewOperation, notApplied?: string | null) {
-  if (op.notPerformed === "new_terms") return "Came back with new terms";
-  if (op.notPerformed || op.result) return "Last approval refused";
-  if (op.agentSuperseded) return "Came back with new terms";
-  if (op.agentDeclined) return `${agentName()}’s approval declined`;
-  return notApplied ? "Standing instruction did not apply" : "";
+export function waitsAgain(
+  op: ReviewOperation,
+  notApplied?: string | null,
+  language: Language = "en",
+) {
+  const w = CARD_WORDS[language].again;
+  if (op.notPerformed === "new_terms") return w.newTerms;
+  if (op.notPerformed || op.result) return w.refused;
+  if (op.agentSuperseded) return w.newTerms;
+  if (op.agentDeclined) return w.agentDeclined(agentName());
+  return notApplied ? w.notApplied : "";
 }
 
 /** What the account route records when a Company's result has no summary. */
@@ -491,29 +513,32 @@ const NO_SUMMARY = "The Company performed the approved operation.";
  * reads without opening it. `says` is the Company's own result sentence, to
  * show as its words. `note` is Poppy's: who approved, why nothing was done,
  * or what the User can do next. `state` is the state the card shows, where a
- * proposal past its expiry is already "expired".
+ * proposal past its expiry is already "expired". Poppy's notes are in the
+ * language; the route's own sentences are kept as it wrote them, and its
+ * sentence for a result without a summary is left out in another language,
+ * where who approved it says enough.
  */
 export function outcome(
   op: ReviewOperation,
   state: string,
   company: string,
+  language: Language = "en",
 ): { says?: string; note?: string } {
+  const w = CARD_WORDS[language].ended;
   const result = op.result?.summary;
   if (state === "succeeded") {
     const who =
       op.approvedBy?.approver === "agent"
-        ? `Approved by ${agentName()} on your standing instruction.`
+        ? w.byAgent(agentName())
         : op.approvedBy
-          ? "Approved by you."
+          ? w.byYou
           : "";
+    const plain = language === "en" ? result : undefined;
     return result && result !== NO_SUMMARY
       ? { says: result, ...(who ? { note: who } : {}) }
-      : { note: [result, who].filter(Boolean).join(" ") };
+      : { note: [plain, who].filter(Boolean).join(" ") };
   }
-  if (state === "declined")
-    return {
-      note: `You declined this, so ${agentName()} sent no approval to ${company} and nothing was done. Ask for the change again if you still want it.`,
-    };
+  if (state === "declined") return { note: w.declined(agentName(), company) };
   // A refusal, new terms or an ended conversation: the route's own sentence
   // says what happened. A proposal that ran out on its own clock has none,
   // or only one about an approval sent while it still waited.
@@ -522,13 +547,13 @@ export function outcome(
   // That sentence says the terms still wait, so it isn't shown. The
   // approval it was about is part of what happened: these terms didn't run
   // out with nothing approved.
-  const next = "Ask for the change again to get new terms.";
   return {
-    note:
+    note: `${
       op.notPerformed === "refused"
-        ? `This proposal was approved, but ${company} refused the approval and did nothing. Its terms then ran out. ${next}`
+        ? w.refusedThenExpired(company)
         : op.notPerformed === "new_terms"
-          ? `${company} returned these terms instead of performing the ones that were approved. These terms ran out before they were approved, so nothing was done. ${next}`
-          : `This proposal ran out before it was approved, so nothing was done. ${next}`,
+          ? w.newTermsExpired(company)
+          : w.expired
+    } ${w.askAgain}`,
   };
 }

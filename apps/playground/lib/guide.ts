@@ -1,19 +1,20 @@
+import type { Language } from "@poppy-lab/pap-agent/language";
 import {
   needsYou,
   type ReviewOperation,
 } from "@poppy-lab/pap-agent/operation-presentation";
+import { pageSay } from "./page-lines";
 
 /**
  * The four moves of a first run, and where the visitor is among them. The
  * playground shows this above the chat so nobody has to guess what comes
- * next: connect, sign in, ask for a change, approve it.
+ * next: connect, sign in, ask for a change, approve it. In the
+ * conversation's language.
  */
-export const guideSteps = [
-  "Pick a company",
-  "Sign in",
-  "Ask for a change",
-  "Approve it",
-] as const;
+export const guideSteps = (language: Language = "en") =>
+  ([0, 1, 2, 3] as const).map((step) =>
+    pageSay(language, "guideStep", { step }),
+  );
 
 export type GuideState = {
   connected: boolean;
@@ -137,69 +138,68 @@ export function guideStep(state: GuideState) {
   return 4;
 }
 
-/** One sentence on what to do now. */
-export function guideHint(state: GuideState, context: GuideContext) {
-  const company = context.company ?? "the company";
+/**
+ * One sentence on what to do now, in the conversation's language. A lab
+ * Company's example request is demo mode's own, quoted as it runs.
+ */
+export function guideHint(
+  state: GuideState,
+  context: GuideContext,
+  language: Language = "en",
+) {
+  const name = context.company ?? pageSay(language, "theCompany");
   switch (guideStep(state)) {
     case 0:
-      return "Pick one of the fictional companies, or enter any company’s address.";
+      return pageSay(language, "guidePick");
     case 1:
       return context.signInOffered
-        ? `Sign in to ${company}${context.people ? ` as ${context.people}, its test customers` : ""}. You do it on the company’s own page; Iris never sees a password. Press the button, or answer “yes” when Iris asks in the chat.`
-        : `${company} doesn’t offer sign-in to agents, so Iris can only ask its public questions.`;
+        ? pageSay(language, "guideSignIn", { name, people: context.people })
+        : pageSay(language, "noAgentSignIn", { name });
     case 2:
-      if (!state.canWrite)
-        return "Iris can read your account. To let it propose changes, press “Request change permission”, or answer “yes” when Iris asks in the chat.";
+      if (!state.canWrite) return pageSay(language, "guideWrite");
       if (context.demo && !context.demoCanChange)
-        return `Demo mode only reads at ${company}. To ask for a change${context.ask ? ` like “${context.ask}”` : ""}, add your own model in Model settings.`;
-      return context.ask
-        ? `Ask for a change. Try: “${context.ask}”`
-        : "Ask Iris for a change to your account.";
+        return pageSay(language, "guideDemoReads", { name, ask: context.ask });
+      return pageSay(language, "guideAsk", { ask: context.ask });
     default:
       // A proposal that waits comes first, even after a change went through.
-      if (state.waiting) return waitingHint(state, company);
+      if (state.waiting) return waitingHint(state, name, language);
       // Then the proposal that changed last: one that ended with nothing
       // performed is the news, even after an earlier change went through.
-      if (state.ended) return endedHint(state, company);
-      if (state.completed)
-        return `Done: ${company} performed the change once. Its website shows the same data.`;
-      return endedHint(state, company);
+      if (state.ended) return endedHint(state, name, language);
+      if (state.completed) return pageSay(language, "guideDone", { name });
+      return endedHint(state, name, language);
   }
 }
 
 /** A proposal waits: for the first time, or again after an approval. */
-function waitingHint(state: GuideState, company: string) {
+function waitingHint(state: GuideState, name: string, language: Language) {
   switch (state.again) {
     case "refused":
-      return `${company} refused the approval and performed nothing; the proposal says why. Approve it again once that is sorted out, or ask for the change again.`;
+      return pageSay(language, "guideRefused", { name });
     case "new_terms":
-      return `${company} answered the approval with new terms and performed nothing. Check the new terms, then approve them yourself or decline.`;
+      return pageSay(language, "guideNewTerms", { name });
     case "unknown":
       // Operations §7: the same approval again, and no new proposal until
       // it is known whether the first one was performed.
-      return `The approval was sent, but ${company} hasn’t said whether the change was made, so it may or may not have been. Retry the same approval: ${company} performs it at most once. Don’t ask for the change again until the outcome is known.`;
+      return pageSay(language, "guideUnknown", { name });
     default:
-      return `${company} is holding the change. Check the exact terms, then approve it yourself: on its card, or by answering Iris’s question in the chat.`;
+      return pageSay(language, "guideHolding", { name });
   }
 }
 
 /** Nothing waits and nothing was performed: how the last proposal ended. */
-function endedHint(state: GuideState, company: string) {
+function endedHint(state: GuideState, name: string, language: Language) {
   switch (state.ended) {
     case "declined":
-      return `You declined the last proposal, so Iris sent no approval to ${company} and nothing was done. Ask for the change again if you still want it.`;
+      return pageSay(language, "guideDeclined", { name });
     case "expired":
       // An approval sent before the terms ran out is part of what happened.
-      return state.again === "refused"
-        ? `The last proposal was approved, but ${company} refused the approval and performed nothing. Its terms then expired. Ask for the change again to get fresh terms.`
-        : state.again === "new_terms"
-          ? `${company} answered the approval with new terms and performed nothing, and the new terms expired before they were approved. Ask for the change again to get fresh terms.`
-          : "The last proposal expired before it was approved, so nothing was performed. Ask for the change again to get fresh terms.";
+      return pageSay(language, "guideExpired", { name, again: state.again });
     case "refused":
-      return `${company} declined the approval and performed nothing; the proposal shows its reason, if it gave one. You can ask for a different change.`;
+      return pageSay(language, "guideCompanyDeclined", { name });
     case "superseded":
-      return `${company} offered new terms instead of performing the last proposal. Ask for the change again to see the terms it offers now.`;
+      return pageSay(language, "guideSuperseded", { name });
     default:
-      return "The last proposal didn’t go through. Ask for the change again.";
+      return pageSay(language, "guideDidntGoThrough");
   }
 }

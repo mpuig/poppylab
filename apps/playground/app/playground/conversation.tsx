@@ -7,6 +7,8 @@ import { pendingItems, type OpenAsk } from "@poppy-lab/pap-agent/pending";
 import { demoChangeReplyNow } from "@poppy-lab/pap-agent/demo-changes";
 import { hideLinkSecrets } from "@poppy-lab/pap-agent/link-display";
 import { say } from "@poppy-lab/pap-agent/lines";
+import { agentName } from "@poppy-lab/pap-agent/agent";
+import { pageSay, stepDetailIn, stepIn } from "@/lib/page-lines";
 import { OperationReview } from "../operation-review";
 import { leftOutAt } from "./account-row";
 import { AskBlock, askId } from "./ask-block";
@@ -31,7 +33,6 @@ import {
   inboxItems,
   PendingInbox,
   usePendingElsewhere,
-  waitingCount,
   type InboxItem,
 } from "./pending-inbox";
 import {
@@ -70,6 +71,19 @@ export function dataForPerson(json: string) {
   } catch {
     return true;
   }
+}
+
+/** A line of the page with the Company's name in it set apart in bold. */
+function withName(text: string, name: string) {
+  const at = text.indexOf(name);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <strong>{name}</strong>
+      {text.slice(at + name.length)}
+    </>
+  );
 }
 
 /** Whether the transcript is part of the page, not a box with its own scroll. */
@@ -144,6 +158,8 @@ export function Conversation({
   taskInput: RefObject<HTMLTextAreaElement | null>;
 }) {
   const { companies, busy, messages } = p;
+  // A page made before it knew the conversation's language says English.
+  const language = p.language ?? "en";
   // An open proposal expires on its own clock, which the guide reads too.
   const now = useProposalClock(companies.flatMap((c) => c.operations));
   /** Messages name their Company once the conversation has had two. */
@@ -179,7 +195,7 @@ export function Conversation({
               ?.company === origin,
         ),
       readOnly: p.readOnly,
-      language: p.language ?? "en",
+      language,
     },
     shownAsks,
     arrivals,
@@ -208,6 +224,7 @@ export function Conversation({
     })),
     askOfChoices(question),
     now,
+    language,
   ).map((item) => ({
     ...item,
     // Why a proposal waits again, which only its card's foot says.
@@ -217,7 +234,8 @@ export function Conversation({
           x.c.origin === item.company?.origin &&
           x.op.operation_id === item.proposal?.id,
       );
-      const again = h && waitsAgain(h.op, leftOutAt(p, h.c, now)(h.op));
+      const again =
+        h && waitsAgain(h.op, leftOutAt(p, h.c, now)(h.op), language);
       return again ? `${item.text} · ${again}` : item.text;
     })(),
     target:
@@ -241,8 +259,8 @@ export function Conversation({
         company: { origin: c.origin, name: c.name },
         text:
           ask.kind === "invitation"
-            ? "Answer the invitation to talk with it directly"
-            : "Sign in again to share what you turned on",
+            ? pageSay(language, "inboxInvitation")
+            : pageSay(language, "inboxExtension"),
         target: ask.key,
       });
     }
@@ -335,6 +353,7 @@ export function Conversation({
       }}
       notApplied={leftOutAt(p, c, now)(op)}
       error={p.cardError?.key === key ? p.cardError.text : undefined}
+      language={language}
       {...(several && { mark: <CompanyMark origin={c.origin} /> })}
     />
   );
@@ -383,14 +402,21 @@ export function Conversation({
           <CompanyMark origin={m.from.origin} />
         )}
         {m.role === "Agent" || m.role === "Own"
-          ? "Iris"
+          ? agentName()
           : m.role === "Demo"
-            ? "Protocol demo"
+            ? pageSay(language, "demo")
             : m.role === "Company"
               ? m.author
               : m.role === "You" && m.direct
-                ? `You → ${direct?.name ?? startingWith?.name ?? "the Company"}`
-                : m.role}
+                ? pageSay(language, "youTo", {
+                    name:
+                      direct?.name ??
+                      startingWith?.name ??
+                      pageSay(language, "theCompany"),
+                  })
+                : m.role === "You"
+                  ? pageSay(language, "you")
+                  : pageSay(language, "error")}
         {/* Where it came from, once there could be doubt. Company
             content names its Company in its author already. */}
         {several &&
@@ -402,12 +428,18 @@ export function Conversation({
             <FromCompany key={c.origin} from={c} />
           ))}
         {m.role === "Company" && (
-          <span className="company-badge">Company content</span>
+          <span className="company-badge">
+            {pageSay(language, "companyContent")}
+          </span>
         )}
-        {m.direct && <span className="direct-badge">Direct, without Iris</span>}
+        {m.direct && (
+          <span className="direct-badge">
+            {pageSay(language, "directBadge")}
+          </span>
+        )}
         {m.earlier && (
           <span className="earlier-badge">
-            {say(p.language ?? "en", "earlierSignIn", {
+            {say(language, "earlierSignIn", {
               name: m.earlier.name,
             })}
           </span>
@@ -463,22 +495,18 @@ export function Conversation({
       {!!m.steps?.length && (
         <details className="agent-steps">
           <summary>
-            What Iris did · {m.steps.length}{" "}
-            {m.steps.length === 1 ? "step" : "steps"}
+            {pageSay(language, "whatAgentDid", { count: m.steps.length })}
           </summary>
           <ol>
             {m.steps.map((step, i) => (
               <li key={i} className={`step-${step.state}`}>
-                <span>{step.text}</span>
+                <span>{stepIn(language, step)}</span>
                 <small>
                   {/* In a turn with several Companies, where it was. */}
                   {step.company
                     ? `${m.using?.find((c) => c.origin === step.company)?.name ?? new URL(step.company).host} · `
                     : ""}
-                  {step.how}
-                  {step.access ? ` · ${step.access}` : ""}
-                  {step.state === "waiting" ? " · waiting for you" : ""}
-                  {step.state === "failed" ? " · failed" : ""}
+                  {stepDetailIn(language, step)}
                 </small>
                 {/* What the call sent: what crossed, in a turn with several. */}
                 {step.args && <code>{step.args}</code>}
@@ -495,44 +523,60 @@ export function Conversation({
             disabled={busy}
             onClick={() => p.retryMessage(index)}
           >
-            Try again
+            {pageSay(language, "tryAgain")}
           </button>
           <button
             type="button"
             className="text-button"
             onClick={() => p.removeMessage(index)}
           >
-            Remove
+            {pageSay(language, "remove")}
           </button>
         </div>
       )}
       {m.note && <p className="company-note">{m.note}</p>}
       {m.data && dataForPerson(m.data) && (
         <details className="company-data">
-          <summary>Data</summary>
+          <summary>{pageSay(language, "data")}</summary>
           <pre>{prettyData(m.data)}</pre>
         </details>
       )}
     </article>
   );
   return (
-    <section className="conversation" aria-label="Chat">
+    <section
+      className="conversation"
+      aria-label={pageSay(language, "chatLabel")}
+    >
       <div className="conversation-heading">
-        <h2>Conversation</h2>
+        <div className="heading-main">
+          <h2>{pageSay(language, "conversation")}</h2>
+          {/* Always there, so no answer has to say it again. */}
+          <span className="test-environment">
+            {pageSay(language, "testEnvironment")}
+          </span>
+        </div>
         <div className="heading-side">
-          <PendingInbox items={inbox} onChoose={choose} now={now} />
+          <PendingInbox
+            items={inbox}
+            onChoose={choose}
+            now={now}
+            language={language}
+          />
           <span>
             {p.readOnly
-              ? "Ended · read-only"
+              ? pageSay(language, "endedReadOnly")
               : signedInCount > 1
-                ? `${signedInCount} accounts connected`
+                ? pageSay(language, "accountsConnected", {
+                    count: signedInCount,
+                  })
                 : signedInCount
-                  ? "Account connected"
-                  : "Public access"}
+                  ? pageSay(language, "accountConnected")
+                  : pageSay(language, "publicAccess")}
           </span>
           {p.conversation && (
             <a className="new-conversation" href="/playground">
-              New conversation
+              {pageSay(language, "newConversation")}
             </a>
           )}
         </div>
@@ -541,13 +585,13 @@ export function Conversation({
         className={`messages ${messages.length ? "has-messages" : ""}`}
         ref={transcript}
         role="log"
-        aria-label="Messages"
+        aria-label={pageSay(language, "messagesLabel")}
         aria-live="polite"
         aria-relevant="additions"
       >
         {!messages.length && !connected && !p.readOnly && !p.missing && (
           <div className="company-picker">
-            <p>Pick a company to start</p>
+            <p>{pageSay(language, "pickToStart")}</p>
             <div className="company-cards">
               {labCompanies.map((item) => (
                 <button
@@ -558,25 +602,26 @@ export function Conversation({
                   onClick={() => void p.connectTo(item.url)}
                 >
                   <strong>
-                    {item.name} <span>{item.sector}</span>
+                    {item.name}{" "}
+                    <span>
+                      {pageSay(language, "sector", { sector: item.sector })}
+                    </span>
                   </strong>
                   <small>“{item.ask}”</small>
                 </button>
               ))}
             </div>
-            <span>
-              They are fictional. Nothing is charged, shipped or moved.
-            </span>
+            <span>{pageSay(language, "fictional")}</span>
           </div>
         )}
         {!messages.length && connected && !p.readOnly && (
           <div className="empty-state">
             <p>
               {suggestions.length
-                ? "What would you like to ask?"
+                ? pageSay(language, "whatToAsk")
                 : companies.some((c) => c.signedIn)
-                  ? "Ask Iris about your account."
-                  : "Sign in to ask about your account."}
+                  ? pageSay(language, "askAboutAccount")
+                  : pageSay(language, "signInToAsk")}
             </p>
             {!!suggestions.length && (
               <div className="suggestions">
@@ -627,24 +672,27 @@ export function Conversation({
         {p.sending && (
           <div className="thinking" role="status">
             <LoaderCircle className="spin" size={14} />
-            Working on it…
+            {pageSay(language, "workingOnIt")}
           </div>
         )}
       </div>
       {/* Always present, so what arrives for the person is announced. */}
       <p className="sr-only" role="status">
-        {inbox.length ? `${waitingCount(inbox.length)} for you` : ""}
+        {inbox.length
+          ? pageSay(language, "waitingForYouCount", { count: inbox.length })
+          : ""}
       </p>
       {!p.readOnly && direct && (
         <div
           className="direct-bar live"
           role="region"
-          aria-label="Direct conversation"
+          aria-label={pageSay(language, "directLabel")}
         >
           <p>
-            You&apos;re talking with <strong>{direct.name}</strong> directly.
-            What you type goes to them as your own words; Iris isn&apos;t
-            reading or answering.
+            {withName(
+              pageSay(language, "directLive", { name: direct.name }),
+              direct.name,
+            )}
           </p>
           <div className="direct-actions">
             <button
@@ -653,7 +701,7 @@ export function Conversation({
               disabled={busy}
               onClick={() => p.directAction("close", direct.origin)}
             >
-              Leave and go back to Iris
+              {pageSay(language, "leaveDirect")}
             </button>
           </div>
         </div>
@@ -663,15 +711,17 @@ export function Conversation({
           {startingWith ? (
             <>
               <p>
-                Your next message goes to <strong>{startingWith.name}</strong>{" "}
-                directly, in your own words.
+                {withName(
+                  pageSay(language, "nextGoesTo", { name: startingWith.name }),
+                  startingWith.name,
+                )}
               </p>
               <button
                 type="button"
                 className="text-button"
                 onClick={() => p.setStartingDirect(undefined)}
               >
-                Cancel
+                {pageSay(language, "cancel")}
               </button>
             </>
           ) : (
@@ -684,7 +734,7 @@ export function Conversation({
                 taskInput.current?.focus();
               }}
             >
-              Talk to {canTalk!.name} yourself
+              {pageSay(language, "talkYourself", { name: canTalk!.name })}
             </button>
           )}
         </div>
@@ -698,7 +748,7 @@ export function Conversation({
           }}
         >
           <label className="sr-only" htmlFor="task">
-            Message
+            {pageSay(language, "messageLabel")}
           </label>
           <textarea
             ref={taskInput}
@@ -720,19 +770,21 @@ export function Conversation({
             }}
             placeholder={
               p.readOnly
-                ? "This conversation has ended."
+                ? pageSay(language, "placeholderEnded")
                 : direct
-                  ? `Message ${direct.name}…`
+                  ? pageSay(language, "placeholderTo", { name: direct.name })
                   : startingWith
-                    ? `Message ${startingWith.name}…`
-                    : "Ask Iris…"
+                    ? pageSay(language, "placeholderTo", {
+                        name: startingWith.name,
+                      })
+                    : pageSay(language, "placeholderAgent")
             }
           />
           <button
             type="submit"
             className="send-button"
             disabled={busy || p.readOnly || !p.task.trim()}
-            aria-label="Send message"
+            aria-label={pageSay(language, "send")}
           >
             <ArrowUp size={19} />
           </button>

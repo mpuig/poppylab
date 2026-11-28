@@ -1593,6 +1593,21 @@ footer .lab-links a:hover {
   justify-content: flex-end;
   gap: 4px 16px;
 }
+/* The heading's name, and the quiet tag that says nothing here is real. */
+.heading-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.conversation-heading .test-environment {
+  padding: 1px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 .conversation-heading .new-conversation {
   font-size: 13px;
   font-weight: 600;

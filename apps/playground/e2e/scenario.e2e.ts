@@ -14,8 +14,9 @@
  * wrong: every block (proposal cards, sign-in and change-permission asks,
  * Iris's questions) in time order where it arose, nothing docked below the
  * newest message, decided cards folded in place, no turn lost after a
- * sign-in or a change permission, the "N waiting" count, the Company
- * "Talk to … yourself" names, and the focus back in the message box.
+ * sign-in or a change permission, the "N pendiente(s)" count, the Company
+ * "Habla tú con …" names, and the focus back in the message box. The
+ * page around the conversation speaks its language, Spanish.
  *
  * The model is scripted (`fake-model.ts`); the Companies and the
  * playground are the real ones (`servers.ts`).
@@ -89,14 +90,17 @@ async function expectRows(page: Page, expected: string[], view = whole) {
 async function expectWaiting(page: Page, count: number) {
   const toggle = page.locator(".pending-toggle");
   if (count === 0) await expect(toggle).toHaveCount(0);
-  else await expect(toggle).toHaveText(`${count} waiting`);
+  else
+    await expect(toggle).toHaveText(
+      `${count} ${count === 1 ? "pendiente" : "pendientes"}`,
+    );
 }
 
-/** "Talk to … yourself" names the Company the conversation is with now. */
+/** "Habla tú con …" names the Company the conversation is with now. */
 async function expectTalkTo(page: Page, company: string) {
   await expect(
-    page.locator(".direct-bar button", { hasText: /^Talk to / }),
-  ).toHaveText(`Talk to ${company} yourself`);
+    page.locator(".direct-bar button", { hasText: /^Habla tú con / }),
+  ).toHaveText(`Habla tú con ${company}`);
 }
 
 const messageBox = (page: Page) => page.locator("#task");
@@ -207,7 +211,7 @@ test("one long conversation keeps everything where it arose", async ({
   await expectRows(page, [...fernwick, "card Fernwick open"]);
   await expect(
     card(page, "fernwick").locator(".operation-state"),
-  ).toContainText("Waiting for you");
+  ).toContainText("Espera tu decisión");
   await expectWaiting(page, 1);
 
   await send(page, "sí");
@@ -216,7 +220,7 @@ test("one long conversation keeps everything where it arose", async ({
   await expectRows(page, fernwick);
   await expect(
     card(page, "fernwick").locator(".operation-state"),
-  ).toContainText("Approved by you");
+  ).toContainText("Aprobada por ti");
   await expectWaiting(page, 0);
   await expectTalkTo(page, FERNWICK);
 
@@ -287,11 +291,11 @@ test("one long conversation keeps everything where it arose", async ({
   // Approved on the card, from the keyboard: the message box has the
   // focus back once the decision is in.
   await card(page, "noodles")
-    .getByRole("button", { name: /^Approve/ })
+    .getByRole("button", { name: /^Aprobar/ })
     .focus();
   await page.keyboard.press("Enter");
   await expect(card(page, "noodles").locator(".operation-state")).toContainText(
-    "Approved by you",
+    "Aprobada por ti",
   );
   await expect(messageBox(page)).toBeEnabled();
   await expect(messageBox(page)).toBeFocused();

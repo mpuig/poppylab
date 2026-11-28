@@ -10,6 +10,7 @@ import {
   type GuideOperation,
 } from "@/lib/guide";
 import { needsYou } from "@poppy-lab/pap-agent/operation-presentation";
+import { pageSay } from "@/lib/page-lines";
 import { labCompany } from "./companies";
 import {
   inFocus,
@@ -81,10 +82,11 @@ export function Guide({ p }: { p: Playground }) {
   const now = useProposalClock(p.companies.flatMap((c) => c.operations));
   const { company, state, step } = guideAt(p.companies, p.lastTurn, now);
   const known = labCompany(company?.url);
+  const language = p.language ?? "en";
   return (
-    <section className="guide" aria-label="What to do next">
+    <section className="guide" aria-label={pageSay(language, "guideLabel")}>
       <ol>
-        {guideSteps.map((label, index) => (
+        {guideSteps(language).map((label, index) => (
           <li
             key={label}
             className={
@@ -100,13 +102,17 @@ export function Guide({ p }: { p: Playground }) {
         ))}
       </ol>
       <p role="status">
-        {guideHint(state, {
-          ...(company ? { company: company.name } : {}),
-          ...(known ? { people: known.people, ask: known.ask } : {}),
-          demo: p.demo,
-          demoCanChange: !!known?.demoChange,
-          signInOffered: !!company && offersSignIn(company),
-        })}
+        {guideHint(
+          state,
+          {
+            ...(company ? { company: company.name } : {}),
+            ...(known ? { people: known.people, ask: known.ask } : {}),
+            demo: p.demo,
+            demoCanChange: !!known?.demoChange,
+            signInOffered: !!company && offersSignIn(company),
+          },
+          language,
+        )}
       </p>
     </section>
   );
