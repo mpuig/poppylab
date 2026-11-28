@@ -10,9 +10,10 @@ import {
 /** A rule the User wrote for one Company: exchanges up to an amount. */
 export type Instruction = { maxCents: number; currency: string };
 
+/** Where a browser kept the instructions before the agent did: read once. */
 const KEY = "poppy-lab:standing-instructions";
 /** The most a rule can allow per exchange: $1,000.00. */
-const MAX = 1_000_00;
+export const MAX_LIMIT_CENTS = 1_000_00;
 
 const wholeCents = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -218,7 +219,9 @@ export function parseLimit(
   if (!match || !/^[A-Z]{3}$/.test(currency)) return null;
   const maxCents =
     Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0") || 0);
-  return maxCents > 0 && maxCents <= MAX ? { maxCents, currency } : null;
+  return maxCents > 0 && maxCents <= MAX_LIMIT_CENTS
+    ? { maxCents, currency }
+    : null;
 }
 
 /** An instruction sent to the server, checked as strictly as a saved one. */
@@ -228,7 +231,7 @@ export function parseInstruction(value: unknown): Instruction | null {
   return typeof v.maxCents === "number" &&
     Number.isInteger(v.maxCents) &&
     v.maxCents > 0 &&
-    v.maxCents <= MAX &&
+    v.maxCents <= MAX_LIMIT_CENTS &&
     typeof v.currency === "string" &&
     /^[A-Z]{3}$/.test(v.currency)
     ? { maxCents: v.maxCents, currency: v.currency }
@@ -237,22 +240,20 @@ export function parseInstruction(value: unknown): Instruction | null {
 
 type Store = Record<string, Instruction>;
 
-function read(): Store {
+/**
+ * The instructions this browser kept, by Company origin, before the agent
+ * kept them (`standing-instruction-store.ts`): read once, to hand to the
+ * server, which takes each as unconfirmed. Each is checked as strictly as
+ * one sent to the server.
+ */
+export function browserInstructions(): Store {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object") return {};
     const clean: Store = {};
     for (const [origin, value] of Object.entries(parsed)) {
-      const v = value as Partial<Instruction>;
-      if (
-        typeof v.maxCents === "number" &&
-        Number.isInteger(v.maxCents) &&
-        v.maxCents > 0 &&
-        v.maxCents <= MAX &&
-        typeof v.currency === "string" &&
-        /^[A-Z]{3}$/.test(v.currency)
-      )
-        clean[origin] = { maxCents: v.maxCents, currency: v.currency };
+      const instruction = parseInstruction(value);
+      if (instruction) clean[origin] = instruction;
     }
     return clean;
   } catch {
@@ -260,28 +261,8 @@ function read(): Store {
   }
 }
 
-export const loadInstruction = (origin: string) => read()[origin];
-
-export function saveInstruction(
-  origin: string,
-  instruction: Instruction | null,
-) {
-  try {
-    const store = read();
-    if (instruction) store[origin] = instruction;
-    else delete store[origin];
-    localStorage.setItem(KEY, JSON.stringify(store));
-  } catch {
-    // Storage can be blocked; the instruction then lasts until reload.
-  }
-}
-
-/**
- * Every Company's instruction removed, as a reset of the demo data does: the
- * rules were given for the old test customers' accounts. The hour's record
- * of approvals stays, so a reset never widens the allowance.
- */
-export function clearInstructions() {
+/** The browser's copy removed, once the server has taken it. */
+export function forgetBrowserInstructions() {
   try {
     localStorage.removeItem(KEY);
   } catch {

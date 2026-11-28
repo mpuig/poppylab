@@ -406,6 +406,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Vous avez utilisé les 20 tours du modèle gratuit pour cette heure, ce tour s'est donc déroulé en mode démo, avec des exemples guidés. Réessayez plus tard, ou utilisez votre propre modèle.",
     },
   ],
+  "instructionOff": [
+    {
+      "ca": "La teva instrucció permanent a Lantern, fins a $50.00, queda desactivada per ara: no puc saber si aquest inici de sessió és del compte per al qual la vas posar. No aprova res fins que la confirmis per a aquest compte.",
+      "en": "Your standing instruction at Lantern, up to $50.00, is off for now: I can't tell that this sign-in is for the account you set it for. It approves nothing until you confirm it for this account.",
+      "es": "Tu instrucción permanente en Lantern, hasta $50.00, queda desactivada por ahora: no puedo saber si este inicio de sesión es de la cuenta para la que la pusiste. No aprueba nada hasta que la confirmes para esta cuenta.",
+      "fr": "Votre instruction permanente chez Lantern, jusqu'à $50.00, est désactivée pour l'instant : je ne peux pas savoir si cette connexion est celle du compte pour lequel vous l'avez donnée. Elle n'approuve rien tant que vous ne la confirmez pas pour ce compte.",
+    },
+  ],
   "invitationAsk": [
     {
       "ca": "Lantern Noodle Bar vol parlar amb tu directament. Jo no hi llegeixo ni hi responc, i en pots sortir quan vulguis. Parles amb Lantern Noodle Bar?",

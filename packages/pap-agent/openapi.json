@@ -20,6 +20,10 @@
       "description": "Authenticate a user directly on a Company's own consent page without exposing credentials to the agent. Final outcomes arrive over the SSE event stream."
     },
     {
+      "name": "Standing instructions",
+      "description": "The user's own rules for one Company: the agent approves exchanges there up to a limit without asking. Each is kept by the agent, never sent to the Company, and applies only to the Company account it was set for."
+    },
+    {
       "name": "Events",
       "description": "Real-time Server-Sent Events stream delivering sign-in outcomes and the questions after them, proposal updates, cross-device activity, and a Company's Direct Conversation messages once a request has read them."
     },
@@ -764,6 +768,178 @@
                 "description": "Redirect destination URL.",
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/standing-instructions": {
+      "get": {
+        "tags": [
+          "Standing instructions"
+        ],
+        "operationId": "getStandingInstructions",
+        "summary": "List standing instructions",
+        "description": "The user's standing instructions at the conversation's Companies, each with whether it applies to the sign-in there now. A Company never says which of its accounts a sign-in is for, so the agent keeps each instruction with the account it was set for: a later sign-in at that Company that isn't shown to be the same account (a check in the earlier Session, §5.4) leaves it off until the user confirms it again.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{16,64}$"
+            },
+            "description": "Conversation ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The instructions, with their status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingInstructions"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found for this caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Standing instructions"
+        ],
+        "operationId": "putStandingInstruction",
+        "summary": "Set, confirm or remove a standing instruction",
+        "description": "Sets the user's standing instruction at one of the conversation's Companies for the account signed in there now, or removes it with `instruction: null`. Setting the same limit again confirms an instruction that is off. Setting one needs a sign-in at the Company (`409 signin_required`). Nothing is sent to the Company.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{16,64}$"
+            },
+            "description": "Conversation ID."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "company": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "description": "Origin URL of the connected Company."
+                  },
+                  "instruction": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "maxCents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100000,
+                        "description": "The most to approve per exchange, in whole cents (1 to 100000)."
+                      },
+                      "currency": {
+                        "type": "string",
+                        "pattern": "^[A-Z]{3}$",
+                        "description": "Three-letter currency code, such as `USD`."
+                      }
+                    },
+                    "required": [
+                      "maxCents",
+                      "currency"
+                    ],
+                    "additionalProperties": false,
+                    "description": "The limit to set, or `null` to remove the instruction."
+                  }
+                },
+                "required": [
+                  "company",
+                  "instruction"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The instructions as they now apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingInstructions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request payload or precondition failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin browser request rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found for this caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another request holds the conversation, or there is no sign-in at the Company to set the instruction for (`signin_required`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Conversation has ended and is now read-only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -3366,6 +3542,56 @@
           "state"
         ],
         "description": "Outcome of approving or declining a proposal."
+      },
+      "StandingInstruction": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/CompanyRef",
+            "description": "The Company the instruction is for."
+          },
+          "maxCents": {
+            "type": "integer",
+            "description": "The most the agent approves per exchange without asking, in whole cents of `currency` (1 to 100000)."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Three-letter currency code, such as `USD`."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "on",
+              "unconfirmed",
+              "other_account",
+              "signed_out"
+            ],
+            "description": "Whether it applies now. `on`: set for the Company account the user is signed in with there. `unconfirmed`: kept from a browser before the agent kept instructions, never confirmed for an account. `other_account`: set for an account the current sign-in isn't shown to be. `signed_out`: no sign-in there. Only `on` approves anything; confirm one that is off with `PUT` and the same limit."
+          }
+        },
+        "required": [
+          "company",
+          "maxCents",
+          "currency",
+          "status"
+        ],
+        "description": "The user's standing instruction at one Company: the agent approves exchanges there up to the limit, with approver `agent`, only for the Company account it was set for."
+      },
+      "StandingInstructions": {
+        "type": "object",
+        "properties": {
+          "instructions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StandingInstruction"
+            },
+            "description": "One for each of the conversation's Companies the user has an instruction for."
+          }
+        },
+        "required": [
+          "instructions"
+        ],
+        "description": "The user's standing instructions at the conversation's Companies."
       },
       "SignIn": {
         "type": "object",

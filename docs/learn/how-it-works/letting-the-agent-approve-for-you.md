@@ -34,13 +34,20 @@ instruction. She opens it, types 50 and saves.
 
 The instruction is Elena's, and it lives in her agent. Lantern is not asked
 about it. It applies to Lantern only, and another company needs an instruction
-of its own.
+of its own. It also applies only to the Lantern account Elena is signed in
+with. If someone else signs in at Lantern in the same browser, Iris cannot
+tell that the new sign-in is Elena's account, so the instruction is off and
+Iris says so. It approves nothing until Elena confirms it for the account
+signed in.
 
 <details>
 <summary>What travelled</summary>
 
-No request was made in this step. Iris keeps the instruction on Elena's side,
-under Lantern's address.
+No request went to Lantern in this step. Iris keeps the instruction on Elena's
+side, under Lantern's address and the Lantern account she signed in with. A
+later sign-in at Lantern keeps the instruction only when Lantern's answers
+show it is the same account: the Session of the earlier sign-in takes the new
+token, where another account's token is refused with `session_ended`.
 
 </details>
 

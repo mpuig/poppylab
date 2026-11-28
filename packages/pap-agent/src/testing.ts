@@ -4,3 +4,8 @@
  */
 export * from "./company-fixture";
 export * from "./webauthn-fixture";
+/** A standing instruction kept as a channel's request would have set it. */
+export {
+  loadStandingInstruction,
+  saveStandingInstruction,
+} from "./standing-instruction-store";

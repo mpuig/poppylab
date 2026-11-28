@@ -113,3 +113,29 @@ it("lists what Iris approved, and nothing for a change the instruction is about 
   expect(html).toContain("Declined by the Company · left to you");
   expect(html).not.toContain("Left to you:");
 });
+
+it("shows an instruction that applies to no account signed in now as off, with a way to confirm it", () => {
+  const shown = (status: string) =>
+    renderToStaticMarkup(
+      createElement(StandingInstruction, {
+        instruction: { ...instruction, status },
+        currency: "USD",
+        onChange: vi.fn(),
+      }),
+    );
+  const other = shown("other_account");
+  expect(other).toContain("Standing instruction · up to $50.00 · off");
+  expect(other).toContain(
+    "The limit of $50.00 was set for an account here that Iris can&#x27;t show this sign-in is for. It approves nothing until you confirm it for the account you&#x27;re signed in with.",
+  );
+  expect(other).toContain("Confirm for this account");
+  expect(other).toContain("Remove");
+  expect(other).not.toContain("without asking");
+  expect(shown("unconfirmed")).toContain(
+    "This browser kept a limit of $50.00 here from before Iris kept your instructions.",
+  );
+  const on = shown("on");
+  expect(on).toContain("Standing instruction · up to $50.00</summary>");
+  expect(on).toContain("without asking");
+  expect(on).not.toContain("Confirm for this account");
+});

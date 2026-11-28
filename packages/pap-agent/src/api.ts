@@ -33,6 +33,11 @@ import {
   releaseRun,
 } from "./runs";
 import type { Operation, Run } from "./runtime";
+import {
+  standingInstructionsView,
+  type InstructionView,
+} from "./standing-instruction-store";
+import type { Instruction } from "./standing-instructions";
 import type { Caller, Reply } from "./web";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
 
@@ -590,4 +595,54 @@ export async function startSignIn(
   });
   if (!done.ok) return done;
   return { ok: true, value: { url: String(done.value.url) } };
+}
+
+// ---- Standing instructions -------------------------------------------------
+
+/**
+ * The User's standing instructions at the conversation's Companies, each
+ * with whether it applies to the sign-in there now. An instruction applies
+ * only to the Company account it was set for: after a sign-in that isn't
+ * shown to be that account, it is off until the User confirms it again
+ * (`putStandingInstruction`).
+ */
+export async function getStandingInstructions(
+  caller: Caller,
+  id: string,
+): Promise<Result<{ instructions: InstructionView[] }>> {
+  if (!serving())
+    return refused(
+      403,
+      "disabled",
+      "The agent is disabled on this deployment.",
+    );
+  const user = caller.user();
+  const run = user ? await storedConversation(user, id) : undefined;
+  if (!run) return NOT_FOUND;
+  return {
+    ok: true,
+    value: { instructions: await standingInstructionsView(user, run) },
+  };
+}
+
+/**
+ * Sets the User's standing instruction at one of the conversation's
+ * Companies, for the account signed in there now, or removes it (null).
+ * Setting the same limit again confirms an instruction that is off.
+ */
+export async function putStandingInstruction(
+  caller: Caller,
+  id: string,
+  input: { company: string; instruction: Instruction | null },
+): Promise<Result<{ instructions: InstructionView[] }>> {
+  const done = await act(caller, id, {
+    action: "instruction",
+    company: input.company,
+    instruction: input.instruction,
+  });
+  if (!done.ok) return done;
+  return {
+    ok: true,
+    value: { instructions: done.value.instructions as InstructionView[] },
+  };
 }

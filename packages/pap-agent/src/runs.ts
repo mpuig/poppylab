@@ -286,8 +286,8 @@ function lastingOfAccount(key: string, value: unknown, now: number) {
 /**
  * The rows a Node process keeps in its encrypted snapshot: the agent
  * accounts and their devices' sessions, the channels' users and links,
- * each visitor's demo epoch and the conversations still kept, without a
- * sign-in under way.
+ * each visitor's demo epoch and standing instructions, and the
+ * conversations still kept, without a sign-in under way.
  */
 export function snapshotRows(
   data: Map<string, Map<string, Entry>>,
@@ -306,7 +306,8 @@ export function snapshotRows(
         if (key.startsWith("user:")) rows.push([bucket, key, entry.value]);
         continue;
       }
-      if (key === DEMO) rows.push([bucket, key, entry.value]);
+      if (key === DEMO || key.startsWith(INSTRUCTION))
+        rows.push([bucket, key, entry.value]);
       const run = key.startsWith("run:") ? readRun(entry.value) : undefined;
       // A sign-in under way doesn't outlive the process.
       if (run && kept(run, now))
@@ -336,6 +337,10 @@ export function restoredRows(rows: Row[], now = Date.now()) {
     }
     if (bucket.startsWith("channel:")) {
       if (key.startsWith("user:")) restored.push([bucket, key, value]);
+      continue;
+    }
+    if (key.startsWith(INSTRUCTION)) {
+      restored.push([bucket, key, value]);
       continue;
     }
     // Runs from 0.2 used Session Tokens: never restore them.
@@ -459,7 +464,9 @@ const RUN_MS = 1800000,
   KEEP_MS = 7 * 86400000,
   MAX_CONVERSATIONS = 20,
   /** The visitor's demo epoch (`resetDemo`). */
-  DEMO = "demo";
+  DEMO = "demo",
+  /** Each standing instruction (`standing-instruction-store.ts`). */
+  INSTRUCTION = "instruction:";
 export type Held = { id: string; run: Run; version: number };
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);

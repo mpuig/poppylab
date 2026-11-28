@@ -19,6 +19,10 @@ export async function POST(request: Request) {
   return withAgentRuntime(async () => v1(request, await cookies()));
 }
 
+export async function PUT(request: Request) {
+  return withAgentRuntime(async () => v1(request, await cookies()));
+}
+
 export async function DELETE(request: Request) {
   return withAgentRuntime(async () => v1(request, await cookies()));
 }

@@ -94,7 +94,11 @@ Either way, the agent checks that `terms` agree with what was asked for and
 with the `summary`. The Company writes both, so a summary could describe
 something the terms don't.
 
-In Iris, an agent approval comes from a standing instruction for one Company.
+In Iris, an agent approval comes from a standing instruction for one Company,
+kept by the agent for the account the user was signed in with there when they
+set it. A Company doesn't say which of its accounts a token is for, so after
+a sign-in that its answers don't show to be the same account, the instruction
+is off until the user confirms it again.
 Code, never the model, checks it against the exact `terms`: an amount over the
 limit (fees included), a refund, another currency or a disagreeing summary goes
 to the user. The server checks again with its own copy of the operation and

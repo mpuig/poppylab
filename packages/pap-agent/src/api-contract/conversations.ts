@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_CONNECTIONS } from "../connections.ts";
+import { MAX_LIMIT_CENTS } from "../standing-instructions.ts";
 import { defineOperation } from "./operation.ts";
 import {
   companyInputSchema,
@@ -84,6 +85,17 @@ export const startSignInInputSchema = z.object({
   access: z.enum(["read", "write"]).optional(),
 });
 
+/** A standing instruction's limit: whole cents per exchange, in a currency. */
+export const standingInstructionSchema = z.strictObject({
+  maxCents: z.number().int().min(1).max(MAX_LIMIT_CENTS),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
+
+export const putStandingInstructionInputSchema = z.object({
+  company: companyInputSchema,
+  instruction: standingInstructionSchema.nullable(),
+});
+
 export const conversationPathSchema = z.object({ id: conversationIdSchema });
 export const proposalPathSchema = z.object({
   id: conversationIdSchema,
@@ -115,6 +127,14 @@ const messages = {
   startSignIn: {
     company: "company must be a non-empty string of at most 2,048 characters.",
     access: "access must be read or write.",
+  },
+  putStandingInstruction: {
+    company: "company must be a non-empty string of at most 2,048 characters.",
+    instruction:
+      "instruction must be null, or an object with maxCents and currency only.",
+    "instruction.maxCents": `instruction.maxCents must be a whole number of cents from 1 to ${MAX_LIMIT_CENTS}.`,
+    "instruction.currency":
+      "instruction.currency must be a three-letter currency code in capitals, such as USD.",
   },
 } as const satisfies Record<string, ValidationMessages>;
 
@@ -168,6 +188,20 @@ export const conversationOperations = {
     parameters: conversationPathSchema,
     body: startSignInInputSchema,
     messages: messages.startSignIn,
+  }),
+  getStandingInstructions: defineOperation({
+    method: "GET",
+    path: "/conversations/{id}/standing-instructions",
+    operationId: "getStandingInstructions",
+    parameters: conversationPathSchema,
+  }),
+  putStandingInstruction: defineOperation({
+    method: "PUT",
+    path: "/conversations/{id}/standing-instructions",
+    operationId: "putStandingInstruction",
+    parameters: conversationPathSchema,
+    body: putStandingInstructionInputSchema,
+    messages: messages.putStandingInstruction,
   }),
   conversationEvents: defineOperation({
     method: "GET",

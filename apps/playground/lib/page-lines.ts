@@ -859,15 +859,46 @@ export const PAGE_LINES = {
   }),
 
   // ── The standing instruction ───────────────────────────────────────
-  instruction: line<{ limit?: string | undefined }>({
+  instruction: line<{ limit?: string | undefined; off?: boolean }>({
     en: (p) =>
-      `Standing instruction · ${p.limit ? `up to ${p.limit}` : "none"}`,
+      `Standing instruction · ${p.limit ? `up to ${p.limit}${p.off ? " · off" : ""}` : "none"}`,
     es: (p) =>
-      `Instrucción permanente · ${p.limit ? `hasta ${p.limit}` : "ninguna"}`,
+      `Instrucción permanente · ${p.limit ? `hasta ${p.limit}${p.off ? " · desactivada" : ""}` : "ninguna"}`,
     ca: (p) =>
-      `Instrucció permanent · ${p.limit ? `fins a ${p.limit}` : "cap"}`,
+      `Instrucció permanent · ${p.limit ? `fins a ${p.limit}${p.off ? " · desactivada" : ""}` : "cap"}`,
     fr: (p) =>
-      `Instruction permanente · ${p.limit ? `jusqu'à ${p.limit}` : "aucune"}`,
+      `Instruction permanente · ${p.limit ? `jusqu'à ${p.limit}${p.off ? " · désactivée" : ""}` : "aucune"}`,
+  }),
+  /** A kept instruction that applies to no account signed in now. */
+  instructionOff: line<{ limit: string; unconfirmed: boolean }>({
+    en: (p) =>
+      p.unconfirmed
+        ? `This browser kept a limit of ${p.limit} here from before ${agent()} kept your instructions. It approves nothing until you confirm it for the account you're signed in with.`
+        : `The limit of ${p.limit} was set for an account here that ${agent()} can't show this sign-in is for. It approves nothing until you confirm it for the account you're signed in with.`,
+    es: (p) =>
+      p.unconfirmed
+        ? `Este navegador guardaba aquí un límite de ${p.limit} de antes de que ${agent()} guardara tus instrucciones. No aprueba nada hasta que lo confirmes para la cuenta con la que has iniciado sesión.`
+        : `El límite de ${p.limit} se puso para una cuenta de aquí que ${agent()} no puede mostrar que sea la de este inicio de sesión. No aprueba nada hasta que lo confirmes para la cuenta con la que has iniciado sesión.`,
+    ca: (p) =>
+      p.unconfirmed
+        ? `Aquest navegador hi guardava un límit de ${p.limit} d'abans que ${agent()} guardés les teves instruccions. No aprova res fins que el confirmis per al compte amb què has iniciat sessió.`
+        : `El límit de ${p.limit} es va posar per a un compte d'aquí que ${agent()} no pot mostrar que sigui el d'aquest inici de sessió. No aprova res fins que el confirmis per al compte amb què has iniciat sessió.`,
+    fr: (p) =>
+      p.unconfirmed
+        ? `Ce navigateur gardait ici une limite de ${p.limit} d'avant qu'${agent()} garde vos instructions. Elle n'approuve rien tant que vous ne la confirmez pas pour le compte avec lequel vous êtes connecté.`
+        : `La limite de ${p.limit} a été donnée pour un compte d'ici dont ${agent()} ne peut pas montrer qu'il est celui de cette connexion. Elle n'approuve rien tant que vous ne la confirmez pas pour le compte avec lequel vous êtes connecté.`,
+  }),
+  instructionConfirm: line({
+    en: () => "Confirm for this account",
+    es: () => "Confirmar para esta cuenta",
+    ca: () => "Confirma per a aquest compte",
+    fr: () => "Confirmer pour ce compte",
+  }),
+  instructionNotSaved: line({
+    en: () => "The instruction wasn't saved. Try again.",
+    es: () => "La instrucción no se ha guardado. Vuelve a intentarlo.",
+    ca: () => "La instrucció no s'ha desat. Torna-ho a provar.",
+    fr: () => "L'instruction n'a pas été enregistrée. Réessayez.",
   }),
   instructionOn: line<{ limit: string }>({
     en: (p) =>

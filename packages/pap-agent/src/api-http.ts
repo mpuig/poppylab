@@ -14,7 +14,9 @@ import {
   answerChoice,
   decideProposal,
   getConversation,
+  getStandingInstructions,
   listPending,
+  putStandingInstruction,
   sendMessage,
   startConversation,
   startSignIn,
@@ -91,6 +93,16 @@ export const ROUTES = [
   },
   {
     method: "GET",
+    path: "/conversations/{id}/standing-instructions",
+    operation: "getStandingInstructions",
+  },
+  {
+    method: "PUT",
+    path: "/conversations/{id}/standing-instructions",
+    operation: "putStandingInstruction",
+  },
+  {
+    method: "GET",
     path: "/conversations/{id}/events",
     operation: "conversationEvents",
   },
@@ -150,6 +162,10 @@ const ROUTE_PARAMETERS: Partial<Record<Operation, ZodType>> = {
   answerChoice: conversationOperations.answerChoice.parameters,
   decideProposal: conversationOperations.decideProposal.parameters,
   startSignIn: conversationOperations.startSignIn.parameters,
+  getStandingInstructions:
+    conversationOperations.getStandingInstructions.parameters,
+  putStandingInstruction:
+    conversationOperations.putStandingInstruction.parameters,
   conversationEvents: conversationOperations.conversationEvents.parameters,
   openSignInLink: conversationOperations.openSignInLink.parameters,
   removePasskey: accountOperations.removePasskey.parameters,
@@ -316,6 +332,19 @@ async function serve(
         return answer(await getConversation(caller, id));
       case "listPending":
         return answer(await listPending(caller));
+      case "getStandingInstructions":
+        return answer(await getStandingInstructions(caller, id));
+      case "putStandingInstruction": {
+        const contract = conversationOperations.putStandingInstruction;
+        const parsed = await readPublicInput(
+          request,
+          4000,
+          contract.body,
+          contract.messages,
+        );
+        if (!parsed.ok) return error(parsed.error);
+        return answer(await putStandingInstruction(caller, id, parsed.value));
+      }
       case "conversationEvents":
         return events(caller, id, request, cookies);
       case "startConversation": {

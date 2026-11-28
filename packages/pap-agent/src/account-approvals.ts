@@ -10,11 +10,8 @@ import { inheritOperationAccounts, operationAccounts } from "./operation-store";
 import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import { recordOperation, sendApproval, type Operation } from "./runtime";
-import {
-  coveredBy,
-  notCovered,
-  parseInstruction,
-} from "./standing-instructions";
+import { coveredBy, notCovered } from "./standing-instructions";
+import { activeInstruction } from "./standing-instruction-store";
 import { proposalName } from "./approval-question";
 import { companyName, originOf } from "./connections";
 import { languageOf } from "./language";
@@ -56,12 +53,19 @@ export async function decide(request: AccountRequest) {
   const op = connection.operations?.[body.id ?? ""];
   if (!op || body.revision !== op.revision) throw new Error();
   request.others = operationAccounts(connection, op.operation_id);
+  // The User's standing instruction here, read from where the server
+  // keeps it, never from the request: the one set for the account this
+  // sign-in is for, or none (`standing-instruction-store.ts`).
+  const standing =
+    body.instruction !== undefined
+      ? await activeInstruction(request.caller.user(), connection)
+      : undefined;
   if (body.action === "not_applied") {
-    // The User's standing instruction lives in the browser, so the page
-    // is the one to see that it leaves these terms to the User. The check
-    // is made again here and the line is written in its words, once for
-    // each reason: a reload then lists it as it was, and asks for nothing.
-    const instruction = parseInstruction(body.instruction);
+    // The page runs the instruction's check as proposals arrive, so it is
+    // the one to see that it leaves these terms to the User. The check is
+    // made again here and the line is written in its words, once for each
+    // reason: a reload then lists it as it was, and asks for nothing.
+    const instruction = standing;
     if (!instruction) throw new Error();
     // An approval the Company declined or answered with new terms got
     // its own line then.
@@ -138,7 +142,7 @@ export async function decide(request: AccountRequest) {
   let rule: string | undefined;
   let ruleCents = 0;
   if (body.action === "approve" && body.instruction !== undefined) {
-    const instruction = parseInstruction(body.instruction);
+    const instruction = standing;
     const covered = instruction && coveredBy(op, instruction);
     // The page wrote this line before it asked.
     if (covered) written.push(applyingLine(covered.text));
@@ -151,13 +155,15 @@ export async function decide(request: AccountRequest) {
       ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
       : op.agentSuperseded
         ? "The Company answered an approval on your standing instruction with new terms. Approve them yourself if you want them."
-        : !covered
-          ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
-          : recent.length >= MAX_PER_HOUR
-            ? `Your standing instruction approved ${MAX_PER_HOUR} changes in the last hour. Approve this one yourself.`
-            : spent + covered.cents > instruction!.maxCents * BUDGET_FACTOR
-              ? `Your standing instruction approved more than ${BUDGET_FACTOR} times its limit in the last hour. Approve this one yourself.`
-              : undefined;
+        : !instruction
+          ? "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them."
+          : !covered
+            ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
+            : recent.length >= MAX_PER_HOUR
+              ? `Your standing instruction approved ${MAX_PER_HOUR} changes in the last hour. Approve this one yourself.`
+              : spent + covered.cents > instruction!.maxCents * BUDGET_FACTOR
+                ? `Your standing instruction approved more than ${BUDGET_FACTOR} times its limit in the last hour. Approve this one yourself.`
+                : undefined;
     if (refusal || !covered) {
       // The page asks only when its own check and its own hour allow the
       // approval, so here this run's hour is what holds it back. The

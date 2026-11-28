@@ -1,0 +1,211 @@
+/**
+ * Where the User's standing instructions are kept: with their agent user
+ * (a visitor, or an agent account), one for each Company, and each bound
+ * to the account at that Company it was set for.
+ *
+ * A Company never says which of its accounts a sign-in is for. Iris names
+ * each sign-in's account itself (`Connection.companyAccount`): a new name
+ * for every sign-in, kept only across one the Company's answers show to be
+ * for the same account (`sign-in-callback.ts`). An instruction applies
+ * where the sign-in's account is the one it was set for, and nowhere else:
+ * a person who signs in at the same Company in the same browser with
+ * another account never gets a change approved on someone else's rule.
+ * Off, it stays kept, and the User confirms it again for the account they
+ * are signed in with now.
+ *
+ * Kept in the agent user's bucket of the conversations' store, under
+ * `instruction:<origin>`, so it lasts as the conversations do and goes
+ * with a reset of the demo data.
+ */
+import { opaqueId } from "./account-store";
+import { companyName, originOf } from "./connections";
+import { storage } from "./runs";
+import type { Connection, Run } from "./run-types";
+import { parseInstruction, type Instruction } from "./standing-instructions";
+
+/** One Company's instruction, as it is kept. */
+export type StoredInstruction = Instruction & {
+  /**
+   * The account it was set or last confirmed for (`companyAccount`).
+   * Absent for one this browser kept before instructions were kept here:
+   * it was never confirmed for an account, so it applies to none.
+   */
+  companyAccount?: string;
+  /** When it was set or last confirmed. */
+  at: number;
+};
+
+/**
+ * Whether the instruction applies at a Company now:
+ * - `on`: set for the account this sign-in is for;
+ * - `unconfirmed`: kept from this browser, never confirmed for an account;
+ * - `other_account`: set for an account this sign-in isn't shown to be;
+ * - `signed_out`: no sign-in there, so no account to apply it to.
+ * Anything but `on` approves nothing until the User confirms it again.
+ */
+export type InstructionStatus =
+  "on" | "unconfirmed" | "other_account" | "signed_out";
+
+/** An instruction as a channel shows it: its limit and whether it applies. */
+export type InstructionView = Instruction & {
+  company: { origin: string; name: string };
+  status: InstructionStatus;
+};
+
+const PREFIX = "instruction:";
+const key = (origin: string) => `${PREFIX}${origin}`;
+/** A browser kept one for each Company it was used with: a few at most. */
+const MAX_IMPORTED = 20;
+
+/** A kept instruction, checked as strictly as one sent to the server. */
+function read(value: unknown): StoredInstruction | undefined {
+  const instruction = parseInstruction(value);
+  if (!instruction) return undefined;
+  const v = value as Partial<StoredInstruction>;
+  return {
+    ...instruction,
+    ...(typeof v.companyAccount === "string"
+      ? { companyAccount: v.companyAccount }
+      : {}),
+    at: typeof v.at === "number" ? v.at : 0,
+  };
+}
+
+/** The User's instruction at one Company, if they set one. */
+export async function loadStandingInstruction(user: string, origin: string) {
+  return read((await storage().get(user, key(origin)))?.value);
+}
+
+/** Sets, replaces or (with null) removes one Company's instruction. */
+export async function saveStandingInstruction(
+  user: string,
+  origin: string,
+  value: StoredInstruction | null,
+) {
+  const store = storage();
+  if (!value) {
+    await store.remove(user, key(origin));
+    return;
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const current = await store.get(user, key(origin));
+    if (await store.put(user, key(origin), value, current?.version ?? null))
+      return;
+  }
+  throw new Error("Instruction conflict");
+}
+
+/**
+ * Every Company's instruction removed, as a reset of the demo data does:
+ * the rules were given for the old test customers' accounts.
+ */
+export async function clearStandingInstructions(user: string) {
+  const store = storage();
+  for (const [name] of await store.list(user, PREFIX))
+    await store.remove(user, name);
+}
+
+/**
+ * The instructions a browser kept before they were kept here, each taken
+ * once: unconfirmed, so none applies until the User confirms it for the
+ * account they are signed in with. One already kept here for that Company
+ * stays as it is. Returns how many were taken.
+ */
+export async function importStandingInstructions(
+  user: string,
+  kept: unknown,
+  now = Date.now(),
+) {
+  if (!kept || typeof kept !== "object") return 0;
+  let taken = 0;
+  for (const [address, value] of Object.entries(kept).slice(0, MAX_IMPORTED)) {
+    let origin: string;
+    try {
+      origin = new URL(address).origin;
+    } catch {
+      continue;
+    }
+    if (origin !== address) continue;
+    const instruction = parseInstruction(value);
+    if (!instruction) continue;
+    const store = storage();
+    if (await store.put(user, key(origin), { ...instruction, at: now }, null))
+      taken++;
+  }
+  return taken;
+}
+
+/** Whether a kept instruction applies to this connection's sign-in now. */
+export function instructionStatus(
+  stored: Pick<StoredInstruction, "companyAccount">,
+  connection: Pick<Connection, "accountToken" | "companyAccount">,
+): InstructionStatus {
+  if (!connection.accountToken || !connection.companyAccount)
+    return "signed_out";
+  if (!stored.companyAccount) return "unconfirmed";
+  return stored.companyAccount === connection.companyAccount
+    ? "on"
+    : "other_account";
+}
+
+/**
+ * The instruction that applies to this connection's sign-in, if one does:
+ * the one the User set for the account it is for. The server reads it
+ * here for every approval on it, never from the request.
+ */
+export async function activeInstruction(
+  user: string | undefined,
+  connection: Connection,
+): Promise<Instruction | undefined> {
+  if (!user) return undefined;
+  const stored = await loadStandingInstruction(user, originOf(connection));
+  if (!stored || instructionStatus(stored, connection) !== "on")
+    return undefined;
+  return { maxCents: stored.maxCents, currency: stored.currency };
+}
+
+/**
+ * Each of the conversation's Companies the User has an instruction for,
+ * with whether it applies to the sign-in there now.
+ */
+export async function standingInstructionsView(
+  user: string | undefined,
+  run: Run,
+): Promise<InstructionView[]> {
+  if (!user) return [];
+  const views: InstructionView[] = [];
+  for (const connection of run.connections) {
+    const origin = originOf(connection);
+    const stored = await loadStandingInstruction(user, origin);
+    if (!stored) continue;
+    views.push({
+      company: { origin, name: companyName(connection) },
+      maxCents: stored.maxCents,
+      currency: stored.currency,
+      status: instructionStatus(stored, connection),
+    });
+  }
+  return views;
+}
+
+/**
+ * Sets the instruction at this connection's Company for the account its
+ * sign-in is for, or removes it (null). Setting the same limit again is
+ * how the User confirms an instruction that is off. A sign-in kept from
+ * before sign-ins were named gets its name now.
+ */
+export async function setStandingInstruction(
+  user: string,
+  connection: Connection,
+  instruction: Instruction | null,
+  now = Date.now(),
+) {
+  const origin = originOf(connection);
+  if (!instruction) return saveStandingInstruction(user, origin, null);
+  connection.companyAccount ??= opaqueId();
+  await saveStandingInstruction(user, origin, {
+    ...instruction,
+    companyAccount: connection.companyAccount,
+    at: now,
+  });
+}
