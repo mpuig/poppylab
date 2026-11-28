@@ -230,6 +230,9 @@ export async function openSignInLink(
   if (!started.ok || !bound) return failed();
   // The callback finds the sign-in under the account's agent user, which
   // this browser has no cookie for.
-  await rememberAppSignIn(bound, record.user);
+  await rememberAppSignIn(bound, record.user, {
+    account: record.account,
+    session: record.session,
+  });
   return go(started.value.url);
 }

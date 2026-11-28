@@ -58,7 +58,11 @@ vi.mock("next/headers", () => ({
 }));
 import { createIdentity } from "@poppy-lab/pap-client";
 import { loadAccount } from "@poppy-lab/pap-agent/account-store";
-import { acquireRun, releaseRun } from "@poppy-lab/pap-agent/runs";
+import {
+  acquireRun,
+  readConversation,
+  releaseRun,
+} from "@poppy-lab/pap-agent/runs";
 import { peekAppSignIn } from "@poppy-lab/pap-agent/sign-in-cookie";
 import { softwareAuthenticator } from "@poppy-lab/pap-agent/testing";
 import * as harborline from "../../harborline/src/test-harness";
@@ -353,7 +357,7 @@ describe("A client app signs in to Harborline from its API session", () => {
     expect(cookieName).toMatch(/^pap_oauth_/);
     const back = await consent(toBank!, "approve");
     const state = new URL(back).searchParams.get("state")!;
-    expect(await peekAppSignIn(state)).toBe(user);
+    expect(await peekAppSignIn(state)).toEqual({ user, held: true });
 
     // Another request holds the conversation lock when the callback lands.
     const held = await acquireRun(user, id);
@@ -362,7 +366,7 @@ describe("A client app signs in to Harborline from its API session", () => {
       expect(await inBrowser(browser, callback, back)).toBe(
         `${END}?result=failed`,
       );
-      expect(await peekAppSignIn(state)).toBe(user);
+      expect(await peekAppSignIn(state)).toEqual({ user, held: true });
       expect([...browser.keys()]).toEqual([cookieName]);
       expect(await statusOf()).toMatchObject({
         signedIn: false,
@@ -382,5 +386,35 @@ describe("A client app signs in to Harborline from its API session", () => {
       signedIn: true,
       signingIn: false,
     });
+  }, 20000);
+
+  // Last: it signs the app's session out.
+  it("completes no sign-in once the device that asked for the link is signed out", async () => {
+    const started = await api("POST", "/conversations", token, {
+      company: bank,
+    });
+    const id = started.data.id as string;
+    const { url } = (
+      await api("POST", `/conversations/${id}/sign-ins`, token, {
+        company: bank,
+      })
+    ).data as { url: string };
+    const browser: Jar = new Map();
+    const toBank = await inBrowser(browser, GET, url);
+    const back = await consent(toBank!, "approve");
+    const state = new URL(back).searchParams.get("state")!;
+    // Signed out (or its passkey removed) after the link was opened.
+    expect((await api("POST", "/account/sign-out", token, {})).status).toBe(
+      200,
+    );
+    expect(await peekAppSignIn(state)).toEqual({ user, held: false });
+    expect(await inBrowser(browser, callback, back)).toBe(
+      `${END}?result=failed`,
+    );
+    const run = (await readConversation(user, id))!;
+    const connection = run.connections.find(
+      (c) => new URL(c.url).origin === bank,
+    )!;
+    expect(connection.token).toBeUndefined();
   }, 20000);
 });

@@ -35,6 +35,7 @@ import {
   removePasskey,
   SIGN_IN_REFUSED,
   signInOptions,
+  STEP_UP_REQUIRED,
   stepUpOptions,
   verifySignIn,
   verifyStepUp,
@@ -370,11 +371,7 @@ async function steppedUp(
   );
   if (taken === "ok") return undefined;
   return taken === "missing"
-    ? refuse(
-        403,
-        "step_up_required",
-        "Confirm it's you with a passkey already on this account first: ask for a step-up, then send its grant with this request.",
-      )
+    ? refused(STEP_UP_REQUIRED)
     : refuse(
         403,
         "step_up_invalid",
@@ -397,6 +394,20 @@ export async function accountOperation(
   const browser = signed.via === "cookie";
   const shown = (next: AgentAccount) =>
     view(next, signed.session, browser ? cookies : undefined);
+  /**
+   * This session and the passkey it was started with, for a passkey
+   * change, which is written only while that passkey is on the account.
+   */
+  const changedBy = async () => {
+    const own = await heldSession(account.id, signed.session);
+    return own ? { session: own.id, passkey: own.passkey } : undefined;
+  };
+  const SIGNED_OUT = () =>
+    refuse(
+      401,
+      "session_revoked",
+      "This device was signed out, or the passkey it signed in with was removed. Sign in again with a passkey on the account.",
+    );
   if (operation !== "getAccount" && operation !== "listSessions") {
     const over = await budget("manage", request, account.id);
     if (over) return over;
@@ -478,16 +489,13 @@ export async function accountOperation(
         contract.messages,
       );
       if (!parsed.ok) return invalid(parsed.error);
-      const added = await addPasskey(
-        relyingParty(caller.origin),
-        account,
-        signed.session,
-        {
-          ceremony: parsed.value.ceremony,
-          credential: parsed.value.credential,
-          device: deviceLabel(parsed.value.device),
-        },
-      );
+      const by = await changedBy();
+      if (!by) return SIGNED_OUT();
+      const added = await addPasskey(relyingParty(caller.origin), account, by, {
+        ceremony: parsed.value.ceremony,
+        credential: parsed.value.credential,
+        device: deviceLabel(parsed.value.device),
+      });
       if ("status" in added) return refused(added);
       return answer(
         {
@@ -499,17 +507,27 @@ export async function accountOperation(
     }
     case "removePasskey": {
       const passkey = names.passkey ?? "";
-      // A passkey that is on the account, and not its last, is removed
-      // only with a step-up. One that isn't changes nothing: the removal
-      // finishes the cleanup of one removed before, or is refused.
-      if (!changeRefused(account, { operation: "removePasskey", passkey })) {
+      const by = await changedBy();
+      if (!by) return SIGNED_OUT();
+      // A grant the request carries is taken now; whether one was needed
+      // is decided in the removal's compare-and-set, on the account as it
+      // is written. Without one, a removal that this read says would
+      // succeed is refused at once.
+      const carries = request.headers.has(STEP_UP_HEADER);
+      if (
+        carries ||
+        !changeRefused(account, { operation: "removePasskey", passkey })
+      ) {
         const stepUp = await steppedUp(request, account.id, signed.session, {
           operation: "removePasskey",
           passkey,
         });
         if (stepUp) return stepUp;
       }
-      const removed = await removePasskey(account.id, passkey);
+      const removed = await removePasskey(account.id, passkey, {
+        ...by,
+        steppedUp: carries,
+      });
       if ("status" in removed) return refused(removed);
       // This browser signed in with it: it is signed out with the rest.
       if (browser && !(await heldSession(account.id, signed.session)))

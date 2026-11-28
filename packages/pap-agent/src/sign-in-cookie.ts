@@ -13,6 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import { accountBackend, takeOnce } from "./account-store";
+import { heldSession } from "./api-sessions";
 import { secureCookies } from "./runs";
 
 /** A `state` as Iris makes them, and so the only kind a cookie is read for. */
@@ -41,34 +42,56 @@ export const APP_SIGN_IN_END = "/playground/sign-in/app";
  * An app's sign-in (`sign-in-links.ts`) is bound to the app's browser by
  * the same cookie, but it is the account's, which that browser has no
  * cookie for. So the agent notes whose it is under the `state`'s hash
- * when the sign-in starts, and the callback takes the note once.
+ * when the sign-in starts, and the device's session that asked, and the
+ * callback takes the note once, while that session still holds (not
+ * signed out, its passkey still on the account).
  */
-type AppSignIn = { user: string; expires: number; used?: true };
+type AppSignIn = {
+  user: string;
+  /** The account and the device's session that asked for the link. */
+  account?: string;
+  session?: string;
+  expires: number;
+  used?: true;
+};
 const stateBucket = (state: string) =>
   `sign-in-state:${createHash("sha256").update(state).digest("base64url")}`;
 
-export async function rememberAppSignIn(state: string, user: string) {
+export async function rememberAppSignIn(
+  state: string,
+  user: string,
+  by?: { account: string; session: string },
+) {
   const expires = Date.now() + LIFETIME * 1000;
   await accountBackend().put(
     stateBucket(state),
     "state",
-    { user, expires } satisfies AppSignIn,
+    { user, ...by, expires } satisfies AppSignIn,
     null,
     expires,
   );
 }
+/** Whether the session that asked for the app's sign-in still holds. */
+const stillHeld = async (record: AppSignIn) =>
+  record.account === undefined ||
+  record.session === undefined ||
+  !!(await heldSession(record.account, record.session));
 /**
- * The agent user of the app's sign-in with this `state`, if it is one,
- * without consuming it.
+ * The app's sign-in with this `state`, if it is one, without consuming
+ * it: its agent user, and whether the session that asked still holds.
  */
 export async function peekAppSignIn(state: string) {
   const entry = await accountBackend().get(stateBucket(state), "state");
   const record = entry?.value as AppSignIn | undefined;
   return record && !record.used && record.expires > Date.now()
-    ? record.user
+    ? { user: record.user, held: await stillHeld(record) }
     : undefined;
 }
-/** The agent user of the app's sign-in with this `state`, if it is one. */
+/**
+ * The agent user of the app's sign-in with this `state`, if it is one and
+ * the session that asked for it still holds.
+ */
 export async function appSignIn(state: string) {
-  return (await takeOnce<AppSignIn>(stateBucket(state), "state"))?.user;
+  const record = await takeOnce<AppSignIn>(stateBucket(state), "state");
+  return record && (await stillHeld(record)) ? record.user : undefined;
 }

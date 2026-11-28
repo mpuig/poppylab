@@ -269,6 +269,29 @@ const sessionRecords = (account: string) =>
   );
 const accountId = (created: { data: Data }) =>
   (created.data.account as { id: string }).id;
+/**
+ * The next `count` reads of an account answer `stale(account)`, as if
+ * they were made before a write another request is landing; every read
+ * after them sees the store as it is.
+ */
+function staleAccountReads(
+  count: number,
+  stale: (account: { passkeys: Array<{ id: string }> }) => unknown,
+) {
+  let reads = 0;
+  configureBackend({
+    ...store,
+    get: async (bucket, key) => {
+      const entry = await store.get(bucket, key);
+      if (key !== "account" || !entry || ++reads > count) return entry;
+      return {
+        ...entry,
+        value: stale(structuredClone(entry.value) as never),
+      };
+    },
+  });
+  return () => configureBackend(store);
+}
 
 describe("in a browser", () => {
   it("creates an account with a passkey and keeps its session in a cookie, never in the body", async () => {
@@ -812,6 +835,34 @@ describe("devices", () => {
     expect((await call("GET", "/account", { token: tokens[0]! })).status).toBe(
       200,
     );
+  });
+
+  it("counts only sessions that hold toward the 25: a removed passkey's leftovers take no device's place", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const lost = await addPasskeyWith(page(laptop), created.authenticator);
+    for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(Date.now() + 5000);
+      expect((await signIn({}, lost.authenticator, `Lost ${i}`)).status).toBe(
+        201,
+      );
+    }
+    const restore = failSessionDeletes();
+    await removePasskeyWith(page(laptop), created.authenticator, lost.passkey);
+    restore();
+    expect(sessionRecords(accountId(created))).toHaveLength(4);
+    // 24 more devices: with the laptop, 25 that hold.
+    for (let i = 0; i < 24; i++) {
+      vi.setSystemTime(Date.now() + 5000);
+      expect(
+        (await signIn({}, created.authenticator, `Phone ${i}`)).status,
+      ).toBe(201);
+    }
+    expect((await call("GET", "/account", { cookies: laptop })).status).toBe(
+      200,
+    );
+    expect(sessionRecords(accountId(created))).toHaveLength(25);
   });
 
   it("ends every session a removed passkey started, this device's too", async () => {
@@ -1667,22 +1718,19 @@ describe("removing a passkey (a lost device)", () => {
     expect(sessionRecords(phone.account)).toHaveLength(3);
 
     // With the store back, asking again finishes the cleanup, and needs no
-    // step-up: it takes nothing more away.
+    // step-up: it takes nothing more away. The passkey is gone, so the
+    // answer says so, as for any ID that isn't on the account.
     restore();
     const again = await call(
       "DELETE",
       `/account/passkeys/${phone.lost.passkey}`,
       page(phone.laptop),
     );
-    expect(again.status).toBe(200);
+    expect(again).toMatchObject({
+      status: 404,
+      data: { code: "passkey_not_found" },
+    });
     expect(sessionRecords(phone.account)).toHaveLength(1);
-    expect(
-      await call(
-        "DELETE",
-        `/account/passkeys/${phone.lost.passkey}`,
-        page(phone.laptop),
-      ),
-    ).toMatchObject({ status: 404, data: { code: "passkey_not_found" } });
     expect(
       (await call("GET", "/account", { cookies: phone.laptop })).status,
     ).toBe(200);
@@ -1746,8 +1794,7 @@ describe("removing a passkey (a lost device)", () => {
         stepUp: grants[1]!,
       }),
     ]);
-    expect(both.map((r) => r.status)).toContain(200);
-    for (const r of both) expect([200, 404]).toContain(r.status);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 404]);
     expect((await stillWorks(phone)).every(([status]) => status === 401)).toBe(
       true,
     );
@@ -2040,6 +2087,117 @@ describe("a step-up before the account's passkeys change", () => {
         },
       }),
     ).toMatchObject({ status: 400, data: { code: "ceremony_expired" } });
+  });
+
+  it("is asked for when a passkey is added while a removal is under way, so a session alone removes nothing", async () => {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const account = accountId(created);
+    const x = (await loadAccount(account))!.account.passkeys[0]!.id;
+    // The owner adds a second passkey (with a step-up of their own).
+    await addPasskeyWith(page(laptop), created.authenticator);
+    // A copied cookie, with no passkey, asks to remove the first while the
+    // add is landing: the reads that check it still see X alone, the
+    // last passkey, for which no step-up is asked.
+    const copy = jar({ poppy_account: laptop.map.get("poppy_account")! });
+    const restore = staleAccountReads(2, (a) => ({
+      ...a,
+      passkeys: a.passkeys.filter((p) => p.id === x),
+    }));
+    const removed = await call("DELETE", `/account/passkeys/${x}`, page(copy));
+    restore();
+    expect(removed).toMatchObject({
+      status: 403,
+      data: { code: "step_up_required" },
+    });
+    expect(
+      (await loadAccount(account))!.account.passkeys.map((p) => p.id),
+    ).toContain(x);
+  });
+
+  it("changes nothing for a session whose passkey is removed while its request is under way", async () => {
+    const laptop = visitor();
+    const created = await create(page(laptop));
+    const account = accountId(created);
+    const phone = await addPasskeyWith(page(laptop), created.authenticator);
+    const x = (await loadAccount(account))!.account.passkeys[0]!;
+    // Someone holding the laptop steps up and asks for a new passkey's
+    // options; meanwhile the owner removes the laptop's passkey.
+    const started = await call("POST", "/account/passkeys/options", {
+      ...page(laptop),
+      body: {},
+      stepUp: await grant(page(laptop), created.authenticator, "addPasskey"),
+    });
+    expect(started.status).toBe(200);
+    const owner = {
+      token: (await signIn({}, phone.authenticator)).data.tokens!
+        .accessToken as string,
+    };
+    const restoreDeletes = failSessionDeletes();
+    expect(
+      (await removePasskeyWith(owner, phone.authenticator, x.id)).status,
+    ).toBe(200);
+    restoreDeletes();
+    // The laptop's request was checked before the removal landed: every
+    // read it makes before its write still sees X.
+    const restore = staleAccountReads(3, (a) => ({
+      ...a,
+      passkeys: [x, ...a.passkeys.filter((p) => p.id !== x.id)],
+    }));
+    const added = await call("POST", "/account/passkeys", {
+      ...page(laptop),
+      body: {
+        ceremony: started.data.ceremony,
+        credential: await softwareAuthenticator(site).create(
+          started.data.options as Parameters<Authenticator["create"]>[0],
+        ),
+        device: "Someone else's",
+      },
+    });
+    restore();
+    expect(added).toMatchObject({
+      status: 401,
+      data: { code: "session_revoked" },
+    });
+    expect(
+      (await loadAccount(account))!.account.passkeys.map((p) => p.name),
+    ).toEqual(["iPhone"]);
+
+    // The same for a removal: a session whose passkey just went removes
+    // nothing, with a step-up it took before.
+    const tablet = await addPasskeyWith(owner, phone.authenticator);
+    const tablets = {
+      token: (await signIn({}, tablet.authenticator, "Tablet")).data.tokens!
+        .accessToken as string,
+    };
+    const removal = await grant(
+      tablets,
+      tablet.authenticator,
+      "removePasskey",
+      phone.passkey,
+    );
+    const tabletKey = (await loadAccount(account))!.account.passkeys.find(
+      (p) => p.id === tablet.passkey,
+    )!;
+    const restoreAgain = failSessionDeletes();
+    await removePasskeyWith(owner, phone.authenticator, tablet.passkey);
+    restoreAgain();
+    const back = staleAccountReads(3, (a) => ({
+      ...a,
+      passkeys: [...a.passkeys, tabletKey],
+    }));
+    const gone = await call("DELETE", `/account/passkeys/${phone.passkey}`, {
+      ...tablets,
+      stepUp: removal,
+    });
+    back();
+    expect(gone).toMatchObject({
+      status: 401,
+      data: { code: "session_revoked" },
+    });
+    expect(
+      (await loadAccount(account))!.account.passkeys.map((p) => p.id),
+    ).toEqual([phone.passkey]);
   });
 
   it("isn't started for a change that couldn't be made", async () => {

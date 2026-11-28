@@ -152,18 +152,24 @@ export async function startSession(
 async function stillHeld(session: ApiSession) {
   const found = await loadAccount(session.account);
   if (found && holds(found.account, session)) {
-    await endLeastRecent(session);
+    await endLeastRecent(session, found.account);
     return true;
   }
   await removeSession(session.account, session.id);
   return false;
 }
-/** Over `MAX_SESSIONS`, the ones used least recently end, never `kept`. */
-async function endLeastRecent(kept: ApiSession) {
+/**
+ * Over `MAX_SESSIONS`, the ones used least recently end, never `kept`.
+ * Only sessions that hold count: one a removed passkey left behind is
+ * deleted, and takes no device's place.
+ */
+async function endLeastRecent(kept: ApiSession, account: AgentAccount) {
   const others = (await listSessions(kept.account)).filter(
     (s) => s.id !== kept.id,
   );
-  for (const session of others.slice(MAX_SESSIONS - 1))
+  const held = others.filter((s) => holds(account, s));
+  if (held.length < others.length) await endRevoked(kept.account);
+  for (const session of held.slice(MAX_SESSIONS - 1))
     await removeSession(kept.account, session.id);
 }
 const tokensOf = (

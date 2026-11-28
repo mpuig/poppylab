@@ -25,6 +25,7 @@ const ACCESS = `poppy_at.${ACCOUNT}.${SESSION}.KNGQT617OSA3c-i9As0a4HxastNzn0rb3
 const BEARER = { Authorization: `Bearer ${ACCESS}` };
 /** A step-up's grant, for the one operation it was asked for. */
 const GRANT = "DXywh8exf_v48LgLUuZsJcNAfNK7ncbY2h3OZdzO_HA";
+const LINK_GRANT = "Hc3vQm0tLx2JpN8aR5sYwE1kB7uZ9dFgV4iO6nTqXyA";
 /** The iPhone's passkey, and one added later on a Mac. */
 const IPHONE_PASSKEY = "dwA7sfRJQDk5IN4eJgtesA";
 const MAC_PASSKEY = "JFD8WiiKpmt0b9ZqlYiRjg";
@@ -268,6 +269,35 @@ export const EXAMPLES = {
         hints: [],
       },
     },
+  },
+  stepUpLinkCode: {
+    operation: "stepUpOptions",
+    headers: BEARER,
+    request: { operation: "createLinkCode" },
+    status: 200,
+    response: {
+      ceremony: "tH0n5r2Xb1q8cYpL4mWkVA",
+      options: {
+        rpId: "poppylab.dev",
+        challenge: "q1J0dE9mQnhzX0VqY1ZQV0R3c2lQbGxkd2ZKb2c3Y0g",
+        allowCredentials: [
+          {
+            id: IPHONE_PASSKEY,
+            type: "public-key",
+            transports: ["internal", "hybrid"],
+          },
+        ],
+        timeout: 300000,
+        userVerification: "required",
+      },
+    },
+  },
+  createLinkCode: {
+    operation: "createLinkCode",
+    headers: { ...BEARER, "Poppy-Step-Up": LINK_GRANT },
+    request: {},
+    status: 201,
+    response: { code: "7KQM-2WXR", expiresAt: 1795773088698 },
   },
   stepUpRequired: {
     operation: "removePasskey",

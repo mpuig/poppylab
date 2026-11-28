@@ -143,13 +143,17 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
   // An app's sign-in is its account's, which this browser has no cookie
   // for: the agent noted whose when the app's link was opened here.
   const canServe = serving();
-  const app =
+  const note =
     canServe && state && caller.signIns.holds(state)
       ? await peekAppSignIn(state)
       : undefined;
+  const app = note?.user;
   const visitor = app ?? caller.user();
   const leave = (result: "done" | "failed", company?: string) =>
     app ? leaveApp(result, company) : leaveTab(result);
+  // The device that asked for it was signed out, or its passkey removed,
+  // since the link was opened: the sign-in completes for no one.
+  if (note && !note.held) return leave("failed");
   const found =
     canServe && visitor && state && caller.signIns.holds(state)
       ? await runForState(visitor, state)

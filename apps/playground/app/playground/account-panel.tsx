@@ -289,9 +289,11 @@ export function AccountPanel({
               disabled={!!working}
               onClick={() =>
                 void act("Adding the passkey", async () => {
-                  const next = await addPasskey(adding);
+                  // The grant works once, whether or not the new passkey
+                  // is made: a prompt closed now starts again from Add.
+                  const grant = adding;
                   setAdding(null);
-                  onChange(next);
+                  onChange(await addPasskey(grant));
                   setStatus("Passkey added. You can sign in with either one.");
                 })
               }

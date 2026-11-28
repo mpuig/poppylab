@@ -1730,7 +1730,7 @@
         ],
         "operationId": "addPasskey",
         "summary": "Add a passkey",
-        "description": "Verifies the WebAuthn registration response and attaches the new passkey to the account. Only the session that asked for the options can answer them.",
+        "description": "Verifies the WebAuthn registration response and attaches the new passkey to the account. Only the session that asked for the options can answer them, and only while the passkey it signed in with is still on the account (`401 session_revoked` otherwise).",
         "security": [
           {
             "apiSession": []
@@ -1839,7 +1839,7 @@
         ],
         "operationId": "removePasskey",
         "summary": "Remove a passkey",
-        "description": "Deletes a passkey. Every session started with it stops authenticating and renewing in the same request (including the current one), even if deleting their records is interrupted; asking again finishes that cleanup, without a step-up, and answers the account. Needs a step-up grant for `removePasskey` and this passkey in the `Poppy-Step-Up` header. Fails with `409 last_passkey` if it is the account's only remaining passkey.",
+        "description": "Deletes a passkey. Every session started with it stops authenticating and renewing in the same request (including the current one), even if deleting their records is interrupted; asking again finishes that cleanup, without a step-up, and answers `404 passkey_not_found`. The step-up and the calling session's own passkey are checked in the same write that removes it: a session whose passkey was removed meanwhile gets `401 session_revoked`. Needs a step-up grant for `removePasskey` and this passkey in the `Poppy-Step-Up` header. Fails with `409 last_passkey` if it is the account's only remaining passkey.",
         "security": [
           {
             "apiSession": []

@@ -300,20 +300,40 @@ export async function createWithPasskey(
 }
 
 /**
+ * The session a passkey change is asked `by`: its ID, and the passkey it
+ * was started with, which must still be on the account when the change
+ * is written. A session whose passkey is removed while its request is
+ * under way changes nothing.
+ */
+export type ChangedBy = { session: string; passkey: string };
+const SIGNED_OUT = refusal(
+  401,
+  "session_revoked",
+  "The passkey this device signed in with was removed, so it is signed out. Nothing changed; sign in again with a passkey on the account.",
+);
+/** A removal without a step-up: see `step-up.ts`. */
+export const STEP_UP_REQUIRED = refusal(
+  403,
+  "step_up_required",
+  "Confirm it's you with a passkey already on this account first: ask for a step-up, then send its grant with this request.",
+);
+
+/**
  * One more passkey on the account the ceremony was started for, by the
- * session that started it.
+ * session that started it, while that session's own passkey is still on
+ * the account.
  */
 export async function addPasskey(
   rp: RelyingParty,
   account: AgentAccount,
-  session: string,
+  by: ChangedBy,
   input: { ceremony: unknown; credential: unknown; device: string },
 ): Promise<{ account: AgentAccount; passkey: Passkey } | Refusal> {
   const ceremony = await take(input.ceremony, "add", rp);
   if (
     !ceremony ||
     ceremony.account !== account.id ||
-    ceremony.session !== session
+    ceremony.session !== by.session
   )
     return EXPIRED;
   const passkey = await registered(
@@ -324,6 +344,8 @@ export async function addPasskey(
   );
   if ("status" in passkey) return passkey;
   const next = await updateAccount<Refusal>(account.id, (current) => {
+    if (!current.passkeys.some((p) => p.id === by.passkey))
+      return { refused: SIGNED_OUT };
     if (current.passkeys.some((p) => p.credentialId === passkey.credentialId))
       return {
         refused: refusal(
@@ -352,21 +374,30 @@ const LAST_PASSKEY = refusal(
 );
 
 /**
- * Removes a passkey; the account keeps at least one. Its sessions stop
- * working in the same write, since every session check looks for its
- * passkey on the account (`api-sessions.ts`); their records are deleted
- * afterwards (`ended`, by ID), and if that fails halfway, asking to
- * remove the same passkey again finishes it, and so does each one's next
- * use.
+ * Removes a passkey; the account keeps at least one. Everything is
+ * decided in the account's compare-and-set, on the account as it is
+ * written: the session asking (`by`) must still hold its own passkey, and
+ * a passkey that is there to remove needs the session's step-up
+ * (`steppedUp`), whatever an earlier read of the account suggested.
+ *
+ * Its sessions stop working in the same write, since every session check
+ * looks for its passkey on the account (`api-sessions.ts`); their records
+ * are deleted afterwards (`ended`, by ID). If that fails halfway, each
+ * one's next use finishes it, and so does asking to remove the same
+ * passkey again, which answers `passkey_not_found`.
  */
 export async function removePasskey(
   account: string,
   passkey: string,
+  by: ChangedBy & { steppedUp: boolean },
 ): Promise<{ account: AgentAccount; ended: string[] } | Refusal> {
   const next = await updateAccount<Refusal>(account, (current) => {
+    if (!current.passkeys.some((p) => p.id === by.passkey))
+      return { refused: SIGNED_OUT };
     if (!current.passkeys.some((p) => p.id === passkey))
       return { refused: NO_SUCH_PASSKEY };
     if (current.passkeys.length <= 1) return { refused: LAST_PASSKEY };
+    if (!by.steppedUp) return { refused: STEP_UP_REQUIRED };
     return {
       ...current,
       passkeys: current.passkeys.filter((p) => p.id !== passkey),
@@ -375,11 +406,10 @@ export async function removePasskey(
   if (!next)
     return refusal(404, "account_not_found", "There is no such account.");
   if ("refused" in next) {
-    if (next.refused !== NO_SUCH_PASSKEY) return next.refused;
-    // Removed already, maybe by a request whose cleanup didn't finish.
-    const ended = await endRevoked(account);
-    const found = ended.length ? await loadAccount(account) : undefined;
-    return found ? { account: found.account, ended } : NO_SUCH_PASSKEY;
+    // Removed already, maybe by a request whose cleanup didn't finish:
+    // that cleanup is finished here, and the answer stays the same.
+    if (next.refused === NO_SUCH_PASSKEY) await endRevoked(account);
+    return next.refused;
   }
   return { account: next, ended: await endRevoked(account) };
 }
