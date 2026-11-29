@@ -106,7 +106,7 @@ describe("what changed between two readings of a conversation", () => {
     ]);
   });
 
-  it("gives what was said since, and the whole state when it was taken back", () => {
+  it("gives what was said since, and what changed before it in place", () => {
     const said = {
       from: "company" as const,
       text: "Yes, I can.",
@@ -116,13 +116,12 @@ describe("what changed between two readings of a conversation", () => {
     expect(
       between(state(), state({ messages: [...state().messages, said] })),
     ).toEqual([{ type: "message", message: said }]);
-    const after = state({ messages: [said] });
-    expect(between(state(), after)).toEqual([
-      { type: "messages.replaced", state: after },
+    expect(between(state(), state({ messages: [said] }))).toEqual([
+      { type: "messages.changed", start: 0, deleteCount: 1, messages: [said] },
     ]);
   });
 
-  it("gives the whole state when an earlier message changed, though its author and words didn't", () => {
+  it("splices an earlier message that changed, though its author and words didn't", () => {
     const asked = {
       from: "agent" as const,
       text: "Sign in to Harborline Bank?",
@@ -135,26 +134,74 @@ describe("what changed between two readings of a conversation", () => {
       ],
     };
     const answered = { from: "user" as const, text: "Sign in" };
-    const before = state({ messages: [asked] });
-    // The next turn took its buttons away.
+    const first = { from: "user" as const, text: "my balances" };
+    const before = state({ messages: [first, asked] });
+    // The next turn took its buttons away: that message, then the new one.
     const without: AgentMessage = { ...asked };
     delete without.choices;
-    const after = state({ messages: [without, answered] });
-    expect(between(before, after)).toEqual([
-      { type: "messages.replaced", state: after },
+    expect(
+      between(before, state({ messages: [first, without, answered] })),
+    ).toEqual([
+      {
+        type: "messages.changed",
+        start: 1,
+        deleteCount: 1,
+        messages: [without],
+      },
+      { type: "message", message: answered },
     ]);
     // Read aloud in another language.
-    const spanish = state({
-      messages: [{ ...asked, spoken: "¿Iniciar sesión en Harborline Bank?" }],
-    });
-    expect(between(before, spanish)).toEqual([
-      { type: "messages.replaced", state: spanish },
+    const spanish = { ...asked, spoken: "¿Iniciar sesión en Harborline Bank?" };
+    expect(between(before, state({ messages: [first, spanish] }))).toEqual([
+      {
+        type: "messages.changed",
+        start: 1,
+        deleteCount: 1,
+        messages: [spanish],
+      },
     ]);
     // The same message read again, its members in another order, is no change.
     const reordered = state({
-      messages: [Object.fromEntries(Object.entries(asked).reverse()) as never],
+      messages: [
+        first,
+        Object.fromEntries(Object.entries(asked).reverse()) as never,
+      ],
     });
     expect(between(before, reordered)).toEqual([]);
+  });
+
+  it("drops the oldest messages as a long transcript is kept to its bound, and sends only what is new", () => {
+    const line = (i: number) => ({ from: "user" as const, text: `line ${i}` });
+    const lines = Array.from({ length: 200 }, (_, i) => line(i));
+    const before = state({ messages: lines });
+    const after = state({
+      messages: [...lines.slice(2), line(200), line(201)],
+    });
+    const events = between(before, after);
+    expect(events).toEqual([
+      { type: "messages.changed", start: 0, deleteCount: 2, messages: [] },
+      { type: "message", message: line(200) },
+      { type: "message", message: line(201) },
+    ]);
+    expect(JSON.stringify(events).length).toBeLessThan(400);
+  });
+
+  it("splices what was taken back between what stays", () => {
+    const line = (i: number) => ({ from: "agent" as const, text: `line ${i}` });
+    const before = state({ messages: [line(0), line(1), line(2), line(3)] });
+    expect(
+      between(before, state({ messages: [line(0), line(9), line(3)] })),
+    ).toEqual([
+      {
+        type: "messages.changed",
+        start: 1,
+        deleteCount: 2,
+        messages: [line(9)],
+      },
+    ]);
+    expect(between(before, state({ messages: [] }))).toEqual([
+      { type: "messages.changed", start: 0, deleteCount: 4, messages: [] },
+    ]);
   });
 
   it("says a proposal came, ran out on its time, or came back with new terms", () => {

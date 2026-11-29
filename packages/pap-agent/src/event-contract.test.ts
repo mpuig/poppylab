@@ -7,7 +7,7 @@
  * lost sign-in, a Company removed and the end.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getConversation, type ConversationState } from "./api";
+import { decideProposal, getConversation, type ConversationState } from "./api";
 import { applyEvent, eventsBetween, type AgentEvent } from "./api-events";
 import { connected } from "./company-fixture";
 import { recordOperation } from "./operation-store";
@@ -19,6 +19,7 @@ import {
   recordOwn,
   recordTurn,
   removeConnection,
+  TRANSCRIPT_LIMITS,
 } from "./transcript";
 import type { Caller } from "./web";
 
@@ -161,7 +162,7 @@ describe("the event stream's contract", () => {
     ).toEqual(["company.updated"]);
 
     // The next turn takes the question's buttons away: an earlier message
-    // changed, with the same author and words.
+    // changed, with the same author and words, and only it is sent again.
     expect(
       await step("signed in, and the turn goes on", () => {
         signIn(harborline, 1);
@@ -172,8 +173,20 @@ describe("the event stream's contract", () => {
           "Your checking account holds USD 1,200.00.",
         );
       }),
-    ).toEqual(["signin.completed", "company.updated", "messages.replaced"]);
+    ).toEqual([
+      "signin.completed",
+      "company.updated",
+      "messages.changed",
+      "message",
+      "message",
+    ]);
     expect(shown.messages[3]).not.toHaveProperty("choices");
+    expect(told.at(-1)!.events[2]).toEqual({
+      type: "messages.changed",
+      start: 3,
+      deleteCount: 1,
+      messages: [shown.messages[3]],
+    });
 
     const ref = { company: bank, proposal: "op_1", revision: "r1" };
     expect(
@@ -202,7 +215,7 @@ describe("the event stream's contract", () => {
           text: "Done: Harborline Bank moved USD 25.00 to savings.",
         });
       }),
-    ).toEqual(["messages.replaced", "proposal.updated"]);
+    ).toEqual(["messages.changed", "message", "message", "proposal.updated"]);
 
     const lantern = connected(food, "Lantern Noodle Bar");
     expect(
@@ -240,6 +253,26 @@ describe("the event stream's contract", () => {
       }),
     ).toEqual(["proposal.updated"]);
 
+    // A long conversation: once the transcript is at its bound, each turn
+    // drops the oldest messages and sends only those it adds.
+    await step("a long conversation", () => {
+      for (let i = 0; i < 110; i++)
+        recordTurn(run, harborline, `question ${i}`, `Answer ${i}.`);
+    });
+    expect(shown.messages).toHaveLength(TRANSCRIPT_LIMITS.entries);
+    expect(
+      await step("a turn at the bound", () =>
+        recordTurn(run, harborline, "one more", "One more answer."),
+      ),
+    ).toEqual(["messages.changed", "message", "message"]);
+    expect(told.at(-1)!.events[0]).toEqual({
+      type: "messages.changed",
+      start: 0,
+      deleteCount: 2,
+      messages: [],
+    });
+    expect(JSON.stringify(told.at(-1)!.events).length).toBeLessThan(1000);
+
     // A correction, in Spanish: the conversation goes on in it, and what
     // the agent said is read aloud in it.
     const englishSpoken = shown.proposals.map((p) => p.spoken);
@@ -253,12 +286,13 @@ describe("the event stream's contract", () => {
           "Estos son tus últimos movimientos.",
         );
       }),
-    ).toEqual([
-      "messages.replaced",
-      "proposal.updated",
-      "proposal.updated",
-      "proposal.updated",
-    ]);
+    ).toContain("messages.changed");
+    expect(
+      told
+        .at(-1)!
+        .events.filter((e) => !e.type.startsWith("message"))
+        .map((e) => e.type),
+    ).toEqual(["proposal.updated", "proposal.updated", "proposal.updated"]);
     // Each proposal is read aloud in Spanish now: that is what changed.
     for (const [i, p] of shown.proposals.entries())
       expect(p.spoken).not.toBe(englishSpoken[i]);
@@ -287,16 +321,46 @@ describe("the event stream's contract", () => {
     });
 
     // Every reading was rebuilt; the whole state was sent again only where
-    // an earlier message changed or was taken back.
+    // no event says the change: proposals withdrawn with a lost sign-in.
     expect(
       told
         .filter((t) => t.events.some((e) => e.type === "messages.replaced"))
         .map((t) => t.step),
-    ).toEqual([
-      "signed in, and the turn goes on",
-      "the decision",
-      "a correction in another language",
-      "the bank stops taking the sign-in",
-    ]);
+    ).toEqual(["the bank stops taking the sign-in"]);
+  });
+});
+
+describe("a decision through the API", () => {
+  it("answers with the proposal as the conversation shows it, in its language", async () => {
+    // A sandbox Company: one this deployment signs in to.
+    const sandbox = "https://food.papsandbox.com";
+    const harborline = connected(
+      sandbox,
+      "Kettle Street Noodles",
+      "orders:write",
+    );
+    propose(harborline, "op_1", "Pedido de dos boles de ramen.");
+    const run: Run = {
+      protocol: "1.0",
+      expires: Date.now() + 3600000,
+      calls: 0,
+      busy: false,
+      connections: [harborline],
+      history: [],
+      language: "es",
+    };
+    configureBackend(memoryBackend());
+    const visitor = await seedRun(cookie, id, run);
+    const decided = await decideProposal(callerFor(visitor), id, {
+      proposal: "op_1",
+      company: sandbox,
+      revision: "r1",
+      decision: "decline",
+    });
+    if (!decided.ok) throw new Error(decided.error);
+    const { proposal, state } = decided.value;
+    expect(proposal.state).toBe("declined");
+    // Read aloud as the conversation's own proposals are: in Spanish.
+    expect(proposal).toEqual(state.proposals[0]);
   });
 });

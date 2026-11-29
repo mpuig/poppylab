@@ -30,10 +30,22 @@ export type AgentEvent =
   /** Something new was said, by the User, the agent or a Company. */
   | { type: "message"; message: AgentMessage }
   /**
-   * What the conversation showed changed: an earlier message was taken
-   * back or changed (its choices went with the next turn, the language
-   * it is said in changed), or something else changed that no other
-   * event carries. Show `state` in place of what you hold.
+   * Earlier messages changed: replace `deleteCount` of them, from index
+   * `start`, with `messages` (as `Array.prototype.splice` does). A
+   * question's choices went with the next turn, the conversation goes on
+   * in another language, the oldest went as a long transcript is kept to
+   * its bound, or something said was taken back.
+   */
+  | {
+      type: "messages.changed";
+      start: number;
+      deleteCount: number;
+      messages: AgentMessage[];
+    }
+  /**
+   * Something changed that the other events can't say, such as a
+   * proposal withdrawn with a lost sign-in: show `state` in place of what
+   * you hold.
    */
   | { type: "messages.replaced"; state: ConversationState }
   | { type: "signin.completed"; company: CompanyRef }
@@ -123,6 +135,11 @@ export function applyEvent(
       return event.state;
     case "message":
       return { ...state, messages: [...state.messages, event.message] };
+    case "messages.changed": {
+      const messages = [...state.messages];
+      messages.splice(event.start, event.deleteCount, ...event.messages);
+      return { ...state, messages };
+    }
     case "company.added":
     case "company.updated": {
       const { origin } = event.company;
@@ -200,6 +217,69 @@ const canonical = (value: unknown): string =>
   );
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
+/**
+ * The events that turn the messages of one reading into the next: the
+ * oldest dropped from the front, each run of changed messages replaced in
+ * place, and what is new appended, one `message` each. When fewer are
+ * left than were there, one splice covers what lies between the start
+ * and the end the two readings share.
+ */
+function messageEvents(
+  before: readonly AgentMessage[],
+  after: readonly AgentMessage[],
+): AgentEvent[] {
+  const events: AgentEvent[] = [];
+  let was = before;
+  // The oldest went, as a long transcript is kept to its bound.
+  if (was.length && after.length && !same(was[0], after[0])) {
+    const dropped = was.findIndex((m) => same(m, after[0]));
+    if (dropped > 0) {
+      events.push({
+        type: "messages.changed",
+        start: 0,
+        deleteCount: dropped,
+        messages: [],
+      });
+      was = was.slice(dropped);
+    }
+  }
+  if (was.length <= after.length) {
+    for (let i = 0; i < was.length;) {
+      if (same(was[i], after[i])) {
+        i++;
+        continue;
+      }
+      let end = i;
+      while (end < was.length && !same(was[end], after[end])) end++;
+      events.push({
+        type: "messages.changed",
+        start: i,
+        deleteCount: end - i,
+        messages: after.slice(i, end),
+      });
+      i = end;
+    }
+    for (const message of after.slice(was.length))
+      events.push({ type: "message", message });
+    return events;
+  }
+  let start = 0;
+  while (start < after.length && same(was[start], after[start])) start++;
+  let end = 0;
+  while (
+    end < after.length - start &&
+    same(was[was.length - 1 - end], after[after.length - 1 - end])
+  )
+    end++;
+  events.push({
+    type: "messages.changed",
+    start,
+    deleteCount: was.length - start - end,
+    messages: after.slice(start, after.length - end),
+  });
+  return events;
+}
+
 /** Why where the User stands at a Company changed, when an event says it. */
 function companyChange(
   prior: CompanyState,
@@ -226,10 +306,10 @@ function companyChange(
  * passes, so a proposal has run out when its time came between the two.
  *
  * Applied to `before` in order (`applyEvent`), the events give `after`:
- * any visible change to a Company, a message or a proposal is told, and
- * when what they say can't rebuild it (an earlier message changed or was
- * taken back, a proposal was withdrawn), `messages.replaced` carries the
- * whole of `after` in place of the new messages.
+ * any visible change to a Company, a message or a proposal is told, an
+ * earlier message that changed by `messages.changed`, and when what they
+ * say can't rebuild it (a proposal withdrawn), `messages.replaced`
+ * carries the whole of `after` in place of the message events.
  */
 export function eventsBetween(
   before: ConversationState,
@@ -252,17 +332,8 @@ export function eventsBetween(
     if (why) companies.push(why);
     companies.push({ type: "company.updated", company: c });
   }
-  // Messages: what follows what was there before, each as it was shown.
-  // When an earlier one no longer reads the same, the whole state goes.
-  const kept = before.messages.length;
-  const continues =
-    after.messages.length >= kept &&
-    before.messages.every((m, i) => same(m, after.messages[i]));
-  let messages: AgentEvent[] = continues
-    ? after.messages
-        .slice(kept)
-        .map((message): AgentEvent => ({ type: "message", message }))
-    : [{ type: "messages.replaced", state: after }];
+  // Messages, each compared whole: what is new, and what changed before it.
+  let messages = messageEvents(before.messages, after.messages);
   const proposals: AgentEvent[] = [];
   const prior = new Map(before.proposals.map((p) => [key(p), p]));
   for (const p of after.proposals) {

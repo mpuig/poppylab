@@ -70,6 +70,7 @@ type Schema = {
   required?: string[];
   items?: Schema;
   oneOf?: Schema[];
+  anyOf?: Schema[];
 };
 const document = openApiDocument();
 const schemas = document.components.schemas as Record<string, Schema>;
@@ -81,6 +82,10 @@ function mismatches(value: unknown, schema: Schema, at = "$"): string[] {
     const fits = schema.oneOf.filter((s) => !mismatches(value, s, at).length);
     return fits.length === 1 ? [] : [`${at}: fits ${fits.length} of oneOf`];
   }
+  if (schema.anyOf)
+    return schema.anyOf.some((s) => !mismatches(value, s, at).length)
+      ? []
+      : [`${at}: fits none of anyOf`];
   if (schema.enum && !schema.enum.includes(value))
     return [`${at}: ${String(value)} not in enum`];
   const types = [schema.type ?? []].flat();
