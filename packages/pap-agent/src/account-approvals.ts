@@ -47,6 +47,79 @@ function forgetRefusal(op: Operation) {
 }
 
 /**
+ * `settle`: the User checked with the Company and says whether the change
+ * an approval with an unknown outcome was for was made (Operations v3 §7:
+ * the agent finds out another way). Their word is recorded as theirs, and
+ * nothing is sent to the Company:
+ *
+ * - `done`: it is `succeeded`, as the User says, never resent.
+ * - `not_done`: it is `expired`, and its approval is never sent again: a
+ *   retry could still perform it. For the change, the User asks for it
+ *   again and approves the new terms.
+ *
+ * Either way the operation is no longer one to reconcile, so it stops
+ * holding up new proposals at that Company.
+ */
+function settle(request: AccountRequest, op: Operation) {
+  const { run, connection, body, said } = request;
+  const outcome = body.outcome;
+  if (outcome !== "done" && outcome !== "not_done") throw new Error();
+  if (op.state !== "uncertain")
+    return json(
+      {
+        code: "outcome_known",
+        next: "status",
+        operation: op,
+        error:
+          "This approval's outcome is already known, so there is nothing to settle.",
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
+  const name = companyName(connection);
+  const at = Date.now();
+  op.userSaid = { outcome, at };
+  op.changed = at;
+  delete op.request;
+  delete op.notPerformed;
+  if (outcome === "done") {
+    op.state = "succeeded";
+    op.approvedBy = {
+      approver: op.approval?.approver ?? "user",
+      ...(op.approval?.reference ? { reference: op.approval.reference } : {}),
+    };
+    op.result = {
+      summary: `You checked and said this was done. ${name} didn't confirm it here.`,
+    };
+  } else {
+    op.state = "expired";
+    delete op.approval;
+    op.result = {
+      summary: `You checked and said this wasn't done. Its approval won't be sent again; ask ${name} for the change again if you still want it.`,
+    };
+  }
+  recordOutcome(
+    run,
+    connection,
+    // The User's word holds none of the Company's, even for one proposed
+    // in their Direct Conversation, so the model is told it as it is.
+    { operation_id: op.operation_id },
+    outcome === "done" ? "performed" : "declined",
+    outcome === "done"
+      ? `The user checked with ${name} and said the change whose approval had an unknown outcome was made. ${name} didn't confirm it; this is the user's word.`
+      : `The user checked with ${name} and said the change whose approval had an unknown outcome wasn't made. That approval won't be sent again; the user can ask for the change again.`,
+  );
+  return json(
+    {
+      operation: op,
+      trace: said(
+        `Outcome unknown · you said it ${outcome === "done" ? "was done" : "wasn't done"} · nothing sent`,
+      ),
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
  * `approve`, `decline`, `retry`, `not_applied`: the User's decision on one
  * proposal, at the revision the page shows. Approving sends the approval
  * (Operations v3 §6), in the User's name or, on their standing
@@ -96,6 +169,7 @@ export async function decide(request: AccountRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   }
+  if (body.action === "settle") return settle(request, op);
   // Declining is local: the Company kept nothing to cancel (Operations v3).
   if (body.action === "decline") {
     if (op.state !== "proposed") throw new Error();

@@ -58,6 +58,14 @@ export type Operation = {
     /** How the User answered, when it wasn't a tap: `typed`, in words. */
     input_type?: "typed";
   };
+  /**
+   * The User's own word on an approval whose outcome was unknown, once
+   * they checked with the Company (Operations v3 §7 lets the agent find
+   * out another way): `done` (it is `succeeded`) or `not_done` (it is
+   * `expired`, and its approval is never sent again). Recorded as theirs,
+   * when they said it; never inferred, and never the Company's.
+   */
+  userSaid?: { outcome: "done" | "not_done"; at: number };
   /** Who approved a performed operation, and the rule it was approved under. */
   approvedBy?: {
     approver: "user" | "agent";

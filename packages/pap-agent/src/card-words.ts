@@ -59,6 +59,9 @@ type Words = {
     newTermsExpired: (company: string) => string;
     expired: string;
     askAgain: string;
+    /** The User checked an approval whose outcome was unknown. */
+    saidDone: (company: string) => string;
+    saidNotDone: (company: string) => string;
   };
 };
 
@@ -110,6 +113,10 @@ export const CARD_WORDS: Record<Language, Words> = {
       expired:
         "This proposal ran out before it was approved, so nothing was done.",
       askAgain: "Ask for the change again to get new terms.",
+      saidDone: (company) =>
+        `You checked and said this was done. ${company} didn't confirm it here.`,
+      saidNotDone: (company) =>
+        `You checked and said this wasn't done, so its approval won't be sent again. Ask ${company} for the change again if you still want it.`,
     },
   },
   es: {
@@ -160,6 +167,10 @@ export const CARD_WORDS: Record<Language, Words> = {
       expired:
         "Esta propuesta caducó antes de aprobarse, así que no se hizo nada.",
       askAgain: "Vuelve a pedir el cambio para recibir términos nuevos.",
+      saidDone: (company) =>
+        `Lo comprobaste y dijiste que se hizo. ${company} no lo confirmó aquí.`,
+      saidNotDone: (company) =>
+        `Lo comprobaste y dijiste que no se hizo, así que su aprobación no se volverá a enviar. Vuelve a pedir el cambio a ${company} si aún lo quieres.`,
     },
   },
   ca: {
@@ -210,6 +221,10 @@ export const CARD_WORDS: Record<Language, Words> = {
       expired:
         "Aquesta proposta va caducar abans d'aprovar-se, així que no es va fer res.",
       askAgain: "Torna a demanar el canvi per rebre termes nous.",
+      saidDone: (company) =>
+        `Ho vas comprovar i vas dir que es va fer. ${company} no ho va confirmar aquí.`,
+      saidNotDone: (company) =>
+        `Ho vas comprovar i vas dir que no es va fer, així que la seva aprovació no es tornarà a enviar. Torna a demanar el canvi a ${company} si encara el vols.`,
     },
   },
   fr: {
@@ -261,6 +276,10 @@ export const CARD_WORDS: Record<Language, Words> = {
         "Cette proposition a expiré avant d'être approuvée, donc rien n'a été fait.",
       askAgain:
         "Redemandez la modification pour obtenir de nouvelles conditions.",
+      saidDone: (company) =>
+        `Vous avez vérifié et dit que c'était fait. ${company} ne l'a pas confirmé ici.`,
+      saidNotDone: (company) =>
+        `Vous avez vérifié et dit que ce n'était pas fait, son approbation ne sera donc pas renvoyée. Redemandez la modification à ${company} si vous la voulez toujours.`,
     },
   },
 };

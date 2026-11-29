@@ -1300,6 +1300,61 @@ export const LINES = {
     fr: (p) =>
       `${p.name ?? "L'entreprise"} a répondu HTTP ${p.status}${p.facts}. Je n'ai rien relancé ; voyez l'Inspector.`,
   }),
+  /** No place for a new conversation (`ConversationLimit`). */
+  conversationLimit: line<{ count: number }>({
+    en: (p) =>
+      `You have ${p.count} conversations running or being started, and none of them can end yet, so I didn't start a new one. Try again in a moment.`,
+    es: (p) =>
+      `Tienes ${p.count} conversaciones en marcha o empezando, y ninguna puede terminar todavía, así que no he empezado otra. Vuelve a probar en un momento.`,
+    ca: (p) =>
+      `Tens ${p.count} converses en marxa o començant, i cap no pot acabar encara, així que no n'he començat cap altra. Torna-ho a provar d'aquí a un moment.`,
+    fr: (p) =>
+      `Vous avez ${p.count} conversations en cours ou en train de commencer, et aucune ne peut encore se terminer, je n'en ai donc pas commencé de nouvelle. Réessayez dans un instant.`,
+  }),
+  /** A new proposal with no place to keep it (`ProposalsFull`). */
+  proposalsFull: line<{ name?: string | undefined }>({
+    en: (p) =>
+      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there is an approval already sent whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
+    es: (p) =>
+      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
+    ca: (p) =>
+      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions ja enviades de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
+    fr: (p) =>
+      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation déjà envoyée dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
+  }),
+  /** The User checked: the change with an unknown outcome was made. */
+  outcomeSaidDone: line<Name & { what: string }>({
+    en: (p) =>
+      `Noted: you checked and ${p.what} was done. ${p.name} didn't confirm it to me, so I've kept it as your word, and I won't send that approval again.`,
+    es: (p) =>
+      `Anotado: lo has comprobado y ${p.what} se hizo. ${p.name} no me lo ha confirmado, así que lo guardo como tu palabra, y no volveré a enviar esa aprobación.`,
+    ca: (p) =>
+      `Anotat: ho has comprovat i ${p.what} es va fer. ${p.name} no m'ho ha confirmat, així que ho guardo com a paraula teva, i no tornaré a enviar aquesta aprovació.`,
+    fr: (p) =>
+      `C'est noté : vous avez vérifié et ${p.what} a été fait. ${p.name} ne me l'a pas confirmé, je le garde donc comme votre parole, et je ne renverrai pas cette approbation.`,
+  }),
+  /** The User checked: the change with an unknown outcome wasn't made. */
+  outcomeSaidNotDone: line<Name & { what: string }>({
+    en: (p) =>
+      `Noted: you checked and ${p.what} wasn't done. I won't send that approval again; ask ${p.name} for the change again if you still want it.`,
+    es: (p) =>
+      `Anotado: lo has comprobado y ${p.what} no se hizo. No volveré a enviar esa aprobación; vuelve a pedir el cambio a ${p.name} si todavía lo quieres.`,
+    ca: (p) =>
+      `Anotat: ho has comprovat i ${p.what} no es va fer. No tornaré a enviar aquesta aprovació; torna a demanar el canvi a ${p.name} si encara el vols.`,
+    fr: (p) =>
+      `C'est noté : vous avez vérifié et ${p.what} n'a pas été fait. Je ne renverrai pas cette approbation ; redemandez la modification à ${p.name} si vous la voulez toujours.`,
+  }),
+  /** Several approvals with unknown outcomes: words don't say which. */
+  whichOutcome: line<{ count: number }>({
+    en: (p) =>
+      `${p.count} approvals have no known outcome yet, so I can't tell which one you mean. Say it on that change's card: “It was done” or “It wasn't done”.`,
+    es: (p) =>
+      `Hay ${p.count} aprobaciones sin resultado conocido, así que no sé a cuál te refieres. Dilo en la tarjeta de ese cambio: «Se hizo» o «No se hizo».`,
+    ca: (p) =>
+      `Hi ha ${p.count} aprovacions sense resultat conegut, així que no sé a quina et refereixes. Digues-ho a la targeta d'aquest canvi: «Es va fer» o «No es va fer».`,
+    fr: (p) =>
+      `${p.count} approbations n'ont pas encore de résultat connu, je ne sais donc pas de laquelle vous parlez. Dites-le sur la carte de cette modification : « C'est fait » ou « Ce n'est pas fait ».`,
+  }),
   chatFailed: line({
     en: () =>
       "That didn't go through. Check the Company is running and the selected provider is configured, or try Protocol demo.",

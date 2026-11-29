@@ -609,10 +609,13 @@ describe("Use FDX against Harborline, end to end", () => {
         ),
       ).toBeNull();
     });
-    const t = await tools();
-    const error = await t.fdx_list_accounts!.execute({}).then(
-      () => undefined,
-      (e: unknown) => e,
+    // Called as a turn calls it: on the conversation it holds, which is
+    // saved with what the call found.
+    const error = await withRun(async (run) =>
+      (await connect(run, [])).fdx_list_accounts!.execute({}).then(
+        () => undefined,
+        (e: unknown) => e,
+      ),
     );
     expect(error).toMatchObject({ status: 401, code: "invalid_token" });
     await withRun(async (run) => expect(run.accountUnavailable).toBe(true));

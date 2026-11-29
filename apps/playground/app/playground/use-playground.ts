@@ -799,15 +799,20 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     setCardError(undefined);
     // A decision's failure is said on the proposal's card.
     const card =
-      op && ["approve", "decline", "retry"].includes(action)
+      op && ["approve", "decline", "retry", "done", "not_done"].includes(action)
         ? `${origin} ${op.operation_id}`
         : undefined;
+    // "It was done", "It wasn't done" on a card whose approval has an
+    // unknown outcome: the User's word, recorded as theirs (`settle`).
+    const settled =
+      action === "done" || action === "not_done" ? action : undefined;
     let answer: ApprovalAnswer = "lost";
     try {
       const response = await fetch(
         "/api/account",
         accountRequest(origin, {
-          action,
+          action: settled ? "settle" : action,
+          ...(settled ? { outcome: settled } : {}),
           ...(action === "signin" ? { access } : {}),
           id: op?.operation_id,
           revision: op?.revision,

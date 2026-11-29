@@ -5,6 +5,7 @@ import {
   acknowledgement,
   readApproval,
   SAYS_YES,
+  saysOutcome,
   tryAgain,
   yesOrNo,
   type Named,
@@ -314,6 +315,38 @@ describe("answers in Spanish, Catalan and French", () => {
     "réessaie",
     "encore une fois",
   ])("reads %j as try again", (text) => expect(tryAgain(text)).toBe(true));
+});
+
+describe("saysOutcome", () => {
+  it.each([
+    ["It was done", "done"],
+    ["Yes, it was done.", "done"],
+    ["I checked, it went through", "done"],
+    ["it wasn't done", "not_done"],
+    ["No, it didn't happen", "not_done"],
+    ["Sí, se hizo", "done"],
+    ["Ya está hecho", "done"],
+    ["No, no se hizo", "not_done"],
+    ["Es va fer", "done"],
+    ["Sí, s'ha fet", "done"],
+    ["No es va fer", "not_done"],
+    ["C'est fait", "done"],
+    ["Non, ça n'a pas été fait", "not_done"],
+    ["Ce n'est pas fait", "not_done"],
+  ])("reads %j as %s", (text, outcome) => {
+    expect(saysOutcome(text)).toBe(outcome);
+  });
+
+  it.each([
+    "yes",
+    "no",
+    "done with my orders, what else is there?",
+    "was it done?",
+    "make sure it was done before Friday",
+    "it was done".repeat(20),
+  ])("reads nothing in %j", (text) => {
+    expect(saysOutcome(text)).toBeUndefined();
+  });
 });
 
 describe("a yes or no with words around it", () => {

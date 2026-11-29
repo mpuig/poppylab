@@ -40,6 +40,12 @@ export type Action = {
    * chat, which the approval then says (`input_type`); a button otherwise.
    */
   input?: unknown;
+  /**
+   * `settle`: what the User found out about an approval whose outcome was
+   * unknown, by checking with the Company (Operations v3 §7): `done` or
+   * `not_done`. Their own statement; the agent never infers it.
+   */
+  outcome?: unknown;
 };
 
 /**

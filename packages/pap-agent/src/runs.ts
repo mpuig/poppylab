@@ -24,6 +24,23 @@ import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
 import { activeAgentRuntime } from "./runtime-snapshot";
 
 export type Versioned<T = unknown> = { value: T; version: number };
+/**
+ * Where the conversations and everything beside them are kept, in buckets
+ * (a visitor, an account) of keyed values. Every store keeps the same
+ * contract, which `backend-contract.ts` checks against each of them:
+ *
+ * - A value is kept as it was when it was written, and each read or
+ *   listing hands out a copy of its own: what a request changes in what it
+ *   holds is never stored until it is written, however the store keeps it.
+ * - A value's version counts its writes, from 1. A write names the version
+ *   it replaces (null: none), and writes nothing when that isn't the one
+ *   stored; a value removed and written again starts over at 1.
+ * - A write or a removal that fails throws, and changes nothing: the value
+ *   and its version stay as they were, so a request told it wasn't saved
+ *   finds the conversation as it was last stored.
+ *
+ * Counters (`count`) are kept apart from the values, and aren't versioned.
+ */
 export interface Backend {
   get(visitor: string, key: string): Promise<Versioned | undefined>;
   /**
@@ -45,10 +62,55 @@ export interface Backend {
   count(visitor: string, key: string, windowMs: number): Promise<number>;
 }
 
-type Entry = { value: unknown; version: number; expires?: number };
+type Entry = {
+  value: unknown;
+  version: number;
+  expires?: number;
+  /** TEST ONLY: the value is a test's own object (`seed`). */
+  seeded?: true;
+};
 const MEMORY_SWEEP_MS = 60_000;
-/** In-process backend. Values are kept by reference (single process). */
-export function memoryBackend(persist?: () => void) {
+type Tree = Record<string, unknown>;
+const isTree = (x: unknown): x is Tree =>
+  !!x &&
+  typeof x === "object" &&
+  (Array.isArray(x) || Object.getPrototypeOf(x) === Object.prototype);
+/**
+ * TEST ONLY: makes `target` hold what `source` holds, keeping each object
+ * and list in it that is still there, so what a test holds of a seeded
+ * value (a connection, its proposals) reads as stored.
+ */
+function copyInto(target: unknown, source: unknown) {
+  if (!isTree(target) || !isTree(source)) return;
+  for (const key of Object.keys(target))
+    if (!Object.hasOwn(source, key)) delete target[key];
+  for (const [key, value] of Object.entries(source)) {
+    const had = target[key];
+    if (
+      isTree(had) &&
+      isTree(value) &&
+      Array.isArray(had) === Array.isArray(value)
+    )
+      copyInto(had, value);
+    else target[key] = value;
+  }
+  if (Array.isArray(target) && Array.isArray(source))
+    target.length = source.length;
+}
+/**
+ * In-process backend. It keeps a copy of each value written and hands out
+ * copies, as a store outside the process does (`Backend`). `persist` is
+ * called after each change, with the bucket and key changed; when it
+ * throws, the change is undone and the write throws with it. `seeds` is
+ * for tests only: it adds `seed` (`seedRun`).
+ */
+export function memoryBackend(
+  options: {
+    persist?: (bucket: string, key: string) => void;
+    seeds?: boolean;
+  } = {},
+) {
+  const { persist } = options;
   const data = new Map<string, Map<string, Entry>>();
   const counters = new Map<string, { n: number; until: number }>();
   const expiringBuckets = new Set<string>();
@@ -119,13 +181,50 @@ export function memoryBackend(persist?: () => void) {
     sweepEntries(now);
     sweepCounters(now);
   };
-  const backend: Backend & { data: typeof data } = {
+  /**
+   * Makes a change, then keeps it: when `persist` fails, the entry is put
+   * back as it was, and the failure goes to the writer.
+   */
+  const commit = (visitor: string, key: string, change: () => void) => {
+    const before = data.get(visitor)?.get(key);
+    change();
+    try {
+      persist?.(visitor, key);
+    } catch (error) {
+      if (before) {
+        bucket(visitor).set(key, before);
+        if (before.expires !== undefined) expiringBuckets.add(visitor);
+      } else {
+        const b = data.get(visitor);
+        if (b) drop(visitor, b, key);
+      }
+      throw error;
+    }
+  };
+  const copy = (entry: Entry): Versioned => ({
+    value: structuredClone(entry.value),
+    version: entry.version,
+  });
+  /**
+   * TEST ONLY (`seeds`): keeps a test's own object as the value, at
+   * version 1. The test's changes to it are stored as it makes them, and
+   * each write is copied into it, so the test reads what was stored. Reads
+   * still hand out copies (`seedRun`).
+   */
+  const seed = (visitor: string, key: string, value: object) => {
+    bucket(visitor).set(key, { value, version: 1, seeded: true });
+  };
+  const backend: Backend & {
+    data: typeof data;
+    seed?: typeof seed;
+  } = {
     data,
+    ...(options.seeds ? { seed } : {}),
     async get(visitor, key) {
       const now = Date.now();
       sweepAll(now);
       const entry = live(visitor, key, now);
-      return entry ? { value: entry.value, version: entry.version } : undefined;
+      return entry ? copy(entry) : undefined;
     },
     async put(visitor, key, value, expected, expires) {
       const now = Date.now();
@@ -133,29 +232,49 @@ export function memoryBackend(persist?: () => void) {
       const current = live(visitor, key, now);
       if ((current?.version ?? null) !== expected) return false;
       if (expires !== undefined && expires <= now) {
-        const b = data.get(visitor);
-        if (b) drop(visitor, b, key);
-        persist?.();
+        commit(visitor, key, () => {
+          const b = data.get(visitor);
+          if (b) drop(visitor, b, key);
+        });
         return true;
       }
-      const b = bucket(visitor);
-      b.set(key, {
-        value,
-        version: (current?.version ?? 0) + 1,
-        ...(expires !== undefined ? { expires } : {}),
-      });
+      // Copied before anything changes: a value that can't be copied
+      // isn't stored at all.
+      const kept = structuredClone(value);
+      if (current?.seeded && expires === undefined) {
+        // A test's own object (`seed`): it takes what is written, in
+        // place, so the test reads what was stored.
+        const was = structuredClone(current.value);
+        copyInto(current.value, kept);
+        current.version++;
+        try {
+          persist?.(visitor, key);
+        } catch (error) {
+          copyInto(current.value, was);
+          current.version--;
+          throw error;
+        }
+        return true;
+      }
+      commit(visitor, key, () =>
+        bucket(visitor).set(key, {
+          value: kept,
+          version: (current?.version ?? 0) + 1,
+          ...(expires !== undefined ? { expires } : {}),
+        }),
+      );
       if (expires !== undefined) {
         expiringBuckets.add(visitor);
         if (expires < nextExpiry) nextExpiry = expires;
       }
-      persist?.();
       return true;
     },
     async remove(visitor, key) {
       sweepAll(Date.now());
-      const b = data.get(visitor);
-      if (b) drop(visitor, b, key);
-      persist?.();
+      commit(visitor, key, () => {
+        const b = data.get(visitor);
+        if (b) drop(visitor, b, key);
+      });
     },
     async list(visitor, prefix) {
       const now = Date.now();
@@ -168,8 +287,7 @@ export function memoryBackend(persist?: () => void) {
           b.delete(k);
           continue;
         }
-        if (k.startsWith(prefix))
-          out.push([k, { value: entry.value, version: entry.version }]);
+        if (k.startsWith(prefix)) out.push([k, copy(entry)]);
       }
       if (!b.size) {
         data.delete(visitor);
@@ -371,14 +489,30 @@ export function restoredRows(rows: Row[], now = Date.now()) {
   }
   return restored;
 }
+/** Whether a bucket's key is one `snapshotRows` can keep at all. */
+const snapshotted = (bucket: string, key: string) =>
+  bucket.startsWith("account:")
+    ? key === "account" || key.startsWith("session:")
+    : bucket.startsWith("channel:")
+      ? key.startsWith("user:")
+      : key === DEMO ||
+        key.startsWith("run:") ||
+        key.startsWith(INSTRUCTION) ||
+        key.startsWith(AGENT_APPROVALS);
 /**
  * Node: memory plus an encrypted snapshot (`snapshotRows`), so the
  * accounts, the channels' links and the conversations still kept outlive
- * a restart.
+ * a restart. A change the snapshot couldn't be saved with is undone.
  */
-function nodeBackend() {
-  const storage = vault<Row[]>("visitor-runs", () => []);
-  const persist = () => {
+export function nodeBackend(
+  storage: { value: Row[]; save(): void } = vault<Row[]>(
+    "visitor-runs",
+    () => [],
+  ),
+) {
+  const persist = (bucket: string, key: string) => {
+    // A change to what the snapshot never holds leaves it as it is.
+    if (!snapshotted(bucket, key)) return;
     storage.value.splice(
       0,
       storage.value.length,
@@ -386,7 +520,7 @@ function nodeBackend() {
     );
     storage.save();
   };
-  const backend = memoryBackend(persist);
+  const backend = memoryBackend({ persist });
   for (const [bucket, key, value] of restoredRows(storage.value)) {
     if (!backend.data.has(bucket)) backend.data.set(bucket, new Map());
     backend.data.get(bucket)!.set(key, { value, version: 1 });
@@ -410,7 +544,7 @@ function backend(): Backend {
   return (global.poppyBackend ??=
     // Tests never touch the developer's vault, whatever NODE_ENV they stub.
     process.env.NODE_ENV === "test" || process.env.VITEST
-      ? memoryBackend()
+      ? memoryBackend({ seeds: true })
       : onWorkers()
         ? unconfigured()
         : nodeBackend());
@@ -473,8 +607,9 @@ export function visitorOf(store: CookieStore, create = false) {
 // A run is one conversation, with a connection for each Company it works
 // with. Its ID is in the page's URL (`/playground/<id>`); only the visitor
 // who started it can name it.
+/** How many conversations a user has running at most. */
+export const MAX_RUNS = 5;
 const RUN_MS = 1800000,
-  MAX_RUNS = 5,
   BUSY_MS = 120000,
   /** An ended conversation stays readable this long, counted from its start. */
   KEEP_MS = 7 * 86400000,
@@ -731,7 +866,7 @@ export async function acquireRun(
   const held = await loadRun(visitor, id);
   if (!held) return undefined;
   if (held.run.busy && (held.run.busyUntil ?? 0) > Date.now()) return "busy";
-  // In place: the memory backend holds this object; Workers return a copy.
+  // The request's own copy (`Backend`), locked as it is stored.
   const run = Object.assign(held.run, {
     busy: true,
     busyUntil: Date.now() + BUSY_MS,
@@ -744,8 +879,7 @@ export async function acquireRun(
 /**
  * Unlocks the conversation as it was last stored, after a save that
  * didn't happen: the next request isn't told to wait for the two minutes
- * a crashed lock takes. The memory backend holds the run itself, which is
- * unlocked already.
+ * a crashed lock takes.
  */
 async function unlockStored(visitor: string, held: Held) {
   try {
@@ -819,29 +953,28 @@ export async function releaseRun(visitor: string, held: Held) {
 /**
  * A new, locked run, connected to one Company, or to none yet when no
  * address is given. The visitor keeps at most five running; the oldest
- * idle ones end (and stay readable) to make room.
+ * idle ones end (and stay readable) to make room. When the five are
+ * answering requests or being started, none is ended under them and no
+ * conversation starts: this throws `ConversationLimit`.
  */
 export async function createRun(visitor: string, url?: string): Promise<Held> {
-  const b = backend();
-  const running: Held[] = [];
-  for (const held of await sweep(visitor, 1)) {
-    if (held.run.archived) continue;
-    // Connecting again and again leaves no trail: a conversation nothing
-    // was said or signed in doesn't outlive the next one.
-    if (untouched(held.run) && !locked(held.run))
-      await b.remove(visitor, `run:${held.id}`);
-    else running.push(held);
-  }
-  running.sort((a, c) => a.run.expires - c.run.expires);
-  // A run another request holds right now is never ended under it.
-  let over = running.length - (MAX_RUNS - 1);
-  for (const held of running) {
-    if (over <= 0) break;
-    if (locked(held.run)) continue;
-    if (await b.put(visitor, `run:${held.id}`, ended(held.run), held.version))
-      over--;
-  }
   const id = randomId();
+  const { held } = await holdPlaces(visitor, [id], { start: true });
+  if (!held.length) throw new ConversationLimit();
+  try {
+    return await storeNewRun(visitor, id, url);
+  } finally {
+    await freePlaces(visitor, held);
+  }
+}
+
+/** A new conversation's run, stored locked under `id`. */
+async function storeNewRun(
+  visitor: string,
+  id: string,
+  url: string | undefined,
+): Promise<Held> {
+  const b = backend();
   const epoch = (
     (await b.get(visitor, DEMO))?.value as { epoch?: string } | undefined
   )?.epoch;
@@ -863,6 +996,130 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
   if (!(await b.put(visitor, `run:${id}`, run, null)))
     throw new Error("Run conflict");
   return { id, run, version: 1 };
+}
+
+/**
+ * No place for another running conversation: the user's five are each
+ * answering a request or being started, and none is ended under it.
+ * Nothing was started (`conversationLimit` says so to the request).
+ */
+export class ConversationLimit extends Error {
+  readonly code = "too_many_conversations";
+  constructor() {
+    super(`${MAX_RUNS} conversations are busy running or being started`);
+    this.name = "ConversationLimit";
+  }
+}
+/** What a request that would start a conversation is told without a place. */
+export const conversationLimit = {
+  status: 409,
+  code: "too_many_conversations",
+  error: `You have ${MAX_RUNS} conversations running or being started, and none of them can end yet, so a new one wasn't started. Try again in a moment.`,
+} as const;
+
+/**
+ * The places held for running conversations that are being started or
+ * moved in, before they are stored: one record per user, so that two
+ * starting at once count each other.
+ */
+const STARTING = "starting";
+/** A place held for a conversation that never got stored lapses then. */
+const STARTING_MS = 60_000;
+type Starting = Array<{ id: string; until: number }>;
+
+/**
+ * Holds places among the user's `MAX_RUNS` for the running conversations
+ * `ids`, about to be stored there, in order, as many as are free: `held`
+ * says which. The running conversations are counted, and so are the
+ * places held for others not stored yet. Those places are one record,
+ * changed with a compare-and-set, so two conversations started at once
+ * can't both take the last place (as `holdStream` holds a stream's).
+ *
+ * For a new conversation (`start`), a conversation nothing was said or
+ * signed in goes first (connecting again and again leaves no trail), and
+ * then the oldest idle ones end, and stay readable, to make room; one
+ * another request holds is never ended under it, and none is ended when
+ * the start couldn't take a place anyway. Moved-in conversations end
+ * none. `stored` is how many conversations the user has, running and
+ * ended, for the total limit. `freePlaces` gives the places back.
+ */
+async function holdPlaces(
+  visitor: string,
+  ids: readonly string[],
+  options: { start?: boolean } = {},
+): Promise<{ held: string[]; stored: number }> {
+  const b = backend();
+  let stored = 0;
+  for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+    // The record first: a conversation stored after this read had its
+    // place in the record before it, so it is counted either way.
+    const record = await b.get(visitor, STARTING);
+    const all: Held[] = [];
+    for (const held of await sweep(visitor, options.start ? 1 : 0)) {
+      if (
+        options.start &&
+        !held.run.archived &&
+        untouched(held.run) &&
+        !locked(held.run)
+      )
+        await b.remove(visitor, `run:${held.id}`);
+      else all.push(held);
+    }
+    stored = all.length;
+    const now = Date.now();
+    const known = new Set(all.map((held) => held.id));
+    const running = all
+      .filter((held) => !held.run.archived)
+      .sort((a, c) => a.run.expires - c.run.expires);
+    const starting = ((record?.value as Starting | undefined) ?? []).filter(
+      (place) =>
+        place.until > now && !ids.includes(place.id) && !known.has(place.id),
+    );
+    const free = MAX_RUNS - running.length - starting.length;
+    let held = ids.slice(0, Math.max(0, free));
+    if (options.start && !held.length) {
+      // Room by ending idle ones, when there are enough of them.
+      const idle = running.filter((h) => !locked(h.run, now));
+      let over = ids.length - free;
+      if (over > idle.length) return { held: [], stored };
+      for (const h of idle) {
+        if (over <= 0) break;
+        if (await b.put(visitor, `run:${h.id}`, ended(h.run), h.version))
+          over--;
+      }
+      // One taken meanwhile: count again.
+      if (over > 0) continue;
+      held = [...ids];
+    }
+    if (!held.length) return { held, stored };
+    if (
+      await b.put(
+        visitor,
+        STARTING,
+        [...starting, ...held.map((id) => ({ id, until: now + STARTING_MS }))],
+        record?.version ?? null,
+      )
+    )
+      return { held, stored };
+  }
+  return { held: [], stored };
+}
+/** Gives back the places `holdPlaces` held, once their conversations are stored. */
+async function freePlaces(visitor: string, ids: readonly string[]) {
+  if (!ids.length) return;
+  const b = backend();
+  try {
+    for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+      const record = await b.get(visitor, STARTING);
+      const now = Date.now();
+      const places = (record?.value as Starting | undefined) ?? [];
+      const left = places.filter((p) => !ids.includes(p.id) && p.until > now);
+      if (!record || left.length === places.length) return;
+      if (await b.put(visitor, STARTING, left, record.version)) return;
+    }
+  } catch {
+    // The places then lapse by themselves (`STARTING_MS`).
+  }
 }
 
 /**
@@ -903,35 +1160,46 @@ export async function pendingSignIns(visitor: string) {
  */
 export async function moveConversations(from: string, to: string) {
   const b = backend();
-  const existing = await sweep(to);
-  let total = existing.length;
-  let active = existing.filter((held) => !held.run.archived).length;
+  const mine = await sweep(from);
+  // The running ones take places among the destination's, held as a new
+  // conversation's is, so one started there meanwhile counts them; none
+  // of the destination's own is ended for them.
+  const { held: places, stored } = await holdPlaces(
+    to,
+    mine.filter(({ run }) => !run.archived && !locked(run)).map(({ id }) => id),
+  );
+  let total = stored;
   let moved = 0,
     skipped = 0;
-  for (const { id } of await sweep(from)) {
-    const held = await acquireStored(from, id);
-    if (!held) {
-      skipped++;
-      continue;
+  try {
+    for (const { id } of mine) {
+      const held = await acquireStored(from, id);
+      if (!held) {
+        skipped++;
+        continue;
+      }
+      if (
+        total >= MAX_CONVERSATIONS ||
+        (!held.run.archived && !places.includes(id))
+      ) {
+        await unlockStored(from, held);
+        skipped++;
+        continue;
+      }
+      const { busyUntil, ...rest } = held.run;
+      void busyUntil;
+      const run = { ...rest, busy: false };
+      if (await b.put(to, `run:${id}`, run, null)) {
+        await b.remove(from, `run:${id}`);
+        moved++;
+        total++;
+      } else {
+        await unlockStored(from, held);
+        skipped++;
+      }
     }
-    const isActive = !held.run.archived;
-    if (total >= MAX_CONVERSATIONS || (isActive && active >= MAX_RUNS)) {
-      await unlockStored(from, held);
-      skipped++;
-      continue;
-    }
-    const { busyUntil, ...rest } = held.run;
-    void busyUntil;
-    const run = { ...rest, busy: false };
-    if (await b.put(to, `run:${id}`, run, null)) {
-      await b.remove(from, `run:${id}`);
-      moved++;
-      total++;
-      if (isActive) active++;
-    } else {
-      await unlockStored(from, held);
-      skipped++;
-    }
+  } finally {
+    await freePlaces(to, places);
   }
   return { moved, skipped };
 }
@@ -971,6 +1239,13 @@ export async function seedRun(rawCookie: string, id: string, run: Run) {
   run.visitor = visitor;
   const connections: Connection[] | undefined = run.connections;
   for (const connection of connections ?? []) connection.visitor = visitor;
-  await backend().put(visitor, `run:${id}`, run, null);
+  const store: Backend & Pick<ReturnType<typeof memoryBackend>, "seed"> =
+    backend();
+  // In a memory store made with `seeds` (the tests' own), the test's
+  // object is what is stored, and what the routes write is copied into
+  // it: the test reads the conversation as stored. The routes still work
+  // on copies of their own.
+  if (store.seed) store.seed(visitor, `run:${id}`, run);
+  else await store.put(visitor, `run:${id}`, run, null);
   return visitor;
 }

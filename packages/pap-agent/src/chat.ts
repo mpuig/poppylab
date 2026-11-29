@@ -64,7 +64,7 @@ import { languageOf, noteLanguage, type Language } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
-import { noteOperationAccounts } from "./operation-store";
+import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -832,13 +832,22 @@ async function modelReply(
   // called them, for "Data" as demo mode keeps its one answer. The model
   // itself gets each one cut short.
   const answered: Array<{ tool: string; output: unknown }> = [];
+  // A proposal with nowhere to keep it ends the turn with the agent's own
+  // words, whatever the model goes on to say (`ProposalsFull`).
+  const stop: { full?: ProposalsFull } = {};
   const recorded = Object.fromEntries(
     Object.entries(tools).map(([name, tool]) => [
       name,
       {
         ...tool,
         execute: async (input?: Record<string, unknown>) => {
-          const output = await tool.execute(input);
+          let output: unknown;
+          try {
+            output = await tool.execute(input);
+          } catch (error) {
+            if (error instanceof ProposalsFull) stop.full ??= error;
+            throw error;
+          }
           answered.push({ tool: name, output });
           return output;
         },
@@ -883,6 +892,9 @@ async function modelReply(
         profile: companyProfile(connection.company!),
       }),
     },
-  );
+  ).catch((error: unknown) => {
+    throw stop.full ?? error;
+  });
+  if (stop.full) throw stop.full;
   return { text, raw: answered.length ? answered : undefined };
 }

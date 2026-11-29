@@ -223,7 +223,8 @@ describe("discovery for a conversation that is going on", () => {
       });
       expect(added.headers.get("X-Poppy-Conversation")).toBeNull();
     } finally {
-      configureBackend(memoryBackend());
+      // The tests' own store again: what is seeded reads as stored.
+      configureBackend(memoryBackend({ seeds: true }));
     }
   });
 

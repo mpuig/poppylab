@@ -1,7 +1,8 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { nextAutoApproval } from "./auto-approval";
 import {
   outcomeUnknown,
+  ProposalsFull,
   recordOperation,
   UnchangedProposal,
 } from "./operation-store";
@@ -131,7 +132,8 @@ it("says so, not that a proposal waits, when the outcome is unknown", () => {
   });
   expect(told.note).toContain("Nothing new was proposed");
   expect(told.note).toContain("Retry");
-  expect(told.note).toContain("Company's own records");
+  // Or the User checks with the Company and says what they found (§7).
+  expect(told.note).toContain("“It was done” or “It wasn't done”");
 });
 
 it("takes the operation as proposed when it answers the approval itself: that outcome is known", () => {
@@ -213,6 +215,68 @@ it("drops an approval the Company declined, so it is never sent again", () => {
   op.approval = { ...approval, approver: "user" };
   op.state = "refused";
   expect(recordOperation(run, remote, request)).not.toHaveProperty("approval");
+});
+
+describe("the proposals a connection keeps", () => {
+  const offered = (n: number) => ({
+    ...remote,
+    operation_id: `op_later_${n}`,
+  });
+  const sent = (op: Operation) => {
+    op.approval = approval;
+    op.state = "uncertain";
+  };
+
+  it("keeps the newest twenty, the oldest going first", () => {
+    const { run } = proposed();
+    for (let n = 1; n <= 25; n++) recordOperation(run, offered(n), request);
+    expect(Object.keys(run.operations!)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `op_later_${i + 6}`),
+    );
+  });
+
+  it("never drops an approval whose outcome is unknown (§7), however many proposals come after it", () => {
+    const { run, op } = uncertain();
+    for (let n = 1; n <= 25; n++) recordOperation(run, offered(n), request);
+    expect(run.operations!.op_1).toBe(op);
+    expect(Object.keys(run.operations!)).toHaveLength(20);
+    // The same action asked for again: still not up for approval.
+    expect(recordOperation(run, dearer, request)).toMatchObject({
+      state: "uncertain",
+      revision: "r1",
+      approval,
+    });
+  });
+
+  it("refuses a new proposal when every place holds an approval whose outcome is unknown", () => {
+    const run: { operations?: Record<string, Operation> } = {};
+    for (let n = 1; n <= 20; n++)
+      sent(recordOperation(run, offered(n), request));
+    const before = structuredClone(run.operations);
+    expect(() => recordOperation(run, remote, request)).toThrow(ProposalsFull);
+    expect(run.operations).toEqual(before);
+    // One of them asked for again is answered as it is kept.
+    expect(recordOperation(run, offered(3), request)).toMatchObject({
+      operation_id: "op_later_3",
+      state: "uncertain",
+    });
+    // And an answer to one of the approvals still settles it.
+    expect(
+      recordOperation(run, { ...offered(4), revision: "r2" }, request, true),
+    ).toMatchObject({ operation_id: "op_later_4", state: "proposed" });
+  });
+
+  it("makes room for a new proposal by dropping a settled one, never an unknown outcome", () => {
+    const run: { operations?: Record<string, Operation> } = {};
+    for (let n = 1; n <= 20; n++) {
+      const op = recordOperation(run, offered(n), request);
+      if (n !== 7) sent(op);
+    }
+    recordOperation(run, remote, request);
+    expect(run.operations).not.toHaveProperty("op_later_7");
+    expect(Object.keys(run.operations!)).toHaveLength(20);
+    expect(run.operations!.op_1).toMatchObject({ state: "proposed" });
+  });
 });
 
 it.each([
