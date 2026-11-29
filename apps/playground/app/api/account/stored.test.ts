@@ -126,9 +126,22 @@ describe.each([
     ).toEqual([]);
   });
 
-  it("loads as it did: a reload is answered the same", async () => {
+  it("loads as it did: a reload is answered the same, but for the request each proposal keeps", async () => {
     await seed();
-    expect(await reload(fixture.id)).toEqual(fixture.view);
+    // A reload then also sent the request the server resends with an
+    // approval, idempotency key and all. It stays on the server now.
+    const view = structuredClone(fixture.view) as {
+      operations: Array<{ request?: unknown }>;
+      connections: Array<{ operations: Array<{ request?: unknown }> }>;
+    };
+    for (const op of [
+      ...view.operations,
+      ...view.connections.flatMap((c) => c.operations),
+    ]) {
+      expect(op.request).toBeDefined();
+      delete op.request;
+    }
+    expect(await reload(fixture.id)).toEqual(view);
     const listed = (await (await list()).json()) as {
       conversations: Array<{ id: string; active: boolean }>;
     };

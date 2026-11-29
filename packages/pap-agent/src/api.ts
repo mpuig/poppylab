@@ -33,6 +33,7 @@ import {
   releaseRun,
 } from "./runs";
 import type { Operation, Run } from "./runtime";
+import type { ShownOperation } from "./shown-operation";
 import type { Caller, Reply } from "./web";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
 
@@ -259,7 +260,7 @@ export function messageOf(
 }
 const proposalOf = (
   company: CompanyRef,
-  op: Operation,
+  op: ShownOperation,
   language: Language = "en",
 ): Proposal => ({
   id: op.operation_id,
@@ -606,7 +607,7 @@ export async function decideProposal(
   if (!done.ok) return done;
   const state = await getConversation(caller, id);
   if (!state.ok) return state;
-  const op = done.value.operation as Operation;
+  const op = done.value.operation as ShownOperation;
   const company = state.value.companies.find((c) =>
     state.value.proposals.some(
       (p) => p.id === op.operation_id && p.company.origin === c.origin,

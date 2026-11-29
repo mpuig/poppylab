@@ -1720,7 +1720,17 @@ describe("Human-controlled account boundary", () => {
       consentVersion: 1,
       history: words().transcript,
       log: words().log,
-      operations: [proposal],
+      // The card's fields: the request it keeps stays on the server.
+      operations: [
+        {
+          operation_id: "op_1",
+          revision: "r1",
+          state: "proposed",
+          summary: "Move fictional delivery",
+          terms: { to: "Saturday" },
+          expires_at: proposal.expires_at,
+        },
+      ],
       excludedTasks: [{ task: "Pay with a gift card" }],
       directConversation: {
         direct: false,
@@ -1776,6 +1786,133 @@ describe("Human-controlled account boundary", () => {
       expect(state.request).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("What the page is told of an operation", () => {
+  const reload = async () =>
+    (await GET(
+      new Request(
+        "http://localhost:3000/api/account?conversation=run_fixture_0001",
+      ),
+    )) as Response;
+  /** Every key anywhere in a JSON value, with the path it is at. */
+  const keysIn = (value: unknown, at = "$"): string[] =>
+    Array.isArray(value)
+      ? value.flatMap((v, i) => keysIn(v, `${at}[${i}]`))
+      : value && typeof value === "object"
+        ? Object.entries(value).flatMap(([k, v]) => [
+            `${at}.${k}`,
+            ...keysIn(v, `${at}.${k}`),
+          ])
+        : [];
+  /** What a card and the guide read of an operation, and nothing else. */
+  const PUBLIC = [
+    "operation_id",
+    "revision",
+    "summary",
+    "terms",
+    "expires_at",
+    "state",
+    "result",
+    "notPerformed",
+    "changed",
+    "approval",
+    "approvedBy",
+    "agentDeclined",
+    "agentSuperseded",
+    "notApplied",
+  ];
+  afterEach(() => {
+    delete (state.connection.operations.op_test as Record<string, unknown>)
+      .someInternalField;
+  });
+
+  it("answers a reload with the card's fields: not the request kept for a retry, a token or the ledger's own", async () => {
+    const op = state.connection.operations.op_test as Record<string, unknown>;
+    // As an approval with an unknown outcome is kept, for its retry.
+    Object.assign(op, {
+      state: "uncertain",
+      approval: {
+        approver: "user",
+        approved_at: 1791487260,
+        reference: "ledger-ref-7f3a",
+        input_type: "typed",
+      },
+      direct: true,
+    });
+    const response = await reload();
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const body = JSON.parse(text) as {
+      operations: Array<Record<string, unknown>>;
+      connections: Array<{ operations: Array<Record<string, unknown>> }>;
+    };
+    for (const shown of [body.operations, body.connections[0]!.operations])
+      expect(shown).toEqual([
+        {
+          operation_id: "op_test",
+          revision: "r1",
+          state: "uncertain",
+          summary: "Move fictional delivery",
+          terms: { to: "Saturday" },
+          expires_at: op.expires_at,
+          approval: { approved_at: 1791487260 },
+        },
+      ]);
+    expect(keysIn(body).filter((k) => /\.request(\.|$)/.test(k))).toEqual([]);
+    for (const internal of [
+      "delivery-change",
+      '"day"',
+      "ledger-ref-7f3a",
+      "input_type",
+      "secret",
+      "general-token",
+    ])
+      expect(text).not.toContain(internal);
+    for (const shown of [body.operations, body.connections[0]!.operations])
+      expect(shown[0]).not.toHaveProperty("direct");
+  });
+
+  it("keeps a field the stored operation gains later on the server, until it is named for the page", async () => {
+    Object.assign(state.connection.operations.op_test, {
+      someInternalField: { url: "http://juniper.localhost:4100/internal" },
+    });
+    const body = (await (await reload()).json()) as {
+      operations: Array<Record<string, unknown>>;
+    };
+    expect(body.operations).toHaveLength(1);
+    for (const shown of body.operations)
+      for (const key of Object.keys(shown)) expect(PUBLIC).toContain(key);
+    expect(JSON.stringify(body)).not.toContain("someInternalField");
+  });
+
+  it("answers an approval with the card's fields too, and keeps the request on the server", async () => {
+    // Refused: nothing performed, and the terms wait to be approved again.
+    sendThenFail(() => new ProtocolError(409, "insufficient_funds"));
+    const r = await POST(
+      request({ action: "approve", id: "op_test", revision: "r1" }),
+    );
+    expect(r.status).toBe(409);
+    const text = await r.text();
+    // A new approval of the same terms sends it again: the server keeps it.
+    expect(state.connection.operations.op_test.request).toBeDefined();
+    const body = JSON.parse(text) as {
+      code: string;
+      operation: Record<string, unknown>;
+    };
+    expect(body.code).toBe("not_performed");
+    expect(body.operation).toMatchObject({
+      operation_id: "op_test",
+      state: "proposed",
+      notPerformed: "refused",
+    });
+    for (const key of Object.keys(body.operation))
+      expect(PUBLIC).toContain(key);
+    // The log's line names the path it was sent to; the card has no URL.
+    expect(JSON.stringify(body.operation)).not.toContain("delivery-change");
+    expect(text).not.toContain('"day"');
+    expect(text).not.toContain('"reference":"a1"');
+  });
 });
 
 describe("An operation whose conversation refuses the approval (§8.10, §8.12)", () => {
@@ -2003,7 +2140,13 @@ describe("An operation proposed in the User's Direct Conversation (§8.10)", () 
     );
     const changed = await (await act()).json();
     expect(changed.code).toBe("terms_changed");
-    expect(changed.operation).toMatchObject({ revision: "r2", direct: true });
+    expect(changed.operation).toMatchObject({ revision: "r2" });
+    // Proposed in that thread too, which only the server needs to know.
+    expect(changed.operation).not.toHaveProperty("direct");
+    expect(state.connection.operations.op_test).toMatchObject({
+      revision: "r2",
+      direct: true,
+    });
     state.request.mockResolvedValueOnce({
       summary: "Refunded USD 35.00 for order ord_LNB0907.",
     });

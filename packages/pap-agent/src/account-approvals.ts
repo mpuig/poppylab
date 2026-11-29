@@ -10,6 +10,7 @@ import { inheritOperationAccounts, operationAccounts } from "./operation-store";
 import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import { recordOperation, sendApproval, type Operation } from "./runtime";
+import { shownOperation } from "./shown-operation";
 import {
   coveredBy,
   notCovered,
@@ -82,7 +83,7 @@ export async function decide(request: AccountRequest) {
       lines.push(...said(notAppliedLine(reason)));
     }
     return json(
-      { operation: op, trace: lines },
+      { operation: shownOperation(op), trace: lines },
       { headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -96,7 +97,7 @@ export async function decide(request: AccountRequest) {
     delete op.request;
     return json(
       {
-        operation: op,
+        operation: shownOperation(op),
         trace: said(`Operation ${op.state} · revision ${op.revision}`),
       },
       { headers: { "Cache-Control": "no-store" } },
@@ -174,7 +175,12 @@ export async function decide(request: AccountRequest) {
         said(notAppliedLine(held));
       }
       return json(
-        { code: "not_covered", operation: op, error: refusal, trace },
+        {
+          code: "not_covered",
+          operation: shownOperation(op),
+          error: refusal,
+          trace,
+        },
         { status: 409, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -264,7 +270,7 @@ export async function decide(request: AccountRequest) {
         );
         return json(
           {
-            operation: op,
+            operation: shownOperation(op),
             code: "agent_approval_declined",
             trace: said(
               "Company declined the approval on your standing instruction · waiting for you",
@@ -288,7 +294,7 @@ export async function decide(request: AccountRequest) {
       );
       return json(
         {
-          operation: op,
+          operation: shownOperation(op),
           code: "approval_declined",
           trace: said("Approval declined by the Company · nothing performed"),
         },
@@ -331,7 +337,7 @@ export async function decide(request: AccountRequest) {
             // copy of the operation, without this note.
             code: "new_terms_after_retry",
             next: "status",
-            operation: op,
+            operation: shownOperation(op),
             error: op.result.summary,
             trace: said(
               "Retry answered with new terms · outcome still unknown",
@@ -383,7 +389,7 @@ export async function decide(request: AccountRequest) {
           {
             code: "approval_not_accepted",
             next: "review",
-            operation: next,
+            operation: shownOperation(next),
             error: again,
             trace: said(
               "Approval answered with the same terms again · nothing performed",
@@ -421,9 +427,9 @@ export async function decide(request: AccountRequest) {
         {
           code: "terms_changed",
           next: "review",
-          operation: next,
+          operation: shownOperation(next),
           // The retired operation, for the page to show as it now is.
-          ...(sameOperation ? {} : { replaced: op }),
+          ...(sameOperation ? {} : { replaced: shownOperation(op) }),
           error: changed,
           trace: said("Approval answered with new terms · nothing performed"),
         },
@@ -436,23 +442,25 @@ export async function decide(request: AccountRequest) {
       error instanceof ProtocolError && op.request?.conversation
         ? error.code
         : undefined;
-    if (refusal === "direct_conversation_open")
+    if (refusal === "direct_conversation_open") {
       // §8.10: the conversation takes messages again once the User leaves
       // the Direct Conversation, so the operation waits as it was.
+      const waits = notPerformed(
+        op,
+        "refused",
+        "The Company says a direct conversation with you is still open, and it takes no approval in this one until that ends. Nothing was performed. Leave the direct conversation, then try again.",
+      );
       return json(
         {
           code: refusal,
           next: "review",
-          operation: op,
-          error: notPerformed(
-            op,
-            "refused",
-            "The Company says a direct conversation with you is still open, and it takes no approval in this one until that ends. Nothing was performed. Leave the direct conversation, then try again.",
-          ),
+          operation: shownOperation(op),
+          error: waits,
           trace: refusedTrace(error),
         },
         { status: 409, headers: { "Cache-Control": "no-store" } },
       );
+    }
     if (
       // §8.12, §8.3: closed for good, and a message the Company had
       // accepted would have got its first answer again.
@@ -472,7 +480,7 @@ export async function decide(request: AccountRequest) {
         {
           code: refusal,
           next: "status",
-          operation: op,
+          operation: shownOperation(op),
           error: op.result.summary,
           trace: refusedTrace(error),
         },
@@ -504,19 +512,20 @@ export async function decide(request: AccountRequest) {
       const code = error.code ?? error.companyCode;
       // A number it gave with the refusal, as the chat's error says it.
       const facts = refusalFacts(error.body).join(", ");
+      // The Company's status and error code, never its own words. A code
+      // of its own, such as insufficient_funds, says what to fix, and the
+      // balance or the limit it gave says by how much.
+      const refused = notPerformed(
+        op,
+        "refused",
+        `${connection.company?.document.organization.name ?? "The Company"} refused this request (HTTP ${error.status}${code ? `, ${code}` : ""}${facts ? `; ${facts}` : ""}). Nothing was performed. The terms still wait for you: approve them again once what stopped it is sorted out, or ask for the change again to get fresh terms.`,
+      );
       return json(
         {
           code: "not_performed",
           next: "review",
-          operation: op,
-          // The Company's status and error code, never its own words. A
-          // code of its own, such as insufficient_funds, says what to fix,
-          // and the balance or the limit it gave says by how much.
-          error: notPerformed(
-            op,
-            "refused",
-            `${connection.company?.document.organization.name ?? "The Company"} refused this request (HTTP ${error.status}${code ? `, ${code}` : ""}${facts ? `; ${facts}` : ""}). Nothing was performed. The terms still wait for you: approve them again once what stopped it is sorted out, or ask for the change again to get fresh terms.`,
-          ),
+          operation: shownOperation(op),
+          error: refused,
           trace: refusedTrace(error),
         },
         { status: 409, headers: { "Cache-Control": "no-store" } },
@@ -548,7 +557,7 @@ export async function decide(request: AccountRequest) {
     );
   return json(
     {
-      operation: op,
+      operation: shownOperation(op),
       trace: said(`Operation ${op.state} · revision ${op.revision}`),
       // What the page shows now, with that question's words changed.
       ...(settled ? { history: shownTranscript(run) } : {}),

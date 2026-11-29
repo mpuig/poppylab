@@ -52,6 +52,7 @@ import { say } from "./lines";
 import { spokenText } from "./spoken";
 import { operationAccounts } from "./operation-store";
 import type { Connection, Operation, Run } from "./runtime";
+import type { ShownOperation } from "./shown-operation";
 import { recordAsked, recordOutcome, replaceGoOn } from "./transcript";
 import {
   acknowledgement,
@@ -1189,7 +1190,7 @@ async function decide(
     caller,
   );
   const result = (answer.body ?? {}) as {
-    operation?: Operation;
+    operation?: ShownOperation;
     code?: string;
     error?: unknown;
     trace?: string[];
