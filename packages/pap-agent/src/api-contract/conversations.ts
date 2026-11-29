@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_CONNECTIONS } from "../connections.ts";
+import { MAX_CONNECTIONS, MAX_TURN_COMPANIES } from "../connections.ts";
 import { defineOperation } from "./operation.ts";
 import {
   companyInputSchema,
@@ -28,6 +28,13 @@ export const proposalRefInputSchema = z.strictObject({
  */
 export const answerInputSchema = z.union([
   z.strictObject({ company: companyInputSchema }),
+  z.strictObject({
+    together: z
+      .array(companyInputSchema)
+      .min(2)
+      .max(MAX_TURN_COMPANIES)
+      .refine((origins) => new Set(origins).size === origins.length),
+  }),
   z.strictObject({ connect: companyInputSchema }),
   z.strictObject({ remove: companiesSchema }),
   z.strictObject({ keep: companiesSchema }),

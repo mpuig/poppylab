@@ -19,7 +19,8 @@
  *
  * Plain data and no I/O.
  */
-import { singular } from "./company-names";
+import { holds, plain, singular } from "./company-names";
+import type { Language } from "./language";
 import type { Connection } from "./runtime";
 
 /** Lower case, without accents, a word at a time; numbers left out. */
@@ -107,7 +108,10 @@ const ENGLISH: Record<string, readonly string[]> = Object.fromEntries(
       ],
       ["spending", "gasto gastos despesa despeses depense depenses"],
       ["budget", "presupuesto presupuestos pressupost pressupostos"],
-      ["payment", "pago pagos pagament pagaments paiement paiements"],
+      [
+        "payment",
+        "pago pagos pagar pague pagues pagament pagaments paiement paiements payer",
+      ],
       [
         "recipient",
         "destinatario destinatarios destinatari destinataris beneficiario beneficiari beneficiaire",
@@ -202,4 +206,196 @@ export function topicFit(
         ).length,
     ),
   };
+}
+
+/** Iris's own words for kinds of task: what a person's words are read as. */
+const VOCABULARY = new Set(Object.values(ENGLISH).flat());
+
+/**
+ * The connected Companies other than `at`, the one chosen, that only they
+ * publish a kind of task the message names, in Iris's own vocabulary
+ * (`vocabulary`, the lab's topics, and the words above): "and is my
+ * balance enough?" is the bank's. A word with several senses counts for
+ * the chosen Company's sense when it has one ("la carte" at a restaurant
+ * is its menu, not a bank card). A Company's description is read only to
+ * see whether it publishes a word, never for words of its own: listing
+ * "specials, dinner, table" makes no request about it. For Iris to ask
+ * about, never to add a Company to a turn (§10.1).
+ */
+export function alsoFit(
+  message: string,
+  connections: readonly Connection[],
+  at: Connection,
+  vocabulary: Iterable<string> = [],
+): Connection[] {
+  const known = new Set([...VOCABULARY, ...vocabulary]);
+  const published = connections.map(publishedWords);
+  const chosen = connections.indexOf(at);
+  const hits = new Set<number>();
+  for (const word of words(message)) {
+    const senses = (
+      ENGLISH[word] ??
+      ENGLISH[stem(word)] ?? [stem(word)]
+    ).filter((sense) => known.has(sense) && !GENERIC.has(sense));
+    if (senses.some((sense) => published[chosen]?.has(sense))) continue;
+    for (const sense of senses) {
+      const owners = published.flatMap((own, j) => (own.has(sense) ? [j] : []));
+      if (owners.length === 1 && owners[0] !== chosen) hits.add(owners[0]!);
+    }
+  }
+  return connections.filter((_, j) => hits.has(j));
+}
+
+/**
+ * The one lab Company a message is about, of those given, by the kinds of
+ * task only it publishes (`topics`, in pap-core's `labSites`): "mueve la
+ * compra al sábado" is Juniper Market's. None when no word fits, or when
+ * two fit as well as each other. Only the lab's: no other Company is ever
+ * guessed, and the caller only asks before connecting it.
+ */
+export function labTopicFit<T extends { topics: readonly string[] }>(
+  message: string,
+  lab: readonly T[],
+): T | undefined {
+  const asked = [...said(message)];
+  const topics = lab.map((c) => new Set(c.topics));
+  const alone = topics.map(
+    (own, i) =>
+      asked.filter(
+        (word) =>
+          own.has(word) &&
+          topics.every((other, j) => j === i || !other.has(word)),
+      ).length,
+  );
+  const best = Math.max(0, ...alone);
+  const fitting = lab.filter((_, i) => alone[i] === best);
+  return best > 0 && fitting.length === 1 ? fitting[0] : undefined;
+}
+
+/**
+ * Each kind of task of the list above, as Iris names it in each language:
+ * the words it says what it can do at a Company with, never the Company's.
+ */
+const TOPIC_NAMES: Record<string, Record<Language, string>> = {
+  menu: { en: "the menu", es: "la carta", ca: "la carta", fr: "la carte" },
+  order: {
+    en: "orders",
+    es: "los pedidos",
+    ca: "les comandes",
+    fr: "les commandes",
+  },
+  delivery: {
+    en: "deliveries",
+    es: "las entregas",
+    ca: "els lliuraments",
+    fr: "les livraisons",
+  },
+  basket: {
+    en: "your basket",
+    es: "la cesta",
+    ca: "la cistella",
+    fr: "le panier",
+  },
+  balance: {
+    en: "balances",
+    es: "los saldos",
+    ca: "els saldos",
+    fr: "les soldes",
+  },
+  transaction: {
+    en: "transactions",
+    es: "los movimientos",
+    ca: "els moviments",
+    fr: "les opérations",
+  },
+  transfer: {
+    en: "transfers",
+    es: "las transferencias",
+    ca: "les transferències",
+    fr: "les virements",
+  },
+  bill: {
+    en: "bills",
+    es: "las facturas",
+    ca: "les factures",
+    fr: "les factures",
+  },
+  usage: {
+    en: "usage",
+    es: "el consumo",
+    ca: "el consum",
+    fr: "la consommation",
+  },
+  outage: {
+    en: "outages",
+    es: "los cortes de suministro",
+    ca: "els talls de subministrament",
+    fr: "les coupures",
+  },
+  flight: { en: "flights", es: "los vuelos", ca: "els vols", fr: "les vols" },
+  trip: { en: "trips", es: "los viajes", ca: "els viatges", fr: "les voyages" },
+  baggage: {
+    en: "baggage",
+    es: "el equipaje",
+    ca: "l'equipatge",
+    fr: "les bagages",
+  },
+  hour: {
+    en: "opening hours",
+    es: "el horario",
+    ca: "l'horari",
+    fr: "les horaires",
+  },
+};
+
+/**
+ * What Iris can help with at a connected Company, in the conversation's
+ * language and Iris's own words: at most three kinds of task, from what
+ * the Company itself publishes (`publishedWords`). Never the Company's own
+ * sentences: what they say is read as words to match, and a kind of task
+ * it publishes nothing about is never listed.
+ */
+export function topicsOf(connection: Connection, language: Language): string[] {
+  const published = publishedWords(connection);
+  return Object.keys(TOPIC_NAMES)
+    .filter((topic) => published.has(topic))
+    .slice(0, 3)
+    .map((topic) => TOPIC_NAMES[topic]![language]);
+}
+
+/** A Company that can be asked about by the kind of task it is for. */
+type WithArea = { area: Record<Language, string> } | undefined;
+
+/**
+ * The one of these Companies a short answer names by the kind of task Iris
+ * asked it by ("banco", "the travel one"), in any of the languages: its
+ * index, or -1 when it names none or several.
+ */
+export function answeredByArea(
+  text: string,
+  companies: readonly WithArea[],
+): number {
+  if (plain(text).split(" ").length > 6) return -1;
+  const hits = companies.flatMap((company, i) =>
+    company && Object.values(company.area).some((area) => holds(text, area))
+      ? [i]
+      : [],
+  );
+  return hits.length === 1 ? hits[0]! : -1;
+}
+
+/**
+ * The kinds of task Iris asks between when a request could be for any of
+ * these Companies ("¿Te refieres a pedidos, banco o viajes?"); none when
+ * one of them has none, or two the same: their names are asked between.
+ */
+export function areasOf(
+  companies: readonly WithArea[],
+  language: Language,
+): string[] | undefined {
+  const areas = companies.map((company) => company?.area[language]);
+  return areas.every((a): a is string => !!a) &&
+    new Set(areas).size === areas.length
+    ? areas
+    : undefined;
 }

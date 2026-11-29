@@ -84,7 +84,24 @@ const api = (origin: string) => ({
   servers: [{ url: origin }],
   paths: { "/api/products": { get: { operationId: "list_products" } } },
 });
-const offers = (name: string) => `“What ${name} offers to agents.”`;
+/**
+ * What each publishes in its discovery, in its own words, and what Iris
+ * says it can help with there, in Iris's: kinds of task from those words.
+ */
+const publishes: Record<string, string> = {
+  [shop]: "Products, delivery slots, your basket and orders",
+  [food]: "Menu, delivery slots and your orders",
+  [bank]: "Accounts, balances, transactions and transfers",
+  [air]: "Flights, trips, seats and baggage",
+  [power]: "Bills, usage, meter readings and outages",
+};
+const helps: Record<string, string> = {
+  "Lantern Noodle Bar": "the menu, orders and deliveries",
+  "Juniper Market": "orders, deliveries and your basket",
+  "Harborline Bank": "balances, transactions and transfers",
+  "Northwind Air": "flights, trips and baggage",
+  "Fernwick Power & Light": "bills, usage and outages",
+};
 
 let count = 0;
 let id = "";
@@ -156,11 +173,13 @@ beforeEach(() => {
         ? api(new URL(url).origin)
         : { ok: true },
     );
-  discover
-    .mockReset()
-    .mockImplementation(async (url: string) =>
-      discovered(new URL(url).origin, names[new URL(url).origin]!),
-    );
+  discover.mockReset().mockImplementation(async (url: string) => {
+    const { origin } = new URL(url);
+    const company = discovered(origin, names[origin]!);
+    if (publishes[origin])
+      company.document.apis![0]!.description = publishes[origin];
+    return company;
+  });
   model.mockReset().mockResolvedValue("The model's answer.");
   choose.mockReset().mockResolvedValue("unsure");
 });
@@ -170,7 +189,7 @@ describe("“connect with <Company>”, typed in the chat", () => {
     const run = await conversation();
     const turn = await say("connect with Lantern");
     expect(turn.status).toBe(200);
-    const text = `I've connected Lantern Noodle Bar. It describes what it offers as ${offers("Lantern Noodle Bar")}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`;
+    const text = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`;
     expect(turn.answer).toMatchObject({
       text,
       mode: "own",
@@ -206,12 +225,10 @@ describe("“connect with <Company>”, typed in the chat", () => {
       ["user", "connect with Lantern", food],
       ["assistant", text, food],
     ]);
+    // What Iris can do there is in its own words, so the model gets it too.
     expect(told(run)).toEqual([
       ["user", "connect with Lantern"],
-      [
-        "assistant",
-        "I've connected Lantern Noodle Bar. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.",
-      ],
+      ["assistant", text],
     ]);
     expect(run.log).toEqual([
       {
@@ -221,16 +238,17 @@ describe("“connect with <Company>”, typed in the chat", () => {
         company: food,
       },
     ]);
-    // The next message is for the Company just connected.
-    const next = await say("What are your products?", modelled);
-    expect(next.answer.from).toEqual(lantern);
+    // The next message, about it, is for the Company just connected.
+    choose.mockResolvedValueOnce(food);
+    const next = await say("What does it sell?", modelled);
+    expect(next.answer).toMatchObject({ from: lantern });
   });
 
   it("connects and then carries on with the rest of the message at that Company", async () => {
     const run = await conversation();
     const turn = await say("Connect with Lantern and what are your products?");
     expect(turn.status).toBe(200);
-    const before = `I've connected Lantern Noodle Bar. It describes what it offers as ${offers("Lantern Noodle Bar")}. If a request needs your account there, I'll offer you a sign-in.`;
+    const before = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}.`;
     expect(turn.answer).toMatchObject({ before, from: lantern, mode: "demo" });
     expect(turn.answer.text).toContain("The company answered:");
     expect(turn.answer.connections).toHaveLength(2);
@@ -246,7 +264,7 @@ describe("“connect with <Company>”, typed in the chat", () => {
     ]);
     expect(told(run).map(([, words]) => words)).toEqual([
       "Connect with Lantern and what are your products?",
-      "I've connected Lantern Noodle Bar. If a request needs your account there, I'll offer you a sign-in.",
+      before,
       "what are your products?",
       turn.answer.text,
     ]);
@@ -290,7 +308,7 @@ describe("“connect with <Company>”, typed in the chat", () => {
       "connect with Lantern, the bank, the airline and the utility",
     );
     expect(turn.answer.text).toBe(
-      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `${name} describes what it offers as ${offers(name)}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
+      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `At ${name}, I can help you with ${helps[name]}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
     );
     expect(run.connections.map((c) => c.url)).toEqual([
       shop,
@@ -910,7 +928,7 @@ describe("making room for one more Company, at six", () => {
     await say("connect with Juniper");
     const done = await say("yes");
     expect(done.answer).toMatchObject({
-      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. It describes what it offers as ${offers("Juniper Market")}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
+      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. I can help you there with ${helps["Juniper Market"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
       mode: "own",
     });
     expect(run.connections.map((c) => c.url)).toEqual([
@@ -1311,7 +1329,7 @@ describe("which Company a message is for", () => {
       const turn = await say(upgrade);
       expect(turn.status).toBe(200);
       const before =
-        "That's one for Northwind Air, so I connected it to this conversation. I'm asking without your account until you sign in there.";
+        "That's one for Northwind Air, so I connected it to this conversation.";
       expect(turn.answer).toMatchObject({
         before,
         from: northwind,
@@ -1356,7 +1374,7 @@ describe("which Company a message is for", () => {
       // that waited is asked there.
       const swapped = await press(turn.answer.choices[0]);
       expect(swapped.answer.before).toBe(
-        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. It describes what it offers as “What Northwind Air offers to agents.”. If a request needs your account there, I'll offer you a sign-in.",
+        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. I can help you there with flights, trips and baggage.",
       );
       expect(swapped.answer.from).toEqual(northwind);
       expect(run.connections.map((c) => c.url)).toEqual([
@@ -1419,7 +1437,7 @@ describe("which Company a message is for", () => {
       // A model that fails leaves it to the names in the message.
       choose.mockRejectedValueOnce(new Error("HTTP 500"));
       const next = await say("what's on the menu at Lantern?", key);
-      expect(next.answer.from).toEqual(lantern);
+      expect(next.answer).toMatchObject({ from: lantern });
       expect(run.connections).toHaveLength(2);
     });
 
@@ -1440,7 +1458,7 @@ describe("which Company a message is for", () => {
       const turn = await say("book me a flight to Lisbon", key);
       expect(turn.answer).toMatchObject({
         before:
-          "That's one for Northwind Air, so I connected it to this conversation. I'm asking without your account until you sign in there.",
+          "That's one for Northwind Air, so I connected it to this conversation.",
         from: northwind,
       });
       expect(run.connections.map((c) => c.url)).toEqual([bank, food, air]);
@@ -1482,5 +1500,141 @@ describe("which Company a message is for", () => {
           .map(([, words]) => words),
       ).toEqual(["Lantern Noodle Bar", "Your delivery is on Saturday."]);
     });
+  });
+});
+
+describe("what the playground reports showed, typed without buttons", () => {
+  it("connects several Companies named with “y” and manners, and asks nothing else", async () => {
+    const run = await conversation([shop]);
+    await say("hola, ¿qué tal?", modelled);
+    model.mockClear();
+    const turn = await say(
+      "Conecta Fernwick y Harborline, por favor",
+      modelled,
+    );
+    expect(turn.answer).toMatchObject({ mode: "own" });
+    expect(turn.answer).not.toHaveProperty("choices");
+    expect(turn.answer.text).toBe(
+      `He conectado Fernwick Power & Light y Harborline Bank. En Fernwick Power & Light puedo ayudarte con las facturas, el consumo y los cortes de suministro. En Harborline Bank puedo ayudarte con los saldos, los movimientos y las transferencias. Ya puedes preguntarles algo. Si alguna petición necesita tu cuenta en alguna de ellas, te ofreceré iniciar sesión.`,
+    );
+    expect(run.connections.map((c) => c.url)).toEqual([shop, power, bank]);
+    // Nothing went to any model: the command ended the turn.
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  it("connects only once, and asks a model only the rest of the message", async () => {
+    const run = await conversation([power]);
+    await say("hola", modelled);
+    model.mockClear();
+    choose.mockResolvedValue(bank);
+    const added = await say("añade tambien el banco", modelled);
+    expect(added.answer.text).toMatch(/^He conectado Harborline Bank\./);
+    expect(added.answer.text).not.toMatch(/ya está conectada/);
+    expect(model).not.toHaveBeenCalled();
+    expect(run.connections.map((c) => c.url)).toEqual([power, bank]);
+    // With a request after it: that part alone is asked, of the bank.
+    await conversation([power]);
+    await say("hola", modelled);
+    model.mockClear();
+    const asked = await say("añade el banco y dime mi saldo", modelled);
+    expect(asked.answer.before).toMatch(/^He conectado Harborline Bank\./);
+    expect(asked.answer.from.origin).toBe(bank);
+    expect(model).toHaveBeenCalledTimes(1);
+    const [, turns] = model.mock.calls[0]! as [string, { content: string }[]];
+    expect(turns.at(-1)!.content).toBe("dime mi saldo");
+  });
+
+  it("keeps Iris's lines in the conversation's language after a command in English", async () => {
+    const run = await conversation([shop]);
+    await say("¿qué productos tenéis hoy?", modelled);
+    const turn = await say("connect with Fernwick", modelled);
+    expect(turn.answer.text).toMatch(/^He conectado Fernwick Power & Light\./);
+    expect(run.language).toBe("es");
+    // What else the message asks still says the language.
+    const english = await say(
+      "connect with Lantern and show me the menu please",
+      modelled,
+    );
+    expect(english.answer.before).toMatch(/^I've connected Lantern/);
+    // A command in the User's own words is their language: "conecta
+    // Northwind" in an English conversation is Spanish.
+    const english2 = await conversation([shop]);
+    await say("What do you have today?", modelled);
+    const spanish = await say("conecta Northwind", modelled);
+    expect(spanish.answer.text).toMatch(/^He conectado Northwind Air\./);
+    expect(english2.language).toBe("es");
+  });
+
+  it("asks about a name typed with a typo, and a yes connects it", async () => {
+    const run = await conversation([]);
+    // No Company yet: the conversation starts with the lab's to choose.
+    const typo = await say("Junipr", modelled);
+    expect(typo.answer.text).toBe("Do you mean Juniper Market?");
+    expect(typo.answer.choices).toEqual([
+      { label: "Juniper Market", answer: { connect: shop } },
+    ]);
+    expect(run.connections).toEqual([]);
+    const yes = await say("yes", modelled);
+    expect(yes.answer.text).toMatch(/^I've connected Juniper Market\./);
+    expect(run.connections.map((c) => c.url)).toEqual([shop]);
+    expect(model).not.toHaveBeenCalled();
+    // "connect with" a typo asks the same, and the button answers it.
+    const again = await say("connect with Harbrline", modelled);
+    expect(again.answer.text).toBe("Do you mean Harborline Bank?");
+    const pressed = await press(again.answer.choices[0]);
+    expect(pressed.answer.text).toMatch(/^I've connected Harborline Bank\./);
+    // A no connects nothing.
+    const third = await say("connect with Northwnd", modelled);
+    expect(third.answer.text).toBe("Do you mean Northwind Air?");
+    const no = await say("no", modelled);
+    expect(no.answer.text).toBe("I haven't connected Northwind Air.");
+    expect(run.connections.map((c) => c.url)).toEqual([shop, bank]);
+  });
+
+  it("offers the one Company a request is for, and goes on with it after a yes", async () => {
+    const run = await conversation([]);
+    const message =
+      "mañna no estare en casa, puedes mover la compra al sabado?";
+    const offer = await say(message, modelled);
+    expect(offer.answer.text).toBe(
+      "Parece una gestión de Juniper Market. ¿La conecto y sigo con tu petición?",
+    );
+    expect(run.connections).toEqual([]);
+    expect(model).not.toHaveBeenCalled();
+    model.mockResolvedValueOnce("Lo he pedido: la entrega pasa al sábado.");
+    const yes = await say("sí", modelled);
+    expect(run.connections.map((c) => c.url)).toEqual([shop]);
+    expect(yes.answer.before).toMatch(/^He conectado Juniper Market\./);
+    expect(yes.answer.from).toEqual(juniper);
+    // The request that waited is the one asked, without retyping it.
+    const [, turns] = model.mock.calls[0]! as [string, { content: string }[]];
+    expect(turns.at(-1)!.content).toBe(message);
+    expect(shown(run).map(([role, words]) => [role, words])).toEqual([
+      ["user", message],
+      ["assistant", offer.answer.text],
+      ["user", "sí"],
+      ["assistant", yes.answer.before],
+      ["assistant", "Lo he pedido: la entrega pasa al sábado."],
+    ]);
+  });
+
+  it("asks by kind of task for an open question with three Companies", async () => {
+    const run = await conversation([food, bank, air]);
+    recordTurn(run, run.connections[2]!, "my flight", "It leaves at 9.");
+    await seedRun("v".repeat(43), id, run);
+    choose.mockResolvedValue(air);
+    const turn = await say("qué tengo pendiente?", modelled);
+    expect(turn.answer.text).toBe("¿Te refieres a pedidos, banco o viajes?");
+    expect(turn.answer.choices.map((c: { label: string }) => c.label)).toEqual([
+      "Lantern Noodle Bar",
+      "Harborline Bank",
+      "Northwind Air",
+    ]);
+    expect(model).not.toHaveBeenCalled();
+    // "banco" answers it, and the request that waited goes there.
+    const answered = await say("banco", modelled);
+    expect(answered.answer.from.origin).toBe(bank);
+    const [, turns] = model.mock.calls[0]! as [string, { content: string }[]];
+    expect(turns.at(-1)!.content).toBe("qué tengo pendiente?");
   });
 });

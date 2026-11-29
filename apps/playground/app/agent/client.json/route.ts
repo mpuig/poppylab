@@ -1,8 +1,10 @@
-import { withAgentIdentity } from "@/lib/agent-identity";
-import { agentName } from "@poppy-lab/pap-agent/agent";
-import { configuredAgentOrigin } from "@poppy-lab/pap-agent/runtime";
-import { publicMode } from "@poppy-lab/pap-agent/deployment";
-import { LOCAL_AGENT_ORIGIN } from "@poppy-lab/pap-core";
+import {
+  agentName,
+  configuredAgentOrigin,
+  LOCAL_AGENT_ORIGIN,
+  publicMode,
+  withAgentIdentity,
+} from "@/lib/server";
 
 export function GET(request: Request) {
   return withAgentIdentity(() => {

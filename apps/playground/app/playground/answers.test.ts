@@ -11,7 +11,7 @@ const lantern = { origin: "https://lantern.example", name: "Lantern" };
 const harborline = { origin: "https://harbor.example", name: "Harborline" };
 
 describe("what a chat answer adds to the conversation", () => {
-  it("shows Iris's own line first, then the Company's content and its answer", () => {
+  it("keeps a demo answer after the Company's words it says are shown above it", () => {
     const messages = turnMessages({
       text: "Protocol demo (no LLM). Dishes.",
       mode: "demo",
@@ -22,12 +22,60 @@ describe("what a chat answer adds to the conversation", () => {
         { author: "Lantern · automated agent", text: "Hi", from: lantern },
       ],
     });
-    expect(messages.map((m) => [m.role, m.from?.name])).toEqual([
-      ["Own", undefined],
-      ["Company", "Lantern"],
-      ["Demo", "Lantern"],
+    expect(
+      messages.map((m) => [m.role, m.from?.name, m.original ?? false]),
+    ).toEqual([
+      ["Own", undefined, false],
+      ["Company", "Lantern", false],
+      ["Demo", "Lantern", false],
     ]);
     expect(messages[2]!.steps).toHaveLength(1);
+  });
+
+  it("puts a model's answer before the two messages of the Company's agent it read, still the Company's", () => {
+    // As a playground report had it: Lantern's agent introduced itself and
+    // answered in English, and Iris's answer came last.
+    const messages = turnMessages({
+      text: "El domingo, Lantern Noodle Bar está abierto hasta las 21:30.",
+      mode: "anthropic",
+      from: lantern,
+      company: [
+        {
+          author: "Lantern · automated agent",
+          text: "Hi, I'm Lantern's automated agent.",
+        },
+        {
+          author: "Lantern · automated agent",
+          text: "Sunday: 12:00–21:30.",
+        },
+      ],
+    });
+    expect(messages.map((m) => [m.role, m.text, m.original ?? false])).toEqual([
+      [
+        "Agent",
+        "El domingo, Lantern Noodle Bar está abierto hasta las 21:30.",
+        false,
+      ],
+      ["Company", "Hi, I'm Lantern's automated agent.", true],
+      ["Company", "Sunday: 12:00–21:30.", true],
+    ]);
+    // Each keeps its author: Company content, never Iris's.
+    expect(messages[1]).toMatchObject({
+      author: "Lantern · automated agent",
+      from: lantern,
+    });
+  });
+
+  it("keeps a Direct Conversation's lines where they came, open", () => {
+    const messages = turnMessages({
+      text: "",
+      mode: "direct",
+      from: lantern,
+      company: [{ author: "Lantern · Mai", text: "Hello!", direct: true }],
+    });
+    expect(messages.map((m) => [m.role, m.original ?? false])).toEqual([
+      ["Company", false],
+    ]);
   });
 
   it("keeps Iris's own answer apart from any Company, with its buttons", () => {

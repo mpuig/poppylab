@@ -176,6 +176,13 @@ export const PAGE_LINES = {
     ca: () => "Contingut de l'empresa",
     fr: () => "Contenu de l'entreprise",
   }),
+  /** The fold over a Company's own words that a model's answer was made from. */
+  originalReply: line<Name>({
+    en: (p) => `See ${p.name}'s original reply`,
+    es: (p) => `Ver respuesta original de ${p.name}`,
+    ca: (p) => `Veure la resposta original de ${p.name}`,
+    fr: (p) => `Voir la réponse d'origine de ${p.name}`,
+  }),
   directBadge: line({
     en: () => `Direct, without ${agent()}`,
     es: () => `Directo, sin ${agent()}`,

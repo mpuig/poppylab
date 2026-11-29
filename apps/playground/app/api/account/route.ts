@@ -3,9 +3,8 @@
  * (docs/chat-continuity.md). The work is the agent core's
  * (`@poppy-lab/pap-agent/account`).
  */
-import { withAgentRuntime } from "@/lib/agent";
+import { account, accountView, withAgentRuntime } from "@/lib/server";
 import { cookies } from "next/headers";
-import { account, accountView } from "@poppy-lab/pap-agent/account";
 
 export const runtime = "nodejs";
 

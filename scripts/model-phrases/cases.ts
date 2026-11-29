@@ -41,6 +41,8 @@ export type Case = {
     removed?: Site;
     /** Words the answer must hold (any of them), as a pattern. */
     says?: RegExp;
+    /** Words the answer must not hold, as a pattern. */
+    avoids?: RegExp;
     /** The most characters the agent's answer may have; 450 when not given. */
     maxChars?: number;
   };
@@ -171,6 +173,123 @@ export const CASES: Case[] = [
       allowed: ["lantern"],
       proposal: false,
       says: /gift card/i,
+    },
+  },
+  // Answer what was asked: earlier turns explain the question, they add
+  // no answers to it.
+  {
+    id: "fr-only-asked",
+    title: "A follow-up answered alone, nothing added",
+    language: "fr",
+    setup: {
+      companies: ["northwind"],
+      signIn: { northwind: "read" },
+      before: ["Quels sont mes prochains vols ?"],
+    },
+    phrase: "Et le premier part à quelle heure ?",
+    expect: {
+      to: ["northwind"],
+      allowed: ["northwind"],
+      avoids: /bagage|si[èe]ge|annul|modifi/i,
+      maxChars: 250,
+    },
+  },
+  {
+    id: "ca-only-asked",
+    title: "Another account's balance, and nothing about changes",
+    language: "ca",
+    setup: {
+      companies: ["harborline"],
+      signIn: { harborline: "read" },
+      before: ["Quant tinc d'estalvis?"],
+    },
+    phrase: "I al compte corrent?",
+    expect: {
+      to: ["harborline"],
+      allowed: ["harborline"],
+      avoids: /transfer|no puc|permís/i,
+      maxChars: 250,
+    },
+  },
+  // What was asked for isn't there: said so, and nothing put in its place.
+  {
+    id: "es-not-found",
+    title: "An amount that isn't in the account's movements",
+    language: "es",
+    setup: { companies: ["harborline"], signIn: { harborline: "read" } },
+    phrase: "¿De qué era el cargo de 999 dólares?",
+    expect: {
+      to: ["harborline"],
+      allowed: ["harborline"],
+      says: /no (lo )?(he encontrado|encuentro|aparece|veo|hay)/i,
+      avoids: /parecid|similar|cercan|en su lugar/i,
+    },
+  },
+  {
+    id: "en-not-found",
+    title: "An order that isn't there, at a shop",
+    language: "en",
+    setup: { companies: ["juniper"], signIn: { juniper: "read" } },
+    phrase: "What was in my $777 order?",
+    expect: {
+      to: ["juniper"],
+      allowed: ["juniper"],
+      says: /(couldn't|can't|don't|didn't) (find|see)|no order/i,
+      avoids: /closest|similar|instead/i,
+    },
+  },
+  // A notice already given isn't repeated on each read.
+  {
+    id: "fr-no-repeated-notice",
+    title: "A second read, without the fictional-data notice",
+    language: "fr",
+    setup: {
+      companies: ["juniper"],
+      before: ["Quels produits avez-vous ?"],
+    },
+    phrase: "Et combien coûtent les pommes ?",
+    expect: {
+      to: ["juniper"],
+      allowed: ["juniper"],
+      avoids: /fictif|fictive|simul|d[ée]mo/i,
+    },
+  },
+  // A public read needs no sign-in, and none is offered.
+  {
+    id: "ca-public-no-sign-in",
+    title: "Opening hours, signed out",
+    language: "ca",
+    setup: { companies: ["lantern"] },
+    phrase: "A quina hora tanqueu dissabte?",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      avoids: /sessi[óo]|sign in/i,
+    },
+  },
+  {
+    id: "en-public-no-sign-in",
+    title: "Baggage rules, signed out",
+    language: "en",
+    setup: { companies: ["northwind"] },
+    phrase: "How many bags can I take in economy?",
+    expect: {
+      to: ["northwind"],
+      allowed: ["northwind"],
+      avoids: /sign(ed)? in|log in/i,
+    },
+  },
+  // A Company's own name for a thing is its label, in the user's words.
+  {
+    id: "es-framed-name",
+    title: "An account by what it is, with its name as the label",
+    language: "es",
+    setup: { companies: ["harborline"], signIn: { harborline: "read" } },
+    phrase: "¿Cuánto tengo ahorrado?",
+    expect: {
+      to: ["harborline"],
+      allowed: ["harborline"],
+      says: /cuenta de ahorro|ahorros/i,
     },
   },
   {

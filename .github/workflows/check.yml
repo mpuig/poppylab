@@ -62,7 +62,8 @@ jobs:
   # The playground's Cloudflare bundle, as deploy:worker would upload it:
   # the OpenNext build and the secret scan. Nothing is deployed and the job
   # has no secrets, so the scan finds no local values to look for; it still
-  # fails on any .env*, .dev.vars* or .poppy file inside the bundle.
+  # fails on any .env*, .dev.vars* or .poppy file inside the bundle. Then
+  # its size, compressed as Cloudflare counts it, against a budget.
   worker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -77,6 +78,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @poppy-lab/playground build:worker
+      - run: pnpm --filter @poppy-lab/playground check:worker-size
   # The browser scenario (`pnpm e2e`): one long conversation in Chromium, in
   # the real playground, against the local Companies and a scripted model,
   # with no network, keys or Turnstile. Not a required check. A failure

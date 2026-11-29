@@ -77,6 +77,7 @@ describe("a conversation restored from its transcript", () => {
     const messages = historyToMessages(
       JSON.parse(JSON.stringify(shownTranscript(run))),
     ).map(({ from: _from, ...message }) => message);
+    // A demo answer says the reply is shown above it: the order stays.
     expect(messages).toEqual([
       { role: "You", text: "My order never arrived" },
       { role: "Company", author: agent, text: "Sorry to hear that." },

@@ -9,7 +9,12 @@ import {
   type ProtocolEntry,
 } from "@poppy-lab/pap-agent/protocol-log";
 import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
-import type { Choice, CompanyRef, Message } from "./companies";
+import {
+  answerFirst,
+  type Choice,
+  type CompanyRef,
+  type Message,
+} from "./companies";
 
 /** An Inspector line, and the Company the request was for. */
 export type PageLine = ProtocolEntry & { from?: CompanyRef };
@@ -105,7 +110,9 @@ export function turnMessages(data: ChatAnswer): Message[] {
   const from = data.from ? { from: data.from } : {};
   // "iris" is what a server before the rename called it (`OLD_OWN_MODE`).
   const own = data.mode === "own" || data.mode === OLD_OWN_MODE;
-  return [
+  // Iris's answer first; the Company's own messages it was made from
+  // folded after it (`answerFirst`).
+  return answerFirst([
     ...(data.before ? [{ role: "Own" as const, text: data.before }] : []),
     ...(data.company ?? []).map((entry): Message => ({
       role: "Company",
@@ -159,7 +166,7 @@ export function turnMessages(data: ChatAnswer): Message[] {
           },
         ]
       : []),
-  ];
+  ]);
 }
 
 /**

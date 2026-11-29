@@ -23,6 +23,14 @@ export function openAsk(run: Run, now = Date.now()): OpenAsk | undefined {
   if (asking && "invitation" in asking)
     return { invitation: asking.invitation };
   if (asking && "signout" in asking) return { signout: asking.signout };
+  if (asking && "connect" in asking)
+    return {
+      connecting: {
+        origin: originOf({ url: asking.connect.company }),
+        name: asking.connect.name,
+      },
+    };
+  if (asking && "together" in asking) return { together: asking.together.also };
   if (run.removing)
     return run.removing.connect
       ? { swapping: run.removing.remove }

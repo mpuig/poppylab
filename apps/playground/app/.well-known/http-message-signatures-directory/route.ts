@@ -1,10 +1,10 @@
-import { withAgentIdentity } from "@/lib/agent-identity";
-import { operatorDirectoryResponse } from "@poppy-lab/pap-client";
 import {
   configuredAgentOrigin,
+  operatorDirectoryResponse,
   operatorKey,
-} from "@poppy-lab/pap-agent/runtime";
-import { publicMode } from "@poppy-lab/pap-agent/deployment";
+  publicMode,
+  withAgentIdentity,
+} from "@/lib/server";
 export const dynamic = "force-dynamic";
 /**
  * §5.3, Web Bot Auth §5.5: the operator key directory that the agent's

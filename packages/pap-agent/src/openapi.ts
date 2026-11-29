@@ -306,6 +306,8 @@ function buildSchemas(): Record<string, Schema> {
           "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision; `signin` tells the client to call `POST /api/v1/conversations/{id}/sign-ins`; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
         oneOfByKey: {
           company: "Selects an already-connected Company by origin.",
+          together:
+            "Selects several connected Companies by origin (2 to 3, each once), the turn's own last: the answer to the agent asking whether to look at another Company too. The request that waited is asked of all of them.",
           connect: "Connects a new Company by origin URL.",
           remove: "Disconnects the listed Company origins.",
           keep: "Keeps the listed Company origins: the answer to the agent's question whether to remove them, or to remove one to make room for another.",
