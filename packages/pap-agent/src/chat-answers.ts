@@ -656,15 +656,16 @@ export async function answerQuestion(
       return accountWords(turn, command, said);
     }
   }
-  // "It was done", "it wasn't done": what the User found out about an
-  // approval whose outcome is unknown (Operations v3 §7).
-  const outcome = saysOutcome(written);
-  if (outcome && unknownOutcomes(run, body.company).length) {
-    dropResume(run, open);
-    return settleInWords(turn, caller, outcome, said, body.company);
-  }
   const answered = await answerOpen(turn, request, open, caller, said);
   if (answered || turn.asked !== message) return answered;
+  // "It was done", "it wasn't done": what the User found out about an
+  // approval whose outcome is unknown (Operations v3 §7). Only with no
+  // question of the agent's open: a reply is its question's first ("done"
+  // to a sign-in is about the sign-in), and settling an outcome can't be
+  // taken back. The card's buttons say it with no question about which.
+  const outcome = open ? undefined : saysOutcome(written);
+  if (outcome && unknownOutcomes(run, body.company).length)
+    return settleInWords(turn, caller, outcome, said, body.company);
   // A decision in so many words on a proposal that waits, with no
   // question about it open: read the same way, before any model.
   const read = typedDecision(run, undefined, written, turn.lab);

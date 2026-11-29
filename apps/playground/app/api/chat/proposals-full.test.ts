@@ -5,7 +5,7 @@
  * approval. The real chat route and runtime; only the network and the
  * model are replaced, and the model is a script that calls the tool.
  */
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
@@ -90,8 +90,10 @@ const unknownOutcomes = () =>
 
 const id = "run_proposals_full_0001";
 let visitor = "";
+/** The conversation as stored (`seedRun`): what a test sets is stored. */
+let seeded: Run;
 beforeEach(async () => {
-  const run: Run = {
+  const run: Run = (seeded = {
     protocol: "1.0",
     visitor: "",
     expires: Date.now() + 3600000,
@@ -99,7 +101,7 @@ beforeEach(async () => {
     busy: false,
     history: [],
     connections: [connected(shop, "Juniper Market", "poppy:read poppy:write")],
-  };
+  });
   run.connections[0]!.dpop = (await createIdentity()).privateKey;
   run.connections[0]!.operations = unknownOutcomes();
   visitor = await seedRun("p".repeat(43), id, run);
@@ -246,8 +248,19 @@ it("records that one was done, as the User's word, and refuses to settle it twic
 });
 
 it("takes it in words when one approval's outcome is unknown, and asks for the card when several are", async () => {
-  // The conversation is in Spanish.
+  // The conversation is in Spanish. The turn that failed leaves Iris's
+  // question whether to try it again open.
   await chat("añade una bolsa de naranjas a la cesta, por favor");
+  expect(seeded.asking).toHaveProperty("retry");
+  // With a question open, words go to it first, and then on as a message:
+  // never an outcome, which can't be taken back.
+  model.mockReset().mockResolvedValue("Juniper Market says hello.");
+  expect((await chat("No, no se hizo")).answer.text).toBe(
+    "Juniper Market says hello.",
+  );
+  expect(
+    Object.values(await stored()).every((op) => op.state === "uncertain"),
+  ).toBe(true);
   model.mockClear();
   // Several: the words don't say which, so nothing is recorded.
   const which = await chat("No, no se hizo");
@@ -269,4 +282,64 @@ it("takes it in words when one approval's outcome is unknown, and asks for the c
   });
   // No model was asked about any of it.
   expect(model).not.toHaveBeenCalled();
+});
+
+describe("words for an outcome while another question of Iris's is open", () => {
+  /** One approval at Juniper whose outcome is unknown, and nothing else. */
+  const oneUnknown = () => {
+    seeded.connections[0]!.operations = {
+      op_sent_0: unknownOutcomes().op_sent_0!,
+    };
+  };
+  // Whatever the model makes of the words, it proposes nothing here.
+  const answersInWords = () =>
+    model.mockReset().mockResolvedValue("Juniper Market says hello.");
+
+  it.each(["done", "ya está hecho", "c'est fait"])(
+    "takes %j as a reply to the sign-in question, never as the outcome",
+    async (words) => {
+      oneUnknown();
+      answersInWords();
+      seeded.asking = { signin: { company: shop, access: "write" } };
+      const reply = await chat(words);
+      expect(reply.status).toBe(200);
+      expect(reply.answer.text ?? "").not.toMatch(
+        /Noted|Anotado|C'est noté|Anotat/,
+      );
+      // Still unknown: Retry stays the way to find out.
+      expect((await stored()).op_sent_0).toMatchObject({
+        state: "uncertain",
+        approval: { reference: "a0" },
+      });
+      expect((await stored()).op_sent_0).not.toHaveProperty("userSaid");
+    },
+  );
+
+  it("takes it as a reply to the question whether to go on, never as the outcome", async () => {
+    oneUnknown();
+    answersInWords();
+    seeded.connections[0]!.resume = {
+      asked: "add a bag of oranges",
+      access: "write",
+      at: Date.now(),
+    } as NonNullable<Run["connections"][0]["resume"]>;
+    seeded.asking = { resume: shop };
+    const reply = await chat("done");
+    expect(reply.status).toBe(200);
+    expect(reply.answer.text ?? "").not.toMatch(/Noted/);
+    expect((await stored()).op_sent_0).toMatchObject({ state: "uncertain" });
+    expect((await stored()).op_sent_0).not.toHaveProperty("userSaid");
+  });
+
+  it("takes the same words as the outcome once no question is open", async () => {
+    oneUnknown();
+    answersInWords();
+    const reply = await chat("done");
+    expect(reply.answer.text).toMatch(/^Noted: you checked and .* was done\./);
+    expect((await stored()).op_sent_0).toMatchObject({
+      state: "succeeded",
+      userSaid: { outcome: "done" },
+    });
+    expect(model).not.toHaveBeenCalled();
+  });
 });
