@@ -11,6 +11,7 @@ import {
 import type { Message } from "./companies";
 import { companyFromView, type Operation } from "./company-state";
 import {
+  autoGoOn,
   liveChoices,
   openQuestion,
   signInAnswer,
@@ -141,6 +142,50 @@ describe("what needs no model, and so no browser check", () => {
     expect(typedWithoutModel("what does it cost?", asked)).toBe(false);
     expect(typedWithoutModel("yes", known([signInQuestion]))).toBe(true);
     expect(typedWithoutModel("tell me a joke", known())).toBe(false);
+  });
+
+  it("a decline that asks for more besides needs the model, after the decision", () => {
+    const asked = known([approvalQuestion()], [op()]);
+    expect(
+      typedWithoutModel("no, only this week, keep the weekly day", asked),
+    ).toBe(false);
+  });
+
+  it("a decision in so many words, or a thanks with nothing waiting, needs none", () => {
+    expect(
+      typedWithoutModel("reject the pending change", known([], [op()])),
+    ).toBe(true);
+    expect(typedWithoutModel("yes", known([], [op()]))).toBe(false);
+    expect(typedWithoutModel("thanks!", known())).toBe(true);
+    expect(typedWithoutModel("thanks!", known([], [op()]))).toBe(false);
+  });
+});
+
+describe("going on by itself after a read's sign-in", () => {
+  const resume = { label: "Yes, go on", answer: { resume: lantern } };
+  it("sends the answer when Iris said it goes on, and not when it asks", () => {
+    expect(
+      autoGoOn([
+        {
+          role: "assistant",
+          content:
+            "I can read Lantern Noodle Bar now. Going on with “my orders”.",
+          goOn: { request: "my orders", until: 1, auto: true },
+          choices: [resume],
+        },
+      ]),
+    ).toEqual({ resume: lantern });
+    expect(
+      autoGoOn([
+        {
+          role: "assistant",
+          content: "Shall I go on?",
+          goOn: { request: "x", until: 1 },
+          choices: [resume],
+        },
+      ]),
+    ).toBeUndefined();
+    expect(autoGoOn(undefined)).toBeUndefined();
   });
 });
 

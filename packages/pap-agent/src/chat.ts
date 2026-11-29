@@ -22,6 +22,8 @@ import {
   askAfter,
   before,
   freshProposals,
+  askAboutBrought,
+  keepRequest,
   withoutModel,
 } from "./chat-answers";
 import { checkChatBody } from "./chat-body";
@@ -258,6 +260,7 @@ async function reply(
   let visitor: string | undefined;
   let free: FreeTurn | undefined;
   let turnTag: symbol | undefined;
+  let heldTurn: HeldTurn | undefined;
   try {
     const request = checkChatBody(await input.read(), caller);
     if ("refused" in request) return request.refused;
@@ -447,6 +450,7 @@ async function reply(
     const turn: HeldTurn = {
       scope,
       conversation: run,
+      id: held.id,
       lab,
       provider,
       modelConfig,
@@ -456,6 +460,7 @@ async function reply(
       also: [],
       stream: input.stream,
     };
+    heldTurn = turn;
     // The User's answer to that question, read before any model or rule
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
@@ -605,14 +610,34 @@ async function reply(
       const need = at ? needOfError(at, error) : undefined;
       const consent = at && need ? consentFor(at, need) : undefined;
       if (at && consent)
-        at.resume = {
-          asked: scope.retry.asked.slice(0, 2000),
-          access: consent.access,
-          at: Date.now(),
-          ...(consent.scopes ? { scopes: consent.scopes } : {}),
-        };
+        keepRequest(
+          scope.run,
+          at,
+          scope.retry.asked,
+          consent,
+          false,
+          heldTurn?.lab,
+        );
     }
-    return failedTurn(error, scope);
+    // Proposals the turn brought before it failed are shown and asked
+    // about all the same: none waits that the User hasn't seen.
+    const brought =
+      heldTurn && scope.before
+        ? askAboutBrought(heldTurn, scope.before)
+        : undefined;
+    const failed = failedTurn(error, scope);
+    return brought && failed.body && typeof failed.body === "object"
+      ? {
+          ...failed,
+          body: {
+            ...failed.body,
+            question: brought,
+            proposals: brought.proposals,
+            // For the cards: the turn's Company's proposals as they are.
+            operations: Object.values(scope.connection?.operations ?? {}),
+          },
+        }
+      : failed;
   } finally {
     const { run, connection, parts, context, proposals, did, knewLost } = scope;
     // Whose accounts what the turn did could hold: in a turn with several

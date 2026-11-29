@@ -8,7 +8,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const acted = vi.hoisted(() => vi.fn());
 vi.mock("./account", () => ({ actOn: acted }));
-import { answerQuestion, type Asking } from "./chat-answers";
+vi.mock("./deployment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./deployment")>()),
+  isAccountCompany: () => true,
+}));
+import {
+  answerQuestion,
+  askNeed,
+  askToResume,
+  keepRequest,
+  withoutModel,
+  type Asking,
+} from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
 import type { HeldTurn } from "./chat-turn";
 import type { Answer } from "./company-commands";
@@ -114,6 +125,15 @@ beforeEach(() => {
   acted.mockReset();
   acted.mockImplementation(
     async (run: Run, connection: Run["connections"][number], body) => {
+      if (body.action === "signin")
+        return {
+          status: 200,
+          body: {
+            url: `${connection.url}/oauth/authorize?state=s1`,
+            consentVersion: 0,
+          },
+          headers: {},
+        };
       const op = connection.operations![body.id as string]!;
       op.state = body.action === "approve" ? "succeeded" : "declined";
       return { status: 200, body: { operation: op, trace: [] }, headers: {} };
@@ -387,5 +407,506 @@ describe("answers and lines in the conversation's language", () => {
       caller,
     );
     expect(acted.mock.calls[0]![2]).toMatchObject({ company: bank });
+  });
+});
+
+const shop = "https://shop.example";
+const weekly = (): Operation => ({
+  operation_id: "op_day",
+  revision: "d1",
+  state: "proposed",
+  expires_at: later(),
+  terms: {
+    kind: "delivery",
+    delivery_id: "delivery_001",
+    from: "Thursday",
+    to: "Saturday",
+    fee_cents: 0,
+    currency: "USD",
+  },
+  request: { url: `${shop}/api/account/delivery-change`, body: {} },
+});
+const spanish = (run: Run): Run => ({ ...run, language: "es" });
+
+describe("a decision typed while a proposal waits", () => {
+  it.each([
+    "rechaza el cambio semanal pendiente",
+    "no lo quiero",
+    "cancela la propuesta de Juniper",
+  ])(
+    "declines it on %j with no question open, before any model",
+    async (typed) => {
+      const op = weekly();
+      const run = spanish(conversation([shop, "Juniper Market", op]));
+      expect(
+        withoutModel(run, requestOf(typed), undefined, [], () => false),
+      ).toBe(true);
+      const answered = await answerQuestion(
+        turnOf(run, typed),
+        requestOf(typed),
+        undefined,
+        caller,
+      );
+      expect(acted.mock.calls[0]![2]).toMatchObject({
+        action: "decline",
+        id: "op_day",
+        revision: "d1",
+        input: "typed",
+      });
+      expect(textOf(answered)).toBe(
+        "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+      );
+    },
+  );
+
+  it("approves in so many words, and leaves a bare yes or a plain request alone", async () => {
+    const run = conversation([bank, "Harborline Bank", transfer()]);
+    // The User saw its card, with Iris's question, earlier.
+    run.transcript = [
+      {
+        role: "assistant",
+        content: "Harborline Bank wants to move $500.00. Shall I approve it?",
+        proposals: [ref(bank, transfer())],
+      },
+      { role: "user", content: "what else is there?" },
+    ];
+    for (const message of ["yes", "ok", "show me my transfers"])
+      expect(
+        await answerQuestion(
+          turnOf(run, message),
+          requestOf(message),
+          undefined,
+          caller,
+        ),
+      ).toBeUndefined();
+    expect(acted).not.toHaveBeenCalled();
+    await answerQuestion(
+      turnOf(run, "approve the transfer"),
+      requestOf("approve the transfer"),
+      undefined,
+      caller,
+    );
+    expect(acted.mock.calls[0]![2]).toMatchObject({
+      action: "approve",
+      company: bank,
+    });
+  });
+
+  it("approves in words only terms the User was shown, and otherwise shows them and asks", async () => {
+    const op = transfer();
+    const run = conversation([bank, "Harborline Bank", op]);
+    // The card and question showed b1 ($500); a later turn that failed
+    // stored new terms, b2 ($9,000), and asked nothing.
+    run.transcript = [
+      {
+        role: "assistant",
+        content:
+          "Approve the transfer of $500.00 from Checking to Savings at Harborline Bank?",
+        proposals: [ref(bank, op)],
+        choices: [{ label: "Approve", answer: { approve: ref(bank, op) } }],
+      },
+    ];
+    op.revision = "b2";
+    op.terms!.amount_cents = 900000;
+    const answered = await answerQuestion(
+      turnOf(run, "approve the transfer"),
+      requestOf("approve the transfer"),
+      undefined,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(op.state).toBe("proposed");
+    // The current terms, with their card, and the question about them.
+    expect(textOf(answered)).toMatch(/\$9,000\.00/);
+    const reply = answered && "reply" in answered ? answered.reply : undefined;
+    expect((reply?.body as { proposals?: unknown }).proposals).toEqual([
+      ref(bank, op),
+    ]);
+    expect(run.asking).toEqual({ approve: [ref(bank, op)] });
+    // Now shown, a decision in words acts on it.
+    await answerQuestion(
+      turnOf(run, "approve the transfer"),
+      requestOf("approve the transfer"),
+      undefined,
+      caller,
+    );
+    expect(acted.mock.calls[0]![2]).toMatchObject({
+      action: "approve",
+      revision: "b2",
+    });
+  });
+
+  it.each([
+    "approve it?",
+    "¿lo apruebo?",
+    "accept it?",
+    "apruebo la transferencia?",
+  ])("never takes a question as a decision: %j", async (typed) => {
+    const run = conversation([bank, "Harborline Bank", transfer()]);
+    run.transcript = [
+      {
+        role: "assistant",
+        content: "Shall I approve it?",
+        proposals: [ref(bank, transfer())],
+      },
+    ];
+    expect(
+      await answerQuestion(
+        turnOf(run, typed),
+        requestOf(typed),
+        undefined,
+        caller,
+      ),
+    ).toBeUndefined();
+    // With the question open, too.
+    for (const asked of ["approve?", "¿apruebo?", "yes?", "ok?", "sí?"])
+      expect(
+        await answerQuestion(
+          turnOf(run, asked),
+          requestOf(asked),
+          {
+            approve: [ref(bank, transfer())],
+          },
+          caller,
+        ),
+      ).toBeUndefined();
+    expect(acted).not.toHaveBeenCalled();
+  });
+
+  it("never takes whom to be as part of an approval", async () => {
+    const op = weekly();
+    const run = conversation([shop, "Juniper Market", op]);
+    for (const typed of [
+      "approve as one-off",
+      "approve as modified",
+      "yes, as before",
+    ])
+      expect(
+        await answerQuestion(
+          turnOf(run, typed),
+          requestOf(typed),
+          {
+            approve: [ref(shop, op)],
+          },
+          caller,
+        ),
+      ).toBeUndefined();
+    expect(acted).not.toHaveBeenCalled();
+  });
+
+  it("declines nothing on a no to the unsure question once the terms changed", async () => {
+    const op = weekly();
+    const run = conversation([shop, "Juniper Market", op]);
+    await answerQuestion(
+      turnOf(run, "wait, make it Tuesday instead"),
+      requestOf("wait, make it Tuesday instead"),
+      { approve: [ref(shop, op)] },
+      caller,
+    );
+    expect(run.asking).toHaveProperty("correction");
+    op.revision = "d2";
+    await answerQuestion(
+      turnOf(run, "no"),
+      requestOf("no"),
+      run.asking,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(op.state).toBe("proposed");
+  });
+
+  it("says the rest wasn't asked when the decline can't go on", async () => {
+    const op = weekly();
+    const run = conversation([shop, "Juniper Market", op]);
+    const open: Asking = { approve: [ref(shop, op)] };
+    op.revision = "d2";
+    const turn = turnOf(run, "no, only this week please");
+    const answered = await answerQuestion(
+      turn,
+      requestOf("no, only this week please"),
+      open,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(answered)).toContain(
+      "I haven't asked about “only this week please”",
+    );
+  });
+
+  it("asks which when several wait and the words don't say", async () => {
+    const run = conversation(
+      [shop, "Juniper Market", weekly()],
+      [bank, "Harborline Bank", transfer()],
+    );
+    const answered = await answerQuestion(
+      turnOf(run, "reject the pending proposal"),
+      requestOf("reject the pending proposal"),
+      undefined,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(answered)).toMatch(/^Which one do you want to decline/);
+    expect(run.asking).toMatchObject({ which: true });
+  });
+
+  it("declines first on a no that goes on, and asks the rest as a new request", async () => {
+    const op = weekly();
+    const run = spanish(conversation([shop, "Juniper Market", op]));
+    const typed = "no, solo esta semana, no cambies la entrega fija";
+    const request = requestOf(typed);
+    expect(
+      withoutModel(run, request, { approve: [ref(shop, op)] }, [], () => false),
+    ).toBe(false);
+    const turn = turnOf(run, typed);
+    const answered = await answerQuestion(
+      turn,
+      request,
+      { approve: [ref(shop, op)] },
+      caller,
+    );
+    // The turn goes on to the model, with the rest as its request.
+    expect(answered).toBeUndefined();
+    expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
+    expect(op.state).toBe("declined");
+    expect(turn.asked).toBe("solo esta semana, no cambies la entrega fija");
+    expect(turn.typed).toBeNull();
+    expect(turn.scope.did.before).toBe(
+      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+    );
+    // The User's words, then the decline, as the page shows them.
+    expect(run.transcript?.slice(-2).map((e) => e.content)).toEqual([
+      typed,
+      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+    ]);
+  });
+
+  it("asks once when unsure whether the words decline it, and does what the answer says", async () => {
+    const op = weekly();
+    const run = spanish(conversation([shop, "Juniper Market", op]));
+    const open: Asking = { approve: [ref(shop, op)] };
+    const asked = await answerQuestion(
+      turnOf(run, "espera, mejor el martes"),
+      requestOf("espera, mejor el martes"),
+      open,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(asked)).toBe(
+      "Entiendo que rechazas el cambio en Juniper Market y que quieres otra cosa: «mejor el martes». ¿Es así?",
+    );
+    // "sí": declined, then the request goes on.
+    const turn = turnOf(run, "sí");
+    expect(
+      await answerQuestion(turn, requestOf("sí"), run.asking, caller),
+    ).toBeUndefined();
+    expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
+    expect(turn.asked).toBe("mejor el martes");
+
+    // "no": nothing declined, and the proposal is asked about again.
+    acted.mockClear();
+    const kept = weekly();
+    const again = spanish(conversation([shop, "Juniper Market", kept]));
+    await answerQuestion(
+      turnOf(again, "espera, mejor el martes"),
+      requestOf("espera, mejor el martes"),
+      { approve: [ref(shop, kept)] },
+      caller,
+    );
+    const no = await answerQuestion(
+      turnOf(again, "no"),
+      requestOf("no"),
+      again.asking,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(kept.state).toBe("proposed");
+    expect(textOf(no)).toMatch(
+      /^De acuerdo, no he rechazado nada: el cambio en Juniper Market sigue esperando\./,
+    );
+    expect(again.asking).toEqual({ approve: [ref(shop, kept)] });
+  });
+});
+
+describe("a typed yes to a sign-in", () => {
+  it.each([
+    [
+      "es",
+      "sí",
+      "Abriendo Harborline Bank para iniciar sesión con acceso de solo lectura.",
+    ],
+    [
+      "en",
+      "yes please, go ahead",
+      "Opening Harborline Bank so you can sign in with read-only access.",
+    ],
+    [
+      "es",
+      "sí, como elena",
+      "Abriendo Harborline Bank para iniciar sesión con acceso de solo lectura.",
+    ],
+    [
+      "ca",
+      "d'acord, fes-ho",
+      "Obrint Harborline Bank per iniciar sessió amb accés de només lectura.",
+    ],
+  ] as const)(
+    "(%s) %j starts it, as the button does, at the first yes",
+    async (language, typed, said) => {
+      const run: Run = {
+        ...conversation(),
+        connections: [connected(bank, "Harborline Bank")],
+        language,
+      };
+      const open: Asking = { signin: { company: bank, access: "read" } };
+      const answered = await answerQuestion(
+        turnOf(run, typed),
+        requestOf(typed),
+        open,
+        caller,
+      );
+      expect(acted.mock.calls[0]![2]).toEqual({
+        action: "signin",
+        company: bank,
+        access: "read",
+      });
+      const body = (
+        answered && "reply" in answered ? answered.reply.body : {}
+      ) as { text?: string; signIn?: unknown; choices?: unknown };
+      expect(body.text).toBe(said);
+      // What an app opens at once: the same as the button's.
+      expect(body.signIn).toEqual({
+        company: bank,
+        access: "read",
+        url: `${bank}/oauth/authorize?state=s1`,
+      });
+      expect(JSON.stringify(body)).not.toMatch(/button|botón|botó|bouton/i);
+    },
+  );
+});
+
+describe("an acknowledgement with nothing waiting", () => {
+  it.each([
+    ["es", "gracias", "De nada."],
+    ["es", "vale", "De acuerdo. Aquí estoy si necesitas algo más."],
+    ["en", "perfect, thanks", "You're welcome."],
+    [
+      "fr",
+      "parfait",
+      "D'accord. Je reste là si vous avez besoin d'autre chose.",
+    ],
+  ] as const)("(%s) answers %j itself", async (language, typed, said) => {
+    const run = { ...conversation(), language } as Run;
+    run.connections = [connected(food, "Lantern Noodle Bar")];
+    expect(
+      withoutModel(run, requestOf(typed), undefined, [], () => false),
+    ).toBe(true);
+    const answered = await answerQuestion(
+      turnOf(run, typed),
+      requestOf(typed),
+      undefined,
+      caller,
+    );
+    expect(textOf(answered)).toBe(said);
+  });
+
+  it("leaves it to the model when something waits, or the model just asked", async () => {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    expect(
+      await answerQuestion(
+        turnOf(run, "ok"),
+        requestOf("ok"),
+        undefined,
+        caller,
+      ),
+    ).toBeUndefined();
+    const asked = conversation();
+    asked.connections = [connected(food, "Lantern Noodle Bar")];
+    asked.transcript = [
+      { role: "assistant", content: "Shall I check the menu for Sunday?" },
+    ];
+    expect(
+      await answerQuestion(
+        turnOf(asked, "ok"),
+        requestOf("ok"),
+        undefined,
+        caller,
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("the request that waits for a sign-in", () => {
+  it("is the one that needed it, never a yes or a command", () => {
+    const run = conversation();
+    const c = connected(bank, "Harborline Bank");
+    run.connections = [c];
+    run.history = [
+      { role: "user", content: "¿cuánto tengo en la corriente?" },
+      { role: "assistant", content: "Necesito que inicies sesión." },
+      { role: "user", content: "sí" },
+    ];
+    askNeed(run, c, { kind: "signin" }, [], "sí");
+    expect(c.resume?.asked).toBe("¿cuánto tengo en la corriente?");
+    // No request to go back to: nothing waits, and the ask quotes none.
+    const alone = conversation();
+    const d = connected(bank, "Harborline Bank");
+    alone.connections = [d];
+    alone.history = [{ role: "user", content: "vale" }];
+    const question = askNeed(alone, d, { kind: "signin" }, [], "vale");
+    expect(d.resume).toBeUndefined();
+    expect(question?.text).not.toContain("vale");
+    // A turn that failed hasn't added its own "yes" to the context: the
+    // request is the one just before it, not an older one.
+    const failed = conversation();
+    const e = connected(bank, "Harborline Bank");
+    failed.connections = [e];
+    failed.history = [
+      { role: "user", content: "show my balance" },
+      { role: "assistant", content: "Shall I sign in?" },
+      { role: "user", content: "yes" },
+      { role: "assistant", content: "Your balance is $10." },
+      { role: "user", content: "move 50 to savings" },
+      { role: "assistant", content: "That needs write access. Ask for it?" },
+    ];
+    expect(keepRequest(failed, e, "yes", { access: "write" })).toBe(
+      "move 50 to savings",
+    );
+    // Neither a decision nor a command is a request to go on with.
+    for (const answer of ["approve the transfer", "sign in to Harborline"]) {
+      failed.history = [{ role: "user", content: answer }];
+      expect(keepRequest(failed, e, "sí", { access: "read" })).toBeUndefined();
+    }
+    // A read a tool stopped is kept as one, to go on with by itself.
+    askNeed(run, c, { kind: "signin", read: true }, [], "sí");
+    expect(c.resume).toMatchObject({
+      asked: "¿cuánto tengo en la corriente?",
+      read: true,
+    });
+  });
+
+  it("goes on by itself after a read's sign-in, and asks first only for a change", () => {
+    const run = { ...conversation(), language: "es" } as Run;
+    const c = connected(bank, "Harborline Bank", "poppy:read");
+    run.connections = [c];
+    c.resume = {
+      asked: "consulta mi saldo",
+      access: "read",
+      at: Date.now(),
+      read: true,
+    };
+    const said = askToResume(run, c);
+    expect(said?.text).toBe(
+      "Ya puedo consultar Harborline Bank. Sigo con «consulta mi saldo».",
+    );
+    expect(run.transcript?.at(-1)?.goOn).toMatchObject({ auto: true });
+
+    const write = { ...conversation(), language: "es" } as Run;
+    const w = connected(bank, "Harborline Bank", "poppy:read poppy:write");
+    write.connections = [w];
+    w.resume = { asked: "pasa 50 a ahorros", access: "write", at: Date.now() };
+    expect(askToResume(write, w)?.text).toBe(
+      "Ya has iniciado sesión en Harborline Bank. ¿Sigo con «pasa 50 a ahorros»?",
+    );
+    expect(write.transcript?.at(-1)?.goOn).not.toHaveProperty("auto");
   });
 });

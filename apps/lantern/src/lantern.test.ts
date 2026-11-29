@@ -119,6 +119,21 @@ it("changes a scheduled order only after approval, once, for the right customer"
   ).toBe(1);
 });
 
+it("refuses a change that leaves the order as it is, and proposes nothing", async () => {
+  const x = await setup();
+  const robin = await x.sign("robin", true);
+  const url = "/api/account/orders/ord_LNB2001/changes";
+  const same = await x.call(robin.access_token, "POST", url, {
+    slot_id: "sat-1230",
+  });
+  expect(same.statusCode).toBe(400);
+  expect(same.json()).toEqual({
+    error: "no_change",
+    message:
+      "Nothing to change: the order has this slot and these dishes already.",
+  });
+});
+
 it("performs an operation at most once; another revision gets the first response", async () => {
   const x = await setup();
   const elena = await x.sign("elena", true);

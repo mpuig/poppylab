@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import type { Session } from "@poppy-lab/pap-company";
+import { noChange, type Session } from "@poppy-lab/pap-company";
 import type { Propose } from "./customer-services.js";
 import { body } from "./request.js";
 export type Profile = { name: string; email: string; address: string };
@@ -74,6 +74,12 @@ export function profiles(
     try {
       const s = sessionFor(ctx),
         v = checked(s, data);
+      if (
+        (["name", "email", "address"] as const).every(
+          (k) => v.profile[k] === v.after[k],
+        )
+      )
+        return noChange("the profile has these details already");
       return propose(
         ctx,
         s,

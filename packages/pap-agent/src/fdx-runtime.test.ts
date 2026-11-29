@@ -366,6 +366,7 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
   expect(takeNeed(run)).toEqual({
     kind: "scopes",
     scopes: ["fdx:ACCOUNT_DETAILED"],
+    read: true,
   });
   expect(transport).not.toHaveBeenCalled();
   expect(trace.at(-1)).toBe(
@@ -453,6 +454,7 @@ it("turns the bank's insufficient_scope into the need it names, for the agent to
   expect(takeNeed(run)).toEqual({
     kind: "scopes",
     scopes: ["fdx:TRANSACTIONS"],
+    read: true,
   });
 });
 

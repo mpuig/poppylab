@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { typedAnswer } from "./company-commands";
+import { DEMO_EXAMPLES } from "./demo-examples";
 import {
+  acknowledgement,
   readApproval,
   SAYS_YES,
   tryAgain,
@@ -312,4 +314,313 @@ describe("answers in Spanish, Catalan and French", () => {
     "réessaie",
     "encore une fois",
   ])("reads %j as try again", (text) => expect(tryAgain(text)).toBe(true));
+});
+
+describe("a yes or no with words around it", () => {
+  it.each([
+    // A persona to sign in as, manners, "go ahead": still the yes.
+    ["sí, como elena", "yes"],
+    ["vale, adelante con eso", "yes"],
+    ["yes please, go ahead", "yes"],
+    ["d'acord, fes-ho", "yes"],
+    ["ok, as Marcus", "yes"],
+    ["oui, vas-y s'il te plaît", "yes"],
+    ["sure thing, go for it", "yes"],
+    ["claro, adelante por favor", "yes"],
+    ["d'accord, en tant que Léa", "yes"],
+    ["no, gracias", "no"],
+    ["nah, leave it", "no"],
+  ] as const)("reads %j as %s", (text, answer) => {
+    expect(yesOrNo(text, SAYS_YES.signin, [], { persona: true })).toBe(answer);
+  });
+
+  it.each([
+    // What follows is another request: a message, not the yes.
+    "sí, pero paga desde ahorros",
+    "yes, but pay from savings",
+    "d'acord, però des dels estalvis",
+    "oui, mais depuis l'épargne",
+    "sí, como elena y luego enséñame la cesta",
+    "yes as soon as you check the fee",
+  ])("leaves %j as a message", (text) => {
+    expect(yesOrNo(text, SAYS_YES.signin)).toBeUndefined();
+  });
+});
+
+describe("acknowledgement", () => {
+  it.each([
+    ["ok", "ok"],
+    ["vale", "ok"],
+    ["Perfecto.", "ok"],
+    ["got it, thanks", "thanks"],
+    ["gracias", "thanks"],
+    ["moltes gràcies!", "thanks"],
+    ["merci beaucoup", "thanks"],
+    ["d'accord, merci", "thanks"],
+    ["genial", "ok"],
+  ] as const)("reads %j", (text, kind) => {
+    expect(acknowledgement(text)).toBe(kind);
+  });
+  it.each([
+    "ok, show me my orders",
+    "gracias, ¿y mi saldo?",
+    "no",
+    "perfecto, cámbialo al sábado",
+  ])("leaves %j as a message", (text) => {
+    expect(acknowledgement(text)).toBeUndefined();
+  });
+});
+
+describe("a decision on a proposal, in other words", () => {
+  const delivery: Named = {
+    names: ["Juniper Market", "Juniper"],
+    noun: "change",
+  };
+  const transfer: Named = {
+    names: ["Harborline Bank"],
+    cents: 50000,
+    noun: "transfer",
+  };
+
+  it.each([
+    "rechaza el cambio semanal pendiente",
+    "no lo quiero",
+    "cancela la propuesta de Juniper",
+    "reject the pending change",
+    "I don't want it",
+    "je n'en veux pas",
+    "rebutja la proposta pendent",
+    "no, no la quiero, gracias",
+  ])("declines the one asked about on %j", (text) => {
+    expect(readApproval(text, [delivery])).toEqual({
+      decision: "decline",
+      picked: 0,
+    });
+  });
+
+  it.each([
+    ["rechaza el cambio semanal pendiente", [delivery], 0, "decline"],
+    ["no lo quiero", [delivery], 0, "decline"],
+    ["cancela la propuesta de Juniper", [delivery, transfer], 0, "decline"],
+    ["approve the transfer", [delivery, transfer], 1, "approve"],
+    ["sí, apruébalo", [delivery], 0, "approve"],
+    ["refuse the $500 transfer", [delivery, transfer], 1, "decline"],
+    ["annule la modification en attente", [delivery], 0, "decline"],
+  ] as const)(
+    "with no question open, takes %j as a decision aimed at a proposal",
+    (text, asked, picked, decision) => {
+      expect(
+        readApproval(text, asked, asked.length > 1, { unasked: true }),
+      ).toEqual({ decision, picked });
+    },
+  );
+
+  it.each([
+    "sí",
+    "no",
+    "ok",
+    "cancela",
+    "rechaza",
+    "cancela mi pedido de mañana",
+    "no, solo esta semana",
+    "approve",
+  ])("with no question open, leaves %j as a message", (text) => {
+    expect(
+      readApproval(text, [delivery], false, { unasked: true }),
+    ).toBeUndefined();
+  });
+
+  it("asks which when several wait and the decision doesn't say", () => {
+    expect(
+      readApproval(
+        "rechaza la propuesta pendiente",
+        [delivery, transfer],
+        true,
+        { unasked: true },
+      ),
+    ).toEqual({ unclear: "decline" });
+  });
+
+  it.each([
+    [
+      "no, solo esta semana, no cambies la entrega fija",
+      "solo esta semana, no cambies la entrega fija",
+    ],
+    [
+      "No. Only this week please, keep the weekly day",
+      "Only this week please, keep the weekly day",
+    ],
+    ["non, seulement cette semaine", "seulement cette semaine"],
+    ["mejor no, muévela solo el martes", "muévela solo el martes"],
+    ["cancela eso; quiero otra cosa distinta", "quiero otra cosa distinta"],
+  ])("declines first on %j, and leaves the rest as a request", (text, rest) => {
+    expect(readApproval(text, [delivery])).toEqual({
+      decision: "decline",
+      picked: 0,
+      rest,
+    });
+  });
+
+  it.each([
+    ["no solo esta semana", "no solo esta semana"],
+    ["espera, mejor el sábado", "mejor el sábado"],
+    ["wait, make it Tuesday instead", "make it Tuesday instead"],
+    ["attends, plutôt mardi", "plutôt mardi"],
+  ])("is unsure about %j, and keeps what would follow", (text, rest) => {
+    expect(readApproval(text, [delivery])).toEqual({
+      unsure: "decline",
+      picked: 0,
+      rest,
+    });
+  });
+
+  it("keeps a bare reference after a no as part of the answer", () => {
+    expect(
+      readApproval("no, not the Harborline one", [delivery, transfer], true),
+    ).toBeUndefined();
+    expect(readApproval("no, Juniper", [delivery, transfer], true)).toEqual({
+      decision: "decline",
+      picked: 0,
+    });
+  });
+});
+
+describe("what a typed decision never is (security review of #37)", () => {
+  const delivery: Named = {
+    names: ["Juniper Market", "Juniper"],
+    noun: "change",
+  };
+  const transfer: Named = {
+    names: ["Harborline Bank", "Harborline"],
+    cents: 50000,
+    noun: "transfer",
+  };
+  const other: Named = {
+    names: ["Northwind", "Northwind Energy"],
+    cents: 70000,
+    noun: "transfer",
+  };
+  const unasked = (text: string, asked: Named[] = [transfer]) =>
+    readApproval(text, asked, asked.length > 1, { unasked: true });
+  const asked = (text: string, list: Named[] = [transfer]) =>
+    readApproval(text, list, list.length > 1);
+
+  it.each([
+    "no apruebes la transferencia",
+    "aprobaría si fuera menos",
+    "don't approve",
+    "don't approve it",
+    "approve it? not sure",
+    "should I approve it?",
+    "approve the transfer of 5000",
+    "approve the transfer of $5,000",
+    "the bank says 'approve now'",
+    "Harborline says: approve the transfer",
+    "decline the delivery, approve the transfer",
+    "reject it and approve the other one",
+    "I don't approve it",
+    "nunca lo apruebes",
+    "no lo apruebes todavía",
+    "je n'approuve pas",
+    "approve later",
+    "approve it later",
+    "approve it tomorrow",
+    "approve it if it's under 400",
+    "approve it only if it's under 400",
+    "would you approve it?",
+    "can I approve it?",
+    "what if I approve it?",
+    "approve it or not?",
+    "approve it, or decline it?",
+  ])("never an approval with no question open: %j", (text) => {
+    const read = unasked(text, [delivery, transfer]);
+    expect(read && "decision" in read ? read.decision : undefined).not.toBe(
+      "approve",
+    );
+  });
+
+  it.each([
+    "¿lo apruebo?",
+    "approve it?",
+    "apruebo la transferencia?",
+    "l'approuve?",
+    "accept it?",
+  ])("a question is never a decision, with no question open: %j", (text) => {
+    expect(unasked(text)).toBeUndefined();
+  });
+
+  it.each(["approve?", "¿apruebo?", "yes?", "ok?", "sí?", "is it ok?"])(
+    "a question is never a decision, with one open: %j",
+    (text) => {
+      expect(asked(text)).toBeUndefined();
+    },
+  );
+
+  it("tells two of the same kind apart only by what tells them apart", () => {
+    const two = [transfer, other];
+    expect(unasked("approve the transfer", two)).toEqual({
+      unclear: "approve",
+    });
+    expect(unasked("approve it", two)).toEqual({ unclear: "approve" });
+    expect(unasked("approve", two)).toBeUndefined();
+    expect(unasked("approve the 500 transfer", two)).toEqual({
+      decision: "approve",
+      picked: 0,
+    });
+    expect(unasked("approve the $700 transfer", two)).toEqual({
+      decision: "approve",
+      picked: 1,
+    });
+  });
+
+  it.each([
+    "sí, como siempre",
+    "approve as modified",
+    "approve as weekly",
+    "yes as 400",
+    "yes, as before",
+    "approve as one-off",
+    "approve, as only this week",
+  ])("takes no qualifier on an approval: %j", (text) => {
+    expect(asked(text, [delivery])).toBeUndefined();
+  });
+
+  it("takes whom to be only after a yes to a sign-in", () => {
+    expect(yesOrNo("sí, como elena", SAYS_YES.signin)).toBeUndefined();
+    expect(
+      yesOrNo("sí, como elena", SAYS_YES.signin, [], { persona: true }),
+    ).toBe("yes");
+  });
+
+  it("needs every amount to be the one proposal's, read as people write them", () => {
+    expect(unasked("approve the 500 and 5000 transfers")).toEqual({
+      unclear: "approve",
+    });
+    expect(unasked("aprueba la de 500,50")).toEqual({ unclear: "approve" });
+    expect(unasked("approve the 1.000 transfer")).toEqual({
+      unclear: "approve",
+    });
+    expect(unasked("approve the transfer of 500,00")).toEqual({
+      decision: "approve",
+      picked: 0,
+    });
+    expect(unasked("approve the transfer of $1,000")).toEqual({
+      unclear: "approve",
+    });
+  });
+
+  it("never reads a demo example as a decision", () => {
+    const hits = DEMO_EXAMPLES.map((e) => e.text).filter(
+      (t) => unasked(t, [delivery, transfer]) || unasked(t, [delivery]),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it.each(["ok?", "vale?", "bien?", "gracias?", "perfect?"])(
+    "never acknowledges, or says yes, with a question: %j",
+    (text) => {
+      expect(acknowledgement(text)).toBeUndefined();
+      expect(yesOrNo(text)).toBeUndefined();
+    },
+  );
 });

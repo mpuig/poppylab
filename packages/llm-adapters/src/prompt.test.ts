@@ -131,6 +131,18 @@ describe("the model's instructions", () => {
       expect(tools).toContain(words);
   });
 
+  it("propose only what was asked, and leave a declined proposal settled", () => {
+    const tools = TOOL_USE.join(" ");
+    for (const words of [
+      "Propose only what was asked",
+      // The tool result `broader_than_asked` backs it in code.
+      "If the only change is broader than asked",
+      "ask before any permission or proposal",
+      "A declined proposal is settled",
+    ])
+      expect(tools).toContain(words);
+  });
+
   it("name the agent only as it is configured", () => {
     expect(systemPrompt()).not.toContain("Iris");
     expect(systemPrompt("Ada").startsWith("You are Ada,")).toBe(true);

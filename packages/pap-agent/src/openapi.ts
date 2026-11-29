@@ -404,6 +404,10 @@ function buildSchemas(): Record<string, Schema> {
         author: str("Company-provided author label, such as a support agent."),
         direct: bool("`true` when sent inside a Direct Conversation (§8.10)."),
         choices: array(ref("Choice"), "Quick-reply actions for the user."),
+        goOn: ref(
+          "Answer",
+          "The agent goes on by itself with the request this message names (a read the user asked for before signing in): send this answer with `answerChoice` as soon as the message is shown, without waiting for the user. It is also one of `choices`.",
+        ),
         links: array(string, "Safe HTTPS links surfaced by the turn."),
         steps: array(
           ref("AgentStep"),
@@ -560,6 +564,23 @@ function buildSchemas(): Record<string, Schema> {
           "`true` when earlier messages were withdrawn (for example after losing access or disconnecting a Company).",
         ),
         state: ref("ConversationState", "Full updated conversation state."),
+        signIn: object(
+          {
+            company: str("Company origin."),
+            access: { type: "string", enum: ["read", "write"] },
+            url: str(
+              "For an API session, the one-time link `startSignIn` gives, to open at once in an `ASWebAuthenticationSession` or browser sheet; for a browser, the Company's own page.",
+            ),
+            expiresAt: int(
+              "API sessions only: milliseconds since 1970; open the link before then.",
+            ),
+            endUrl: str(
+              "API sessions only: where the browser ends, with `?result=done` or `?result=failed`.",
+            ),
+          },
+          ["company", "access", "url"],
+          "The user said yes to a sign-in, typed or with its `signin` choice: the same as `startSignIn` gives. `signin.completed` follows on the events.",
+        ),
       },
       ["conversation", "messages", "replaced", "state"],
       "Result of a completed message or quick-reply turn.",

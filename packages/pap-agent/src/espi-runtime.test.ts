@@ -266,7 +266,11 @@ it("leads to sign-in signed out, and asks for a new sign-in without the scope or
     instruction: expect.stringContaining("asks the user for this itself"),
   });
   // The exact scope, for the agent's own question.
-  expect(takeNeed(run)).toEqual({ kind: "scopes", scopes: ["espi:usage"] });
+  expect(takeNeed(run)).toEqual({
+    kind: "scopes",
+    scopes: ["espi:usage"],
+    read: true,
+  });
   expect(await tools.espi_authorization!.execute({})).toMatchObject({
     error: "authorization_unknown",
   });

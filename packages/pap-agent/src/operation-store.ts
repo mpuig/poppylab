@@ -1,6 +1,24 @@
 import { originOf } from "./connections";
+import { changesNothing } from "./operation-presentation";
 import type { Connection, Operation } from "./runtime";
 import { validateOperation } from "./operation-validation";
+
+/**
+ * A proposal whose terms change nothing: its before is its after. It is
+ * never kept, so never shown to the User to approve.
+ */
+export class UnchangedProposal extends Error {
+  constructor() {
+    super("Proposal changes nothing");
+    this.name = "UnchangedProposal";
+  }
+}
+
+/** What the model is told when a proposal it asked for would change nothing. */
+export const unchangedResult = () => ({
+  status: "no_change",
+  note: "Nothing was proposed: these terms change nothing, since what they would set is already so. Don't ask for the same change again; tell the user it is already that way, or ask what they want instead.",
+});
 
 /**
  * Validates and stores an operation from approval_required (Operations v3).
@@ -27,6 +45,9 @@ export function recordOperation(
   if (previous?.state === "uncertain" && !answersApproval) return previous;
   if (Date.parse(clean.expires_at) <= Date.now())
     throw new Error("Invalid proposal response");
+  // Never a card that changes nothing: "from Thursday to Thursday".
+  if (changesNothing({ ...clean, state: "proposed" }))
+    throw new UnchangedProposal();
   // The same revision again (the model asked twice) keeps its approval, so
   // it goes out as first sent (§7), unless the Company declined it (§6:
   // never sent again). A new revision needs a new approval.

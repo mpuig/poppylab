@@ -2938,6 +2938,10 @@
             },
             "description": "Quick-reply actions for the user."
           },
+          "goOn": {
+            "$ref": "#/components/schemas/Answer",
+            "description": "The agent goes on by itself with the request this message names (a read the user asked for before signing in): send this answer with `answerChoice` as soon as the message is shown, without waiting for the user. It is also one of `choices`."
+          },
           "links": {
             "type": "array",
             "items": {
@@ -3228,6 +3232,40 @@
           "state": {
             "$ref": "#/components/schemas/ConversationState",
             "description": "Full updated conversation state."
+          },
+          "signIn": {
+            "type": "object",
+            "properties": {
+              "company": {
+                "type": "string",
+                "description": "Company origin."
+              },
+              "access": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "description": "For an API session, the one-time link `startSignIn` gives, to open at once in an `ASWebAuthenticationSession` or browser sheet; for a browser, the Company's own page."
+              },
+              "expiresAt": {
+                "type": "integer",
+                "description": "API sessions only: milliseconds since 1970; open the link before then."
+              },
+              "endUrl": {
+                "type": "string",
+                "description": "API sessions only: where the browser ends, with `?result=done` or `?result=failed`."
+              }
+            },
+            "required": [
+              "company",
+              "access",
+              "url"
+            ],
+            "description": "The user said yes to a sign-in, typed or with its `signin` choice: the same as `startSignIn` gives. `signin.completed` follows on the events."
           }
         },
         "required": [

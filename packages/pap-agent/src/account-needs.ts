@@ -32,8 +32,15 @@ import type { Connection } from "./run-types";
  * - `scopes`: signed in, without a permission the request needs; `scopes`
  *   are the ones the Company named, when it named them.
  */
-export type Need =
-  { kind: "signin" } | { kind: "again" } | { kind: "scopes"; scopes: string[] };
+export type Need = (
+  { kind: "signin" } | { kind: "again" } | { kind: "scopes"; scopes: string[] }
+) & {
+  /**
+   * The request only reads: once the User allows it, the agent goes on
+   * with it without asking again (`askToResume`).
+   */
+  read?: true;
+};
 
 /** The needs a turn learned of, by connection, until it asks about them. */
 const noted = new WeakMap<object, Need>();
@@ -47,12 +54,19 @@ export function noteNeed(connection: Connection, need: Need) {
   const was = noted.get(connection);
   const rank = (n: Need) =>
     n.kind === "again" ? 0 : n.kind === "signin" ? 1 : 2;
-  if (!was || rank(need) < rank(was)) noted.set(connection, need);
-  else if (was.kind === "scopes" && need.kind === "scopes")
-    noted.set(connection, {
-      kind: "scopes",
-      scopes: [...new Set([...was.scopes, ...need.scopes])],
-    });
+  const next: Need =
+    !was || rank(need) < rank(was)
+      ? { ...need }
+      : was.kind === "scopes" && need.kind === "scopes"
+        ? {
+            kind: "scopes",
+            scopes: [...new Set([...was.scopes, ...need.scopes])],
+          }
+        : { ...was };
+  // A read only while every request that needed it here was one.
+  if (need.read && (!was || was.read)) next.read = true;
+  else delete next.read;
+  noted.set(connection, next);
 }
 
 /** The need the turn learned of here, taken: it is asked about once. */

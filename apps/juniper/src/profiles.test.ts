@@ -80,6 +80,23 @@ async function setup(state: Commerce = { customers: {}, records: {} }) {
     },
   };
 }
+it("refuses a profile change that changes nothing", async () => {
+  const { app, post } = await setup();
+  try {
+    const current = (await app.inject("/api/account/profile")).json();
+    const r = await post("/api/account/profile-proposal", {
+      name: current.profile.name,
+      email: current.profile.email,
+      address: current.profile.address,
+      version: current.profile_version ?? 1,
+    });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toBe("no_change");
+  } finally {
+    await app.close();
+  }
+});
+
 it("keeps proposals separate, rejects stale profile confirmation and confirms a fresh version once", async () => {
   const { app, post, confirm } = await setup();
   try {

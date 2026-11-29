@@ -233,12 +233,18 @@ describe("the Juniper basket, signed in read only", () => {
     expect(shown.at(-1)).toMatchObject({ content: WRITE_ASK });
     expect(shown.at(-2)!.content).toContain("Ya tienes una bolsa");
 
-    // "sí": the consent page's button, with the change permission.
+    // "sí": the consent starts, as the button's does, with the change
+    // permission, and the answer carries Juniper's page to open.
     const yes = await say("sí");
     expect(model).toHaveBeenCalledTimes(1);
     expect(yes.answer.text).toBe(
-      "Abre la página de Juniper Market para dar el permiso para hacer cambios. Nunca veo tu contraseña.",
+      "Abriendo Juniper Market para dar el permiso para hacer cambios.",
     );
+    expect((yes.answer as { signIn?: unknown }).signIn).toEqual({
+      company: shop,
+      access: "write",
+      url: expect.stringContaining(`${shop}/oauth/authorize?`),
+    });
     expect((yes.answer as { choices?: unknown }).choices).toEqual([
       {
         label: "Pedir permiso de cambios en Juniper Market",
@@ -367,5 +373,169 @@ describe("the Juniper basket, signed in read only", () => {
     expect(typed.answer.text).toBe(
       "Your sign-in at Juniper Market already includes change permission. Each change still waits for your approval.",
     );
+  });
+});
+
+/** The conversation as the store keeps it, read and let go at once. */
+const stored = async () => {
+  const held = await acquireRun(visitor, id);
+  if (!held || held === "busy") throw new Error("No conversation");
+  await releaseRun(visitor, held);
+  return held.run;
+};
+const lastAsked = () =>
+  JSON.stringify(
+    (model.mock.calls.at(-1)![1] as Array<{ content: string }>).at(-1),
+  );
+
+describe("the User's words about a proposal that waits", () => {
+  it("declines it on a decision in so many words, with no question open and no model", async () => {
+    await conversation("poppy:read poppy:write");
+    addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
+    await say("añade una bolsa de naranjas");
+    // Another message: the question about it is no longer open.
+    model.mockImplementationOnce(async () => "Tu cesta tiene naranjas.");
+    await say("¿qué hay en mi cesta?");
+    const declined = await say("rechaza el cambio pendiente");
+    expect(model).toHaveBeenCalledTimes(2);
+    expect(declined.answer.text).toBe(
+      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+    );
+    const run = await stored();
+    expect(run.connections[0]!.operations!.op_oranges!.state).toBe("declined");
+  });
+
+  it("declines first on a no that asks for something else, and asks the model only the rest", async () => {
+    await conversation("poppy:read poppy:write");
+    addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
+    await say("añade una bolsa de naranjas");
+    model.mockImplementationOnce(
+      async () => "Vale, no toco la cesta. ¿Qué quieres para esta semana?",
+    );
+    const corrected = await say(
+      "no, solo esta semana, no cambies la cesta fija",
+    );
+    expect(model).toHaveBeenCalledTimes(2);
+    expect(lastAsked()).toContain("solo esta semana, no cambies la cesta fija");
+    expect(lastAsked()).not.toContain("no, solo");
+    expect((corrected.answer as { before?: string }).before).toBe(
+      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+    );
+    // The model is told the proposal no longer waits.
+    expect(JSON.stringify(model.mock.calls.at(-1)![1])).toContain(
+      "no longer waits",
+    );
+    const run = await stored();
+    expect(run.connections[0]!.operations!.op_oranges!.state).toBe("declined");
+    expect(corrected.answer.question).toBeUndefined();
+  });
+
+  it("answers a bare thanks itself when nothing waits", async () => {
+    await conversation();
+    const thanks = await say("gracias");
+    expect(model).not.toHaveBeenCalled();
+    expect(thanks.answer.text).toBe("De nada.");
+  });
+});
+
+describe("a turn that fails after a proposal came", () => {
+  it("shows the proposal and asks about it, so none waits unseen", async () => {
+    await conversation("poppy:read poppy:write");
+    model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
+      await tools.add_to_basket!.execute({ product: "oranges", quantity: 1 });
+      throw new Error("The model stopped");
+    });
+    const failed = await say("añade una bolsa de naranjas");
+    expect(failed.status).not.toBe(200);
+    const body = failed.answer as {
+      question?: { choices: Array<{ answer: Record<string, unknown> }> };
+      proposals?: unknown;
+    };
+    expect(body.question?.choices.map((c) => Object.keys(c.answer)[0])).toEqual(
+      ["approve", "decline"],
+    );
+    expect(body.proposals).toEqual([
+      { company: shop, proposal: "op_oranges", revision: "r1" },
+    ]);
+    // Kept with its card, for a reload and for what the User was shown.
+    const shown = await transcript();
+    expect(shown.at(-1)!.proposals).toEqual(body.proposals);
+  });
+});
+
+describe("the request a sign-in waits for", () => {
+  it("is the User's request, not the yes that answered the model's own question", async () => {
+    await conversation("");
+    // The model asks in its own words, with no tool.
+    model.mockImplementationOnce(
+      async () => "Necesito que inicies sesión. ¿Quieres hacerlo?",
+    );
+    await say("¿qué hay en mi cesta?");
+    // "sí": the model, now, asks for the sign-in with its tool.
+    model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
+      await tools.ask_user_for_access!.execute({ need: "sign_in" });
+      return "Inicia sesión en Juniper Market.";
+    });
+    const asked = await say("sí");
+    expect(asked.answer.question?.text).toContain("«¿qué hay en mi cesta?»");
+    expect(asked.answer.question?.text).not.toContain("«sí»");
+    const run = await stored();
+    expect(run.connections[0]!.resume?.asked).toBe("¿qué hay en mi cesta?");
+  });
+});
+
+describe("a change broader than the request", () => {
+  it("is never sent, and no permission is asked for, when the User meant one occurrence", async () => {
+    await conversation();
+    transport.mockImplementation(async (url) => {
+      const path = new URL(url).pathname;
+      if (path === "/poppy/openapi.json")
+        return {
+          ...api,
+          paths: {
+            ...api.paths,
+            "/api/account/delivery-change": {
+              post: {
+                operationId: "propose_delivery_change",
+                summary: "Propose a new day for the recurring weekly delivery.",
+                "x-poppy-proposal": true,
+                "x-poppy-change-scope": "recurring",
+                "x-poppy-scopes": ["poppy:read", "poppy:write"],
+                responses: { "403": { description: "approval_required" } },
+                requestBody: {
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        properties: { day: { type: "string" } },
+                        required: ["day"],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        };
+      return { items: [] };
+    });
+    let told: unknown;
+    model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
+      told = await tools.propose_delivery_change!.execute({
+        day: "Saturday",
+        user_asked_for: "one_occurrence",
+      });
+      return "Juniper Market solo me deja cambiar el día de todas las semanas. ¿Querías mover solo esta entrega?";
+    });
+    const answer = await say("mañana no estaré en casa");
+    expect(told).toMatchObject({ reason: "broader_than_asked" });
+    // Nothing went to Juniper, and Iris asks for no permission.
+    expect(transport.mock.calls.map(([url]) => url)).not.toContain(
+      `${shop}/api/account/delivery-change`,
+    );
+    expect(answer.answer.question).toBeUndefined();
+    const run = await stored();
+    expect(run.connections[0]!.resume).toBeUndefined();
+    expect(run.asking).toBeUndefined();
   });
 });
