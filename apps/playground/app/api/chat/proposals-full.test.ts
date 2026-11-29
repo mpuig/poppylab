@@ -347,3 +347,101 @@ describe("words for an outcome while another question of Iris's is open", () => 
     expect(model).not.toHaveBeenCalled();
   });
 });
+
+describe("the User's word on one of several unknown outcomes, through the model", () => {
+  /** Two approvals at Juniper whose outcome is unknown, and nothing else. */
+  const twoUnknown = () => {
+    const all = unknownOutcomes();
+    seeded.connections[0]!.operations = {
+      op_sent_0: all.op_sent_0!,
+      op_sent_1: all.op_sent_1!,
+    };
+  };
+  /** What the model's tool answered, and the tools it was offered. */
+  const recording = (input?: Record<string, unknown>) => {
+    const seen: { tools?: string[]; told?: unknown } = {};
+    model.mockReset().mockImplementation(async (_p, _m, tools: Tools) => {
+      seen.tools = Object.keys(tools);
+      if (input && tools.record_outcome)
+        seen.told = await tools.record_outcome.execute(input);
+      return "Noted.";
+    });
+    return seen;
+  };
+
+  it("names the changes and asks which one, then records the one the User names", async () => {
+    twoUnknown();
+    // A bare "it wasn't done": the words don't say which, so nothing yet.
+    const which = await chat("it wasn't done");
+    expect(which.answer.text).toMatch(
+      /^2 approvals have no known outcome yet: the .* at Juniper Market and the .* at Juniper Market\. .* Which change did you check, and was it done\?$/,
+    );
+    expect(which.answer.text).not.toMatch(/card|button|shown|below/i);
+    // "The second one": the model names it, and the code records it.
+    const seen = recording({ operation_id: "op_sent_1", outcome: "not_done" });
+    const said = await chat("the $1.01 one");
+    expect(said.status).toBe(200);
+    expect(seen.tools).toContain("record_outcome");
+    expect(seen.told).toMatchObject({ recorded: true, outcome: "not_done" });
+    const kept = await stored();
+    expect(kept.op_sent_1).toMatchObject({
+      state: "expired",
+      userSaid: { outcome: "not_done" },
+    });
+    expect(kept.op_sent_0).toMatchObject({ state: "uncertain" });
+    expect(kept.op_sent_0).not.toHaveProperty("userSaid");
+  });
+
+  it("refuses an operation whose outcome is known, as the card's button does", async () => {
+    twoUnknown();
+    Object.assign(seeded.connections[0]!.operations!.op_sent_0!, {
+      state: "succeeded",
+      result: { summary: "Done." },
+    });
+    const seen = recording({ operation_id: "op_sent_0", outcome: "not_done" });
+    await chat("the first one wasn't done after all");
+    expect(seen.told).toMatchObject({
+      recorded: false,
+      reason: "outcome_known",
+    });
+    expect((await stored()).op_sent_0).toMatchObject({ state: "succeeded" });
+    expect((await stored()).op_sent_0).not.toHaveProperty("userSaid");
+  });
+
+  it("finds an operation only in this conversation", async () => {
+    twoUnknown();
+    // Another conversation of the same User, with its own unknown outcome.
+    const other: Run = structuredClone(seeded);
+    other.connections[0]!.operations = {
+      op_elsewhere: {
+        ...unknownOutcomes().op_sent_2!,
+        operation_id: "op_elsewhere",
+      },
+    };
+    await seedRun("p".repeat(43), "run_proposals_full_0002", other);
+    const seen = recording({ operation_id: "op_elsewhere", outcome: "done" });
+    await chat("the other conversation's change was done");
+    expect(seen.told).toMatchObject({ recorded: false, reason: "not_found" });
+    const there = await readConversation(visitor, "run_proposals_full_0002");
+    expect(there!.connections[0]!.operations!.op_elsewhere).toMatchObject({
+      state: "uncertain",
+    });
+    expect(
+      Object.values(await stored()).every((op) => op.state === "uncertain"),
+    ).toBe(true);
+  });
+
+  it("is never offered while a question of Iris's is open, or with no unknown outcome", async () => {
+    twoUnknown();
+    seeded.asking = { signin: { company: shop, access: "write" } };
+    const asked = recording();
+    await chat("the first change went through");
+    expect(asked.tools ?? []).not.toContain("record_outcome");
+    seeded.connections[0]!.operations = {};
+    delete seeded.asking;
+    const none = recording();
+    await chat("what can you do?");
+    expect(none.tools).toBeDefined();
+    expect(none.tools).not.toContain("record_outcome");
+  });
+});

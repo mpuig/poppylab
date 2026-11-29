@@ -1336,16 +1336,16 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "whichOutcome": [
     {
-      "ca": "Hi ha 2 aprovacions sense resultat conegut: the $88.00 change i the $25.00 transfer. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Digues per a cada canvi per separat, on es mostra, si es va fer.",
-      "en": "2 approvals have no known outcome yet: the $88.00 change and the $25.00 transfer. Your words don't tell me which one you mean, so I've recorded nothing. Say for each change on its own, where it is shown, whether it was done.",
-      "es": "Hay 2 aprobaciones sin resultado conocido: the $88.00 change y the $25.00 transfer. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. Di para cada cambio por separado, donde se muestra, si se hizo.",
-      "fr": "2 approbations n'ont pas encore de résultat connu : the $88.00 change et the $25.00 transfer. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Dites pour chaque modification séparément, là où elle est affichée, si elle a été faite.",
+      "ca": "Hi ha 2 aprovacions sense resultat conegut: the $88.00 change i the $25.00 transfer. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
+      "en": "2 approvals have no known outcome yet: the $88.00 change and the $25.00 transfer. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
+      "es": "Hay 2 aprobaciones sin resultado conocido: the $88.00 change y the $25.00 transfer. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
+      "fr": "2 approbations n'ont pas encore de résultat connu : the $88.00 change et the $25.00 transfer. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
     },
     {
-      "ca": "Hi ha 5 aprovacions sense resultat conegut: the $88.00 change, the $25.00 transfer, x i 2 més. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Digues per a cada canvi per separat, on es mostra, si es va fer.",
-      "en": "5 approvals have no known outcome yet: the $88.00 change, the $25.00 transfer, x and 2 more. Your words don't tell me which one you mean, so I've recorded nothing. Say for each change on its own, where it is shown, whether it was done.",
-      "es": "Hay 5 aprobaciones sin resultado conocido: the $88.00 change, the $25.00 transfer, x y 2 más. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. Di para cada cambio por separado, donde se muestra, si se hizo.",
-      "fr": "5 approbations n'ont pas encore de résultat connu : the $88.00 change, the $25.00 transfer, x et 2 autres. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Dites pour chaque modification séparément, là où elle est affichée, si elle a été faite.",
+      "ca": "Hi ha 5 aprovacions sense resultat conegut: the $88.00 change, the $25.00 transfer, x i 2 més. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
+      "en": "5 approvals have no known outcome yet: the $88.00 change, the $25.00 transfer, x and 2 more. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
+      "es": "Hay 5 aprobaciones sin resultado conocido: the $88.00 change, the $25.00 transfer, x y 2 más. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
+      "fr": "5 approbations n'ont pas encore de résultat connu : the $88.00 change, the $25.00 transfer, x et 2 autres. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
     },
   ],
   "whichSignIn": [

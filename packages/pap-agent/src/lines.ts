@@ -1346,18 +1346,19 @@ export const LINES = {
   }),
   /**
    * Several approvals with unknown outcomes: words don't say which. Each
-   * is named (`names`, the first few of `count`), so the User knows what
-   * waits, and settles each one on its own, wherever the channel shows it.
+   * is named (`names`, the first few of `count`), and the User is asked
+   * which one they checked: their answer, in words, says it for any
+   * channel, a voice too.
    */
   whichOutcome: line<Names & { count: number }>({
     en: (p) =>
-      `${p.count} approvals have no known outcome yet: ${list("en", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} more`] : [])])}. Your words don't tell me which one you mean, so I've recorded nothing. Say for each change on its own, where it is shown, whether it was done.`,
+      `${p.count} approvals have no known outcome yet: ${list("en", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} more`] : [])])}. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?`,
     es: (p) =>
-      `Hay ${p.count} aprobaciones sin resultado conocido: ${list("es", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} más`] : [])])}. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. Di para cada cambio por separado, donde se muestra, si se hizo.`,
+      `Hay ${p.count} aprobaciones sin resultado conocido: ${list("es", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} más`] : [])])}. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?`,
     ca: (p) =>
-      `Hi ha ${p.count} aprovacions sense resultat conegut: ${list("ca", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} més`] : [])])}. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Digues per a cada canvi per separat, on es mostra, si es va fer.`,
+      `Hi ha ${p.count} aprovacions sense resultat conegut: ${list("ca", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} més`] : [])])}. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?`,
     fr: (p) =>
-      `${p.count} approbations n'ont pas encore de résultat connu : ${list("fr", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} autres`] : [])])}. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Dites pour chaque modification séparément, là où elle est affichée, si elle a été faite.`,
+      `${p.count} approbations n'ont pas encore de résultat connu : ${list("fr", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} autres`] : [])])}. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?`,
   }),
   /**
    * A Company that can't be removed: an approval sent there has an unknown
