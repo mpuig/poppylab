@@ -548,7 +548,7 @@ describe("Iris asks, and the User answers in words", () => {
     const from = net.seen.length;
     const late = await say("yes");
     expect(late.data.text).toBe(
-      "This proposal has expired or was already handled. Nothing was submitted. Ask for the change again to get fresh terms.",
+      "This proposal's terms have run out. Nothing was submitted. Ask for the change again to get fresh terms.",
     );
     expect(since(from).some((r) => r.headers["poppy-approval"])).toBe(false);
     vi.useRealTimers();

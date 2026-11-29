@@ -694,7 +694,7 @@ describe("Human-controlled account boundary", () => {
           request({ action: "approve", id: "op_test", revision: "r1" }),
         )
       ).status,
-    ).toBe(400);
+    ).toBe(409);
   });
   describe("new terms under another operation ID", () => {
     const connection = state.connection as unknown as {
@@ -757,7 +757,7 @@ describe("Human-controlled account boundary", () => {
         ["op_other", "proposed"],
       ]);
       // The retired one is never sent again; the new one is the User's to approve.
-      expect((await approve()).status).toBe(410);
+      expect((await approve()).status).toBe(409);
       expect(state.request).toHaveBeenCalledTimes(1);
       state.request.mockResolvedValueOnce({ summary: "Moved." });
       expect((await approve("op_other", "r9")).status).toBe(200);
@@ -1156,7 +1156,7 @@ describe("Human-controlled account boundary", () => {
       // Nothing is uncertain, so there is nothing to retry…
       const retried = await act("retry");
       expect(retried.status).toBe(409);
-      expect((await retried.json()).code).toBe("outcome_known");
+      expect((await retried.json()).code).toBe("nothing_to_retry");
       expect(state.request).toHaveBeenCalledTimes(1);
       // …and the User can approve again: the same approval goes out (§7).
       state.request.mockResolvedValueOnce({ summary: "Done" });
@@ -1829,21 +1829,41 @@ describe("Human-controlled account boundary", () => {
     ).toBe(403);
   });
   it.each([
-    { action: "approve", id: "op_test", revision: "r2" },
-    { action: "approve", id: "unknown", revision: "r1" },
-    { action: "execute", id: "op_test", revision: "r1" },
-  ])("rejects unknown actions or unreviewed terms: %j", async (body) => {
-    expect((await POST(request(body))).status).toBe(400);
-    expect(state.request).not.toHaveBeenCalled();
-  });
-  it.each(["retry", "settle"])(
-    "answers a %s of an approval never sent with outcome_known, and sends nothing",
-    async (action) => {
+    // Terms the User wasn't shown: the current ones come back to show.
+    [
+      { action: "approve", id: "op_test", revision: "r2" },
+      409,
+      "terms_changed",
+    ],
+    [
+      { action: "approve", id: "unknown", revision: "r1" },
+      404,
+      "proposal_not_found",
+    ],
+    [{ action: "execute", id: "op_test", revision: "r1" }, 400, undefined],
+  ])(
+    "rejects unknown actions, unknown proposals and unreviewed terms: %j",
+    async (body, status, code) => {
+      const r = await POST(request(body));
+      expect(r.status).toBe(status);
+      const answer = await r.json();
+      if (code) expect(answer.code).toBe(code);
+      if (code === "terms_changed")
+        expect(answer.operation).toMatchObject({ revision: "r1" });
+      expect(state.request).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ["retry", "nothing_to_retry"],
+    ["settle", "outcome_known"],
+  ])(
+    "answers a %s of an approval never sent with %s, and sends nothing",
+    async (action, code) => {
       const r = await POST(
         request({ action, id: "op_test", revision: "r1", outcome: "done" }),
       );
       expect(r.status).toBe(409);
-      expect((await r.json()).code).toBe("outcome_known");
+      expect((await r.json()).code).toBe(code);
       expect(state.request).not.toHaveBeenCalled();
     },
   );
@@ -2778,7 +2798,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       agentSuperseded: true,
     });
     for (const by of [rule, undefined])
-      expect((await approve(by, "r2")).status).toBe(400);
+      expect((await approve(by, "r2")).status).toBe(409);
     expect(state.request).toHaveBeenCalledTimes(2);
     // Nor when the Company offers them again for a new request (§7).
     const offer = () =>
@@ -2788,7 +2808,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       });
     expect(offer()).toMatchObject({ revision: "r1", state: "uncertain" });
     for (const by of [rule, undefined])
-      expect((await approve(by, "r2")).status).toBe(400);
+      expect((await approve(by, "r2")).status).toBe(409);
     expect(state.request).toHaveBeenCalledTimes(2);
     // Once the outcome is known (the Company declines a later retry), the
     // terms it offers again are kept, and the rule still doesn't approve
@@ -2889,7 +2909,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       agentDeclined: {},
     });
     state.request.mockResolvedValue({ summary: "Paid." });
-    expect((await retry()).status).toBe(400);
+    expect((await retry()).status).toBe(409);
     expect(state.request).not.toHaveBeenCalled();
     expect(connection.operations.op_rule!.state).toBe("uncertain");
   });
@@ -3025,7 +3045,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
             }),
           )
         ).status,
-      ).toBe(400);
+      ).toBe(409);
       expect(kept()).toEqual([]);
     });
   });
@@ -3115,7 +3135,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
           const expected = left[action === "retry" ? 1 : 0]!;
           if (expected === "gone") {
             expect(connection.operations).not.toHaveProperty("op_rule");
-            expect((await retry()).status).toBe(400);
+            expect((await retry()).status).toBe(404);
             expect(approvers()).toEqual(Array(sends).fill(by));
             return;
           }

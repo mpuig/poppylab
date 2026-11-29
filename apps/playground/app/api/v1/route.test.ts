@@ -917,6 +917,81 @@ describe("a conversation stored before the core was a package", () => {
     });
   });
 
+  describe("a decision on a proposal that no longer waits as it was", () => {
+    /** Harborline's transfer, waiting, as the stored conversation has it. */
+    const transfer = async () => {
+      vi.useFakeTimers({ now: two.capturedAt, toFake: ["Date"] });
+      const run = structuredClone(two.run) as unknown as Run;
+      await seedRun("t".repeat(43), two.id, run);
+      const bank = run.connections[1]!;
+      const op = Object.values(bank.operations!)[0]!;
+      return {
+        id: op.operation_id,
+        company: new URL(bank.url).origin,
+        revision: op.revision,
+      };
+    };
+    const decide = (
+      p: { id: string; company: string; revision: string },
+      body: Record<string, unknown>,
+    ) =>
+      call("POST", `/conversations/${two.id}/proposals/${p.id}/decision`, {
+        company: p.company,
+        revision: p.revision,
+        ...body,
+      });
+
+    it("says a decided proposal's outcome is known, and never to ask again", async () => {
+      const p = await transfer();
+      expect((await decide(p, { decision: "decline" })).status).toBe(200);
+      // A client whose answer was lost sends it again: nothing more is
+      // done, and nothing tells the person to ask for the change again.
+      for (const decision of ["approve", "decline"]) {
+        const again = await decide(p, { decision });
+        expect(again.status).toBe(409);
+        fits("decideProposal", again);
+        expect(again.data.code).toBe("outcome_known");
+        expect(again.data.error).not.toMatch(/ask for the change again/i);
+      }
+    });
+
+    it("keeps 410 and asking again for terms that ran out", async () => {
+      const p = await transfer();
+      vi.setSystemTime(two.capturedAt + 660_000);
+      const late = await decide(p, { decision: "approve" });
+      expect(late.status).toBe(410);
+      fits("decideProposal", late);
+      expect(late.data.code).toBe("proposal_expired");
+      expect(late.data.error).toMatch(/Ask for the change again/);
+    });
+
+    it("has nothing to retry when no approval was sent", async () => {
+      const p = await transfer();
+      const retried = await decide(p, { decision: "retry" });
+      expect(retried.status).toBe(409);
+      fits("decideProposal", retried);
+      expect(retried.data.code).toBe("nothing_to_retry");
+    });
+
+    it("answers a stale revision with terms_changed, and an unknown ID with proposal_not_found", async () => {
+      const p = await transfer();
+      const stale = await decide(
+        { ...p, revision: "an-older-revision" },
+        { decision: "approve" },
+      );
+      expect(stale.status).toBe(409);
+      fits("decideProposal", stale);
+      expect(stale.data.code).toBe("terms_changed");
+      const unknown = await decide(
+        { ...p, id: "op_no_such_proposal" },
+        { decision: "approve" },
+      );
+      expect(unknown.status).toBe(404);
+      fits("decideProposal", unknown);
+      expect(unknown.data.code).toBe("proposal_not_found");
+    });
+  });
+
   it("declines a proposal, and streams its events from the state they start at", async () => {
     await seed();
     const { proposals } = (await call("GET", `/conversations/${two.id}`))
