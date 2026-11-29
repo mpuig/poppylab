@@ -527,12 +527,12 @@ export const ERROR_CODES = [
   [
     "terms_changed",
     "409",
-    "The Company answered the approval with other terms. Nothing was performed; the proposal waits again at a new `revision`.",
+    "The decision named a revision that isn't the proposal's current one, or the Company answered the approval with other terms. Nothing was performed; read the proposal again and show it at its current `revision`.",
   ],
   [
     "proposal_expired",
     "410",
-    "The proposal passed `expiresAt` or was already decided. Nothing was submitted. Ask for the change again to get fresh terms.",
+    "The proposal's terms ran out before it was approved. Nothing was submitted. Ask for the change again to get fresh terms: the one case where asking again is right.",
   ],
   [
     "outcome_unknown",
@@ -542,7 +542,17 @@ export const ERROR_CODES = [
   [
     "outcome_known",
     "409",
-    "A `retry` or `settle` of a proposal whose outcome is already known. Nothing was sent.",
+    "The proposal was already decided or answered (performed, declined, refused, superseded or settled), or a `retry` or `settle` found its outcome known. Nothing was sent; the proposal says how it ended. Never ask for the change again on this answer: a resent decision whose first answer was lost gets it.",
+  ],
+  [
+    "nothing_to_retry",
+    "409",
+    "A `retry` of a proposal with no approval out: none was sent, or none is left to resend. Nothing was sent; approve or decline it instead.",
+  ],
+  [
+    "proposal_not_found",
+    "404",
+    "No proposal with that ID at that Company in the conversation. Nothing was sent.",
   ],
   [
     "last_passkey",
