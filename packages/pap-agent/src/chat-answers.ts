@@ -46,7 +46,7 @@ import { companiesView } from "./conversation-view";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
-import { nameable } from "./lab-companies";
+import { nameable } from "./company-catalog";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { spokenText } from "./spoken";
@@ -78,7 +78,7 @@ import type { Caller, Reply } from "./web";
  * - `retry`: the message that failed, to ask again.
  * - `together`: whether to look at `also` too, as well as `at`, which the
  *   model chose; the request waits in `Run.waiting`.
- * - `connect`: connect this Company, one of the lab's that the request
+ * - `connect`: connect this Company, one of the catalog's that the request
  *   looked like it was for or whose name was typed with a typo, and go on
  *   with the request that waited (`asked`, "" for none). Asked once; any
  *   other message drops it.
@@ -171,12 +171,12 @@ const accountsOf = (connection: Connection, op: Operation) => [
 function decisionChoices(
   run: Run,
   waiting: ReadonlyArray<{ connection: Connection; op: Operation }>,
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
 ) {
   return waiting
     .flatMap(({ connection, op }) => [
-      choice(run, { approve: refOf(connection, op) }, lab),
-      choice(run, { decline: refOf(connection, op) }, lab),
+      choice(run, { approve: refOf(connection, op) }, catalog),
+      choice(run, { decline: refOf(connection, op) }, catalog),
     ])
     .slice(0, 8);
 }
@@ -189,7 +189,7 @@ function askApproval(
   run: Run,
   fresh: ReadonlyArray<{ connection: Connection; op: Operation }>,
   others: ReadonlyArray<{ connection: Connection; op: Operation }>,
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
   said?: string,
   lead?: string,
 ): Question | undefined {
@@ -209,7 +209,7 @@ function askApproval(
   const question = {
     text: lead ? `${lead} ${asked.text}` : asked.text,
     spoken: lead ? `${lead} ${asked.spoken}` : asked.spoken,
-    choices: decisionChoices(run, all, lab),
+    choices: decisionChoices(run, all, catalog),
     // The new ones arrived here; the others' cards are where they came.
     proposals: fresh.map(({ connection, op }) => refOf(connection, op)),
   };
@@ -249,9 +249,9 @@ const ANY_PROPOSAL = [{ names: [], noun: "change" }];
  * yes or no, a decision on a proposal, "try again", "ok", or one of the
  * agent's own commands.
  */
-function isAnswer(run: Run, words: string, lab: readonly Nameable[] = []) {
-  const connected = run.connections.map((c) => nameable(c, lab));
-  const command = connectCommand(words, { connected, lab });
+function isAnswer(run: Run, words: string, catalog: readonly Nameable[] = []) {
+  const connected = run.connections.map((c) => nameable(c, catalog));
+  const command = connectCommand(words, { connected, catalog });
   return (
     yesOrNo(
       words,
@@ -282,10 +282,10 @@ export function keepRequest(
   consent: { access: "read" | "write"; scopes?: string[] | undefined },
   /** The request only reads (`Need.read`). */
   read = false,
-  lab: readonly Nameable[] = [],
+  catalog: readonly Nameable[] = [],
 ): string | undefined {
   let request = asked?.trim();
-  if (request && isAnswer(run, request, lab)) {
+  if (request && isAnswer(run, request, catalog)) {
     // The User's message before this one, in the model's context: this
     // one is its last only once the turn has answered (a turn that
     // failed hasn't added it).
@@ -293,7 +293,8 @@ export function keepRequest(
     const before = (
       users.at(-1)?.content === asked ? users.at(-2) : users.at(-1)
     )?.content;
-    request = before && !isAnswer(run, before, lab) ? before.trim() : undefined;
+    request =
+      before && !isAnswer(run, before, catalog) ? before.trim() : undefined;
   }
   if (!request) return undefined;
   connection.resume = {
@@ -316,7 +317,7 @@ export function askNeed(
   run: Run,
   connection: Connection,
   need: Need,
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
   asked: string | undefined,
   said?: string,
   /** The consent to ask for, when the User's words named it. */
@@ -331,13 +332,13 @@ export function askNeed(
     asked,
     consent,
     !!need.read,
-    lab,
+    catalog,
   );
   const question = signInQuestion(
     run,
     connection,
     consent.access,
-    lab,
+    catalog,
     request,
     consent.scopes,
   );
@@ -362,7 +363,7 @@ function signInQuestion(
   run: Run,
   connection: Connection,
   access: "read" | "write",
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
   request?: string,
   scopes?: readonly string[],
 ): Question {
@@ -399,7 +400,11 @@ function signInQuestion(
     text,
     spoken,
     choices: [
-      choice(run, { signin: { company: originOf(connection), access } }, lab),
+      choice(
+        run,
+        { signin: { company: originOf(connection), access } },
+        catalog,
+      ),
     ],
   };
 }
@@ -417,7 +422,7 @@ export function askAfter(
   was: Before,
   at: ReadonlyArray<{ connection: Connection }>,
 ): Question | undefined {
-  const { conversation: run, lab } = turn;
+  const { conversation: run, catalog } = turn;
   const waiting = waitingProposals(run);
   const fresh = waiting.filter(
     ({ connection, op }) => !was.proposals.has(keyOf(connection, op)),
@@ -427,7 +432,7 @@ export function askAfter(
       run,
       fresh,
       waiting.filter((w) => !fresh.includes(w)),
-      lab,
+      catalog,
     );
   // What only the User can do at a Company, whichever tool learned of it
   // (`account-needs.ts`): the last Company the turn was at first.
@@ -437,7 +442,7 @@ export function askAfter(
   }));
   for (const { connection, need } of needs.reverse()) {
     if (!need) continue;
-    const question = askNeed(run, connection, need, lab, turn.asked);
+    const question = askNeed(run, connection, need, catalog, turn.asked);
     if (question) return question;
   }
   for (const { connection } of [...at].reverse()) {
@@ -452,8 +457,12 @@ export function askAfter(
       text: say(languageOf(run), "invitationAsk", { name }),
       spoken: say(languageOf(run), "invitationAskSpoken", { name }),
       choices: [
-        choice(run, { invitation: { company: origin, accept: true } }, lab),
-        choice(run, { invitation: { company: origin, accept: false } }, lab),
+        choice(run, { invitation: { company: origin, accept: true } }, catalog),
+        choice(
+          run,
+          { invitation: { company: origin, accept: false } },
+          catalog,
+        ),
       ],
     };
     run.asking = { invitation: origin };
@@ -487,7 +496,7 @@ export function askAboutBrought(
         run,
         fresh,
         waiting.filter((w) => !fresh.includes(w)),
-        turn.lab,
+        turn.catalog,
       )
     : undefined;
 }
@@ -638,7 +647,7 @@ export async function answerQuestion(
   ) {
     const command = accountCommand(
       written,
-      run.connections.map((c) => nameable(c, turn.lab)),
+      run.connections.map((c) => nameable(c, turn.catalog)),
     );
     // "request change permission" while the agent asks for just that, at
     // that Company: an answer to its question, as a yes is.
@@ -669,7 +678,7 @@ export async function answerQuestion(
     return settleInWords(turn, caller, outcome, said);
   // A decision in so many words on a proposal that waits, with no
   // question about it open: read the same way, before any model.
-  const read = typedDecision(run, undefined, written, turn.lab);
+  const read = typedDecision(run, undefined, written, turn.catalog);
   if (read) return onDecision(turn, caller, read, said);
   // "ok", "gracias": with nothing waiting and no question just asked,
   // nothing for a model to do.
@@ -688,14 +697,14 @@ export async function answerQuestion(
 function decisionTargets(
   run: Run,
   refs: readonly ProposalRef[],
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
 ) {
   return refs.map((ref) => {
     const connection = connectionAt(run, ref.company);
     const op = connection?.operations?.[ref.proposal];
     const names = connection
       ? (() => {
-          const n = nameable(connection, lab);
+          const n = nameable(connection, catalog);
           return [n.name, n.alias ?? "", ...(n.words ?? [])].filter(Boolean);
         })()
       : [nameFor(run, originOf({ url: ref.company }))];
@@ -717,13 +726,13 @@ function typedDecision(
   run: Run,
   open: Extract<Asking, { approve: unknown }> | undefined,
   written: string,
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
 ) {
   const refs =
     open?.approve ??
     waitingProposals(run).map(({ connection, op }) => refOf(connection, op));
   if (!refs.length) return undefined;
-  const targets = decisionTargets(run, refs, lab);
+  const targets = decisionTargets(run, refs, catalog);
   const read = readApproval(
     written,
     targets.map((t) => t.named),
@@ -787,7 +796,7 @@ async function onDecision(
       run,
       [{ connection, op }],
       waitingProposals(run).filter((w) => w.op !== op),
-      turn.lab,
+      turn.catalog,
       said,
     )!;
     return {
@@ -812,7 +821,7 @@ async function onDecision(
     );
     const question = {
       ...again,
-      choices: decisionChoices(run, listedOnes, turn.lab),
+      choices: decisionChoices(run, listedOnes, turn.catalog),
     };
     run.asking = { approve: [...refs], which: true };
     recordAsked(
@@ -894,7 +903,7 @@ async function answerOpen(
   const { conversation: run } = turn;
   const { written, body } = request;
   if (open && "approve" in open) {
-    const read = typedDecision(run, open, written, turn.lab);
+    const read = typedDecision(run, open, written, turn.catalog);
     return read ? onDecision(turn, caller, read, said) : undefined;
   }
   if (open && "correction" in open) {
@@ -915,7 +924,7 @@ async function answerOpen(
       run,
       [],
       [{ connection, op }],
-      turn.lab,
+      turn.catalog,
       said,
       kept,
     )!;
@@ -964,7 +973,7 @@ async function answerOpen(
       );
     const picked = answeredWith(
       written,
-      companies.map((c) => nameable(c, turn.lab)),
+      companies.map((c) => nameable(c, turn.catalog)),
     );
     if (companies.length > 1 && picked.length === 1)
       return signOut(turn, caller, originOf(picked[0]!), said);
@@ -1252,7 +1261,7 @@ async function decide(
         run,
         [{ connection, op }],
         waitingProposals(run).filter((w) => w.op !== op),
-        turn.lab,
+        turn.catalog,
         said,
         changed,
       )!;
@@ -1319,7 +1328,7 @@ async function decide(
       run,
       [{ connection, op: next }],
       waitingProposals(run).filter((w) => w.op !== next),
-      turn.lab,
+      turn.catalog,
       said,
       text,
     )!;
@@ -1368,7 +1377,7 @@ function remaining(
   const question = {
     text: `${text} ${follow}`,
     spoken: spokenText(`${text} ${follow}`, language),
-    choices: decisionChoices(run, left, turn.lab),
+    choices: decisionChoices(run, left, turn.catalog),
   };
   run.asking = {
     approve: left.map(({ connection: c, op }) => refOf(c, op)),
@@ -1469,7 +1478,7 @@ async function openSignIn(
     choice(
       run,
       { signin: { company: origin, access: asked.access } },
-      turn.lab,
+      turn.catalog,
     ),
   ];
   run.asking = { signin: { company: origin, access: asked.access } };
@@ -1633,7 +1642,7 @@ function accountWords(
   said: string,
 ): Answered {
   const run = turn.conversation;
-  const lab = turn.lab;
+  const catalog = turn.catalog;
   const language = languageOf(run);
   const named = command.named.flatMap((n) => {
     const c = connectionAt(run, n.url);
@@ -1661,7 +1670,7 @@ function accountWords(
         }),
         spoken: "",
         choices: signedIn.map((c) =>
-          choice(run, { signout: originOf(c) }, lab),
+          choice(run, { signout: originOf(c) }, catalog),
         ),
       };
       question.spoken = question.text;
@@ -1674,7 +1683,7 @@ function accountWords(
     const question = {
       text: say(language, "signOutAsk", { name }),
       spoken: say(language, "signOutAskSpoken", { name }),
-      choices: [choice(run, { signout: originOf(connection) }, lab)],
+      choices: [choice(run, { signout: originOf(connection) }, catalog)],
     };
     run.asking = { signout: [originOf(connection)] };
     recordAsked(run, undefined, [], { said, ...question });
@@ -1706,7 +1715,11 @@ function accountWords(
     const question = {
       text: say(language, "whichSignIn", { names: targets.map(companyName) }),
       choices: targets.map((c) =>
-        choice(run, { signin: { company: originOf(c), access: "read" } }, lab),
+        choice(
+          run,
+          { signin: { company: originOf(c), access: "read" } },
+          catalog,
+        ),
       ),
     };
     recordAsked(run, undefined, [], { said, ...question });
@@ -1728,7 +1741,7 @@ function accountWords(
       said,
     );
   const access = more ? "write" : "read";
-  const question = signInQuestion(run, connection, access, lab);
+  const question = signInQuestion(run, connection, access, catalog);
   run.asking = { signin: { company: originOf(connection), access } };
   recordAsked(run, connection, signedIn ? [originOf(connection)] : [], {
     said,
@@ -1755,7 +1768,7 @@ function accessWords(
   said: string,
 ): Answered {
   const run = turn.conversation;
-  const { lab } = turn;
+  const { catalog } = turn;
   const language = languageOf(run);
   const reply = (question: Question) => ({
     reply: ownAnswer(turn, question.text, question.choices, {
@@ -1790,7 +1803,7 @@ function accessWords(
         ? { kind: "again" }
         : { kind: "scopes", scopes: waited.scopes ?? [] };
     if (waited.read) need.read = true;
-    const question = askNeed(run, c, need, lab, waited.asked, said, {
+    const question = askNeed(run, c, need, catalog, waited.asked, said, {
       access: waited.access,
       ...(waited.scopes ? { scopes: waited.scopes } : {}),
     });
@@ -1838,7 +1851,7 @@ function accessWords(
         choice(
           run,
           { signin: { company: originOf(c), access: consent.access } },
-          lab,
+          catalog,
         ),
       ),
     };
@@ -1850,7 +1863,7 @@ function accessWords(
     run,
     c,
     lost(c) ? { kind: "again" } : { kind: "scopes", scopes: [] },
-    lab,
+    catalog,
     undefined,
     said,
     consent,
@@ -1869,7 +1882,7 @@ export function withoutModel(
   run: Run,
   request: ChatRequest,
   open: Asking | undefined,
-  lab: readonly Nameable[],
+  catalog: readonly Nameable[],
   commands: (message: string) => boolean,
 ) {
   const { pressed, written } = request;
@@ -1886,7 +1899,7 @@ export function withoutModel(
   if (
     accountCommand(
       written,
-      run.connections.map((c) => nameable(c, lab)),
+      run.connections.map((c) => nameable(c, catalog)),
     )
   )
     return true;
@@ -1895,7 +1908,7 @@ export function withoutModel(
   const decided = (d: ReturnType<typeof typedDecision>) =>
     !!d && !("decision" in d.read && d.read.rest);
   if (open && "approve" in open)
-    return decided(typedDecision(run, open, written, lab));
+    return decided(typedDecision(run, open, written, catalog));
   if (open && "correction" in open) return yesOrNo(written) === "no";
   if (open && ("signin" in open || "signout" in open || "invitation" in open))
     if (
@@ -1912,7 +1925,7 @@ export function withoutModel(
     if (answer === "no" || (answer === "yes" && !open.connect.asked))
       return true;
   }
-  if (decided(typedDecision(run, undefined, written, lab))) return true;
+  if (decided(typedDecision(run, undefined, written, catalog))) return true;
   if (acknowledged(run, open, written)) return true;
   return commands(written);
 }

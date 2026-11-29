@@ -27,7 +27,7 @@ import type { Connection } from "./run-types";
 export type Addressed = {
   /** The request the turn answers, in the User's words. */
   asked: string;
-  /** Every Company a request could name: the conversation's and the lab's. */
+  /** Every Company a request could name: the conversation's and the catalog's. */
   companies: () => readonly Nameable[];
   /** The Companies the turn was asked of by a choice, by origin. */
   chosen: readonly string[];

@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { onWorkers } from "@poppy-lab/pap-client";
 import { LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
 import { DEFAULT_AGENT_NAME } from "./agent";
+import { checkedCatalog, type CatalogCompany } from "./company-catalog";
 import {
   activeAgentRuntime,
   registerRuntimeSnapshotReader,
@@ -22,6 +23,7 @@ export type {
   AgentRuntimeConfig,
   FreeModelRuntimeConfig,
 } from "./runtime-snapshot";
+export type { CompanyCatalogEntry } from "./company-catalog";
 export { activeAgentRuntime };
 
 type RuntimeProvider = () => AgentRuntimeConfig;
@@ -124,6 +126,7 @@ function buildSnapshot(
       mcpReadTools: undefined,
       mcpReadToolsRaw: undefined,
       identity: undefined,
+      companies: EMPTY_CATALOG,
     });
   }
 
@@ -192,6 +195,14 @@ function buildSnapshot(
       ? freezeMcpReadTools(provided.mcpReadTools)
       : undefined;
 
+  // Checked here, once for each catalog a provider returns: a wrong one
+  // fails every request with an error that says what is wrong, rather
+  // than offering Companies nobody meant to.
+  const companies = catalogOf(
+    fromProvider ? provided?.companies : undefined,
+    nodeEnv !== "production" && !publicFlag,
+  );
+
   return Object.freeze({
     agentName: resolvedAgentName,
     nodeEnv,
@@ -209,7 +220,35 @@ function buildSnapshot(
     mcpReadTools,
     mcpReadToolsRaw: fromProvider ? undefined : readEnv("PAP_MCP_READ_TOOLS"),
     identity: fromProvider ? provided?.identity : nonEmptyEnv("POPPY_IDENTITY"),
+    companies,
   });
+}
+
+const EMPTY_CATALOG: readonly CatalogCompany[] = Object.freeze([]);
+const checkedCatalogs = new WeakMap<
+  object,
+  { local: boolean; catalog: readonly CatalogCompany[] }
+>();
+
+/**
+ * The provider's catalog, checked once for each array it returns (a
+ * provider that keeps one array is checked once), with plain-HTTP local
+ * origins allowed only outside production and public mode.
+ */
+function catalogOf(
+  companies: AgentRuntimeConfig["companies"],
+  local: boolean,
+): readonly CatalogCompany[] {
+  if (companies === undefined) return EMPTY_CATALOG;
+  const known =
+    typeof companies === "object" && companies !== null
+      ? checkedCatalogs.get(companies)
+      : undefined;
+  if (known && known.local === local) return known.catalog;
+  const catalog = checkedCatalog(companies, local);
+  if (typeof companies === "object" && companies !== null)
+    checkedCatalogs.set(companies, { local, catalog });
+  return catalog;
 }
 
 /**

@@ -11,7 +11,7 @@ import {
 } from "./runtime";
 import { opaqueId } from "./account-store";
 import { companyName, connectionForState, originOf } from "./connections";
-import { labCompanies } from "./lab-companies";
+import { catalogCompanyAt } from "./company-catalog";
 import { APP_SIGN_IN_END, appSignIn, peekAppSignIn } from "./sign-in-cookie";
 import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
@@ -193,8 +193,9 @@ const leaveTab = (result: "done" | "failed") =>
   });
 /**
  * An app's sign-in (`sign-in-links.ts`) ends at the one address the app
- * watches for, with the outcome and, for one of the lab's Companies, the
- * lab's key for it, so the page can name it. Fixed words only.
+ * watches for, with the outcome and, for a Company of the catalog that
+ * has a key, that key (`[a-z0-9-]`), so the page can name it. Fixed words
+ * only.
  */
 const leaveApp = (result: "done" | "failed", company?: string) =>
   new Response(null, {
@@ -374,10 +375,10 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     // view, stays, with what the earlier sign-in showed marked as its
     // (`earlier`). A first sign-in has no earlier one: what it replaces was
     // signed out.
-    // A Company of the lab's, which refuses a second account in a Session.
-    const enforces = labCompanies(caller.origin).some(
-      (c) => originOf(c) === originOf(connection),
-    );
+    // A Company the catalog says refuses a second account in a Session
+    // (§5.4 allows it, and nothing a Company publishes says it does).
+    const listed = catalogCompanyAt(connection.url);
+    const enforces = listed?.oneAccountPerSession === true;
     const bySession =
       replaced && !(used && same)
         ? await sameBySession(connection, earlier, enforces)
@@ -428,12 +429,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     // The request that stopped for this sign-in: the agent asks whether to
     // go on with it, and sends nothing until the User says so.
     askToResume(run, connection);
-    done = leave(
-      "done",
-      labCompanies(caller.origin).find(
-        (c) => originOf(c) === originOf(connection),
-      )?.id,
-    );
+    done = leave("done", listed?.key);
   } catch {
     done = undefined;
   }

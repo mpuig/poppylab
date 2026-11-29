@@ -15,6 +15,7 @@ export {
   runWithAgentRuntime,
   withAgentRuntime,
   type AgentRuntimeConfig,
+  type CompanyCatalogEntry,
   type FreeModelRuntimeConfig,
 } from "./deployment";
 export { configuredAgentOrigin } from "./agent-keys";

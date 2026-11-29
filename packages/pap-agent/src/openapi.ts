@@ -280,6 +280,19 @@ const object = (
 
 function buildSchemas(): Record<string, Schema> {
   return {
+    OfferedCompany: object(
+      {
+        url: str(
+          "The Company's origin, such as `https://bank.example`: what `startConversation` and `connect` take.",
+        ),
+        name: str("The Company's name, as the user can say it to connect it."),
+        area: str(
+          "The kind of task it is for, in the language asked for (`banking`, `banco`). Absent when the catalog doesn't say it in that language.",
+        ),
+      },
+      ["url", "name"],
+      "A Company the deployment offers by name.",
+    ),
     CompanyRef: object(
       {
         origin: str(
@@ -1109,6 +1122,11 @@ const tags = [
       "Create and interact with conversations across up to six connected Companies. Each turn returns newly added messages alongside the updated `ConversationState`.",
   },
   {
+    name: "Companies",
+    description:
+      "The Companies this deployment offers by name: the ones the user can connect by saying their name, and that a request can be routed to before they are connected. Any other Company is connected by its address.",
+  },
+  {
     name: "Company sign-ins",
     description:
       "Authenticate a user directly on a Company's own consent page without exposing credentials to the agent. Final outcomes arrive over the SSE event stream.",
@@ -1214,6 +1232,46 @@ export function openApiDocument() {
                   items: array(ref("PendingItem"), "What waits, in order."),
                 }),
               ),
+            },
+            "403": {
+              description: "The agent is disabled on this deployment.",
+              ...json(ref("Error")),
+            },
+          },
+        },
+      },
+      "/api/v1/companies": {
+        get: {
+          tags: ["Companies"],
+          operationId: "listCompanies",
+          summary: "List the Companies offered",
+          description:
+            "Lists the Companies the deployment's catalog offers, in its order: each one's origin, its name, and the kind of task it is for in `language`, when the catalog says it in that language. A deployment that offers none answers an empty list, and the user connects a Company by its address (\"connect to https://…\"). Needs no sign-in: it is the deployment's configuration, the same for every user.",
+          parameters: [
+            {
+              name: "language",
+              in: "query",
+              required: false,
+              description:
+                "The language of each `area`: `en` (the default), `es`, `ca` or `fr`, as the conversation's.",
+              schema: { type: "string", enum: ["en", "es", "ca", "fr"] },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "The Companies offered, possibly none.",
+              ...json(
+                object({
+                  companies: array(
+                    ref("OfferedCompany"),
+                    "The Companies offered, in the catalog's order.",
+                  ),
+                }),
+              ),
+            },
+            "400": {
+              description: "`language` is none of `en`, `es`, `ca` or `fr`.",
+              ...json(ref("Error")),
             },
             "403": {
               description: "The agent is disabled on this deployment.",

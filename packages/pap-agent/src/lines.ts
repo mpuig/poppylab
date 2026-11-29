@@ -861,15 +861,24 @@ export const LINES = {
   }),
 
   // ── The conversation's Companies ───────────────────────────────────
-  labCompanies: line<Names>({
+  /** The Companies the deployment offers by name (its catalog), if any. */
+  offeredCompanies: line<Names>({
     en: (p) =>
-      `The lab's companies are ${list("en", p.names)}. To connect one, say its name; to connect another company, give me its address.`,
+      p.names.length
+        ? `I can connect ${list("en", p.names)}. To connect one, say its name; to connect another company, give me its address.`
+        : "To connect a company, give me its address.",
     es: (p) =>
-      `Las empresas del laboratorio son ${list("es", p.names)}. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.`,
+      p.names.length
+        ? `Puedo conectar ${list("es", p.names)}. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.`
+        : "Para conectar una empresa, dame su dirección.",
     ca: (p) =>
-      `Les empreses del laboratori són ${list("ca", p.names)}. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.`,
+      p.names.length
+        ? `Puc connectar ${list("ca", p.names)}. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.`
+        : "Per connectar una empresa, dona'm la seva adreça.",
     fr: (p) =>
-      `Les entreprises du laboratoire sont ${list("fr", p.names)}. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.`,
+      p.names.length
+        ? `Je peux connecter ${list("fr", p.names)}. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.`
+        : "Pour connecter une entreprise, donnez-moi son adresse.",
   }),
   whichOneMeant: line<Names>({
     en: (p) => `Which one do you mean: ${list("en", p.names, "or")}?`,
@@ -924,22 +933,22 @@ export const LINES = {
     ca: (p) => `Et refereixes a ${list("ca", p.areas, "or")}?`,
     fr: (p) => `Vous parlez de ${list("fr", p.areas, "or")} ?`,
   }),
-  noSuchLabCompany: line<{ named?: string | undefined }>({
+  noSuchCompany: line<{ named?: string | undefined }>({
     en: (p) =>
       p.named
-        ? `The lab has no company called ${q("en", p.named)}.`
+        ? `I don't know a company called ${q("en", p.named)}.`
         : "Which company?",
     es: (p) =>
       p.named
-        ? `El laboratorio no tiene ninguna empresa llamada ${q("es", p.named)}.`
+        ? `No conozco ninguna empresa llamada ${q("es", p.named)}.`
         : "¿Qué empresa?",
     ca: (p) =>
       p.named
-        ? `El laboratori no té cap empresa anomenada ${q("ca", p.named)}.`
+        ? `No conec cap empresa anomenada ${q("ca", p.named)}.`
         : "Quina empresa?",
     fr: (p) =>
       p.named
-        ? `Le laboratoire n'a aucune entreprise nommée ${q("fr", p.named)}.`
+        ? `Je ne connais aucune entreprise nommée ${q("fr", p.named)}.`
         : "Quelle entreprise ?",
   }),
   noSuchConnected: line<{ named: string } & Names>({
@@ -1227,13 +1236,13 @@ export const LINES = {
   }),
   noCompanyToAsk: line<Names>({
     en: (p) =>
-      `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of ${list("en", p.names, "or")} from the lab, or give me another company's address.`,
+      `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: ${p.names.length ? `say the name of ${list("en", p.names, "or")}, or give me another company's address` : "give me its address"}.`,
     es: (p) =>
-      `Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: di el nombre de ${list("es", p.names, "or")} del laboratorio, o dame la dirección de otra empresa.`,
+      `Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: ${p.names.length ? `di el nombre de ${list("es", p.names, "or")}, o dame la dirección de otra empresa` : "dame su dirección"}.`,
     ca: (p) =>
-      `Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: digues el nom de ${list("ca", p.names, "or")} del laboratori, o dona'm l'adreça d'una altra empresa.`,
+      `Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: ${p.names.length ? `digues el nom de ${list("ca", p.names, "or")}, o dona'm l'adreça d'una altra empresa` : "dona'm la seva adreça"}.`,
     fr: (p) =>
-      `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : dites le nom de ${list("fr", p.names, "or")} du laboratoire, ou donnez-moi l'adresse d'une autre entreprise.`,
+      `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : ${p.names.length ? `dites le nom de ${list("fr", p.names, "or")}, ou donnez-moi l'adresse d'une autre entreprise` : "donnez-moi son adresse"}.`,
   }),
   needsTwo: line<{
     reads: string;

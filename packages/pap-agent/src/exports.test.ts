@@ -324,6 +324,79 @@ describe("architectural ESLint boundary rules", () => {
     ).toContain("no-restricted-syntax");
   });
 
+  it("keeps the lab's list of Companies out of the agent's core, outside its tests", async () => {
+    for (const name of ["labSites", "labCatalog"])
+      expect(
+        await lintRuleIds(
+          `import { ${name} } from "@poppy-lab/pap-core";\nexport const fn = ${name};\n`,
+          "packages/pap-agent/src/example.ts",
+        ),
+      ).toContain("no-restricted-imports");
+
+    // Nor by a namespace, a re-export or a dynamic import.
+    for (const code of [
+      'import * as core from "@poppy-lab/pap-core";\nexport const fn = core.labSites;\n',
+      'export { labCatalog } from "@poppy-lab/pap-core";\n',
+    ])
+      expect(
+        await lintRuleIds(code, "packages/pap-agent/src/example.ts"),
+      ).toContain("no-restricted-imports");
+    expect(
+      await lintRuleIds(
+        'export const load = async () => (await import("@poppy-lab/pap-core")).labSites;\n',
+        "packages/pap-agent/src/example.ts",
+      ),
+    ).toContain("no-restricted-syntax");
+
+    // Nor through a test fixture, which only tests and fixtures import.
+    for (const specifier of ["./catalog-fixture", "./catalog-fixture.ts"])
+      expect(
+        await lintRuleIds(
+          `import { labCatalogFixture } from "${specifier}";\nexport const fn = labCatalogFixture;\n`,
+          "packages/pap-agent/src/example.ts",
+        ),
+      ).toContain("no-restricted-imports");
+    expect(
+      await lintRuleIds(
+        'import { labCatalogFixture } from "./catalog-fixture";\nexport const fn = labCatalogFixture;\n',
+        "packages/pap-agent/src/example.test.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      await lintRuleIds(
+        'export * from "./company-fixture";\n',
+        "packages/pap-agent/src/testing.ts",
+      ),
+    ).toEqual([]);
+
+    // The deep-import rule still holds alongside it.
+    expect(
+      await lintRuleIds(
+        'import { languageOf } from "@poppy-lab/pap-agent/src/language.ts";\nexport const fn = languageOf;\n',
+        "packages/pap-agent/src/example.ts",
+      ),
+    ).toContain("no-restricted-imports");
+
+    expect(
+      await lintRuleIds(
+        'import { labCatalog } from "@poppy-lab/pap-core";\nexport const fn = labCatalog;\n',
+        "packages/pap-agent/src/catalog-fixture.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      await lintRuleIds(
+        'import { labSites } from "@poppy-lab/pap-core";\nexport const fn = labSites;\n',
+        "packages/pap-agent/src/example.test.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      await lintRuleIds(
+        'import { companyProfile } from "@poppy-lab/pap-core";\nexport const fn = companyProfile;\n',
+        "packages/pap-agent/src/example.ts",
+      ),
+    ).toEqual([]);
+  });
+
   it("allows package public exports and intra-package relative imports", async () => {
     expect(
       await lintRuleIds(

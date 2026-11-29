@@ -146,7 +146,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   outcomeUnknown: [{ ...lantern, ...what }],
   expired: [{ ...what, approve: true }],
   noLongerWaits: [{ ...what, approve: false }],
-  labCompanies: [two],
+  offeredCompanies: [two, { names: [] }],
   whichOneMeant: [two],
   lookThereToo: [two],
   togetherButton: [two],
@@ -160,7 +160,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { ...lantern, topics: ["the menu", "orders", "deliveries"] },
   ],
   whichArea: [{ areas: ["food orders", "banking", "travel"] }],
-  noSuchLabCompany: [{}, { named: "Acme Bakery" }],
+  noSuchCompany: [{}, { named: "Acme Bakery" }],
   noSuchConnected: [
     { named: "Acme Bakery", names: [] },
     { named: "Acme Bakery", ...two },
@@ -223,7 +223,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { names: ["Lantern Noodle Bar"], did: "agent" },
     { names: ["Lantern Noodle Bar"], did: "proposed" },
   ],
-  noCompanyToAsk: [two],
+  noCompanyToAsk: [two, { names: [] }],
   needsTwo: [
     {
       reads: "Fernwick Power & Light",

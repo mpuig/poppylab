@@ -349,6 +349,16 @@ for try await line in bytes.lines where line.hasPrefix("data: ") {
 
             <h2 id="company">Connect a Company</h2>
             <p>
+              The Companies the deployment offers by name are in{" "}
+              {ref("listCompanies", "GET /companies")}, with no sign-in: each
+              one&apos;s <code>url</code>, <code>name</code> and{" "}
+              <code>area</code>, the kind of task it is for, in the{" "}
+              <code>language</code> asked for. The person can name one of them
+              in a message (&quot;connect with the bank&quot;), and connect any
+              other Company by its address. A deployment that offers none
+              answers an empty list.
+            </p>
+            <p>
               The person signs in on the Company&apos;s own page; the agent
               never sees a password. Ask for a sign-in link with the
               Company&apos;s origin and the access it needs, <code>read</code>{" "}
@@ -530,6 +540,14 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              29 November 2026, later still:{" "}
+              {ref("listCompanies", "GET /companies")} lists the Companies the
+              deployment offers by name. Which ones it offers is now the
+              deployment&apos;s configuration, and the agent&apos;s own lines
+              name them as its own (&quot;I can connect …&quot;) rather than as
+              the lab&apos;s.
+            </p>
             <p>
               29 November 2026, later: an approval whose outcome is unknown is
               decided with <code>retry</code> or <code>settle</code> (with{" "}

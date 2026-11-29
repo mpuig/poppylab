@@ -363,7 +363,7 @@ describe("“connect with <Company>”, typed in the chat", () => {
     ]) {
       const turn = await say(message!);
       expect(turn.answer.text).toBe(
-        `The lab has no company called “${said}”. The lab's companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. To connect one, say its name; to connect another company, give me its address.`,
+        `I don't know a company called “${said}”. I can connect Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. To connect one, say its name; to connect another company, give me its address.`,
       );
       // A button for each one that isn't connected.
       expect(
@@ -377,7 +377,7 @@ describe("“connect with <Company>”, typed in the chat", () => {
       expect(turn.answer.choices[0].answer).toEqual({ connect: food });
     }
     expect((await say("connect")).answer.text).toMatch(
-      /^Which company\? The lab's companies are /,
+      /^Which company\? I can connect /,
     );
     expect(discover).not.toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();

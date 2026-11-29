@@ -14,6 +14,7 @@ import {
   runWithAgentRuntime,
   withAgentRuntime,
   type AgentRuntimeConfig,
+  type CompanyCatalogEntry,
   type FreeModelRuntimeConfig,
 } from "./runtime-config";
 
@@ -23,6 +24,7 @@ export {
   runWithAgentRuntime,
   withAgentRuntime,
   type AgentRuntimeConfig,
+  type CompanyCatalogEntry,
   type FreeModelRuntimeConfig,
 };
 

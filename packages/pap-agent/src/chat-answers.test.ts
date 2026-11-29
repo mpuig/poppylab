@@ -94,7 +94,7 @@ const turnOf = (run: Run, message: string): HeldTurn => ({
     did: { changed: false, kept: 0 },
   },
   conversation: run,
-  lab: [],
+  catalog: [],
   provider: "demo",
   modelConfig: { apiKey: undefined, model: undefined },
   message,
