@@ -69,7 +69,7 @@ function settle(request: AccountRequest, op: Operation) {
       {
         code: "outcome_known",
         next: "status",
-        operation: op,
+        operation: shownOperation(op),
         error:
           "This approval's outcome is already known, so there is nothing to settle.",
       },
@@ -110,7 +110,7 @@ function settle(request: AccountRequest, op: Operation) {
   );
   return json(
     {
-      operation: op,
+      operation: shownOperation(op),
       trace: said(
         `Outcome unknown · you said it ${outcome === "done" ? "was done" : "wasn't done"} · nothing sent`,
       ),

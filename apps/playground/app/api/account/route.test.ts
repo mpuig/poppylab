@@ -1863,6 +1863,7 @@ describe("What the page is told of an operation", () => {
     "agentDeclined",
     "agentSuperseded",
     "notApplied",
+    "userSaid",
   ];
   afterEach(() => {
     delete (state.connection.operations.op_test as Record<string, unknown>)
@@ -1913,6 +1914,50 @@ describe("What the page is told of an operation", () => {
       expect(text).not.toContain(internal);
     for (const shown of [body.operations, body.connections[0]!.operations])
       expect(shown[0]).not.toHaveProperty("direct");
+  });
+
+  it("answers a settled outcome with the card's fields, and a reload keeps what the User said", async () => {
+    const op = state.connection.operations.op_test as Record<string, unknown>;
+    const settle = (outcome: string) =>
+      POST(
+        request({ action: "settle", id: "op_test", revision: "r1", outcome }),
+      );
+    // Not unknown: nothing to settle, and the request isn't told.
+    const known = await settle("done");
+    expect(known.status).toBe(409);
+    const knownText = await known.text();
+    expect(JSON.parse(knownText).code).toBe("outcome_known");
+    expect(knownText).not.toContain("delivery-change");
+    expect(knownText).not.toContain('"day"');
+    Object.assign(op, {
+      state: "uncertain",
+      approval: {
+        approver: "user",
+        approved_at: 1791487260,
+        reference: "ledger-ref-7f3a",
+      },
+      direct: true,
+    });
+    const settled = await settle("not_done");
+    expect(settled.status).toBe(200);
+    const text = await settled.text();
+    const body = JSON.parse(text) as { operation: Record<string, unknown> };
+    expect(body.operation).toMatchObject({
+      state: "expired",
+      userSaid: { outcome: "not_done", at: expect.any(Number) },
+    });
+    for (const key of Object.keys(body.operation))
+      expect(PUBLIC).toContain(key);
+    expect(text).not.toContain("ledger-ref-7f3a");
+    expect(text).not.toContain('"direct"');
+    // A reload shows the card as the User left it: "Not done, as you said".
+    const reloaded = (await (await reload()).json()) as {
+      operations: Array<Record<string, unknown>>;
+    };
+    expect(reloaded.operations[0]).toMatchObject({
+      state: "expired",
+      userSaid: { outcome: "not_done" },
+    });
   });
 
   it("keeps a field the stored operation gains later on the server, until it is named for the page", async () => {

@@ -7,6 +7,7 @@
  * it. Each field is picked by name, so one added to `Operation` later
  * stays on the server until it is added here.
  */
+import type { ReviewOperation } from "./operation-presentation";
 import type { Operation } from "./run-types";
 
 export type ShownOperation = Pick<
@@ -24,6 +25,7 @@ export type ShownOperation = Pick<
   | "agentDeclined"
   | "agentSuperseded"
   | "notApplied"
+  | "userSaid"
 > & {
   /** When the approval was sent, in seconds: the card's "Approved at". */
   approval?: { approved_at: number };
@@ -68,8 +70,19 @@ export function shownOperation(op: Operation): ShownOperation {
       : {}),
     ...(op.agentSuperseded ? { agentSuperseded: true as const } : {}),
     ...(op.notApplied !== undefined ? { notApplied: op.notApplied } : {}),
+    ...(op.userSaid
+      ? { userSaid: { outcome: op.userSaid.outcome, at: op.userSaid.at } }
+      : {}),
   };
 }
+
+/**
+ * Every field the card reads (`ReviewOperation`) is one the page is told:
+ * a field added there and not here fails the build.
+ */
+type Missing = Exclude<keyof ReviewOperation, keyof ShownOperation>;
+export const everyReviewFieldShown: [Missing] extends [never] ? true : Missing =
+  true;
 
 /** A connection's or a former Company's operations, as the page is told. */
 export const shownOperations = (
