@@ -252,8 +252,9 @@ it didn't send the request to the company.
 Then Iris asks in its own words: "Sign in on Juniper Market's own page to go
 on with 'Show my orders'? It's read only, and I never see your password." The
 conversation's heading counts what waits for Elena. She can press the button
-under the question or answer "yes" in the chat. Either way the sign-in happens on Juniper's own page, and
-once it is done Iris can go on with her request.
+under the question or answer "yes" in the chat. Either way the sign-in happens on Juniper's own page.
+Once it is done, Iris goes on with her request by itself, because the request
+only reads: "I can read Juniper Market now. Going on with 'Show my orders'."
 
 Juniper drew this line. In the description of its API, the catalogue and the
 delivery days need nothing, and everything under the account needs a
@@ -348,7 +349,8 @@ follows Elena as she gives the first two, one at a time.
 
 The cards are a convenience of the lab. Use another address opens a box where
 Elena can type the address of any company that publishes a description. Here
-she types the address of a bank.
+she types the address of a bank. Writing "connect to" and the address in the
+conversation does the same.
 
 ### 11. The same agent finds another company
 

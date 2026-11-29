@@ -1,8 +1,8 @@
 # Product photos
 
 Juniper Market and Lantern Noodle Bar show a photo for each product or dish
-on their websites, and give its address in their catalogue APIs. Harborline
-and Northwind sell no products and have none.
+on their websites, and give its address in their catalogue APIs. Harborline,
+Northwind and Fernwick sell no products and have none.
 
 The photos are **generated images** of fictional products, made with OpenAI's
 image API from the prompts in `scripts/generate-product-images.mjs`. They are
@@ -41,7 +41,7 @@ Pages allow images from their own origin and nothing else:
   for its home page. Its account pages keep their own policy, which allows no
   images.
 - The default the gateway adds to every other response allows **no** images,
-  so Harborline and Northwind are unchanged. `apps/juniper/src/pap.test.ts`
+  so Harborline, Northwind and Fernwick show none. `apps/juniper/src/pap.test.ts`
   checks both halves.
 
 ## In the catalogue

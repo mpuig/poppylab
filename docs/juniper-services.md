@@ -9,7 +9,7 @@ Juniper's first vertical slice, not complete Poppy conformance.
 3. Submit a case in **Help and support**, optionally selecting one of your actual fictional orders. Submission is an explicit customer action, not a Poppy approval. Both surfaces read the same persisted record.
 4. A clearly labeled automatic test responder posts topic-based guidance. No real support worker, LLM support conversation, refund or delivery intervention is involved.
 5. In Poppy, choose an LLM (verified with OpenAI compatible / `gpt-6-luna`) and ask it to read the complete case and propose closing it as answered. The deterministic Protocol demo has not gained a support-intent parser.
-6. Review Company-owned terms and explicitly approve or decline in Poppy. Natural-language agreement does not close a case. An approved closure changes only case status/version.
+6. Review Company-owned terms and approve or decline in Poppy, on the card or in so many words. A typed approval acts only on terms the User was shown; the model's own words never close a case. An approved closure changes only case status/version.
 7. A website follow-up adds customer/test-support messages, reopens the case and increments its version. A prior closure proposal fails rather than overwriting newer information.
 
 ## API contract

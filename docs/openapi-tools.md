@@ -1,6 +1,6 @@
 # OpenAPI-generated tools and approval presentation
 
-The runtime now generates Juniper’s account tools from its actual `/openapi.json`. It no longer defines a separate per-endpoint shopping tool list. Changes to supported operation IDs, parameters and schemas are discovered on the next chat connection. The no-LLM demo still has an explicitly Juniper-specific natural-language router; this is not generic model reasoning.
+The runtime now generates Juniper’s account tools from its actual `/openapi.json`. It no longer defines a separate per-endpoint shopping tool list. Changes to supported operation IDs, parameters and schemas are discovered on the next chat connection. Demo mode, which has no model, runs scripted examples only and picks a Company's tools by fixed rules ([Demo mode](chat-workspace.md#demo-mode)); this is not generic model reasoning.
 
 ## Supported subset
 
@@ -126,9 +126,9 @@ The Poppy Lab Companies use two **local experimental OpenAPI annotations**, not 
 
 - `x-poppy-scopes` declares required account scopes for a tool.
 - `x-poppy-proposal: true` plus a declared HTTP 202 response identifies an endpoint that only proposes an operation.
-- `x-poppy-change-scope: "recurring"` on a proposal says it changes every occurrence from now on (a recurring delivery's day), never just one. The tool then takes `user_asked_for` (`every_occurrence` or `one_occurrence`), which is never sent to the Company: for a request about one occurrence nothing is sent, and the model is told to say the change is broader and ask first.
+- `x-poppy-change-scope: "recurring"` on a proposal says it changes every occurrence from now on (a recurring delivery's day), never just one. The tool then takes `user_asked_for` (`every_occurrence` or `one_occurrence`), which is never sent to the Company: for a request about one occurrence nothing is sent, and the model is told to say the change is broader and ask first (`broader_than_asked`). Only the OpenAPI adapter reads it: a Company's MCP tools don't carry it yet.
 
-Metadata alone never authorizes POST. The runtime independently allows proposal POSTs only for the exact configured Juniper, Lantern, Harborline, Northwind and Fernwick origins and the three exact PAP Sandbox example origins; other Companies’ POST tools are omitted even if their schemas claim proposal support. The Sandbox’s singular scope annotation/DPoP security scopes and HTTP 202 Operations response declaration are also recognized. See pap-sandbox.md for that compatibility profile and public-identity setup. A trusted Company must actually enforce its proposal-only contract. Checking a response after an unsafe write would not undo it; the adapter is not a sandbox for arbitrary Company writes.
+Metadata alone never authorizes POST. The runtime independently allows proposal POSTs only for the exact configured Juniper, Lantern, Harborline, Northwind and Fernwick origins and the three exact PAP Sandbox example origins; other Companies’ POST tools are omitted even if their schemas claim proposal support. The Sandbox’s singular scope annotation/DPoP security scopes and HTTP 202 Operations response declaration are also recognized. The Sandbox origins are listed in `sandboxCompanies` (`packages/pap-agent/src/company-policy.ts`). A trusted Company must actually enforce its proposal-only contract. Checking a response after an unsafe write would not undo it; the adapter is not a sandbox for arbitrary Company writes.
 
 OAuth, agent/control endpoints, and Operations endpoints are excluded, including when hidden in the server base path. Model input cannot provide a destination URL, headers, token, approval mode or confirmation endpoint. Existing SSRF/DNS pinning, redirect refusal, DPoP and same-origin server policies still apply.
 
@@ -138,7 +138,7 @@ Poppy owns tokens/proofs and enforces declared account scopes before calling the
 
 `operation-review.tsx` expands active proposals and collapses completed/declined/failed/expired records, each of which says on its closed entry how it ended (the Company's result as its own words and who approved, or why nothing was done). It shows Company identity, the exact Company summary, known before→after day/quantity changes, readable line items and formatted currency amounts. New basket/recurring proposals include Company-owned product names and prior quantities. Old saved records without a prior value say “Not provided” rather than inventing it. Terms it has no layout for are shown as rows read from their shape: field names as labels, `*_cents` as money, and paired fields (`from_x`/`to_x`, `x_before`/`x_after`) as one before→after change.
 
-Complete structured terms remain available under **All exact terms**, without replacing Company truth with model-generated copy. Confirmation still covers the server-owned operation ID and exact revision. Expiry locally disables approval and preserves status recovery; Company expiry enforcement remains authoritative. No UI rendering or natural-language message confirms a proposal.
+Complete structured terms remain available under **All exact terms**, without replacing Company truth with model-generated copy. Confirmation still covers the server-owned operation ID and exact revision. Expiry locally disables approval and preserves status recovery; Company expiry enforcement remains authoritative. No UI rendering confirms a proposal, and no model or Company text does: besides the button, only the User's own typed words approve, read by fixed rules and only for terms they were shown ([Iris asks, and you can answer in words](chat-workspace.md#iris-asks-and-you-can-answer-in-words)).
 
 ## Verification
 

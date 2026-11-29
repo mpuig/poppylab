@@ -34,6 +34,10 @@ Iris sends Lantern no request for a change, so there is nothing for Elena to
 approve and nothing for Lantern to refuse. The list of steps under the answer
 ends with two reads and stops there.
 
+A change that would leave the order as it is gets no card either. Lantern
+refuses it with `no_change`, and Iris never shows a proposal whose terms
+change nothing.
+
 <details>
 <summary>What travelled</summary>
 
@@ -269,13 +273,28 @@ approves a change, Iris sends the approval, and the company's answer never
 arrives: the connection drops, or the company is slow to reply. The change may
 have been made, or it may not.
 
-Iris does not guess. The card reads Outcome unknown and offers one button,
-Retry the same approval. Pressing it sends the identical request with the
-identical approval. A company that had already made the change answers with
-the original result and does not make it a second time. A company that never
-received the first one checks it as it would any approval. Iris does not ask
-for the change again to find out what happened: while the outcome is unknown
-it puts no new proposal in front of Elena.
+Iris does not guess. The card reads Outcome unknown and offers Retry the same
+approval. Pressing it sends the identical request with the identical approval.
+A company that had already made the change answers with the original result
+and does not make it a second time. A company that never received the first
+one checks it as it would any approval. Iris does not ask for the change again
+to find out what happened: while the outcome is unknown it puts no new
+proposal for that change in front of Elena.
+
+Elena can also find out from the company herself and say what she found, with
+the card's other two buttons, It was done and It wasn't done. Iris records
+her word as hers and sends the company nothing. A change she says was done is
+marked done on her word, which the card says the company didn't confirm, and
+its approval is never sent again. A change she says wasn't
+done is closed, and its approval is never sent again either, since a late
+retry could still perform it: if she still wants the change, she asks for it
+again and approves new terms. With one such approval and no question of
+Iris's open, she can say the same in her own words.
+
+Iris never forgets an approval whose outcome is unknown. It keeps up to 20
+proposals at a company in one conversation, and drops settled ones to make
+room. When all 20 places hold unknown outcomes, Iris holds no new proposal
+there and says so, and nothing is done.
 [Retries and at most once](../operations.md#retries-and-at-most-once)
 describes what each side has to do for this to hold.
 

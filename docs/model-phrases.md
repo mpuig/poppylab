@@ -1,6 +1,6 @@
 # Model phrases
 
-The unit tests answer every turn with a fake model, so they never show how a real model behaves: its tone and language, which Company it picks, whether it keeps a request to the Company it was for, how it connects a Company from words. `pnpm phrases` asks a real model about fifteen real phrases through the agent's own code and checks each answer. It is run by hand before a promotion, never in CI: it spends model usage, and its answers aren't the same twice.
+The unit tests answer every turn with a fake model, so they never show how a real model behaves: its tone and language, which Company it picks, whether it keeps a request to the Company it was for, how it connects a Company from words. `pnpm phrases` asks a real model about twenty-three real phrases through the agent's own code and checks each answer. It is run by hand before a promotion, never in CI: it spends model usage, and its answers aren't the same twice.
 
 ## Run it
 
@@ -48,4 +48,4 @@ Each case's line is printed as it ends, with the answer in full, then the table 
 
 ## Cost
 
-A free-model run of the fifteen cases took 1,504 Neurons and four minutes on 28 November 2026, plus about half a minute to start the Worker and the Companies: a read is 60 to 115 Neurons, a turn that loses its way up to 160. Workers AI gives the account 10,000 Neurons a day at no charge, shared with the deployed site's visitors, whose own cap is 7,000; past them Workers Paid charges $0.011 per 1,000. With OpenAI or Anthropic it is sixteen turns, each a few thousand input tokens, at the key owner's prices. The runner prints what the run used: Neurons as the core counts them, or the tokens each provider reports.
+A free-model run of the first fifteen cases took 1,504 Neurons and four minutes on 28 November 2026, plus about half a minute to start the Worker and the Companies: a read is 60 to 115 Neurons, a turn that loses its way up to 160. Workers AI gives the account 10,000 Neurons a day at no charge, shared with the deployed site's visitors, whose own cap is 7,000; past them Workers Paid charges $0.011 per 1,000. With OpenAI or Anthropic the twenty-three cases are twenty-seven turns (four have an earlier turn), each a few thousand input tokens, at the key owner's prices. The runner prints what the run used: Neurons as the core counts them, or the tokens each provider reports.

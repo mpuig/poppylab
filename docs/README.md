@@ -1,6 +1,6 @@
 # Documentation
 
-Three kinds of document live here.
+Two kinds of document live here.
 
 ## Learn: for anyone
 

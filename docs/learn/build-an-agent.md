@@ -317,11 +317,13 @@ has no metadata, use the default token. Drop cached tokens with the sign-in they
 came from, and keep the services' resource metadata, which is public.
 
 **The line:** when a tool needs a scope the agent lacks, return
-`sign_in_required` or `insufficient_scope` with `sent: false`, naming the exact
-scopes, and have the agent itself ask the user for them, keeping the request
-that waited so it can go on after consent. The model is told the agent asks; it
-never asks for credentials or names a control. Send nothing to the Company, and
-log "Not sent" rather than naming a request.
+`sign_in_required`, `sign_in_again` or `insufficient_scope` with `sent: false`,
+naming the exact scopes, and have the agent itself ask the user for them,
+keeping the request that waited. After consent, go on with a read by itself and
+ask before going on with a change. Give the model one tool to report a need no
+other tool named (Iris's `ask_user_for_access`); it asks nothing itself. The
+model is told the agent asks; it never asks for credentials or names a control.
+Send nothing to the Company, and log "Not sent" rather than naming a request.
 
 You know it works when the consent page shows your agent's name next to your
 host, and a tool with a missing scope returns `sent: false` and no URL.
@@ -338,7 +340,7 @@ show approvals. Then:
    terms, the summary if there is one, and the note _"Nothing was done. The user
    must approve these exact terms with the control in the chat; your words can't
    approve it."_ Check the terms against the request and the summary, which the
-   Company writes.
+   Company writes. Show no proposal whose terms change nothing.
 2. **Show the terms** from the record, not the model's retelling, with the
    Company's name and verified domain.
 3. **Take the decision in your own interface.** When the user taps Approve,
@@ -364,14 +366,22 @@ show approvals. Then:
    can approve again or ask for fresh terms, and name the Company's status and
    error code, never its text. A Retry resends the stored approval; only Approve
    makes a new one.
+7. **Keep an unknown outcome until you know it.** While a sent approval's
+   result is unknown, neither approve nor ask about a new operation for the same
+   action. Never drop that approval to make room for other proposals. Iris
+   offers Retry, and lets the user say what they found at the Company ("It was
+   done", "It wasn't done"), recorded as the user's word.
 
 **The line:** neither the model nor Company content can approve. In Iris a
 typed "yes" counts only as the user's next message after the agent's own
-question about that revision, and a decision in so many words ("decline the
-pending change") only while that revision waits; both are read before any
-model is asked, and "yes, go ahead" anywhere else changes nothing. Check standing rules, such as "approve refunds
-under $10", in code against the operation's `terms`, record each approval they
-make as `approver="agent"`, and send anything a rule can't settle to the user.
+question about that revision, and never in a message that asks something. A
+decision in so many words ("decline the pending change") counts while that
+revision waits, and approves only a revision the user was shown; for any other,
+Iris shows the current terms and asks. Both are read before any model is
+asked, and "yes, go ahead" anywhere else changes nothing. Check standing rules,
+such as "approve refunds under $10", in code against the operation's `terms`,
+record each approval they make as `approver="agent"`, and send anything a rule
+can't settle to the user.
 After the Company declines an agent approval or answers it with new terms, leave
 that operation to the user for every later revision
 ([Operations §6](https://personalagentprotocol.org/docs/1.0/extensions/operations#sending-approval)).

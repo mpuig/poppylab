@@ -49,7 +49,7 @@ Built against **Personal Agent Protocol 1.0** and **Operations v3** (the same co
 - **Browser Session Joining & Tools (`§6`, `§7`, `§9`):** Read-only browser session joining, OpenAPI tools, Streamable HTTP MCP tools, and per-session excluded tasks (`§9`).
 - **Operations v3 Approvals:** State-changing actions return `approval_required` with authoritative server-computed terms and a revision token. Changes execute at most once only after the user approves via `Poppy-Approval` (or under an explicit standing instruction limit).
 - **Company-Agent Conversations (`§8`):** Each Company runs a deterministic agent that exchanges structured `data`, requests sign-in via authorization events, raises Operations v3 proposals inside messages, and supports human handoff (`§8.9`) and Direct Conversations (`§8.10`). See [docs/conversations.md](docs/conversations.md).
-- **Multi-Company Conversations:** Connect up to three Companies in one conversation (for example, _"Pay my Fernwick bill from checking"_ across Fernwick and Harborline), each with isolated Sessions, grants, and proposals.
+- **Multi-Company Conversations:** Connect up to six Companies in one conversation (all five lab Companies and one more by its address) and use up to three in one turn (for example, _"Pay my Fernwick bill from checking"_ across Fernwick and Harborline), each with isolated Sessions, grants, and proposals. Past six, Iris offers to remove the one used least recently to make room, and removes nothing without your answer.
 - **Channel-Neutral Agent API (`/api/v1`):** OpenAPI 3.1 HTTP API with Server-Sent Events (`/events`), passkey-backed multi-device agent accounts, rotating app tokens, and one-time Company sign-in links for native clients.
 - **Inspector & Validator:** Every step in the playground Inspector maps to its spec section and exports a sanitized interop trace. On 26 November 2026, all five Companies passed the official Company implementation kit validator with zero failures ([results](docs/learn/validator.md); passing is not a certification).
 
@@ -73,11 +73,11 @@ Open **[http://localhost:3000/playground](http://localhost:3000/playground)** an
 
 ### Model modes
 
-| Mode               | Where it runs        | Key required? | Behavior                                                                                                                                                                                                                               |
-| ------------------ | -------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Free model**     | `poppylab.dev`       | No            | Built-in Cloudflare Workers AI model behind Cloudflare Turnstile, subject to per-visitor, per-network, and daily Neuron caps ([details](docs/chat-workspace.md#the-free-model)).                                                       |
-| **Demo mode**      | Local dev & fallback | No            | Deterministic rules execute scripted tasks across all five Companies (including FDX/ESPI reads, approval-gated changes, and the Fernwick + Harborline two-company bill payment).                                                       |
-| **Your own model** | Anywhere             | Yes           | Paste an OpenAI, Anthropic, or Google key in **Model settings**, or copy `apps/playground/.env.example` to `apps/playground/.env.local` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `OLLAMA_BASE_URL`). |
+| Mode               | Where it runs        | Key required? | Behavior                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | -------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Free model**     | `poppylab.dev`       | No            | Built-in Cloudflare Workers AI model behind Cloudflare Turnstile, subject to per-visitor, per-network, and daily Neuron caps ([details](docs/chat-workspace.md#the-free-model)).                                                                                                                                                 |
+| **Demo mode**      | Local dev & fallback | No            | Deterministic rules execute scripted tasks across all five Companies (including FDX/ESPI reads, approval-gated changes, and the Fernwick + Harborline two-company bill payment).                                                                                                                                                 |
+| **Your own model** | Anywhere             | Yes           | Paste an OpenAI-compatible or Anthropic key in **Model settings** (kept in the page's memory unless you tick **Remember the key on this device**), or locally copy `apps/playground/.env.example` to `apps/playground/.env.local` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `OLLAMA_BASE_URL`). |
 
 ---
 
@@ -122,7 +122,8 @@ pnpm build                 # Build all apps and packages
 
 ## Security & Isolation
 
-- **Secrets stay below the model:** API keys, OAuth tokens, DPoP keys, Session tokens, and one-time codes never enter model prompts, Company requests, logs, or Worker bundles (`build:worker` fails if a local secret leaks into the bundle).
+- **Secrets stay below the model:** API keys, OAuth tokens, DPoP keys, Session tokens, and one-time codes never enter model prompts, Company requests, logs, or Worker bundles (`build:worker` fails if a local secret leaks into the bundle). A visitor's model key stays in the page's memory unless they choose to remember it on that device.
+- **Approvals stay bound to the account:** standing instructions are kept on the server for the Company account they were set for, and approve nothing at another account's sign-in until the User confirms them again; the hourly limits on agent approvals are counted on the server too.
 - **Per-visitor & per-tenant isolation:** On Workers, each visitor's state lives in its own Durable Object sealed at rest (`POPPY_STATE_KEY`), and each Company isolates fictional customer state per agent user with per-visitor, per-IP, and global rate limits.
 - **Strict transport guards:** Outbound Company fetches enforce SSRF protections, redirect checks, and `global_fetch_strictly_public` on Workers.
 - See **[poppylab.dev/privacy](https://poppylab.dev/privacy)** for full data-retention details.
@@ -141,6 +142,7 @@ done
 
 # Build and deploy Poppy Lab (playground + /api/v1)
 pnpm --filter @poppy-lab/playground build:worker
+pnpm --filter @poppy-lab/playground check:worker-size   # CI's budget: 2,450 KiB compressed
 pnpm --filter @poppy-lab/playground deploy:worker
 ```
 
@@ -156,7 +158,7 @@ Required Wrangler secrets on `apps/playground`:
 
 - **Learn guides:** [`docs/learn/`](docs/learn/README.md) (rendered directly to [poppylab.dev/learn](https://poppylab.dev/learn)).
 - **Architecture & design notes:** [`docs/`](docs/README.md), [`docs/poppy-1.0.md`](docs/poppy-1.0.md), [`docs/coverage.md`](docs/coverage.md), [`DESIGN.md`](DESIGN.md), and [`PRODUCT.md`](PRODUCT.md).
-- **Contributions:** Issues and pull requests are welcome. Please run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, and `pnpm test` before opening a PR.
+- **Contributions:** Issues and pull requests are welcome. Please run `pnpm lint`, `pnpm format:check`, `pnpm learn:diagrams:check`, `pnpm typecheck`, `pnpm test`, and `pnpm build` before opening a PR, as CI does.
 
 ---
 

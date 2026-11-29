@@ -17,7 +17,9 @@ const analytics = Boolean(process.env.CF_WEB_ANALYTICS_TOKEN);
  * lifetimes (`runs.ts` in pap-agent), the sign-in cookie
  * (`sign-in-cookie.ts`), the per-visitor storage (`worker/visitor.ts`,
  * `lib/visitor-storage.ts`), the budgets (`limits.ts`), the model settings
- * (`model-settings.tsx`), the free model (`free-model.ts`) and the
+ * (`model-settings.tsx`), the standing instructions and the hour's
+ * approvals (`standing-instruction-store.ts`, `standing-instructions.ts`),
+ * the free model (`free-model.ts`) and the
  * Companies' copies (`tenancy.ts` in
  * pap-company). Change it when they change.
  */
@@ -53,9 +55,9 @@ export default function Privacy() {
               <li>
                 <strong>A sign-in cookie</strong>, <code>pap_oauth_…</code>: one
                 for each sign-in at a company, so that only the browser where
-                you pressed Sign in, or the one an app opened for it, can finish
-                it. It is sent only to the sign-in callback and lasts at most
-                five minutes.
+                you started the sign-in, or the one an app opened for it, can
+                finish it. It is sent only to the sign-in callback and lasts at
+                most five minutes.
               </li>
             </ul>
             <p>
@@ -77,7 +79,8 @@ export default function Privacy() {
                 A conversation stays open for 30 minutes. When it ends, its
                 tokens and keys are deleted, and what was said stays readable in
                 your list for seven days from its start. The list keeps at most
-                20 conversations.
+                20 conversations, and at most five are open at once: starting
+                another ends the oldest one that isn&apos;t answering.
               </li>
               <li>
                 Everything kept for your visitor cookie is deleted eight days
@@ -146,7 +149,14 @@ export default function Privacy() {
               eight days after you last used the playground, when everything
               kept for your visitor cookie or your account&apos;s conversations
               is deleted. With each, the server keeps the last hour&apos;s
-              approvals made on it, to hold the hourly limits.
+              approvals made on it, to hold the hourly limits, and the page
+              keeps its own list of them in your browser&apos;s local storage on
+              this device.
+            </p>
+            <p>
+              For the tab you use only, the page also keeps in your
+              browser&apos;s session storage whether you chose the protocol
+              demo, and the name of the company a sign-in tab is for.
             </p>
             <p>
               The protocol demo, which needs no key, uses no model: fixed rules

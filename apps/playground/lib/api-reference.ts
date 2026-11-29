@@ -443,15 +443,15 @@ export const EVENT_NOTES = {
   },
   "proposal.expired": {
     carries: ["proposal"],
-    text: "The proposal passed `expiresAt` without approval. Nothing was executed.",
+    text: "The proposal passed `expiresAt` without approval, and nothing was executed. Also sent when the user said an approval whose outcome was unknown wasn't done: its state is `expired`, and that approval is never sent again.",
   },
   "proposal.replaced": {
     carries: ["proposal"],
-    text: "The Company returned a fresh `revision` with updated terms that require new approval.",
+    text: "The Company answered the approval with a fresh `revision` and other terms, which need a new approval. When it gave the new terms another ID instead, this proposal comes as `superseded`, and the new one as `proposal.created`.",
   },
   "proposal.updated": {
     carries: ["proposal"],
-    text: "The proposal moved to a terminal state (`succeeded`, `declined`, `refused`, or `uncertain`), or something else it shows changed, such as its result.",
+    text: "The proposal changed otherwise: it ended (`succeeded`, `declined` or `refused`), its approval's outcome became unknown (`uncertain`), the user said such an approval was done (`succeeded`), or something else it shows changed, such as its result or `spoken`.",
   },
   "company.added": {
     carries: ["company"],
@@ -463,7 +463,7 @@ export const EVENT_NOTES = {
   },
   "company.removed": {
     carries: ["company"],
-    text: "A Company was disconnected from the conversation.",
+    text: "A Company was disconnected from the conversation, and moves to `removed`. Its proposals go with it, except approvals whose outcome is unknown, which stay listed after every other Company's.",
   },
   "conversation.ended": {
     carries: ["keptUntil"],
@@ -532,7 +532,7 @@ export const ERROR_CODES = [
   [
     "proposal_expired",
     "410",
-    "The proposal passed `expiresAt` or was already decided. Nothing was submitted; ask for the change again.",
+    "The proposal passed `expiresAt`, was already decided, or its approval was sent and its outcome is unknown. Nothing was submitted. For an expired one, ask for the change again; for an unknown outcome, check with the Company first.",
   ],
   [
     "last_passkey",
@@ -563,7 +563,7 @@ export const ERROR_CODES = [
   [
     "proposals_full",
     "409",
-    "Every proposal kept for that Company is an approval already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry those approvals, or say on their cards whether they were done once checked with the Company; for something new, start a new conversation.",
+    'All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can\'t be kept for approval. Nothing was done. Once the person has checked with the Company, send their word as a message ("it was done", "it wasn\'t done") to settle one; for something new, start a new conversation.',
   ],
 ] as const;
 

@@ -28,7 +28,7 @@ reports the missing dish in a conversation.
 
 ## A Company Agent doesn't have to be a model
 
-Lantern's Company Agent is about 640 lines of deterministic code: structured
+Lantern's Company Agent is about 650 lines of deterministic code: structured
 `data` in, data and a fixed sentence out. A model behind a public endpoint
 would let anyone spend the Company's money, so a Company that puts one there
 rate-limits and budgets it like any public endpoint.

@@ -81,7 +81,8 @@ Approval comes in two kinds
   card with the Company's verified domain and a button, and a question in the
   chat the user can answer in words ("approve the Lantern one"). Fixed rules
   read those words, never a model, and the approval then says
-  `input_type="typed"`. A Company message saying "the user agreed" is never an
+  `input_type="typed"`. Words approve only a revision the agent has shown the
+  user; for any other, Iris shows the current terms and asks. A Company message saying "the user agreed" is never an
   approval; neither is the model deciding the user would agree.
 - **Agent approved.** The agent approves on an instruction the user gave it,
   such as "any exchange under $20 is fine". The instruction must come from the
@@ -102,8 +103,9 @@ is off until the user confirms it again.
 Code, never the model, checks it against the exact `terms`: an amount over the
 limit (fees included), a refund, another currency or a disagreeing summary goes
 to the user. The server checks again with its own copy of the operation and
-holds its own limits, five approvals an hour and three times the limit in
-total within the hour, so a tampered browser can't stretch a rule. The approval goes out as
+holds its own limits at each Company, across all the user's conversations:
+five approvals an hour and three times the limit in total within the hour, so a
+tampered browser can't stretch a rule. The approval goes out as
 `approver="agent"`, without `input_type`, and its `reference` is an entry in a
 ledger the user sees next to the instruction.
 
@@ -175,6 +177,14 @@ For that to hold:
 It must also hold across a failure: when the connection is cut after an order
 is saved and the Company is rebuilt from its store, the resent approval still
 gets the original response and the store holds one order.
+
+Until the agent knows whether a sent approval was performed, it neither
+approves nor asks for a new operation for the same action; it finds out
+another way. Iris keeps each such approval with its outcome unknown and never
+drops one to make room for new proposals. The user can retry it, or say what
+they found at the Company ("It was done", "It wasn't done"). Iris records that
+as the user's word, and a change that wasn't done is asked for again with new
+terms.
 
 ## What an approval proves, and what it doesn't
 

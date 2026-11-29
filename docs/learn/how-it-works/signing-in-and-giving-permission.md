@@ -180,12 +180,17 @@ The entry in Juniper's API description that names both permissions, trimmed:
   "/api/account/delivery-change": {
     "post": {
       "operationId": "propose_delivery_change",
-      "summary": "Propose a new recurring delivery day.",
-      "x-poppy-scopes": ["poppy:read", "poppy:write"]
+      "summary": "Propose a new day for the recurring weekly delivery: every week's delivery moves. There is no change for a single week.",
+      "x-poppy-scopes": ["poppy:read", "poppy:write"],
+      "x-poppy-change-scope": "recurring"
     }
   }
 }
 ```
+
+The last line marks a change to every week's delivery. Had Elena asked to move
+one week only, Iris would have said that Juniper offers only the weekly change
+and asked her first, without asking for a permission or proposing anything.
 
 </details>
 
@@ -220,7 +225,9 @@ entry Juniper lists for Iris afterwards, with both permissions.
 Back in the conversation, a block reads "Change permission given at Juniper
 Market", and Iris says: "You're signed in at Juniper Market. Shall I go on
 with 'Move my recurring delivery to Saturday'?" It does not send the request
-by itself.
+by itself, because the request is for a change. A request that only reads
+goes on by itself after a sign-in, as in
+[Connecting to a company](connecting-to-a-company.md#7-ask-about-the-account).
 
 What was said before the change permission stays in the conversation: her
 deliveries, her orders and the request Iris had not sent each carry the label

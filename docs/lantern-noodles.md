@@ -6,7 +6,7 @@ A second **fictional** example Company, so Poppy can be tested against more than
 
 ## Run
 
-`pnpm dev` now starts Poppy (3000), Juniper (4100) and Lantern (4200). On its own: `pnpm --filter @poppy-lab/lantern dev`. In Poppy, choose **Lantern Noodle Bar** under the Company URL, or enter `http://noodles.localhost:4200`. As with Juniper, the private-network exception applies only to these exact local origins, in development, with `PAP_ALLOW_PRIVATE_NETWORK=true`.
+`pnpm dev` starts Poppy (3000), Juniper (4100), Lantern (4200) and the other lab Companies. On its own: `pnpm --filter @poppy-lab/lantern dev`. In Poppy, ask to connect with Lantern, or give its address, `http://noodles.localhost:4200`. As with Juniper, the private-network exception applies only to these exact local origins, in development, with `PAP_ALLOW_PRIVATE_NETWORK=true`.
 
 ## What it is
 
@@ -37,7 +37,7 @@ The shared Operations v3 engine now lives in `approvals.ts`, and Juniper uses it
 - **Operation identity:** the key is `order-change:{id}:{n}`, where `n` counts the changes an approval has applied to the order. The operation is the next change to that order: asking for different changes gives the same `operation_id` and new revisions, and so does asking again after the order was edited on the website, because the terms are built from the order as it is at each request.
 - **Stale approvals:** the terms carry the order's version. An approval of terms the order no longer matches performs nothing and returns `approval_required` with the same `operation_id` and a new revision for the order as it is now.
 - **At most once:** once one revision is performed, any other revision of that operation gets the first response, and nothing else is applied. A new request after that is a new operation.
-- **Validation:** strict. Unknown fields, dishes or slots, quantities outside 1–5, no-op changes and removing every dish are rejected with 400.
+- **Validation:** strict. Unknown fields, dishes or slots, quantities outside 1–5 and removing every dish are rejected with 400 `invalid_change`. A change that leaves the order as it is (its own slot, nothing added or removed) gets 400 `no_change`, and no Operation is recorded.
 
 ## Evidence
 
@@ -52,7 +52,7 @@ Live, with **GPT-6 Luna**, against the running Company:
 
 This is fictional data in Lantern's own new vault.
 
-`apps/lantern/src/lantern.test.ts` (14 tests, `pnpm scenarios noodles`) covers, against the real gateway with signed Session headers and DPoP:
+`apps/lantern/src/lantern.test.ts` (`pnpm scenarios noodles`) covers, against the real gateway with signed Session headers and DPoP:
 
 - metadata and the OpenAPI contract, with Juniper's routes absent;
 - a signed-out menu read and a 401 challenge with `scope="orders:read"`;
@@ -60,8 +60,6 @@ This is fictional data in Lantern's own new vault.
 - refusal of another customer's approval and of read-only tokens;
 - revision semantics;
 - invalid changes.
-
-The full suite has 362 tests.
 
 ## Website (3 November 2026)
 

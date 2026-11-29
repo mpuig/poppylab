@@ -64,8 +64,10 @@ moves. Any other amount over it, a refund, another currency, terms Iris cannot
 read or terms that disagree with their own summary still come to her.
 
 So does everything after five approvals in an hour, or once the approvals of
-an hour add up to three times the limit. Iris also says that a change left to
-Elena carries the reason, under the instruction and on its card. A change
+an hour add up to three times the limit. The hour counts the approvals Iris
+gave at Lantern in all of Elena's conversations. Iris also says that a change
+left to Elena carries the reason, under the instruction and on its card, and
+that the instruction holds only for the account she is signed in with. A change
 the instruction covers gets no question from Iris: there is nothing for
 Elena to approve.
 
