@@ -128,13 +128,25 @@ export default function Privacy() {
 
             <h2 id="model">Your model key and the model</h2>
             <p>
-              If you use your own model key, it is saved in your browser&apos;s
-              local storage on this device, with the model you chose. It is sent
-              with each message to the server, which passes it to that
-              model&apos;s provider for that request and does not store it. What
-              you type, and what the companies answer, go to that provider to
-              produce the reply. Standing instructions you set are kept in your
-              browser too, until you remove them or reset the demo data.
+              If you use your own model key, it stays in the page&apos;s memory
+              and is gone when you reload or close the page. Only if you choose
+              &ldquo;Remember the key on this device&rdquo; is it saved in your
+              browser&apos;s local storage on this device, not encrypted, until
+              you forget it there. The model you chose is saved there either
+              way. The key is sent with each message to the server, which passes
+              it to that model&apos;s provider for that request and does not
+              store it. What you type, and what the companies answer, go to that
+              provider to produce the reply.
+            </p>
+            <p>
+              Standing instructions you set are kept on the server with your
+              conversations, under your visitor cookie or your account, each for
+              the company account you were signed in with when you set it. They
+              are kept until you remove them or reset the demo data, or until
+              eight days after you last used the playground, when everything
+              kept for your visitor cookie or your account&apos;s conversations
+              is deleted. With each, the server keeps the last hour&apos;s
+              approvals made on it, to hold the hourly limits.
             </p>
             <p>
               The protocol demo, which needs no key, uses no model: fixed rules

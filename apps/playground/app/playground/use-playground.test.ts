@@ -14,7 +14,9 @@ import {
   type Operation,
 } from "./company-state";
 import {
+  applying,
   applyRetryMessage,
+  instructionsFrom,
   pickAutoApproval,
   retryOriginFor,
   type PageMessage,
@@ -52,6 +54,55 @@ const signedInCompany = (
     scopes: "orders:write",
     operations,
   });
+
+describe("the standing instructions the agent keeps", () => {
+  it("applies only the ones on for the account signed in now", () => {
+    const shown = instructionsFrom([
+      {
+        company: { origin: lantern, name: "Lantern" },
+        ...instruction,
+        status: "on",
+      },
+      {
+        company: { origin: harborline, name: "Harborline" },
+        maxCents: 5000,
+        currency: "USD",
+        status: "other_account",
+      },
+      // Not one the page can read: left out.
+      {
+        company: { origin: "https://x.example" },
+        maxCents: -1,
+        currency: "USD",
+        status: "on",
+      },
+      {
+        company: { origin: "https://y.example" },
+        ...instruction,
+        status: "maybe",
+      },
+    ]);
+    expect(shown).toEqual({
+      [lantern]: { ...instruction, status: "on" },
+      [harborline]: {
+        maxCents: 5000,
+        currency: "USD",
+        status: "other_account",
+      },
+    });
+    expect(applying(shown)).toEqual({ [lantern]: instruction });
+    expect(instructionsFrom(undefined)).toEqual({});
+    // Off at Harborline: the page's check approves nothing there.
+    const picked = pickAutoApproval(
+      [signedInCompany(harborline, "Harborline", [proposal("op_h")])],
+      applying(shown),
+      false,
+      () => new Set(),
+      () => [],
+    );
+    expect(picked.action).toBeUndefined();
+  });
+});
 
 describe("pickAutoApproval across multiple Companies", () => {
   it("continues past an already-recorded left decision so a later Company's proposal is approved", () => {

@@ -748,6 +748,20 @@ export const LINES = {
     fr: (p) =>
       `Votre instruction permanente couvre ${p.what}, j'ai donc donné l'approbation pour vous.`,
   }),
+  /**
+   * A sign-in at a Company the User has a standing instruction for, which
+   * can't be shown to be for the account it was set for.
+   */
+  instructionOff: line<Name & { limit: string }>({
+    en: (p) =>
+      `Your standing instruction at ${p.name}, up to ${p.limit}, is off for now: I can't tell that this sign-in is for the account you set it for. It approves nothing until you confirm it for this account.`,
+    es: (p) =>
+      `Tu instrucción permanente en ${p.name}, hasta ${p.limit}, queda desactivada por ahora: no puedo saber si este inicio de sesión es de la cuenta para la que la pusiste. No aprueba nada hasta que la confirmes para esta cuenta.`,
+    ca: (p) =>
+      `La teva instrucció permanent a ${p.name}, fins a ${p.limit}, queda desactivada per ara: no puc saber si aquest inici de sessió és del compte per al qual la vas posar. No aprova res fins que la confirmis per a aquest compte.`,
+    fr: (p) =>
+      `Votre instruction permanente chez ${p.name}, jusqu'à ${p.limit}, est désactivée pour l'instant : je ne peux pas savoir si cette connexion est celle du compte pour lequel vous l'avez donnée. Elle n'approuve rien tant que vous ne la confirmez pas pour ce compte.`,
+  }),
   approvalRefused: line<Name>({
     en: (p) => `${p.name} declined the approval and did nothing.`,
     es: (p) => `${p.name} ha rechazado la aprobación y no ha hecho nada.`,

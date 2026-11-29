@@ -404,8 +404,8 @@ function lastingOfAccount(key: string, value: unknown, now: number) {
 /**
  * The rows a Node process keeps in its encrypted snapshot: the agent
  * accounts and their devices' sessions, the channels' users and links,
- * each visitor's demo epoch and the conversations still kept, without a
- * sign-in under way.
+ * each visitor's demo epoch and standing instructions, and the
+ * conversations still kept, without a sign-in under way.
  */
 export function snapshotRows(
   data: Map<string, Map<string, Entry>>,
@@ -424,7 +424,12 @@ export function snapshotRows(
         if (key.startsWith("user:")) rows.push([bucket, key, entry.value]);
         continue;
       }
-      if (key === DEMO) rows.push([bucket, key, entry.value]);
+      if (
+        key === DEMO ||
+        key.startsWith(INSTRUCTION) ||
+        key.startsWith(AGENT_APPROVALS)
+      )
+        rows.push([bucket, key, entry.value]);
       const run = key.startsWith("run:") ? readRun(entry.value) : undefined;
       // A sign-in under way doesn't outlive the process.
       if (run && kept(run, now))
@@ -456,6 +461,22 @@ export function restoredRows(rows: Row[], now = Date.now()) {
       if (key.startsWith("user:")) restored.push([bucket, key, value]);
       continue;
     }
+    if (key.startsWith(INSTRUCTION)) {
+      restored.push([bucket, key, value]);
+      continue;
+    }
+    // The hour's agent approvals, while any of them still counts.
+    if (key.startsWith(AGENT_APPROVALS)) {
+      if (
+        Array.isArray(value) &&
+        value.some(
+          (a: { at?: unknown }) =>
+            typeof a?.at === "number" && a.at > now - 3_600_000,
+        )
+      )
+        restored.push([bucket, key, value]);
+      continue;
+    }
     // Runs from 0.2 used Session Tokens: never restore them.
     const run = key === DEMO ? undefined : readRun(value);
     const restore =
@@ -474,7 +495,10 @@ const snapshotted = (bucket: string, key: string) =>
     ? key === "account" || key.startsWith("session:")
     : bucket.startsWith("channel:")
       ? key.startsWith("user:")
-      : key === DEMO || key.startsWith("run:");
+      : key === DEMO ||
+        key.startsWith("run:") ||
+        key.startsWith(INSTRUCTION) ||
+        key.startsWith(AGENT_APPROVALS);
 /**
  * Node: memory plus an encrypted snapshot (`snapshotRows`), so the
  * accounts, the channels' links and the conversations still kept outlive
@@ -591,7 +615,11 @@ const RUN_MS = 1800000,
   KEEP_MS = 7 * 86400000,
   MAX_CONVERSATIONS = 20,
   /** The visitor's demo epoch (`resetDemo`). */
-  DEMO = "demo";
+  DEMO = "demo",
+  /** Each standing instruction (`standing-instruction-store.ts`). */
+  INSTRUCTION = "instruction:",
+  /** The hour's agent approvals at a Company (`standing-instruction-store.ts`). */
+  AGENT_APPROVALS = "agent-approvals:";
 export type Held = { id: string; run: Run; version: number };
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);

@@ -13,8 +13,14 @@ export type Action = {
   id?: string;
   revision?: string;
   /**
-   * The User's standing instruction: for an agent approval (§5), or for
-   * the line about terms it leaves to the User (`not_applied`).
+   * `approve`, `not_applied`: present when the request is on the User's
+   * standing instruction, for an agent approval (§5) or for the line about
+   * terms it leaves to the User. Its value is the page's copy and is never
+   * trusted: the server reads the instruction set for the account signed
+   * in here from its own store (`standing-instruction-store.ts`).
+   *
+   * `instruction`: the limit to set for the account signed in here, which
+   * also confirms one that is off, or null to remove it.
    */
   instruction?: unknown;
   /** `not_applied`: the hour's limit the page says holds the terms back. */

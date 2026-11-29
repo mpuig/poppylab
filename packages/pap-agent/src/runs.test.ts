@@ -176,6 +176,38 @@ it("saves Node's snapshot once for a new conversation, and not for the place it 
   expect(saves).toBe(2);
 });
 
+it("saves Node's snapshot for every change of what it keeps, and only for that", async () => {
+  let saves = 0;
+  const file = {
+    value: [] as ReturnType<typeof snapshotRows>,
+    save: () => void saves++,
+  };
+  const store = nodeBackend(file);
+  const samples: Array<[string, string, unknown]> = [
+    ["v", "demo", { epoch: "e1" }],
+    ["v", "instruction:https://bank.example", { maxCents: 5000 }],
+    [
+      "v",
+      "agent-approvals:https://bank.example",
+      [{ at: Date.now(), cents: 1 }],
+    ],
+    ["v", "starting", [{ id: "x", until: Date.now() + 1000 }]],
+    ["v", "streams", []],
+    ["account:a", "account", { passkeys: [] }],
+    ["account:a", "ceremony:c", { challenge: "x" }],
+    ["channel:c", "user:u", { linked: "a" }],
+    ["channel:c", "link-code:x", { code: "x" }],
+  ];
+  for (const [bucket, key, value] of samples) {
+    const before = saves;
+    await store.put(bucket, key, value, null);
+    const kept = snapshotRows(store.data).some(
+      ([b, k]) => b === bucket && k === key,
+    );
+    expect([bucket, key, saves > before]).toEqual([bucket, key, kept]);
+  }
+});
+
 it("gives the last place to one of two conversations started at once", async () => {
   configureBackend(memoryBackend());
   for (let i = 0; i < 4; i++) {

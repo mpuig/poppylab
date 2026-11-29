@@ -47,6 +47,7 @@ const page = (more: Partial<Playground>): Playground =>
     error: "",
     task: "",
     instructions: {},
+    instructionsShown: {},
     heldBack: {},
     canWrite: () => false,
     moreAccess: () => false,

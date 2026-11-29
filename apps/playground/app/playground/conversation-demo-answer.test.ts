@@ -43,6 +43,7 @@ const chat = (op: ReviewOperation) =>
         readOnly: true,
         messages: [{ role: "You", text: "Add a matcha ice cream" }, answer],
         instructions: {},
+        instructionsShown: {},
         heldBack: {},
       } as unknown as Playground,
       transcript: { current: null },

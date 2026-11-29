@@ -148,6 +148,15 @@ export type Connection = {
   tokenType?: "DPoP" | "Bearer";
   tokenExpires?: number;
   accountToken?: string;
+  /**
+   * Iris's own opaque name for the Company account this sign-in is for: a
+   * new one for each sign-in, kept across a sign-in the Company's answers
+   * show to be for the same account (`sign-in-callback.ts`). The Company
+   * never says which account a token is for, so this is how a standing
+   * instruction knows the account it was set for
+   * (`standing-instruction-store.ts`). Gone at sign-out.
+   */
+  companyAccount?: string;
   consentVersion?: number;
   accountUnavailable?: boolean;
   scopes?: string;
