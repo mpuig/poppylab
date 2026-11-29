@@ -28,12 +28,14 @@ import {
 } from "./approval-question";
 import { money } from "./operation-presentation";
 import type { Nameable } from "./company-names";
+import { topicsOf } from "./company-topics";
 import type { ConnectCommand } from "./connect-command";
 import { connectCompany } from "./connecting";
 import {
   companyName,
   connectionAt,
   MAX_CONNECTIONS,
+  MAX_TURN_COMPANIES,
   nameFor,
   originOf,
 } from "./connections";
@@ -49,6 +51,9 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  * read as a request ("Disconnect from Harborline Bank").
  *
  * - `company`: the Company the request that waits is for.
+ * - `together`: the Companies the request that waits is for, the turn's
+ *   own last: the User said yes to Iris asking whether to look at another
+ *   one too.
  * - `connect`: connect this Company, one of the lab's.
  * - `remove`: take these Companies out of the conversation.
  * - `keep`: leave them in.
@@ -70,6 +75,7 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  */
 export type Answer =
   | { company: string }
+  | { together: string[] }
   | { connect: string }
   | { remove: string[] }
   | { keep: string[] }
@@ -132,6 +138,11 @@ export type Performed = {
   at?: Connection;
   /** Iris asked whether to remove these: nothing was removed yet. */
   ask?: Removing;
+  /**
+   * Iris asked whether to connect this Company, and go on with `asked`
+   * once it is: nothing was connected yet (`Asking`'s `connect`).
+   */
+  offer?: { company: string; name: string; asked: string };
 };
 
 /** "A", "A and B", "A, B and C". */
@@ -139,19 +150,6 @@ export const listed = (names: readonly string[], last: "and" | "or") =>
   names.length < 2
     ? (names[0] ?? "")
     : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`;
-
-/** A Company's own words as one short line, to quote. */
-const oneLine = (words: string) => {
-  const line = words.replace(/\s+/g, " ").trim();
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
-};
-
-/** How the Company's discovery describes what it offers, if it says. */
-const offer = (connection: Connection) =>
-  oneLine(
-    connection.company?.document.apis?.find((api) => api.description)
-      ?.description ?? "",
-  );
 
 const labLine = (language: Language, lab: readonly Nameable[]) =>
   say(language, "labCompanies", { names: lab.map((c) => c.name) });
@@ -233,6 +231,14 @@ export function readAnswer(value: unknown): Answer | undefined {
         }
       : undefined;
   }
+  if (kind === "together")
+    return Array.isArray(named) &&
+      named.length > 1 &&
+      named.length <= MAX_TURN_COMPANIES &&
+      named.every(origin) &&
+      new Set(named).size === named.length
+      ? { together: named }
+      : undefined;
   if (kind === "company" || kind === "connect")
     return !origin(named)
       ? undefined
@@ -279,6 +285,10 @@ export function answerLabel(
 ) {
   if ("message" in answer) return answer.message;
   if ("company" in answer) return buttonName(run, answer.company);
+  if ("together" in answer)
+    return say(languageOf(run), "togetherButton", {
+      names: answer.together.map((origin) => buttonName(run, origin)),
+    });
   const language = languageOf(run);
   if ("approve" in answer || "decline" in answer) {
     const ref = "approve" in answer ? answer.approve : answer.decline;
@@ -466,6 +476,19 @@ export async function performCommand(
       ),
     };
   }
+  if ("unknown" in command && connecting && command.near) {
+    // "connect with Junipr": a typo of one Company's name. Iris asks once,
+    // and connects it only on the User's yes.
+    const words = say(language, "didYouMean", { name: command.near.name });
+    return {
+      say: words,
+      told: words,
+      changed: false,
+      trace: [],
+      choices: [choice(run, { connect: originOf(command.near) }, lab)],
+      offer: { company: command.near.url, name: command.near.name, asked: "" },
+    };
+  }
   if ("unknown" in command) {
     const connected = run.connections.map(companyName);
     const words = connecting
@@ -492,6 +515,29 @@ export async function performCommand(
           : run.connections.map((c) =>
               choice(run, { remove: [originOf(c)] }, lab),
             ),
+    };
+  }
+  if (connecting && command.near) {
+    // The others connected, and the one typed with a typo asked about. The
+    // rest of the message waits with the question.
+    const done = await connect(
+      run,
+      command.companies,
+      "",
+      allowedPrivateOrigins,
+      lab,
+    );
+    const asked = say(language, "didYouMean", { name: command.near.name });
+    return {
+      ...done,
+      say: `${done.say} ${asked}`,
+      told: `${done.told} ${asked}`,
+      choices: [choice(run, { connect: originOf(command.near) }, lab)],
+      offer: {
+        company: command.near.url,
+        name: command.near.name,
+        asked: command.rest,
+      },
     };
   }
   return connecting
@@ -819,13 +865,15 @@ async function connect(
   const names = added.map(companyName);
   const many = added.length > 1;
   const lead = added.length ? [say(language, "connected", { names })] : [];
+  // What Iris can do there, in its own words and the conversation's
+  // language, from what each publishes: never the Company's sentences.
   const offers = added.flatMap((connection) => {
-    const words = offer(connection);
-    return words
+    const topics = topicsOf(connection, language);
+    return topics.length
       ? [
-          say(language, "describesOffer", {
+          say(language, "canHelpWith", {
             name: many ? companyName(connection) : undefined,
-            words,
+            topics,
           }),
         ]
       : [];
@@ -847,11 +895,13 @@ async function connect(
     };
   }
   // The rest is asked of the Company the User named last, once connected.
+  // Its answer says what it needs, a sign-in included, and nothing is said
+  // of one before: a request the Company answers signed out needs none.
   const carry = !!rest && !!last;
   const next = !added.length
     ? []
     : carry
-      ? [say(language, "signInOffered", { many })]
+      ? []
       : [
           say(language, "askNow", { many }),
           say(language, "signInOffered", { many }),
@@ -860,7 +910,7 @@ async function connect(
   const about = last ?? added.at(-1);
   return {
     say: [...lead, ...offers, ...notes, ...next, ...dropped].join(" "),
-    told: [...lead, ...notes, ...next, ...dropped].join(" "),
+    told: [...lead, ...offers, ...notes, ...next, ...dropped].join(" "),
     ...(about ? { about } : {}),
     changed: added.length > 0,
     trace,

@@ -288,6 +288,31 @@ describe("a new conversation in demo mode", () => {
     expect(chose.status).toBe(400);
     fits("answerChoice", chose);
     expect(chose.data.code).toBe("company_not_connected");
+    // So is each of several, the answer to "shall I look there too?": the
+    // choice is read as described, and its Companies are checked.
+    const together = await call("POST", `/conversations/${id}/answers`, {
+      answer: { together: ["https://bank.example", "https://food.example"] },
+    });
+    expect(together.status).toBe(400);
+    fits("answerChoice", together);
+    expect(together.data.code).toBe("company_not_connected");
+    // One Company, the same one twice, or more than a turn uses: malformed.
+    for (const origins of [
+      ["https://bank.example"],
+      ["https://bank.example", "https://bank.example"],
+      [
+        "https://a.example",
+        "https://b.example",
+        "https://c.example",
+        "https://d.example",
+      ],
+    ]) {
+      const malformed = await call("POST", `/conversations/${id}/answers`, {
+        answer: { together: origins },
+      });
+      expect(malformed.status).toBe(400);
+      expect(malformed.data.code).toBe("invalid_request");
+    }
 
     const read = await call("GET", `/conversations/${id}`);
     fits("getConversation", read);

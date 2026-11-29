@@ -51,7 +51,11 @@ export type OpenAsk =
   | { signout: string[] }
   | { which: true }
   | { removing: string[] }
-  | { swapping: string[] };
+  | { swapping: string[] }
+  /** Whether to connect this Company, by its address and name. */
+  | { connecting: CompanyRef }
+  /** Whether to look at these Companies too, as well as the one chosen. */
+  | { together: string[] };
 
 /** What one Company of a conversation holds that can wait for the User. */
 export type PendingCompany = {
@@ -197,6 +201,22 @@ export function pendingItems(
       kind: "question",
       ...(named.length === 1 ? { company: named[0]! } : {}),
       text: words.swap,
+    });
+  }
+  if (ask && "connecting" in ask)
+    items.push({
+      conversation,
+      kind: "question",
+      company: ask.connecting,
+      text: words.connect,
+    });
+  if (ask && "together" in ask) {
+    const named = ask.together.flatMap((origin) => at(origin) ?? []);
+    items.push({
+      conversation,
+      kind: "question",
+      ...(named.length === 1 ? { company: named[0]! } : {}),
+      text: words.together,
     });
   }
   if (ask && "which" in ask)

@@ -282,6 +282,11 @@ export type Run = {
    */
   waiting?: string;
   /**
+   * The Companies the User said no to when Iris asked whether to look
+   * there too: not asked about again in this conversation (`routing.ts`).
+   */
+  notAlso?: string[];
+  /**
    * A removal Iris asked the User to confirm, kept while it asks: their
    * next message, or a button, says yes or no (`company-commands.ts`).
    */

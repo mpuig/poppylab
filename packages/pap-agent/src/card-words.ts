@@ -284,6 +284,8 @@ type Pending = {
   remove: string;
   swap: string;
   which: string;
+  connect: string;
+  together: string;
 };
 
 const nounWith =
@@ -306,6 +308,8 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     remove: "Say whether to remove it from the conversation",
     swap: "Say whether to remove a company to make room for another",
     which: "Say which company your request is for",
+    connect: "Say whether to connect it and go on",
+    together: "Say whether to look at another company too",
   },
   es: {
     proposal: nounWith(
@@ -325,6 +329,8 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     remove: "Di si la quito de la conversación",
     swap: "Di si quito una empresa para hacer sitio a otra",
     which: "Di para qué empresa es tu petición",
+    connect: "Di si la conecto y sigo",
+    together: "Di si miro también en otra empresa",
   },
   ca: {
     proposal: nounWith(
@@ -349,6 +355,8 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     remove: "Digues si la trec de la conversa",
     swap: "Digues si trec una empresa per fer lloc a una altra",
     which: "Digues per a quina empresa és la teva petició",
+    connect: "Digues si la connecto i continuo",
+    together: "Digues si miro també a una altra empresa",
   },
   fr: {
     proposal: nounWith(
@@ -374,5 +382,7 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     remove: "Dites s'il faut la retirer de la conversation",
     swap: "Dites s'il faut retirer une entreprise pour en ajouter une autre",
     which: "Dites pour quelle entreprise est votre demande",
+    connect: "Dites s'il faut la connecter et continuer",
+    together: "Dites s'il faut regarder aussi chez une autre entreprise",
   },
 };

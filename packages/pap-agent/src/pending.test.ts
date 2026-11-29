@@ -174,6 +174,42 @@ describe("what waits for the User", () => {
     expect(openAsk({ ...run, asking: { resume: food.origin } }, now)).toBe(
       undefined,
     );
+    // Whether to connect a Company Iris offered, which isn't connected yet:
+    // listed with its name, as the question named it.
+    const juniper = {
+      origin: "https://juniper.example",
+      name: "Juniper Market",
+    };
+    const offer = {
+      ...run,
+      asking: {
+        connect: { company: juniper.origin, name: juniper.name, asked: "x" },
+      },
+    };
+    expect(pendingOf("c1", offer, now).at(-1)).toEqual({
+      conversation: "c1",
+      kind: "question",
+      company: juniper,
+      text: "Say whether to connect it and go on",
+    });
+    // Whether to look at another Company too.
+    expect(
+      pendingOf(
+        "c1",
+        {
+          ...run,
+          waiting: "my bill",
+          asking: {
+            together: { at: "https://x.example", also: [food.origin] },
+          },
+        },
+        now,
+      ).at(-1),
+    ).toMatchObject({
+      kind: "question",
+      company: food,
+      text: "Say whether to look at another company too",
+    });
     // Each item in its conversation's language.
     expect(
       pendingOf("c1", { ...run, language: "es" }, now).map((i) => i.text),

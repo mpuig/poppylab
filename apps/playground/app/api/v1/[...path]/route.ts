@@ -5,9 +5,8 @@
  * (`/api/v1/openapi.json`, docs/pap-agent.md). The work is the agent
  * core's (`@poppy-lab/pap-agent/api-http`).
  */
-import { withAgentRuntime } from "@/lib/agent";
+import { v1, withAgentRuntime } from "@/lib/server";
 import { cookies } from "next/headers";
-import { v1 } from "@poppy-lab/pap-agent/api-http";
 
 export const runtime = "nodejs";
 

@@ -141,6 +141,18 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   noLongerWaits: [{ ...what, approve: false }],
   labCompanies: [two],
   whichOneMeant: [two],
+  lookThereToo: [two],
+  togetherButton: [two],
+  didYouMean: [lantern],
+  offerConnect: [
+    { ...lantern, goOn: true },
+    { ...lantern, goOn: false },
+  ],
+  canHelpWith: [
+    { topics: ["the menu", "orders"] },
+    { ...lantern, topics: ["the menu", "orders", "deliveries"] },
+  ],
+  whichArea: [{ areas: ["food orders", "banking", "travel"] }],
   noSuchLabCompany: [{}, { named: "Acme Bakery" }],
   noSuchConnected: [
     { named: "Acme Bakery", names: [] },
@@ -185,10 +197,6 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   alreadyConnected: [lantern],
   couldntConnect: [lantern],
   connected: [two],
-  describesOffer: [
-    { words: "Noodles, delivered." },
-    { ...lantern, words: "Noodles, delivered." },
-  ],
   signInOffered: [{ many: false }, { many: true }],
   askNow: [{ many: false }, { many: true }],
   notConnectedTo: [lantern],
@@ -380,9 +388,10 @@ describe("the agent's own lines", () => {
           least: true,
         }),
       ).toMatch(/6[\s\S]*Juniper Market[\s\S]*Lantern Noodle Bar/);
+      // What Iris can do there is in Iris's words: the topics, in order.
       expect(
-        say(language, "describesOffer", { words: "Noodles, delivered." }),
-      ).toContain("Noodles, delivered.");
+        say(language, "canHelpWith", { ...lantern, topics: ["A1", "B2"] }),
+      ).toMatch(/Lantern Noodle Bar[\s\S]*A1[\s\S]*B2/);
     }
   });
 });

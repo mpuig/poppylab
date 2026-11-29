@@ -304,6 +304,12 @@ async function reply(
       pressed && "company" in pressed ? pressed.company : body.company;
     if (picked !== undefined && !connectionAt(within, picked))
       return refuse(connectionNamed(within, picked));
+    // So has each Company a button for several picks.
+    const outside =
+      pressed && "together" in pressed
+        ? pressed.together.find((origin) => !connectionAt(within, origin))
+        : undefined;
+    if (outside !== undefined) return refuse(connectionNamed(within, outside));
     // A button connects a Company of the lab's and no other: an address
     // is never taken from a request as something to read. One that is
     // connected already is answered so. A button that makes room for one
@@ -356,7 +362,7 @@ async function reply(
     // What the User typed, and nothing else, says the language the agent's
     // own lines are in: never a button's label, a Company's words or a
     // model's answer. Before the label, which is in that language.
-    if (!pressed) noteLanguage(run, request.written);
+    if (!pressed) noteLanguage(run, ownWords(run, request.written, lab));
     const message = pressed ? answerLabel(run, pressed, lab) : request.written;
     if (!pressed) run.title ??= message.trim().slice(0, 80);
     if (run.calls >= 20)
@@ -396,8 +402,16 @@ async function reply(
       !direct &&
       (pressed
         ? ("company" in pressed && !!run.waiting) ||
+          ("together" in pressed && !!run.waiting) ||
           // The request that waited for a sign-in, asked now.
           "resume" in pressed ||
+          // The request that waited for Iris to connect its Company.
+          ("connect" in pressed &&
+            !!open &&
+            "connect" in open &&
+            !!open.connect.asked &&
+            originOf({ url: pressed.connect }) ===
+              originOf({ url: open.connect.company })) ||
           ("remove" in pressed &&
             !!run.removing &&
             answers(run.removing, pressed.remove) &&
@@ -660,6 +674,41 @@ async function reply(
     if (free) await free.settle().catch(() => {});
     active--;
   }
+}
+
+/**
+ * The agent's commands as the page spells them out, in English ("connect
+ * with Lantern", "sign out of Harborline"): words a person types as the
+ * page shows them, whatever language they write in.
+ */
+const SHOWN_COMMANDS =
+  /\b(?:(?:also\s+)?connect(?:\s+(?:with|to))?|disconnect\s+from|sign\s+(?:in\s+to|out\s+of))\b/gi;
+
+/**
+ * The words of the User's message that say which language they write in:
+ * all of it but the Companies' names, which are no language's, and the
+ * commands as the page spells them. "connect with Fernwick" in a Spanish
+ * conversation keeps Iris's lines in Spanish; "conecta Lantern" in an
+ * English one is Spanish.
+ */
+function ownWords(
+  run: Run,
+  written: string,
+  lab: ReturnType<typeof labCompanies>,
+) {
+  const names = [
+    ...lab.flatMap((c) => [c.name, c.alias ?? ""]),
+    ...run.connections.map((c) => nameable(c, lab).name),
+  ]
+    // Each word of a name stands for it too ("connect with Fernwick").
+    .flatMap((name) => name.split(/[^\p{L}\p{N}]+/u))
+    .filter((word) => word.length > 2)
+    .sort((x, y) => y.length - x.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const without = names.length
+    ? written.replace(new RegExp(`\\b(?:${names.join("|")})\\b`, "gi"), " ")
+    : written;
+  return without.replace(SHOWN_COMMANDS, " ");
 }
 
 /**

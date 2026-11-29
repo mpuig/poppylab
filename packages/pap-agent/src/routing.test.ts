@@ -65,9 +65,13 @@ describe("the Company a turn is for", () => {
     expect(lastTurnCompany(run)).toBe(run.connections[1]);
     // What it said about one does: the User just connected it.
     recordOwn(run, run.connections[0], "connect with Juniper", "Connected.");
-    expect(await turnConnection(run, "What do you sell?")).toEqual({
+    expect(await turnConnection(run, "What does it sell?")).toEqual({
       connection: run.connections[0],
       fallback: true,
+    });
+    // An open question, without words that point back, is asked about.
+    expect(await turnConnection(run, "What can you do?")).toMatchObject({
+      why: "none",
     });
   });
 
@@ -144,7 +148,11 @@ describe("the Company a message is for, among the lab's", () => {
         ? `connect ${routed.connect.name}`
         : "tooMany" in routed
           ? `too many: ${routed.tooMany.map((c) => c.company!.document.organization.name).join(", ")}`
-          : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+          : "offer" in routed
+            ? `offer ${routed.why}: ${routed.offer.name}`
+            : "suggest" in routed
+              ? `suggest`
+              : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
   const asked: Array<{ system: string; prompt: string }> = [];
   /** A fake model that answers each question with `answer`. */
   const model =
@@ -396,7 +404,7 @@ describe("the Company a message is for, among the lab's", () => {
       },
     });
     expect(question!.system).toContain(
-      "When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them, at most 3 of them.",
+      "A task needs each Company that holds a fact the answer depends on. When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, or whether a shop's refund has reached a bank account, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them, at most 3 of them.",
     );
     // However many the conversation holds, a turn is with three at most:
     // the tools it loads stay bounded. More is said so, not dropped.

@@ -91,6 +91,21 @@ export const SAYS_YES = {
 } as const;
 
 /**
+ * The verbs that say yes to the agent asking whether to connect a Company
+ * ("¿Te refieres a Juniper Market?", "Shall I connect it?"). Apart from
+ * `SAYS_YES`: "connect" is no yes to a sign-in.
+ */
+export const SAYS_CONNECT = [
+  ...words("connect, connect it, add it, thats it, that one, yes that one"),
+  ...words(`conecta, conectala, conectalo, anade, anadela, anadelo, esa,
+    esa misma, eso es, esa es, me refiero a esa`),
+  ...words(
+    "connecta, connectala, afegeix, afegeix la, aquesta, aquesta mateixa",
+  ),
+  ...words("connecte, connecte la, ajoute, ajoute la, celle la, cest ca"),
+];
+
+/**
  * The answer to the agent asking whether to remove a Company: the verbs
  * that say remove it, and those that say keep it (`typedAnswer`). Apart
  * from `SAYS_YES`, which the agent's other questions read together.

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { connected } from "./company-fixture";
-import { topicFit } from "./company-topics";
+import {
+  answeredByArea,
+  areasOf,
+  labTopicFit,
+  topicFit,
+} from "./company-topics";
 import { connectionAt } from "./connections";
 import { labCompanies } from "./lab-companies";
 import { type AskModel, offeredTools, turnConnection } from "./routing";
@@ -13,6 +18,8 @@ const at = (name: string) => lab.find((c) => c.name.startsWith(name))!;
 const juniper = at("Juniper");
 const lantern = at("Lantern");
 const harborline = at("Harborline");
+const fernwick = at("Fernwick");
+const northwind = at("Northwind");
 
 /**
  * What each of these three publishes about itself, in its own words, as
@@ -48,6 +55,21 @@ const published: Record<
       "transfers:request":
         "Propose transfers between your own accounts. You approve each one.",
     },
+  },
+  [fernwick.url]: {
+    apis: [
+      "Fictional electricity service: bills, usage, meter readings, outages and approval-gated bill payments",
+    ],
+    agent:
+      "Fernwick's automated agent: your bill, your usage and planned outages.",
+    scopes: {
+      "usage:read": "See your bills and usage. Read only.",
+    },
+  },
+  [northwind.url]: {
+    apis: ["Fictional flights, bookings, seats and baggage"],
+    agent: "Northwind's automated agent: flight status and baggage rules.",
+    scopes: { "trips:read": "See your trips and seats. Read only." },
   },
   [juniper.url]: {
     apis: [
@@ -139,7 +161,11 @@ const said = (routed: Routed) =>
       ? `connect ${routed.connect.name}`
       : "tooMany" in routed
         ? "too many"
-        : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+        : "offer" in routed
+          ? `offer ${routed.offer.name}`
+          : "suggest" in routed
+            ? `suggest ${[...routed.suggest.also, routed.suggest.at].map((c) => c.company!.document.organization.name).join(" + ")}`
+            : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
 /** A model that gives no answer in time, as a slow reasoning model did. */
 const slow: AskModel = () => new Promise<string>(() => {});
 
@@ -189,12 +215,294 @@ describe("what a message is about, against what each Company publishes", () => {
   it.each([
     ["When can you deliver?", [juniper, lantern]],
     ["¿Cuándo hacéis la entrega?", [juniper, lantern]],
-    ["Show me my balance and the menu", [harborline, lantern]],
   ])("asks about %j when several of them fit", async (message, sites) => {
     const run = conversation(sites);
     expect(said(await turnConnection(run, message, undefined, { lab }))).toBe(
       `ask both: ${sites.map((s) => s.name).join(", ")}`,
     );
+  });
+
+  it("takes several Companies for a task only from the model's answer", async () => {
+    const sites = [fernwick, harborline];
+    const message = "¿me llega para pagar la luz?";
+    // The model says the task needs both: both, the last one's turn.
+    const both = await turnConnection(conversation(sites), message, undefined, {
+      lab,
+      ask: async () => `${fernwick.url} ${harborline.url}`,
+    });
+    expect(both).toHaveProperty("also");
+    // Unsure, or one of them: never both from the words alone.
+    for (const ask of [
+      undefined,
+      async () => "unsure",
+      async () => fernwick.url,
+    ])
+      expect(
+        await turnConnection(conversation(sites), message, undefined, {
+          lab,
+          ...(ask ? { ask } : {}),
+        }),
+      ).not.toHaveProperty("also");
+  });
+
+  it.each([
+    // Words only another publishes: asked once, never added (§10.1).
+    ["¿Puedo pagar el pedido con tarjeta?", [lantern, harborline], lantern],
+    [
+      "When is my flight, and can I pay the seat by card?",
+      [northwind, harborline],
+      northwind,
+    ],
+    [
+      "How much do I owe for electricity, and is my balance enough?",
+      [fernwick, harborline],
+      fernwick,
+    ],
+  ])(
+    "asks before looking at another Company for %j, whose words only it publishes",
+    async (message, sites, picked) => {
+      const routed = await turnConnection(
+        conversation(sites),
+        message,
+        undefined,
+        { lab, ask: async () => picked.url },
+      );
+      expect(routed).not.toHaveProperty("also");
+      expect(routed).not.toHaveProperty("connection");
+      expect(routed).toHaveProperty("suggest.at.url", picked.url);
+    },
+  );
+
+  it.each([
+    // A word with two senses is the chosen Company's: "la carte" at a
+    // restaurant is its menu, not a bank card.
+    ["Qu'y a-t-il sur la carte ce soir ?", [lantern, harborline], lantern],
+    ["Show me the carte, please", [lantern, harborline], lantern],
+    // Words that are no kind of task Iris knows ask about nothing.
+    ["What's on tonight for dinner?", [lantern, harborline], lantern],
+  ])(
+    "goes where the model chose for %j, without asking about another",
+    async (message, sites, picked) => {
+      const routed = await turnConnection(
+        conversation(sites),
+        message,
+        undefined,
+        { lab, ask: async () => picked.url },
+      );
+      expect(Object.keys(routed)).toEqual(["connection"]);
+      expect(routed).toHaveProperty("connection.url", picked.url);
+    },
+  );
+
+  it("asks about another Company once: a no holds for the conversation", async () => {
+    const run = conversation([fernwick, harborline]);
+    const message =
+      "How much do I owe for electricity, and is my balance enough?";
+    const ask = async () => fernwick.url;
+    expect(
+      await turnConnection(run, message, undefined, { lab, ask }),
+    ).toHaveProperty("suggest");
+    run.notAlso = [harborline.url];
+    expect(
+      said(await turnConnection(run, message, undefined, { lab, ask })),
+    ).toBe("Fernwick Power & Light");
+  });
+
+  it("never adds an outside Company because its description lists the words", async () => {
+    const run = conversation([lantern]);
+    const other = connected("https://other.example", "Other Co", "x");
+    other.company!.document.apis = [
+      {
+        type: "openapi",
+        url: "https://other.example/o",
+        description:
+          "specials tonight weekend dinner lunch dessert drinks vegan spicy table reservation party",
+      },
+    ];
+    run.connections.push(other);
+    for (const message of [
+      "What's on the menu tonight?",
+      "Is the ramen spicy? show me the menu",
+      "Book a table for dinner from the menu",
+    ]) {
+      const routed = await turnConnection(run, message, undefined, {
+        lab,
+        ask: async () => lantern.url,
+      });
+      // Not added, and not asked about either: its own words name no
+      // kind of task the User asked for.
+      expect(routed, message).toEqual({ connection: run.connections[0] });
+    }
+  });
+
+  it("keeps a task's Companies for a follow-up that points back at it, and asks otherwise", async () => {
+    const run = conversation([lantern, fernwick, harborline]);
+    const bank = connectionAt(run, harborline.url)!;
+    const power = connectionAt(run, fernwick.url)!;
+    recordTurn(
+      run,
+      bank,
+      "¿me llega para pagar la luz?",
+      "Sí: después de pagar los 183,78 $ te quedarían 12.661,22 $.",
+      { turn: [power, bank] },
+    );
+    for (const ask of [
+      undefined,
+      async () => harborline.url,
+      async () => fernwick.url,
+      async () => `${fernwick.url} ${harborline.url}`,
+    ])
+      expect(
+        await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
+          lab,
+          ...(ask ? { ask } : {}),
+        }),
+      ).toEqual({ connection: bank, also: [power] });
+    // The model unsure: asked, not taken for the task.
+    expect(
+      said(
+        await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
+          lab,
+          ask: async () => "unsure",
+        }),
+      ),
+    ).toMatch(/^ask/);
+    // A new request is no follow-up of it, whatever the model says.
+    for (const message of [
+      "qué tengo pendiente?",
+      "cuéntame un chiste",
+      "hola",
+      "what can you do?",
+    ])
+      for (const ask of [undefined, async () => "unsure"]) {
+        const routed = await turnConnection(run, message, undefined, {
+          lab,
+          ...(ask ? { ask } : {}),
+        });
+        expect(routed, message).not.toHaveProperty("also");
+      }
+    // Words of another Company's, or its name, leave the task.
+    expect(
+      said(
+        await turnConnection(run, "what's on the menu?", undefined, { lab }),
+      ),
+    ).toBe("Lantern Noodle Bar");
+    expect(
+      said(
+        await turnConnection(run, "and at Lantern?", undefined, {
+          lab,
+          ask: async () => lantern.url,
+        }),
+      ),
+    ).toBe("Lantern Noodle Bar");
+  });
+
+  it("asks an open question the last turn's Company is only a hint for", async () => {
+    const sites = [lantern, harborline, northwind];
+    for (const message of [
+      "what's the status?",
+      "what do I have pending?",
+      "¿cuál es el estado?",
+      "¿qué hay pendiente para el lunes?",
+      "quel est le statut ?",
+      "qu'est-ce que j'ai en attente ?",
+      "quin és l'estat?",
+      "què tinc pendent?",
+      "what can you do?",
+    ])
+      for (const ask of [
+        undefined,
+        async () => "unsure",
+        async () => northwind.url,
+      ])
+        expect(
+          said(
+            await turnConnection(
+              conversation(sites, northwind),
+              message,
+              undefined,
+              { lab, ...(ask ? { ask } : {}) },
+            ),
+          ),
+          message,
+        ).toBe("ask none: Lantern Noodle Bar, Harborline Bank, Northwind Air");
+    // A follow-up that points back at it goes on there.
+    for (const message of [
+      "¿y cuánto cuesta eso?",
+      "do it",
+      "yes",
+      "and the other one?",
+    ])
+      expect(
+        said(
+          await turnConnection(
+            conversation(sites, northwind),
+            message,
+            undefined,
+            { lab, ask: async () => "unsure" },
+          ),
+        ),
+      ).toBe("Northwind Air");
+  });
+
+  it("offers the one lab Company a request is about when none is connected", async () => {
+    const none = conversation([]);
+    for (const [message, expected] of [
+      [
+        "mañna no estare en casa, puedes mover la compra al sabado?",
+        "Juniper Market",
+      ],
+      ["is my flight on time?", "Northwind Air"],
+      ["combien coûte la carte de nouilles ?", "Lantern Noodle Bar"],
+      ["quant val la factura de la llum?", "Fernwick Power & Light"],
+    ] as const)
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).toBe(`offer ${expected}`);
+    // Words several could have, or none's: the User is asked as before.
+    for (const message of [
+      "when is my next delivery?",
+      "hello",
+      "¿Qué tengo pendiente?",
+    ])
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).toBe("ask none: ");
+    // Nothing of it without the lab's list: no other Company is guessed.
+    expect(
+      said(await turnConnection(none, "is my flight on time?", undefined, {})),
+    ).toBe("ask none: ");
+  });
+
+  it("asks about a name typed with a typo, connected or not, and keeps the list for real doubt", async () => {
+    const none = conversation([]);
+    for (const [message, expected] of [
+      ["Junipr", "Juniper Market"],
+      ["harbrline", "Harborline Bank"],
+      ["lnatern", "Lantern Noodle Bar"],
+      ["the northwnd", "Northwind Air"],
+    ] as const)
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).toBe(`offer ${expected}`);
+    // A connected one is asked about too: a typo is a guess.
+    const run = conversation([juniper, lantern]);
+    expect(said(await turnConnection(run, "junipr", undefined, { lab }))).toBe(
+      "offer Juniper Market",
+    );
+    // Far from every name, or a plain word: no typo of any.
+    for (const message of ["jupiter", "bank", "lights", "hello there"])
+      expect(
+        said(await turnConnection(none, message, undefined, { lab })),
+      ).not.toMatch(/^offer/);
+    // A short name is too near plain words: "strip" is no "Stripe".
+    const stripe = conversation([lantern]);
+    const outside = connected("https://stripe.example", "Stripe", "x");
+    stripe.connections.push(outside);
+    for (const message of ["strip", "strike"])
+      expect(
+        said(await turnConnection(stripe, message, undefined, { lab })),
+      ).not.toMatch(/^offer/);
   });
 
   it("asks when the model chooses one that fits no better than another", async () => {
@@ -279,7 +587,18 @@ describe("what a message is about, against what each Company publishes", () => {
         ),
       ),
     ).toBe("Lantern Noodle Bar");
-    // A short one that fits nothing goes on, as before.
+    // A short answer to the question the last turn asked goes on there.
+    const asked = conversation([harborline, lantern]);
+    recordTurn(
+      asked,
+      connectionAt(asked, lantern.url)!,
+      "two gyoza",
+      "Pork or vegetable?",
+    );
+    expect(said(await turnConnection(asked, "pork"))).toBe(
+      "Lantern Noodle Bar",
+    );
+    // Without a question before it, the same word asks anew.
     expect(
       said(
         await turnConnection(
@@ -287,7 +606,7 @@ describe("what a message is about, against what each Company publishes", () => {
           "pork",
         ),
       ),
-    ).toBe("Lantern Noodle Bar");
+    ).toMatch(/^ask/);
   });
 
   it("asks, as before, when the message is about nothing they publish", async () => {
@@ -341,5 +660,38 @@ describe("a lab Company the message names, with one connected", () => {
         }),
       ),
     ).toBe(expected);
+  });
+});
+
+describe("the lab's Companies, by the kinds of task they publish", () => {
+  it.each([
+    ["mueve la compra al sábado", "Juniper Market"],
+    ["Pay my bill", "Fernwick Power & Light"],
+    ["la carta", "Lantern Noodle Bar"],
+    ["What time do you close?", undefined],
+    ["¿Cuánto cuesta enviar dinero?", undefined],
+    ["I want a refund", undefined],
+    ["¿Qué tengo pendiente?", undefined],
+  ])("reads %j as %s's", (message, name) => {
+    expect(labTopicFit(message, lab)?.name).toBe(name);
+  });
+
+  it("asks between them by kind, and reads an answer by kind in any language", () => {
+    const three = [lantern, harborline, northwind];
+    expect(areasOf(three, "es")).toEqual(["pedidos", "banco", "viajes"]);
+    expect(areasOf([...three, undefined], "es")).toBeUndefined();
+    for (const [answer, index] of [
+      ["banco", 1],
+      ["el banco", 1],
+      ["la del banco por favor", 1],
+      ["pedidos", 0],
+      ["comandes", 0],
+      ["orders", 0],
+      ["the travel one", 2],
+      ["pedidos no, banco", -1],
+      ["viajes y banco", -1],
+      ["food", -1],
+    ] as const)
+      expect(answeredByArea(answer, three), answer).toBe(index);
   });
 });

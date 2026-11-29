@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_SUGGESTIONS } from "./demo-examples";
-import type { Nameable } from "./company-names";
+import { nearlyNamed, type Nameable } from "./company-names";
 import { connectCommand, namedCommand } from "./connect-command";
 import { labCompanies, nameable } from "./lab-companies";
 
@@ -99,11 +99,158 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
   });
 
   it.each([
+    // The User's own case: two names, an "y" between them, and manners.
+    [
+      "Conecta Fernwick y Harborline, por favor",
+      "Fernwick Power & Light + Harborline Bank",
+    ],
+    [
+      "conecta Fernwick y Harborline",
+      "Fernwick Power & Light + Harborline Bank",
+    ],
+    [
+      "Please connect Northwind and Lantern",
+      "Northwind Air + Lantern Noodle Bar",
+    ],
+    [
+      "Por favor, conecta Juniper, Lantern y Northwind. Gracias",
+      "Juniper + Lantern Noodle Bar + Northwind Air",
+    ],
+    [
+      "¿Puedes conectar Lantern y Harborline?",
+      "Lantern Noodle Bar + Harborline Bank",
+    ],
+    [
+      "Connecta Harborline i Northwind, si us plau",
+      "Harborline Bank + Northwind Air",
+    ],
+    [
+      "afegeix Lantern i Fernwick",
+      "Lantern Noodle Bar + Fernwick Power & Light",
+    ],
+    [
+      "Ajoute Harborline et Lantern, s'il te plaît",
+      "Harborline Bank + Lantern Noodle Bar",
+    ],
+    [
+      "Peux-tu connecter Northwind et Juniper ? Merci",
+      "Northwind Air + Juniper",
+    ],
+    // "también", and a kind of company after a verb that only adds.
+    ["añade también el banco", "Harborline Bank"],
+    ["añade tambien el banco", "Harborline Bank"],
+    ["afegeix també el banc", "Harborline Bank"],
+    ["ajoute aussi la banque", "Harborline Bank"],
+  ])("%j connects %s, and asks nothing else", (message, names) => {
+    expect(read(message)).toEqual(["connect", names, ""]);
+  });
+
+  it("goes on with what else the message asks of Iris, and only that", () => {
+    expect(read("añade el banco y dime mi saldo")).toEqual([
+      "connect",
+      "Harborline Bank",
+      "dime mi saldo",
+    ]);
+    expect(read("conecta Lantern y muéstrame la carta, por favor")).toEqual([
+      "connect",
+      "Lantern Noodle Bar",
+      "muéstrame la carta, por favor",
+    ]);
+    expect(read("ajoute la banque et montre-moi le solde")).toEqual([
+      "connect",
+      "Harborline Bank",
+      "montre-moi le solde",
+    ]);
+  });
+
+  it("asks about a name typed with a typo, after words only ever meant for this", () => {
+    const command = connectCommand("connect with Junipr", {
+      connected: [],
+      lab,
+    });
+    expect(command).toMatchObject({
+      verb: "connect",
+      unknown: "Junipr",
+      near: { name: "Juniper Market" },
+    });
+    expect(
+      namedCommand("connect", "Harbrline", { connected: [], lab }),
+    ).toMatchObject({ near: { name: "Harborline Bank" } });
+    // No typo of any: the list, as before.
+    expect(
+      connectCommand("connect with Acme", { connected: [], lab }),
+    ).not.toHaveProperty("near");
+    // Among other names, the others are connected and the typo asked about.
+    expect(
+      connectCommand("connect with Junipr and Lantern", { connected: [], lab }),
+    ).toMatchObject({
+      companies: [{ name: "Lantern Noodle Bar" }],
+      near: { name: "Juniper Market" },
+    });
+  });
+
+  it.each([
+    ["Junipr", "Juniper Market"],
+    ["lanterna", "Lantern Noodle Bar"],
+    ["Lantren", "Lantern Noodle Bar"],
+    ["Harbrline", "Harborline Bank"],
+    ["Northwnd", "Northwind Air"],
+    ["Fernwik", "Fernwick Power & Light"],
+  ])("reads %j as a typo of %s", (word, name) => {
+    expect(nearlyNamed(word, lab)?.name).toBe(name);
+  });
+
+  it.each([
+    // Spelt right, a plural, or a plain word near a short name.
+    "juniper",
+    "lanterns",
+    "Junior",
+    "fernweh",
+    "market",
+    "harbor",
+    "Noodle",
+    "strip",
+    "strike",
+  ])("reads %j as no typo of any Company", (word) => {
+    const outside = { url: "https://stripe.example", name: "Stripe" };
+    expect(nearlyNamed(word, [...lab, outside])).toBeUndefined();
+  });
+
+  it.each([
+    // More of an order, or a wish for one: never a request to Iris.
+    "añade el banco y que me traigan pan",
+    "añade Juniper y pan y leche",
+    "añade pan y leche",
+    "añade el restaurante a mi pedido",
+    "añade una mesa en el restaurante",
+    "conecta Lantern y pide ramen",
+    "añade Lantern y un té helado",
+    "ajoute Lantern et un thé glacé",
+    "añade dos cafés",
+  ])("leaves %j to the turn", (message) => {
+    expect(read(message)).toBeUndefined();
+  });
+
+  it("reads a whole name that holds a “y” as that name", () => {
+    const ms = { url: "https://ms.example", name: "Marks y Spencer" };
+    expect(
+      read("añade Marks y Spencer", { connected, lab: [...lab, ms] }),
+    ).toEqual(["connect", "Marks y Spencer", ""]);
+    expect(read("quita Marks y Spencer", { connected: [ms], lab })).toEqual([
+      "remove",
+      "Marks y Spencer",
+      "",
+    ]);
+  });
+
+  it.each([
     "añade 2 gyoza vegetales",
     "quita el ramen",
     "treu les postres",
     "ajoute la banque et le menu",
     "retire le plat",
+    "añade el ramen y la sopa",
+    "conecta el ramen",
   ])("leaves %j, about an order or no name alone, to the turn", (message) => {
     expect(connectCommand(message, { connected: [], lab })).toBeUndefined();
   });
@@ -253,16 +400,35 @@ describe("a request to connect a Company, in words a person also says to a Compa
       "Lantern Noodle Bar + Harborline Bank + Northwind Air",
       "",
     ]);
-    expect(read("add Lantern, the bank and Northwind")).toBeUndefined();
-    expect(read("add Lantern and then what's on the menu")).toBeUndefined();
+    // After a verb that only ever adds, a kind of company names one.
+    expect(read("add Lantern, the bank and Northwind")).toEqual([
+      "connect",
+      "Lantern Noodle Bar + Harborline Bank + Northwind Air",
+      "",
+    ]);
+    expect(read("add the bank too")).toEqual([
+      "connect",
+      "Harborline Bank",
+      "",
+    ]);
+    expect(read("let's add the grocery store")).toEqual([
+      "connect",
+      "Juniper",
+      "",
+    ]);
+    // What follows the names goes on only when it is a request to Iris,
+    // never more of an order.
+    expect(read("add Lantern and then what's on the menu")).toEqual([
+      "connect",
+      "Lantern Noodle Bar",
+      "what's on the menu",
+    ]);
     expect(read("add Lantern and an iced tea")).toBeUndefined();
   });
 
   it.each([
     // A kind of company is no name after these words.
     "Iris, connect me to the restaurant",
-    "add the bank too",
-    "let's add the grocery store",
     "plus the airline",
     "the bank as well",
     "include the utility",

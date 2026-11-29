@@ -130,6 +130,11 @@ export type Message = {
   /** §8.10: said in the User's Direct Conversation with the Company. */
   direct?: boolean;
   /**
+   * Company content that Iris's answer right before it was made from: the
+   * Company's own words, shown folded under the answer, on demand (§10.1).
+   */
+  original?: true;
+  /**
    * Shown with an earlier sign-in at this Company, which a later one
    * wasn't shown to continue: the page says so on it.
    */
@@ -189,6 +194,44 @@ function earlierTurn(m: Omit<TranscriptEntry, "using">): Message[] | undefined {
 }
 
 /**
+ * A model's answer first, and the Company content it was made from after
+ * it, folded (`original`): a Company's agent's own messages of a turn,
+ * which came before the answer, no longer stand between the User's line
+ * and the answer. They stay, marked as the Company's, for the User to
+ * open. A demo answer says the reply is shown above it: there the order
+ * stays. A Direct Conversation's lines are the conversation itself: as
+ * they came. A Company's request with a note of the page's (an invitation
+ * to talk) follows the answer, open: it asks the User something.
+ */
+export function answerFirst(messages: readonly Message[]): Message[] {
+  const out: Message[] = [];
+  let i = 0;
+  while (i < messages.length) {
+    let end = i;
+    while (
+      end < messages.length &&
+      messages[end]!.role === "Company" &&
+      !messages[end]!.direct
+    )
+      end++;
+    const answer = messages[end];
+    if (end > i && answer?.role === "Agent") {
+      out.push(
+        answer,
+        ...messages
+          .slice(i, end)
+          .map((m) => (m.note ? m : { ...m, original: true as const })),
+      );
+      i = end + 1;
+      continue;
+    }
+    out.push(...messages.slice(i, Math.max(end, i + 1)));
+    i = Math.max(end, i + 1);
+  }
+  return out;
+}
+
+/**
  * The server's transcript as the messages the page showed: the User's
  * words, Company content with its author, and each answer with its label,
  * steps and data.
@@ -203,47 +246,50 @@ export const historyToMessages = (
       >
     | undefined,
 ): Message[] =>
-  (history ?? []).flatMap((m): Message[] => {
-    const earlier = earlierTurn(m);
-    if (earlier) return earlier;
-    // Kept from an earlier sign-in at its Company (`keepEarlierSignIn`).
-    const signIn = m.earlier && m.from ? { earlier: m.from } : {};
-    const direct = { ...(m.direct ? { direct: true } : {}), ...signIn };
-    const data = m.data ? { data: m.data } : {};
-    const from = m.from ? { from: m.from } : {};
-    if (m.role === "company")
+  answerFirst(
+    (history ?? []).flatMap((m): Message[] => {
+      const earlier = earlierTurn(m);
+      if (earlier) return earlier;
+      // Kept from an earlier sign-in at its Company (`keepEarlierSignIn`).
+      const signIn = m.earlier && m.from ? { earlier: m.from } : {};
+      const direct = { ...(m.direct ? { direct: true } : {}), ...signIn };
+      const data = m.data ? { data: m.data } : {};
+      const from = m.from ? { from: m.from } : {};
+      if (m.role === "company")
+        return [
+          {
+            role: "Company",
+            author: m.author ?? "Company",
+            text: m.content,
+            ...data,
+            ...(m.note ? { note: m.note } : {}),
+            ...direct,
+            ...from,
+          },
+        ];
+      if (m.role === "user")
+        return [{ role: "You", text: m.content, ...direct }];
       return [
         {
-          role: "Company",
-          author: m.author ?? "Company",
+          role: m.demo ? "Demo" : "Agent",
           text: m.content,
+          ...signIn,
           ...data,
-          ...(m.note ? { note: m.note } : {}),
-          ...direct,
-          ...from,
+          ...(m.steps?.length ? { steps: m.steps } : {}),
+          // An answer to a turn with a Company has its steps. One without
+          // any is Iris's own line about the conversation (it connected or
+          // removed a Company, or asked which one), which no Company wrote,
+          // though it is kept as being about one.
+          ...(m.demo || m.steps?.length ? from : {}),
+          // A turn with several Companies names each.
+          ...(m.using?.length ? { using: m.using } : {}),
+          // Its buttons, while it is the last thing said.
+          ...(m.choices?.length ? { choices: m.choices } : {}),
+          // The proposals it brought, whose cards follow it.
+          ...(m.proposals?.length ? { proposals: m.proposals } : {}),
+          ...(m.noLongerAsked ? { noLongerAsked: true as const } : {}),
+          ...(m.replaced ? { replaced: true as const } : {}),
         },
       ];
-    if (m.role === "user") return [{ role: "You", text: m.content, ...direct }];
-    return [
-      {
-        role: m.demo ? "Demo" : "Agent",
-        text: m.content,
-        ...signIn,
-        ...data,
-        ...(m.steps?.length ? { steps: m.steps } : {}),
-        // An answer to a turn with a Company has its steps. One without
-        // any is Iris's own line about the conversation (it connected or
-        // removed a Company, or asked which one), which no Company wrote,
-        // though it is kept as being about one.
-        ...(m.demo || m.steps?.length ? from : {}),
-        // A turn with several Companies names each.
-        ...(m.using?.length ? { using: m.using } : {}),
-        // Its buttons, while it is the last thing said.
-        ...(m.choices?.length ? { choices: m.choices } : {}),
-        // The proposals it brought, whose cards follow it.
-        ...(m.proposals?.length ? { proposals: m.proposals } : {}),
-        ...(m.noLongerAsked ? { noLongerAsked: true as const } : {}),
-        ...(m.replaced ? { replaced: true as const } : {}),
-      },
-    ];
-  });
+    }),
+  );
