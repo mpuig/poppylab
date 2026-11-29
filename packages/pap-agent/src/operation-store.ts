@@ -57,6 +57,13 @@ export function recordOperation(
     state: "proposed",
     request,
     changed: Date.now(),
+    // When this revision first came: the same one again keeps it (one
+    // stored before revisions were timed stays untimed).
+    ...(!same
+      ? { offered: Date.now() }
+      : same.offered !== undefined
+        ? { offered: same.offered }
+        : {}),
     ...(same?.approval && same.state !== "refused"
       ? { approval: same.approval }
       : {}),

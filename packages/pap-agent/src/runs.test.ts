@@ -22,6 +22,8 @@ import { bytesOf, RUN_LIMITS } from "./run-size";
 import { addConnection, connectionAt, onlyConnection } from "./connections";
 import { recordTurn, removeConnection } from "./transcript";
 import type { Operation } from "./runtime";
+import { recordOperation } from "./operation-store";
+import { shownOperation } from "./shown-operation";
 
 function jar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -481,6 +483,46 @@ it("never drops an approval with an unknown outcome for another revision of the 
       operation("uncertain", 4, { revision: "r2", expires_at: later }),
     ),
   ).toMatchObject({ revision: "r2", state: "uncertain" });
+});
+
+it("keeps the revision the Company offered last, even when it expires sooner", async () => {
+  configureBackend(memoryBackend());
+  // r2 came after r1, for a price the Company can hold only briefly; A's
+  // late change to r1 (a decline here) is later than anything on r2.
+  const r1 = operation("declined", 9, { offered: 1 });
+  const r2 = operation("proposed", 3, {
+    revision: "r2",
+    offered: 2,
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  });
+  expect(await merged(r1, r2)).toMatchObject({ revision: "r2" });
+  expect(await merged(r2, r1)).toMatchObject({ revision: "r2" });
+  // Stored before revisions were timed: by when each expires.
+  const { offered, ...untimed } = r1;
+  void offered;
+  expect(await merged(untimed, r2)).toMatchObject({ revision: "r1" });
+});
+
+it("times a revision when it first comes, and keeps that when it comes again", () => {
+  const connection: { operations?: Record<string, Operation> } = {};
+  const start = Date.now();
+  const raw = (revision: string) => ({
+    operation_id: "op_1",
+    revision,
+    summary: "Move the delivery to Saturday.",
+    terms: { from: "Friday", to: revision === "r1" ? "Saturday" : "Sunday" },
+    expires_at: new Date(start + 600_000).toISOString(),
+  });
+  const request = { url: "https://juniper.example/api/orders", body: {} };
+  vi.useFakeTimers({ now: start });
+  expect(recordOperation(connection, raw("r1"), request).offered).toBe(start);
+  vi.setSystemTime(start + 1000);
+  expect(recordOperation(connection, raw("r1"), request).offered).toBe(start);
+  vi.setSystemTime(start + 2000);
+  const r2 = recordOperation(connection, raw("r2"), request);
+  expect(r2.offered).toBe(start + 2000);
+  // Kept on the server: the page is never told it.
+  expect(shownOperation(r2)).not.toHaveProperty("offered");
 });
 
 it("keeps the Company's own outcome over the User's word on the same approval", async () => {

@@ -47,6 +47,15 @@ export type Operation = {
    */
   changed?: number;
   /**
+   * When this revision first came, in milliseconds: kept when the same
+   * revision comes again, new with a new one. Says which of two revisions
+   * the Company offered last (`releaseRun`), which `changed` can't once
+   * the earlier one changes later, and `expires_at` can't when the later
+   * one is held for less time. Never sent to the page. Absent for one
+   * stored before revisions were timed.
+   */
+  offered?: number;
+  /**
    * The approval as first sent (Operations v3 §6), reused for a retry: who
    * approved (the User, or Iris on the User's standing instruction), when,
    * and the ledger reference shown to the Company.

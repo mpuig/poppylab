@@ -92,7 +92,7 @@ it.each([
   "leaves an approval with an unknown outcome as it is when %s is proposed again (Operations v3 §7)",
   (_name, again) => {
     const { run, op } = uncertain();
-    const { changed } = op;
+    const { changed, offered } = op;
     const kept = recordOperation(run, again, {
       url: "https://x.example/orders",
       body: { asked: "again" },
@@ -106,6 +106,7 @@ it.each([
       request,
       approval,
       changed,
+      offered,
     });
     // Nothing asks for an approval: not the card, not the User's rule.
     expect(

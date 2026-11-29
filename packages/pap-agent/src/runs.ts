@@ -1010,8 +1010,11 @@ function mergeOperations(latest: Run, run: Run, onlyUnknown = false) {
  * Two revisions (a Company offers new terms under the same ID once the
  * earlier ones are proposed, declined or refused): an approval out with
  * an unknown outcome is never the one dropped. Otherwise the later
- * revision, the one the Company offered last, which expires last; on a
- * tie, the one changed last. Both out with an unknown outcome: the later
+ * revision, the one the Company offered last (`offered`, when it came
+ * here: not `changed`, which a late change to the earlier one moves, nor
+ * `expires_at`, since a Company may hold later terms for less time). For
+ * one stored before revisions were timed, the one that expires last. On
+ * a tie, the one changed last. Both out with an unknown outcome: the later
  * revision, since the Company holds those terms now and answers a retry
  * of their approval, where a retry of the earlier one's is answered with
  * new terms and stays unknown. The User, checking with the Company before
@@ -1025,10 +1028,12 @@ function keepsMine(mine: Operation, theirs: Operation) {
       : progress(mine) > progress(theirs);
   const unknown = (op: Operation) => op.state === "uncertain";
   if (unknown(mine) !== unknown(theirs)) return unknown(mine);
-  const expires = (op: Operation) => Date.parse(op.expires_at) || 0;
-  return expires(mine) === expires(theirs)
-    ? changed
-    : expires(mine) > expires(theirs);
+  // When each revision came; for one stored before revisions were timed,
+  // when it expires, the next best sign of which came last.
+  const timed = mine.offered !== undefined && theirs.offered !== undefined;
+  const came = (op: Operation) =>
+    (timed ? op.offered : Date.parse(op.expires_at)) || 0;
+  return came(mine) === came(theirs) ? changed : came(mine) > came(theirs);
 }
 
 /**
