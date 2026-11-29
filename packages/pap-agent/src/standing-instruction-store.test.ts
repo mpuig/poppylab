@@ -14,6 +14,8 @@ import {
   MAX_INSTRUCTIONS,
   recentAgentApprovals,
   recordAgentApproval,
+  releaseAgentApproval,
+  reserveAgentApproval,
   saveStandingInstruction,
   setStandingInstruction,
   standingInstructionsView,
@@ -216,4 +218,27 @@ it("keeps the hour's agent approvals per user and Company, whatever the conversa
   // A reset of the demo data never widens the allowance.
   await clearStandingInstructions("user-1");
   expect(await recentAgentApprovals("user-1", lantern, now)).toHaveLength(2);
+});
+
+it("gives the hour's last place to one of two agent approvals taken at once, and takes it back only when asked", async () => {
+  const now = Date.now();
+  const limits = { count: 2, cents: 1000 };
+  await recordAgentApproval("user-3", lantern, { at: now - 1000, cents: 100 });
+  const taken = await Promise.all([
+    reserveAgentApproval("user-3", lantern, 100, limits, now),
+    reserveAgentApproval("user-3", lantern, 100, limits, now),
+  ]);
+  expect(taken.filter((t) => typeof t === "object")).toHaveLength(1);
+  expect(taken).toContain("count");
+  expect(await recentAgentApprovals("user-3", lantern, now)).toHaveLength(2);
+  // Given back: the place is free again, and the others stay.
+  const place = taken.find((t) => typeof t === "object")!;
+  await releaseAgentApproval("user-3", lantern, place.id, now);
+  expect(await recentAgentApprovals("user-3", lantern, now)).toEqual([
+    { at: now - 1000, cents: 100 },
+  ]);
+  // The total holds one back as well.
+  expect(await reserveAgentApproval("user-3", lantern, 950, limits, now)).toBe(
+    "total",
+  );
 });

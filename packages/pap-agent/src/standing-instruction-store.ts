@@ -246,8 +246,12 @@ export async function setStandingInstruction(
 /** Where the hour's agent approvals at a Company are kept, beside its rule. */
 const AGENT_APPROVALS = "agent-approvals:";
 const HOUR = 3_600_000;
-/** One approval the agent sent on the User's instruction. */
-export type AgentApproval = { at: number; cents: number };
+/**
+ * One approval the agent sent on the User's instruction, or is sending.
+ * `id` names one taken before it was sent (`reserveAgentApproval`), so it
+ * can be given back.
+ */
+export type AgentApproval = { at: number; cents: number; id?: string };
 
 /** The record's approvals still within the hour. */
 function withinHour(value: unknown, now: number): AgentApproval[] {
@@ -259,9 +263,82 @@ function withinHour(value: unknown, now: number): AgentApproval[] {
     Number.isInteger(a.cents) &&
     // A time in the future cannot be trusted to expire: it counts.
     a.at > now - HOUR
-      ? [{ at: a.at, cents: a.cents }]
+      ? [
+          {
+            at: a.at,
+            cents: a.cents,
+            ...(typeof a.id === "string" ? { id: a.id } : {}),
+          },
+        ]
       : [],
   );
+}
+
+/** Writes the hour's record if it is still at `version`, kept an hour. */
+const putApprovals = (
+  user: string,
+  name: string,
+  next: AgentApproval[],
+  version: number | null,
+  now: number,
+) =>
+  storage().put(
+    user,
+    name,
+    next,
+    version,
+    Math.max(now, ...next.map((a) => a.at)) + HOUR,
+  );
+
+/**
+ * Takes one of the hour's places at a Company for an agent approval
+ * before it is sent, in one compare-and-set with the check of the hour's
+ * limits, so two conversations of the User's can't both take the last
+ * one. Answers the place's `id`, or which limit holds it back.
+ */
+export async function reserveAgentApproval(
+  user: string,
+  origin: string,
+  cents: number,
+  limits: { count: number; cents: number },
+  now = Date.now(),
+): Promise<{ id: string } | "count" | "total"> {
+  const name = `${AGENT_APPROVALS}${origin}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await storage().get(user, name);
+    const recent = withinHour(current?.value, now);
+    if (recent.length >= limits.count) return "count";
+    if (recent.reduce((sum, a) => sum + a.cents, 0) + cents > limits.cents)
+      return "total";
+    const id = opaqueId();
+    const next = [...recent, { at: now, cents, id }].slice(-20);
+    if (await putApprovals(user, name, next, current?.version ?? null, now))
+      return { id };
+  }
+  throw new Error("Approval record conflict");
+}
+
+/**
+ * Gives back a place `reserveAgentApproval` took, when the Company's
+ * answer shows the approval wasn't performed (declined, or refused before
+ * performing). One whose outcome is unknown keeps it.
+ */
+export async function releaseAgentApproval(
+  user: string,
+  origin: string,
+  id: string,
+  now = Date.now(),
+) {
+  const name = `${AGENT_APPROVALS}${origin}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await storage().get(user, name);
+    const recent = withinHour(current?.value, now);
+    if (!current || !recent.some((a) => a.id === id)) return;
+    const next = recent.filter((a) => a.id !== id);
+    if (await putApprovals(user, name, next, current.version, now)) return;
+  }
+  // Kept: the hour's limits then count one approval too many, never one
+  // too few.
 }
 
 /**
@@ -294,8 +371,7 @@ export async function recordAgentApproval(
   for (let attempt = 0; attempt < 5; attempt++) {
     const current = await store.get(user, name);
     const next = [...withinHour(current?.value, now), approval].slice(-20);
-    const until = Math.max(...next.map((a) => a.at)) + HOUR;
-    if (await store.put(user, name, next, current?.version ?? null, until))
+    if (await putApprovals(user, name, next, current?.version ?? null, now))
       return;
   }
   throw new Error("Approval record conflict");

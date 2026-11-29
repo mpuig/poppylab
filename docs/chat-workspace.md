@@ -252,8 +252,12 @@ in the page; the server's approval endpoint is the one it always was.
   - It makes at most 5 approvals an hour per Company and no more than three
     times the limit in total over that hour, counted on the server over every
     conversation of the agent user (`agent-approvals:<origin>`, beside the
-    rule). The most a rule can allow is $1,000. When the hour's allowance is
-    the reason, the operation waits for you.
+    rule). An approval takes its place in the hour before it is sent, in
+    the same write as the check, so two conversations can't both take the
+    last one; it gives the place back when the Company's answer shows
+    nothing was performed (declined or refused), and keeps it when the
+    outcome is unknown. The most a rule can allow is $1,000. When the
+    hour's allowance is the reason, the operation waits for you.
   - A waiting change the rule left to you says why in one sentence, on its
     card and under "Standing instruction": over the limit (with both
     amounts), an amount below zero (with the amount), terms it can't read,
