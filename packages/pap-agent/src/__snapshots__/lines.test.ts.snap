@@ -232,6 +232,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Votre connexion chez Lantern Noodle Bar inclut déjà l'autorisation de modifier. Chaque modification attend toujours votre approbation.",
     },
   ],
+  "canHelpWith": [
+    {
+      "ca": "T'hi puc ajudar amb the menu i orders.",
+      "en": "I can help you there with the menu and orders.",
+      "es": "Puedo ayudarte con the menu y orders.",
+      "fr": "Je peux vous aider pour the menu et orders.",
+    },
+    {
+      "ca": "A Lantern Noodle Bar t'hi puc ajudar amb the menu, orders i deliveries.",
+      "en": "At Lantern Noodle Bar, I can help you with the menu, orders and deliveries.",
+      "es": "En Lantern Noodle Bar puedo ayudarte con the menu, orders y deliveries.",
+      "fr": "Chez Lantern Noodle Bar, je peux vous aider pour the menu, orders et deliveries.",
+    },
+  ],
   "changeReady": [
     {
       "ca": "He demanat el canvi, i aquí el tens.",
@@ -288,10 +302,10 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "connectedFor": [
     {
-      "ca": "Això és cosa de Lantern Noodle Bar, així que l'he connectada a aquesta conversa. Pregunto sense el teu compte fins que hi iniciïs sessió.",
-      "en": "That's one for Lantern Noodle Bar, so I connected it to this conversation. I'm asking without your account until you sign in there.",
-      "es": "Eso es cosa de Lantern Noodle Bar, así que la he conectado a esta conversación. Pregunto sin tu cuenta hasta que inicies sesión allí.",
-      "fr": "C'est une demande pour Lantern Noodle Bar, je l'ai donc connectée à cette conversation. Je demande sans votre compte jusqu'à ce que vous vous y connectiez.",
+      "ca": "Això és cosa de Lantern Noodle Bar, així que l'he connectada a aquesta conversa.",
+      "en": "That's one for Lantern Noodle Bar, so I connected it to this conversation.",
+      "es": "Eso es cosa de Lantern Noodle Bar, así que la he conectado a esta conversación.",
+      "fr": "C'est une demande pour Lantern Noodle Bar, je l'ai donc connectée à cette conversation.",
     },
   ],
   "couldntConnect": [
@@ -318,18 +332,12 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Refusé. Je n'ai envoyé aucune approbation à Lantern Noodle Bar, et rien n'a été fait.",
     },
   ],
-  "describesOffer": [
+  "didYouMean": [
     {
-      "ca": "L'empresa descriu el que ofereix així: «Noodles, delivered.».",
-      "en": "It describes what it offers as “Noodles, delivered.”.",
-      "es": "La empresa describe lo que ofrece así: «Noodles, delivered.».",
-      "fr": "L'entreprise décrit son offre ainsi : « Noodles, delivered. ».",
-    },
-    {
-      "ca": "Lantern Noodle Bar descriu el que ofereix així: «Noodles, delivered.».",
-      "en": "Lantern Noodle Bar describes what it offers as “Noodles, delivered.”.",
-      "es": "Lantern Noodle Bar describe lo que ofrece así: «Noodles, delivered.».",
-      "fr": "Lantern Noodle Bar décrit son offre ainsi : « Noodles, delivered. ».",
+      "ca": "Vols dir Lantern Noodle Bar?",
+      "en": "Do you mean Lantern Noodle Bar?",
+      "es": "¿Te refieres a Lantern Noodle Bar?",
+      "fr": "Vous voulez dire Lantern Noodle Bar ?",
     },
   ],
   "didntResume": [
@@ -472,6 +480,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "The lab's companies are Lantern Noodle Bar and Harborline Bank. To connect one, say its name; to connect another company, give me its address.",
       "es": "Las empresas del laboratorio son Lantern Noodle Bar y Harborline Bank. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.",
       "fr": "Les entreprises du laboratoire sont Lantern Noodle Bar et Harborline Bank. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.",
+    },
+  ],
+  "lookThereToo": [
+    {
+      "ca": "Miro també a Lantern Noodle Bar i Harborline Bank?",
+      "en": "Shall I look at Lantern Noodle Bar and Harborline Bank as well?",
+      "es": "¿Miro también en Lantern Noodle Bar y Harborline Bank?",
+      "fr": "Je regarde aussi chez Lantern Noodle Bar et Harborline Bank ?",
     },
   ],
   "needsTwo": [
@@ -704,6 +720,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "There's no company in this conversation to sign in to.",
       "es": "No hay ninguna empresa en esta conversación donde iniciar sesión.",
       "fr": "Il n'y a aucune entreprise dans cette conversation où se connecter.",
+    },
+  ],
+  "offerConnect": [
+    {
+      "ca": "Sembla una gestió de Lantern Noodle Bar. La connecto i continuo amb la teva petició?",
+      "en": "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
+      "es": "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
+      "fr": "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
+    },
+    {
+      "ca": "Sembla una gestió de Lantern Noodle Bar. La connecto?",
+      "en": "That looks like one for Lantern Noodle Bar. Shall I connect it?",
+      "es": "Parece una gestión de Lantern Noodle Bar. ¿La conecto?",
+      "fr": "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte ?",
     },
   ],
   "openPageAgain": [
@@ -1134,6 +1164,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "cette modification",
     },
   ],
+  "togetherButton": [
+    {
+      "ca": "Mirar a Lantern Noodle Bar i Harborline Bank",
+      "en": "Look at Lantern Noodle Bar and Harborline Bank",
+      "es": "Mirar en Lantern Noodle Bar y Harborline Bank",
+      "fr": "Regarder chez Lantern Noodle Bar et Harborline Bank",
+    },
+  ],
   "tooManyAtOnce": [
     {
       "ca": "Això necessita alhora Lantern Noodle Bar, Harborline Bank, Juniper Market i Fernwick Power & Light, i treballo amb 3 empreses com a màxim en una petició, així que no ho he enviat enlloc. Demana-ho per parts.",
@@ -1148,6 +1186,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Waiting for you",
       "es": "Te espera",
       "fr": "Vous attend",
+    },
+  ],
+  "whichArea": [
+    {
+      "ca": "Et refereixes a food orders, banking o travel?",
+      "en": "Do you mean food orders, banking or travel?",
+      "es": "¿Te refieres a food orders, banking o travel?",
+      "fr": "Vous parlez de food orders, banking ou travel ?",
     },
   ],
   "whichChangePermission": [

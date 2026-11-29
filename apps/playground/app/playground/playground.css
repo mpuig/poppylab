@@ -1519,6 +1519,17 @@ footer .lab-links a:hover {
   font-size: 13px;
   color: var(--muted);
 }
+/* A Company's own words an answer was made from, folded under it. */
+.company-original {
+  font-size: 13px;
+  color: var(--muted);
+}
+.company-original > summary {
+  cursor: pointer;
+}
+.company-original[open] > summary {
+  margin-bottom: 8px;
+}
 .agent-steps ol {
   list-style: none;
   margin: 8px 0 0;
@@ -2802,6 +2813,7 @@ footer .lab-links a:hover {
     min-height: 44px;
   }
   .agent-steps summary,
+  .company-original > summary,
   .company-data summary,
   .operation-terms > summary,
   .raw-document summary {

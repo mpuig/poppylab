@@ -797,6 +797,53 @@ export const LINES = {
     ca: (p) => `Quina vols dir: ${list("ca", p.names, "or")}?`,
     fr: (p) => `Laquelle voulez-vous dire : ${list("fr", p.names, "or")} ?`,
   }),
+  /** Whether to look at these Companies too, for the request that waits. */
+  lookThereToo: line<Names>({
+    en: (p) => `Shall I look at ${list("en", p.names)} as well?`,
+    es: (p) => `¿Miro también en ${list("es", p.names)}?`,
+    ca: (p) => `Miro també a ${list("ca", p.names)}?`,
+    fr: (p) => `Je regarde aussi chez ${list("fr", p.names)} ?`,
+  }),
+  togetherButton: line<Names>({
+    en: (p) => `Look at ${list("en", p.names)}`,
+    es: (p) => `Mirar en ${list("es", p.names)}`,
+    ca: (p) => `Mirar a ${list("ca", p.names)}`,
+    fr: (p) => `Regarder chez ${list("fr", p.names)}`,
+  }),
+  didYouMean: line<Name>({
+    en: (p) => `Do you mean ${p.name}?`,
+    es: (p) => `¿Te refieres a ${p.name}?`,
+    ca: (p) => `Vols dir ${p.name}?`,
+    fr: (p) => `Vous voulez dire ${p.name} ?`,
+  }),
+  offerConnect: line<Name & { goOn: boolean }>({
+    en: (p) =>
+      `That looks like one for ${p.name}. Shall I connect it${p.goOn ? " and go on with your request" : ""}?`,
+    es: (p) =>
+      `Parece una gestión de ${p.name}. ¿La conecto${p.goOn ? " y sigo con tu petición" : ""}?`,
+    ca: (p) =>
+      `Sembla una gestió de ${p.name}. La connecto${p.goOn ? " i continuo amb la teva petició" : ""}?`,
+    fr: (p) =>
+      `Cela ressemble à une demande pour ${p.name}. Je la connecte${p.goOn ? " et je poursuis votre demande" : ""} ?`,
+  }),
+  /** What Iris can do at a Company, from what it publishes (`topicsOf`). */
+  canHelpWith: line<{ name?: string | undefined; topics: readonly string[] }>({
+    en: (p) =>
+      `${p.name ? `At ${p.name}, I can help you` : "I can help you there"} with ${list("en", p.topics)}.`,
+    es: (p) =>
+      `${p.name ? `En ${p.name} p` : "P"}uedo ayudarte con ${list("es", p.topics)}.`,
+    ca: (p) =>
+      `${p.name ? `A ${p.name} t'` : "T'"}hi puc ajudar amb ${list("ca", p.topics)}.`,
+    fr: (p) =>
+      `${p.name ? `Chez ${p.name}, j` : "J"}e peux vous aider pour ${list("fr", p.topics)}.`,
+  }),
+  /** Which of these kinds of task a request is about. */
+  whichArea: line<{ areas: readonly string[] }>({
+    en: (p) => `Do you mean ${list("en", p.areas, "or")}?`,
+    es: (p) => `¿Te refieres a ${list("es", p.areas, "or")}?`,
+    ca: (p) => `Et refereixes a ${list("ca", p.areas, "or")}?`,
+    fr: (p) => `Vous parlez de ${list("fr", p.areas, "or")} ?`,
+  }),
   noSuchLabCompany: line<{ named?: string | undefined }>({
     en: (p) =>
       p.named
@@ -909,13 +956,13 @@ export const LINES = {
   }),
   connectedFor: line<Name>({
     en: (p) =>
-      `That's one for ${p.name}, so I connected it to this conversation. I'm asking without your account until you sign in there.`,
+      `That's one for ${p.name}, so I connected it to this conversation.`,
     es: (p) =>
-      `Eso es cosa de ${p.name}, así que la he conectado a esta conversación. Pregunto sin tu cuenta hasta que inicies sesión allí.`,
+      `Eso es cosa de ${p.name}, así que la he conectado a esta conversación.`,
     ca: (p) =>
-      `Això és cosa de ${p.name}, així que l'he connectada a aquesta conversa. Pregunto sense el teu compte fins que hi iniciïs sessió.`,
+      `Això és cosa de ${p.name}, així que l'he connectada a aquesta conversa.`,
     fr: (p) =>
-      `C'est une demande pour ${p.name}, je l'ai donc connectée à cette conversation. Je demande sans votre compte jusqu'à ce que vous vous y connectiez.`,
+      `C'est une demande pour ${p.name}, je l'ai donc connectée à cette conversation.`,
   }),
   swapAsk: line<Name & { most: number; remove: string; least: boolean }>({
     en: (p) =>
@@ -992,16 +1039,6 @@ export const LINES = {
     es: (p) => `He conectado ${list("es", p.names)}.`,
     ca: (p) => `He connectat ${list("ca", p.names)}.`,
     fr: (p) => `J'ai connecté ${list("fr", p.names)}.`,
-  }),
-  describesOffer: line<{ name?: string | undefined; words: string }>({
-    en: (p) =>
-      `${p.name ?? "It"} describes what it offers as ${q("en", p.words)}.`,
-    es: (p) =>
-      `${p.name ?? "La empresa"} describe lo que ofrece así: ${q("es", p.words)}.`,
-    ca: (p) =>
-      `${p.name ?? "L'empresa"} descriu el que ofereix així: ${q("ca", p.words)}.`,
-    fr: (p) =>
-      `${p.name ?? "L'entreprise"} décrit son offre ainsi : ${q("fr", p.words)}.`,
   }),
   signInOffered: line<{ many: boolean }>({
     en: (p) =>

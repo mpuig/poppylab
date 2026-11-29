@@ -242,6 +242,16 @@ const within = (text: string) => {
 };
 
 /**
+ * Whether a text holds a phrase as whole words, read as names are (case,
+ * accents, plurals and the articles before it aside): "la del banco, por
+ * favor" holds "banco", "the travel one" holds "travel".
+ */
+export const holds = (text: string, phrase: string) => {
+  const way = said(phrase);
+  return !!way && within(text).kind(way);
+};
+
+/**
  * The Companies named somewhere in these words, as whole words: "Lantern
  * or the bank" names two. A Company's name wins over a plain word for
  * another: "Harborline Bank" names one bank, not every one. Like
@@ -276,6 +286,66 @@ export function pointsAt(
   if ((whole ? wholeNames(company) : nameWays(company)).some(has.name))
     return "name";
   return kindWays(company).some(has.kind) ? "kind" : undefined;
+}
+
+/**
+ * How many letters differ between two words: one added, left out, changed,
+ * or two side by side swapped ("junipr", "harbrline", "lnatern").
+ */
+export function typoDistance(a: string, b: string): number {
+  const rows = [...Array(a.length + 1)].map((_, i) =>
+    [...Array(b.length + 1)].map((_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        rows[i - 1]![j]! + 1,
+        rows[i]![j - 1]! + 1,
+        rows[i - 1]![j - 1]! + cost,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        best = Math.min(best, rows[i - 2]![j - 2]! + 1);
+      rows[i]![j] = best;
+    }
+  return rows[a.length]![b.length]!;
+}
+
+/**
+ * The Company a word is a typo of: the word a Company's name begins with
+ * ("Juniper", "Harborline"), which is what a person types for it, with a
+ * letter or two wrong. One letter in a name word of seven letters or
+ * more, two in one of eight or more: a shorter one ("Stripe") is too near
+ * plain words ("strip", "strike"). Never a word spelt right, which is for
+ * `namedBy`. Only one Company can fit: a word near two names is no typo
+ * of either, and the caller keeps its list.
+ */
+export function nearlyNamed<T extends Nameable>(
+  text: string,
+  companies: readonly T[],
+  /** The words are that name and nothing else ("the junipr"). */
+  only = false,
+): T | undefined {
+  const typed = tokens(text).filter((word) => !FILLER.has(word));
+  if (only && typed.length !== 1) return undefined;
+  const fits = companies.filter((company) =>
+    names(company)
+      .filter((name) => !isHost(name))
+      .map((name) => tokens(name)[0] ?? "")
+      .some(
+        (first) =>
+          first.length >= 7 &&
+          typed.some((word) => {
+            const apart = typoDistance(word, first);
+            return (
+              apart > 0 &&
+              Math.abs(word.length - first.length) <= 2 &&
+              apart <= (first.length >= 8 ? 2 : 1)
+            );
+          }),
+      ),
+  );
+  return fits.length === 1 ? fits[0] : undefined;
 }
 
 /**

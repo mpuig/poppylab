@@ -369,4 +369,101 @@ describe("a model turn with two Companies", () => {
       "pay_bill",
     ]);
   });
+
+  it("asks before using a second Company the model didn't choose, and keeps both for the task's follow-ups", async () => {
+    // As the playground report had it: the model chose the bill's Company
+    // alone for a question that needs the bank's balance too.
+    const run = await conversation();
+    const describe = (origin: string, description: string) => {
+      run.connections.find((c) => c.url === origin)!.company!.document.apis = [
+        { type: "openapi", url: `${origin}/poppy/openapi.json`, description },
+      ];
+    };
+    describe(power, "Electricity bills, usage and meter readings");
+    describe(bank, "Accounts, balances, transfers and bill payments");
+    await seedRun("s".repeat(43), id, run);
+    choose.mockResolvedValue(power);
+    model.mockResolvedValue("You owe $183.78, and your balance covers it.");
+    const message =
+      "How much do I owe for electricity, and is my balance enough? Only look, don't pay.";
+    const asked = await say(message);
+    // Words only the bank publishes never add it: Iris asks, and nothing
+    // is sent to either until the User answers.
+    expect(asked.answer).toMatchObject({
+      mode: "own",
+      text: "Shall I look at Kestrel Bank as well?",
+      choices: [
+        {
+          label: "Look at Kestrel Bank and Ashby Power",
+          answer: { together: [bank, power] },
+        },
+        { label: "Ashby Power", answer: { company: power } },
+      ],
+    });
+    expect(model).not.toHaveBeenCalled();
+    // "yes": the request that waited, at both.
+    const first = await say("yes");
+    expect(first.answer.using).toEqual([kestrel, ashby]);
+    expect(Object.keys(given().tools)).toEqual(
+      expect.arrayContaining(["ashby_power__bills", "kestrel_bank__accounts"]),
+    );
+    const [, turns] = model.mock.calls.at(-1)! as [
+      string,
+      Array<{ content: string }>,
+    ];
+    expect(turns.at(-1)!.content).toBe(message);
+    // A follow-up that points back, that the model puts at one of them,
+    // goes on with both.
+    choose.mockResolvedValue(bank);
+    const next = await say("how much is left?");
+    expect(next.answer.using).toEqual([kestrel, ashby]);
+    // The model unsure: asked, not taken for the task.
+    choose.mockResolvedValue("unsure");
+    const unsure = await say("how much is left?");
+    expect(unsure.answer.mode).toBe("own");
+    expect(unsure.answer).not.toHaveProperty("using");
+  });
+
+  it("sends nothing before the answer, keeps the other Company out on a no, and doesn't ask again", async () => {
+    const run = await conversation();
+    const describe = (origin: string, description: string) => {
+      run.connections.find((c) => c.url === origin)!.company!.document.apis = [
+        { type: "openapi", url: `${origin}/poppy/openapi.json`, description },
+      ];
+    };
+    describe(power, "Electricity bills, usage and meter readings");
+    describe(bank, "Accounts, balances, transfers and bill payments");
+    await seedRun("s".repeat(43), id, run);
+    choose.mockResolvedValue(power);
+    model.mockResolvedValue("You owe $183.78.");
+    const message =
+      "How much do I owe for electricity, and is my balance enough?";
+    transport.mockClear();
+    const asked = await say(message);
+    expect(asked.answer.text).toBe("Shall I look at Kestrel Bank as well?");
+    // Nothing was asked of either Company before the User answers.
+    expect(transport.mock.calls.filter(([url]) => /\/api\//.test(url))).toEqual(
+      [],
+    );
+    const no = await say("no");
+    expect(no.answer.from).toEqual(ashby);
+    expect(no.answer).not.toHaveProperty("using");
+    expect(
+      transport.mock.calls.filter(
+        ([url]) => new URL(url).origin === bank && /\/api\//.test(url),
+      ),
+    ).toEqual([]);
+    // The same request again goes where the model chose, unasked.
+    const again = await say(message);
+    expect(again.answer.from).toEqual(ashby);
+    expect(again.answer.mode).not.toBe("own");
+  });
+
+  it("uses both when the model says the task needs both", async () => {
+    await conversation();
+    choose.mockResolvedValue(`${power} ${bank}`);
+    model.mockResolvedValue("You owe $183.78, and checking covers it.");
+    const turn = await say("Can I cover my power bill from checking?");
+    expect(turn.answer.using).toEqual([ashby, kestrel]);
+  });
 });

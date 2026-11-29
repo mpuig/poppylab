@@ -2585,6 +2585,25 @@
           {
             "type": "object",
             "properties": {
+              "together": {
+                "minItems": 2,
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "description": "Selects several connected Companies by origin (2 to 3, each once), the turn's own last: the answer to the agent asking whether to look at another Company too. The request that waited is asked of all of them."
+              }
+            },
+            "required": [
+              "together"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
               "connect": {
                 "type": "string",
                 "maxLength": 2048,

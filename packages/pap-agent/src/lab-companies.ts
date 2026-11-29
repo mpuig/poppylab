@@ -7,6 +7,7 @@
 import { labSites, type LabSite } from "@poppy-lab/pap-core";
 import type { Nameable } from "./company-names";
 import { companyName, originOf } from "./connections";
+import type { Language } from "./language";
 import type { Connection } from "./runtime";
 
 /**
@@ -14,14 +15,29 @@ import type { Connection } from "./runtime";
  * it ("lantern"), which is how a scripted example of demo mode names its
  * Company (`demo-examples.ts`).
  */
-export type LabCompany = Nameable & { id: LabSite };
+export type LabCompany = Nameable & {
+  id: LabSite;
+  /** The kinds of task it publishes, in English (`labSites`). */
+  topics: readonly string[];
+  /** The kind of task it is for, as Iris names it in each language. */
+  area: Record<Language, string>;
+};
 
 /** `origin` is this playground's own, from the request. */
 export const labCompanies = (origin: string): LabCompany[] =>
   labSites(origin).flatMap((site) =>
     // The lab's own pages have no words: only its Companies are named.
-    "words" in site
-      ? [{ id: site.id, url: site.url, name: site.label, words: site.words }]
+    "words" in site && site.words && site.topics && site.area
+      ? [
+          {
+            id: site.id,
+            url: site.url,
+            name: site.label,
+            words: site.words,
+            topics: site.topics,
+            area: site.area,
+          },
+        ]
       : [],
   );
 
