@@ -4,6 +4,7 @@ import {
   outcomeUnknown,
   ProposalsFull,
   recordOperation,
+  UnchangedProposal,
 } from "./operation-store";
 import type { Operation } from "./runtime";
 
@@ -276,4 +277,62 @@ describe("the proposals a connection keeps", () => {
     expect(Object.keys(run.operations!)).toHaveLength(20);
     expect(run.operations!.op_1).toMatchObject({ state: "proposed" });
   });
+});
+
+it.each([
+  ["a recurring day", { kind: "delivery", from: "Thursday", to: "Thursday" }],
+  [
+    "a quantity",
+    {
+      kind: "basket",
+      product_id: "p_1",
+      product_name: "Oranges",
+      from_quantity: 2,
+      quantity: 2,
+      unit: "bag",
+    },
+  ],
+  ["a pair by name", { from_plan: "flat", to_plan: "flat", currency: "USD" }],
+  [
+    "a pair before and after",
+    { seat_before: "12A", seat_after: "12A", booking_id: "b_1" },
+  ],
+  [
+    "an order's slot and dishes",
+    {
+      order_id: "o_1",
+      from_slot: "sun-1300",
+      to_slot: "sun-1300",
+      from_items: [{ name: "Ramen", quantity: 1 }],
+      to_items: [{ name: "Ramen", quantity: 1 }],
+      before_total_cents: 1400,
+      new_total_cents: 1400,
+    },
+  ],
+])("never keeps a proposal whose before is its after: %s", (_, terms) => {
+  const run: { operations?: Record<string, Operation> } = {};
+  expect(() => recordOperation(run, { ...remote, terms }, request)).toThrow(
+    UnchangedProposal,
+  );
+  expect(run.operations).toBeUndefined();
+});
+
+it.each([
+  ["a new day", { kind: "delivery", from: "Thursday", to: "Saturday" }],
+  ["terms with no before or after", remote.terms],
+  [
+    "a slot that stays, with a dish added",
+    {
+      order_id: "o_1",
+      from_slot: "sun-1300",
+      to_slot: "sun-1300",
+      from_items: [{ name: "Ramen", quantity: 1 }],
+      to_items: [{ name: "Ramen", quantity: 2 }],
+    },
+  ],
+])("keeps one that changes something: %s", (_, terms) => {
+  const run: { operations?: Record<string, Operation> } = {};
+  expect(recordOperation(run, { ...remote, terms }, request).terms).toEqual(
+    terms,
+  );
 });

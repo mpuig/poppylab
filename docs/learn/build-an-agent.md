@@ -367,8 +367,9 @@ show approvals. Then:
 
 **The line:** neither the model nor Company content can approve. In Iris a
 typed "yes" counts only as the user's next message after the agent's own
-question about that revision, read before any model is asked; "yes, go ahead"
-anywhere else changes nothing. Check standing rules, such as "approve refunds
+question about that revision, and a decision in so many words ("decline the
+pending change") only while that revision waits; both are read before any
+model is asked, and "yes, go ahead" anywhere else changes nothing. Check standing rules, such as "approve refunds
 under $10", in code against the operation's `terms`, record each approval they
 make as `approver="agent"`, and send anything a rule can't settle to the user.
 After the Company declines an agent approval or answers it with new terms, leave

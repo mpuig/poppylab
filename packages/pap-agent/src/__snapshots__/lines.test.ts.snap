@@ -52,6 +52,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "D'accord. Votre accès chez Lantern Noodle Bar reste tel quel, et je ne lui ai pas demandé « my orders ».",
     },
   ],
+  "acknowledged": [
+    {
+      "ca": "De res.",
+      "en": "You're welcome.",
+      "es": "De nada.",
+      "fr": "Avec plaisir.",
+    },
+    {
+      "ca": "D'acord. Aquí em tens si necessites res més.",
+      "en": "All right. I'm here if you need anything else.",
+      "es": "De acuerdo. Aquí estoy si necesitas algo más.",
+      "fr": "D'accord. Je reste là si vous avez besoin d'autre chose.",
+    },
+  ],
   "againAsk": [
     {
       "ca": "Lantern Noodle Bar ja no accepta la teva sessió. Tornes a iniciar sessió a la pàgina de Lantern Noodle Bar? Mai no veig la teva contrasenya.",
@@ -314,6 +328,22 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "You have 5 conversations running or being started, and none of them can end yet, so I didn't start a new one. Try again in a moment.",
       "es": "Tienes 5 conversaciones en marcha o empezando, y ninguna puede terminar todavía, así que no he empezado otra. Vuelve a probar en un momento.",
       "fr": "Vous avez 5 conversations en cours ou en train de commencer, et aucune ne peut encore se terminer, je n'en ai donc pas commencé de nouvelle. Réessayez dans un instant.",
+    },
+  ],
+  "correctionAsk": [
+    {
+      "ca": "Entenc que rebutges the $88.00 change at Lantern Noodle Bar i que vols una altra cosa: «only this week». És així?",
+      "en": "I take it you're declining the $88.00 change at Lantern Noodle Bar and asking for something else: “only this week”. Is that right?",
+      "es": "Entiendo que rechazas the $88.00 change at Lantern Noodle Bar y que quieres otra cosa: «only this week». ¿Es así?",
+      "fr": "Je comprends que vous refusez the $88.00 change at Lantern Noodle Bar et que vous demandez autre chose : « only this week ». C'est bien ça ?",
+    },
+  ],
+  "correctionKept": [
+    {
+      "ca": "D'acord, no he rebutjat res: the $88.00 change at Lantern Noodle Bar encara espera.",
+      "en": "All right, I declined nothing: the $88.00 change at Lantern Noodle Bar is still waiting.",
+      "es": "De acuerdo, no he rechazado nada: the $88.00 change at Lantern Noodle Bar sigue esperando.",
+      "fr": "D'accord, je n'ai rien refusé : the $88.00 change at Lantern Noodle Bar attend toujours.",
     },
   ],
   "couldntConnect": [
@@ -912,6 +942,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je n'ai transmis le reste de votre message à personne.",
     },
   ],
+  "restNotAsked": [
+    {
+      "ca": "No he preguntat per «only this week»: torna-m'ho a dir quan això estigui resolt.",
+      "en": "I haven't asked about “only this week”: say it again once this is settled.",
+      "es": "No he preguntado por «only this week»: dímelo otra vez cuando esto esté resuelto.",
+      "fr": "Je n'ai pas encore demandé « only this week » : redites-le-moi une fois ceci réglé.",
+    },
+  ],
   "resumeAsk": [
     {
       "ca": "Ja has iniciat sessió a Lantern Noodle Bar. Continuo amb «my orders»?",
@@ -942,6 +980,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "I'm no longer asking whether to go on with “my orders”.",
       "es": "Ya no pregunto si sigo con «my orders».",
       "fr": "Je ne demande plus si je continue « my orders ».",
+    },
+  ],
+  "resumeReading": [
+    {
+      "ca": "Ja puc consultar Lantern Noodle Bar. Continuo amb «my orders».",
+      "en": "I can read Lantern Noodle Bar now. Going on with “my orders”.",
+      "es": "Ya puedo consultar Lantern Noodle Bar. Sigo con «my orders».",
+      "fr": "Je peux maintenant consulter Lantern Noodle Bar. Je continue « my orders ».",
     },
   ],
   "sessionRefused": [
@@ -996,6 +1042,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Se connecter à Lantern Noodle Bar · lecture seule",
     },
   ],
+  "signInFailed": [
+    {
+      "ca": "No he pogut començar l'inici de sessió a Lantern Noodle Bar. Torna-ho a provar d'aquí a un moment.",
+      "en": "I couldn't start the sign-in at Lantern Noodle Bar. Try again in a moment.",
+      "es": "No he podido empezar el inicio de sesión en Lantern Noodle Bar. Vuelve a intentarlo en un momento.",
+      "fr": "Je n'ai pas pu lancer la connexion chez Lantern Noodle Bar. Réessayez dans un instant.",
+    },
+  ],
   "signInLink": [
     {
       "ca": "Obrir la pàgina d'inici de sessió de Lantern Noodle Bar",
@@ -1018,18 +1072,18 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Si une demande a besoin de votre compte chez l'une d'elles, je vous proposerai de vous connecter.",
     },
   ],
-  "signInOpen": [
+  "signInOpening": [
     {
-      "ca": "Obre la pàgina de Lantern Noodle Bar per iniciar sessió, només de lectura. Mai no veig la teva contrasenya.",
-      "en": "Open Lantern Noodle Bar's own page to sign in, read only. I never see your password.",
-      "es": "Abre la página de Lantern Noodle Bar para iniciar sesión, solo lectura. Nunca veo tu contraseña.",
-      "fr": "Ouvrez la page de Lantern Noodle Bar pour vous connecter, en lecture seule. Je ne vois jamais votre mot de passe.",
+      "ca": "Obrint Lantern Noodle Bar per iniciar sessió amb accés de només lectura.",
+      "en": "Opening Lantern Noodle Bar so you can sign in with read-only access.",
+      "es": "Abriendo Lantern Noodle Bar para iniciar sesión con acceso de solo lectura.",
+      "fr": "J'ouvre Lantern Noodle Bar pour vous connecter en lecture seule.",
     },
     {
-      "ca": "Obre la pàgina de Lantern Noodle Bar per donar el permís per fer canvis. Mai no veig la teva contrasenya.",
-      "en": "Open Lantern Noodle Bar's own page to give the change permission. I never see your password.",
-      "es": "Abre la página de Lantern Noodle Bar para dar el permiso para hacer cambios. Nunca veo tu contraseña.",
-      "fr": "Ouvrez la page de Lantern Noodle Bar pour donner l'autorisation de faire des modifications. Je ne vois jamais votre mot de passe.",
+      "ca": "Obrint Lantern Noodle Bar per donar el permís per fer canvis.",
+      "en": "Opening Lantern Noodle Bar so you can give the change permission.",
+      "es": "Abriendo Lantern Noodle Bar para dar el permiso para hacer cambios.",
+      "fr": "J'ouvre Lantern Noodle Bar pour donner l'autorisation de faire des modifications.",
     },
   ],
   "signInRequired": [

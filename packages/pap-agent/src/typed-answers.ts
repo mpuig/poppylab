@@ -20,6 +20,12 @@ import { plain } from "./company-names";
 /** Longer than this, a message is a message and no answer. */
 const LONGEST = 120;
 
+/**
+ * A question ("approve it?", "¿lo apruebo?", "ok?") is never an answer or
+ * a decision, whatever its words: the User is asking, not deciding.
+ */
+export const asks = (text: string) => /[?？¿]/.test(text);
+
 /** "a b, c d": the words of a list, each one or more words. */
 const words = (list: string) =>
   list
@@ -126,41 +132,67 @@ export const SAYS_REMOVE = {
   ],
 } as const;
 
+/**
+ * A decline in so many words: what says no to a proposal even when no
+ * question about it is open ("reject it", "no lo quiero", "annule-la").
+ * A bare "no" or "not now" isn't one: it answers a question, or nothing.
+ */
+const DECLINE = [
+  ...words(`decline, reject, deny, refuse, cancel, i decline, i refuse,
+    dont want, do not want, i dont want, i do not want, dont approve`),
+  ...words(`rechaza, rechazar, rechazalo, rechazala, rechazo, cancela,
+    cancelar, cancelalo, cancelala, anula, anular, anulalo, anulala,
+    deniega, no quiero, no lo quiero, no la quiero, no apruebes,
+    no aceptes`),
+  ...words(`rebutja, rebutjar, rebutjo, rebutja ho, cancella, cancel la,
+    anulla, no vull, no ho vull, no la vull, no aprovis`),
+  ...words(`refuse, refuser, refusez, je refuse, rejette, rejeter,
+    annule, annuler, annulez, je nen veux pas, je ne veux pas, je ne le
+    veux pas, je ne la veux pas, napprouve pas, ne lapprouve pas`),
+];
+
 const NO = new Set([
   ...words(`no, n, nope, nah, not now, not yet, later, never mind, nevermind,
-    cancel, decline, reject, deny, refuse, stop, dont, do not, i decline,
-    leave, skip`),
+    stop, dont, do not, leave, leave it, skip`),
   // Spanish
-  ...words(`ahora no, todavia no, aun no, mas tarde, luego, cancela,
-    cancelar, rechaza, rechazar, rechazalo, rechazala, no hagas, dejalo,
-    olvidalo, mejor no, para nada, de ninguna manera, nunca, no apruebes,
-    no aceptes`),
+  ...words(`ahora no, todavia no, aun no, mas tarde, luego, no hagas, dejalo,
+    olvidalo, mejor no, para nada, de ninguna manera, nunca`),
   // Catalan
-  ...words(`ara no, encara no, mes tard, despres, cancella, rebutja, rebutjar,
-    no facis, deixa, oblida, millor no, de cap manera, mai, no aprovis`),
+  ...words(`ara no, encara no, mes tard, despres, no facis, deixa, oblida,
+    millor no, de cap manera, mai`),
   // French
-  ...words(`non, pas maintenant, pas encore, plus tard, annule, annuler,
-    refuse, refuser, rejette, rejeter, ne fais pas, laisse, laisse tomber,
-    surtout pas, jamais, pas question, napprouve pas, ne lapprouve pas`),
+  ...words(`non, pas maintenant, pas encore, plus tard, ne fais pas, laisse,
+    laisse tomber, surtout pas, jamais, pas question, plutot pas`),
+  ...DECLINE,
 ]);
+
+/**
+ * "Wait": a pause before something else, which may or may not take back
+ * the proposal asked about. The agent asks rather than guess.
+ */
+const WAIT = words(`wait, hold on, hang on, one moment, espera, esperate,
+  un momento, un segundo, espera un momento, espera t, un moment, attends,
+  attendez, un instant`);
 
 /**
  * Words that change nothing about yes or no: manners, and the pronouns
  * and articles a person puts around them ("yes, approve it please", "sí,
  * apruébalo por favor", "oui, approuve-le s'il te plaît").
  */
+const POLITE = words(`please, thanks, thank you, thankyou, thx, cheers,
+  por favor, porfa, gracias, muchas gracias, mil gracias, si us plau, gracies,
+  moltes gracies, sil vous plait, sil te plait, stp, svp, merci,
+  merci beaucoup`);
+const PRONOUNS = words(`it, that, this, them, one, lo, la, los, las, eso,
+  esto, ho, aixo, le, ca, cela`);
+const AROUND_WORDS = [
+  ...POLITE,
+  ...PRONOUNS,
+  ...words(`the, a, an, then, now, just, so, thing, with, ya, pues, entonces,
+    con, el, les, ja, doncs, ara mateix, amb, alors, donc, avec`),
+];
 const AROUND = new RegExp(
-  `\\b(?:${[
-    ...words(`please, thanks, thank you, thankyou, it, that, this, them, one,
-      the, a, an, then, now, just, so`),
-    ...words(`por favor, porfa, gracias, lo, la, los, las, eso, esto, ya,
-      pues, entonces`),
-    ...words("si us plau, gracies, ho, el, les, aixo, ja, doncs, ara mateix"),
-    ...words(`sil vous plait, sil te plait, stp, svp, merci, le, ca, cela,
-      alors, donc`),
-  ]
-    .sort((a, b) => b.length - a.length)
-    .join("|")})\\b`,
+  `\\b(?:${[...AROUND_WORDS].sort((a, b) => b.length - a.length).join("|")})\\b`,
   "g",
 );
 
@@ -169,33 +201,89 @@ const bare = (words: string) =>
   words.replace(AROUND, " ").replace(/\s+/g, " ").trim();
 
 /**
- * Whether these words are a yes or a no, and nothing else: "yes", "yes
- * please", "ok, go ahead", "no thanks", "not now". `verbs` are the words
- * that also say yes to the question asked ("approve", "sign in"). Mixed
- * or other words are neither.
+ * Words that describe the proposal a decision is about, and so say
+ * nothing more: "the pending change", "el cambio semanal", "la
+ * modification en attente".
  */
-export function yesOrNo(
-  text: string,
-  verbs: readonly string[] = [],
-  /** The words that also say no to the question asked ("keep it"). */
-  noVerbs: readonly string[] = [],
-): "yes" | "no" | undefined {
-  if (text.length > LONGEST) return undefined;
-  const said = plain(text);
+const QUALIFIERS = words(`pending, waiting, proposed, current, last, latest,
+  new, open, recurring, weekly, monthly, daily, day, date, there,
+  pendiente, propuesto, propuesta, actual, ultimo, ultima, nuevo, nueva,
+  recurrente, semanal, mensual, diario, dia, fecha, ahi,
+  pendent, proposat, proposada, darrer, darrera, ultim, nou, recurrent,
+  setmanal, diari, alla,
+  en attente, attente, propose, proposee, actuel, actuelle, dernier,
+  derniere, nouveau, nouvelle, recurrente, hebdomadaire, mensuel,
+  quotidien, jour, la bas`);
+
+/** Who to be: "as Marcus", "como elena", "en tant que Léa". */
+const AS = words("as, como, com, comme, en tant que").map((w) => w.split(" "));
+
+type Kind = "yes" | "no" | "wait" | "filler";
+
+/**
+ * The words read as a whole: each one is part of a yes, a no, a pause or
+ * words that say nothing more, or the reading fails. The longest phrase
+ * is taken first ("no lo quiero" before "no").
+ */
+function cover(
+  said: string,
+  lexicon: ReadonlyMap<string, Kind>,
+  /** "as Marcus" may follow a yes: a sign-in's, never an approval's. */
+  persona = false,
+): Kind[] | undefined {
+  const tokens = said.split(" ").filter(Boolean);
+  const kinds: Kind[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    let taken = 0;
+    for (let n = Math.min(6, tokens.length - i); n > 0; n--) {
+      const kind = lexicon.get(tokens.slice(i, i + n).join(" "));
+      if (!kind) continue;
+      kinds.push(kind);
+      taken = n;
+      break;
+    }
+    // "as Marcus" after a yes: whom to be, one name, said last.
+    const as = AS.find(
+      (phrase) =>
+        tokens.length - i === phrase.length + 1 &&
+        phrase.every((word, k) => tokens[i + k] === word),
+    );
+    if (!taken && persona && as && kinds.includes("yes")) {
+      kinds.push("filler");
+      taken = as.length + 1;
+    }
+    if (!taken) return undefined;
+    i += taken;
+  }
+  return kinds;
+}
+
+const lexiconOf = (
+  verbs: readonly string[],
+  noVerbs: readonly string[],
+  more: readonly string[],
+) => {
+  const lexicon = new Map<string, Kind>();
+  for (const w of [...AROUND_WORDS, ...more]) lexicon.set(w, "filler");
+  for (const w of WAIT) lexicon.set(w, "wait");
+  for (const w of [...NO, ...noVerbs]) lexicon.set(w, "no");
+  for (const w of [...YES, ...verbs]) lexicon.set(w, "yes");
+  return lexicon;
+};
+
+/**
+ * How words read as an answer: yes, no or a pause, with nothing else in
+ * them but manners, pronouns and `more`.
+ */
+function answerOf(
+  said: string,
+  verbs: readonly string[],
+  noVerbs: readonly string[],
+  more: readonly string[] = [],
+  persona = false,
+): "yes" | "no" | "wait" | undefined {
   if (!said) return undefined;
-  const yes = new Set([...YES, ...verbs]);
-  const no = new Set([...NO, ...noVerbs]);
-  const sayings = [said, bare(said)].filter(Boolean);
-  // "yes approve", "ok go ahead", "no dont": said twice, still one answer.
-  const parts = bare(said).split(" ");
-  const twice = (set: Set<string>) =>
-    [1, 2].some((cut) => {
-      const head = parts.slice(0, cut).join(" ");
-      const tail = parts.slice(cut).join(" ");
-      return parts.length > cut && set.has(head) && set.has(tail);
-    });
-  if (sayings.some((s) => yes.has(s)) || twice(yes)) return "yes";
-  if (sayings.some((s) => no.has(s)) || twice(no)) return "no";
   // "dont do it", "no, dont approve".
   if (
     /^(?:no )?(?:dont|do not)(?: do| (?:approve|accept|send|sign in|sign out|go on))?$/.test(
@@ -203,7 +291,61 @@ export function yesOrNo(
     )
   )
     return "no";
-  return undefined;
+  const lexicon = lexiconOf(verbs, noVerbs, more);
+  // As said, or with the pronouns out of a phrase ("tanca la sessió").
+  const kinds =
+    cover(said, lexicon, persona) ?? cover(bare(said), lexicon, persona);
+  if (!kinds) return undefined;
+  const yes = kinds.includes("yes"),
+    no = kinds.includes("no"),
+    wait = kinds.includes("wait");
+  if ([yes, no, wait].filter(Boolean).length !== 1) return undefined;
+  return yes ? "yes" : no ? "no" : "wait";
+}
+
+/**
+ * Whether these words are a yes or a no, and nothing else: "yes", "yes
+ * please", "ok, go ahead", "no thanks", "not now", "sí, como Elena".
+ * `verbs` are the words that also say yes to the question asked
+ * ("approve", "sign in"). Mixed words, or words that ask for something
+ * more ("yes, but pay from savings"), are neither.
+ */
+export function yesOrNo(
+  text: string,
+  verbs: readonly string[] = [],
+  /** The words that also say no to the question asked ("keep it"). */
+  noVerbs: readonly string[] = [],
+  /** Who to be may follow a yes ("sí, como Elena"): a sign-in's question. */
+  options: { persona?: boolean } = {},
+): "yes" | "no" | undefined {
+  if (text.length > LONGEST || asks(text)) return undefined;
+  const answer = answerOf(plain(text), verbs, noVerbs, [], options.persona);
+  return answer === "wait" ? undefined : answer;
+}
+
+/** Words that only acknowledge, with nothing to answer or ask. */
+const THANKS = words(`thanks, thank you, thankyou, thx, cheers, ty,
+  gracias, muchas gracias, mil gracias, gracies, moltes gracies, merci,
+  merci beaucoup, merci bien`);
+const OK = words(`ok, okay, k, alright, all right, fine, great, perfect,
+  got it, understood, cool, nice, good, sounds good, noted, vale, perfecto,
+  genial, entendido, de acuerdo, bien, muy bien, estupendo, okey, dacord,
+  perfecte, entesos, entes, molt be, be, daccord, parfait, compris, tres bien,
+  super, entendu, nickel`);
+
+/**
+ * "ok", "gracias", "perfect, thanks": a message that only acknowledges
+ * what was said. `thanks` when it thanks. Anything more is a message.
+ */
+export function acknowledgement(text: string): "ok" | "thanks" | undefined {
+  if (text.length > LONGEST || asks(text)) return undefined;
+  const tokens = plain(text);
+  const lexicon = new Map<string, Kind>();
+  for (const w of OK) lexicon.set(w, "yes");
+  for (const w of THANKS) lexicon.set(w, "filler");
+  const kinds = cover(tokens, lexicon);
+  if (!kinds?.length) return undefined;
+  return kinds.includes("filler") ? "thanks" : "ok";
 }
 
 /** "Try again", typed after a message that failed. */
@@ -294,12 +436,14 @@ const LINKS = new RegExp(
 
 /** The amounts in the words, in cents: "$88", "88.00", "$1,000". */
 function amounts(text: string) {
-  const figures = text
-    .replace(/(\d),(?=\d{3}\b)/g, "$1")
-    .matchAll(/(?<![\d.])(\d+)(?:\.(\d{1,2}))?(?![\d])/g);
-  return [...figures].map((m) =>
-    Math.round(Number(`${m[1]}.${(m[2] ?? "0").padEnd(2, "0")}`) * 100),
+  // "1,000" and "1.000" are a thousand; "500,50" and "500.50" have cents.
+  const figures = text.matchAll(
+    /(?<![\d.,])(\d{1,3}(?:([.,])\d{3})+|\d+)(?:[.,](\d{1,2}))?(?![\d])/g,
   );
+  return [...figures].map((m) => {
+    const whole = m[1]!.replace(/[.,]/g, "");
+    return Math.round(Number(`${whole}.${(m[3] ?? "0").padEnd(2, "0")}`) * 100);
+  });
 }
 
 /** A name and the words it begins with, the longest first. */
@@ -311,6 +455,31 @@ const ways = (name: string) => {
   return words.map((_, i) => words.slice(0, words.length - i).join(" "));
 };
 
+/** A decision on one of the proposals asked about, as `readApproval` reads it. */
+export type Decision =
+  | {
+      decision: "approve" | "decline";
+      picked: number;
+      /** What the message asks besides, after the decision: a new request. */
+      rest?: string;
+    }
+  | { unclear: "approve" | "decline" }
+  /**
+   * A pause or a no that may be part of what follows ("no solo esta
+   * semana", "wait, Tuesday instead"): ask whether it declines `picked`
+   * before `rest` is asked as a new request.
+   */
+  | { unsure: "decline"; picked: number; rest: string };
+
+/** Verbs that carry the pronoun of what they decide: "apruébalo", "l'aprovo". */
+const CLITIC = new Set(
+  words(`apruebalo, apruebala, aceptalo, aceptala, rechazalo, rechazala,
+    cancelalo, cancelala, anulalo, anulala, laprovo, lapprouve, laccepte`),
+);
+
+/** Where a message says one thing and goes on to another. */
+const BOUNDARY = /[,;:.!?¿¡…]+|\s[-–—]\s/;
+
 /**
  * The answer to "Approve it?", or to "Which do you approve: A or B?",
  * read from the User's words alone. `asked` are the proposals the
@@ -319,19 +488,164 @@ const ways = (name: string) => {
  * bare yes or no picks the one there is. `which` says the question asked
  * which one, so a reference alone is the answer ("the Lantern one").
  *
- * - `{ decision, picked }`: the index of the one proposal meant.
+ * `unasked`: no question about them is open, though they wait. Only a
+ * decision in so many words and aimed at a proposal counts then ("reject
+ * the pending change", "no lo quiero", "approve the transfer"): a bare
+ * yes or no answers some other question, or none.
+ *
+ * A no that goes on to ask for something else ("no, only this week")
+ * declines first and gives the rest as a new request; a pause, or a no
+ * run into the words after it, is `unsure`. A yes that goes on is a
+ * message: the User asked for something other than these terms.
+ *
+ * - `{ decision, picked, rest? }`: the index of the one proposal meant.
  * - `{ unclear }`: an answer, but not which proposal: ask again.
+ * - `{ unsure }`: maybe a decline: ask before deciding.
  * - `undefined`: no answer at all; the message goes on as a message.
  */
 export function readApproval(
   text: string,
   asked: readonly Named[],
   which = false,
-):
-  | { decision: "approve" | "decline"; picked: number }
-  | { unclear: "approve" | "decline" }
-  | undefined {
-  if (text.length > LONGEST || !asked.length) return undefined;
+  options: { unasked?: boolean } = {},
+): Decision | undefined {
+  if (text.length > LONGEST || !asked.length || asks(text)) return undefined;
+  const whole = decisionIn(text, asked, which, options.unasked);
+  if (whole || options.unasked) return whole;
+  // "no, only this week": the no, then a request of its own.
+  const cut = BOUNDARY.exec(text);
+  if (cut && cut.index > 0) {
+    const head = text.slice(0, cut.index);
+    const rest = text.slice(cut.index + cut[0].length).trim();
+    const first = reading(head, asked);
+    // Only a reference after the no ("no, the Lantern one") is part of
+    // the answer, and so is a word or two that could be ("no, not that").
+    if (rest && first?.answer && contentOf(rest, asked) >= 2) {
+      if (first.answer === "wait") {
+        const picked = pickedOf(first, asked);
+        return picked === undefined
+          ? undefined
+          : { unsure: "decline", picked, rest };
+      }
+      if (first.answer === "no") {
+        const read = decisionIn(head, asked, which);
+        if (read && "decision" in read) return { ...read, rest };
+        return read;
+      }
+    }
+  }
+  // "no solo esta semana": a no run into what follows.
+  const tokens = plain(text).split(" ");
+  for (let n = Math.min(3, tokens.length - 1); n > 0; n--) {
+    const head = reading(tokens.slice(0, n).join(" "), asked);
+    if (
+      (head?.answer === "no" || head?.answer === "wait") &&
+      contentOf(tokens.slice(n).join(" "), asked) >= 2
+    ) {
+      const picked = pickedOf(head, asked);
+      return picked === undefined
+        ? undefined
+        : { unsure: "decline", picked, rest: text.trim() };
+    }
+  }
+  return undefined;
+}
+
+type Reading = {
+  answer: "yes" | "no" | "wait" | undefined;
+  /** The answer is a decision in so many words ("reject", "approve"). */
+  explicit: boolean;
+  /** The words point at a proposal: a reference, a pronoun or "pending". */
+  aimed: boolean;
+  referred: boolean;
+  sets: Set<number>[];
+};
+
+/** The one proposal a reading's references fit, if one. */
+function pickedOf(read: Reading, asked: readonly Named[]) {
+  const fits = asked
+    .map((_, i) => i)
+    .filter((i) => read.sets.every((set) => set.has(i)));
+  return fits.length === 1 ? fits[0] : undefined;
+}
+
+/** A decision read from the whole of these words, or none. */
+function decisionIn(
+  text: string,
+  asked: readonly Named[],
+  which: boolean,
+  unasked = false,
+): Decision | undefined {
+  const read = reading(text, asked);
+  if (!read) return undefined;
+  const { answer, referred } = read;
+  if (answer === "wait") return undefined;
+  if (unasked && !(answer && read.explicit && read.aimed)) return undefined;
+  // A reference alone answers only "which one?".
+  if (!answer && !(which && referred)) return undefined;
+  const decision = answer === "no" ? "decline" : "approve";
+  const picked = pickedOf(read, asked);
+  if (picked !== undefined) return { decision, picked };
+  return { unclear: decision };
+}
+
+/** How many words of a request these are, besides references and manners. */
+function contentOf(text: string, asked: readonly Named[]) {
+  const { said } = references(text, asked);
+  const qualifiers = new Set(QUALIFIERS);
+  return bare(said.replace(LINKS, " "))
+    .split(" ")
+    .filter((w) => w && !qualifiers.has(w)).length;
+}
+
+/**
+ * The words as an answer about these proposals: what they decide, and
+ * which ones their references fit. Nothing when words besides the
+ * references are no yes or no: a message.
+ */
+function reading(text: string, asked: readonly Named[]): Reading | undefined {
+  const { said, figures, byName, byAmount, byNoun, nouns } = references(
+    text,
+    asked,
+  );
+  const rest = said.replace(LINKS, " ").replace(/\s+/g, " ").trim();
+  // What is left once manners, pronouns and words like "pending" go.
+  const left = QUALIFIERS.reduce(
+    (words, q) => ` ${words} `.replaceAll(` ${q} `, " ").trim(),
+    bare(rest),
+  );
+  const answer = left
+    ? answerOf(rest, SAYS_YES.approve, [], QUALIFIERS)
+    : undefined;
+  // Words besides the references that are no yes or no: a message.
+  if (left && !answer) return undefined;
+  const referred = byName.size > 0 || figures.length > 0 || nouns > 0;
+  const pointing = new Set(PRONOUNS);
+  const says = (phrases: readonly string[]) =>
+    phrases.some((p) => ` ${rest} `.includes(` ${p} `));
+  return {
+    answer,
+    explicit:
+      (answer === "yes" && says(SAYS_YES.approve)) ||
+      (answer === "no" && says(DECLINE)),
+    aimed:
+      referred ||
+      rest.split(" ").some((w) => pointing.has(w) || CLITIC.has(w)) ||
+      QUALIFIERS.some((q) => ` ${rest} `.includes(` ${q} `)),
+    referred,
+    // Every reference given has to hold for the one picked. A kind of
+    // change that none of them is doesn't rule any out: "the change" fits
+    // a transfer.
+    sets: [
+      ...(byName.size ? [byName] : []),
+      ...(figures.length ? [byAmount] : []),
+      ...(byNoun.size ? [byNoun] : []),
+    ],
+  };
+}
+
+/** The proposals the words name, and the words left once they are taken out. */
+function references(text: string, asked: readonly Named[]) {
   const figures = amounts(text);
   let said = ` ${plain(text).replace(/\b\d+\b/g, " ")} `.replace(/\s+/g, " ");
   // Which proposals the words point at: by a Company's name or kind…
@@ -345,11 +659,16 @@ export function readApproval(
       said = said.replaceAll(` ${way} `, " ");
     }
   // …by its amount…
-  const byAmount = new Set<number>();
-  for (const cents of figures)
-    asked.forEach((one, i) => {
-      if (one.cents === cents) byAmount.add(i);
-    });
+  // Every amount given is the one proposal's: "500 and 5000" fits none.
+  const byAmount = new Set<number>(
+    asked
+      .map((_, i) => i)
+      .filter(
+        (i) =>
+          figures.length > 0 &&
+          figures.every((cents) => asked[i]!.cents === cents),
+      ),
+  );
   // …or by the kind of change, when that tells one from another.
   const byNoun = new Set<number>();
   let nouns = 0;
@@ -362,24 +681,5 @@ export function readApproval(
       if (one.noun === noun) byNoun.add(i);
     });
   }
-  const rest = bare(said.replace(LINKS, " "));
-  const answer = rest ? yesOrNo(rest, SAYS_YES.approve) : undefined;
-  // Words besides the references that are no yes or no: a message.
-  if (rest && !answer) return undefined;
-  const referred = byName.size > 0 || figures.length > 0 || nouns > 0;
-  // A reference alone answers only "which one?".
-  if (!answer && !(which && referred)) return undefined;
-  const decision = answer === "no" ? "decline" : "approve";
-  // Every reference given has to hold for the one picked. A kind of change
-  // that none of them is doesn't rule any out: "the change" fits a transfer.
-  const sets = [
-    ...(byName.size ? [byName] : []),
-    ...(figures.length ? [byAmount] : []),
-    ...(byNoun.size ? [byNoun] : []),
-  ];
-  const fits = asked
-    .map((_, i) => i)
-    .filter((i) => sets.every((set) => set.has(i)));
-  if (fits.length === 1) return { decision, picked: fits[0]! };
-  return { unclear: decision };
+  return { said, figures, byName, byAmount, byNoun, nouns };
 }

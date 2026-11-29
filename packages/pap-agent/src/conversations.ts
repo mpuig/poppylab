@@ -34,6 +34,8 @@ import {
   outcomeUnknown,
   ProposalsFull,
   recordOperation,
+  UnchangedProposal,
+  unchangedResult,
 } from "./operation-store";
 import type { Connection, Operation } from "./runtime";
 
@@ -218,15 +220,20 @@ export function conversationSession(connection: Connection, options: Options) {
               op = recordOperation(connection, operation, {
                 conversation: { endpoint: options.endpoint, id: read.id },
               });
-            } catch (error) {
-              if (error instanceof ProposalsFull) {
+            } catch (refused) {
+              if (refused instanceof ProposalsFull) {
                 // Read, but with nowhere to keep it (§7). The rest of the
                 // read is handled as any other; the request that read it
                 // then ends the turn with the agent's own words (`guarded`).
-                stop.full ??= error;
+                stop.full ??= refused;
                 note =
                   "Offered an operation that couldn't be kept for approval: every proposal kept for this Company is an approval whose outcome is unknown. Nothing was done.";
                 result.approval = { status: "proposals_full", note };
+              } else if (refused instanceof UnchangedProposal) {
+                // Its before is its after: never a card to approve.
+                note =
+                  "Offered an operation that changes nothing. Nothing was done.";
+                result.approval = unchangedResult();
               } else {
                 note = `Offered an operation ${agentName()} couldn't read. Nothing was done.`;
                 result.approval = { status: "invalid", note };

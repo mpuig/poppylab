@@ -60,6 +60,8 @@ export function signedOutLocally(run: Run, connection: Connection) {
   if (
     asked &&
     (("approve" in asked && asked.approve.some((ref) => here(ref.company))) ||
+      ("correction" in asked && here(asked.correction.approve.company)) ||
+      ("connect" in asked && here(asked.connect.company)) ||
       ("signin" in asked && here(asked.signin.company)) ||
       ("resume" in asked && here(asked.resume)) ||
       ("invitation" in asked && here(asked.invitation)) ||

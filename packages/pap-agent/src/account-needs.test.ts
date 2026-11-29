@@ -359,3 +359,15 @@ describe("what only the User can do at a Company, as one need", () => {
     }
   });
 });
+
+describe("a need for a read", () => {
+  it("stays a read only while every request that needed it was one", () => {
+    const c = connected("https://bank.example", "Harborline Bank");
+    noteNeed(c, { kind: "signin", read: true });
+    noteNeed(c, { kind: "signin", read: true });
+    expect(takeNeed(c)).toEqual({ kind: "signin", read: true });
+    noteNeed(c, { kind: "signin", read: true });
+    noteNeed(c, { kind: "signin" });
+    expect(takeNeed(c)).toEqual({ kind: "signin" });
+  });
+});

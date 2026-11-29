@@ -99,6 +99,44 @@ it("generates proposal body schemas and rejects invalid or extra fields before n
     await expect(tools.propose!.execute(input)).rejects.toThrow();
   expect(o.request).toHaveBeenCalledTimes(1);
 });
+it("asks the model what the user wants changed before a change to every occurrence, and sends nothing when it is one", async () => {
+  const o = options(true),
+    tools = openApiTools(
+      {
+        paths: {
+          "/change": {
+            post: { ...proposal, "x-poppy-change-scope": "recurring" },
+          },
+        },
+      },
+      base + "/openapi.json",
+      o,
+    );
+  const tool = tools.propose!;
+  // The tool says what it changes, and asks what the user asked for.
+  expect(tool.description).toMatch(/every occurrence/);
+  expect(tool.schema).toMatchObject({
+    properties: {
+      user_asked_for: { enum: ["every_occurrence", "one_occurrence"] },
+    },
+    required: expect.arrayContaining(["quantity", "user_asked_for"]),
+  });
+  // One occurrence: nothing sent, and the model is told why.
+  expect(
+    await tool.execute({ quantity: 2, user_asked_for: "one_occurrence" }),
+  ).toMatchObject({ status: "not_sent", reason: "broader_than_asked" });
+  expect(o.request).not.toHaveBeenCalled();
+  // Every occurrence: sent, without the agent's own field.
+  await tool.execute({ quantity: 2, user_asked_for: "every_occurrence" });
+  expect(o.request).toHaveBeenCalledWith(
+    base + "/change",
+    "POST",
+    { quantity: 2 },
+    [],
+  );
+  await expect(tool.execute({ quantity: 2 })).rejects.toThrow();
+});
+
 it("keeps an operation whose field has a pattern, without compiling or forwarding it", async () => {
   const keyed = structuredClone(proposal) as typeof proposal & {
     requestBody: {

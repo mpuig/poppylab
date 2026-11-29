@@ -94,6 +94,8 @@ export type TurnScope = {
 export type HeldTurn = {
   scope: TurnScope;
   conversation: Run;
+  /** The conversation's ID, once the turn holds it. */
+  id?: string;
   lab: LabCompany[];
   /** `demo`, `free` (the deployment's own model) or the User's provider. */
   provider: string;

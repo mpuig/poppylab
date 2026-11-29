@@ -434,6 +434,20 @@ export function termRows(op: ReviewOperation) {
   return { changes: inWords(changes), rows };
 }
 /**
+ * Terms whose every change leaves things as they are: "from Thursday to
+ * Thursday". Read the way the card reads them, so what it would show as
+ * the change is what is compared. Terms that name no before and after
+ * (an order, a transfer) change something by being done, and aren't.
+ */
+export function changesNothing(op: ReviewOperation) {
+  const t = op.terms ?? {};
+  const rows = ownLayout(op) ? changes(op) : termRows(op).changes;
+  // An order's change lists only what differs (`changes`): none is nothing.
+  if (typeof t.from_slot === "string" && typeof t.to_slot === "string")
+    return rows.length === 0;
+  return rows.length > 0 && rows.every((row) => row.before === row.after);
+}
+/**
  * A change the terms also name in words ("plan" beside "plan name", as
  * `time-of-use` beside "Time of use") is told once, in those words, under
  * the field's own label.

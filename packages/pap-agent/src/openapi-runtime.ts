@@ -11,7 +11,12 @@ import {
 import { proposalsAllowed } from "./deployment";
 import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
-import { outcomeUnknown, recordOperation } from "./operation-store";
+import {
+  outcomeUnknown,
+  recordOperation,
+  UnchangedProposal,
+  unchangedResult,
+} from "./operation-store";
 import { refusedLine } from "./protocol-log";
 import type { Connection } from "./run-types";
 import { outgoingProtocolRequest, papRequest } from "./transport";
@@ -73,9 +78,11 @@ export async function openApiConnect(
     request: async (target, method, body, scopes) => {
       // Stopped here, before the Company is asked: `sent: false` tells the
       // model and the demo that this is no answer of the Company's.
+      // A read only reads: once allowed, the agent goes on with it.
+      const read = method === "GET" ? { read: true as const } : {};
       if (scopes.length && !connection.accountToken) {
         notSent(trace, "sign-in needed");
-        noteNeed(connection, { kind: "signin" });
+        noteNeed(connection, { kind: "signin", ...read });
         return needResult({ kind: "signin" }, false);
       }
       const granted = (connection.scopes ?? "").split(" ");
@@ -83,7 +90,7 @@ export async function openApiConnect(
       if (missing.length) {
         notSent(trace, "permission not granted");
         const need = { kind: "scopes" as const, scopes: missing };
-        noteNeed(connection, need);
+        noteNeed(connection, { ...need, ...read });
         return needResult(need, false, missing);
       }
       try {
@@ -121,10 +128,19 @@ export async function openApiConnect(
           }
           throw error;
         }
-        const op = recordOperation(connection, error.operation, {
-          url: target,
-          body,
-        });
+        let op;
+        try {
+          op = recordOperation(connection, error.operation, {
+            url: target,
+            body,
+          });
+        } catch (refused) {
+          // Terms whose before is their after: no card, and the model is
+          // told why, so it doesn't ask for the same again.
+          if (!(refused instanceof UnchangedProposal)) throw refused;
+          trace.push("Proposal changes nothing · not shown");
+          return unchangedResult();
+        }
         // §7: an approval for it is out, so no new proposal was recorded.
         if (op.state === "uncertain") {
           trace.push(

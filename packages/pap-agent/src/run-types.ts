@@ -214,6 +214,8 @@ export type Connection = {
     access: "read" | "write";
     at: number;
     scopes?: string[];
+    /** The request only reads: the agent goes on with it without asking. */
+    read?: true;
   };
 };
 /**

@@ -84,7 +84,7 @@ import {
 } from "./answers";
 import { readAnswer, withDelta, withoutStreamed } from "./answer-events";
 import { rememberSignInCompany } from "./sign-in/company";
-import { signInAnswer, signInOf, typedWithoutModel } from "./typed";
+import { autoGoOn, signInAnswer, signInOf, typedWithoutModel } from "./typed";
 
 /** The conversation the address names, if it names one. */
 const conversationInAddress = () =>
@@ -126,6 +126,12 @@ type ChatReply = ChatAnswer &
     log?: unknown;
     /** The conversation's language, as the server keeps it. */
     language?: unknown;
+    /**
+     * A sign-in the User's yes started at the server, typed in words the
+     * page didn't read itself: the Company's page to open now.
+     */
+    signIn?: { company: string; access: "read" | "write"; url: string };
+    consentVersion?: number;
   };
 
 /** §8.10: the User's own actions on a Direct Conversation. */
@@ -568,6 +574,10 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
             takeLanguage(data.language);
             setChatLog(keptLines(data.log));
             setFormer(formerFrom(data.former));
+            // A read the User asked for goes on by itself: the agent said
+            // so, and the page sends its answer, as an app does.
+            const goOn = autoGoOn(data.history);
+            if (goOn) void post({ answer: goOn }, [], true);
           }
           const nameOf = (origin: string) =>
             (data.connections as CompanyRef[] | undefined)?.find(
@@ -661,6 +671,50 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
       })),
     );
     if (startingDirect === origin) setStartingDirect(undefined);
+  }
+
+  /**
+   * A sign-in the server started for the User's yes: its page opens in the
+   * Company's tab if the browser lets it, and otherwise Iris says so, with
+   * the page to open, which a click on it can.
+   */
+  function openStartedSignIn(
+    started: NonNullable<ChatReply["signIn"]>,
+    consentVersion = 0,
+    said: unknown = language,
+  ) {
+    const lang = isLanguage(said) ? said : language;
+    const company = companies.find((c) => c.origin === started.company);
+    if (!company) return;
+    const tab = `company-signin-${new URL(started.company).host}`;
+    setCompanies((all) =>
+      patchCompany(all, started.company, {
+        signingIn: {
+          baseline: consentVersion,
+          since: Date.now(),
+          access: started.access,
+        },
+      }),
+    );
+    const popup = window.open("about:blank", tab);
+    if (popup) {
+      popup.opener = null;
+      rememberSignInCompany(company.name, () => popup.sessionStorage);
+      popup.location.href = started.url;
+      return;
+    }
+    setMessages((old) => [
+      ...old,
+      {
+        role: "Own",
+        text: sayLine(lang, "signInTabBlocked", { name: company.name }),
+        link: {
+          href: started.url,
+          label: sayLine(lang, "signInLink", { name: company.name }),
+          target: tab,
+        },
+      },
+    ]);
   }
 
   /** The body and headers of an account action for one Company. */
@@ -1527,11 +1581,20 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
             ...(from ? { from } : {}),
             ...(retry ? { retry } : {}),
           },
+          // Proposals the turn brought before it failed, with their
+          // cards and Iris's question about them.
+          ...(data.question
+            ? turnMessages({ question: data.question }).slice(-1)
+            : []),
         ]);
+        if (data.question && from && Array.isArray(data.operations))
+          showOperations(from.origin, ...data.operations);
         return;
       }
       // The answer, in the place of what was written of it.
       setMessages((old) => [...withoutStreamed(old), ...turnMessages(data)]);
+      if (data.signIn)
+        openStartedSignIn(data.signIn, data.consentVersion, data.language);
       takeLanguage(data.language);
       addAnswerLines(data, from);
       if (from) {
