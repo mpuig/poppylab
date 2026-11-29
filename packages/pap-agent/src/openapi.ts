@@ -687,7 +687,7 @@ function buildSchemas(): Record<string, Schema> {
     AgentEvent: {
       type: "object",
       description:
-        "One Server-Sent Event payload. `type` matches the SSE `event:` field; the initial event is always `state`.",
+        "One Server-Sent Event payload. `type` matches the SSE `event:` field; the initial event is always `state`. Applied in order to that `state`, the events give what `getConversation` returns: `message` appends, `company.added` and `company.updated` carry the Company as it stands, `proposal.*` the proposal as it stands, and `messages.replaced` the whole state, sent whenever an earlier message changed or was taken back, or a change has no event of its own.",
       properties: {
         type: {
           type: "string",
@@ -704,6 +704,7 @@ function buildSchemas(): Record<string, Schema> {
             "proposal.replaced",
             "proposal.updated",
             "company.added",
+            "company.updated",
             "company.removed",
             "conversation.ended",
             "session.ended",
@@ -715,10 +716,11 @@ function buildSchemas(): Record<string, Schema> {
           "Present on `state` and `messages.replaced`.",
         ),
         message: ref("AgentMessage", "Present on `message`."),
-        company: ref(
-          "CompanyRef",
-          "Present on `signin.*`, `access.lost`, `signout`, and `company.*`.",
-        ),
+        company: {
+          oneOf: [ref("CompanyRef"), ref("CompanyState")],
+          description:
+            "Present on `signin.*`, `access.lost`, `signout` and `company.removed` as the Company's `CompanyRef`; on `company.added` and `company.updated` as the Company as it stands now (`CompanyState`).",
+        },
         proposal: ref("Proposal", "Present on `proposal.*`."),
         keptUntil: int(
           "Unix timestamp (ms) until an ended conversation is purged. Present on `conversation.ended`.",

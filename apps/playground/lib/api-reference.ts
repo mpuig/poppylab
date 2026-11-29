@@ -395,7 +395,7 @@ export function mismatches(
 export const EVENT_NOTES = {
   state: {
     carries: ["state"],
-    text: "Initial snapshot emitted when the stream opens. Every subsequent event describes a delta from this state.",
+    text: "Initial snapshot emitted when the stream opens. Every subsequent event describes a delta from this state: applied in order, the events give what `getConversation` returns.",
   },
   message: {
     carries: ["message"],
@@ -403,7 +403,7 @@ export const EVENT_NOTES = {
   },
   "messages.replaced": {
     carries: ["state"],
-    text: "Earlier messages were withdrawn (for example, after losing access or disconnecting a Company). Replace your local transcript with `state.messages`.",
+    text: "Earlier messages were withdrawn or changed (after losing access, when a question's choices went with the next turn, when the conversation's language changed), or something changed that no other event carries. Replace your local state with `state`.",
   },
   "signin.completed": {
     carries: ["company"],
@@ -435,11 +435,15 @@ export const EVENT_NOTES = {
   },
   "proposal.updated": {
     carries: ["proposal"],
-    text: "The proposal moved to a terminal state (`succeeded`, `declined`, `refused`, or `uncertain`).",
+    text: "The proposal moved to a terminal state (`succeeded`, `declined`, `refused`, or `uncertain`), or something else it shows changed, such as its result.",
   },
   "company.added": {
     carries: ["company"],
-    text: "A Company was connected to the conversation.",
+    text: "A Company was connected to the conversation. `company` is its full `CompanyState`.",
+  },
+  "company.updated": {
+    carries: ["company"],
+    text: "Where the user stands at a Company changed (sign-in, permissions, Direct Conversation). `company` is its full `CompanyState`; it follows `signin.*`, `access.lost` or `signout` when one says why.",
   },
   "company.removed": {
     carries: ["company"],

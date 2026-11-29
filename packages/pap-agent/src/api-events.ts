@@ -7,11 +7,16 @@
  * (the sign-in callback, the page in another tab) without a message bus:
  * `conversationEvents` reads it again every few seconds and says what
  * changed (`eventsBetween`).
+ *
+ * A channel that applies each event to the state it holds (`applyEvent`)
+ * holds what `getConversation` answers: the stream's first `state` and
+ * every event after it rebuild the conversation as a reload reads it.
  */
 import {
   getConversation,
   type AgentMessage,
   type CompanyRef,
+  type CompanyState,
   type ConversationState,
   type Proposal,
 } from "./api";
@@ -24,7 +29,12 @@ export type AgentEvent =
   | { type: "state"; state: ConversationState }
   /** Something new was said, by the User, the agent or a Company. */
   | { type: "message"; message: AgentMessage }
-  /** What the conversation showed was taken back: show `state` in its place. */
+  /**
+   * What the conversation showed changed: an earlier message was taken
+   * back or changed (its choices went with the next turn, the language
+   * it is said in changed), or something else changed that no other
+   * event carries. Show `state` in place of what you hold.
+   */
   | { type: "messages.replaced"; state: ConversationState }
   | { type: "signin.completed"; company: CompanyRef }
   /**
@@ -40,9 +50,19 @@ export type AgentEvent =
   | { type: "proposal.expired"; proposal: Proposal }
   /** The Company answered the approval with other terms, which wait now. */
   | { type: "proposal.replaced"; proposal: Proposal }
-  /** It ended otherwise: performed, declined, refused or uncertain. */
+  /**
+   * It ended otherwise (performed, declined, refused or uncertain), or
+   * something else it shows changed, such as its result.
+   */
   | { type: "proposal.updated"; proposal: Proposal }
-  | { type: "company.added"; company: CompanyRef }
+  /** A Company joined the conversation: here as it stands. */
+  | { type: "company.added"; company: CompanyState }
+  /**
+   * Where the User stands at a Company changed: its sign-in, permissions,
+   * Direct Conversation. Here as it stands now, after the event that says
+   * why, if one does (`signin.completed`, `signout`...).
+   */
+  | { type: "company.updated"; company: CompanyState }
   | { type: "company.removed"; company: CompanyRef }
   | { type: "conversation.ended"; keptUntil?: number }
   /**
@@ -56,80 +76,223 @@ export type AgentEventType = AgentEvent["type"];
 
 const ref = ({ origin, name }: CompanyRef): CompanyRef => ({ origin, name });
 const key = (p: Proposal) => `${p.company.origin} ${p.id}`;
+
+/**
+ * A proposal in its place: a reload lists each Company's proposals in the
+ * order the Companies are, and a removed Company's after them all.
+ */
+function withProposal(
+  state: ConversationState,
+  proposal: Proposal,
+): ConversationState {
+  const at = state.proposals.findIndex((p) => key(p) === key(proposal));
+  if (at >= 0)
+    return {
+      ...state,
+      proposals: state.proposals.map((p, i) => (i === at ? proposal : p)),
+    };
+  const rank = (origin: string) => {
+    const connected = state.companies.findIndex((c) => c.origin === origin);
+    if (connected >= 0) return connected;
+    const removed = state.removed.findIndex((c) => c.origin === origin);
+    return state.companies.length + (removed >= 0 ? removed : Infinity);
+  };
+  const mine = rank(proposal.company.origin);
+  const before = state.proposals.findIndex(
+    (p) => rank(p.company.origin) > mine,
+  );
+  const proposals = [...state.proposals];
+  proposals.splice(before < 0 ? proposals.length : before, 0, proposal);
+  return { ...state, proposals };
+}
+
+/**
+ * The conversation as a channel holds it after `event`: what a reload
+ * answers, when the channel started from the stream's `state`. The events
+ * that say why something changed at a Company (`signin.completed`,
+ * `access.lost`...) change nothing here: `company.updated` follows them
+ * with where the User stands now.
+ */
+export function applyEvent(
+  state: ConversationState,
+  event: AgentEvent,
+): ConversationState {
+  switch (event.type) {
+    case "state":
+    case "messages.replaced":
+      return event.state;
+    case "message":
+      return { ...state, messages: [...state.messages, event.message] };
+    case "company.added":
+    case "company.updated": {
+      const { origin } = event.company;
+      const at = state.companies.findIndex((c) => c.origin === origin);
+      return {
+        ...state,
+        companies:
+          at < 0
+            ? [...state.companies, event.company]
+            : state.companies.map((c, i) => (i === at ? event.company : c)),
+        // Connected again, a removed Company is listed as removed only
+        // while it holds an approval it was left with there.
+        ...(event.type === "company.added"
+          ? {
+              removed: state.removed.filter(
+                (c) =>
+                  c.origin !== origin ||
+                  state.proposals.some((p) => p.company.origin === origin),
+              ),
+            }
+          : {}),
+      };
+    }
+    case "company.removed": {
+      const { origin } = event.company;
+      // Of its proposals, a removed Company keeps the approvals it was
+      // left with an unknown outcome, after every other Company's.
+      const left = state.proposals.filter((p) => p.company.origin === origin);
+      return {
+        ...state,
+        companies: state.companies.filter((c) => c.origin !== origin),
+        removed: [
+          ...state.removed.filter((c) => c.origin !== origin),
+          ref(event.company),
+        ],
+        proposals: [
+          ...state.proposals.filter((p) => p.company.origin !== origin),
+          ...left.filter((p) => p.state === "uncertain"),
+        ],
+      };
+    }
+    case "proposal.created":
+    case "proposal.expired":
+    case "proposal.replaced":
+    case "proposal.updated":
+      return withProposal(state, event.proposal);
+    case "conversation.ended":
+      return {
+        ...state,
+        active: false,
+        ...(event.keptUntil !== undefined
+          ? { keptUntil: event.keptUntil }
+          : {}),
+      };
+    default:
+      return state;
+  }
+}
 const expired = (p: Proposal, now: number) =>
   p.state === "expired" ||
   (p.state === "proposed" && Date.parse(p.expiresAt) <= now);
-const same = (a: AgentMessage, b: AgentMessage) =>
-  a.from === b.from && a.text === b.text;
+/**
+ * A value as JSON with its keys in order: two readings show the same thing
+ * exactly when these are equal, whatever order their members were built in.
+ */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : v,
+  );
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+/** Why where the User stands at a Company changed, when an event says it. */
+function companyChange(
+  prior: CompanyState,
+  c: CompanyState,
+): AgentEvent | undefined {
+  if (
+    c.signedIn &&
+    (!prior.signedIn || c.consentVersion > prior.consentVersion)
+  )
+    return { type: "signin.completed", company: ref(c) };
+  if (c.accessLost && !prior.accessLost)
+    return { type: "access.lost", company: ref(c) };
+  if (!c.signedIn && prior.signedIn && !c.accessLost)
+    return { type: "signout", company: ref(c) };
+  if (prior.signingIn && !c.signingIn)
+    return { type: "signin.failed", company: ref(c) };
+  return undefined;
+}
 
 /**
  * What changed between two readings of a conversation, in the order a
  * channel should show it: `before` read at `since`, `after` at `now`. A
  * Company holds terms until their time and nothing is written when that
  * passes, so a proposal has run out when its time came between the two.
+ *
+ * Applied to `before` in order (`applyEvent`), the events give `after`:
+ * any visible change to a Company, a message or a proposal is told, and
+ * when what they say can't rebuild it (an earlier message changed or was
+ * taken back, a proposal was withdrawn), `messages.replaced` carries the
+ * whole of `after` in place of the new messages.
  */
 export function eventsBetween(
   before: ConversationState,
   after: ConversationState,
   { since = Date.now(), now = since }: { since?: number; now?: number } = {},
 ): AgentEvent[] {
-  const events: AgentEvent[] = [];
+  const companies: AgentEvent[] = [];
   const was = new Map(before.companies.map((c) => [c.origin, c]));
   const is = new Map(after.companies.map((c) => [c.origin, c]));
   for (const c of after.companies)
     if (!was.has(c.origin))
-      events.push({ type: "company.added", company: ref(c) });
+      companies.push({ type: "company.added", company: c });
   for (const c of before.companies)
     if (!is.has(c.origin))
-      events.push({ type: "company.removed", company: ref(c) });
+      companies.push({ type: "company.removed", company: ref(c) });
   for (const c of after.companies) {
     const prior = was.get(c.origin);
-    if (!prior) continue;
-    if (
-      c.signedIn &&
-      (!prior.signedIn || c.consentVersion > prior.consentVersion)
-    )
-      events.push({ type: "signin.completed", company: ref(c) });
-    else if (c.accessLost && !prior.accessLost)
-      events.push({ type: "access.lost", company: ref(c) });
-    else if (!c.signedIn && prior.signedIn && !c.accessLost)
-      events.push({ type: "signout", company: ref(c) });
-    else if (prior.signingIn && !c.signingIn)
-      events.push({ type: "signin.failed", company: ref(c) });
+    if (!prior || same(prior, c)) continue;
+    const why = companyChange(prior, c);
+    if (why) companies.push(why);
+    companies.push({ type: "company.updated", company: c });
   }
-  // Messages: what follows what was there before. When the start no longer
-  // matches, the conversation took back what it showed.
+  // Messages: what follows what was there before, each as it was shown.
+  // When an earlier one no longer reads the same, the whole state goes.
   const kept = before.messages.length;
   const continues =
     after.messages.length >= kept &&
-    before.messages.every((m, i) => same(m, after.messages[i]!));
-  if (!continues) events.push({ type: "messages.replaced", state: after });
-  else
-    for (const message of after.messages.slice(kept))
-      events.push({ type: "message", message });
+    before.messages.every((m, i) => same(m, after.messages[i]));
+  let messages: AgentEvent[] = continues
+    ? after.messages
+        .slice(kept)
+        .map((message): AgentEvent => ({ type: "message", message }))
+    : [{ type: "messages.replaced", state: after }];
+  const proposals: AgentEvent[] = [];
   const prior = new Map(before.proposals.map((p) => [key(p), p]));
   for (const p of after.proposals) {
     const old = prior.get(key(p));
-    if (!old) {
-      events.push({ type: "proposal.created", proposal: p });
-      continue;
-    }
-    if (expired(p, now) && !expired(old, since))
-      events.push({ type: "proposal.expired", proposal: p });
+    if (!old) proposals.push({ type: "proposal.created", proposal: p });
+    else if (expired(p, now) && !expired(old, since))
+      proposals.push({ type: "proposal.expired", proposal: p });
     else if (
       p.revision !== old.revision ||
       (p.state === "superseded" && old.state !== "superseded")
     )
-      events.push({ type: "proposal.replaced", proposal: p });
-    else if (p.state !== old.state && !expired(p, now))
-      events.push({ type: "proposal.updated", proposal: p });
+      proposals.push({ type: "proposal.replaced", proposal: p });
+    else if (!same(p, old))
+      proposals.push({ type: "proposal.updated", proposal: p });
   }
-  if (before.active && !after.active)
-    events.push({
-      type: "conversation.ended",
-      ...(after.keptUntil ? { keptUntil: after.keptUntil } : {}),
-    });
-  return events;
+  const ended: AgentEvent[] =
+    before.active && !after.active
+      ? [
+          {
+            type: "conversation.ended",
+            ...(after.keptUntil ? { keptUntil: after.keptUntil } : {}),
+          },
+        ]
+      : [];
+  const told = () => [...companies, ...messages, ...proposals, ...ended];
+  // What no event says (a proposal withdrawn with a lost sign-in, an
+  // ended conversation's Companies signed out) still reaches the channel.
+  if (!same(told().reduce(applyEvent, before), after))
+    messages = [{ type: "messages.replaced", state: after }];
+  return told();
 }
 
 /** A stream's sign-in is checked again after this many readings. */

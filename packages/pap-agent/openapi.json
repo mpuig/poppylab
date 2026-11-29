@@ -3447,7 +3447,7 @@
       },
       "AgentEvent": {
         "type": "object",
-        "description": "One Server-Sent Event payload. `type` matches the SSE `event:` field; the initial event is always `state`.",
+        "description": "One Server-Sent Event payload. `type` matches the SSE `event:` field; the initial event is always `state`. Applied in order to that `state`, the events give what `getConversation` returns: `message` appends, `company.added` and `company.updated` carry the Company as it stands, `proposal.*` the proposal as it stands, and `messages.replaced` the whole state, sent whenever an earlier message changed or was taken back, or a change has no event of its own.",
         "properties": {
           "type": {
             "type": "string",
@@ -3464,6 +3464,7 @@
               "proposal.replaced",
               "proposal.updated",
               "company.added",
+              "company.updated",
               "company.removed",
               "conversation.ended",
               "session.ended"
@@ -3479,8 +3480,15 @@
             "description": "Present on `message`."
           },
           "company": {
-            "$ref": "#/components/schemas/CompanyRef",
-            "description": "Present on `signin.*`, `access.lost`, `signout`, and `company.*`."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CompanyRef"
+              },
+              {
+                "$ref": "#/components/schemas/CompanyState"
+              }
+            ],
+            "description": "Present on `signin.*`, `access.lost`, `signout` and `company.removed` as the Company's `CompanyRef`; on `company.added` and `company.updated` as the Company as it stands now (`CompanyState`)."
           },
           "proposal": {
             "$ref": "#/components/schemas/Proposal",
