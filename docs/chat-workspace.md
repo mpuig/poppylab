@@ -415,7 +415,7 @@ The code is in the agent's core, `packages/pap-agent/src/`
 
 ## Layout of the code (3 November 2026)
 
-`apps/playground/app/playground/` holds the playground: `page.tsx` composes the views and owns the viewport and scroll effects; `use-playground.ts` is the state and the three server calls (discovery, chat, account actions) plus run restore and consent polling; `connection-setup.tsx`, `conversation.tsx`, `inspector.tsx` and `identity-panel.tsx` render one section each; `companies.ts` has the Company URLs, the sign-in visibility rule and the transcript types. The DOM, class names and ARIA are unchanged from the single-file version.
+`apps/playground/app/playground/` holds the playground: `page.tsx` composes the views and owns the viewport and scroll effects; `use-playground.ts` is the state and the three server calls (discovery, chat, account actions) plus run restore; `consent-poll.ts` waits for a consent tab, asking the server every two seconds for up to five minutes, and a failed check leaves the sign-in waiting rather than reading as a decline; `connection-setup.tsx`, `conversation.tsx`, `inspector.tsx` and `identity-panel.tsx` render one section each; `companies.ts` has the Company URLs, the sign-in visibility rule and the transcript types.
 
 Since several Companies (26 November 2026): `company-state.ts` holds each Company's state and the steps that change it, `answers.ts` turns a chat answer into messages and Inspector lines, `companies-bar.tsx` is the bar and its panels, `account-row.tsx` one Company's account controls and `company-mark.tsx` its mark, each with its tests.
 

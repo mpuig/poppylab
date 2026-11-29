@@ -443,15 +443,15 @@ export const EVENT_NOTES = {
   },
   "proposal.expired": {
     carries: ["proposal"],
-    text: "The proposal passed `expiresAt` without approval. Nothing was executed.",
+    text: "The proposal passed `expiresAt` without approval, and nothing was executed. Also sent when the user said an approval whose outcome was unknown wasn't done: its state is `expired`, and that approval is never sent again.",
   },
   "proposal.replaced": {
     carries: ["proposal"],
-    text: "The Company returned a fresh `revision` with updated terms that require new approval.",
+    text: "The Company answered the approval with a fresh `revision` and other terms, which need a new approval. When it gave the new terms another ID instead, this proposal comes as `superseded`, and the new one as `proposal.created`.",
   },
   "proposal.updated": {
     carries: ["proposal"],
-    text: "The proposal moved to a terminal state (`succeeded`, `declined`, `refused`, or `uncertain`), or something else it shows changed, such as its result.",
+    text: "The proposal changed otherwise: it ended (`succeeded`, `declined` or `refused`), its approval's outcome became unknown (`uncertain`), the user said such an approval was done (`succeeded`), or something else it shows changed, such as its result or `spoken`.",
   },
   "company.added": {
     carries: ["company"],
@@ -463,7 +463,7 @@ export const EVENT_NOTES = {
   },
   "company.removed": {
     carries: ["company"],
-    text: "A Company was disconnected from the conversation.",
+    text: "A Company was disconnected from the conversation, and moves to `removed`. Its proposals go with it, except approvals whose outcome is unknown, which stay listed after every other Company's.",
   },
   "conversation.ended": {
     carries: ["keptUntil"],

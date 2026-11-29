@@ -489,14 +489,15 @@ session.start()`)}
             {example("conversationEvents")}
             <p>
               <code>state</code> comes first; every event after it is a change
-              to it. The stream closes after five minutes or when the
-              conversation ends: open it again and start from the new{" "}
-              <code>state</code>. It ends with <code>session.ended</code> when
-              the device&apos;s sign-in does: refresh and open it again on{" "}
-              <code>invalid_token</code>, sign in again on{" "}
-              <code>session_revoked</code>. An account keeps at most ten streams
-              open on all its devices. Every event type is in the{" "}
-              <a href={`${REFERENCE}#event-types`}>reference</a>.
+              to it, and applied in order they give what{" "}
+              {ref("getConversation", "GET /conversations/{id}")} returns. The
+              stream closes after five minutes or when the conversation ends:
+              open it again and start from the new <code>state</code>. It ends
+              with <code>session.ended</code> when the device&apos;s sign-in
+              does: refresh and open it again on <code>invalid_token</code>,
+              sign in again on <code>session_revoked</code>. An account keeps at
+              most ten streams open on all its devices. Every event type is in
+              the <a href={`${REFERENCE}#event-types`}>reference</a>.
             </p>
 
             <h2 id="sign-out">Sign out</h2>
@@ -521,6 +522,11 @@ session.start()`)}
               <code>signIn</code>. A new <code>together</code> answer looks at
               another Company too, and the inbox lists the agent&apos;s
               questions whether to connect a Company or look at another one too.
+              The events gain <code>messages.changed</code> (earlier messages
+              changed in place) and <code>company.updated</code> (a
+              Company&apos;s full state), <code>company.added</code> carries the
+              full state too, and applied in order the events give what{" "}
+              {ref("getConversation", "GET /conversations/{id}")} returns.
             </p>
             <p>
               28 November 2026: a conversation holds up to six Companies. At
