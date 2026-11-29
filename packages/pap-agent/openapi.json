@@ -337,7 +337,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Once the user has checked with the Company, send their word as a message (\"it was done\", \"it wasn't done\") to settle one; for something new, start a new conversation.",
+            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Retry one of them, or once the user has checked with the Company settle it with their word (`decideProposal` with `settle`, or a message: \"it was done\", \"it wasn't done\"); for something new, start a new conversation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -449,7 +449,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Once the user has checked with the Company, send their word as a message (\"it was done\", \"it wasn't done\") to settle one; for something new, start a new conversation.",
+            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Retry one of them, or once the user has checked with the Company settle it with their word (`decideProposal` with `settle`, or a message: \"it was done\", \"it wasn't done\"); for something new, start a new conversation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -599,6 +599,16 @@
           },
           "410": {
             "description": "The conversation has ended (`conversation_ended`), or the proposal expired or no longer waits for a decision (`proposal_expired`): it was already decided. Ask for the change again to get fresh terms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The approval (or its retry) was sent and the Company's answer was lost (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
             "content": {
               "application/json": {
                 "schema": {
