@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
-import { AGENT_NAME } from "./lib/agent-name";
+import { AGENT_NAME } from "./lib/agent-name.ts";
 
 export default defineConfig({
   resolve: {

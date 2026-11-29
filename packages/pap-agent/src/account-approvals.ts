@@ -14,8 +14,8 @@ import { shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
   activeInstruction,
-  recentAgentApprovals,
-  recordAgentApproval,
+  releaseAgentApproval,
+  reserveAgentApproval,
 } from "./standing-instruction-store";
 import { proposalName } from "./approval-question";
 import { companyName, originOf } from "./connections";
@@ -211,8 +211,32 @@ function settle(request: AccountRequest, op: Operation) {
  * (Operations v3 §6), in the User's name or, on their standing
  * instruction, Iris's (§5); a retry resends the very approval whose
  * outcome isn't known (§7).
+ *
+ * An agent approval takes one of the hour's places before it is sent
+ * (`reserveAgentApproval`), and keeps it when it is performed or possibly
+ * performed (`keep`). Its retry is the same approval (§7) and takes none.
+ * Any other answer shows nothing was performed, and the place is given
+ * back. A store that fails then fails nothing the Company already did.
  */
 export async function decide(request: AccountRequest) {
+  const hour: AgentPlace = { keep: false };
+  try {
+    return await decideOn(request, hour);
+  } finally {
+    const user = request.caller.user();
+    if (hour.place && !hour.keep && user)
+      await releaseAgentApproval(
+        user,
+        originOf(request.connection),
+        hour.place,
+      ).catch(() => undefined);
+  }
+}
+
+/** The hour's place an agent approval took, and whether it keeps it. */
+type AgentPlace = { place?: string; keep: boolean };
+
+async function decideOn(request: AccountRequest, hour: AgentPlace) {
   const { run, connection, body, trace, said, written } = request;
   const op = connection.operations?.[body.id ?? ""];
   if (!op)
@@ -334,18 +358,12 @@ export async function decide(request: AccountRequest) {
   let approver: "user" | "agent" =
     body.action === "retry" ? (op.approval?.approver ?? "user") : "user";
   let rule: string | undefined;
-  let ruleCents = 0;
   if (body.action === "approve" && body.instruction !== undefined) {
     const instruction = standing;
     const covered = instruction && coveredBy(op, instruction);
     // The page wrote this line before it asked.
     if (covered) written.push(applyingLine(covered.text));
-    // The hour's approvals on the User's instructions at this Company, in
-    // every conversation of theirs: kept with the instruction, so a client
-    // that skips the page's own count can't spread them over several.
-    const recent = await recentAgentApprovals(user, originOf(connection));
-    const spent = recent.reduce((sum, a) => sum + a.cents, 0);
-    const refusal = op.agentDeclined
+    let refusal = op.agentDeclined
       ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
       : op.agentSuperseded
         ? "The Company answered an approval on your standing instruction with new terms. Approve them yourself if you want them."
@@ -353,22 +371,37 @@ export async function decide(request: AccountRequest) {
           ? "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them."
           : !covered
             ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
-            : recent.length >= MAX_PER_HOUR
-              ? `Your standing instruction approved ${MAX_PER_HOUR} changes in the last hour. Approve this one yourself.`
-              : spent + covered.cents > instruction!.maxCents * BUDGET_FACTOR
-                ? `Your standing instruction approved more than ${BUDGET_FACTOR} times its limit in the last hour. Approve this one yourself.`
-                : undefined;
-    if (refusal || !covered) {
+            : undefined;
+    // The hour's approvals on the User's instructions at this Company, in
+    // every conversation of theirs: kept with the instruction, so a client
+    // that skips the page's own count can't spread them over several. The
+    // place is taken before the approval is sent, in the same write as the
+    // check, so two conversations can't both take the last one.
+    let limit: "count" | "total" | undefined;
+    if (!refusal && covered && user) {
+      const taken = await reserveAgentApproval(
+        user,
+        originOf(connection),
+        covered.cents,
+        {
+          count: MAX_PER_HOUR,
+          cents: instruction!.maxCents * BUDGET_FACTOR,
+        },
+      );
+      if (typeof taken === "string") limit = taken;
+      else hour.place = taken.id;
+      refusal =
+        limit === "count"
+          ? `Your standing instruction approved ${MAX_PER_HOUR} changes in the last hour. Approve this one yourself.`
+          : limit === "total"
+            ? `Your standing instruction approved more than ${BUDGET_FACTOR} times its limit in the last hour. Approve this one yourself.`
+            : undefined;
+    }
+    if (refusal || !covered || !hour.place) {
       // The page asks only when its own check and its own hour allow the
       // approval, so here the server's hour is what holds it back. The
       // Inspector says that as it does when the page sees it, once.
-      const held =
-        covered && !op.agentDeclined && !op.agentSuperseded
-          ? allowanceReason(
-              recent.length >= MAX_PER_HOUR ? "count" : "total",
-              instruction!,
-            )
-          : undefined;
+      const held = limit ? allowanceReason(limit, instruction!) : undefined;
       if (held && op.notApplied !== held) {
         op.notApplied = held;
         said(notAppliedLine(held));
@@ -385,19 +418,7 @@ export async function decide(request: AccountRequest) {
     }
     approver = "agent";
     rule = covered.text;
-    ruleCents = covered.cents;
   }
-  // An agent approval counts toward the hour's limits once, when it is
-  // first sent and performed or possibly performed. Its retry is the same
-  // approval (§7), not another one, and has no amount of its own.
-  // A store that fails here fails nothing the Company already did.
-  const countAgentApproval = async () => {
-    if (approver === "agent" && body.action === "approve" && user)
-      await recordAgentApproval(user, originOf(connection), {
-        at: Date.now(),
-        cents: ruleCents,
-      }).catch(() => undefined);
-  };
   // This approval gets its own answer, and however the Company answers
   // it, this operation is the one something happened to last.
   forgetRefusal(op);
@@ -427,6 +448,7 @@ export async function decide(request: AccountRequest) {
     const result = (await sendApproval(connection, op, approver, input)) as {
       summary?: unknown;
     } | null;
+    hour.keep = true;
     op.state = "succeeded";
     op.result = {
       summary:
@@ -439,7 +461,6 @@ export async function decide(request: AccountRequest) {
       ...(rule ? { rule } : {}),
       ...(op.approval?.reference ? { reference: op.approval.reference } : {}),
     };
-    await countAgentApproval();
     delete op.request;
   } catch (error) {
     if (
@@ -700,8 +721,8 @@ export async function decide(request: AccountRequest) {
     ) {
       // Lost response, timeout, 503 in progress: the outcome is unknown.
       op.state = "uncertain";
-      // It may have been performed, so it uses the allowance now.
-      await countAgentApproval();
+      // It may have been performed, so it keeps its place in the hour.
+      hour.keep = true;
     } else if (body.action === "approve" && !accountRecovery(error)) {
       // Any other 4xx is the Company refusing the request: it performed
       // nothing, and no allowance is used. The terms and the approval

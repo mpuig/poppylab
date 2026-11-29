@@ -11,7 +11,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { onWorkers, randomId, vault } from "@poppy-lab/pap-client";
-import type { Connection, Run } from "./runtime";
+import type { Connection, Operation, Run } from "./runtime";
 import {
   companyName,
   connectionAt,
@@ -904,8 +904,9 @@ async function unlockStored(visitor: string, held: Held) {
  * Saves and unlocks. If the lock was lost (the request outlived BUSY_MS and
  * another request took the run), the newer copy wins, but this request's
  * operations are merged into it, each into its own Company's connection,
- * so a proposal the Company holds still gets its approval card. Returns
- * false when the lock was lost.
+ * so a proposal the Company holds still gets its approval card and an
+ * approval sent with an unknown outcome is never forgotten (`mergeOperations`).
+ * Returns false when the lock was lost.
  *
  * A run too large to store (`RUN_LIMITS`), or one the store refuses, is
  * not saved: this throws `RunNotSaved`, so the request can say so, and the
@@ -931,24 +932,128 @@ export async function releaseRun(visitor: string, held: Held) {
   }
   if (stored) return true;
   console.error("run_lock_lost", held.id.slice(0, 6));
-  const current = await b.get(visitor, `run:${held.id}`);
-  if (!current) return false;
-  const latest = readRun(current.value);
-  if (!latest) return false;
-  for (const theirs of latest.connections) {
-    const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
-    theirs.operations = { ...mine?.operations, ...theirs.operations };
-    // And whose accounts could be in each, for the ones merged in.
-    const accounts = {
-      ...mine?.operationAccounts,
-      ...theirs.operationAccounts,
+  // Another save can come between the read and the write: read and merge
+  // again, a few times, then say so. The newer copy then stays as it is.
+  let reason = "conflict";
+  for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
+    const current = await b.get(visitor, `run:${held.id}`);
+    if (!current) return false;
+    const merged = (onlyUnknown: boolean) => {
+      const latest = readRun(structuredClone(current.value));
+      if (!latest) return undefined;
+      mergeOperations(latest, run, onlyUnknown);
+      latest.calls = Math.max(latest.calls, run.calls);
+      return latest;
     };
-    if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
+    let latest = merged(false);
+    if (!latest) return false;
+    // Too large with all of them: the approvals whose outcome isn't known
+    // still go in, as they must not be forgotten (§7).
+    if (bytesOf(latest) > RUN_LIMITS.bytes) latest = merged(true)!;
+    if (bytesOf(latest) > RUN_LIMITS.bytes) {
+      reason = "too_large";
+      break;
+    }
+    try {
+      if (await b.put(visitor, `run:${held.id}`, latest, current.version))
+        return false;
+    } catch {
+      reason = "failed";
+      break;
+    }
   }
-  latest.calls = Math.max(latest.calls, run.calls);
-  await b.put(visitor, `run:${held.id}`, latest, current.version);
+  console.error("run_lock_not_merged", held.id.slice(0, 6), reason);
   return false;
 }
+
+/** How many times a lost lock's operations are merged before giving up. */
+const MERGE_ATTEMPTS = 3;
+
+/**
+ * Merges this request's operations into the newer copy of its run, each
+ * into its own Company's connection, one operation ID at a time, keeping
+ * the copy `keepsMine` says. `onlyUnknown` merges only this request's
+ * approvals whose outcome isn't known, for a run too large with the rest.
+ * The Companies whose accounts could be in an operation are those either
+ * copy lists: a proposal keeps what it was first asked for under its ID
+ * (`operation-store.ts`).
+ */
+function mergeOperations(latest: Run, run: Run, onlyUnknown = false) {
+  for (const theirs of latest.connections) {
+    const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
+    if (!mine?.operations) continue;
+    const operations = { ...theirs.operations };
+    const taken: string[] = [];
+    for (const [id, op] of Object.entries(mine.operations)) {
+      if (onlyUnknown && op.state !== "uncertain") continue;
+      const other = operations[id];
+      if (other && !keepsMine(op, other)) continue;
+      operations[id] = op;
+      taken.push(id);
+    }
+    theirs.operations = operations;
+    const accounts = { ...theirs.operationAccounts };
+    for (const [id, listed] of Object.entries(mine.operationAccounts ?? {}))
+      if (!onlyUnknown || taken.includes(id))
+        accounts[id] = [...new Set([...(accounts[id] ?? []), ...listed])];
+    if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
+  }
+}
+
+/**
+ * Of this request's copy of an operation and the newer run's, whether
+ * this request's is kept (Operations v3 §7).
+ *
+ * The same revision: the one further along (`progress`), else the one
+ * changed last, else the newer run's.
+ *
+ * Two revisions (a Company offers new terms under the same ID once the
+ * earlier ones are proposed, declined or refused): an approval out with
+ * an unknown outcome is never the one dropped. Otherwise the later
+ * revision, the one the Company offered last (`offered`, when it came
+ * here: not `changed`, which a late change to the earlier one moves, nor
+ * `expires_at`, since a Company may hold later terms for less time). For
+ * one stored before revisions were timed, the one that expires last. On
+ * a tie, the one changed last. Both out with an unknown outcome: the later
+ * revision, since the Company holds those terms now and answers a retry
+ * of their approval, where a retry of the earlier one's is answered with
+ * new terms and stays unknown. The User, checking with the Company before
+ * it is settled, finds a change the earlier one made there too.
+ */
+function keepsMine(mine: Operation, theirs: Operation) {
+  const changed = (mine.changed ?? 0) > (theirs.changed ?? 0);
+  if (mine.revision === theirs.revision)
+    return progress(mine) === progress(theirs)
+      ? changed
+      : progress(mine) > progress(theirs);
+  const unknown = (op: Operation) => op.state === "uncertain";
+  if (unknown(mine) !== unknown(theirs)) return unknown(mine);
+  // When each revision came; for one stored before revisions were timed,
+  // when it expires, the next best sign of which came last.
+  const timed = mine.offered !== undefined && theirs.offered !== undefined;
+  const came = (op: Operation) =>
+    (timed ? op.offered : Date.parse(op.expires_at)) || 0;
+  return came(mine) === came(theirs) ? changed : came(mine) > came(theirs);
+}
+
+/**
+ * How far along one revision of an operation is, for a merge: the
+ * Company's own outcome of its approval; then the User's word on one
+ * whose outcome was unknown, which the Company's outcome overrides; then
+ * an approval out with an unknown outcome, which must be found out about
+ * (§7); then the rest (proposed, declined here, expired here), the
+ * User's to decide on, with no approval out.
+ */
+const progress = (op: Operation) =>
+  op.userSaid
+    ? 2
+    : op.state === "succeeded" ||
+        op.state === "refused" ||
+        op.state === "superseded"
+      ? 3
+      : op.state === "uncertain"
+        ? 1
+        : 0;
 
 /**
  * A new, locked run, connected to one Company, or to none yet when no
@@ -966,6 +1071,20 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
   } finally {
     await freePlaces(visitor, held);
   }
+}
+
+/**
+ * Takes back a conversation `createRun` just started, whose first Company
+ * couldn't be connected: nothing of it is left, in the list or among the
+ * user's running conversations (its place was given back once it was
+ * stored). Only while this request still holds it as it was stored; one
+ * another request has changed since is left as it is.
+ */
+export async function discardRun(visitor: string, held: Held) {
+  const b = backend();
+  const current = await b.get(visitor, `run:${held.id}`);
+  if (current?.version === held.version)
+    await b.remove(visitor, `run:${held.id}`);
 }
 
 /** A new conversation's run, stored locked under `id`. */

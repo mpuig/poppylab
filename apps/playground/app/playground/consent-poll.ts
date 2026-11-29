@@ -76,32 +76,41 @@ export async function readConsentCheck(
  * Asks the server how the conversation stands. A check with no answer
  * after `timeout` milliseconds is abandoned as no answer, so one request
  * that never settles can't stop the checks after it, or the wait's end.
+ * `controller` is the check's own: aborting it (the poll stopped) ends
+ * the request too. Its timer goes when the check ends, however it ends.
  */
 export async function checkConsent(
   conversation: string,
   fetcher: typeof fetch = fetch,
   timeout = CHECK_TIMEOUT,
+  controller = new AbortController(),
 ): Promise<ConsentCheck> {
   const unchecked: ConsentCheck = { kind: "unchecked", reason: "network" };
-  const signal = AbortSignal.timeout(timeout);
-  const late = new Promise<ConsentCheck>((resolve) =>
-    signal.addEventListener("abort", () => resolve(unchecked), {
-      once: true,
-    }),
-  );
-  const read = (async (): Promise<ConsentCheck> => {
-    let response: Response;
-    try {
-      response = await fetcher(
-        `/api/account?conversation=${encodeURIComponent(conversation)}`,
-        { signal },
-      );
-    } catch {
-      return unchecked;
-    }
-    return readConsentCheck(response);
-  })();
-  return Promise.race([read, late]);
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const late = new Promise<ConsentCheck>((resolve) => {
+      if (signal.aborted) resolve(unchecked);
+      signal.addEventListener("abort", () => resolve(unchecked), {
+        once: true,
+      });
+    });
+    const read = (async (): Promise<ConsentCheck> => {
+      let response: Response;
+      try {
+        response = await fetcher(
+          `/api/account?conversation=${encodeURIComponent(conversation)}`,
+          { signal },
+        );
+      } catch {
+        return unchecked;
+      }
+      return readConsentCheck(response);
+    })();
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A sign-in under way: its consent count when it began, and when. */
@@ -196,6 +205,8 @@ export function consentPoll(options: {
   );
   let checking = false;
   let stopped = false;
+  /** The check out, if one is. */
+  let out: AbortController | undefined;
   return {
     /** Where each sign-in stands now. */
     phases: (): ReadonlyMap<string, ConsentPhase> => new Map(phases),
@@ -204,11 +215,13 @@ export function consentPoll(options: {
       if (checking || stopped || !conversation) return;
       checking = true;
       for (const w of options.waits()) phases.set(w.origin, "checking");
+      const controller = (out = new AbortController());
       try {
         const check = await checkConsent(
           conversation,
           options.fetcher,
           options.timeout,
+          controller,
         );
         if (stopped) return;
         if (check.kind === "missing") {
@@ -228,10 +241,12 @@ export function consentPoll(options: {
           options.onSettled(settled);
       } finally {
         checking = false;
+        if (out === controller) out = undefined;
       }
     },
     stop() {
       stopped = true;
+      out?.abort();
     },
   };
 }
@@ -254,6 +269,9 @@ export function useConsentPoll(
       waits: () => latest.current.waits(),
       onMissing: () => latest.current.onMissing(),
       onSettled: (settled) => latest.current.onSettled(settled),
+      fetcher: (...args) => (latest.current.fetcher ?? fetch)(...args),
+      now: () => (latest.current.now ?? Date.now)(),
+      timeout: latest.current.timeout ?? CHECK_TIMEOUT,
     });
     const interval = setInterval(() => void poll.check(), CHECK_EVERY);
     return () => {

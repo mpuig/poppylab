@@ -546,7 +546,13 @@ session.start()`)}
               deployment offers by name. Which ones it offers is now the
               deployment&apos;s configuration, and the agent&apos;s own lines
               name them as its own (&quot;I can connect …&quot;) rather than as
-              the lab&apos;s.
+              the lab&apos;s. A conversation started with a <code>company</code>{" "}
+              that can&apos;t be connected (422 <code>discovery_failed</code>,
+              or 409) is no longer kept: it isn&apos;t in the list and takes
+              none of the five places. Saving a standing instruction while other
+              saves of it keep coming between is answered 409{" "}
+              <code>instruction_conflict</code>: nothing was saved, and sending
+              it again works.
             </p>
             <p>
               29 November 2026, later: an approval whose outcome is unknown is

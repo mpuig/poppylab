@@ -209,6 +209,39 @@ describe("the poll", () => {
     expect(settled).toEqual([]);
   });
 
+  it("times each check with one timer of its own, gone once it answers, and stops the one out when the poll stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const never = () => new Promise<Response>(() => {});
+      const { p, fetcher } = poll(
+        [async () => json(pending), never, never],
+        started,
+        10_000,
+      );
+      await p.check();
+      expect(vi.getTimerCount()).toBe(0);
+      // A check that never answers is given up on when its time is up.
+      const late = p.check();
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await late;
+      expect(p.phases().get(bank)).toBe("retrying");
+      expect(vi.getTimerCount()).toBe(0);
+      // Stopping the poll stops the request out, and its timer.
+      const out = p.check();
+      const signal = (
+        fetcher.mock.calls[2] as unknown as [string, RequestInit]
+      )[1].signal!;
+      expect(signal.aborted).toBe(false);
+      p.stop();
+      expect(signal.aborted).toBe(true);
+      await out;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tells nothing once stopped", async () => {
     let answer!: (r: Response) => void;
     const { p, settled } = poll([

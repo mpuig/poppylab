@@ -21,6 +21,9 @@ import {
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import { addConnection, connectionAt, onlyConnection } from "./connections";
 import { recordTurn, removeConnection } from "./transcript";
+import type { Operation } from "./runtime";
+import { recordOperation } from "./operation-store";
+import { shownOperation } from "./shown-operation";
 
 function jar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -277,6 +280,276 @@ it("merges this request's operations when the lock was lost, and reports it", as
   expect(stored.history.map((m) => m.content)).toEqual(["second"]);
   expect(onlyConnection(stored).operations).toHaveProperty("op_1");
   expect(stored.busy).toBe(false);
+});
+
+/** An operation as a connection keeps it, in `state`, last changed at `changed`. */
+const operation = (
+  state: Operation["state"],
+  changed: number,
+  extra: Partial<Operation> = {},
+): Operation => ({
+  operation_id: "op_1",
+  revision: "r1",
+  terms: { amount: 500 },
+  expires_at: new Date(Date.now() + 600_000).toISOString(),
+  state,
+  changed,
+  request: { url: "https://juniper.example/api/orders", body: {} },
+  ...extra,
+});
+
+/**
+ * Two holders of one run: the first's lock lapses, the second takes the run
+ * from the store, and each changes it. The second saves first; the first's
+ * save then finds its lock lost.
+ */
+async function twoHolders() {
+  const created = await createRun("v", "https://juniper.example");
+  onlyConnection(created.run).operations = {
+    op_1: operation("proposed", Date.now()),
+  };
+  await releaseRun("v", created);
+  const first = (await acquireRun("v", created.id)) as Taken;
+  vi.useFakeTimers({ now: Date.now() + 121000 });
+  const second = (await acquireRun("v", created.id)) as Taken;
+  expect(second).not.toBe("busy");
+  return { first, second };
+}
+
+it("keeps an approval whose outcome is unknown when the lock was lost to a copy that still proposes it", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  // The first request sent the approval and its outcome is unknown (§7).
+  const approval = {
+    approver: "user" as const,
+    approved_at: 1,
+    reference: "a",
+  };
+  onlyConnection(first.run).operations!.op_1 = operation("uncertain", 2, {
+    approval,
+  });
+  onlyConnection(first.run).operationAccounts = {
+    op_1: ["https://lantern.example"],
+  };
+  // The second, which never saw that approval, still has it proposed, and
+  // touched it later (asked for the same terms again).
+  onlyConnection(second.run).operations!.op_1 = operation("proposed", 3);
+  await releaseRun("v", second);
+  expect(await releaseRun("v", first)).toBe(false);
+  const stored = onlyConnection((await loadRun("v", first.id))!.run);
+  expect(stored.operations?.op_1).toMatchObject({
+    state: "uncertain",
+    approval,
+  });
+  expect(stored.operationAccounts).toEqual({
+    op_1: ["https://lantern.example"],
+  });
+});
+
+it("keeps the Company's answer to an approval over a copy that still waits on it", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  // The first request's retry was answered; the second still waits on it.
+  onlyConnection(first.run).operations!.op_1 = operation("succeeded", 1, {
+    result: { summary: "Done." },
+  });
+  onlyConnection(second.run).operations!.op_1 = operation("uncertain", 2);
+  await releaseRun("v", second);
+  await releaseRun("v", first);
+  const stored = onlyConnection((await loadRun("v", first.id))!.run);
+  expect(stored.operations?.op_1?.state).toBe("succeeded");
+  // Of two copies equally far along, the one changed last.
+  const again = await twoHolders();
+  onlyConnection(again.first.run).operations!.op_1 = operation("declined", 5);
+  onlyConnection(again.second.run).operations!.op_1 = operation("proposed", 4);
+  await releaseRun("v", again.second);
+  await releaseRun("v", again.first);
+  expect(
+    onlyConnection((await loadRun("v", again.first.id))!.run).operations?.op_1
+      ?.state,
+  ).toBe("declined");
+});
+
+it("merges again when another save comes between", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const { first, second } = await twoHolders();
+  onlyConnection(first.run).operations!.op_1 = operation("uncertain", 2);
+  await releaseRun("v", second);
+  // A third request saves between the merge's read and its write, once.
+  const put = store.put.bind(store);
+  let between = 0;
+  store.put = async (bucket, key, value, version) => {
+    if (key === `run:${first.id}` && version !== null && between++ === 1) {
+      const now = await store.get(bucket, key);
+      await put(bucket, key, now!.value, now!.version);
+    }
+    return put(bucket, key, value, version);
+  };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await releaseRun("v", first);
+  expect(
+    onlyConnection((await loadRun("v", first.id))!.run).operations?.op_1?.state,
+  ).toBe("uncertain");
+  store.put = put;
+  errors.mockRestore();
+});
+
+it("keeps an approval with an unknown outcome when the whole merge would be too large, and says so only when even that can't be stored", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  // Each copy is under the limit, the two together aren't: the first
+  // request's other proposal is what makes it too large.
+  const most = Math.ceil(RUN_LIMITS.bytes * 0.6);
+  const big = await twoHolders();
+  big.second.run.history.push({ role: "user", content: "y".repeat(most) });
+  onlyConnection(big.first.run).operations = {
+    op_1: operation("uncertain", 2),
+    op_2: operation("proposed", 2, {
+      operation_id: "op_2",
+      summary: "x".repeat(most),
+    }),
+  };
+  await releaseRun("v", big.second);
+  errors.mockClear();
+  expect(await releaseRun("v", big.first)).toBe(false);
+  const kept = (await loadRun("v", big.first.id))!.run;
+  expect(bytesOf(kept)).toBeLessThanOrEqual(RUN_LIMITS.bytes);
+  expect(onlyConnection(kept).operations?.op_1?.state).toBe("uncertain");
+  expect(onlyConnection(kept).operations).not.toHaveProperty("op_2");
+  expect(kept.history.at(-1)?.content).toHaveLength(most);
+  expect(errors.mock.calls.map((c) => c[0])).not.toContain(
+    "run_lock_not_merged",
+  );
+  // The approval itself too large to go with the newer copy: not stored,
+  // and said.
+  vi.useRealTimers();
+  const huge = await twoHolders();
+  huge.second.run.history.push({ role: "user", content: "y".repeat(most) });
+  onlyConnection(huge.first.run).operations!.op_1 = operation("uncertain", 2, {
+    summary: "x".repeat(most),
+  });
+  await releaseRun("v", huge.second);
+  errors.mockClear();
+  expect(await releaseRun("v", huge.first)).toBe(false);
+  const left = (await store.get("v", `run:${huge.first.id}`))!.value;
+  expect(bytesOf(left)).toBeLessThanOrEqual(RUN_LIMITS.bytes);
+  expect(errors.mock.calls.map((c) => c[0])).toContain("run_lock_not_merged");
+  errors.mockRestore();
+});
+
+/** What the store keeps of `op_1` once both holders saved. */
+async function merged(mine: Operation, theirs: Operation) {
+  vi.useRealTimers();
+  const { first, second } = await twoHolders();
+  onlyConnection(first.run).operations!.op_1 = mine;
+  onlyConnection(second.run).operations!.op_1 = theirs;
+  await releaseRun("v", second);
+  await releaseRun("v", first);
+  return onlyConnection((await loadRun("v", first.id))!.run).operations!.op_1!;
+}
+
+it("never drops an approval with an unknown outcome for another revision of the same operation", async () => {
+  configureBackend(memoryBackend());
+  const later = new Date(Date.now() + 900_000).toISOString();
+  // A approved r1 and the Company declined it late; meanwhile B approved
+  // r2, the terms the Company offered again under the same ID.
+  const r1Refused = operation("refused", 2);
+  const r2Unknown = operation("uncertain", 3, {
+    revision: "r2",
+    expires_at: later,
+  });
+  expect(await merged(r1Refused, r2Unknown)).toMatchObject({
+    revision: "r2",
+    state: "uncertain",
+  });
+  expect(await merged(r2Unknown, r1Refused)).toMatchObject({
+    revision: "r2",
+    state: "uncertain",
+  });
+  // Otherwise the later revision, whatever either copy did to it.
+  expect(
+    await merged(
+      operation("succeeded", 5),
+      operation("proposed", 4, { revision: "r2", expires_at: later }),
+    ),
+  ).toMatchObject({ revision: "r2", state: "proposed" });
+  // Both out with an unknown outcome: the later revision, whose retry the
+  // Company answers about the terms it now holds.
+  expect(
+    await merged(
+      operation("uncertain", 5),
+      operation("uncertain", 4, { revision: "r2", expires_at: later }),
+    ),
+  ).toMatchObject({ revision: "r2", state: "uncertain" });
+});
+
+it("keeps the revision the Company offered last, even when it expires sooner", async () => {
+  configureBackend(memoryBackend());
+  // r2 came after r1, for a price the Company can hold only briefly; A's
+  // late change to r1 (a decline here) is later than anything on r2.
+  const r1 = operation("declined", 9, { offered: 1 });
+  const r2 = operation("proposed", 3, {
+    revision: "r2",
+    offered: 2,
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  });
+  expect(await merged(r1, r2)).toMatchObject({ revision: "r2" });
+  expect(await merged(r2, r1)).toMatchObject({ revision: "r2" });
+  // Stored before revisions were timed: by when each expires.
+  const { offered, ...untimed } = r1;
+  void offered;
+  expect(await merged(untimed, r2)).toMatchObject({ revision: "r1" });
+});
+
+it("times a revision when it first comes, and keeps that when it comes again", () => {
+  const connection: { operations?: Record<string, Operation> } = {};
+  const start = Date.now();
+  const raw = (revision: string) => ({
+    operation_id: "op_1",
+    revision,
+    summary: "Move the delivery to Saturday.",
+    terms: { from: "Friday", to: revision === "r1" ? "Saturday" : "Sunday" },
+    expires_at: new Date(start + 600_000).toISOString(),
+  });
+  const request = { url: "https://juniper.example/api/orders", body: {} };
+  vi.useFakeTimers({ now: start });
+  expect(recordOperation(connection, raw("r1"), request).offered).toBe(start);
+  vi.setSystemTime(start + 1000);
+  expect(recordOperation(connection, raw("r1"), request).offered).toBe(start);
+  vi.setSystemTime(start + 2000);
+  const r2 = recordOperation(connection, raw("r2"), request);
+  expect(r2.offered).toBe(start + 2000);
+  // Kept on the server: the page is never told it.
+  expect(shownOperation(r2)).not.toHaveProperty("offered");
+});
+
+it("keeps the Company's own outcome over the User's word on the same approval", async () => {
+  configureBackend(memoryBackend());
+  const userSaid = { outcome: "done" as const, at: 3 };
+  // A's retry was declined by the Company; B's User then said it was done.
+  expect(
+    await merged(
+      operation("refused", 2),
+      operation("succeeded", 3, { userSaid }),
+    ),
+  ).toMatchObject({ state: "refused" });
+  expect(
+    await merged(
+      operation("succeeded", 3, { userSaid }),
+      operation("refused", 2),
+    ),
+  ).toMatchObject({ state: "refused" });
+  // The User's word still settles an approval that only waits.
+  expect(
+    await merged(
+      operation("uncertain", 4),
+      operation("expired", 3, {
+        userSaid: { outcome: "not_done", at: 3 },
+      }),
+    ),
+  ).toMatchObject({ state: "expired", userSaid: { outcome: "not_done" } });
 });
 
 it("never evicts a run another request currently holds", async () => {

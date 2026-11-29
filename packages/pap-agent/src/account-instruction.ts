@@ -2,6 +2,7 @@ import type { AccountRequest } from "./account-request";
 import { companyName } from "./connections";
 import { parseInstruction } from "./standing-instructions";
 import {
+  InstructionConflict,
   MAX_INSTRUCTIONS,
   setStandingInstruction,
   standingInstructionsView,
@@ -49,6 +50,15 @@ export async function setInstruction({
   try {
     await setStandingInstruction(user, connection, next);
   } catch (error) {
+    if (error instanceof InstructionConflict)
+      return json(
+        {
+          code: error.code,
+          error:
+            "Your standing instruction was being changed elsewhere at the same time, so it wasn't saved. Try again.",
+        },
+        { status: 409, headers },
+      );
     if (!(error instanceof TooManyInstructions)) throw error;
     return json(
       {

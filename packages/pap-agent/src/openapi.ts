@@ -1205,13 +1205,14 @@ export function openApiDocument() {
               ...json(ref("ConversationState")),
             },
             "422": {
-              description: "Company discovery failed.",
+              description:
+                "Company discovery failed (`discovery_failed`). No conversation was started: nothing is left in the user's list, and no place among their five is taken.",
               ...json(ref("Error")),
             },
             ...errors,
             "409": {
               description:
-                "The user has five conversations running or being started, and none of them can end yet (`too_many_conversations`): none is ended under its request, and no conversation was started. Try again in a moment. Or the Company cannot be added.",
+                "The user has five conversations running or being started, and none of them can end yet (`too_many_conversations`): none is ended under its request, and no conversation was started. Try again in a moment. Or the Company cannot be added (`conversation_full`), and then too no conversation was started.",
               ...json(ref("Error")),
             },
           },
@@ -1524,7 +1525,7 @@ export function openApiDocument() {
             },
             "409": {
               description:
-                "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), or the user already has 20 instructions and this one is for another Company (`too_many_instructions`).",
+                "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), the user already has 20 instructions and this one is for another Company (`too_many_instructions`), or other saves of the same instruction kept coming between (`instruction_conflict`): nothing was saved, and sending it again works.",
               ...json(ref("Error")),
             },
           },

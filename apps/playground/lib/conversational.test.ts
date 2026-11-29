@@ -398,6 +398,12 @@ describe("Iris asks, and the User answers in words", () => {
     );
     expect(at(from, bank)).toEqual([]);
     const now = await reload();
+    // A voice says the same thing now and after a reload.
+    expect(approved.data.spoken).toEqual(expect.any(String));
+    expect(now.history.at(-1)).toMatchObject({
+      content: approved.data.text,
+      spoken: approved.data.spoken,
+    });
     expect(now.connections[0]!.operations[0]).toMatchObject({
       state: "succeeded",
       approvedBy: { approver: "user" },

@@ -2588,6 +2588,29 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     });
   });
 
+  it("says to try again when other saves keep coming between it and the instruction it saves", async () => {
+    const store = storage();
+    const put = store.put;
+    // Every save of the instruction finds it changed since it was read.
+    store.put = async (bucket, key, ...rest) =>
+      key.startsWith("instruction:")
+        ? false
+        : put.call(store, bucket, key, ...rest);
+    try {
+      const r = await route(
+        request({ action: "instruction", instruction: rule }),
+      );
+      expect(r.status).toBe(409);
+      expect(await r.json()).toEqual({
+        code: "instruction_conflict",
+        error:
+          "Your standing instruction was being changed elsewhere at the same time, so it wasn't saved. Try again.",
+      });
+    } finally {
+      store.put = put;
+    }
+  });
+
   it("holds its own hourly limit, whatever the browser says", async () => {
     // Five on this rule in the last hour, in any of the User's conversations.
     for (let i = 0; i < 5; i++)
@@ -2610,6 +2633,78 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
         (line) => line.text === held,
       ),
     ).toHaveLength(1);
+  });
+
+  it("sends one of two agent approvals asked at once in two conversations when one place is left in the hour", async () => {
+    for (let i = 0; i < 4; i++)
+      await recordAgentApproval(visitor, juniper, {
+        at: Date.now() - 1000,
+        cents: 100,
+      });
+    // The same User's second conversation, with the same Company.
+    const other = {
+      ...structuredClone(state.connection),
+      operations: { op_rule: structuredClone(connection.operations.op_rule) },
+    };
+    await seedRun("v".repeat(43), "run_fixture_0002", {
+      ...state.run,
+      history: [],
+      connections: [other],
+    } as never);
+    await stand(rule);
+    // Each Company answer takes a moment: both requests are checked first.
+    state.request.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { summary: "Ordered." };
+    });
+    const inConversation = (id: string) =>
+      route(
+        new Request("http://localhost:3000/api/account", {
+          method: "POST",
+          headers: {
+            origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+            "X-Poppy-Conversation": id,
+          },
+          body: JSON.stringify({
+            action: "approve",
+            id: "op_rule",
+            revision: "r1",
+            instruction: rule,
+          }),
+        }),
+      );
+    const answers = await Promise.all([
+      inConversation("run_fixture_0001"),
+      inConversation("run_fixture_0002"),
+    ]);
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(state.request).toHaveBeenCalledTimes(1);
+    expect(await approvals()).toHaveLength(5);
+  });
+
+  it("gives the hour's place back when the Company shows the agent's approval wasn't performed, and keeps it when it may have been", async () => {
+    for (let i = 0; i < 4; i++)
+      await recordAgentApproval(visitor, juniper, {
+        at: Date.now() - 1000,
+        cents: 100,
+      });
+    // Refused before anything was performed: the place is given back.
+    sendThenFail(() => new ProtocolError(409, "out_of_stock"));
+    expect((await approve(rule)).status).toBe(409);
+    expect(await approvals()).toHaveLength(4);
+    // Declined: given back too.
+    propose();
+    state.request.mockRejectedValueOnce(
+      new ProtocolError(403, "approval_declined"),
+    );
+    expect((await approve(rule)).status).toBe(200);
+    expect(await approvals()).toHaveLength(4);
+    // An unknown outcome keeps it: it may have been performed.
+    propose();
+    sendThenFail(lost);
+    expect((await approve(rule)).status).toBe(502);
+    expect(await approvals()).toHaveLength(5);
   });
 
   it("counts an approval with an unknown outcome once, at its amount, retried or not", async () => {
