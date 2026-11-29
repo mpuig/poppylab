@@ -131,7 +131,8 @@ it("says so, not that a proposal waits, when the outcome is unknown", () => {
   });
   expect(told.note).toContain("Nothing new was proposed");
   expect(told.note).toContain("Retry");
-  expect(told.note).toContain("Company's own records");
+  // Or the User checks with the Company and says what they found (§7).
+  expect(told.note).toContain("“It was done” or “It wasn't done”");
 });
 
 it("takes the operation as proposed when it answers the approval itself: that outcome is known", () => {

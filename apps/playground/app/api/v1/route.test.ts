@@ -658,7 +658,7 @@ describe("a new conversation in demo mode", () => {
     expect(ownMessages.some((m) => m.text === "other tab turn")).toBe(false);
   });
 
-  it("starts none while five are running and each is answering a request", async () => {
+  it("starts none while five are running and none of them can end", async () => {
     const visitor = createHash("sha256")
       .update("t".repeat(43))
       .digest("base64url");
@@ -670,7 +670,7 @@ describe("a new conversation in demo mode", () => {
     expect(refused.data).toEqual({
       code: "too_many_conversations",
       error:
-        "You have 5 conversations running and each is answering a request, so a new one wasn't started. Try again once one of them has answered.",
+        "You have 5 conversations running or being started, and none of them can end yet, so a new one wasn't started. Try again in a moment.",
     });
   });
 

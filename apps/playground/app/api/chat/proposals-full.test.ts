@@ -39,6 +39,7 @@ import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { readConversation, seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
+import { POST as account } from "../account/route";
 
 const shop = "https://shop.papsandbox.com";
 const api = {
@@ -124,38 +125,148 @@ beforeEach(async () => {
   });
 });
 
-it("refuses the new proposal in the User's language, and forgets none of the approvals out", async () => {
+const headers = {
+  Origin: "http://localhost:3000",
+  "Content-Type": "application/json",
+  "X-Poppy-Conversation": id,
+};
+/** The User's message in the chat. */
+const chat = async (message: string) => {
   const response = await POST(
     new Request("http://localhost:3000/api/chat", {
       method: "POST",
-      headers: {
-        Origin: "http://localhost:3000",
-        "Content-Type": "application/json",
-        "X-Poppy-Conversation": id,
-      },
+      headers,
       body: JSON.stringify({
         provider: "anthropic",
         apiKey: "key",
         url: shop,
         companies: true,
-        message: "añade una bolsa de naranjas a la cesta, por favor",
+        message,
       }),
     }),
   );
-  expect(response.status).toBe(409);
-  const answer = (await response.json()) as { code?: string; error?: string };
+  return {
+    status: response.status,
+    answer: (await response.json()) as {
+      code?: string;
+      error?: string;
+      text?: string;
+    },
+  };
+};
+/** A button on an approval's card whose outcome is unknown. */
+const card = async (operation: string, outcome: "done" | "not_done") => {
+  const response = await account(
+    new Request("http://localhost:3000/api/account", {
+      method: "POST",
+      headers: { ...headers, "X-PAP-Company": shop },
+      body: JSON.stringify({
+        action: "settle",
+        outcome,
+        company: shop,
+        id: operation,
+        revision: "r1",
+      }),
+    }),
+  );
+  return {
+    status: response.status,
+    answer: (await response.json()) as {
+      code?: string;
+      operation?: Operation;
+    },
+  };
+};
+const stored = async () =>
+  (await readConversation(visitor, id))!.connections[0]!.operations!;
+const FULL =
+  "Juniper Market ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con Juniper Market. Para algo nuevo, puedes empezar otra conversación.";
+
+it("refuses the new proposal in the User's language, and forgets none of the approvals out", async () => {
+  const { status, answer } = await chat(
+    "añade una bolsa de naranjas a la cesta, por favor",
+  );
+  expect(status).toBe(409);
   expect(answer.code).toBe("proposals_full");
   // Iris's own words, never the model's "it's ready".
-  expect(answer.error).toBe(
-    "Juniper Market ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o mira los registros de Juniper Market, y vuelve a pedirlo.",
-  );
-  const stored = await readConversation(visitor, id);
-  expect(stored?.busy).toBe(false);
-  const kept = stored!.connections[0]!.operations!;
+  expect(answer.error).toBe(FULL);
+  expect((await readConversation(visitor, id))?.busy).toBe(false);
+  const kept = await stored();
   expect(Object.keys(kept).sort()).toEqual(
     Object.keys(unknownOutcomes()).sort(),
   );
   expect(Object.values(kept).every((op) => op.state === "uncertain")).toBe(
     true,
   );
+});
+
+it("takes the User's word from the card that one wasn't done, and then keeps the new proposal", async () => {
+  expect(
+    (await chat("añade una bolsa de naranjas a la cesta, por favor")).status,
+  ).toBe(409);
+  const settled = await card("op_sent_3", "not_done");
+  expect(settled.status).toBe(200);
+  // Their word, recorded as theirs: nothing was sent to the Company.
+  expect(settled.answer.operation).toMatchObject({
+    state: "expired",
+    userSaid: { outcome: "not_done", at: expect.any(Number) },
+  });
+  expect(settled.answer.operation).not.toHaveProperty("approval");
+  expect(settled.answer.operation).not.toHaveProperty("request");
+  expect(
+    transport.mock.calls.filter(([, init]) =>
+      String((init as RequestInit | undefined)?.headers ?? "").includes(
+        "Poppy-Approval",
+      ),
+    ),
+  ).toEqual([]);
+  // The settled one makes room: the new proposal is kept for approval.
+  const again = await chat("añade una bolsa de naranjas a la cesta, por favor");
+  expect(again.status).toBe(200);
+  const kept = await stored();
+  expect(kept.op_oranges).toMatchObject({ state: "proposed" });
+  expect(kept).not.toHaveProperty("op_sent_3");
+  expect(Object.keys(kept)).toHaveLength(20);
+});
+
+it("records that one was done, as the User's word, and refuses to settle it twice", async () => {
+  const settled = await card("op_sent_0", "done");
+  expect(settled.answer.operation).toMatchObject({
+    state: "succeeded",
+    userSaid: { outcome: "done" },
+    approvedBy: { approver: "user", reference: "a0" },
+  });
+  const twice = await card("op_sent_0", "not_done");
+  expect(twice.status).toBe(409);
+  expect(twice.answer.code).toBe("outcome_known");
+  expect((await stored()).op_sent_0).toMatchObject({
+    state: "succeeded",
+    userSaid: { outcome: "done" },
+  });
+});
+
+it("takes it in words when one approval's outcome is unknown, and asks for the card when several are", async () => {
+  // The conversation is in Spanish.
+  await chat("añade una bolsa de naranjas a la cesta, por favor");
+  model.mockClear();
+  // Several: the words don't say which, so nothing is recorded.
+  const which = await chat("No, no se hizo");
+  expect(which.status).toBe(200);
+  expect(which.answer.text).toContain("Hay 20 aprobaciones sin resultado");
+  expect(
+    Object.values(await stored()).every((op) => op.state === "uncertain"),
+  ).toBe(true);
+  // One: its outcome, in the User's words.
+  for (let i = 1; i < 20; i++) await card(`op_sent_${i}`, "not_done");
+  const said = await chat("Sí, se hizo");
+  expect(said.status).toBe(200);
+  expect(said.answer.text).toMatch(
+    /^Anotado: lo has comprobado y .* se hizo\./,
+  );
+  expect((await stored()).op_sent_0).toMatchObject({
+    state: "succeeded",
+    userSaid: { outcome: "done" },
+  });
+  // No model was asked about any of it.
+  expect(model).not.toHaveBeenCalled();
 });

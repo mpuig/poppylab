@@ -243,6 +243,9 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   ],
   conversationLimit: [{ count: 5 }],
   proposalsFull: [lantern, {}],
+  outcomeSaidDone: [{ ...lantern, what: "the $88.00 change" }],
+  outcomeSaidNotDone: [{ ...lantern, what: "the $88.00 change" }],
+  whichOutcome: [{ count: 2 }],
   chatFailed: [{}],
   freeModel: [
     { why: "notDeployed" },

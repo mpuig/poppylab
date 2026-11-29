@@ -166,6 +166,9 @@ export function conversationSession(connection: Connection, options: Options) {
       ? connection.conversation
       : (connection.conversation = { endpoint: options.endpoint, seen: [] });
 
+  /** A proposal read with nowhere to keep it, for the request to end with. */
+  const stop: { full?: ProposalsFull } = {};
+
   /** Handles new events; returns what the model gets. */
   function handle(read: ReturnType<typeof parseRead>, target?: Thread) {
     const s = target ?? state();
@@ -216,10 +219,18 @@ export function conversationSession(connection: Connection, options: Options) {
                 conversation: { endpoint: options.endpoint, id: read.id },
               });
             } catch (error) {
-              // Read, but with nowhere to keep it: the turn says so (§7).
-              if (error instanceof ProposalsFull) throw error;
-              note = `Offered an operation ${agentName()} couldn't read. Nothing was done.`;
-              result.approval = { status: "invalid", note };
+              if (error instanceof ProposalsFull) {
+                // Read, but with nowhere to keep it (§7). The rest of the
+                // read is handled as any other; the request that read it
+                // then ends the turn with the agent's own words (`guarded`).
+                stop.full ??= error;
+                note =
+                  "Offered an operation that couldn't be kept for approval: every proposal kept for this Company is an approval whose outcome is unknown. Nothing was done.";
+                result.approval = { status: "proposals_full", note };
+              } else {
+                note = `Offered an operation ${agentName()} couldn't read. Nothing was done.`;
+                result.approval = { status: "invalid", note };
+              }
             }
             if (op?.state === "uncertain") {
               // §7: an approval for it is out, so no new proposal was
@@ -372,8 +383,20 @@ export function conversationSession(connection: Connection, options: Options) {
    * Errors the model can act on; the conversation restarts when it is gone.
    * With `own`, the request went to the User's Direct Conversation (§8.10):
    * an error about that thread says nothing about the parent, which stays.
+   *
+   * A proposal read with nowhere to keep it (`ProposalsFull`) is thrown
+   * once the request is done: every page of the read is handled, the read
+   * position kept and a Direct Conversation it opened recorded first.
    */
   async function guarded(task: () => Promise<unknown>, own?: Thread) {
+    delete stop.full;
+    const out = await answered(task, own);
+    const full = stop.full;
+    delete stop.full;
+    if (full) throw full;
+    return out;
+  }
+  async function answered(task: () => Promise<unknown>, own?: Thread) {
     try {
       return await task();
     } catch (error) {

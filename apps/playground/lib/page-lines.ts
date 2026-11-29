@@ -969,6 +969,19 @@ export const PAGE_LINES = {
     ca: () => "Feta per l'empresa",
     fr: () => "Faite par l'entreprise",
   }),
+  /** The User checked an unknown outcome: their word, not the Company's. */
+  cardSaidDone: line({
+    en: () => "Done, as you said",
+    es: () => "Hecha, según dijiste",
+    ca: () => "Feta, segons vas dir",
+    fr: () => "Faite, selon vous",
+  }),
+  cardSaidNotDone: line({
+    en: () => "Not done, as you said",
+    es: () => "No hecha, según dijiste",
+    ca: () => "No feta, segons vas dir",
+    fr: () => "Non faite, selon vous",
+  }),
   cardDeclinedByYou: line<When>({
     en: (p) => `Declined by you${at(p)}`,
     es: (p) => `Rechazada por ti${at(p)}`,
@@ -1110,13 +1123,26 @@ export const PAGE_LINES = {
   }),
   uncertainNote: line({
     en: () =>
-      "Your approval was sent but the result is unknown. Retrying sends the same approval; the Company performs it at most once.",
+      "Your approval was sent but the result is unknown. Retrying sends the same approval; the Company performs it at most once. If you've checked with the Company, say whether it was done.",
     es: () =>
-      "Tu aprobación se envió, pero el resultado es desconocido. Reintentar envía la misma aprobación; la empresa la ejecuta como mucho una vez.",
+      "Tu aprobación se envió, pero el resultado es desconocido. Reintentar envía la misma aprobación; la empresa la ejecuta como mucho una vez. Si lo has comprobado con la empresa, di si se hizo.",
     ca: () =>
-      "La teva aprovació s'ha enviat, però el resultat és desconegut. Tornar-ho a provar envia la mateixa aprovació; l'empresa l'executa com a molt una vegada.",
+      "La teva aprovació s'ha enviat, però el resultat és desconegut. Tornar-ho a provar envia la mateixa aprovació; l'empresa l'executa com a molt una vegada. Si ho has comprovat amb l'empresa, digues si es va fer.",
     fr: () =>
-      "Votre approbation a été envoyée, mais le résultat est inconnu. Réessayer envoie la même approbation ; l'entreprise l'exécute une fois au plus.",
+      "Votre approbation a été envoyée, mais le résultat est inconnu. Réessayer envoie la même approbation ; l'entreprise l'exécute une fois au plus. Si vous avez vérifié auprès de l'entreprise, dites si c'est fait.",
+  }),
+  /** The User's word on an approval with an unknown outcome (`settle`). */
+  saidDone: line({
+    en: () => "It was done",
+    es: () => "Se hizo",
+    ca: () => "Es va fer",
+    fr: () => "C'est fait",
+  }),
+  saidNotDone: line({
+    en: () => "It wasn't done",
+    es: () => "No se hizo",
+    ca: () => "No es va fer",
+    fr: () => "Ce n'est pas fait",
   }),
   /** `reason` is the Company's own, quoted, and leads with a space. */
   agentDeclinedNote: line<Name & { reason: string }>({

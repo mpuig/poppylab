@@ -55,6 +55,7 @@ const ACTIONS = new Map<string, AccountHandler>([
   ["approve", decide],
   ["decline", decide],
   ["retry", decide],
+  ["settle", decide],
   ["not_applied", decide],
   ["fdx_consent", fdxConsent],
   ["fdx_revoke", fdxConsent],

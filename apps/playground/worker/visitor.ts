@@ -36,11 +36,14 @@ export class PoppyVisitor extends DurableObject {
   ) {
     const current = await this.ctx.storage.get<Versioned>(`e:${key}`);
     if ((current?.version ?? null) !== expected) return false;
+    // The alarm first: a value is never kept without one, even when the
+    // writes weren't committed together (Durable Objects commit them as
+    // one; a write that fails then leaves the alarm later, never sooner).
+    await this.keepUntil(expires ?? Date.now() + this.idleMs);
     await this.ctx.storage.put(`e:${key}`, {
       value,
       version: (current?.version ?? 0) + 1,
     });
-    await this.keepUntil(expires ?? Date.now() + this.idleMs);
     return true;
   }
   async removeEntry(key: string) {

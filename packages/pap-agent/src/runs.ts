@@ -100,10 +100,17 @@ function copyInto(target: unknown, source: unknown) {
 /**
  * In-process backend. It keeps a copy of each value written and hands out
  * copies, as a store outside the process does (`Backend`). `persist` is
- * called after each change; when it throws, the change is undone and the
- * write throws with it.
+ * called after each change, with the bucket and key changed; when it
+ * throws, the change is undone and the write throws with it. `seeds` is
+ * for tests only: it adds `seed` (`seedRun`).
  */
-export function memoryBackend(persist?: () => void) {
+export function memoryBackend(
+  options: {
+    persist?: (bucket: string, key: string) => void;
+    seeds?: boolean;
+  } = {},
+) {
+  const { persist } = options;
   const data = new Map<string, Map<string, Entry>>();
   const counters = new Map<string, { n: number; until: number }>();
   const expiringBuckets = new Set<string>();
@@ -182,7 +189,7 @@ export function memoryBackend(persist?: () => void) {
     const before = data.get(visitor)?.get(key);
     change();
     try {
-      persist?.();
+      persist?.(visitor, key);
     } catch (error) {
       if (before) {
         bucket(visitor).set(key, before);
@@ -198,20 +205,21 @@ export function memoryBackend(persist?: () => void) {
     value: structuredClone(entry.value),
     version: entry.version,
   });
+  /**
+   * TEST ONLY (`seeds`): keeps a test's own object as the value, at
+   * version 1. The test's changes to it are stored as it makes them, and
+   * each write is copied into it, so the test reads what was stored. Reads
+   * still hand out copies (`seedRun`).
+   */
+  const seed = (visitor: string, key: string, value: object) => {
+    bucket(visitor).set(key, { value, version: 1, seeded: true });
+  };
   const backend: Backend & {
     data: typeof data;
-    seed(visitor: string, key: string, value: object): void;
+    seed?: typeof seed;
   } = {
     data,
-    /**
-     * TEST ONLY: keeps a test's own object as the value, at version 1. The
-     * test's changes to it are stored as it makes them, and each write is
-     * copied into it, so the test reads what was stored. Reads still hand
-     * out copies (`seedRun`).
-     */
-    seed(visitor, key, value) {
-      bucket(visitor).set(key, { value, version: 1, seeded: true });
-    },
+    ...(options.seeds ? { seed } : {}),
     async get(visitor, key) {
       const now = Date.now();
       sweepAll(now);
@@ -240,7 +248,7 @@ export function memoryBackend(persist?: () => void) {
         copyInto(current.value, kept);
         current.version++;
         try {
-          persist?.();
+          persist?.(visitor, key);
         } catch (error) {
           copyInto(current.value, was);
           current.version--;
@@ -460,6 +468,13 @@ export function restoredRows(rows: Row[], now = Date.now()) {
   }
   return restored;
 }
+/** Whether a bucket's key is one `snapshotRows` can keep at all. */
+const snapshotted = (bucket: string, key: string) =>
+  bucket.startsWith("account:")
+    ? key === "account" || key.startsWith("session:")
+    : bucket.startsWith("channel:")
+      ? key.startsWith("user:")
+      : key === DEMO || key.startsWith("run:");
 /**
  * Node: memory plus an encrypted snapshot (`snapshotRows`), so the
  * accounts, the channels' links and the conversations still kept outlive
@@ -471,7 +486,9 @@ export function nodeBackend(
     () => [],
   ),
 ) {
-  const persist = () => {
+  const persist = (bucket: string, key: string) => {
+    // A change to what the snapshot never holds leaves it as it is.
+    if (!snapshotted(bucket, key)) return;
     storage.value.splice(
       0,
       storage.value.length,
@@ -479,7 +496,7 @@ export function nodeBackend(
     );
     storage.save();
   };
-  const backend = memoryBackend(persist);
+  const backend = memoryBackend({ persist });
   for (const [bucket, key, value] of restoredRows(storage.value)) {
     if (!backend.data.has(bucket)) backend.data.set(bucket, new Map());
     backend.data.get(bucket)!.set(key, { value, version: 1 });
@@ -503,7 +520,7 @@ function backend(): Backend {
   return (global.poppyBackend ??=
     // Tests never touch the developer's vault, whatever NODE_ENV they stub.
     process.env.NODE_ENV === "test" || process.env.VITEST
-      ? memoryBackend()
+      ? memoryBackend({ seeds: true })
       : onWorkers()
         ? unconfigured()
         : nodeBackend());
@@ -908,24 +925,18 @@ export async function releaseRun(visitor: string, held: Held) {
 /**
  * A new, locked run, connected to one Company, or to none yet when no
  * address is given. The visitor keeps at most five running; the oldest
- * idle ones end (and stay readable) to make room. When each of the five
- * is answering a request, none is ended under it and no conversation
- * starts: this throws `ConversationLimit`.
+ * idle ones end (and stay readable) to make room. When the five are
+ * answering requests or being started, none is ended under them and no
+ * conversation starts: this throws `ConversationLimit`.
  */
 export async function createRun(visitor: string, url?: string): Promise<Held> {
-  const b = backend();
-  for (const held of await sweep(visitor, 1)) {
-    // Connecting again and again leaves no trail: a conversation nothing
-    // was said or signed in doesn't outlive the next one.
-    if (!held.run.archived && untouched(held.run) && !locked(held.run))
-      await b.remove(visitor, `run:${held.id}`);
-  }
   const id = randomId();
-  if (!(await holdPlace(visitor, id, true))) throw new ConversationLimit();
+  const { held } = await holdPlaces(visitor, [id], { start: true });
+  if (!held.length) throw new ConversationLimit();
   try {
     return await storeNewRun(visitor, id, url);
   } finally {
-    await freePlace(visitor, id);
+    await freePlaces(visitor, held);
   }
 }
 
@@ -960,14 +971,14 @@ async function storeNewRun(
 }
 
 /**
- * No place for another running conversation: each of the five the user
- * has is answering a request, and none is ended under it. Nothing was
- * started (`conversationLimit` says so to the request).
+ * No place for another running conversation: the user's five are each
+ * answering a request or being started, and none is ended under it.
+ * Nothing was started (`conversationLimit` says so to the request).
  */
 export class ConversationLimit extends Error {
   readonly code = "too_many_conversations";
   constructor() {
-    super(`${MAX_RUNS} conversations are running, each answering a request`);
+    super(`${MAX_RUNS} conversations are busy running or being started`);
     this.name = "ConversationLimit";
   }
 }
@@ -975,7 +986,7 @@ export class ConversationLimit extends Error {
 export const conversationLimit = {
   status: 409,
   code: "too_many_conversations",
-  error: `You have ${MAX_RUNS} conversations running and each is answering a request, so a new one wasn't started. Try again once one of them has answered.`,
+  error: `You have ${MAX_RUNS} conversations running or being started, and none of them can end yet, so a new one wasn't started. Try again in a moment.`,
 } as const;
 
 /**
@@ -989,62 +1000,97 @@ const STARTING_MS = 60_000;
 type Starting = Array<{ id: string; until: number }>;
 
 /**
- * Holds one of the user's `MAX_RUNS` places for the running conversation
- * `id`, about to be stored. The running conversations are counted, and so
- * are the places held for others not stored yet. Those places are one
- * record, changed with a compare-and-set, so two conversations started at
- * once can't both take the last place (as `holdStream` holds a stream's).
- * With `makeRoom`, the oldest idle conversations end, and stay readable,
- * to make room; one another request holds is never ended under it. False
- * when no place is free. `freePlace` gives the place back once stored.
+ * Holds places among the user's `MAX_RUNS` for the running conversations
+ * `ids`, about to be stored there, in order, as many as are free: `held`
+ * says which. The running conversations are counted, and so are the
+ * places held for others not stored yet. Those places are one record,
+ * changed with a compare-and-set, so two conversations started at once
+ * can't both take the last place (as `holdStream` holds a stream's).
+ *
+ * For a new conversation (`start`), a conversation nothing was said or
+ * signed in goes first (connecting again and again leaves no trail), and
+ * then the oldest idle ones end, and stay readable, to make room; one
+ * another request holds is never ended under it, and none is ended when
+ * the start couldn't take a place anyway. Moved-in conversations end
+ * none. `stored` is how many conversations the user has, running and
+ * ended, for the total limit. `freePlaces` gives the places back.
  */
-async function holdPlace(visitor: string, id: string, makeRoom: boolean) {
+async function holdPlaces(
+  visitor: string,
+  ids: readonly string[],
+  options: { start?: boolean } = {},
+): Promise<{ held: string[]; stored: number }> {
   const b = backend();
+  let stored = 0;
   for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+    // The record first: a conversation stored after this read had its
+    // place in the record before it, so it is counted either way.
     const record = await b.get(visitor, STARTING);
-    const all = await sweep(visitor);
+    const all: Held[] = [];
+    for (const held of await sweep(visitor, options.start ? 1 : 0)) {
+      if (
+        options.start &&
+        !held.run.archived &&
+        untouched(held.run) &&
+        !locked(held.run)
+      )
+        await b.remove(visitor, `run:${held.id}`);
+      else all.push(held);
+    }
+    stored = all.length;
     const now = Date.now();
-    const stored = new Set(all.map((held) => held.id));
+    const known = new Set(all.map((held) => held.id));
     const running = all
       .filter((held) => !held.run.archived)
       .sort((a, c) => a.run.expires - c.run.expires);
     const starting = ((record?.value as Starting | undefined) ?? []).filter(
-      (place) => place.until > now && place.id !== id && !stored.has(place.id),
+      (place) =>
+        place.until > now && !ids.includes(place.id) && !known.has(place.id),
     );
-    let over = running.length + starting.length - (MAX_RUNS - 1);
-    for (const held of makeRoom ? running : []) {
-      if (over <= 0) break;
-      if (locked(held.run, now)) continue;
-      if (await b.put(visitor, `run:${held.id}`, ended(held.run), held.version))
-        over--;
+    const free = MAX_RUNS - running.length - starting.length;
+    let held = ids.slice(0, Math.max(0, free));
+    if (options.start && !held.length) {
+      // Room by ending idle ones, when there are enough of them.
+      const idle = running.filter((h) => !locked(h.run, now));
+      let over = ids.length - free;
+      if (over > idle.length) return { held: [], stored };
+      for (const h of idle) {
+        if (over <= 0) break;
+        if (await b.put(visitor, `run:${h.id}`, ended(h.run), h.version))
+          over--;
+      }
+      // One taken meanwhile: count again.
+      if (over > 0) continue;
+      held = [...ids];
     }
-    if (over > 0) return false;
+    if (!held.length) return { held, stored };
     if (
       await b.put(
         visitor,
         STARTING,
-        [...starting, { id, until: now + STARTING_MS }],
+        [...starting, ...held.map((id) => ({ id, until: now + STARTING_MS }))],
         record?.version ?? null,
       )
     )
-      return true;
+      return { held, stored };
   }
-  return false;
+  return { held: [], stored };
 }
-/** Gives back the place `holdPlace` held, once its conversation is stored. */
-async function freePlace(visitor: string, id: string) {
+/** Gives back the places `holdPlaces` held, once their conversations are stored. */
+async function freePlaces(visitor: string, ids: readonly string[]) {
+  if (!ids.length) return;
   const b = backend();
   try {
     for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
       const record = await b.get(visitor, STARTING);
       const now = Date.now();
       const places = (record?.value as Starting | undefined) ?? [];
-      const left = places.filter((p) => p.id !== id && p.until > now);
+      const left = places.filter((p) => !ids.includes(p.id) && p.until > now);
       if (!record || left.length === places.length) return;
       if (await b.put(visitor, STARTING, left, record.version)) return;
     }
   } catch {
-    // The place then lapses by itself (`STARTING_MS`).
+    // The places then lapse by themselves (`STARTING_MS`).
   }
 }
 
@@ -1086,31 +1132,35 @@ export async function pendingSignIns(visitor: string) {
  */
 export async function moveConversations(from: string, to: string) {
   const b = backend();
-  let total = (await sweep(to)).length;
+  const mine = await sweep(from);
+  // The running ones take places among the destination's, held as a new
+  // conversation's is, so one started there meanwhile counts them; none
+  // of the destination's own is ended for them.
+  const { held: places, stored } = await holdPlaces(
+    to,
+    mine.filter(({ run }) => !run.archived && !locked(run)).map(({ id }) => id),
+  );
+  let total = stored;
   let moved = 0,
     skipped = 0;
-  for (const { id } of await sweep(from)) {
-    const held = await acquireStored(from, id);
-    if (!held) {
-      skipped++;
-      continue;
-    }
-    // A running one takes one of the destination's places, held as a new
-    // conversation's is, so one started there meanwhile counts it; none
-    // of the destination's own is ended for it.
-    const isActive = !held.run.archived;
-    if (
-      total >= MAX_CONVERSATIONS ||
-      (isActive && !(await holdPlace(to, id, false)))
-    ) {
-      await unlockStored(from, held);
-      skipped++;
-      continue;
-    }
-    const { busyUntil, ...rest } = held.run;
-    void busyUntil;
-    const run = { ...rest, busy: false };
-    try {
+  try {
+    for (const { id } of mine) {
+      const held = await acquireStored(from, id);
+      if (!held) {
+        skipped++;
+        continue;
+      }
+      if (
+        total >= MAX_CONVERSATIONS ||
+        (!held.run.archived && !places.includes(id))
+      ) {
+        await unlockStored(from, held);
+        skipped++;
+        continue;
+      }
+      const { busyUntil, ...rest } = held.run;
+      void busyUntil;
+      const run = { ...rest, busy: false };
       if (await b.put(to, `run:${id}`, run, null)) {
         await b.remove(from, `run:${id}`);
         moved++;
@@ -1119,9 +1169,9 @@ export async function moveConversations(from: string, to: string) {
         await unlockStored(from, held);
         skipped++;
       }
-    } finally {
-      if (isActive) await freePlace(to, id);
     }
+  } finally {
+    await freePlaces(to, places);
   }
   return { moved, skipped };
 }
@@ -1161,12 +1211,13 @@ export async function seedRun(rawCookie: string, id: string, run: Run) {
   run.visitor = visitor;
   const connections: Connection[] | undefined = run.connections;
   for (const connection of connections ?? []) connection.visitor = visitor;
-  const store = backend();
-  // In memory the test's own object is what is stored, and what the
-  // routes write is copied into it: the test reads the conversation as
-  // stored. The routes still work on copies of their own.
-  if ("seed" in store && typeof store.seed === "function")
-    (store as ReturnType<typeof memoryBackend>).seed(visitor, `run:${id}`, run);
+  const store: Backend & Pick<ReturnType<typeof memoryBackend>, "seed"> =
+    backend();
+  // In a memory store made with `seeds` (the tests' own), the test's
+  // object is what is stored, and what the routes write is copied into
+  // it: the test reads the conversation as stored. The routes still work
+  // on copies of their own.
+  if (store.seed) store.seed(visitor, `run:${id}`, run);
   else await store.put(visitor, `run:${id}`, run, null);
   return visitor;
 }

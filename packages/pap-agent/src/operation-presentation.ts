@@ -33,6 +33,8 @@ export type ReviewOperation = {
   approval?: { approved_at: number };
   /** When it last changed here (its terms came, or the User declined it). */
   changed?: number;
+  /** The User's own word on an approval whose outcome was unknown. */
+  userSaid?: { outcome: "done" | "not_done"; at: number };
 };
 /** The full stop a Company's words still need to end a sentence, if any. */
 const stop = (words: string) => (/[.!?…]["'”’)\]]*$/.test(words) ? "" : ".");
@@ -526,6 +528,14 @@ export function outcome(
 ): { says?: string; note?: string } {
   const w = CARD_WORDS[language].ended;
   const result = op.result?.summary;
+  // The User's word on an unknown outcome, said as theirs.
+  if (op.userSaid)
+    return {
+      note:
+        op.userSaid.outcome === "done"
+          ? w.saidDone(company)
+          : w.saidNotDone(company),
+    };
   if (state === "succeeded") {
     const who =
       op.approvedBy?.approver === "agent"

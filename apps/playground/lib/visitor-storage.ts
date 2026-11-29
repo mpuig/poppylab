@@ -76,8 +76,11 @@ export const workersAi = () => {
 };
 /**
  * The visitor objects as a `Backend`, before sealing. Each call is an RPC,
- * so what is written and what is read cross as copies, and an object
- * writes a value whole or not at all: the contract holds as it is.
+ * so what is written and what is read cross as copies. An object writes a
+ * value whole or not at all: a Durable Object commits the writes of one
+ * call together (the value and its alarm), and `putEntry` sets the alarm
+ * before the value, so even a write that fails alone leaves the value as
+ * it was. The contract holds as it is (`visitor-storage.test.ts`).
  */
 export function plainDurableBackend(
   stub: (visitor: string) => VisitorObject,

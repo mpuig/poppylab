@@ -538,12 +538,12 @@ export const ERROR_CODES = [
   [
     "too_many_conversations",
     "409",
-    "Five conversations are running and each is answering a request, so none was started and none was ended. Try again once one has answered.",
+    "Five conversations are running or being started, and none of them can end yet, so none was started and none was ended. Try again in a moment.",
   ],
   [
     "proposals_full",
     "409",
-    "Every proposal kept for that Company is an approval already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry those approvals, then ask again.",
+    "Every proposal kept for that Company is an approval already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry those approvals, or say on their cards whether they were done once checked with the Company; for something new, start a new conversation.",
   ],
 ] as const;
 

@@ -10,6 +10,7 @@ import {
   loadRun,
   memoryBackend,
   moveConversations,
+  nodeBackend,
   readConversation,
   releaseRun,
   resetDemo,
@@ -126,6 +127,53 @@ it("starts no sixth conversation while the five running are each answering a req
   expect(after.find((c) => c.id === busy[0]!.id)).toMatchObject({
     active: false,
   });
+});
+
+it("ends no idle conversation for a start that can't take a place anyway", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    const held = await createRun("v", "https://juniper.example");
+    held.run.title = `Request ${i}`;
+    ids.push(held.id);
+    // The first two are idle; the other three are answering a request.
+    if (i < 2) await releaseRun("v", held);
+  }
+  // Two conversations being started elsewhere, not stored yet.
+  const until = Date.now() + 30_000;
+  const record = await store.get("v", "starting");
+  await store.put(
+    "v",
+    "starting",
+    [
+      { id: "elsewhere_1", until },
+      { id: "elsewhere_2", until },
+    ],
+    record?.version ?? null,
+  );
+  await expect(createRun("v", "https://juniper.example")).rejects.toThrow(
+    ConversationLimit,
+  );
+  const listed = await listConversations("v");
+  for (const id of ids)
+    expect(listed.find((c) => c.id === id)).toMatchObject({ active: true });
+});
+
+it("saves Node's snapshot once for a new conversation, and not for the place it held", async () => {
+  let saves = 0;
+  configureBackend(
+    nodeBackend({
+      value: [],
+      save: () => void saves++,
+    }),
+  );
+  const held = await createRun("v", "https://juniper.example");
+  expect(saves).toBe(1);
+  held.run.title = "What do you sell?";
+  await releaseRun("v", held);
+  expect(saves).toBe(2);
 });
 
 it("gives the last place to one of two conversations started at once", async () => {

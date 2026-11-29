@@ -100,7 +100,7 @@ export const outcomeUnknown = (op: Operation) => ({
   operation_id: op.operation_id,
   ...(op.summary ? { summary: op.summary } : {}),
   terms: op.terms,
-  note: "An approval of these terms was already sent and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing to approve: what the Company answered now doesn't say whether that approval was performed. The user can press “Retry the same approval” in the chat, which the Company performs at most once, or check the Company's own records to see whether the change was made.",
+  note: "An approval of these terms was already sent and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing to approve: what the Company answered now doesn't say whether that approval was performed. The user can press “Retry the same approval” in the chat, which the Company performs at most once, or check with the Company whether the change was made and then say so (“It was done” or “It wasn't done”, on the card or in words), which settles it as the user's word.",
 });
 
 type Proposals = Pick<Connection, "url" | "operations" | "operationAccounts">;
