@@ -11,7 +11,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { onWorkers, randomId, vault } from "@poppy-lab/pap-client";
-import type { Connection, Run } from "./runtime";
+import type { Connection, Operation, Run } from "./runtime";
 import {
   companyName,
   connectionAt,
@@ -904,8 +904,9 @@ async function unlockStored(visitor: string, held: Held) {
  * Saves and unlocks. If the lock was lost (the request outlived BUSY_MS and
  * another request took the run), the newer copy wins, but this request's
  * operations are merged into it, each into its own Company's connection,
- * so a proposal the Company holds still gets its approval card. Returns
- * false when the lock was lost.
+ * so a proposal the Company holds still gets its approval card and an
+ * approval sent with an unknown outcome is never forgotten (`mergeOperations`).
+ * Returns false when the lock was lost.
  *
  * A run too large to store (`RUN_LIMITS`), or one the store refuses, is
  * not saved: this throws `RunNotSaved`, so the request can say so, and the
@@ -931,24 +932,82 @@ export async function releaseRun(visitor: string, held: Held) {
   }
   if (stored) return true;
   console.error("run_lock_lost", held.id.slice(0, 6));
-  const current = await b.get(visitor, `run:${held.id}`);
-  if (!current) return false;
-  const latest = readRun(current.value);
-  if (!latest) return false;
-  for (const theirs of latest.connections) {
-    const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
-    theirs.operations = { ...mine?.operations, ...theirs.operations };
-    // And whose accounts could be in each, for the ones merged in.
-    const accounts = {
-      ...mine?.operationAccounts,
-      ...theirs.operationAccounts,
-    };
-    if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
+  // Another save can come between the read and the write: read and merge
+  // again, a few times, then say so. The newer copy then stays as it is.
+  let reason = "conflict";
+  for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
+    const current = await b.get(visitor, `run:${held.id}`);
+    if (!current) return false;
+    const latest = readRun(current.value);
+    if (!latest) return false;
+    mergeOperations(latest, run);
+    latest.calls = Math.max(latest.calls, run.calls);
+    if (bytesOf(latest) > RUN_LIMITS.bytes) {
+      reason = "too_large";
+      break;
+    }
+    try {
+      if (await b.put(visitor, `run:${held.id}`, latest, current.version))
+        return false;
+    } catch {
+      reason = "failed";
+      break;
+    }
   }
-  latest.calls = Math.max(latest.calls, run.calls);
-  await b.put(visitor, `run:${held.id}`, latest, current.version);
+  console.error("run_lock_not_merged", held.id.slice(0, 6), reason);
   return false;
 }
+
+/** How many times a lost lock's operations are merged before giving up. */
+const MERGE_ATTEMPTS = 3;
+
+/**
+ * Merges this request's operations into the newer copy of its run, each
+ * into its own Company's connection, one operation ID at a time: of two
+ * copies of an operation, the one further along wins (`progress`), and of
+ * two equally far along, the one changed last, else the newer copy's. The
+ * Companies whose accounts could be in it are those either copy lists: a
+ * proposal keeps what it was first asked for under its ID (`operation-store.ts`).
+ */
+function mergeOperations(latest: Run, run: Run) {
+  for (const theirs of latest.connections) {
+    const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
+    if (!mine?.operations) continue;
+    const operations = { ...theirs.operations };
+    for (const [id, op] of Object.entries(mine.operations)) {
+      const other = operations[id];
+      if (
+        !other ||
+        progress(op) > progress(other) ||
+        (progress(op) === progress(other) &&
+          (op.changed ?? 0) > (other.changed ?? 0))
+      )
+        operations[id] = op;
+    }
+    theirs.operations = operations;
+    const accounts = { ...theirs.operationAccounts };
+    for (const [id, listed] of Object.entries(mine.operationAccounts ?? {}))
+      accounts[id] = [...new Set([...(accounts[id] ?? []), ...listed])];
+    if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
+  }
+}
+
+/**
+ * How far along an operation is, for a merge (Operations v3 §7): an
+ * outcome the Company gave, or the User's word on it, settles everything
+ * before; an approval sent with an unknown outcome must be found out about
+ * before anything else; the rest (proposed, declined here, expired here)
+ * are the User's to decide on, with no approval out.
+ */
+const progress = (op: Operation) =>
+  op.userSaid ||
+  op.state === "succeeded" ||
+  op.state === "refused" ||
+  op.state === "superseded"
+    ? 2
+    : op.state === "uncertain"
+      ? 1
+      : 0;
 
 /**
  * A new, locked run, connected to one Company, or to none yet when no

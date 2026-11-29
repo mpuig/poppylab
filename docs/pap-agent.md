@@ -94,7 +94,7 @@ A request is the browser's or a client app's. The browser's is the visitor's, by
 
 ## Storage
 
-A conversation is one stored value, kept under its user. The core defines the store (`Backend` in `runs.ts`): `get`, a compare-and-set `put` (with the time a value is worth nothing, when it has one), `remove`, `list` by prefix, and a fixed-window `count` for the budgets. Locking a conversation for a request is a compare-and-set on its version, so it holds across Worker isolates.
+A conversation is one stored value, kept under its user. The core defines the store (`Backend` in `runs.ts`): `get`, a compare-and-set `put` (with the time a value is worth nothing, when it has one), `remove`, `list` by prefix, and a fixed-window `count` for the budgets. Locking a conversation for a request is a compare-and-set on its version, so it holds across Worker isolates. A request that outlives its lock (two minutes) finds the conversation saved by another and merges its proposals into that copy, one operation ID at a time (`releaseRun`): an outcome the Company gave, or the User's word on one, wins over an approval sent with an unknown outcome, which wins over a proposal with no approval out; of two equally far along, the one changed last. A merge that would go over the conversation's size, or that meets another save three times, isn't stored and is logged (`run_lock_not_merged`).
 
 Every store keeps one contract, written on `Backend` and checked against each store by one suite (`backendContract` in `backend-contract.ts`, from `@poppy-lab/pap-agent/testing`): the memory store, Node's store with a save that fails, the playground's Durable Object through a double of its storage, and `sealedBackend` around each.
 

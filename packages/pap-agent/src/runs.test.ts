@@ -21,6 +21,7 @@ import {
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import { addConnection, connectionAt, onlyConnection } from "./connections";
 import { recordTurn, removeConnection } from "./transcript";
+import type { Operation } from "./runtime";
 
 function jar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -277,6 +278,133 @@ it("merges this request's operations when the lock was lost, and reports it", as
   expect(stored.history.map((m) => m.content)).toEqual(["second"]);
   expect(onlyConnection(stored).operations).toHaveProperty("op_1");
   expect(stored.busy).toBe(false);
+});
+
+/** An operation as a connection keeps it, in `state`, last changed at `changed`. */
+const operation = (
+  state: Operation["state"],
+  changed: number,
+  extra: Partial<Operation> = {},
+): Operation => ({
+  operation_id: "op_1",
+  revision: "r1",
+  terms: { amount: 500 },
+  expires_at: new Date(Date.now() + 600_000).toISOString(),
+  state,
+  changed,
+  request: { url: "https://juniper.example/api/orders", body: {} },
+  ...extra,
+});
+
+/**
+ * Two holders of one run: the first's lock lapses, the second takes the run
+ * from the store, and each changes it. The second saves first; the first's
+ * save then finds its lock lost.
+ */
+async function twoHolders() {
+  const created = await createRun("v", "https://juniper.example");
+  onlyConnection(created.run).operations = {
+    op_1: operation("proposed", Date.now()),
+  };
+  await releaseRun("v", created);
+  const first = (await acquireRun("v", created.id)) as Taken;
+  vi.useFakeTimers({ now: Date.now() + 121000 });
+  const second = (await acquireRun("v", created.id)) as Taken;
+  expect(second).not.toBe("busy");
+  return { first, second };
+}
+
+it("keeps an approval whose outcome is unknown when the lock was lost to a copy that still proposes it", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  // The first request sent the approval and its outcome is unknown (§7).
+  const approval = {
+    approver: "user" as const,
+    approved_at: 1,
+    reference: "a",
+  };
+  onlyConnection(first.run).operations!.op_1 = operation("uncertain", 2, {
+    approval,
+  });
+  onlyConnection(first.run).operationAccounts = {
+    op_1: ["https://lantern.example"],
+  };
+  // The second, which never saw that approval, still has it proposed, and
+  // touched it later (asked for the same terms again).
+  onlyConnection(second.run).operations!.op_1 = operation("proposed", 3);
+  await releaseRun("v", second);
+  expect(await releaseRun("v", first)).toBe(false);
+  const stored = onlyConnection((await loadRun("v", first.id))!.run);
+  expect(stored.operations?.op_1).toMatchObject({
+    state: "uncertain",
+    approval,
+  });
+  expect(stored.operationAccounts).toEqual({
+    op_1: ["https://lantern.example"],
+  });
+});
+
+it("keeps the Company's answer to an approval over a copy that still waits on it", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  // The first request's retry was answered; the second still waits on it.
+  onlyConnection(first.run).operations!.op_1 = operation("succeeded", 1, {
+    result: { summary: "Done." },
+  });
+  onlyConnection(second.run).operations!.op_1 = operation("uncertain", 2);
+  await releaseRun("v", second);
+  await releaseRun("v", first);
+  const stored = onlyConnection((await loadRun("v", first.id))!.run);
+  expect(stored.operations?.op_1?.state).toBe("succeeded");
+  // Of two copies equally far along, the one changed last.
+  const again = await twoHolders();
+  onlyConnection(again.first.run).operations!.op_1 = operation("declined", 5);
+  onlyConnection(again.second.run).operations!.op_1 = operation("proposed", 4);
+  await releaseRun("v", again.second);
+  await releaseRun("v", again.first);
+  expect(
+    onlyConnection((await loadRun("v", again.first.id))!.run).operations?.op_1
+      ?.state,
+  ).toBe("declined");
+});
+
+it("merges again when another save comes between, and never stores a run over its size", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const { first, second } = await twoHolders();
+  onlyConnection(first.run).operations!.op_1 = operation("uncertain", 2);
+  await releaseRun("v", second);
+  // A third request saves between the merge's read and its write, once.
+  const put = store.put.bind(store);
+  let between = 0;
+  store.put = async (bucket, key, value, version) => {
+    if (key === `run:${first.id}` && version !== null && between++ === 1) {
+      const now = await store.get(bucket, key);
+      await put(bucket, key, now!.value, now!.version);
+    }
+    return put(bucket, key, value, version);
+  };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await releaseRun("v", first);
+  expect(
+    onlyConnection((await loadRun("v", first.id))!.run).operations?.op_1?.state,
+  ).toBe("uncertain");
+  store.put = put;
+  // A merge too large to store is not stored, and says so: each copy is
+  // under the limit, the two together aren't.
+  const big = await twoHolders();
+  const most = Math.ceil(RUN_LIMITS.bytes * 0.6);
+  big.second.run.history.push({ role: "user", content: "y".repeat(most) });
+  onlyConnection(big.first.run).operations!.op_1 = operation("uncertain", 2, {
+    summary: "x".repeat(most),
+  });
+  await releaseRun("v", big.second);
+  errors.mockClear();
+  expect(await releaseRun("v", big.first)).toBe(false);
+  const kept = (await store.get("v", `run:${big.first.id}`))!.value;
+  expect(bytesOf(kept)).toBeLessThanOrEqual(RUN_LIMITS.bytes);
+  expect(errors.mock.calls.map((c) => c[0])).toContain("run_lock_not_merged");
+  errors.mockRestore();
 });
 
 it("never evicts a run another request currently holds", async () => {
