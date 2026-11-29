@@ -341,7 +341,7 @@ describe("accountAction persistence failure handling", () => {
     expect(reply.body).toMatchObject({
       code: "approval_unsettled",
       error:
-        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet. Sign in to Lantern Noodle Bar first and retry that approval to settle it: it is performed at most once. Without Lantern Noodle Bar there would be no way to retry it, and the same change could be asked for twice.",
+        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
     });
   });
 });

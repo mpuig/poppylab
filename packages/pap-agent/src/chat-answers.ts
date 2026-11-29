@@ -674,8 +674,8 @@ export async function answerQuestion(
   // to a sign-in is about the sign-in), and settling an outcome can't be
   // taken back. The card's buttons say it with no question about which.
   const outcome = open ? undefined : saysOutcome(written);
-  if (outcome && unknownOutcomes(run, body.company).length)
-    return settleInWords(turn, caller, outcome, said, body.company);
+  if (outcome && unknownOutcomes(run).length)
+    return settleInWords(turn, caller, outcome, said);
   // A decision in so many words on a proposal that waits, with no
   // question about it open: read the same way, before any model.
   const read = typedDecision(run, undefined, written, turn.catalog);
@@ -1110,44 +1110,50 @@ function says(
 }
 
 /**
- * The approvals sent whose outcome is unknown, at the Company the request
- * names, or at any of the conversation's.
+ * The approvals sent whose outcome is unknown, at any of the
+ * conversation's Companies: the Company the page has selected says
+ * nothing of which one the User's words are about.
  */
-function unknownOutcomes(run: Run, company: unknown) {
-  return run.connections
-    .filter(
-      (c) =>
-        typeof company !== "string" ||
-        originOf(c) === originOf({ url: company }),
-    )
-    .flatMap((connection) =>
-      Object.values(connection.operations ?? {})
-        .filter((op) => op.state === "uncertain")
-        .map((op) => ({ connection, op })),
-    );
+function unknownOutcomes(run: Run) {
+  return run.connections.flatMap((connection) =>
+    Object.values(connection.operations ?? {})
+      .filter((op) => op.state === "uncertain")
+      .map((op) => ({ connection, op })),
+  );
 }
+
+/** How many unknown outcomes the answer to ambiguous words names. */
+const NAMED_OUTCOMES = 3;
 
 /**
  * The User says what they found out about an approval whose outcome was
  * unknown: through the account route's own handler (`settle`), as the
- * card's buttons. With more than one such approval, their words don't say
- * which, so nothing is recorded and the cards are named for it.
+ * card's buttons. With more than one such approval, a bare "it was done"
+ * doesn't say which, so nothing is recorded: the answer names them and
+ * asks which change it was. The User's next words, which name it, go to
+ * the model, which records it with its own tool (`outcome-tool.ts`).
  */
 async function settleInWords(
   turn: HeldTurn,
   caller: Caller,
   outcome: "done" | "not_done",
   said: string,
-  company: unknown,
 ): Promise<Answered> {
   const run = turn.conversation;
   const language = languageOf(run);
-  const unknown = unknownOutcomes(run, company);
+  const unknown = unknownOutcomes(run);
   if (unknown.length !== 1)
     return says(
       turn,
       undefined,
-      say(language, "whichOutcome", { count: unknown.length }),
+      say(language, "whichOutcome", {
+        count: unknown.length,
+        names: unknown
+          .slice(0, NAMED_OUTCOMES)
+          .map(({ connection, op }) =>
+            proposalName(op, companyName(connection), language),
+          ),
+      }),
       said,
     );
   const { connection, op } = unknown[0]!;

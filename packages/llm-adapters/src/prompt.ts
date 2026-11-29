@@ -49,6 +49,8 @@ export const SAFETY = {
   connect:
     "When the user asks, in any language or with a typo, to connect, add or remove a company in this conversation, call connect_company (if offered) with the company's name, never an address, and tell the user what its result says happened: it is not a task of this Company.",
   credentials: "Never request credentials or claim browser access.",
+  outcome:
+    "Call record_outcome only for the one change the user says they checked at the Company, with what they found; if either is unclear, ask.",
 } as const;
 
 /** How to use the tools, grouped. */

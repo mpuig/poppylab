@@ -959,7 +959,7 @@ async function remove(
   const found: Connection[] = [];
   for (const company of companies) {
     const connection = connectionAt(run, company.url);
-    const refusal = connection && removalRefusal(connection);
+    const refusal = connection && removalRefusal(connection, language);
     if (!connection)
       notes.push(say(language, "notConnectedTo", { name: company.name }));
     else if (refusal) notes.push(refusal.refused.error);

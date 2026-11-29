@@ -69,6 +69,7 @@ import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
+import { outcomeTool } from "./outcome-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -526,8 +527,13 @@ async function reply(
             turn,
             connection,
             tools,
+            caller,
+            use,
             // Only a page that shows several Companies can show another.
-            body.companies === true ? use : undefined,
+            body.companies === true,
+            // A question of Iris's was open when the message came, though
+            // the message went on past it: its words were for it first.
+            !!open,
           );
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
@@ -824,10 +830,21 @@ async function modelReply(
   turn: HeldTurn,
   connection: Connection,
   tools: Record<string, ApiTool>,
+  caller: Caller,
+  /** What Iris's own tools did this turn, and the lines they kept. */
+  use: CompaniesUse,
   /** The tool that connects or removes a Company, when the page can show it. */
-  companies?: CompaniesUse,
+  connects: boolean,
+  /** A question of Iris's was open when the message came. */
+  questionOpen: boolean,
 ): Promise<{ text: string; raw: unknown }> {
   const { scope, conversation: run } = turn;
+  const companies = connects ? use : undefined;
+  // The User's word on an approval whose outcome is unknown, which only
+  // they can give: offered while one is, and no question is open.
+  const outcome = questionOpen
+    ? undefined
+    : outcomeTool(turn, caller, use.lines);
   const companyName = connection.company!.document.organization.name;
   scope.stage = "provider";
   // The model is sent the last turns of the whole conversation, so what
@@ -874,6 +891,7 @@ async function modelReply(
     {
       ...recorded,
       ...(companies ? { connect_company: companiesTool(turn, companies) } : {}),
+      ...(outcome ? { record_outcome: outcome } : {}),
       // What only the User can give at this Company, asked by Iris.
       ...(signsIn(connection)
         ? { ask_user_for_access: needTool(connection) }

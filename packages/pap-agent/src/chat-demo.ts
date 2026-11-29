@@ -16,6 +16,7 @@ import { demoEspiAnswer, demoEspiRead, demoEspiReply } from "./demo-espi";
 import { demoFdxAnswer, demoFdxRead, demoFdxReply } from "./demo-fdx";
 import {
   agentAnswer,
+  broaderReply,
   feedbackAnswer,
   notSentReply,
   readable,
@@ -23,6 +24,25 @@ import {
 import { pickDemoTool } from "./demo-tool";
 import type { Connection } from "./runtime";
 import { shoppingTarget } from "./shopping-context";
+
+const MONTH = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+/**
+ * Words that ask about one occurrence of something recurring: one date,
+ * one week, once. Short of them, the demo's message about the recurring
+ * delivery means every occurrence.
+ */
+const ONE_OCCURRENCE = new RegExp(
+  [
+    String.raw`\b(this|next|that) (week|weekend|time|one|saturday|tuesday|thursday|delivery)\b`,
+    String.raw`\bthis week'?s\b`,
+    String.raw`\b(tomorrow|today|tonight|once|just|only)\b`,
+    String.raw`\bon the \d{1,2}(st|nd|rd|th)?\b`,
+    String.raw`\b\d{1,2} ${MONTH}\b`,
+    String.raw`\b${MONTH} \d{1,2}\b`,
+  ].join("|"),
+);
+const oneOccurrence = (message: string) =>
+  ONE_OCCURRENCE.test(message.replace(/[‘’]/g, "'"));
 
 /**
  * A demo-mode turn with one Company. Demo mode has no model to put an
@@ -202,20 +222,38 @@ export async function demoReply(
         product_id,
         quantity,
         day: day ? day[0]!.toUpperCase() + day.slice(1) : "Saturday",
+        // A change to every occurrence (`x-poppy-change-scope`): what the
+        // User's words asked to change. One date or one week is one
+        // occurrence, which the tool answers without sending anything.
+        user_asked_for: oneOccurrence(message)
+          ? "one_occurrence"
+          : "every_occurrence",
       };
-      const result = await selectedTool.execute(
-        Object.fromEntries(
-          Object.entries(args).filter(([key]) => Object.hasOwn(allowed, key)),
-        ),
-      );
+      let result: unknown;
+      try {
+        result = await selectedTool.execute(
+          Object.fromEntries(
+            Object.entries(args).filter(([key]) => Object.hasOwn(allowed, key)),
+          ),
+        );
+      } catch (error) {
+        // The demo chose the arguments; when the Company's description of
+        // the tool rejects them, nothing was sent. Say that in words.
+        if (!(error instanceof InvalidToolArguments)) throw error;
+        return {
+          text: `Protocol demo (no LLM). The demo prepared a request for ${fallback} that this Company's description of the tool doesn't accept, so the demo didn't send it. Ask for it in other words or with other values, or select a model.`,
+          raw: undefined,
+        };
+      }
       // Signed out, or without the permission, Iris stops before asking:
       // there is no answer of the Company's to show, only what to press.
       const hints = companyProfile(connection.company!).scopeHints;
-      const unsent = notSentReply(
-        result,
-        companyName,
-        (scope) => hints[scope]?.changes !== "none",
-      );
+      const unsent =
+        notSentReply(
+          result,
+          companyName,
+          (scope) => hints[scope]?.changes !== "none",
+        ) ?? broaderReply(result, companyName);
       text = unsent
         ? `Protocol demo (no LLM). ${unsent}`
         : `Protocol demo (no LLM). The company answered:\n\n${show(result)}\n\n${tools.my_basket ? "Try “my basket”, “set apples in my basket to 2”, “checkout on Saturday”, “my orders”, or “my deliveries”. Basket edits and checkout are proposals only until you approve them. Demo quantities are absolute totals, not increments." : `The demo called ${fallback}, a tool that needs no arguments.`} For natural-language reasoning, select a model.`;

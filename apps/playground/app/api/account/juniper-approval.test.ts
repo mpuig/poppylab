@@ -188,7 +188,7 @@ it("model tool → real Juniper 403 operation → human approval → Poppy-Appro
     // The superseded local revision can't be approved any more.
     expect(
       (await action("approve", thursday.operation_id, firstRevision)).status,
-    ).toBe(400);
+    ).toBe(409);
     const approved = await action(
       "approve",
       thursday.operation_id,
@@ -199,11 +199,12 @@ it("model tool → real Juniper 403 operation → human approval → Poppy-Appro
       state: "succeeded",
     });
     expect(state.send).toHaveBeenCalledTimes(1);
-    // Approving again is refused locally: it is already done.
+    // Approving again is refused locally: it is already done, and the
+    // answer says so (`outcome_known`), never to ask again.
     expect(
       (await action("approve", thursday.operation_id, saturday.revision))
         .status,
-    ).toBe(410);
+    ).toBe(409);
     const orders = (await invoke("/api/account/orders", "GET")).orders;
     expect(orders).toHaveLength(1);
     expect(orders[0].delivery_day).toBe("Saturday");

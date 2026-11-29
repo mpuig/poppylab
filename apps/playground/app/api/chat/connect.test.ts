@@ -596,7 +596,7 @@ describe("“disconnect from <Company>”, typed in the chat", () => {
     };
     const turn = await say("remove Juniper");
     expect(turn.answer.text).toBe(
-      "An approval sent to Juniper Market has an unknown outcome, so Juniper Market can't be removed yet. Retry that approval first: it is performed at most once. Without Juniper Market there would be no way to retry it, and the same change could be asked for twice.",
+      "An approval sent to Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
     );
     expect(turn.answer).not.toHaveProperty("connections");
     expect(transport).not.toHaveBeenCalled();

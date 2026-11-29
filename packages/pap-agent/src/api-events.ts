@@ -63,8 +63,10 @@ export type AgentEvent =
   /** The Company answered the approval with other terms, which wait now. */
   | { type: "proposal.replaced"; proposal: Proposal }
   /**
-   * It ended otherwise (performed, declined, refused or uncertain), or
-   * something else it shows changed, such as its result.
+   * It ended otherwise (performed, declined, refused), its approval's
+   * outcome became unknown, the User settled that outcome in their own
+   * word (`userSaid`, done or not done), or something else it shows
+   * changed, such as its result.
    */
   | { type: "proposal.updated"; proposal: Proposal }
   /** A Company joined the conversation: here as it stands. */
@@ -198,8 +200,13 @@ export function applyEvent(
       return state;
   }
 }
+/**
+ * Its terms ran out, or ended without being performed. The User's word
+ * that an approval with an unknown outcome wasn't done is no expiry: it
+ * is said as an update, with `userSaid`.
+ */
 const expired = (p: Proposal, now: number) =>
-  p.state === "expired" ||
+  (p.state === "expired" && !p.userSaid) ||
   (p.state === "proposed" && Date.parse(p.expiresAt) <= now);
 /**
  * A value as JSON with its keys in order: two readings show the same thing
