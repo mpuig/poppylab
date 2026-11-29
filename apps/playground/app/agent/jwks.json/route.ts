@@ -1,5 +1,4 @@
-import { withAgentIdentity } from "@/lib/agent-identity";
-import { identity } from "@poppy-lab/pap-agent/runtime";
+import { identity, withAgentIdentity } from "@/lib/server";
 export const dynamic = "force-dynamic";
 export async function GET() {
   return withAgentIdentity(async () =>

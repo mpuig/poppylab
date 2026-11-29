@@ -1,6 +1,5 @@
-import { withAgentRuntime } from "@/lib/agent";
+import { freeModelStatus, withAgentRuntime } from "@/lib/server";
 import { NextResponse } from "next/server";
-import { freeModelStatus } from "@poppy-lab/pap-agent/free-model";
 
 export function GET(request: Request) {
   return withAgentRuntime(() => {
