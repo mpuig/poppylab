@@ -334,6 +334,20 @@ describe("A standing instruction set by one account, in a browser another uses",
     await refused(before, await transfer(before));
   });
 
+  it("is off after the same person signs out and back in, until confirmed: nothing shows it is them", async () => {
+    await signOut(robin);
+    await signIn(robin, "robin");
+    expect(await instructions(robin)).toEqual([
+      expect.objectContaining({ status: "other_account" }),
+    ]);
+    expect((await said(robin)).at(-1)).toBe(OFF);
+    await refused(robin, await transfer(robin));
+    expect((await instruct(robin, rule)).status).toBe(200);
+    expect(await instructions(robin)).toEqual([
+      expect.objectContaining({ status: "on" }),
+    ]);
+  });
+
   it("goes with a reset of the demo data", async () => {
     const reset = await post(conversations, "/api/conversations", {
       action: "reset-demo",

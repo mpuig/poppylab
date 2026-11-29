@@ -1327,6 +1327,12 @@ export function openApiDocument() {
               description: "The instructions, with their status.",
               ...json(ref("StandingInstructions")),
             },
+            "401": accountErrors["401"],
+            "403": {
+              description:
+                "The agent is disabled on this deployment (`disabled`).",
+              ...json(ref("Error")),
+            },
             "404": errors["404"],
           },
         },
@@ -1362,9 +1368,15 @@ export function openApiDocument() {
               ...json(ref("StandingInstructions")),
             },
             ...errors,
+            "401": accountErrors["401"],
+            "403": {
+              description:
+                "Cross-origin browser request rejected, or the agent is disabled on this deployment (`disabled`).",
+              ...json(ref("Error")),
+            },
             "409": {
               description:
-                "Another request holds the conversation, or there is no sign-in at the Company to set the instruction for (`signin_required`).",
+                "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), or the user already has 20 instructions and this one is for another Company (`too_many_instructions`).",
               ...json(ref("Error")),
             },
           },

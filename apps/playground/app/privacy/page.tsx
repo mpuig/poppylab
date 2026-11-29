@@ -142,8 +142,11 @@ export default function Privacy() {
               Standing instructions you set are kept on the server with your
               conversations, under your visitor cookie or your account, each for
               the company account you were signed in with when you set it. They
-              are kept until you remove them or reset the demo data, or for as
-              long as your conversations are.
+              are kept until you remove them or reset the demo data, or until
+              eight days after you last used the playground, when everything
+              kept for your visitor cookie or your account&apos;s conversations
+              is deleted. With each, the server keeps the last hour&apos;s
+              approvals made on it, to hold the hourly limits.
             </p>
             <p>
               The protocol demo, which needs no key, uses no model: fixed rules

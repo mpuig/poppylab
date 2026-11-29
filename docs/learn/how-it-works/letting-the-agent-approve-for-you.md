@@ -35,10 +35,11 @@ instruction. She opens it, types 50 and saves.
 The instruction is Elena's, and it lives in her agent. Lantern is not asked
 about it. It applies to Lantern only, and another company needs an instruction
 of its own. It also applies only to the Lantern account Elena is signed in
-with. If someone else signs in at Lantern in the same browser, Iris cannot
-tell that the new sign-in is Elena's account, so the instruction is off and
-Iris says so. It approves nothing until Elena confirms it for the account
-signed in.
+with. After any sign-in at Lantern that Iris cannot show is Elena's account,
+the instruction is off and Iris says so: someone else signing in in the same
+browser, and also Elena herself signing out and back in, since nothing is
+left then to show it is her. It approves nothing until Elena confirms it
+again for the account signed in.
 
 <details>
 <summary>What travelled</summary>
@@ -46,8 +47,10 @@ signed in.
 No request went to Lantern in this step. Iris keeps the instruction on Elena's
 side, under Lantern's address and the Lantern account she signed in with. A
 later sign-in at Lantern keeps the instruction only when Lantern's answers
-show it is the same account: the Session of the earlier sign-in takes the new
-token, where another account's token is refused with `session_ended`.
+show it is the same account. Lantern is a Company that refuses a second
+account in a Session, as §5.4 allows: in the Session of an earlier sign-in
+that is still live, it takes the new token only when it is the same
+account's, and answers another account's with `session_ended`.
 
 </details>
 

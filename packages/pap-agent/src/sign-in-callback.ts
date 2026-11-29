@@ -130,6 +130,11 @@ async function instructionAfterSignIn(
   const origin = originOf(connection);
   const stored = await loadStandingInstruction(visitor, origin);
   if (!stored || instructionStatus(stored, connection) === "on") return;
+  // The probe sends this sign-in's token, possibly another account's, into
+  // a live Session of another conversation. Only to a Company known to
+  // refuse a second account in a Session (`enforces`, §5.4 allows it), so
+  // the token is refused there and the Session stays the earlier
+  // account's; at any other Company nothing is sent and the rule is off.
   if (stored.companyAccount && enforces) {
     const signedIn = (await storedConversations(visitor))
       .filter((other) => other.id !== id)

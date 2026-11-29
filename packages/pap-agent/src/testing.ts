@@ -7,5 +7,7 @@ export * from "./webauthn-fixture";
 /** A standing instruction kept as a channel's request would have set it. */
 export {
   loadStandingInstruction,
+  recentAgentApprovals,
+  recordAgentApproval,
   saveStandingInstruction,
 } from "./standing-instruction-store";

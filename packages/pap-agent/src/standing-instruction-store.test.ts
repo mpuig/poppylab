@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   configureBackend,
   memoryBackend,
@@ -11,11 +11,24 @@ import {
   importStandingInstructions,
   instructionStatus,
   loadStandingInstruction,
+  MAX_INSTRUCTIONS,
+  recentAgentApprovals,
+  recordAgentApproval,
+  saveStandingInstruction,
   setStandingInstruction,
   standingInstructionsView,
+  TooManyInstructions,
 } from "./standing-instruction-store";
 import type { Connection, Run } from "./run-types";
 
+// The Companies this agent may sign in to, as a deployment names them.
+beforeAll(() =>
+  vi.stubEnv(
+    "PAP_ACCOUNT_ORIGINS",
+    "https://food-demo.poppylab.dev https://bank-demo.poppylab.dev https://air-demo.poppylab.dev https://power-demo.poppylab.dev",
+  ),
+);
+afterAll(() => vi.unstubAllEnvs());
 afterEach(() => configureBackend(memoryBackend()));
 
 const lantern = "https://food-demo.poppylab.dev";
@@ -148,4 +161,59 @@ it("keeps instructions across a restart of a Node process", async () => {
     { ...rule, companyAccount: "a", at: 7 },
   ]);
   expect(restoredRows(rows)).toEqual(rows);
+});
+
+it("takes only Companies the agent may sign in to, and keeps at most a few", async () => {
+  // Not one the agent may sign in to: never kept.
+  expect(
+    await importStandingInstructions("user-1", {
+      "https://elsewhere.example": rule,
+    }),
+  ).toBe(0);
+  expect(
+    await loadStandingInstruction("user-1", "https://elsewhere.example"),
+  ).toBeUndefined();
+  // Full: one more Company is refused, by import and by a set alike.
+  for (let i = 0; i < MAX_INSTRUCTIONS; i++)
+    await saveStandingInstruction("user-1", `https://c${i}.example`, {
+      ...rule,
+      at: 0,
+    });
+  expect(await importStandingInstructions("user-1", { [lantern]: rule })).toBe(
+    0,
+  );
+  await expect(
+    setStandingInstruction("user-1", signedIn("a"), rule),
+  ).rejects.toBeInstanceOf(TooManyInstructions);
+  // One already kept can still be changed.
+  await saveStandingInstruction("user-1", "https://c0.example", {
+    maxCents: 100,
+    currency: "USD",
+    at: 1,
+  });
+  expect(
+    await loadStandingInstruction("user-1", "https://c0.example"),
+  ).toMatchObject({ maxCents: 100 });
+});
+
+it("keeps the hour's agent approvals per user and Company, whatever the conversation", async () => {
+  const now = Date.now();
+  const record = (at: number, cents: number) =>
+    recordAgentApproval("user-1", lantern, { at, cents }, now);
+  await record(now - 7_200_000, 1);
+  await record(now - 1000, 200);
+  await record(now - 500, 300);
+  // Only the last hour's count, and only this user's at this Company.
+  expect(await recentAgentApprovals("user-1", lantern, now)).toEqual([
+    { at: now - 1000, cents: 200 },
+    { at: now - 500, cents: 300 },
+  ]);
+  expect(await recentAgentApprovals("user-2", lantern, now)).toEqual([]);
+  expect(
+    await recentAgentApprovals("user-1", "https://bank-demo.poppylab.dev", now),
+  ).toEqual([]);
+  expect(await recentAgentApprovals(undefined, lantern, now)).toEqual([]);
+  // A reset of the demo data never widens the allowance.
+  await clearStandingInstructions("user-1");
+  expect(await recentAgentApprovals("user-1", lantern, now)).toHaveLength(2);
 });

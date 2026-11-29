@@ -306,7 +306,11 @@ export function snapshotRows(
         if (key.startsWith("user:")) rows.push([bucket, key, entry.value]);
         continue;
       }
-      if (key === DEMO || key.startsWith(INSTRUCTION))
+      if (
+        key === DEMO ||
+        key.startsWith(INSTRUCTION) ||
+        key.startsWith(AGENT_APPROVALS)
+      )
         rows.push([bucket, key, entry.value]);
       const run = key.startsWith("run:") ? readRun(entry.value) : undefined;
       // A sign-in under way doesn't outlive the process.
@@ -341,6 +345,18 @@ export function restoredRows(rows: Row[], now = Date.now()) {
     }
     if (key.startsWith(INSTRUCTION)) {
       restored.push([bucket, key, value]);
+      continue;
+    }
+    // The hour's agent approvals, while any of them still counts.
+    if (key.startsWith(AGENT_APPROVALS)) {
+      if (
+        Array.isArray(value) &&
+        value.some(
+          (a: { at?: unknown }) =>
+            typeof a?.at === "number" && a.at > now - 3_600_000,
+        )
+      )
+        restored.push([bucket, key, value]);
       continue;
     }
     // Runs from 0.2 used Session Tokens: never restore them.
@@ -466,7 +482,9 @@ const RUN_MS = 1800000,
   /** The visitor's demo epoch (`resetDemo`). */
   DEMO = "demo",
   /** Each standing instruction (`standing-instruction-store.ts`). */
-  INSTRUCTION = "instruction:";
+  INSTRUCTION = "instruction:",
+  /** The hour's agent approvals at a Company (`standing-instruction-store.ts`). */
+  AGENT_APPROVALS = "agent-approvals:";
 export type Held = { id: string; run: Run; version: number };
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);

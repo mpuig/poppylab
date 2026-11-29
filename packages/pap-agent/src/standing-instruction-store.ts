@@ -14,11 +14,16 @@
  * are signed in with now.
  *
  * Kept in the agent user's bucket of the conversations' store, under
- * `instruction:<origin>`, so it lasts as the conversations do and goes
- * with a reset of the demo data.
+ * `instruction:<origin>`, at most `MAX_INSTRUCTIONS` of them, until the
+ * User removes it or resets the demo data, or the bucket goes: in a Node
+ * process, never; on Workers, once nothing has been written to the bucket
+ * for eight days, as with its conversations. Beside each, under
+ * `agent-approvals:<origin>`, the hour's approvals the agent sent on it,
+ * in every conversation, for the hour's limits.
  */
 import { opaqueId } from "./account-store";
 import { companyName, originOf } from "./connections";
+import { isAccountCompany } from "./deployment";
 import { storage } from "./runs";
 import type { Connection, Run } from "./run-types";
 import { parseInstruction, type Instruction } from "./standing-instructions";
@@ -54,8 +59,28 @@ export type InstructionView = Instruction & {
 
 const PREFIX = "instruction:";
 const key = (origin: string) => `${PREFIX}${origin}`;
-/** A browser kept one for each Company it was used with: a few at most. */
-const MAX_IMPORTED = 20;
+/**
+ * The most instructions an agent user keeps: one for each Company the
+ * agent may sign in to, which is a few. One more for a new Company is
+ * refused (`TooManyInstructions`).
+ */
+export const MAX_INSTRUCTIONS = 20;
+
+/** Thrown for a new instruction past `MAX_INSTRUCTIONS`. */
+export class TooManyInstructions extends Error {
+  constructor() {
+    super("Too many standing instructions");
+  }
+}
+
+/** Whether one more instruction, at a Company with none, would be too many. */
+async function full(user: string, origin: string) {
+  const kept = await storage().list(user, PREFIX);
+  return (
+    kept.length >= MAX_INSTRUCTIONS &&
+    !kept.some(([name]) => name === key(origin))
+  );
+}
 
 /** A kept instruction, checked as strictly as one sent to the server. */
 function read(value: unknown): StoredInstruction | undefined {
@@ -89,6 +114,7 @@ export async function saveStandingInstruction(
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await store.get(user, key(origin));
+    if (!current && (await full(user, origin))) throw new TooManyInstructions();
     if (await store.put(user, key(origin), value, current?.version ?? null))
       return;
   }
@@ -103,13 +129,15 @@ export async function clearStandingInstructions(user: string) {
   const store = storage();
   for (const [name] of await store.list(user, PREFIX))
     await store.remove(user, name);
+  // The hour's record stays: a reset never widens the allowance.
 }
 
 /**
  * The instructions a browser kept before they were kept here, each taken
  * once: unconfirmed, so none applies until the User confirms it for the
- * account they are signed in with. One already kept here for that Company
- * stays as it is. Returns how many were taken.
+ * account they are signed in with. Only a Company the agent may sign in
+ * to is taken, and none past `MAX_INSTRUCTIONS`; one already kept here
+ * for that Company stays as it is. Returns how many were taken.
  */
 export async function importStandingInstructions(
   user: string,
@@ -118,16 +146,19 @@ export async function importStandingInstructions(
 ) {
   if (!kept || typeof kept !== "object") return 0;
   let taken = 0;
-  for (const [address, value] of Object.entries(kept).slice(0, MAX_IMPORTED)) {
+  for (const [address, value] of Object.entries(kept).slice(
+    0,
+    MAX_INSTRUCTIONS,
+  )) {
     let origin: string;
     try {
       origin = new URL(address).origin;
     } catch {
       continue;
     }
-    if (origin !== address) continue;
+    if (origin !== address || !isAccountCompany(origin)) continue;
     const instruction = parseInstruction(value);
-    if (!instruction) continue;
+    if (!instruction || (await full(user, origin))) continue;
     const store = storage();
     if (await store.put(user, key(origin), { ...instruction, at: now }, null))
       taken++;
@@ -208,4 +239,64 @@ export async function setStandingInstruction(
     companyAccount: connection.companyAccount,
     at: now,
   });
+}
+
+// ---- The hour's agent approvals --------------------------------------------
+
+/** Where the hour's agent approvals at a Company are kept, beside its rule. */
+const AGENT_APPROVALS = "agent-approvals:";
+const HOUR = 3_600_000;
+/** One approval the agent sent on the User's instruction. */
+export type AgentApproval = { at: number; cents: number };
+
+/** The record's approvals still within the hour. */
+function withinHour(value: unknown, now: number): AgentApproval[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((a: Partial<AgentApproval>) =>
+    typeof a?.at === "number" &&
+    typeof a.cents === "number" &&
+    Number.isFinite(a.at) &&
+    Number.isInteger(a.cents) &&
+    // A time in the future cannot be trusted to expire: it counts.
+    a.at > now - HOUR
+      ? [{ at: a.at, cents: a.cents }]
+      : [],
+  );
+}
+
+/**
+ * The approvals the agent sent in the last hour on the User's instructions
+ * at one Company, in every conversation of theirs: what the hour's limits
+ * count (`auto-approval.ts`), so a client that skips the page's own count
+ * can't spread them over several conversations.
+ */
+export async function recentAgentApprovals(
+  user: string | undefined,
+  origin: string,
+  now = Date.now(),
+): Promise<AgentApproval[]> {
+  if (!user) return [];
+  return withinHour(
+    (await storage().get(user, `${AGENT_APPROVALS}${origin}`))?.value,
+    now,
+  );
+}
+
+/** One more approval sent, performed or possibly performed, kept an hour. */
+export async function recordAgentApproval(
+  user: string,
+  origin: string,
+  approval: AgentApproval,
+  now = Date.now(),
+) {
+  const store = storage();
+  const name = `${AGENT_APPROVALS}${origin}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await store.get(user, name);
+    const next = [...withinHour(current?.value, now), approval].slice(-20);
+    const until = Math.max(...next.map((a) => a.at)) + HOUR;
+    if (await store.put(user, name, next, current?.version ?? null, until))
+      return;
+  }
+  throw new Error("Approval record conflict");
 }

@@ -806,6 +806,26 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required, or the access token has expired or been revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The agent is disabled on this deployment (`disabled`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Conversation not found for this caller.",
             "content": {
@@ -904,8 +924,18 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required, or the access token has expired or been revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "Cross-origin browser request rejected.",
+            "description": "Cross-origin browser request rejected, or the agent is disabled on this deployment (`disabled`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -925,7 +955,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation, or there is no sign-in at the Company to set the instruction for (`signin_required`).",
+            "description": "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), or the user already has 20 instructions and this one is for another Company (`too_many_instructions`).",
             "content": {
               "application/json": {
                 "schema": {

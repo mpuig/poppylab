@@ -11,7 +11,11 @@ import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import { recordOperation, sendApproval, type Operation } from "./runtime";
 import { coveredBy, notCovered } from "./standing-instructions";
-import { activeInstruction } from "./standing-instruction-store";
+import {
+  activeInstruction,
+  recentAgentApprovals,
+  recordAgentApproval,
+} from "./standing-instruction-store";
 import { proposalName } from "./approval-question";
 import { companyName, originOf } from "./connections";
 import { languageOf } from "./language";
@@ -56,9 +60,10 @@ export async function decide(request: AccountRequest) {
   // The User's standing instruction here, read from where the server
   // keeps it, never from the request: the one set for the account this
   // sign-in is for, or none (`standing-instruction-store.ts`).
+  const user = request.caller.user();
   const standing =
     body.instruction !== undefined
-      ? await activeInstruction(request.caller.user(), connection)
+      ? await activeInstruction(user, connection)
       : undefined;
   if (body.action === "not_applied") {
     // The page runs the instruction's check as proposals arrive, so it is
@@ -146,10 +151,10 @@ export async function decide(request: AccountRequest) {
     const covered = instruction && coveredBy(op, instruction);
     // The page wrote this line before it asked.
     if (covered) written.push(applyingLine(covered.text));
-    const recent = (connection.agentApprovals ?? []).filter(
-      (a) => a.at > Date.now() - 3_600_000,
-    );
-    connection.agentApprovals = recent;
+    // The hour's approvals on the User's instructions at this Company, in
+    // every conversation of theirs: kept with the instruction, so a client
+    // that skips the page's own count can't spread them over several.
+    const recent = await recentAgentApprovals(user, originOf(connection));
     const spent = recent.reduce((sum, a) => sum + a.cents, 0);
     const refusal = op.agentDeclined
       ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
@@ -166,7 +171,7 @@ export async function decide(request: AccountRequest) {
                 : undefined;
     if (refusal || !covered) {
       // The page asks only when its own check and its own hour allow the
-      // approval, so here this run's hour is what holds it back. The
+      // approval, so here the server's hour is what holds it back. The
       // Inspector says that as it does when the page sees it, once.
       const held =
         covered && !op.agentDeclined && !op.agentSuperseded
@@ -191,12 +196,13 @@ export async function decide(request: AccountRequest) {
   // An agent approval counts toward the hour's limits once, when it is
   // first sent and performed or possibly performed. Its retry is the same
   // approval (§7), not another one, and has no amount of its own.
-  const countAgentApproval = () => {
-    if (approver === "agent" && body.action === "approve")
-      connection.agentApprovals = [
-        ...(connection.agentApprovals ?? []),
-        { at: Date.now(), cents: ruleCents },
-      ].slice(-20);
+  // A store that fails here fails nothing the Company already did.
+  const countAgentApproval = async () => {
+    if (approver === "agent" && body.action === "approve" && user)
+      await recordAgentApproval(user, originOf(connection), {
+        at: Date.now(),
+        cents: ruleCents,
+      }).catch(() => undefined);
   };
   // This approval gets its own answer, and however the Company answers
   // it, this operation is the one something happened to last.
@@ -239,7 +245,7 @@ export async function decide(request: AccountRequest) {
       ...(rule ? { rule } : {}),
       ...(op.approval?.reference ? { reference: op.approval.reference } : {}),
     };
-    countAgentApproval();
+    await countAgentApproval();
     delete op.request;
   } catch (error) {
     if (
@@ -499,7 +505,7 @@ export async function decide(request: AccountRequest) {
       // Lost response, timeout, 503 in progress: the outcome is unknown.
       op.state = "uncertain";
       // It may have been performed, so it uses the allowance now.
-      countAgentApproval();
+      await countAgentApproval();
     } else if (body.action === "approve" && !accountRecovery(error)) {
       // Any other 4xx is the Company refusing the request: it performed
       // nothing, and no allowance is used. The terms and the approval

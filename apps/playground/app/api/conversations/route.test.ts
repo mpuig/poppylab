@@ -96,12 +96,16 @@ describe("/api/conversations", () => {
     expect(reset).not.toHaveBeenCalled();
   });
   it("takes the instructions a browser kept once, unconfirmed, and a reset removes them", async () => {
-    const lantern = "http://lantern.localhost:4200";
+    const lantern = "https://food-demo.poppylab.dev";
+    // The Companies this deployment may sign in to.
+    vi.stubEnv("PAP_ACCOUNT_ORIGINS", lantern);
     const kept = JSON.stringify({
       action: "import-instructions",
       instructions: {
         [lantern]: { maxCents: 5000, currency: "USD" },
         "not an origin": { maxCents: 5000, currency: "USD" },
+        // One the agent may not sign in to: never kept.
+        "https://elsewhere.example": { maxCents: 5000, currency: "USD" },
       },
     });
     const taken = await action(kept);
@@ -126,5 +130,6 @@ describe("/api/conversations", () => {
     // The demo reset: the rules were for the old test customers' accounts.
     expect((await action('{"action":"reset-demo"}')).status).toBe(200);
     expect(await loadStandingInstruction(user, lantern)).toBeUndefined();
+    vi.unstubAllEnvs();
   });
 });

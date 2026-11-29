@@ -176,7 +176,13 @@ export function ModelSettings({
   /** The key goes from this device's storage; it stays for this page. */
   function forgetKey() {
     try {
-      localStorage.setItem(storageKey, withoutKey(applied));
+      // The saved choice, which may not be the one in use (the protocol
+      // demo, chosen for this tab, leaves it as it was), without its key.
+      const saved = restoreModel(
+        JSON.parse(localStorage.getItem(storageKey) ?? "null"),
+      );
+      if (saved) localStorage.setItem(storageKey, withoutKey(saved));
+      else localStorage.removeItem(storageKey);
     } catch {
       setNotice(
         "Could not forget the key. Clear this site’s browser storage to remove it.",
@@ -219,7 +225,7 @@ export function ModelSettings({
       {applied.provider === "free" && free.available && free.siteKey && (
         <TurnstileCheck siteKey={free.siteKey} />
       )}
-      {remembered && needsKey(applied.provider) && (
+      {remembered && (
         <p className="settings-note">
           Your key is remembered on this device, in this browser&apos;s storage.{" "}
           <button

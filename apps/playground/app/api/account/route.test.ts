@@ -174,9 +174,13 @@ vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
 
 import { POST as route, GET } from "./route";
 import { recordOperation } from "@poppy-lab/pap-agent/operation-store";
-import { listConversations, seedRun } from "@poppy-lab/pap-agent/runs";
+import { listConversations, seedRun, storage } from "@poppy-lab/pap-agent/runs";
 import { parseInstruction } from "@poppy-lab/pap-agent/standing-instructions";
-import { saveStandingInstruction } from "@poppy-lab/pap-agent/testing";
+import {
+  recentAgentApprovals,
+  recordAgentApproval,
+  saveStandingInstruction,
+} from "@poppy-lab/pap-agent/testing";
 /** The Company account signed in here, as the agent names it. */
 const ELENA = "acct-elena-0000000000000";
 let visitor = "";
@@ -2200,8 +2204,10 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
   const rule = { maxCents: 2000, currency: "USD" };
   const connection = state.connection as unknown as {
     operations: Record<string, Record<string, unknown>>;
-    agentApprovals?: unknown[];
   };
+  const juniper = "http://juniper.localhost:4100";
+  /** The hour's agent approvals at Juniper, as the server keeps them. */
+  const approvals = () => recentAgentApprovals(visitor, juniper);
   const propose = (cents = 1200) => {
     connection.operations.op_rule = {
       operation_id: "op_rule",
@@ -2216,8 +2222,8 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       },
     };
   };
-  beforeEach(() => {
-    delete connection.agentApprovals;
+  beforeEach(async () => {
+    await storage().remove(visitor, `agent-approvals:${juniper}`);
     propose();
   });
   const approve = (instruction?: unknown, revision = "r1") =>
@@ -2356,10 +2362,12 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
   });
 
   it("holds its own hourly limit, whatever the browser says", async () => {
-    connection.agentApprovals = Array.from({ length: 5 }, () => ({
-      at: Date.now() - 1000,
-      cents: 100,
-    }));
+    // Five on this rule in the last hour, in any of the User's conversations.
+    for (let i = 0; i < 5; i++)
+      await recordAgentApproval(visitor, juniper, {
+        at: Date.now() - 1000,
+        cents: 100,
+      });
     const r = await approve(rule);
     expect(r.status).toBe(409);
     const body = await r.json();
@@ -2389,7 +2397,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     );
     expect((await approve(rule)).status).toBe(502);
     // It may have been performed, so it counts before anyone retries it.
-    expect(connection.agentApprovals).toMatchObject([{ cents: 2000 }]);
+    expect(await approvals()).toMatchObject([{ cents: 2000 }]);
     state.request.mockResolvedValue({ summary: "Ordered." });
     const retried = await POST(
       request({ action: "retry", id: "op_rule", revision: "r1" }),
@@ -2400,7 +2408,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       approvedBy: { approver: "agent" },
     });
     // The retry is the same approval: not zero cents, and not a second one.
-    expect(connection.agentApprovals).toMatchObject([{ cents: 2000 }]);
+    expect(await approvals()).toMatchObject([{ cents: 2000 }]);
     for (const status of [200, 200, 409]) {
       propose(2000);
       expect((await approve(rule)).status).toBe(status);
@@ -2688,7 +2696,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     expect(body.code).toBe("not_performed");
     expect(body.operation).toMatchObject({ state: "proposed" });
     // Neither the server's count nor the page's takes it for performed.
-    expect(connection.agentApprovals).toEqual([]);
+    expect(await approvals()).toEqual([]);
     expect(usesAllowance({ status: r.status, operation: body.operation })).toBe(
       false,
     );

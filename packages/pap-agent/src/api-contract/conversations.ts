@@ -139,7 +139,7 @@ const messages = {
     company: "company must be a non-empty string of at most 2,048 characters.",
     instruction:
       "instruction must be null, or an object with maxCents and currency only.",
-    "instruction.maxCents": `instruction.maxCents must be a whole number of cents from 1 to ${MAX_LIMIT_CENTS}.`,
+    "instruction.maxCents": `instruction.maxCents must be a whole number of cents from 1 to ${MAX_LIMIT_CENTS}, which is $1,000.00.`,
     "instruction.currency":
       "instruction.currency must be a three-letter currency code in capitals, such as USD.",
   },

@@ -2,8 +2,10 @@ import type { AccountRequest } from "./account-request";
 import { companyName } from "./connections";
 import { parseInstruction } from "./standing-instructions";
 import {
+  MAX_INSTRUCTIONS,
   setStandingInstruction,
   standingInstructionsView,
+  TooManyInstructions,
 } from "./standing-instruction-store";
 import { json } from "./web";
 
@@ -31,7 +33,7 @@ export async function setInstruction({
       {
         code: "invalid_request",
         error:
-          "Send a limit in whole cents, above 0 and at most 100000, with a three-letter currency code, or null to remove it.",
+          "Send a limit in whole cents, above 0 and at most $1,000.00 (100000 cents), with a three-letter currency code, or null to remove it.",
       },
       { status: 400, headers },
     );
@@ -44,7 +46,18 @@ export async function setInstruction({
       },
       { status: 409, headers },
     );
-  await setStandingInstruction(user, connection, next);
+  try {
+    await setStandingInstruction(user, connection, next);
+  } catch (error) {
+    if (!(error instanceof TooManyInstructions)) throw error;
+    return json(
+      {
+        code: "too_many_instructions",
+        error: `You have ${MAX_INSTRUCTIONS} standing instructions already. Remove one at another company first.`,
+      },
+      { status: 409, headers },
+    );
+  }
   return json(
     { instructions: await standingInstructionsView(user, run) },
     { headers },
