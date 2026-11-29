@@ -535,6 +535,16 @@ export const ERROR_CODES = [
     "The conversation does not have a Company connected at that origin.",
   ],
   ["conversation_ended", "410", "The conversation has ended and is read-only."],
+  [
+    "too_many_conversations",
+    "409",
+    "Five conversations are running or being started, and none of them can end yet, so none was started and none was ended. Try again in a moment.",
+  ],
+  [
+    "proposals_full",
+    "409",
+    "Every proposal kept for that Company is an approval already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry those approvals, or say on their cards whether they were done once checked with the Company; for something new, start a new conversation.",
+  ],
 ] as const;
 
 /** The API as the page shows it. */

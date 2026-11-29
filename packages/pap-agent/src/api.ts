@@ -28,6 +28,8 @@ import { notSaved } from "./run-size";
 import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
 import {
+  ConversationLimit,
+  conversationLimit,
   createRun,
   readConversation as storedConversation,
   releaseRun,
@@ -395,7 +397,14 @@ export async function startConversation(
   const user = caller.user(true);
   const limited = await overBudget(caller.ip, user, "discover");
   if (limited) return failure(limited);
-  const held = await createRun(user);
+  let held: Awaited<ReturnType<typeof createRun>>;
+  try {
+    held = await createRun(user);
+  } catch (error) {
+    if (!(error instanceof ConversationLimit)) throw error;
+    const { status, code, error: words } = conversationLimit;
+    return refused(status, code, words);
+  }
   if (input.company !== undefined) {
     let added: Awaited<ReturnType<typeof connectCompany>>;
     try {

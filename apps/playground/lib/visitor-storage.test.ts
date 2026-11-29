@@ -1,0 +1,123 @@
+/**
+ * The playground's store on Workers, a Durable Object per visitor, held to
+ * the agent's `Backend` contract, bare and sealed as the Worker uses it.
+ */
+import {
+  backendContract,
+  type ContractStore,
+} from "@poppy-lab/pap-agent/testing";
+import { importStateKey, sealedBackend } from "@poppy-lab/pap-agent/sealed";
+import { vi } from "vitest";
+import { plainDurableBackend } from "./visitor-storage";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      protected ctx: unknown,
+      protected env: unknown,
+    ) {}
+  },
+}));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({ env: {} }),
+}));
+
+type VisitorObject = Parameters<typeof plainDurableBackend>[0] extends (
+  visitor: string,
+) => infer O
+  ? O
+  : never;
+// Typed for Workers (`tsconfig.worker.json`), so loaded by name: this
+// file is checked with the app's types.
+const visitorModule = "../worker/visitor";
+const { PoppyVisitor } = (await import(/* @vite-ignore */ visitorModule)) as {
+  PoppyVisitor: new (ctx: unknown, env: unknown) => VisitorObject;
+};
+
+/**
+ * Durable Object storage as it behaves: it keeps a structured clone of
+ * what is put and hands out a clone of what it keeps. `fail` makes its
+ * next write throw, as a storage error does, before anything is kept.
+ */
+function storage(failing: { next: boolean }) {
+  const data = new Map<string, unknown>();
+  let alarm: number | null = null;
+  const write = () => {
+    if (failing.next) {
+      failing.next = false;
+      throw new Error("Durable Object storage operation failed");
+    }
+  };
+  return {
+    async get<T>(key: string) {
+      return structuredClone(data.get(key)) as T | undefined;
+    },
+    async put(key: string, value: unknown) {
+      write();
+      data.set(key, structuredClone(value));
+    },
+    async delete(key: string) {
+      write();
+      return data.delete(key);
+    },
+    async list<T>({ prefix = "", limit }: { prefix?: string; limit?: number }) {
+      const found = [...data].filter(([k]) => k.startsWith(prefix));
+      return structuredClone(
+        new Map(found.slice(0, limit ?? found.length)),
+      ) as Map<string, T>;
+    },
+    async deleteAll() {
+      data.clear();
+    },
+    async getAlarm() {
+      return alarm;
+    },
+    async setAlarm(time: number) {
+      alarm = time;
+    },
+    async deleteAlarm() {
+      alarm = null;
+    },
+  };
+}
+
+/**
+ * One object per visitor, reached as the Worker reaches it: by RPC, which
+ * copies the arguments and the answer.
+ */
+function durable(): ContractStore {
+  const failing = { next: false };
+  const objects = new Map<string, VisitorObject>();
+  const stub = (visitor: string) => {
+    let object = objects.get(visitor);
+    if (!object)
+      objects.set(
+        visitor,
+        (object = new PoppyVisitor({ storage: storage(failing) }, {})),
+      );
+    const target = object;
+    return new Proxy(target, {
+      get:
+        (o, method: keyof VisitorObject) =>
+        async (...args: unknown[]) =>
+          structuredClone(
+            await (o[method] as (...a: unknown[]) => Promise<unknown>).apply(
+              o,
+              structuredClone(args),
+            ),
+          ),
+    });
+  };
+  return {
+    backend: plainDurableBackend(stub),
+    failNextWrite: () => (failing.next = true),
+  };
+}
+
+const stateKey = importStateKey(Buffer.alloc(32, 9).toString("base64url"));
+
+backendContract("the visitor's Durable Object", durable);
+backendContract("the sealed visitor's Durable Object", () => {
+  const store = durable();
+  return { ...store, backend: sealedBackend(store.backend, stateKey) };
+});

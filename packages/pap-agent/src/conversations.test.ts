@@ -11,6 +11,7 @@ import {
 } from "./conversations";
 import type { Connection } from "./runtime";
 import { takeNeed } from "./account-needs";
+import { ProposalsFull } from "./operation-store";
 
 const endpoint = "https://food-demo.poppylab.dev/poppy/conversations";
 const company = (protocols: Array<{ type: string; endpoint: string }>) =>
@@ -68,6 +69,19 @@ const approval = {
   input_type: "tap",
   reference: "apr_test",
 };
+/** Twenty approvals sent, each with no word back: no place for another. */
+const unknownOutcomes = (): NonNullable<Connection["operations"]> =>
+  Object.fromEntries(
+    Array.from({ length: 20 }, (_, i) => [
+      `op_sent_${i}`,
+      {
+        ...operation,
+        operation_id: `op_sent_${i}`,
+        state: "uncertain" as const,
+        approval: { approver: "user" as const, approved_at: 1, reference: "a" },
+      },
+    ]),
+  );
 function tools(
   run: Connection,
   respond: (url: string, body: unknown) => unknown,
@@ -381,6 +395,43 @@ describe("conversations (§8) in Iris", () => {
       expect(shown.at(-1)!.note).not.toContain("approve or decline");
       expect(trace.at(-1)).toContain("approval already sent");
     }
+  });
+
+  it("reads every page of a reply with a proposal it can't keep, then says so (Operations v3 §7)", async () => {
+    const run = newRun();
+    run.operations = unknownOutcomes();
+    const { t, shown } = tools(run, (url) =>
+      url.includes("/events")
+        ? read([said("e3", { text: "Anything else?" })], { cursor: "e3" })
+        : read(
+            [
+              said("e1", {
+                text: "I can refund it once you approve.",
+                extensions: { operations: { operation } },
+              }),
+              said("e2", { text: "It's ready for you." }),
+            ],
+            { has_more: true, cursor: "e2" },
+          ),
+    );
+    await expect(
+      t.company_agent_send!.execute({
+        data: { request: "report_missing_item" },
+      }),
+    ).rejects.toBeInstanceOf(ProposalsFull);
+    // Read to the end: nothing is read twice, and nothing is left unread.
+    expect(run.conversation).toMatchObject({
+      id: "cnv_1",
+      cursor: "e3",
+      seen: ["e1", "e2", "e3"],
+    });
+    expect(shown.map((entry) => entry.text)).toEqual([
+      "I can refund it once you approve.",
+      "It's ready for you.",
+      "Anything else?",
+    ]);
+    expect(shown[0]!.note).toContain("couldn't be kept for approval");
+    expect(Object.keys(run.operations)).toEqual(Object.keys(unknownOutcomes()));
   });
 
   it("resends a message once after a lost response, with the same ID", async () => {
@@ -1041,6 +1092,33 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     await s.direct("close");
     expect(request.mock.calls.at(-1)![1]).toContain(`${endpoint}/cnv_d/close`);
     expect(run.conversation?.direct).toBeUndefined();
+  });
+
+  it("keeps the Direct Conversation it opened when a proposal in it can't be kept", async () => {
+    const { run, s } = session((url, body) => {
+      if ((body as Record<string, unknown>).parent_conversation_id)
+        return read(
+          [
+            said("evt_d1", {
+              text: "Shall I refund it?",
+              extensions: { operations: { operation } },
+            }),
+          ],
+          { conversation_id: "cnv_d" },
+        );
+      return read([said("evt_1", { text: "I've asked to talk with you." })]);
+    });
+    await s.tools.company_agent_send!.execute({ text: "Hello" });
+    run.operations = unknownOutcomes();
+    await expect(
+      s.direct("start", "Where is my order?"),
+    ).rejects.toBeInstanceOf(ProposalsFull);
+    // The thread is open at the Company: the User is in it.
+    expect(run.conversation?.direct).toMatchObject({
+      id: "cnv_d",
+      seen: ["evt_d1"],
+    });
+    expect(Object.keys(run.operations)).toHaveLength(20);
   });
 
   it("marks an operation proposed in the User's own thread, and none from the conversation with the Company's agent", async () => {

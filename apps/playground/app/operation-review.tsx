@@ -67,6 +67,11 @@ export function cardState(
     op.approval?.approved_at !== undefined
       ? op.approval.approved_at * 1000
       : undefined;
+  // The User checked an unknown outcome: their word, never the Company's.
+  if (op.userSaid?.outcome === "done")
+    return { words: pageSay(language, "cardSaidDone"), tone: "done" };
+  if (op.userSaid?.outcome === "not_done")
+    return { words: pageSay(language, "cardSaidNotDone"), tone: "ended" };
   switch (op.state) {
     case "proposed":
     case "expired":
@@ -428,14 +433,33 @@ export function OperationReview({
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  className="connect-button"
-                  disabled={busy || !signedIn}
-                  onClick={act("retry")}
-                >
-                  {pageSay(language, "retrySame")}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="connect-button"
+                    disabled={busy || !signedIn}
+                    onClick={act("retry")}
+                  >
+                    {pageSay(language, "retrySame")}
+                  </button>
+                  {/* Once the User has checked with the Company (§7). */}
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={busy}
+                    onClick={act("done")}
+                  >
+                    {pageSay(language, "saidDone")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={busy}
+                    onClick={act("not_done")}
+                  >
+                    {pageSay(language, "saidNotDone")}
+                  </button>
+                </>
               )}
             </div>
           </div>

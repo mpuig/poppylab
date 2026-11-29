@@ -42,7 +42,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   isAccountCompany: () => true,
   proposalsAllowed: () => true,
 }));
-import { createIdentity } from "@poppy-lab/pap-client";
+import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -257,6 +257,59 @@ describe("a model turn with two Companies", () => {
       expect(new URL(claims(headers.get("dpop")!).htu!).origin).toBe(origin);
       expect(session).toBeTruthy();
     }
+  });
+
+  it("says so in its own words when the bank's proposal has no place to be kept (Operations v3 §7)", async () => {
+    const run = await conversation();
+    // Twenty approvals sent to the bank, with no word back on any.
+    run.connections[1]!.operations = Object.fromEntries(
+      Array.from({ length: 20 }, (_, i) => [
+        `op_sent_${i}`,
+        {
+          operation_id: `op_sent_${i}`,
+          revision: "r1",
+          terms: { amount_cents: 100 + i },
+          expires_at: new Date(Date.now() + 600000).toISOString(),
+          state: "uncertain" as const,
+          approval: {
+            approver: "user" as const,
+            approved_at: 1,
+            reference: "a",
+          },
+        },
+      ]),
+    );
+    transport.mockImplementation(async (url) => {
+      const { origin, pathname } = new URL(url);
+      if (pathname === "/poppy/openapi.json") return apis[origin];
+      if (pathname === "/poppy/tasks") return { excluded_tasks: [] };
+      if (pathname === "/api/bills") return bill;
+      if (pathname === "/api/pay")
+        throw new ProtocolError(
+          403,
+          "approval_required",
+          undefined,
+          undefined,
+          {
+            operation_id: "op_pay",
+            revision: "r1",
+            summary: "Pay Ashby Power $183.78",
+            terms: { amount_cents: 18378, reference: "ASH-2041-202610" },
+            expires_at: new Date(Date.now() + 600000).toISOString(),
+          },
+        );
+      return { ok: true };
+    });
+    const turn = await say("Pay my power bill from my bank account.");
+    expect(turn.status).toBe(409);
+    expect(turn.answer).toMatchObject({
+      code: "proposals_full",
+      error: expect.stringMatching(
+        /^Kestrel Bank offered a new change, but I can't hold it for your approval yet/,
+      ),
+    });
+    expect(Object.keys(run.connections[1]!.operations!)).toHaveLength(20);
+    expect(run.connections[1]!.operations).not.toHaveProperty("op_pay");
   });
 
   it("tells the model §10.1 for several Companies, and the account at each", async () => {

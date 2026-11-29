@@ -1050,6 +1050,11 @@ const turnResponses = (done: string) => ({
     },
   },
   ...errors,
+  "409": {
+    description:
+      "Another request holds the conversation (`busy`), or the Company proposed a change while every proposal kept for it is an approval whose outcome is unknown (`proposals_full`: nothing was kept or done; retry those approvals, or say whether they were done once checked with the Company).",
+    ...json(ref("Error")),
+  },
 });
 
 const tags = [
@@ -1141,6 +1146,11 @@ export function openApiDocument() {
               ...json(ref("Error")),
             },
             ...errors,
+            "409": {
+              description:
+                "The user has five conversations running or being started, and none of them can end yet (`too_many_conversations`): none is ended under its request, and no conversation was started. Try again in a moment. Or the Company cannot be added.",
+              ...json(ref("Error")),
+            },
           },
         },
       },

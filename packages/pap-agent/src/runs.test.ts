@@ -3,19 +3,20 @@ import {
   acquireRun,
   allow,
   configureBackend,
+  ConversationLimit,
   createRun,
   endedConversation,
   listConversations,
   loadRun,
   memoryBackend,
   moveConversations,
+  nodeBackend,
   readConversation,
   releaseRun,
   resetDemo,
   runForState,
   snapshotRows,
   visitorOf,
-  type Backend,
 } from "./runs";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import { addConnection, connectionAt, onlyConnection } from "./connections";
@@ -99,6 +100,136 @@ it("keeps at most five runs running per visitor, ending the oldest", async () =>
     true,
     true,
   ]);
+});
+
+it("starts no sixth conversation while the five running are each answering a request", async () => {
+  configureBackend(memoryBackend());
+  const busy: Taken[] = [];
+  for (let i = 0; i < 5; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    const held = await createRun("v", "https://juniper.example");
+    held.run.title = `Request ${i}`;
+    busy.push(held);
+  }
+  // Each of the five is locked by the request it is answering.
+  await expect(createRun("v", "https://juniper.example")).rejects.toThrow(
+    ConversationLimit,
+  );
+  const listed = await listConversations("v");
+  expect(listed.filter((c) => c.active)).toHaveLength(5);
+  // None of them was ended under the request that holds it.
+  for (const held of busy) expect(await releaseRun("v", held)).toBe(true);
+  // Once one is idle, the oldest idle one ends to make room.
+  const next = await createRun("v", "https://juniper.example");
+  await releaseRun("v", next);
+  const after = await listConversations("v");
+  expect(after.filter((c) => c.active)).toHaveLength(5);
+  expect(after.find((c) => c.id === busy[0]!.id)).toMatchObject({
+    active: false,
+  });
+});
+
+it("ends no idle conversation for a start that can't take a place anyway", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    const held = await createRun("v", "https://juniper.example");
+    held.run.title = `Request ${i}`;
+    ids.push(held.id);
+    // The first two are idle; the other three are answering a request.
+    if (i < 2) await releaseRun("v", held);
+  }
+  // Two conversations being started elsewhere, not stored yet.
+  const until = Date.now() + 30_000;
+  const record = await store.get("v", "starting");
+  await store.put(
+    "v",
+    "starting",
+    [
+      { id: "elsewhere_1", until },
+      { id: "elsewhere_2", until },
+    ],
+    record?.version ?? null,
+  );
+  await expect(createRun("v", "https://juniper.example")).rejects.toThrow(
+    ConversationLimit,
+  );
+  const listed = await listConversations("v");
+  for (const id of ids)
+    expect(listed.find((c) => c.id === id)).toMatchObject({ active: true });
+});
+
+it("saves Node's snapshot once for a new conversation, and not for the place it held", async () => {
+  let saves = 0;
+  configureBackend(
+    nodeBackend({
+      value: [],
+      save: () => void saves++,
+    }),
+  );
+  const held = await createRun("v", "https://juniper.example");
+  expect(saves).toBe(1);
+  held.run.title = "What do you sell?";
+  await releaseRun("v", held);
+  expect(saves).toBe(2);
+});
+
+it("saves Node's snapshot for every change of what it keeps, and only for that", async () => {
+  let saves = 0;
+  const file = {
+    value: [] as ReturnType<typeof snapshotRows>,
+    save: () => void saves++,
+  };
+  const store = nodeBackend(file);
+  const samples: Array<[string, string, unknown]> = [
+    ["v", "demo", { epoch: "e1" }],
+    ["v", "instruction:https://bank.example", { maxCents: 5000 }],
+    [
+      "v",
+      "agent-approvals:https://bank.example",
+      [{ at: Date.now(), cents: 1 }],
+    ],
+    ["v", "starting", [{ id: "x", until: Date.now() + 1000 }]],
+    ["v", "streams", []],
+    ["account:a", "account", { passkeys: [] }],
+    ["account:a", "ceremony:c", { challenge: "x" }],
+    ["channel:c", "user:u", { linked: "a" }],
+    ["channel:c", "link-code:x", { code: "x" }],
+  ];
+  for (const [bucket, key, value] of samples) {
+    const before = saves;
+    await store.put(bucket, key, value, null);
+    const kept = snapshotRows(store.data).some(
+      ([b, k]) => b === bucket && k === key,
+    );
+    expect([bucket, key, saves > before]).toEqual([bucket, key, kept]);
+  }
+});
+
+it("gives the last place to one of two conversations started at once", async () => {
+  configureBackend(memoryBackend());
+  for (let i = 0; i < 4; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    const held = await createRun("v", "https://juniper.example");
+    held.run.title = `Request ${i}`;
+    // Still answering: none of the four can be ended to make room.
+  }
+  const started = await Promise.allSettled([
+    createRun("v", "https://juniper.example"),
+    createRun("v", "https://lantern.example"),
+  ]);
+  expect(started.map((s) => s.status).sort()).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  expect(started.find((s) => s.status === "rejected")?.reason).toBeInstanceOf(
+    ConversationLimit,
+  );
+  expect((await listConversations("v")).filter((c) => c.active)).toHaveLength(
+    5,
+  );
 });
 
 it("counts budgets per visitor and globally", async () => {
@@ -500,28 +631,13 @@ it("lists a conversation with no Company by its words, and says it has none wher
   ).toMatchObject({ company: "No company", url: "", active: false });
 });
 
-/**
- * A store that keeps copies, as the Workers' does: what a request holds
- * is its own until it is put.
- */
-function copying(): Backend {
-  const inner = memoryBackend();
-  return {
-    ...inner,
-    get: async (visitor, key) => structuredClone(await inner.get(visitor, key)),
-    put: async (visitor, key, value, expected) =>
-      inner.put(visitor, key, structuredClone(value), expected),
-    list: async (visitor, prefix) =>
-      structuredClone(await inner.list(visitor, prefix)),
-  };
-}
 type Taken = Exclude<
   Awaited<ReturnType<typeof acquireRun>>,
   "busy" | undefined
 >;
 
 it("says so when a conversation has grown too large to store, keeps what was stored and leaves it unlocked", async () => {
-  configureBackend(copying());
+  configureBackend(memoryBackend());
   const first = await createRun("v", "https://juniper.example");
   first.run.title = "What do you sell?";
   await releaseRun("v", first);
@@ -544,7 +660,7 @@ it("says so when a conversation has grown too large to store, keeps what was sto
 });
 
 it("says so when the store refuses the value, and leaves the conversation unlocked", async () => {
-  const store = copying();
+  const store = memoryBackend();
   configureBackend(store);
   const first = await createRun("v", "https://juniper.example");
   first.run.title = "What do you sell?";
@@ -568,7 +684,7 @@ it("says so when the store refuses the value, and leaves the conversation unlock
 });
 
 it("keeps a conversation of the usual size, three Companies and all", async () => {
-  configureBackend(copying());
+  configureBackend(memoryBackend());
   const held = await createRun("v", "https://juniper.example");
   addConnection(held.run, "https://food.example");
   addConnection(held.run, "https://bank.example");
@@ -714,6 +830,30 @@ it("skips all runs and leaves them intact when the destination is at MAX_CONVERS
   expect(kept).not.toBe("busy");
   expect(kept).toBeDefined();
   await releaseRun(visitor, kept as Taken);
+});
+
+it("counts a conversation started in the account while one is moved into it, for its last place", async () => {
+  configureBackend(memoryBackend());
+  const visitor = "visitor-race",
+    account = "account-race";
+  // Four running in the account, each answering a request.
+  for (let i = 0; i < 4; i++) {
+    vi.useFakeTimers({ now: Date.now() + 1000 });
+    (await createRun(account, "https://shop.example")).run.title = `${i}`;
+  }
+  const mine = await createRun(visitor, "https://shop.example");
+  mine.run.title = "Move my delivery";
+  await releaseRun(visitor, mine);
+  const [move, start] = await Promise.allSettled([
+    moveConversations(visitor, account),
+    createRun(account, "https://shop.example"),
+  ]);
+  const active = (await listConversations(account)).filter((c) => c.active);
+  expect(active).toHaveLength(5);
+  // One of the two took the place; the other was refused or left as it was.
+  const movedIn = move.status === "fulfilled" && move.value.moved === 1;
+  expect(movedIn).toBe(start.status === "rejected");
+  if (!movedIn) expect(await loadRun(visitor, mine.id)).toBeDefined();
 });
 
 it("partially claims conversations up to the destination's remaining active and total capacity", async () => {

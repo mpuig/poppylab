@@ -363,6 +363,31 @@ export function tryAgain(text: string) {
   );
 }
 
+/**
+ * What the User found out about an approval whose outcome is unknown,
+ * once they checked with the Company: "it was done", "it wasn't done"
+ * (Operations v3 §7). The words of each language and nothing more; a
+ * message that says anything else is a message.
+ */
+export function saysOutcome(text: string): "done" | "not_done" | undefined {
+  // A question ("was it done?") is no answer.
+  if (text.length > LONGEST || /[?¿]/.test(text)) return undefined;
+  const said = plain(text)
+    .replace(
+      /\b(?:i checked|i have checked|ive checked|yes|no|si|oui|non|it|that|the change)\b/g,
+      (w) => (w === "no" || w === "non" ? w : " "),
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (NOT_DONE.test(said)) return "not_done";
+  if (DONE.test(said)) return "done";
+  return undefined;
+}
+const DONE =
+  /^(?:was done|is done|was made|happened|went through|was performed|done|se hizo|si se hizo|esta hecho|ya esta hecho|se ha hecho|ya se ha hecho|es va fer|sha fet|ja sha fet|esta fet|ja esta fet|cest fait|ca a ete fait|a ete fait|ca sest fait|cest passe)$/;
+const NOT_DONE =
+  /^(?:no |non )?(?:wasnt done|was not done|isnt done|is not done|wasnt made|was not made|didnt happen|did not happen|didnt go through|did not go through|wasnt performed|was not performed|not done|no se hizo|no se ha hecho|no esta hecho|no es va fer|no sha fet|no esta fet|ce nest pas fait|ca na pas ete fait|na pas ete fait|ca ne sest pas fait|non (?:fait|pas fait))$/;
+
 /** One proposal as an answer can name it. */
 export type Named = {
   /** The Company's names and the plain words for its kind. */

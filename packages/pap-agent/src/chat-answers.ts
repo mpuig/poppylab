@@ -58,6 +58,7 @@ import {
   readApproval,
   SAYS_CONNECT,
   SAYS_YES,
+  saysOutcome,
   tryAgain,
   yesOrNo,
 } from "./typed-answers";
@@ -657,6 +658,14 @@ export async function answerQuestion(
   }
   const answered = await answerOpen(turn, request, open, caller, said);
   if (answered || turn.asked !== message) return answered;
+  // "It was done", "it wasn't done": what the User found out about an
+  // approval whose outcome is unknown (Operations v3 §7). Only with no
+  // question of the agent's open: a reply is its question's first ("done"
+  // to a sign-in is about the sign-in), and settling an outcome can't be
+  // taken back. The card's buttons say it with no question about which.
+  const outcome = open ? undefined : saysOutcome(written);
+  if (outcome && unknownOutcomes(run, body.company).length)
+    return settleInWords(turn, caller, outcome, said, body.company);
   // A decision in so many words on a proposal that waits, with no
   // question about it open: read the same way, before any model.
   const read = typedDecision(run, undefined, written, turn.lab);
@@ -1088,6 +1097,82 @@ function says(
       ...extra,
     }),
   };
+}
+
+/**
+ * The approvals sent whose outcome is unknown, at the Company the request
+ * names, or at any of the conversation's.
+ */
+function unknownOutcomes(run: Run, company: unknown) {
+  return run.connections
+    .filter(
+      (c) =>
+        typeof company !== "string" ||
+        originOf(c) === originOf({ url: company }),
+    )
+    .flatMap((connection) =>
+      Object.values(connection.operations ?? {})
+        .filter((op) => op.state === "uncertain")
+        .map((op) => ({ connection, op })),
+    );
+}
+
+/**
+ * The User says what they found out about an approval whose outcome was
+ * unknown: through the account route's own handler (`settle`), as the
+ * card's buttons. With more than one such approval, their words don't say
+ * which, so nothing is recorded and the cards are named for it.
+ */
+async function settleInWords(
+  turn: HeldTurn,
+  caller: Caller,
+  outcome: "done" | "not_done",
+  said: string,
+  company: unknown,
+): Promise<Answered> {
+  const run = turn.conversation;
+  const language = languageOf(run);
+  const unknown = unknownOutcomes(run, company);
+  if (unknown.length !== 1)
+    return says(
+      turn,
+      undefined,
+      say(language, "whichOutcome", { count: unknown.length }),
+      said,
+    );
+  const { connection, op } = unknown[0]!;
+  const name = companyName(connection);
+  const what = proposalName(op, name, language);
+  const answer = await actOn(
+    run,
+    connection,
+    {
+      action: "settle",
+      company: connection.url,
+      id: op.operation_id,
+      revision: op.revision,
+      outcome,
+    },
+    caller,
+  );
+  const result = (answer.body ?? {}) as { trace?: string[]; error?: unknown };
+  const trace = result.trace ?? [];
+  const from = companyRef(run, originOf(connection));
+  const text =
+    answer.status === 200
+      ? say(
+          language,
+          outcome === "done" ? "outcomeSaidDone" : "outcomeSaidNotDone",
+          { what, name },
+        )
+      : typeof result.error === "string"
+        ? result.error
+        : say(language, "chatFailed");
+  return says(turn, connection, text, said, {
+    trace,
+    traces: [{ from, trace }],
+    ...companiesView(run),
+  });
 }
 
 /**
