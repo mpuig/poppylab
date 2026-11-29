@@ -97,7 +97,11 @@ describe("where a sign-in stands after a check", () => {
 });
 
 describe("the poll", () => {
-  const poll = (answers: Array<() => Promise<Response>>, now = started) => {
+  const poll = (
+    answers: Array<() => Promise<Response>>,
+    now: number | (() => number) = started,
+    timeout?: number,
+  ) => {
     const fetcher = vi.fn(async () => answers.shift()!());
     const settled: ConsentSettled[] = [];
     const missing = vi.fn();
@@ -107,7 +111,8 @@ describe("the poll", () => {
       onMissing: missing,
       onSettled: (s) => settled.push(s),
       fetcher: fetcher as unknown as typeof fetch,
-      now: () => now,
+      now: typeof now === "number" ? () => now : now,
+      ...(timeout ? { timeout } : {}),
     });
     return { p, fetcher, settled, missing };
   };
@@ -140,7 +145,31 @@ describe("the poll", () => {
     expect(fetcher).toHaveBeenCalledTimes(5);
     expect(fetcher).toHaveBeenCalledWith(
       "/api/account?conversation=run_consent_poll_01",
+      { signal: expect.any(AbortSignal) },
     );
+  });
+
+  it("gives up on a check that never answers, and goes on asking until the wait ends", async () => {
+    // A request that never settles, and never heeds its signal either.
+    const never = () => new Promise<Response>(() => {});
+    let at = started;
+    const { p, settled, fetcher } = poll(
+      [never, never, async () => json(pending), never],
+      () => at,
+      20,
+    );
+    await p.check();
+    expect(p.phases().get(bank)).toBe("retrying");
+    await p.check();
+    expect(p.phases().get(bank)).toBe("retrying");
+    await p.check();
+    expect(p.phases().get(bank)).toBe("waiting");
+    expect(settled).toEqual([]);
+    // Five minutes on, a check that never answers still ends the wait.
+    at = started + SIGN_IN_WAIT + 1;
+    await p.check();
+    expect(settled).toEqual([{ completed: false, declined: [], late: [bank] }]);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
   it("says consent wasn't completed only when the server says so, after a failed check", async () => {

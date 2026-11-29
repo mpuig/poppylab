@@ -15,6 +15,8 @@ import { consentOutcome } from "@poppy-lab/pap-agent/account-permissions";
 export const SIGN_IN_WAIT = 300000;
 /** How often the page asks. */
 export const CHECK_EVERY = 2000;
+/** How long one check is waited for before it counts as no answer. */
+export const CHECK_TIMEOUT = 10_000;
 
 /** One Company as a reload answers it, in the fields the poll reads. */
 type ConnectionAnswer = {
@@ -70,20 +72,36 @@ export async function readConsentCheck(
   return { kind: "answered", data: data as ConsentAnswer };
 }
 
-/** Asks the server how the conversation stands. */
+/**
+ * Asks the server how the conversation stands. A check with no answer
+ * after `timeout` milliseconds is abandoned as no answer, so one request
+ * that never settles can't stop the checks after it, or the wait's end.
+ */
 export async function checkConsent(
   conversation: string,
   fetcher: typeof fetch = fetch,
+  timeout = CHECK_TIMEOUT,
 ): Promise<ConsentCheck> {
-  let response: Response;
-  try {
-    response = await fetcher(
-      `/api/account?conversation=${encodeURIComponent(conversation)}`,
-    );
-  } catch {
-    return { kind: "unchecked", reason: "network" };
-  }
-  return readConsentCheck(response);
+  const unchecked: ConsentCheck = { kind: "unchecked", reason: "network" };
+  const signal = AbortSignal.timeout(timeout);
+  const late = new Promise<ConsentCheck>((resolve) =>
+    signal.addEventListener("abort", () => resolve(unchecked), {
+      once: true,
+    }),
+  );
+  const read = (async (): Promise<ConsentCheck> => {
+    let response: Response;
+    try {
+      response = await fetcher(
+        `/api/account?conversation=${encodeURIComponent(conversation)}`,
+        { signal },
+      );
+    } catch {
+      return unchecked;
+    }
+    return readConsentCheck(response);
+  })();
+  return Promise.race([read, late]);
 }
 
 /** A sign-in under way: its consent count when it began, and when. */
@@ -169,6 +187,8 @@ export function consentPoll(options: {
   onSettled: (settled: ConsentSettled) => void;
   fetcher?: typeof fetch;
   now?: () => number;
+  /** How long one check is waited for (`CHECK_TIMEOUT`). */
+  timeout?: number;
 }) {
   const now = options.now ?? Date.now;
   let phases = new Map<string, ConsentPhase>(
@@ -185,7 +205,11 @@ export function consentPoll(options: {
       checking = true;
       for (const w of options.waits()) phases.set(w.origin, "checking");
       try {
-        const check = await checkConsent(conversation, options.fetcher);
+        const check = await checkConsent(
+          conversation,
+          options.fetcher,
+          options.timeout,
+        );
         if (stopped) return;
         if (check.kind === "missing") {
           options.onMissing();
