@@ -73,6 +73,18 @@ export class TooManyInstructions extends Error {
   }
 }
 
+/**
+ * Thrown when other saves of the same instruction kept coming between
+ * reading it and writing it: nothing was saved, and saving again works.
+ */
+export class InstructionConflict extends Error {
+  readonly code = "instruction_conflict";
+  constructor() {
+    super("Instruction conflict");
+    this.name = "InstructionConflict";
+  }
+}
+
 /** Whether one more instruction, at a Company with none, would be too many. */
 async function full(user: string, origin: string) {
   const kept = await storage().list(user, PREFIX);
@@ -118,7 +130,7 @@ export async function saveStandingInstruction(
     if (await store.put(user, key(origin), value, current?.version ?? null))
       return;
   }
-  throw new Error("Instruction conflict");
+  throw new InstructionConflict();
 }
 
 /**

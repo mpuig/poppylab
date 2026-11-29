@@ -2549,6 +2549,29 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     });
   });
 
+  it("says to try again when other saves keep coming between it and the instruction it saves", async () => {
+    const store = storage();
+    const put = store.put;
+    // Every save of the instruction finds it changed since it was read.
+    store.put = async (bucket, key, ...rest) =>
+      key.startsWith("instruction:")
+        ? false
+        : put.call(store, bucket, key, ...rest);
+    try {
+      const r = await route(
+        request({ action: "instruction", instruction: rule }),
+      );
+      expect(r.status).toBe(409);
+      expect(await r.json()).toEqual({
+        code: "instruction_conflict",
+        error:
+          "Your standing instruction was being changed elsewhere at the same time, so it wasn't saved. Try again.",
+      });
+    } finally {
+      store.put = put;
+    }
+  });
+
   it("holds its own hourly limit, whatever the browser says", async () => {
     // Five on this rule in the last hour, in any of the User's conversations.
     for (let i = 0; i < 5; i++)

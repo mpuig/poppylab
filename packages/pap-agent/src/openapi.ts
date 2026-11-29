@@ -1422,7 +1422,7 @@ export function openApiDocument() {
             },
             "409": {
               description:
-                "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), or the user already has 20 instructions and this one is for another Company (`too_many_instructions`).",
+                "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), the user already has 20 instructions and this one is for another Company (`too_many_instructions`), or other saves of the same instruction kept coming between (`instruction_conflict`): nothing was saved, and sending it again works.",
               ...json(ref("Error")),
             },
           },
