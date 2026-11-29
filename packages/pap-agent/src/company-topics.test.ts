@@ -247,7 +247,6 @@ describe("what a message is about, against what each Company publishes", () => {
 
   it.each([
     // Words only another publishes: asked once, never added (§10.1).
-    ["Qu'y a-t-il sur la carte ce soir ?", [lantern, harborline], lantern],
     ["¿Puedo pagar el pedido con tarjeta?", [lantern, harborline], lantern],
     [
       "When is my flight, and can I pay the seat by card?",
@@ -274,6 +273,41 @@ describe("what a message is about, against what each Company publishes", () => {
     },
   );
 
+  it.each([
+    // A word with two senses is the chosen Company's: "la carte" at a
+    // restaurant is its menu, not a bank card.
+    ["Qu'y a-t-il sur la carte ce soir ?", [lantern, harborline], lantern],
+    ["Show me the carte, please", [lantern, harborline], lantern],
+    // Words that are no kind of task Iris knows ask about nothing.
+    ["What's on tonight for dinner?", [lantern, harborline], lantern],
+  ])(
+    "goes where the model chose for %j, without asking about another",
+    async (message, sites, picked) => {
+      const routed = await turnConnection(
+        conversation(sites),
+        message,
+        undefined,
+        { lab, ask: async () => picked.url },
+      );
+      expect(Object.keys(routed)).toEqual(["connection"]);
+      expect(routed).toHaveProperty("connection.url", picked.url);
+    },
+  );
+
+  it("asks about another Company once: a no holds for the conversation", async () => {
+    const run = conversation([fernwick, harborline]);
+    const message =
+      "How much do I owe for electricity, and is my balance enough?";
+    const ask = async () => fernwick.url;
+    expect(
+      await turnConnection(run, message, undefined, { lab, ask }),
+    ).toHaveProperty("suggest");
+    run.notAlso = [harborline.url];
+    expect(
+      said(await turnConnection(run, message, undefined, { lab, ask })),
+    ).toBe("Fernwick Power & Light");
+  });
+
   it("never adds an outside Company because its description lists the words", async () => {
     const run = conversation([lantern]);
     const other = connected("https://other.example", "Other Co", "x");
@@ -295,10 +329,9 @@ describe("what a message is about, against what each Company publishes", () => {
         lab,
         ask: async () => lantern.url,
       });
-      expect(routed, message).not.toHaveProperty("also");
-      expect("connection" in routed ? routed.connection.url : routed).not.toBe(
-        other.url,
-      );
+      // Not added, and not asked about either: its own words name no
+      // kind of task the User asked for.
+      expect(routed, message).toEqual({ connection: run.connections[0] });
     }
   });
 

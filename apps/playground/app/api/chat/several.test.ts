@@ -424,6 +424,41 @@ describe("a model turn with two Companies", () => {
     expect(unsure.answer).not.toHaveProperty("using");
   });
 
+  it("sends nothing before the answer, keeps the other Company out on a no, and doesn't ask again", async () => {
+    const run = await conversation();
+    const describe = (origin: string, description: string) => {
+      run.connections.find((c) => c.url === origin)!.company!.document.apis = [
+        { type: "openapi", url: `${origin}/poppy/openapi.json`, description },
+      ];
+    };
+    describe(power, "Electricity bills, usage and meter readings");
+    describe(bank, "Accounts, balances, transfers and bill payments");
+    await seedRun("s".repeat(43), id, run);
+    choose.mockResolvedValue(power);
+    model.mockResolvedValue("You owe $183.78.");
+    const message =
+      "How much do I owe for electricity, and is my balance enough?";
+    transport.mockClear();
+    const asked = await say(message);
+    expect(asked.answer.text).toBe("Shall I look at Kestrel Bank as well?");
+    // Nothing was asked of either Company before the User answers.
+    expect(transport.mock.calls.filter(([url]) => /\/api\//.test(url))).toEqual(
+      [],
+    );
+    const no = await say("no");
+    expect(no.answer.from).toEqual(ashby);
+    expect(no.answer).not.toHaveProperty("using");
+    expect(
+      transport.mock.calls.filter(
+        ([url]) => new URL(url).origin === bank && /\/api\//.test(url),
+      ),
+    ).toEqual([]);
+    // The same request again goes where the model chose, unasked.
+    const again = await say(message);
+    expect(again.answer.from).toEqual(ashby);
+    expect(again.answer.mode).not.toBe("own");
+  });
+
   it("uses both when the model says the task needs both", async () => {
     await conversation();
     choose.mockResolvedValue(`${power} ${bank}`);

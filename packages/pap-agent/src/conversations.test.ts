@@ -216,6 +216,17 @@ describe("conversations (§8) in Iris", () => {
     ]);
     expect(again.note).toMatch(/earlier in this conversation/);
     expect(shown).toHaveLength(2);
+    // Signed in since: what it handles can differ, so it is asked again,
+    // and again once the grant changes.
+    run.accountToken = "access-1";
+    run.scopes = "orders:read";
+    await t.company_agent_send!.execute({ data: { request: "help" } });
+    expect(request.mock.calls).toHaveLength(sent + 1);
+    await t.company_agent_send!.execute({ data: { request: "help" } });
+    expect(request.mock.calls).toHaveLength(sent + 1);
+    run.scopes = "orders:read orders:write";
+    await t.company_agent_send!.execute({ data: { request: "help" } });
+    expect(request.mock.calls).toHaveLength(sent + 2);
   });
 
   it("turns an authorization event into a need the agent asks about, signed out a sign-in", async () => {

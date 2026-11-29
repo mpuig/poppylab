@@ -18,7 +18,6 @@ import { shownCompanies } from "./answers";
 import {
   labCompanies,
   labCompany,
-  shownBefore,
   type Choice,
   type Message,
 } from "./companies";
@@ -662,13 +661,8 @@ export function Conversation({
         )}
         {rows.map((row) => {
           if (row.kind === "message") {
-            // A question a newer one replaced keeps its place, unseen, and
-            // so does a Company's message said again word for word.
-            if (
-              messages[row.index]!.replaced ||
-              shownBefore(messages, row.index)
-            )
-              return null;
+            // A question a newer one replaced keeps its place, unseen.
+            if (messages[row.index]!.replaced) return null;
             return message(messages[row.index]!, row.index);
           }
           if (row.item.held) return card(row.item.held);

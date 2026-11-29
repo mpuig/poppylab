@@ -51,10 +51,12 @@ export type ConversationState = Thread & {
   direct?: Thread & { id: string };
   /**
    * What the Company's agent answered `{"request":"help"}` with in this
-   * conversation, as the model got it (JSON, bounded): asked once, and
-   * given again from here rather than sent again each turn.
+   * conversation, as the model got it (JSON, bounded), and the sign-in it
+   * was asked with (`as`): asked once, and given again from here rather
+   * than sent again each turn, while the sign-in is the same. What it
+   * handles can change with the account, so any sign-in change asks again.
    */
-  help?: string;
+  help?: { reply: string; as: string };
 };
 /** One Company message or event, as the chat shows it. */
 export type CompanyEntry = {
@@ -502,7 +504,12 @@ export function conversationSession(connection: Connection, options: Options) {
           Object.keys(data).length === 1 &&
           data.request === "help";
         const s = state();
-        const earlier: unknown = s.help ? JSON.parse(s.help) : undefined;
+        // The sign-in it is asked with: none, or this grant, still taken.
+        const as = connection.accountToken
+          ? `${connection.accountUnavailable ? "lost" : "in"} ${connection.scopes ?? ""}`
+          : "out";
+        const earlier: unknown =
+          s.help?.as === as ? JSON.parse(s.help.reply) : undefined;
         if (help && s.id && object(earlier))
           return {
             ...earlier,
@@ -514,7 +521,7 @@ export function conversationSession(connection: Connection, options: Options) {
         });
         const kept =
           help && object(out) && !("error" in out) ? JSON.stringify(out) : "";
-        if (kept && kept.length <= 8000) state().help = kept;
+        if (kept && kept.length <= 8000) state().help = { reply: kept, as };
         return out;
       },
     },

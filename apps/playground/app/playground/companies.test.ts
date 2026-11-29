@@ -5,31 +5,7 @@ import {
   recordTurn,
   shownTranscript,
 } from "@poppy-lab/pap-agent/transcript";
-import { historyToMessages, shownBefore } from "./companies";
-
-describe("a Company's message said again word for word", () => {
-  it("is shown once on the page, and kept in the conversation", () => {
-    const hello = {
-      role: "Company" as const,
-      author: "Lantern · automated agent",
-      text: "Hi, I'm Lantern's automated agent.",
-    };
-    const messages = [
-      hello,
-      { role: "Agent" as const, text: "Until 21:30." },
-      hello,
-      { ...hello, text: "Delivery starts at 18:00." },
-      { ...hello, direct: true },
-    ];
-    expect(messages.map((_, i) => shownBefore(messages, i))).toEqual([
-      false,
-      false,
-      true,
-      false,
-      false,
-    ]);
-  });
-});
+import { historyToMessages } from "./companies";
 
 const company = "Lantern Noodle Bar";
 const agent = `${company} · automated agent`;

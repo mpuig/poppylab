@@ -208,6 +208,44 @@ export function topicFit(
   };
 }
 
+/** Iris's own words for kinds of task: what a person's words are read as. */
+const VOCABULARY = new Set(Object.values(ENGLISH).flat());
+
+/**
+ * The connected Companies other than `at`, the one chosen, that only they
+ * publish a kind of task the message names, in Iris's own vocabulary
+ * (`vocabulary`, the lab's topics, and the words above): "and is my
+ * balance enough?" is the bank's. A word with several senses counts for
+ * the chosen Company's sense when it has one ("la carte" at a restaurant
+ * is its menu, not a bank card). A Company's description is read only to
+ * see whether it publishes a word, never for words of its own: listing
+ * "specials, dinner, table" makes no request about it. For Iris to ask
+ * about, never to add a Company to a turn (§10.1).
+ */
+export function alsoFit(
+  message: string,
+  connections: readonly Connection[],
+  at: Connection,
+  vocabulary: Iterable<string> = [],
+): Connection[] {
+  const known = new Set([...VOCABULARY, ...vocabulary]);
+  const published = connections.map(publishedWords);
+  const chosen = connections.indexOf(at);
+  const hits = new Set<number>();
+  for (const word of words(message)) {
+    const senses = (
+      ENGLISH[word] ??
+      ENGLISH[stem(word)] ?? [stem(word)]
+    ).filter((sense) => known.has(sense) && !GENERIC.has(sense));
+    if (senses.some((sense) => published[chosen]?.has(sense))) continue;
+    for (const sense of senses) {
+      const owners = published.flatMap((own, j) => (own.has(sense) ? [j] : []));
+      if (owners.length === 1 && owners[0] !== chosen) hits.add(owners[0]!);
+    }
+  }
+  return connections.filter((_, j) => hits.has(j));
+}
+
 /**
  * The one lab Company a message is about, of those given, by the kinds of
  * task only it publishes (`topics`, in pap-core's `labSites`): "mueve la

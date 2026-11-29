@@ -41,7 +41,7 @@ import {
   pointsAt,
   type Nameable,
 } from "./company-names";
-import { labTopicFit, topicFit } from "./company-topics";
+import { alsoFit, labTopicFit, topicFit } from "./company-topics";
 import {
   companyName,
   connectionAt,
@@ -528,7 +528,7 @@ export function lastTask(
  * approval.
  */
 export async function turnConnection(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "notAlso">,
   message: string,
   hint?: string,
   how: {
@@ -637,10 +637,6 @@ export async function turnConnection(
           how.timeout ?? MODEL_CHOICE_MS,
         )
       : undefined;
-  // The connected Companies only one of them publishes words of the
-  // message for. Company content: a hint to ask about, never a reason to
-  // send a Company anything (§10.1).
-  const own = run.connections.filter((_, i) => fit.alone[i]! > 0);
   // The last turn's task used several together: a follow-up that points
   // back at it, names no other and that the model doesn't put elsewhere
   // goes on with all of them. The model unsure: the User is asked.
@@ -672,10 +668,18 @@ export async function turnConnection(
     const at = connectionAt(run, chosen);
     const connect = others.find((c) => originOf(c) === chosen);
     if (at) {
-      // The model chose one, and words of the message only another
-      // publishes: the User is asked once whether to look there too.
+      // The model chose one, and the User's words name a kind of task only
+      // another publishes: the User is asked once whether to look there
+      // too, unless they said no to that Company in this conversation.
       // Only the model's answer, or the User's, makes a turn several.
-      const besides = named.length ? [] : own.filter((c) => c !== at);
+      const besides = named.length
+        ? []
+        : alsoFit(
+            message,
+            run.connections,
+            at,
+            lab.flatMap((c) => c.topics),
+          ).filter((c) => !run.notAlso?.includes(originOf(c)));
       if (besides.length && besides.length < MAX_TURN_COMPANIES)
         return { suggest: { at, also: besides } };
       // The last turn's Company, for a request that says nothing of it,

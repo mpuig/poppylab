@@ -232,25 +232,6 @@ export function answerFirst(messages: readonly Message[]): Message[] {
 }
 
 /**
- * A Company's message the page shows already, said again word for word
- * (its agent's introduction on each turn): the page shows it once. The
- * conversation keeps it, and so does what any other client reads.
- */
-export function shownBefore(messages: readonly Message[], index: number) {
-  const m = messages[index];
-  if (!m || m.role !== "Company" || m.direct || m.note || !m.text) return false;
-  return messages
-    .slice(0, index)
-    .some(
-      (e) =>
-        e.role === "Company" &&
-        !e.direct &&
-        e.author === m.author &&
-        e.text === m.text,
-    );
-}
-
-/**
  * The server's transcript as the messages the page showed: the User's
  * words, Company content with its author, and each answer with its label,
  * steps and data.

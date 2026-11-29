@@ -489,6 +489,15 @@ export async function answerQuestion(
         pressed.invitation.company,
         pressed.invitation.accept,
       );
+    // The button for the chosen Company alone, to Iris asking whether to
+    // look at others too: a no to those, for the conversation.
+    if (
+      "company" in pressed &&
+      open &&
+      "together" in open &&
+      originOf({ url: pressed.company }) === originOf({ url: open.together.at })
+    )
+      saidNoTo(run, open.together.also);
     // The button of Iris's question whether to connect a Company: the
     // request that waited goes on there once it is connected.
     if (
@@ -670,11 +679,12 @@ export async function answerQuestion(
     // "sí": there too; "no": only where the model chose. Any other words
     // drop the question, and the request with it (`chooseCompany`).
     const answer = yesOrNo(written);
-    if (answer)
-      turn.together =
-        answer === "yes"
-          ? [...open.together.also, open.together.at]
-          : [open.together.at];
+    if (answer === "yes")
+      turn.together = [...open.together.also, open.together.at];
+    if (answer === "no") {
+      turn.together = [open.together.at];
+      saidNoTo(run, open.together.also);
+    }
     return undefined;
   }
   if (open && "connect" in open) {
@@ -717,6 +727,19 @@ function offered(
   offer: { company: string; name: string; asked: string },
 ) {
   turn.offer = offer;
+}
+
+/**
+ * The User said no to looking at these Companies too: Iris doesn't ask
+ * about them again in this conversation (`Run.notAlso`).
+ */
+function saidNoTo(run: Run, origins: readonly string[]) {
+  run.notAlso = [
+    ...new Set([
+      ...(run.notAlso ?? []),
+      ...origins.map((o) => originOf({ url: o })),
+    ]),
+  ].slice(-16);
 }
 
 /** The one example of the demo's that is for two Companies at once. */
