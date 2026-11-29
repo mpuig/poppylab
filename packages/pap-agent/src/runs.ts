@@ -938,10 +938,18 @@ export async function releaseRun(visitor: string, held: Held) {
   for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
     const current = await b.get(visitor, `run:${held.id}`);
     if (!current) return false;
-    const latest = readRun(current.value);
+    const merged = (onlyUnknown: boolean) => {
+      const latest = readRun(structuredClone(current.value));
+      if (!latest) return undefined;
+      mergeOperations(latest, run, onlyUnknown);
+      latest.calls = Math.max(latest.calls, run.calls);
+      return latest;
+    };
+    let latest = merged(false);
     if (!latest) return false;
-    mergeOperations(latest, run);
-    latest.calls = Math.max(latest.calls, run.calls);
+    // Too large with all of them: the approvals whose outcome isn't known
+    // still go in, as they must not be forgotten (§7).
+    if (bytesOf(latest) > RUN_LIMITS.bytes) latest = merged(true)!;
     if (bytesOf(latest) > RUN_LIMITS.bytes) {
       reason = "too_large";
       break;
@@ -963,51 +971,84 @@ const MERGE_ATTEMPTS = 3;
 
 /**
  * Merges this request's operations into the newer copy of its run, each
- * into its own Company's connection, one operation ID at a time: of two
- * copies of an operation, the one further along wins (`progress`), and of
- * two equally far along, the one changed last, else the newer copy's. The
- * Companies whose accounts could be in it are those either copy lists: a
- * proposal keeps what it was first asked for under its ID (`operation-store.ts`).
+ * into its own Company's connection, one operation ID at a time, keeping
+ * the copy `keepsMine` says. `onlyUnknown` merges only this request's
+ * approvals whose outcome isn't known, for a run too large with the rest.
+ * The Companies whose accounts could be in an operation are those either
+ * copy lists: a proposal keeps what it was first asked for under its ID
+ * (`operation-store.ts`).
  */
-function mergeOperations(latest: Run, run: Run) {
+function mergeOperations(latest: Run, run: Run, onlyUnknown = false) {
   for (const theirs of latest.connections) {
     const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
     if (!mine?.operations) continue;
     const operations = { ...theirs.operations };
+    const taken: string[] = [];
     for (const [id, op] of Object.entries(mine.operations)) {
+      if (onlyUnknown && op.state !== "uncertain") continue;
       const other = operations[id];
-      if (
-        !other ||
-        progress(op) > progress(other) ||
-        (progress(op) === progress(other) &&
-          (op.changed ?? 0) > (other.changed ?? 0))
-      )
-        operations[id] = op;
+      if (other && !keepsMine(op, other)) continue;
+      operations[id] = op;
+      taken.push(id);
     }
     theirs.operations = operations;
     const accounts = { ...theirs.operationAccounts };
     for (const [id, listed] of Object.entries(mine.operationAccounts ?? {}))
-      accounts[id] = [...new Set([...(accounts[id] ?? []), ...listed])];
+      if (!onlyUnknown || taken.includes(id))
+        accounts[id] = [...new Set([...(accounts[id] ?? []), ...listed])];
     if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
   }
 }
 
 /**
- * How far along an operation is, for a merge (Operations v3 §7): an
- * outcome the Company gave, or the User's word on it, settles everything
- * before; an approval sent with an unknown outcome must be found out about
- * before anything else; the rest (proposed, declined here, expired here)
- * are the User's to decide on, with no approval out.
+ * Of this request's copy of an operation and the newer run's, whether
+ * this request's is kept (Operations v3 §7).
+ *
+ * The same revision: the one further along (`progress`), else the one
+ * changed last, else the newer run's.
+ *
+ * Two revisions (a Company offers new terms under the same ID once the
+ * earlier ones are proposed, declined or refused): an approval out with
+ * an unknown outcome is never the one dropped. Otherwise the later
+ * revision, the one the Company offered last, which expires last; on a
+ * tie, the one changed last. Both out with an unknown outcome: the later
+ * revision, since the Company holds those terms now and answers a retry
+ * of their approval, where a retry of the earlier one's is answered with
+ * new terms and stays unknown. The User, checking with the Company before
+ * it is settled, finds a change the earlier one made there too.
+ */
+function keepsMine(mine: Operation, theirs: Operation) {
+  const changed = (mine.changed ?? 0) > (theirs.changed ?? 0);
+  if (mine.revision === theirs.revision)
+    return progress(mine) === progress(theirs)
+      ? changed
+      : progress(mine) > progress(theirs);
+  const unknown = (op: Operation) => op.state === "uncertain";
+  if (unknown(mine) !== unknown(theirs)) return unknown(mine);
+  const expires = (op: Operation) => Date.parse(op.expires_at) || 0;
+  return expires(mine) === expires(theirs)
+    ? changed
+    : expires(mine) > expires(theirs);
+}
+
+/**
+ * How far along one revision of an operation is, for a merge: the
+ * Company's own outcome of its approval; then the User's word on one
+ * whose outcome was unknown, which the Company's outcome overrides; then
+ * an approval out with an unknown outcome, which must be found out about
+ * (§7); then the rest (proposed, declined here, expired here), the
+ * User's to decide on, with no approval out.
  */
 const progress = (op: Operation) =>
-  op.userSaid ||
-  op.state === "succeeded" ||
-  op.state === "refused" ||
-  op.state === "superseded"
+  op.userSaid
     ? 2
-    : op.state === "uncertain"
-      ? 1
-      : 0;
+    : op.state === "succeeded" ||
+        op.state === "refused" ||
+        op.state === "superseded"
+      ? 3
+      : op.state === "uncertain"
+        ? 1
+        : 0;
 
 /**
  * A new, locked run, connected to one Company, or to none yet when no

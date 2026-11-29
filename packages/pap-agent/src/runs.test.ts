@@ -368,7 +368,7 @@ it("keeps the Company's answer to an approval over a copy that still waits on it
   ).toBe("declined");
 });
 
-it("merges again when another save comes between, and never stores a run over its size", async () => {
+it("merges again when another save comes between", async () => {
   const store = memoryBackend();
   configureBackend(store);
   const { first, second } = await twoHolders();
@@ -390,21 +390,124 @@ it("merges again when another save comes between, and never stores a run over it
     onlyConnection((await loadRun("v", first.id))!.run).operations?.op_1?.state,
   ).toBe("uncertain");
   store.put = put;
-  // A merge too large to store is not stored, and says so: each copy is
-  // under the limit, the two together aren't.
-  const big = await twoHolders();
+  errors.mockRestore();
+});
+
+it("keeps an approval with an unknown outcome when the whole merge would be too large, and says so only when even that can't be stored", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  // Each copy is under the limit, the two together aren't: the first
+  // request's other proposal is what makes it too large.
   const most = Math.ceil(RUN_LIMITS.bytes * 0.6);
+  const big = await twoHolders();
   big.second.run.history.push({ role: "user", content: "y".repeat(most) });
-  onlyConnection(big.first.run).operations!.op_1 = operation("uncertain", 2, {
-    summary: "x".repeat(most),
-  });
+  onlyConnection(big.first.run).operations = {
+    op_1: operation("uncertain", 2),
+    op_2: operation("proposed", 2, {
+      operation_id: "op_2",
+      summary: "x".repeat(most),
+    }),
+  };
   await releaseRun("v", big.second);
   errors.mockClear();
   expect(await releaseRun("v", big.first)).toBe(false);
-  const kept = (await store.get("v", `run:${big.first.id}`))!.value;
+  const kept = (await loadRun("v", big.first.id))!.run;
   expect(bytesOf(kept)).toBeLessThanOrEqual(RUN_LIMITS.bytes);
+  expect(onlyConnection(kept).operations?.op_1?.state).toBe("uncertain");
+  expect(onlyConnection(kept).operations).not.toHaveProperty("op_2");
+  expect(kept.history.at(-1)?.content).toHaveLength(most);
+  expect(errors.mock.calls.map((c) => c[0])).not.toContain(
+    "run_lock_not_merged",
+  );
+  // The approval itself too large to go with the newer copy: not stored,
+  // and said.
+  vi.useRealTimers();
+  const huge = await twoHolders();
+  huge.second.run.history.push({ role: "user", content: "y".repeat(most) });
+  onlyConnection(huge.first.run).operations!.op_1 = operation("uncertain", 2, {
+    summary: "x".repeat(most),
+  });
+  await releaseRun("v", huge.second);
+  errors.mockClear();
+  expect(await releaseRun("v", huge.first)).toBe(false);
+  const left = (await store.get("v", `run:${huge.first.id}`))!.value;
+  expect(bytesOf(left)).toBeLessThanOrEqual(RUN_LIMITS.bytes);
   expect(errors.mock.calls.map((c) => c[0])).toContain("run_lock_not_merged");
   errors.mockRestore();
+});
+
+/** What the store keeps of `op_1` once both holders saved. */
+async function merged(mine: Operation, theirs: Operation) {
+  vi.useRealTimers();
+  const { first, second } = await twoHolders();
+  onlyConnection(first.run).operations!.op_1 = mine;
+  onlyConnection(second.run).operations!.op_1 = theirs;
+  await releaseRun("v", second);
+  await releaseRun("v", first);
+  return onlyConnection((await loadRun("v", first.id))!.run).operations!.op_1!;
+}
+
+it("never drops an approval with an unknown outcome for another revision of the same operation", async () => {
+  configureBackend(memoryBackend());
+  const later = new Date(Date.now() + 900_000).toISOString();
+  // A approved r1 and the Company declined it late; meanwhile B approved
+  // r2, the terms the Company offered again under the same ID.
+  const r1Refused = operation("refused", 2);
+  const r2Unknown = operation("uncertain", 3, {
+    revision: "r2",
+    expires_at: later,
+  });
+  expect(await merged(r1Refused, r2Unknown)).toMatchObject({
+    revision: "r2",
+    state: "uncertain",
+  });
+  expect(await merged(r2Unknown, r1Refused)).toMatchObject({
+    revision: "r2",
+    state: "uncertain",
+  });
+  // Otherwise the later revision, whatever either copy did to it.
+  expect(
+    await merged(
+      operation("succeeded", 5),
+      operation("proposed", 4, { revision: "r2", expires_at: later }),
+    ),
+  ).toMatchObject({ revision: "r2", state: "proposed" });
+  // Both out with an unknown outcome: the later revision, whose retry the
+  // Company answers about the terms it now holds.
+  expect(
+    await merged(
+      operation("uncertain", 5),
+      operation("uncertain", 4, { revision: "r2", expires_at: later }),
+    ),
+  ).toMatchObject({ revision: "r2", state: "uncertain" });
+});
+
+it("keeps the Company's own outcome over the User's word on the same approval", async () => {
+  configureBackend(memoryBackend());
+  const userSaid = { outcome: "done" as const, at: 3 };
+  // A's retry was declined by the Company; B's User then said it was done.
+  expect(
+    await merged(
+      operation("refused", 2),
+      operation("succeeded", 3, { userSaid }),
+    ),
+  ).toMatchObject({ state: "refused" });
+  expect(
+    await merged(
+      operation("succeeded", 3, { userSaid }),
+      operation("refused", 2),
+    ),
+  ).toMatchObject({ state: "refused" });
+  // The User's word still settles an approval that only waits.
+  expect(
+    await merged(
+      operation("uncertain", 4),
+      operation("expired", 3, {
+        userSaid: { outcome: "not_done", at: 3 },
+      }),
+    ),
+  ).toMatchObject({ state: "expired", userSaid: { outcome: "not_done" } });
 });
 
 it("never evicts a run another request currently holds", async () => {
