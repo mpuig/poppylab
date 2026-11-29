@@ -9,6 +9,7 @@ import {
 } from "./web";
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { decide } from "./account-approvals";
+import { setInstruction } from "./account-instruction";
 import {
   espiAuthorization,
   fdxConsent,
@@ -54,6 +55,7 @@ const ACTIONS = new Map<string, AccountHandler>([
   ["decline", decide],
   ["retry", decide],
   ["not_applied", decide],
+  ["instruction", setInstruction],
   ["fdx_consent", fdxConsent],
   ["fdx_revoke", fdxConsent],
   ["espi_authorization", espiAuthorization],

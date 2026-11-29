@@ -92,6 +92,7 @@ import { POST as discover } from "../app/api/discover/route";
 import { GET as account, POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
+import { PUT as instruct } from "../app/api/v1/[...path]/route";
 import { yesOrNo, SAYS_YES } from "@poppy-lab/pap-agent/typed-answers";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 
@@ -347,7 +348,22 @@ describe("a change permission given after the sign-in, in Spanish", () => {
     const op = (turn.data.operations as Operation[]).find(
       (o) => o.state === "proposed",
     )!;
-    // The page approves it on the User's $50 instruction, as it does.
+    // The User's $50 instruction, set for the account signed in there.
+    const set = await instruct(
+      new Request(
+        `${agent}/api/v1/conversations/${conversation}/standing-instructions`,
+        {
+          method: "PUT",
+          headers: { origin: agent, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            company: food,
+            instruction: { maxCents: 5000, currency: "USD" },
+          }),
+        },
+      ),
+    );
+    expect(set.status).toBe(200);
+    // The page approves it on that instruction, as it does.
     const approved = await post(act, "/api/account", {
       action: "approve",
       company: food,

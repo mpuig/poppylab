@@ -9,23 +9,38 @@ import {
   usesDpop,
   type Connection,
 } from "./runtime";
-import { connectionForState, originOf } from "./connections";
+import { opaqueId } from "./account-store";
+import { companyName, connectionForState, originOf } from "./connections";
 import { labCompanies } from "./lab-companies";
 import { APP_SIGN_IN_END, appSignIn, peekAppSignIn } from "./sign-in-cookie";
 import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
 import { keepTokenFields, tokenResponse } from "./token-response";
 import { serving } from "./deployment";
-import { acquireRun, releaseRun, runForState } from "./runs";
+import {
+  acquireRun,
+  releaseRun,
+  runForState,
+  storedConversations,
+} from "./runs";
+import type { Run } from "./run-types";
 import { browserCaller, type CookieStore } from "./web";
 import {
   backToPublic,
   keepEarlierSignIn,
   keepPublicHistory,
+  recordAsked,
 } from "./transcript";
 import { keepLines } from "./inspector-log";
 import { askToResume } from "./chat-answers";
 import { sameBySession } from "./same-account";
+import { languageOf } from "./language";
+import { say } from "./lines";
+import { formatLimit } from "./standing-instructions";
+import {
+  instructionStatus,
+  loadStandingInstruction,
+} from "./standing-instruction-store";
 
 /** A thread's events from its saved cursor: a read that changes nothing here. */
 const events = (endpoint: string, thread: { id?: string; cursor?: string }) => {
@@ -91,6 +106,73 @@ async function usedThisAccount(connection: Connection) {
   } catch {
     return false;
   }
+}
+
+/**
+ * A standing instruction at this Company, once a sign-in there completes.
+ * It applies only to the account it was set for (`standing-instruction-
+ * store.ts`). A sign-in shown to be that account's in this conversation
+ * kept its name already. One in another conversation may be too: the
+ * Session a sign-in there uses, which holds the account the instruction
+ * was set for, is asked whether it takes this sign-in's token
+ * (`sameBySession`), and when it does this sign-in takes that account's
+ * name. Anything else can't show it is the same account, so the
+ * instruction is off until the User confirms it again, and Iris says so
+ * in the conversation's language. The instruction itself stays as it was.
+ */
+async function instructionAfterSignIn(
+  visitor: string,
+  id: string,
+  run: Run,
+  connection: Connection,
+  enforces: boolean,
+) {
+  const origin = originOf(connection);
+  const stored = await loadStandingInstruction(visitor, origin);
+  if (!stored || instructionStatus(stored, connection) === "on") return;
+  // The probe sends this sign-in's token, possibly another account's, into
+  // a live Session of another conversation. Only to a Company known to
+  // refuse a second account in a Session (`enforces`, §5.4 allows it), so
+  // the token is refused there and the Session stays the earlier
+  // account's; at any other Company nothing is sent and the rule is off.
+  if (stored.companyAccount && enforces) {
+    const signedIn = (await storedConversations(visitor))
+      .filter((other) => other.id !== id)
+      .flatMap((other) => other.run.connections)
+      .filter(
+        (c) =>
+          originOf(c) === origin &&
+          c.companyAccount === stored.companyAccount &&
+          !!c.accountToken &&
+          !c.accountUnavailable,
+      )
+      // Each check sends two reads: a few are enough.
+      .slice(0, 3);
+    for (const earlier of signedIn) {
+      const same = await sameBySession(
+        connection,
+        {
+          sessionId: earlier.sessionId,
+          token: earlier.token,
+          tokenType: earlier.tokenType,
+          tokenExpires: earlier.tokenExpires,
+          dpop: earlier.dpop,
+          scopes: earlier.scopes,
+        },
+        enforces,
+      );
+      if (same === "same") {
+        connection.companyAccount = stored.companyAccount;
+        return;
+      }
+    }
+  }
+  recordAsked(run, undefined, [], {
+    text: say(languageOf(run), "instructionOff", {
+      name: companyName(connection),
+      limit: formatLimit(stored),
+    }),
+  });
 }
 
 /**
@@ -292,15 +374,13 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     // view, stays, with what the earlier sign-in showed marked as its
     // (`earlier`). A first sign-in has no earlier one: what it replaces was
     // signed out.
+    // A Company of the lab's, which refuses a second account in a Session.
+    const enforces = labCompanies(caller.origin).some(
+      (c) => originOf(c) === originOf(connection),
+    );
     const bySession =
       replaced && !(used && same)
-        ? await sameBySession(
-            connection,
-            earlier,
-            labCompanies(caller.origin).some(
-              (c) => originOf(c) === originOf(connection),
-            ),
-          )
+        ? await sameBySession(connection, earlier, enforces)
         : undefined;
     const checked =
       bySession === "same"
@@ -308,10 +388,17 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
         : bySession === "other"
           ? "Another account · the earlier sign-in's Session refused the new token (session_ended)"
           : undefined;
-    if (!(used && same) && bySession !== "same") {
+    const sameAccount = (used && same) || bySession === "same";
+    if (!sameAccount) {
       if (replaced) keepEarlierSignIn(run, connection);
       else backToPublic(run, connection);
     }
+    // Whose this sign-in is, in Iris's own name for it: the same account's
+    // name only when the Company's answers show it is the same account.
+    connection.companyAccount =
+      sameAccount && connection.companyAccount
+        ? connection.companyAccount
+        : opaqueId();
     // The Inspector's line for it, which the page lists once it sees the
     // sign-in is complete. It says only that a sign-in happened, and how:
     // nothing an account holds. So it is kept as a line written signed
@@ -327,6 +414,17 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
       Date.now(),
       false,
     );
+    // The User's standing instruction here goes on only for the account it
+    // was set for; otherwise Iris says it is off.
+    // A store that fails here fails no sign-in: an approval reads the
+    // instruction again, and finds none that applies.
+    await instructionAfterSignIn(
+      visitor,
+      held.id,
+      run,
+      connection,
+      enforces,
+    ).catch(() => undefined);
     // The request that stopped for this sign-in: the agent asks whether to
     // go on with it, and sends nothing until the User says so.
     askToResume(run, connection);

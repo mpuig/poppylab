@@ -866,25 +866,56 @@ export const PAGE_LINES = {
   }),
 
   // ── The standing instruction ───────────────────────────────────────
-  instruction: line<{ limit?: string | undefined }>({
+  instruction: line<{ limit?: string | undefined; off?: boolean }>({
     en: (p) =>
-      `Standing instruction · ${p.limit ? `up to ${p.limit}` : "none"}`,
+      `Standing instruction · ${p.limit ? `up to ${p.limit}${p.off ? " · off" : ""}` : "none"}`,
     es: (p) =>
-      `Instrucción permanente · ${p.limit ? `hasta ${p.limit}` : "ninguna"}`,
+      `Instrucción permanente · ${p.limit ? `hasta ${p.limit}${p.off ? " · desactivada" : ""}` : "ninguna"}`,
     ca: (p) =>
-      `Instrucció permanent · ${p.limit ? `fins a ${p.limit}` : "cap"}`,
+      `Instrucció permanent · ${p.limit ? `fins a ${p.limit}${p.off ? " · desactivada" : ""}` : "cap"}`,
     fr: (p) =>
-      `Instruction permanente · ${p.limit ? `jusqu'à ${p.limit}` : "aucune"}`,
+      `Instruction permanente · ${p.limit ? `jusqu'à ${p.limit}${p.off ? " · désactivée" : ""}` : "aucune"}`,
+  }),
+  /** A kept instruction that applies to no account signed in now. */
+  instructionOff: line<{ limit: string; unconfirmed: boolean }>({
+    en: (p) =>
+      p.unconfirmed
+        ? `This browser kept a limit of ${p.limit} here from before ${agent()} kept your instructions. It approves nothing until you confirm it for the account you're signed in with.`
+        : `The limit of ${p.limit} was set for an account here that ${agent()} can't show this sign-in is for. It approves nothing until you confirm it for the account you're signed in with.`,
+    es: (p) =>
+      p.unconfirmed
+        ? `Este navegador guardaba aquí un límite de ${p.limit} de antes de que ${agent()} guardara tus instrucciones. No aprueba nada hasta que lo confirmes para la cuenta con la que has iniciado sesión.`
+        : `El límite de ${p.limit} se puso para una cuenta de aquí que ${agent()} no puede mostrar que sea la de este inicio de sesión. No aprueba nada hasta que lo confirmes para la cuenta con la que has iniciado sesión.`,
+    ca: (p) =>
+      p.unconfirmed
+        ? `Aquest navegador hi guardava un límit de ${p.limit} d'abans que ${agent()} guardés les teves instruccions. No aprova res fins que el confirmis per al compte amb què has iniciat sessió.`
+        : `El límit de ${p.limit} es va posar per a un compte d'aquí que ${agent()} no pot mostrar que sigui el d'aquest inici de sessió. No aprova res fins que el confirmis per al compte amb què has iniciat sessió.`,
+    fr: (p) =>
+      p.unconfirmed
+        ? `Ce navigateur gardait ici une limite de ${p.limit} d'avant qu'${agent()} garde vos instructions. Elle n'approuve rien tant que vous ne la confirmez pas pour le compte avec lequel vous êtes connecté.`
+        : `La limite de ${p.limit} a été donnée pour un compte d'ici dont ${agent()} ne peut pas montrer qu'il est celui de cette connexion. Elle n'approuve rien tant que vous ne la confirmez pas pour le compte avec lequel vous êtes connecté.`,
+  }),
+  instructionConfirm: line({
+    en: () => "Confirm for this account",
+    es: () => "Confirmar para esta cuenta",
+    ca: () => "Confirma per a aquest compte",
+    fr: () => "Confirmer pour ce compte",
+  }),
+  instructionNotSaved: line({
+    en: () => "The instruction wasn't saved. Try again.",
+    es: () => "La instrucción no se ha guardado. Vuelve a intentarlo.",
+    ca: () => "La instrucció no s'ha desat. Torna-ho a provar.",
+    fr: () => "L'instruction n'a pas été enregistrée. Réessayez.",
   }),
   instructionOn: line<{ limit: string }>({
     en: (p) =>
-      `${agent()} approves exchanges here up to ${p.limit} without asking, and says so in the log each time. The limit is for the amount you pay or move. Any other amount over it (fees included), refunds, other currencies, terms ${agent()} can't read and anything that does not match its summary still come to you, and so does everything after 5 approvals an hour or three times the limit in total. A change left to you says why, here and on its card.`,
+      `${agent()} approves exchanges here up to ${p.limit} without asking, and says so in the log each time. The limit is for the amount you pay or move. Any other amount over it (fees included), refunds, other currencies, terms ${agent()} can't read and anything that does not match its summary still come to you, and so does everything after 5 approvals an hour or three times the limit in total. A change left to you says why, here and on its card. It applies to the account you are signed in with now: after you sign out, or any sign-in here ${agent()} can't show is this account, it is off until you confirm it again.`,
     es: (p) =>
-      `${agent()} aprueba aquí intercambios de hasta ${p.limit} sin preguntar, y lo anota en el registro cada vez. El límite es para el importe que pagas o mueves. Cualquier otro importe por encima (comisiones incluidas), los reembolsos, otras monedas, los términos que ${agent()} no puede leer y lo que no coincide con su resumen siguen llegándote, igual que todo lo que pase de 5 aprobaciones por hora o de tres veces el límite en total. Un cambio que queda para ti dice por qué, aquí y en su tarjeta.`,
+      `${agent()} aprueba aquí intercambios de hasta ${p.limit} sin preguntar, y lo anota en el registro cada vez. El límite es para el importe que pagas o mueves. Cualquier otro importe por encima (comisiones incluidas), los reembolsos, otras monedas, los términos que ${agent()} no puede leer y lo que no coincide con su resumen siguen llegándote, igual que todo lo que pase de 5 aprobaciones por hora o de tres veces el límite en total. Un cambio que queda para ti dice por qué, aquí y en su tarjeta. Vale para la cuenta con la que has iniciado sesión ahora: si cierras la sesión, o tras cualquier inicio de sesión aquí que ${agent()} no pueda mostrar que es esta cuenta, queda desactivada hasta que la vuelvas a confirmar.`,
     ca: (p) =>
-      `${agent()} aprova aquí intercanvis de fins a ${p.limit} sense preguntar, i ho anota al registre cada vegada. El límit és per a l'import que pagues o mous. Qualsevol altre import per sobre (comissions incloses), els reemborsaments, altres monedes, els termes que ${agent()} no pot llegir i el que no coincideix amb el resum continuen arribant-te, igual que tot el que passi de 5 aprovacions per hora o de tres vegades el límit en total. Un canvi que queda per a tu diu per què, aquí i a la seva targeta.`,
+      `${agent()} aprova aquí intercanvis de fins a ${p.limit} sense preguntar, i ho anota al registre cada vegada. El límit és per a l'import que pagues o mous. Qualsevol altre import per sobre (comissions incloses), els reemborsaments, altres monedes, els termes que ${agent()} no pot llegir i el que no coincideix amb el resum continuen arribant-te, igual que tot el que passi de 5 aprovacions per hora o de tres vegades el límit en total. Un canvi que queda per a tu diu per què, aquí i a la seva targeta. Val per al compte amb què has iniciat sessió ara: si tanques la sessió, o després de qualsevol inici de sessió aquí que ${agent()} no pugui mostrar que és aquest compte, queda desactivada fins que la tornis a confirmar.`,
     fr: (p) =>
-      `${agent()} approuve ici les échanges jusqu'à ${p.limit} sans demander, et le note chaque fois dans le journal. La limite porte sur le montant que vous payez ou déplacez. Tout autre montant supérieur (frais compris), les remboursements, les autres devises, les conditions qu'${agent()} ne sait pas lire et ce qui ne correspond pas au résumé vous reviennent toujours, de même que tout ce qui dépasse 5 approbations par heure ou trois fois la limite au total. Une modification qui vous revient dit pourquoi, ici et sur sa carte.`,
+      `${agent()} approuve ici les échanges jusqu'à ${p.limit} sans demander, et le note chaque fois dans le journal. La limite porte sur le montant que vous payez ou déplacez. Tout autre montant supérieur (frais compris), les remboursements, les autres devises, les conditions qu'${agent()} ne sait pas lire et ce qui ne correspond pas au résumé vous reviennent toujours, de même que tout ce qui dépasse 5 approbations par heure ou trois fois la limite au total. Une modification qui vous revient dit pourquoi, ici et sur sa carte. Elle vaut pour le compte avec lequel vous êtes connecté maintenant : si vous vous déconnectez, ou après toute connexion ici dont ${agent()} ne peut pas montrer qu'elle est de ce compte, elle est désactivée jusqu'à ce que vous la confirmiez à nouveau.`,
   }),
   instructionLimit: line<{ currency: string }>({
     en: (p) => `Approve exchanges up to (${p.currency})`,

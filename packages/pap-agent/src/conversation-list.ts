@@ -1,12 +1,17 @@
 /**
  * The visitor's conversations, or the agent account's when the browser is
  * signed in to one: a list for the Conversations view, and the one action
- * that starts the demo over. Only names and times leave here;
+ * that starts the demo over, and the one that hands the server the
+ * standing instructions a browser kept. Only names and times leave here;
  * a conversation's words come from `/api/account?conversation=`.
  */
 import { serving } from "./deployment";
 import { listConversations, resetDemo } from "./runs";
 import { overBudget } from "./limits";
+import {
+  clearStandingInstructions,
+  importStandingInstructions,
+} from "./standing-instruction-store";
 import {
   browserCaller,
   browserUser,
@@ -32,7 +37,13 @@ export async function conversationList(cookies: CookieStore) {
   );
 }
 
-/** `POST /api/conversations`, `{ action: "reset-demo" }`. */
+/**
+ * `POST /api/conversations`: `{ action: "reset-demo" }`, which also
+ * removes the standing instructions, or `{ action: "import-instructions",
+ * instructions }`, the ones a browser kept before the agent kept them,
+ * by Company origin, each taken once and unconfirmed
+ * (`importStandingInstructions`).
+ */
 export async function conversationAction(
   request: Request,
   cookies: CookieStore,
@@ -47,15 +58,23 @@ export async function conversationAction(
   const visitor = caller.user(true);
   const limited = await overBudget(caller.ip, visitor, "account");
   if (limited) return toResponse(limited);
-  let action: unknown;
+  let body: { action?: unknown; instructions?: unknown } | null;
   try {
-    action = ((await readJson(request, 1024)) as { action?: unknown } | null)
-      ?.action;
+    body = (await readJson(request, 4096)) as typeof body;
   } catch {
-    action = undefined;
+    body = null;
   }
-  if (action !== "reset-demo")
+  if (body?.action === "import-instructions")
+    return Response.json(
+      {
+        imported: await importStandingInstructions(visitor, body.instructions),
+      },
+      { headers },
+    );
+  if (body?.action !== "reset-demo")
     return Response.json({ error: "Unknown action" }, { status: 400, headers });
   await resetDemo(visitor);
+  // The rules were given for the old test customers' accounts.
+  await clearStandingInstructions(visitor);
   return Response.json({ reset: true }, { headers });
 }

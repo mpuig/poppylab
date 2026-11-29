@@ -80,6 +80,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   earlierSignIn: [lantern],
   changeReady: [{}],
   approvedOnInstruction: [what],
+  instructionOff: [{ name: "Lantern", limit: "$50.00" }],
   askSignIn: [lantern],
   askWrite: [lantern],
   waitingForYou: [{}],

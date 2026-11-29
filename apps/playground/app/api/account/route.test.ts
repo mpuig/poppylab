@@ -172,9 +172,45 @@ vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
   ).fdxStatementDownload,
 }));
 
-import { POST, GET } from "./route";
+import { POST as route, GET } from "./route";
 import { recordOperation } from "@poppy-lab/pap-agent/operation-store";
-import { listConversations, seedRun } from "@poppy-lab/pap-agent/runs";
+import { listConversations, seedRun, storage } from "@poppy-lab/pap-agent/runs";
+import { parseInstruction } from "@poppy-lab/pap-agent/standing-instructions";
+import {
+  recentAgentApprovals,
+  recordAgentApproval,
+  saveStandingInstruction,
+} from "@poppy-lab/pap-agent/testing";
+/** The Company account signed in here, as the agent names it. */
+const ELENA = "acct-elena-0000000000000";
+let visitor = "";
+/**
+ * The User's standing instruction, kept as they set it for the account
+ * signed in here: the server reads it from there, never from a request.
+ * A malformed one is never kept, so none applies.
+ */
+async function stand(instruction: unknown) {
+  const kept = parseInstruction(instruction);
+  await saveStandingInstruction(
+    visitor,
+    "http://juniper.localhost:4100",
+    kept ? { ...kept, companyAccount: ELENA, at: 0 } : null,
+  );
+}
+/**
+ * The account route. A request on a standing instruction names the one
+ * the page holds; here that is the one the User set, kept first (`stand`),
+ * as the page only ever holds what the agent keeps.
+ */
+async function POST(request: Request) {
+  const body = (await request
+    .clone()
+    .json()
+    .catch(() => ({}))) as Record<string, unknown>;
+  if (body && typeof body === "object" && "instruction" in body)
+    await stand(body.instruction);
+  return route(request);
+}
 import {
   nextAutoApproval,
   usesAllowance,
@@ -207,7 +243,13 @@ const lost = () => new Error("socket hang up");
 beforeEach(async () => {
   vi.stubEnv("NODE_ENV", "development");
   Object.assign(state.run, { protocol: "1.0", busy: false });
-  await seedRun("v".repeat(43), "run_fixture_0001", state.run as never);
+  (state.connection as { companyAccount?: string }).companyAccount = ELENA;
+  visitor = await seedRun(
+    "v".repeat(43),
+    "run_fixture_0001",
+    state.run as never,
+  );
+  await stand(null);
   state.connection.operations.op_test = {
     operation_id: "op_test",
     revision: "r1",
@@ -2162,8 +2204,10 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
   const rule = { maxCents: 2000, currency: "USD" };
   const connection = state.connection as unknown as {
     operations: Record<string, Record<string, unknown>>;
-    agentApprovals?: unknown[];
   };
+  const juniper = "http://juniper.localhost:4100";
+  /** The hour's agent approvals at Juniper, as the server keeps them. */
+  const approvals = () => recentAgentApprovals(visitor, juniper);
   const propose = (cents = 1200) => {
     connection.operations.op_rule = {
       operation_id: "op_rule",
@@ -2178,8 +2222,8 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       },
     };
   };
-  beforeEach(() => {
-    delete connection.agentApprovals;
+  beforeEach(async () => {
+    await storage().remove(visitor, `agent-approvals:${juniper}`);
     propose();
   });
   const approve = (instruction?: unknown, revision = "r1") =>
@@ -2238,11 +2282,92 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     expect(connection.operations.op_rule!.state).toBe("proposed");
   });
 
+  describe("the instruction it applies, as the agent keeps it", () => {
+    const sent = (instruction: unknown, action = "approve") =>
+      route(request({ action, id: "op_rule", revision: "r1", instruction }));
+
+    it("never takes the limit from the request", async () => {
+      // The User's own limit is $10.00; the request says $20.00.
+      await stand({ maxCents: 1000, currency: "USD" });
+      const r = await sent(rule);
+      expect(r.status).toBe(409);
+      expect(await r.json()).toMatchObject({
+        code: "not_covered",
+        error:
+          "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them.",
+      });
+      // None kept: none applies, whatever the request says.
+      await stand(null);
+      const none = await sent(rule);
+      expect(none.status).toBe(409);
+      expect((await none.json()).error).toBe(
+        "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them.",
+      );
+      expect((await sent(rule, "not_applied")).status).toBe(400);
+      expect(state.request).not.toHaveBeenCalled();
+    });
+
+    it("applies none set for another account at the same Company, in the same browser", async () => {
+      // Elena set it; Robin is signed in here now.
+      await stand(rule);
+      const robin = state.connection as { companyAccount?: string };
+      robin.companyAccount = "acct-robin-0000000000000";
+      const r = await sent(rule);
+      expect(r.status).toBe(409);
+      expect((await r.json()).code).toBe("not_covered");
+      expect((await sent(rule, "not_applied")).status).toBe(400);
+      expect(state.request).not.toHaveBeenCalled();
+      expect(connection.operations.op_rule!.state).toBe("proposed");
+      // A sign-in from before sign-ins were named is no one's either.
+      delete robin.companyAccount;
+      expect((await sent(rule)).status).toBe(409);
+      expect(state.request).not.toHaveBeenCalled();
+    });
+
+    it("is set, confirmed and removed for the account signed in here", async () => {
+      const set = (instruction: unknown) =>
+        route(request({ action: "instruction", instruction }));
+      const robin = state.connection as { companyAccount?: string };
+      // Set by Elena.
+      const r = await set(rule);
+      expect(r.status).toBe(200);
+      expect((await r.json()).instructions).toEqual([
+        {
+          company: { origin: "http://juniper.localhost:4100", name: "Juniper" },
+          ...rule,
+          status: "on",
+        },
+      ]);
+      // Robin signs in: it's off for him, and kept.
+      robin.companyAccount = "acct-robin-0000000000000";
+      expect((await sent(rule)).status).toBe(409);
+      // Confirmed by Robin, it is his, and no longer Elena's.
+      const confirmed = await set(rule);
+      expect((await confirmed.json()).instructions[0].status).toBe("on");
+      robin.companyAccount = ELENA;
+      expect((await sent(rule)).status).toBe(409);
+      // Removed.
+      const removed = await set(null);
+      expect((await removed.json()).instructions).toEqual([]);
+      // Nothing to set it for while signed out, and nothing malformed.
+      delete (state.connection as { accountToken?: string }).accountToken;
+      const signedOut = await set(rule);
+      expect(signedOut.status).toBe(409);
+      expect((await signedOut.json()).code).toBe("signin_required");
+      state.connection.accountToken = "secret";
+      expect((await set({ maxCents: 0, currency: "USD" })).status).toBe(400);
+      expect((await set({ maxCents: 2000 })).status).toBe(400);
+      expect(state.request).not.toHaveBeenCalled();
+    });
+  });
+
   it("holds its own hourly limit, whatever the browser says", async () => {
-    connection.agentApprovals = Array.from({ length: 5 }, () => ({
-      at: Date.now() - 1000,
-      cents: 100,
-    }));
+    // Five on this rule in the last hour, in any of the User's conversations.
+    for (let i = 0; i < 5; i++)
+      await recordAgentApproval(visitor, juniper, {
+        at: Date.now() - 1000,
+        cents: 100,
+      });
     const r = await approve(rule);
     expect(r.status).toBe(409);
     const body = await r.json();
@@ -2272,7 +2397,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     );
     expect((await approve(rule)).status).toBe(502);
     // It may have been performed, so it counts before anyone retries it.
-    expect(connection.agentApprovals).toMatchObject([{ cents: 2000 }]);
+    expect(await approvals()).toMatchObject([{ cents: 2000 }]);
     state.request.mockResolvedValue({ summary: "Ordered." });
     const retried = await POST(
       request({ action: "retry", id: "op_rule", revision: "r1" }),
@@ -2283,7 +2408,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       approvedBy: { approver: "agent" },
     });
     // The retry is the same approval: not zero cents, and not a second one.
-    expect(connection.agentApprovals).toMatchObject([{ cents: 2000 }]);
+    expect(await approvals()).toMatchObject([{ cents: 2000 }]);
     for (const status of [200, 200, 409]) {
       propose(2000);
       expect((await approve(rule)).status).toBe(status);
@@ -2571,7 +2696,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     expect(body.code).toBe("not_performed");
     expect(body.operation).toMatchObject({ state: "proposed" });
     // Neither the server's count nor the page's takes it for performed.
-    expect(connection.agentApprovals).toEqual([]);
+    expect(await approvals()).toEqual([]);
     expect(usesAllowance({ status: r.status, operation: body.operation })).toBe(
       false,
     );

@@ -12,19 +12,27 @@ import { pageSay, saysReason } from "@/lib/page-lines";
 /**
  * One rule the User can write for this Company: approve exchanges up to an
  * amount without asking. Anything larger, or that the check cannot settle,
- * still waits for the User, on its card.
+ * still waits for the User, on its card. The agent keeps it for the
+ * account signed in here: after a sign-in it can't show is that account's,
+ * it is off, with the limit kept, until the User confirms it again.
  */
 export function StandingInstruction({
   instruction,
   currency,
   onChange,
+  error,
+  busy = false,
   operations = [],
   leftToUser = () => null,
   language = "en",
 }: {
-  instruction: Instruction | undefined;
+  /** The instruction as the agent keeps it, with whether it applies now. */
+  instruction: (Instruction & { status?: string }) | undefined;
   currency: string;
   onChange: (next: Instruction | null) => void;
+  /** What saving it ran into. */
+  error?: string | undefined;
+  busy?: boolean;
   /** This conversation's operations, for the ledger of what Iris approved. */
   operations?: ReviewOperation[];
   /** Why the instruction left a waiting operation to the User, if it did. */
@@ -43,14 +51,45 @@ export function StandingInstruction({
     );
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
+  // Kept, but approving nothing for the account signed in now.
+  const off = !!instruction && instruction.status !== "on";
   return (
     <details className="standing-instruction">
       <summary>
         {pageSay(language, "instruction", {
           limit: instruction ? formatLimit(instruction) : undefined,
+          off,
         })}
       </summary>
-      {instruction ? (
+      {instruction && off ? (
+        <p>
+          {pageSay(language, "instructionOff", {
+            limit: formatLimit(instruction),
+            unconfirmed: instruction.status === "unconfirmed",
+          })}{" "}
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy}
+            onClick={() =>
+              onChange({
+                maxCents: instruction.maxCents,
+                currency: instruction.currency,
+              })
+            }
+          >
+            {pageSay(language, "instructionConfirm")}
+          </button>{" "}
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy}
+            onClick={() => onChange(null)}
+          >
+            {pageSay(language, "remove")}
+          </button>
+        </p>
+      ) : instruction ? (
         <p>
           {pageSay(language, "instructionOn", {
             limit: formatLimit(instruction),
@@ -58,6 +97,7 @@ export function StandingInstruction({
           <button
             type="button"
             className="text-button"
+            disabled={busy}
             onClick={() => onChange(null)}
           >
             {pageSay(language, "remove")}
@@ -86,7 +126,7 @@ export function StandingInstruction({
             onChange={(event) => setValue(event.target.value)}
             placeholder="20"
           />
-          <button type="submit" className="text-button">
+          <button type="submit" className="text-button" disabled={busy}>
             {pageSay(language, "save")}
           </button>
           {invalid && (
@@ -94,6 +134,7 @@ export function StandingInstruction({
           )}
         </form>
       )}
+      {error && <p role="alert">{error}</p>}
       {!!ledger.length && (
         <ol
           className="instruction-ledger"
