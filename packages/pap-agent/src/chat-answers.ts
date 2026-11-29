@@ -251,7 +251,12 @@ function isAnswer(run: Run, words: string, lab: readonly Nameable[] = []) {
   const connected = run.connections.map((c) => nameable(c, lab));
   const command = connectCommand(words, { connected, lab });
   return (
-    yesOrNo(words, Object.values(SAYS_YES).flat(), [], PERSONA) !== undefined ||
+    yesOrNo(
+      words,
+      [...Object.values(SAYS_YES).flat(), ...SAYS_CONNECT],
+      [],
+      PERSONA,
+    ) !== undefined ||
     readApproval(words, ANY_PROPOSAL) !== undefined ||
     tryAgain(words) ||
     acknowledgement(words) !== undefined ||
