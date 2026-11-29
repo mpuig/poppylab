@@ -1118,11 +1118,15 @@ function unknownOutcomes(run: Run, company: unknown) {
     );
 }
 
+/** How many unknown outcomes the answer to ambiguous words names. */
+const NAMED_OUTCOMES = 3;
+
 /**
  * The User says what they found out about an approval whose outcome was
  * unknown: through the account route's own handler (`settle`), as the
  * card's buttons. With more than one such approval, their words don't say
- * which, so nothing is recorded and the cards are named for it.
+ * which, so nothing is recorded: the answer names the first few, and asks
+ * for each to be settled on its own, in words any channel can show.
  */
 async function settleInWords(
   turn: HeldTurn,
@@ -1138,7 +1142,14 @@ async function settleInWords(
     return says(
       turn,
       undefined,
-      say(language, "whichOutcome", { count: unknown.length }),
+      say(language, "whichOutcome", {
+        count: unknown.length,
+        names: unknown
+          .slice(0, NAMED_OUTCOMES)
+          .map(({ connection, op }) =>
+            proposalName(op, companyName(connection), language),
+          ),
+      }),
       said,
     );
   const { connection, op } = unknown[0]!;

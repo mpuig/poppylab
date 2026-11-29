@@ -1068,7 +1068,7 @@ describe("Human-controlled account boundary", () => {
     expect(
       (await POST(request({ action: "retry", id: "op_test", revision: "r1" })))
         .status,
-    ).toBe(400);
+    ).toBe(409);
     expect(state.request).toHaveBeenCalledTimes(1);
     // …and the User's next tap, a new approval, works.
     state.request.mockResolvedValueOnce({ summary: "Done" });
@@ -1092,14 +1092,24 @@ describe("Human-controlled account boundary", () => {
       expect([429, 502]).toContain(r.status);
       expect(state.connection.operations.op_test.state).toBe("uncertain");
       expect(state.request).toHaveBeenCalledTimes(1);
-      // A new approval isn't possible; only "retry" resends the same one.
-      expect(
-        (
-          await POST(
-            request({ action: "approve", id: "op_test", revision: "r1" }),
-          )
-        ).status,
-      ).toBe(410);
+      // A new approval isn't possible; only "retry" resends the same one,
+      // and the answer says so, never to ask for the change again.
+      const approved = await POST(
+        request({ action: "approve", id: "op_test", revision: "r1" }),
+      );
+      expect(approved.status).toBe(409);
+      const refusal = await approved.json();
+      expect(refusal.code).toBe("outcome_unknown");
+      expect(refusal.error).toContain("Retry the same approval");
+      expect(refusal.error).not.toMatch(/ask for the change again/i);
+      expect(refusal.operation).toMatchObject({ state: "uncertain" });
+      // Nor is it declined: it may have been performed.
+      const declined = await POST(
+        request({ action: "decline", id: "op_test", revision: "r1" }),
+      );
+      expect(declined.status).toBe(409);
+      expect((await declined.json()).code).toBe("outcome_unknown");
+      expect(state.connection.operations.op_test.state).toBe("uncertain");
       state.request.mockResolvedValueOnce({ summary: "Done once" });
       const retried = await POST(
         request({ action: "retry", id: "op_test", revision: "r1" }),
@@ -1144,7 +1154,9 @@ describe("Human-controlled account boundary", () => {
       });
       expect(state.connection.operations.op_test.state).toBe("proposed");
       // Nothing is uncertain, so there is nothing to retry…
-      expect((await act("retry")).status).toBe(400);
+      const retried = await act("retry");
+      expect(retried.status).toBe(409);
+      expect((await retried.json()).code).toBe("outcome_known");
       expect(state.request).toHaveBeenCalledTimes(1);
       // …and the User can approve again: the same approval goes out (§7).
       state.request.mockResolvedValueOnce({ summary: "Done" });
@@ -1274,7 +1286,7 @@ describe("Human-controlled account boundary", () => {
       state: "uncertain",
       approval: { approver: "user", reference: "a1" },
     });
-    expect((await act("approve")).status).toBe(410);
+    expect((await act("approve")).status).toBe(409);
   });
   it.each([
     ["a new revision", { operation_id: "op_test", revision: "r2" }],
@@ -1410,7 +1422,7 @@ describe("Human-controlled account boundary", () => {
     // The answer is to the approval itself, so the terms wait again.
     expect(body.operation).toMatchObject({ revision: "r1", state: "proposed" });
     expect(state.connection.operations.op_test).not.toHaveProperty("approval");
-    expect((await act("retry")).status).toBe(400);
+    expect((await act("retry")).status).toBe(409);
     state.request.mockResolvedValueOnce({ summary: "Done" });
     expect((await act("approve")).status).toBe(200);
   });
@@ -1820,11 +1832,18 @@ describe("Human-controlled account boundary", () => {
     { action: "approve", id: "op_test", revision: "r2" },
     { action: "approve", id: "unknown", revision: "r1" },
     { action: "execute", id: "op_test", revision: "r1" },
-    { action: "retry", id: "op_test", revision: "r1" },
-  ])(
-    "rejects unknown actions, unreviewed terms or retries of unsent approvals: %j",
-    async (body) => {
-      expect((await POST(request(body))).status).toBe(400);
+  ])("rejects unknown actions or unreviewed terms: %j", async (body) => {
+    expect((await POST(request(body))).status).toBe(400);
+    expect(state.request).not.toHaveBeenCalled();
+  });
+  it.each(["retry", "settle"])(
+    "answers a %s of an approval never sent with outcome_known, and sends nothing",
+    async (action) => {
+      const r = await POST(
+        request({ action, id: "op_test", revision: "r1", outcome: "done" }),
+      );
+      expect(r.status).toBe(409);
+      expect((await r.json()).code).toBe("outcome_known");
       expect(state.request).not.toHaveBeenCalled();
     },
   );
@@ -2033,7 +2052,7 @@ describe("An operation whose conversation refuses the approval (§8.10, §8.12)"
       });
       expect(state.connection.operations.op_test).not.toHaveProperty("request");
       // Nothing is left to retry or approve, and nothing is sent again.
-      expect((await act("retry")).status).toBe(400);
+      expect((await act("retry")).status).toBe(409);
       expect((await act("approve")).status).toBe(410);
       expect(state.request).toHaveBeenCalledTimes(1);
     },
@@ -2844,7 +2863,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     expect(body.code).toBe("agent_approval_declined");
     // A second Retry has no approval to resend, so it sends nothing.
     state.request.mockResolvedValue({ summary: "Paid." });
-    expect((await retry()).status).toBe(400);
+    expect((await retry()).status).toBe(409);
     expect(approvers()).toEqual(["agent", "agent"]);
     // The outcome is known, and it waits for the User's own Approve.
     expect(body.operation).toMatchObject({
@@ -3108,8 +3127,9 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
           // What Retry would resend is the approval that was sent, or nothing.
           if (unknown) expect(op.approval).toMatchObject({ approver: by });
           state.request.mockResolvedValue({ summary: "Paid." });
+          // A known outcome has nothing to retry: `outcome_known`.
           expect((await retry(op.revision as string)).status).toBe(
-            unknown ? 200 : 400,
+            unknown ? 200 : 409,
           );
           expect(approvers()).toEqual(
             Array(sends + (unknown ? 1 : 0)).fill(by),

@@ -520,6 +520,37 @@ function buildSchemas(): Record<string, Schema> {
           "ISO 8601 timestamp after which the proposal cannot be approved.",
         ),
         result: str("Outcome message or refusal reason once resolved."),
+        approvedBy: object(
+          {
+            approver: {
+              type: "string",
+              enum: ["user", "agent"],
+              description:
+                "`user`: the user approved it. `agent`: the agent approved it on the user's standing instruction.",
+            },
+            rule: str(
+              "For an agent approval: the standing instruction's words it was approved under.",
+            ),
+            reference: str(
+              "The approval's ledger reference, as the Company was shown it.",
+            ),
+          },
+          ["approver"],
+          "Who approved it. Present once it was performed (`succeeded`), including when the user settled an unknown outcome as done; absent while an approval waits or its outcome is unknown.",
+        ),
+        userSaid: object(
+          {
+            outcome: {
+              type: "string",
+              enum: ["done", "not_done"],
+              description:
+                "`done`: the proposal is `succeeded`. `not_done`: it is `expired`, and that approval is never sent again.",
+            },
+            at: int("When the user said it, as a Unix timestamp (ms)."),
+          },
+          ["outcome", "at"],
+          "The user's own word on an approval whose outcome was unknown, once they checked with the Company (`decision: settle`, or in words). The Company didn't confirm it. Tells a settle from terms that ran out.",
+        ),
         spoken: str(
           "Agent-generated spoken description derived from `terms` (never the Company's summary).",
         ),
@@ -1261,9 +1292,9 @@ export function openApiDocument() {
         post: {
           tags: ["Conversations"],
           operationId: "decideProposal",
-          summary: "Approve or decline a proposal",
+          summary: "Decide a proposal, or an approval whose outcome is unknown",
           description:
-            "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).",
+            "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).\n\nAn approval whose outcome is unknown (`state: uncertain`: it was sent and no answer came) may have been performed, so it is neither approved again nor declined (409 `outcome_unknown`). Two decisions answer it, as the playground's own do: `retry` resends that same approval, which the Company performs at most once; `settle`, with `outcome` (`done` or `not_done`), records what the user found when they checked with the Company, and sends nothing. A settled proposal carries `userSaid`. Either is answered 409 `outcome_known` once the outcome is known.",
           parameters: pathParameters(
             conversationOperations.decideProposal.parameters,
             {
@@ -1277,24 +1308,28 @@ export function openApiDocument() {
                 company: "Origin URL of the Company holding the proposal.",
                 revision:
                   "Exact `revision` token from the proposal shown to the user.",
-                decision: "User decision (`approve` or `decline`).",
+                decision:
+                  "The user's decision: `approve` or `decline` a proposal that waits; for an approval whose outcome is unknown, `retry` it or `settle` it.",
+                outcome:
+                  "With `settle` only, and required there: `done` when the user found the change made at the Company, `not_done` when they found it wasn't.",
               },
             }),
           ),
           responses: {
             "200": {
-              description: "Decision recorded.",
+              description:
+                "Decision recorded. A retry performed is `succeeded`; a settle is `succeeded` (`done`) or `expired` (`not_done`), with `userSaid`.",
               ...json(ref("Decision")),
             },
             ...errors,
             "409": {
               description:
-                "Another request holds the conversation, or the Company answered the approval with other terms (`terms_changed`): nothing was performed.",
+                "Another request holds the conversation; the Company answered the approval with other terms (`terms_changed`), and nothing was performed; the proposal's approval was already sent and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; or a `retry` or `settle` on a proposal whose outcome is known (`outcome_known`).",
               ...json(ref("Error")),
             },
             "410": {
               description:
-                "The conversation has ended (`conversation_ended`), or the proposal expired or no longer waits for a decision (`proposal_expired`): it was already decided, or its approval was sent and its outcome is unknown.",
+                "The conversation has ended (`conversation_ended`), or the proposal expired or no longer waits for a decision (`proposal_expired`): it was already decided. Ask for the change again to get fresh terms.",
               ...json(ref("Error")),
             },
           },

@@ -1344,16 +1344,35 @@ export const LINES = {
     fr: (p) =>
       `C'est noté : vous avez vérifié et ${p.what} n'a pas été fait. Je ne renverrai pas cette approbation ; redemandez la modification à ${p.name} si vous la voulez toujours.`,
   }),
-  /** Several approvals with unknown outcomes: words don't say which. */
-  whichOutcome: line<{ count: number }>({
+  /**
+   * Several approvals with unknown outcomes: words don't say which. Each
+   * is named (`names`, the first few of `count`), so the User knows what
+   * waits, and settles each one on its own, wherever the channel shows it.
+   */
+  whichOutcome: line<Names & { count: number }>({
     en: (p) =>
-      `${p.count} approvals have no known outcome yet, so I can't tell which one you mean. Say it on that change's card: “It was done” or “It wasn't done”.`,
+      `${p.count} approvals have no known outcome yet: ${list("en", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} more`] : [])])}. Your words don't tell me which one you mean, so I've recorded nothing. Say for each change on its own, where it is shown, whether it was done.`,
     es: (p) =>
-      `Hay ${p.count} aprobaciones sin resultado conocido, así que no sé a cuál te refieres. Dilo en la tarjeta de ese cambio: «Se hizo» o «No se hizo».`,
+      `Hay ${p.count} aprobaciones sin resultado conocido: ${list("es", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} más`] : [])])}. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. Di para cada cambio por separado, donde se muestra, si se hizo.`,
     ca: (p) =>
-      `Hi ha ${p.count} aprovacions sense resultat conegut, així que no sé a quina et refereixes. Digues-ho a la targeta d'aquest canvi: «Es va fer» o «No es va fer».`,
+      `Hi ha ${p.count} aprovacions sense resultat conegut: ${list("ca", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} més`] : [])])}. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Digues per a cada canvi per separat, on es mostra, si es va fer.`,
     fr: (p) =>
-      `${p.count} approbations n'ont pas encore de résultat connu, je ne sais donc pas de laquelle vous parlez. Dites-le sur la carte de cette modification : « C'est fait » ou « Ce n'est pas fait ».`,
+      `${p.count} approbations n'ont pas encore de résultat connu : ${list("fr", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} autres`] : [])])}. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Dites pour chaque modification séparément, là où elle est affichée, si elle a été faite.`,
+  }),
+  /**
+   * A Company that can't be removed: an approval sent there has an unknown
+   * outcome, and without the Company it could never be retried. Retrying
+   * needs the sign-in; the User's word on what they found needs none.
+   */
+  removalUnsettled: line<Name & { signedIn: boolean }>({
+    en: (p) =>
+      `An approval sent to ${p.name} has an unknown outcome, so ${p.name} can't be removed yet: without ${p.name}, that approval could never be retried, and the same change could be asked for twice. ${p.signedIn ? "Retry the same approval" : `Sign in to ${p.name} again and retry the same approval`}, which ${p.name} performs at most once, or check with ${p.name} and tell me whether the change was done.`,
+    es: (p) =>
+      `Una aprobación enviada a ${p.name} tiene un resultado desconocido, así que aún no puedo quitar ${p.name}: sin ${p.name}, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. ${p.signedIn ? "Reintenta la misma aprobación" : `Vuelve a iniciar sesión en ${p.name} y reintenta la misma aprobación`}, que ${p.name} hace como mucho una vez, o compruébalo con ${p.name} y dime si el cambio se hizo.`,
+    ca: (p) =>
+      `Una aprovació enviada a ${p.name} té un resultat desconegut, així que encara no puc treure ${p.name}: sense ${p.name}, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. ${p.signedIn ? "Torna a provar la mateixa aprovació" : `Torna a iniciar sessió a ${p.name} i torna a provar la mateixa aprovació`}, que ${p.name} fa com a molt una vegada, o comprova-ho amb ${p.name} i digues-me si el canvi es va fer.`,
+    fr: (p) =>
+      `Une approbation envoyée à ${p.name} a un résultat inconnu, je ne peux donc pas encore retirer ${p.name} : sans ${p.name}, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. ${p.signedIn ? "Relancez la même approbation" : `Reconnectez-vous à ${p.name} et relancez la même approbation`}, que ${p.name} effectue au plus une fois, ou vérifiez auprès de ${p.name} et dites-moi si la modification a été faite.`,
   }),
   chatFailed: line({
     en: () =>

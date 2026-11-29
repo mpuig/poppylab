@@ -247,7 +247,7 @@ it("records that one was done, as the User's word, and refuses to settle it twic
   });
 });
 
-it("takes it in words when one approval's outcome is unknown, and asks for the card when several are", async () => {
+it("takes it in words when one approval's outcome is unknown, and names them when several are", async () => {
   // The conversation is in Spanish. The turn that failed leaves Iris's
   // question whether to try it again open.
   await chat("añade una bolsa de naranjas a la cesta, por favor");
@@ -262,10 +262,14 @@ it("takes it in words when one approval's outcome is unknown, and asks for the c
     Object.values(await stored()).every((op) => op.state === "uncertain"),
   ).toBe(true);
   model.mockClear();
-  // Several: the words don't say which, so nothing is recorded.
+  // Several: the words don't say which, so nothing is recorded. The
+  // answer names them, and points to no card: an app has none.
   const which = await chat("No, no se hizo");
   expect(which.status).toBe(200);
-  expect(which.answer.text).toContain("Hay 20 aprobaciones sin resultado");
+  expect(which.answer.text).toMatch(
+    /^Hay 20 aprobaciones sin resultado conocido: el cambio de .* en Juniper Market, .* y 17 más\. /,
+  );
+  expect(which.answer.text).not.toMatch(/tarjeta|botón/);
   expect(
     Object.values(await stored()).every((op) => op.state === "uncertain"),
   ).toBe(true);

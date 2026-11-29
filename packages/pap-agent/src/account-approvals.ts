@@ -47,6 +47,60 @@ function forgetRefusal(op: Operation) {
 }
 
 /**
+ * `settle` or `retry` on an operation whose outcome is known: there is no
+ * approval out to settle or resend.
+ */
+function outcomeKnown(op: Operation, action: "settle" | "retry") {
+  return json(
+    {
+      code: "outcome_known",
+      next: "status",
+      operation: shownOperation(op),
+      error: `This approval's outcome is already known, so there is nothing to ${action}.`,
+    },
+    { status: 409, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * `approve` or `decline` on an operation whose approval was sent and whose
+ * outcome is unknown (§7): it may have been performed, so it is neither
+ * approved anew nor declined, and asking for the change again could make
+ * it twice. What the User can do is said as it is, for any channel.
+ */
+function outcomeUnknown(
+  connection: AccountRequest["connection"],
+  op: Operation,
+) {
+  const name = companyName(connection);
+  return json(
+    {
+      code: "outcome_unknown",
+      next: "status",
+      operation: shownOperation(op),
+      error: `An approval of this change was already sent to ${name}, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which ${name} performs at most once, or check with ${name} and say whether the change was done.`,
+    },
+    { status: 409, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * A decision on terms that no longer wait: they ran out, or were decided
+ * or answered already. Nothing was sent.
+ */
+function noLongerWaits() {
+  return json(
+    {
+      code: "proposal_expired",
+      next: "status",
+      error:
+        "This proposal has expired or was already handled. Nothing was submitted. Ask for the change again to get fresh terms.",
+    },
+    { status: 410, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
  * `settle`: the User checked with the Company and says whether the change
  * an approval with an unknown outcome was for was made (Operations v3 §7:
  * the agent finds out another way). Their word is recorded as theirs, and
@@ -64,17 +118,7 @@ function settle(request: AccountRequest, op: Operation) {
   const { run, connection, body, said } = request;
   const outcome = body.outcome;
   if (outcome !== "done" && outcome !== "not_done") throw new Error();
-  if (op.state !== "uncertain")
-    return json(
-      {
-        code: "outcome_known",
-        next: "status",
-        operation: shownOperation(op),
-        error:
-          "This approval's outcome is already known, so there is nothing to settle.",
-      },
-      { status: 409, headers: { "Cache-Control": "no-store" } },
-    );
+  if (op.state !== "uncertain") return outcomeKnown(op, "settle");
   const name = companyName(connection);
   const at = Date.now();
   op.userSaid = { outcome, at };
@@ -150,8 +194,8 @@ export async function decide(request: AccountRequest) {
     // its own line then.
     const answered = op.agentDeclined || op.agentSuperseded;
     // Only the hour's allowance can hold back terms the instruction
-    // covers. The page counts it over every conversation with the
-    // Company and this run over its own, so the page says which limit.
+    // covers. The page counts it, over every conversation with the
+    // Company as the server does, so the page says which limit.
     const reason = answered
       ? undefined
       : (notCovered(op, instruction) ??
@@ -170,9 +214,19 @@ export async function decide(request: AccountRequest) {
     );
   }
   if (body.action === "settle") return settle(request, op);
+  // An approval is out and what became of it isn't known (§7): only that
+  // approval is resent, or the User's word settles it. Said before any
+  // sign-in is asked for, since settling needs none.
+  if (
+    (body.action === "approve" || body.action === "decline") &&
+    op.state === "uncertain"
+  )
+    return outcomeUnknown(connection, op);
+  if (body.action === "retry" && op.state !== "uncertain")
+    return outcomeKnown(op, "retry");
   // Declining is local: the Company kept nothing to cancel (Operations v3).
   if (body.action === "decline") {
-    if (op.state !== "proposed") throw new Error();
+    if (op.state !== "proposed") return noLongerWaits();
     op.state = "declined";
     op.changed = Date.now();
     op.result = { summary: "Declined. No approval was sent to the Company." };
@@ -198,21 +252,12 @@ export async function decide(request: AccountRequest) {
       op.state = "expired";
       forgetRefusal(op);
     }
-    return json(
-      {
-        code: "proposal_expired",
-        next: "status",
-        error:
-          "This proposal has expired or was already handled. Nothing was submitted. Ask for the change again to get fresh terms.",
-      },
-      { status: 410, headers: { "Cache-Control": "no-store" } },
-    );
+    return noLongerWaits();
   }
   // Only an uncertain approval is resent, and only the one that was sent
   // (§7). Without it there is nothing to retry: a new approval, in the
   // User's name or Iris's, is only ever made by "approve".
-  if (body.action === "retry" && (op.state !== "uncertain" || !op.approval))
-    throw new Error();
+  if (body.action === "retry" && !op.approval) throw new Error();
   // Operations v3 §5, agent approval: only on the User's own instruction,
   // checked here against these exact terms, never on the model's word,
   // and never again once the Company declined one for this operation or

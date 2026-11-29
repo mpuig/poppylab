@@ -32,7 +32,7 @@ function runWith(scopes?: string): Run {
 }
 
 describe("removalRefusal and removeCompany with uncertain approvals", () => {
-  it("tells the User to sign in first when signed out with an uncertain approval", async () => {
+  it("says the approval can be retried after signing in again, or settled in the User's word", async () => {
     const run = runWith(undefined);
     const connection = run.connections[0]!;
 
@@ -41,7 +41,7 @@ describe("removalRefusal and removeCompany with uncertain approvals", () => {
     expect(result.refused).toEqual({
       code: "approval_unsettled",
       error:
-        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet. Sign in to Lantern Noodle Bar first and retry that approval to settle it: it is performed at most once. Without Lantern Noodle Bar there would be no way to retry it, and the same change could be asked for twice.",
+        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
     });
     expect("operations" in result && result.operations).toEqual([
       connection.operations!.op_1,
@@ -49,7 +49,7 @@ describe("removalRefusal and removeCompany with uncertain approvals", () => {
     expect(run.connections).toHaveLength(1);
   });
 
-  it("tells the User to retry without asking to sign in when still signed in", () => {
+  it("says the approval can be retried, or settled in the User's word, when still signed in", () => {
     const run = runWith("poppy:read poppy:write");
     const connection = run.connections[0]!;
 
@@ -58,7 +58,18 @@ describe("removalRefusal and removeCompany with uncertain approvals", () => {
     expect(refusal?.refused).toEqual({
       code: "approval_unsettled",
       error:
-        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet. Retry that approval first: it is performed at most once. Without Lantern Noodle Bar there would be no way to retry it, and the same change could be asked for twice.",
+        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
     });
+  });
+
+  it("says it in the conversation's language", async () => {
+    const run = {
+      ...runWith("poppy:read poppy:write"),
+      language: "es" as const,
+    };
+    const result = await removeCompany(run, run.connections[0]!);
+    expect(result.refused?.error).toMatch(
+      /^Una aprobación enviada a Lantern Noodle Bar tiene un resultado desconocido/,
+    );
   });
 });
