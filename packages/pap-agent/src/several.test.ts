@@ -18,10 +18,10 @@ const tool = (description = "Reads something."): ApiTool => ({
 });
 const parts = (...companies: Array<[string, string, string?]>) =>
   newParts(
-    companies.map(([origin, name, lab]) => ({
+    companies.map(([origin, name, key]) => ({
       connection: connected(origin, name),
       ref: { origin, name },
-      lab,
+      key,
     })),
   );
 
@@ -29,7 +29,7 @@ describe("the tools of a turn with several Companies", () => {
   it("names each Company's tools with a key of its own", () => {
     expect(
       toolKeys([
-        { name: "Fernwick Power & Light", lab: "fernwick" },
+        { name: "Fernwick Power & Light", key: "fernwick" },
         { name: "Kestrel Bank & Trust Company of the North" },
         { name: "Kestrel Bank & Trust Company of the North" },
         { name: "€€€" },

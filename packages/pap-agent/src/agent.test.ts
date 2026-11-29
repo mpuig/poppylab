@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { agentName, DEFAULT_AGENT_NAME } from "./agent";
 import { connectCommand } from "./connect-command";
 import { notSentReply } from "./demo-text";
-import { labCompanies } from "./lab-companies";
+import { labCatalogFixture } from "./catalog-fixture";
 import { outcome } from "./operation-presentation";
 import { clearAgentRuntime, runWithAgentRuntime } from "./runtime-config";
 
@@ -25,8 +25,8 @@ it("says what the channel calls its agent, in the agent's own sentences", () => 
     );
     // Its name before a request changes nothing about it, and another
     // agent's name is no part of a command.
-    const lab = labCompanies("http://localhost:3000");
-    const known = { connected: [], lab };
+    const lab = labCatalogFixture("http://localhost:3000");
+    const known = { connected: [], catalog: lab };
     expect(connectCommand("Mira, connect with Lantern", known)).toMatchObject({
       verb: "connect",
       companies: [{ name: "Lantern Noodle Bar" }],

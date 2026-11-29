@@ -81,9 +81,11 @@ async function sessionCheckTarget(
 
 /**
  * §5.4: a Company may refuse an access token for another account than the
- * one its Session used, with `session_ended`. The lab's Companies all do,
- * in the gateway they share (`packages/pap-company/src/gateway/
- * sessions.ts`), and say nothing else about whose a token is. So a read
+ * one its Session used, with `session_ended`. Nothing a Company publishes
+ * says it does, so the catalog says it (`oneAccountPerSession`,
+ * `company-catalog.ts`): the lab's Companies all do, in the gateway they
+ * share (`packages/pap-company/src/gateway/sessions.ts`), and say nothing
+ * else about whose a token is. So a read
  * that changes nothing (`checkTarget`), sent in the Session the earlier
  * sign-in used, first with that sign-in's token, which ties the Session to
  * its account, then with the new one, shows whether the new sign-in is for

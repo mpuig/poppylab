@@ -154,7 +154,7 @@ export function typedWithoutModel(
 ) {
   const connected = known.companies.map((c) => ({ url: c.url, name: c.name }));
   if (accountCommand(text, connected)) return true;
-  const command = connectCommand(text, { connected, lab: known.lab });
+  const command = connectCommand(text, { connected, catalog: known.lab });
   if (command && (!("rest" in command) || !command.rest)) return true;
   const choices = openQuestion(known.messages);
   if (!choices) {

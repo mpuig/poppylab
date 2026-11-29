@@ -287,7 +287,7 @@ describe("connecting a Company in the User's own language", () => {
     calls();
     await say("hola");
     expect(offered.connect_company!.description).toContain(
-      "The lab's companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light.",
+      "The companies offered by name are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light.",
     );
     calls();
     await post({ message: "hola", companies: false, url: power });
@@ -301,7 +301,7 @@ describe("connecting a Company in the User's own language", () => {
     expect(results[0]).toMatchObject({
       done: "nothing_changed",
       what_happened: expect.stringMatching(
-        /^El laboratorio no tiene ninguna empresa llamada «Acme Bakery»\./,
+        /^No conozco ninguna empresa llamada «Acme Bakery»\./,
       ),
     });
     expect(discoveredElsewhere()).toEqual([]);
@@ -322,7 +322,7 @@ describe("connecting a Company in the User's own language", () => {
       expect(result).toEqual({
         done: false,
         reason:
-          'Companies are connected by name, never by an address. The lab\'s companies are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light. The user can connect another company by giving its address in their own message ("connect to https://…").',
+          'Companies are connected by name, never by an address. The companies offered by name are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light. The user can connect another company by giving its address in their own message ("connect to https://…").',
       });
     expect(discoveredElsewhere()).toEqual([]);
     expect(run.connections).toHaveLength(1);

@@ -192,29 +192,54 @@ export function demoExampleFor(message: string): DemoExample | undefined {
 
 /**
  * Every Company a message is an example for, in the table's order: the
- * same words ("my orders") can be an example at several.
+ * same words ("my orders") can be an example at several. With `offered`,
+ * the keys of the Companies the deployment's catalog offers, only the
+ * examples whose Companies it offers, both of them for one across two.
  */
-export function demoExamplesFor(message: string): DemoExample[] {
-  return [...(byText.get(folded(message)) ?? [])];
+export function demoExamplesFor(
+  message: string,
+  offered?: readonly string[],
+): DemoExample[] {
+  return (byText.get(folded(message)) ?? []).filter(
+    (example) =>
+      !offered ||
+      (offered.includes(example.company) &&
+        (!example.with || offered.includes(example.with))),
+  );
 }
 
 /**
  * Iris's own answer, in demo mode, to a message that is no example: one
  * plain line saying demo mode runs these examples and a model can be asked
  * anything, and as choices the suggested examples of the given Companies
- * (with none connected, the first suggestion of each lab Company, so the
+ * (with none connected, the first suggestion of each Company, so the
  * list stays short). Each choice sends its `message` as the User's words,
  * as a suggestion does.
+ *
+ * `offered` are the keys of the Companies the deployment's catalog
+ * offers (`company-catalog.ts`): only their examples are offered. With
+ * none of them, demo mode has nothing to run, and says so.
  */
-export function demoGuidedReply(companies: string[]): {
+export function demoGuidedReply(
+  companies: string[],
+  offered?: readonly string[],
+): {
   text: string;
   choices: { label: string; message: string }[];
 } {
-  const offered = companies.length
-    ? SUGGESTED.filter((example) => companies.includes(example.company))
-    : SUGGESTED.filter(
+  const runnable = offered
+    ? SUGGESTED.filter((example) => offered.includes(example.company))
+    : SUGGESTED;
+  if (!runnable.length)
+    return {
+      text: "Demo mode runs scripted examples, and none of them is for a company offered here. To ask anything in your own words, choose a model of your own.",
+      choices: [],
+    };
+  const shown = companies.length
+    ? runnable.filter((example) => companies.includes(example.company))
+    : runnable.filter(
         (example, i) =>
-          SUGGESTED.findIndex((e) => e.company === example.company) === i,
+          runnable.findIndex((e) => e.company === example.company) === i,
       );
   // An example across two Companies, when both are in the conversation.
   const across = WRITTEN.filter(
@@ -223,7 +248,7 @@ export function demoGuidedReply(companies: string[]): {
       companies.includes(example.with) &&
       companies.includes(example.company),
   );
-  const choices = [...offered, ...across].map((example) => ({
+  const choices = [...shown, ...across].map((example) => ({
     label: example.text,
     message: example.text,
   }));

@@ -49,6 +49,8 @@ import {
 } from "./agent-account-http";
 import { sessionOfAccessToken, stillSignedIn } from "./api-sessions";
 import { apiSessionCaller } from "./identity";
+import { offeredCompanies } from "./company-catalog";
+import { isLanguage, LANGUAGES } from "./language";
 import { serving, withAgentRuntime } from "./deployment";
 import openApiDocumentJson from "../openapi.json" with { type: "json" };
 import { readPublicInput } from "./public-input";
@@ -70,6 +72,7 @@ export const ROUTES = [
   { method: "GET", path: "/openapi.json", operation: "getOpenApi" },
   { method: "POST", path: "/conversations", operation: "startConversation" },
   { method: "GET", path: "/pending", operation: "listPending" },
+  { method: "GET", path: "/companies", operation: "listCompanies" },
   { method: "GET", path: "/conversations/{id}", operation: "getConversation" },
   {
     method: "POST",
@@ -255,6 +258,9 @@ async function handleV1(request: Request, cookies: CookieStore) {
       code: "forbidden",
       error: "Same-origin requests required.",
     });
+  // What this deployment offers is its configuration, the same for
+  // everyone: an app may list it before anyone signs in.
+  if (route.operation === "listCompanies") return listCompanies(url);
   const authorization = request.headers.get("authorization");
   if (route.operation === "redeemLinkCode")
     return guarded(redeemOverHttp(request));
@@ -283,6 +289,22 @@ async function handleV1(request: Request, cookies: CookieStore) {
     return serve(route, request, apiSessionCaller(request, session), cookies);
   }
   return serve(route, request, await browserCaller(request, cookies), cookies);
+}
+
+/**
+ * `GET /api/v1/companies`: the Companies the deployment's catalog offers
+ * (`company-catalog.ts`), each with the kind of task it is for in the
+ * `language` asked for (English by default). Empty when it offers none.
+ */
+function listCompanies(url: URL) {
+  const language = url.searchParams.get("language") ?? "en";
+  if (!isLanguage(language))
+    return error({
+      status: 400,
+      code: "invalid_request",
+      error: `language must be one of ${LANGUAGES.join(", ")}.`,
+    });
+  return Response.json({ companies: offeredCompanies(language) }, { headers });
 }
 
 /** A handler's answer, or 400 for a body it couldn't read. */

@@ -3,7 +3,7 @@
  * User's own words make before any model (`connect-command.ts`) reads
  * English only, so a model turn can ask for the same with this tool. The
  * model gives the Company's name alone, and the request is carried out as
- * the typed one is: the name is matched against the lab's Companies and
+ * the typed one is: the name is matched against the catalog's Companies and
  * the conversation's (`namedCommand`) and against nothing else, never made
  * into an address, and `performCommand` connects or removes it.
  *
@@ -22,7 +22,7 @@ import { performCommand, type Choice } from "./company-commands";
 import { namedCommand } from "./connect-command";
 import { companyName, MAX_CONNECTIONS, originOf } from "./connections";
 import { allowedLocalOrigins } from "./deployment";
-import { nameable } from "./lab-companies";
+import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { spokenText } from "./spoken";
 
@@ -49,15 +49,17 @@ const ADDRESS = /:\/\/|[/\\@]|^\S+\.[a-z]{2,}(?::\d+)?$/i;
  * carried out one at a time, in the order the model made them.
  */
 export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
-  const { conversation: run, lab } = turn;
-  const labNames = lab.map((c) => c.name).join(", ");
+  const { conversation: run, catalog } = turn;
+  const offered = catalog.length
+    ? `The companies offered by name are ${catalog.map((c) => c.name).join(", ")}.`
+    : "No company is offered by name here: only connected companies can be named.";
   let queue: Promise<unknown> = Promise.resolve();
   let calls = 0;
   /** What each request of this turn did, by what it asked. */
   const results = new Map<string, Record<string, unknown>>();
   const known = () => ({
-    connected: run.connections.map((c) => nameable(c, lab)),
-    lab,
+    connected: run.connections.map((c) => nameable(c, catalog)),
+    catalog,
   });
   const carryOut = async (input?: Record<string, unknown>) => {
     const { company, action = "connect" } = (input ?? {}) as {
@@ -84,7 +86,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     if (ADDRESS.test(company.trim()))
       return {
         done: false,
-        reason: `Companies are connected by name, never by an address. The lab's companies are ${labNames}. The user can connect another company by giving its address in their own message ("connect to https://…").`,
+        reason: `Companies are connected by name, never by an address. ${offered} The user can connect another company by giving its address in their own message ("connect to https://…").`,
       };
     const command = namedCommand(action, company, known());
     // The same Company twice in one turn: the User asked once, and what
@@ -111,7 +113,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     const done = await performCommand(
       run,
       command,
-      lab,
+      catalog,
       [...allowedLocalOrigins()],
       false,
     );
@@ -166,7 +168,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     };
   }
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it in any language ("conéctate con …", "connecte-toi à …", "treu …"). Give the company's name as the lab or the conversation calls it, never an address. The lab's companies are ${labNames}. Connecting reads the company's public discovery and nothing else; removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it in any language ("conéctate con …", "connecte-toi à …", "treu …"). Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else; removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {

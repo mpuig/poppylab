@@ -48,12 +48,12 @@ export async function severalTurn(
   companies: Connection[],
   at: Connection,
 ) {
-  const { scope, conversation, lab, provider } = turn;
+  const { scope, conversation, catalog, provider } = turn;
   scope.parts = newParts(
     companies.map((c) => ({
       connection: c,
       ref: companyRef(conversation, originOf(c)),
-      lab: lab.find((l) => originOf(l) === originOf(c))?.id,
+      key: catalog.find((l) => originOf(l) === originOf(c))?.key,
     })),
   );
   const parts = scope.parts;

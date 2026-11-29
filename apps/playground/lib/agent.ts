@@ -6,7 +6,11 @@
  * (`getCloudflareContext().env`) or `process.env` in Node.
  */
 import { onWorkers } from "@poppy-lab/pap-client";
-import { LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
+import {
+  labCatalog,
+  LOCAL_AGENT_ORIGIN,
+  LOCAL_COMPANY_ORIGINS,
+} from "@poppy-lab/pap-core";
 import {
   configureAgentRuntime,
   withAgentRuntime,
@@ -50,6 +54,18 @@ function parseMcpReadTools(
   }
 }
 
+/**
+ * The Companies the playground offers: the lab's five, at their local
+ * addresses when it runs on the developer's machine (Node, outside
+ * production and public mode, as the agent allows plain-HTTP local
+ * Companies), and at poppylab.dev's otherwise. Built once for each, so
+ * the agent checks each catalog once.
+ */
+const LAB_CATALOG = {
+  local: labCatalog(LOCAL_AGENT_ORIGIN),
+  deployed: labCatalog("https://poppylab.dev"),
+};
+
 /** Builds one complete request-scoped configuration from Worker or Node env. */
 export function buildPlaygroundRuntimeConfig(): AgentRuntimeConfig {
   const workers = onWorkers();
@@ -67,11 +83,15 @@ export function buildPlaygroundRuntimeConfig(): AgentRuntimeConfig {
       ? [...LOCAL_COMPANY_ORIGINS]
       : [];
   const mcpReadTools = parseMcpReadTools(str(env, "PAP_MCP_READ_TOOLS"));
+  const publicFlag = str(env, "POPPY_PUBLIC") === "true";
+  const onThisMachine =
+    !workers && process.env.NODE_ENV !== "production" && !publicFlag;
 
   return {
     agentName: AGENT_NAME,
-    publicMode: str(env, "POPPY_PUBLIC") === "true",
+    publicMode: publicFlag,
     publicOrigin,
+    companies: onThisMachine ? LAB_CATALOG.local : LAB_CATALOG.deployed,
     localOrigins,
     accountOrigins,
     trustedProxyHeader: str(env, "POPPY_TRUSTED_PROXY_HEADER"),

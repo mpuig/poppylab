@@ -29,6 +29,7 @@ import {
   serving,
 } from "@poppy-lab/pap-agent/deployment";
 import { agentName } from "@poppy-lab/pap-agent/agent";
+import { companyCatalog } from "@poppy-lab/pap-agent/company-catalog";
 import { buildPlaygroundRuntimeConfig, withAgentRuntime } from "./agent";
 
 const fakeNamespace = () => ({
@@ -97,5 +98,43 @@ describe("playground Worker runtime provider", () => {
       ]);
     });
     expect(state.importKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the lab's five Companies, at poppylab.dev's addresses when deployed and the local ones on the developer's machine", () => {
+    state.env = {
+      POPPY_PUBLIC: "true",
+      AGENT_PUBLIC_ORIGIN: "https://poppylab.dev",
+    };
+    const deployed = buildPlaygroundRuntimeConfig().companies ?? [];
+    expect(deployed.map((c) => [c.key, c.url])).toEqual([
+      ["juniper", "https://grocery-demo.poppylab.dev"],
+      ["lantern", "https://food-demo.poppylab.dev"],
+      ["harborline", "https://bank-demo.poppylab.dev"],
+      ["northwind", "https://airline-demo.poppylab.dev"],
+      ["fernwick", "https://energy-demo.poppylab.dev"],
+    ]);
+    // Every one refuses a second account in a Session (§5.4).
+    expect(deployed.every((c) => c.oneAccountPerSession)).toBe(true);
+    withAgentRuntime(() =>
+      expect(companyCatalog().map((c) => c.name)).toEqual([
+        "Juniper Market",
+        "Lantern Noodle Bar",
+        "Harborline Bank",
+        "Northwind Air",
+        "Fernwick Power & Light",
+      ]),
+    );
+
+    state.workers = false;
+    const local = buildPlaygroundRuntimeConfig().companies ?? [];
+    expect(local.map((c) => c.url)).toEqual([
+      "http://juniper.localhost:4100",
+      "http://noodles.localhost:4200",
+      "http://harbor.localhost:4300",
+      "http://northwind.localhost:4400",
+      "http://fernwick.localhost:4500",
+    ]);
+    // The same catalog each request, so the agent checks it once.
+    expect(buildPlaygroundRuntimeConfig().companies).toBe(local);
   });
 });

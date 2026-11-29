@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { connected } from "./company-fixture";
 import { connectionAt } from "./connections";
-import { labCompanies } from "./lab-companies";
+import { labCatalogFixture } from "./catalog-fixture";
 import {
   type AskModel,
   candidates,
@@ -113,7 +113,7 @@ describe("the Company a turn is for", () => {
 
 describe("the Company a message is for, among the lab's", () => {
   // The lab's own, where they are for a playground on localhost.
-  const lab = labCompanies("http://localhost:3000");
+  const lab = labCatalogFixture("http://localhost:3000");
   const at = (name: string) => lab.find((c) => c.name.startsWith(name))!;
   const juniper = at("Juniper").url;
   const lantern = at("Lantern").url;
@@ -188,7 +188,7 @@ describe("the Company a message is for, among the lab's", () => {
     async (message, origins, last, chosen) => {
       const run = companies(origins, last);
       const routed = await turnConnection(run, message, undefined, {
-        lab,
+        catalog: lab,
         ask: choosing(chosen),
       });
       expect(name(routed)).toBe(
@@ -259,7 +259,7 @@ describe("the Company a message is for, among the lab's", () => {
         expect(
           name(
             await turnConnection(companies(origins, last), message, undefined, {
-              lab,
+              catalog: lab,
               ...(ask ? { ask } : {}),
             }),
           ),
@@ -292,7 +292,7 @@ describe("the Company a message is for, among the lab's", () => {
             companies(origins, last),
             "Add a matcha ice cream and move it to Sunday lunchtime.",
             undefined,
-            { lab, example },
+            { catalog: lab, example },
           ),
         ),
       ).toBe(expected);
@@ -304,7 +304,7 @@ describe("the Company a message is for, among the lab's", () => {
     expect(
       name(
         await turnConnection(run, "my bank account", lantern, {
-          lab,
+          catalog: lab,
           example: "harborline",
           ask: choosing(harborline),
         }),
@@ -314,7 +314,7 @@ describe("the Company a message is for, among the lab's", () => {
     expect(
       name(
         await turnConnection(one, "book me a flight", undefined, {
-          lab,
+          catalog: lab,
           ask: choosing(northwind),
         }),
       ),
@@ -336,7 +336,7 @@ describe("the Company a message is for, among the lab's", () => {
       companies([harborline, lantern], lantern),
       "what's my balance?",
       undefined,
-      { lab, ask: model(async () => ` ${harborline}\n`) },
+      { catalog: lab, ask: model(async () => ` ${harborline}\n`) },
     );
     const [question] = asked;
     // §10.1: Company content is data, and the instructions say so.
@@ -369,13 +369,15 @@ describe("the Company a message is for, among the lab's", () => {
     const ask = model(async () => "unsure");
     const run = () => companies([harborline, lantern], lantern);
     expect(
-      name(await turnConnection(run(), "do it", undefined, { lab, ask })),
+      name(
+        await turnConnection(run(), "do it", undefined, { catalog: lab, ask }),
+      ),
     ).toBe("Lantern Noodle Bar");
     // Unsure, though a name is said: the model weighed it.
     expect(
       name(
         await turnConnection(run(), "what is my bank account", undefined, {
-          lab,
+          catalog: lab,
           ask,
         }),
       ),
@@ -388,7 +390,7 @@ describe("the Company a message is for, among the lab's", () => {
       run,
       "Pay my Fernwick bill from checking.",
       undefined,
-      { lab, ask: model(async () => `${fernwick} ${harborline}\n`) },
+      { catalog: lab, ask: model(async () => `${fernwick} ${harborline}\n`) },
     );
     expect(routed).toEqual({
       connection: connectionAt(run, harborline),
@@ -397,7 +399,7 @@ describe("the Company a message is for, among the lab's", () => {
     // The question says that several may be answered, and how.
     let question: { system: string } | undefined;
     await turnConnection(run, "Pay my Fernwick bill.", undefined, {
-      lab,
+      catalog: lab,
       ask: async (q) => {
         question = q;
         return "unsure";
@@ -412,7 +414,7 @@ describe("the Company a message is for, among the lab's", () => {
     const all = `${juniper} ${harborline} ${lantern} ${fernwick}`;
     expect(
       await turnConnection(four, "Pay my Fernwick bill.", undefined, {
-        lab,
+        catalog: lab,
         ask: model(async () => all),
       }),
     ).toEqual({
@@ -429,19 +431,21 @@ describe("the Company a message is for, among the lab's", () => {
     const onLantern = connectionAt(run, lantern);
     for (const message of ["yes", "yes please", "Yes!"])
       expect(
-        await turnConnection(run, message, undefined, { lab }),
+        await turnConnection(run, message, undefined, { catalog: lab }),
         message,
       ).toEqual({ connection: onLantern, fallback: true });
     // Its whole name, with no turn before to follow on from, is that one.
     const fresh = companies([lantern]);
     fresh.connections.unshift(outside);
     expect(
-      await turnConnection(fresh, "Yes Please Pay", undefined, { lab }),
+      await turnConnection(fresh, "Yes Please Pay", undefined, {
+        catalog: lab,
+      }),
     ).toEqual({ connection: outside });
     // A word it begins with is no name of it there either.
     expect(
       await turnConnection(fresh, "yes", undefined, {
-        lab,
+        catalog: lab,
         ask: model(async () => lantern),
       }),
     ).toEqual({ connection: connectionAt(fresh, lantern) });
@@ -456,15 +460,18 @@ describe("the Company a message is for, among the lab's", () => {
     const run = companies([juniper, harborline, fernwick], fernwick);
     // One of the lab's that isn't connected: connected, with nothing to ask.
     expect(
-      await turnConnection(run, "lantern", undefined, { lab, ask }),
+      await turnConnection(run, "lantern", undefined, { catalog: lab, ask }),
     ).toEqual({ connect: at("Lantern"), alone: true });
     // A connected one: that one, not the last turn's.
     expect(
-      await turnConnection(run, "Harborline", undefined, { lab, ask }),
+      await turnConnection(run, "Harborline", undefined, { catalog: lab, ask }),
     ).toEqual({ connection: connectionAt(run, harborline) });
     expect(asked).toEqual([]);
     // With more than the name, the model weighs it as before.
-    await turnConnection(run, "lantern menu please", undefined, { lab, ask });
+    await turnConnection(run, "lantern menu please", undefined, {
+      catalog: lab,
+      ask,
+    });
     expect(asked).toEqual(["model"]);
   });
 
@@ -489,7 +496,7 @@ describe("the Company a message is for, among the lab's", () => {
           companies([harborline, lantern], lantern),
           "what is my bank account",
           undefined,
-          { lab, ask: model(answer), timeout: 20 },
+          { catalog: lab, ask: model(answer), timeout: 20 },
         ),
       ),
     ).toBe("Harborline Bank");

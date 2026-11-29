@@ -164,6 +164,11 @@ export const conversationOperations = {
     path: "/pending",
     operationId: "listPending",
   }),
+  listCompanies: defineOperation({
+    method: "GET",
+    path: "/companies",
+    operationId: "listCompanies",
+  }),
   sendMessage: defineOperation({
     method: "POST",
     path: "/conversations/{id}/messages",

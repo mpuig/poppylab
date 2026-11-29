@@ -138,6 +138,32 @@ export default tseslint.config(
     },
   },
   {
+    // The agent's core offers the Companies a channel configures
+    // (`companies`, `company-catalog.ts`), never the lab's own list. Only
+    // its tests and their fixtures read the lab's, as the playground does.
+    files: ["packages/pap-agent/src/**/*.ts"],
+    ignores: [
+      "packages/pap-agent/src/**/*.test.ts",
+      "packages/pap-agent/src/**/*-fixture.ts",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: restrictedSiblingPackageImportPatterns,
+          paths: [
+            {
+              name: "@poppy-lab/pap-core",
+              importNames: ["labSites", "labCatalog"],
+              message:
+                "pap-agent reads the configured catalog (companyCatalog in company-catalog.ts), never the lab's list: a channel passes it as `companies`.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: [
       "packages/pap-agent/src/api-http.ts",
       "packages/pap-agent/src/agent-account-http.ts",

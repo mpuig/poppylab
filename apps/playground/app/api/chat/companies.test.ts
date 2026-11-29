@@ -407,7 +407,7 @@ describe("a conversation with no Company", () => {
     const turn = await say("What can you do?", modelled);
     expect(turn.status).toBe(200);
     expect(turn.answer).toMatchObject({
-      text: "This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air or Fernwick Power & Light from the lab, or give me another company's address.",
+      text: "This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air or Fernwick Power & Light, or give me another company's address.",
       mode: "own",
       signedIn: false,
       operations: [],
