@@ -510,6 +510,15 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
+              29 November 2026: a conversation started with a{" "}
+              <code>company</code> that can&apos;t be connected (422{" "}
+              <code>discovery_failed</code>, or 409) is no longer kept: it
+              isn&apos;t in the list and takes none of the five places. Saving a
+              standing instruction while other saves of it keep coming between
+              is answered 409 <code>instruction_conflict</code>: nothing was
+              saved, and sending it again works.
+            </p>
+            <p>
               29 November 2026: standing instructions are kept by the agent for
               the Company account they were set for, read and set with{" "}
               <code>GET</code> and <code>PUT</code>{" "}
