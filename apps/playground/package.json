@@ -12,6 +12,7 @@
     "e2e": "playwright test -c e2e",
     "lint": "eslint .",
     "build:worker": "node scripts/build-worker.mjs",
+    "check:worker-size": "node scripts/check-worker-size.mjs",
     "preview:worker": "wrangler dev --port 8788",
     "deploy:worker": "OPEN_NEXT_DEPLOY=true wrangler deploy"
   },
