@@ -105,7 +105,7 @@ const coverGroups = [
       ],
       [
         "Sessions and DPoP.",
-        "A delegated ES256 Poppy-Session header on every request, DPoP-bound access tokens, refresh with the same DPoP key, and revocation.",
+        "A delegated ES256 Poppy-Session header on every request, DPoP-bound access tokens, refresh with the same DPoP key, and revocation. A Session holds one account: a token for another one, or a Session that has ended, gets session_ended.",
         "§5",
       ],
       [
@@ -165,8 +165,8 @@ const coverGroups = [
       ],
       [
         "Agent approvals.",
-        'Under a standing instruction set for one Company, Iris approves within its limits with approver="agent". Harborline declines agent approvals for payments and transfers.',
-        "Operations §6",
+        'Under a standing instruction set for one Company and the account signed in there, Iris approves within its limits with approver="agent". Harborline declines agent approvals for payments and transfers.',
+        "Operations §5–6",
       ],
       [
         "Conversations, streaming and handoff.",

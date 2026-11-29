@@ -512,7 +512,7 @@ export const ERROR_CODES = [
   [
     "proposal_expired",
     "410",
-    "The proposal passed `expiresAt` or was already decided. Nothing was submitted; ask for the change again.",
+    "The proposal passed `expiresAt`, was already decided, or its approval was sent and its outcome is unknown. Nothing was submitted. For an expired one, ask for the change again; for an unknown outcome, check with the Company first.",
   ],
   [
     "last_passkey",
@@ -543,7 +543,7 @@ export const ERROR_CODES = [
   [
     "proposals_full",
     "409",
-    "Every proposal kept for that Company is an approval already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry those approvals, or say on their cards whether they were done once checked with the Company; for something new, start a new conversation.",
+    'All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can\'t be kept for approval. Nothing was done. Once the person has checked with the Company, send their word as a message ("it was done", "it wasn\'t done") to settle one; for something new, start a new conversation.',
   ],
 ] as const;
 

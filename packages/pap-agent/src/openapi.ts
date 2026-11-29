@@ -303,7 +303,7 @@ function buildSchemas(): Record<string, Schema> {
       answerInputSchema,
       {
         description:
-          "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision; `signin` tells the client to call `POST /api/v1/conversations/{id}/sign-ins`; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
+          "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
         oneOfByKey: {
           company: "Selects an already-connected Company by origin.",
           together:
@@ -313,7 +313,7 @@ function buildSchemas(): Record<string, Schema> {
           keep: "Keeps the listed Company origins: the answer to the agent's question whether to remove them, or to remove one to make room for another.",
           swap: {
             description:
-              "At a conversation that holds as many Companies as it can, removes `remove` and connects `connect` in its place; without `remove`, the agent asks which one to remove. `connect` is one of the lab's Companies, or the address the user typed that the agent asked about.",
+              "The answer to the agent asking to make room: at a conversation that holds as many Companies as it can (six), removes `remove` and connects `connect` in its place. Without `remove`, the agent asks which one to remove, or connects `connect` at once if there is room by then. `connect` is one of the lab's Companies, or the address the user typed that the agent asked about.",
             properties: {
               connect: "Origin URL of the Company to connect.",
               remove: "Origin URL of the connected Company to remove for it.",
@@ -323,7 +323,8 @@ function buildSchemas(): Record<string, Schema> {
           approve: "Approves the referenced proposal.",
           decline: "Declines the referenced proposal.",
           signin: {
-            description: "Prompts the client to start a Company sign-in flow.",
+            description:
+              "Starts a sign-in at that Company: the turn's `TurnResult.signIn` carries what to open.",
             properties: {
               company: "Origin URL of the Company to sign in to.",
               access: "Permission level to request (`read` or `write`).",
@@ -354,7 +355,7 @@ function buildSchemas(): Record<string, Schema> {
         ),
       },
       ["label", "answer"],
-      'A quick-reply button attached to an agent message. Render `label` and submit `answer` verbatim. The user may also answer the question in words with `sendMessage` ("yes", "no", "approve the Lantern one"): the agent\'s code, never a model, reads a short answer to the question just asked, and any other message drops the question.',
+      'A quick-reply button attached to an agent message. Render `label` and submit `answer` verbatim. The user may also answer the question in words with `sendMessage` ("yes", "no", "approve the Lantern one"), in English, Spanish, Catalan or French: the agent\'s code, never a model, reads a short answer to the question just asked, and any other message drops the question. A message with a question mark is never an answer. A decision in so many words on a waiting proposal is read with no question open too, but approves only a revision the user was shown; other terms are shown and asked about first.',
     ),
     AgentStep: object(
       {
@@ -429,7 +430,7 @@ function buildSchemas(): Record<string, Schema> {
           type: "string",
           enum: ["proposal", "signin", "question"],
           description:
-            "`proposal`: a Company holds a change for the user's approval. `signin`: a Company sign-in to finish or to do again. `question`: the agent asked, and the user's next message or a quick reply answers.",
+            "`proposal`: a Company holds a change for the user's approval, or an approval was sent and its outcome is unknown, for the user to check with the Company. `signin`: a Company sign-in to finish or to do again. `question`: the agent asked, and the user's next message or a quick reply answers.",
         },
         company: ref("CompanyRef", "Company it is at, when it is at one."),
         text: str(
@@ -535,7 +536,7 @@ function buildSchemas(): Record<string, Schema> {
         ),
         companies: array(
           ref("CompanyState"),
-          "Currently connected Companies (up to 3).",
+          "Currently connected Companies (up to 6).",
         ),
         removed: array(
           ref("CompanyRef"),
@@ -684,7 +685,7 @@ function buildSchemas(): Record<string, Schema> {
         },
       },
       ["company", "maxCents", "currency", "status"],
-      "The user's standing instruction at one Company: the agent approves exchanges there up to the limit, with approver `agent`, only for the Company account it was set for.",
+      "The user's standing instruction at one Company: the agent approves exchanges there up to the limit, with approver `agent`, only for the Company account it was set for, at most 5 an hour and at most 3 times the limit in total over that hour. These approvals are made for the conversation the playground's page has open; no `/api/v1` request makes one, so through this API alone a proposal waits for the user.",
     ),
     StandingInstructions: object(
       {
@@ -1052,7 +1053,7 @@ const turnResponses = (done: string) => ({
   ...errors,
   "409": {
     description:
-      "Another request holds the conversation (`busy`), or the Company proposed a change while every proposal kept for it is an approval whose outcome is unknown (`proposals_full`: nothing was kept or done; retry those approvals, or say whether they were done once checked with the Company).",
+      'Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Once the user has checked with the Company, send their word as a message ("it was done", "it wasn\'t done") to settle one; for something new, start a new conversation.',
     ...json(ref("Error")),
   },
 });
@@ -1061,7 +1062,7 @@ const tags = [
   {
     name: "Conversations",
     description:
-      "Create and interact with conversations across up to three connected Companies. Each turn returns newly added messages alongside the updated `ConversationState`.",
+      "Create and interact with conversations across up to six connected Companies. Each turn returns newly added messages alongside the updated `ConversationState`.",
   },
   {
     name: "Company sign-ins",
@@ -1160,7 +1161,7 @@ export function openApiDocument() {
           operationId: "listPending",
           summary: "List what waits for the user",
           description:
-            "Lists everything that waits for the user across their running conversations, newest conversation first: proposals to approve or decline, sign-ins to finish or do again, and questions the agent asked. For an inbox: open the item's `conversation` to act on it there. Ended conversations, and decided, answered or expired items, are left out.",
+            "Lists everything that waits for the user across their running conversations, newest conversation first: proposals to approve or decline, approvals whose outcome is unknown to check, sign-ins to finish or do again, and questions the agent asked. For an inbox: open the item's `conversation` to act on it there. Ended conversations, and decided, answered or expired items, are left out.",
           responses: {
             "200": {
               description: "What waits, possibly nothing.",
@@ -1203,7 +1204,7 @@ export function openApiDocument() {
           operationId: "sendMessage",
           summary: "Send a message",
           description:
-            "Submits a user message and runs one agent turn. If `company` is omitted in a multi-company conversation, the agent routes automatically or replies with disambiguation `choices`.",
+            "Submits a user message and runs one agent turn. If `company` is omitted in a multi-company conversation, the agent routes automatically or replies with disambiguation `choices`. A turn asks at most three Companies. When the model chose one and the request's words fit only another, the agent asks first whether to look there too (a `together` choice).",
           parameters: pathParameters(
             conversationOperations.sendMessage.parameters,
             { id: "Conversation ID." },
@@ -1280,7 +1281,7 @@ export function openApiDocument() {
             },
             "410": {
               description:
-                "The conversation has ended (`conversation_ended`), or the proposal expired or was already decided (`proposal_expired`).",
+                "The conversation has ended (`conversation_ended`), or the proposal expired or no longer waits for a decision (`proposal_expired`): it was already decided, or its approval was sent and its outcome is unknown.",
               ...json(ref("Error")),
             },
           },

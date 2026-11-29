@@ -303,7 +303,7 @@ SHA-256 of the bytes each `url` returns equals that entry's `digest`.
 
 ### The conversation endpoint
 
-- Decide whether a model sits behind it. Lantern's Company Agent is about 640
+- Decide whether a model sits behind it. Lantern's Company Agent is about 650
   lines of deterministic code. A model behind a public endpoint lets anyone
   spend your money signed out, so rate-limit and budget it.
 - Answer every request ID once. A retry to the same path with the same body gets
@@ -433,6 +433,11 @@ Four rules hold it up:
 - **Record who approved.** Store `approver` (`"user"` or `"agent"`),
   `input_type` and the agent's `reference` with the change, so your support
   staff can answer "who agreed to this?".
+
+Propose nothing for a request that changes nothing, such as moving an order to
+the slot it already has: the user would be asked to approve a no-op. The lab's
+Companies answer one with `400 {"error": "no_change"}` and a `message` saying
+what is already so.
 
 If you refuse a valid approval for your own reasons, answer
 `403 {"error": "approval_declined"}` with the operation ID, the revision and,

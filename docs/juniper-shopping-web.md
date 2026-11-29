@@ -18,6 +18,8 @@ Both routes require a live, separate customer browser session and exact Origin. 
 
 The basket's version increments on each website basket save; this invalidates pending basket edits and checkout proposals. Delivery has its own version for day/items; either kind of website delivery change invalidates old agent day/items proposals. Date proposals now capture `delivery_version`, preventing a change-away-and-back (ABA) from making an old proposal valid again. Legacy pending day proposals without that version fail closed and need fresh terms; old records are not silently rewritten.
 
+The agent's own tools for the same records follow the same rules from the other side. `propose_delivery_change` and `propose_delivery_item_quantity` declare `x-poppy-change-scope: "recurring"`: they change every week's delivery, and there is no change for a single week. A proposal that changes nothing (the day the delivery is on already, or a quantity the basket or delivery has already) answers `400 no_change` and records no Operation.
+
 Conversely, an approved agent change makes an older website draft stale. Unrelated profile, basket and recurring configuration versions remain separate. Confirmed retries do not apply a second mutation. Existing orders are never rewritten and no new order is created by these website edits.
 
 ## Evidence and limits

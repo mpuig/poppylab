@@ -240,7 +240,12 @@ request.userVerificationPreference = .required`)}
             <p>
               A conversation starts empty or with one Company, named by its
               origin, connected signed out. It belongs to the account, so the
-              playground in a browser signed in to it shows the same one.
+              playground in a browser signed in to it shows the same one. An
+              account has at most five conversations running: starting another
+              ends the oldest one that isn&apos;t answering a request, which
+              stays readable. When every one is answering a request, nothing is
+              started or ended and the answer is 409{" "}
+              <code>too_many_conversations</code>.
             </p>
             {example("startConversation")}
             <p>
@@ -263,22 +268,27 @@ request.userVerificationPreference = .required`)}
               A message can carry <code>choices</code>. Show each{" "}
               <code>label</code> as a button, and when it is pressed send its{" "}
               <code>answer</code> to {ref("answerChoice", "answers")}, never the
-              label as a message. A <code>signin</code> answer is the app&apos;s
-              to carry out: ask for a sign-in link (below) for that Company and
-              access instead.
+              label as a message. A <code>signin</code> answer starts that
+              Company&apos;s sign-in at once: the result carries{" "}
+              <code>signIn</code> with a sign-in link, to open as below.
             </p>
             {example("answerChoice")}
             <p>
               The person can also answer the agent&apos;s question in words.
               Send them as a message: &quot;yes&quot;, &quot;no&quot;,
-              &quot;approve the Lantern one&quot;. The agent&apos;s code, never
-              the model, reads a short answer to the question just asked; any
-              other message drops the question and goes on as a message. A voice
-              client sends a spoken &quot;yes&quot; the same way, as text. A yes
-              to a sign-in, in words or with its <code>signin</code> choice,
-              starts it at once: the turn&apos;s result carries{" "}
-              <code>signIn</code> with the Company&apos;s page, to open as you
-              would a sign-in link.
+              &quot;approve the Lantern one&quot;, in English, Spanish, Catalan
+              or French. The agent&apos;s code, never the model, reads a short
+              answer to the question just asked; any other message drops the
+              question and goes on as a message, and a message with a question
+              mark is never an answer. A decision on a waiting proposal in so
+              many words counts with no question open too, but approves only
+              terms the person was shown: other terms are shown and asked about
+              first. A voice client sends a spoken &quot;yes&quot; the same way,
+              as text. A yes to a sign-in, in words or with its{" "}
+              <code>signin</code> choice, starts it at once: the turn&apos;s
+              result carries <code>signIn</code>, the same <code>url</code>,{" "}
+              <code>expiresAt</code> and <code>endUrl</code> a sign-in link has,
+              to open as below.
             </p>
 
             <h2 id="voice">Hear the answer as it is written</h2>
@@ -390,8 +400,7 @@ session.start()`)}
               for the person: the message asks, with a <code>resume</code>{" "}
               choice, and the agent sends nothing until they press it or say
               &quot;yes&quot; within 30 minutes. The proposal the request brings
-              then waits for the person&apos;s approval, unless their standing
-              instruction approves it within its limits, as it would any other.
+              then waits for the person&apos;s approval, as any other does.
             </p>
 
             <h2 id="proposals">Proposals and decisions</h2>
@@ -415,6 +424,42 @@ session.start()`)}
               <code>proposal_expired</code>.
             </p>
             <p>
+              When an approval was sent and no clear answer came back, its
+              outcome is unknown: the proposal&apos;s <code>state</code> is{" "}
+              <code>uncertain</code>, and it may have been performed. It stays
+              in the inbox, to check, and the decision request refuses it (410{" "}
+              <code>proposal_expired</code>). Once the person has checked with
+              the Company, send their word as a message: &quot;it was done&quot;
+              or &quot;it wasn&apos;t done&quot;, while no question of the
+              agent&apos;s is open, and with the Company&apos;s{" "}
+              <code>company</code> when more than one Company has one. It is
+              recorded as the person&apos;s word, and nothing is sent to the
+              Company. The agent keeps 20 proposals for each Company and never
+              drops one whose outcome is unknown, so when all 20 are, a turn
+              that brings another is refused with 409{" "}
+              <code>proposals_full</code>.
+            </p>
+            <p>
+              A person can set a standing instruction for a Company: a limit up
+              to which the agent approves exchanges there itself, for the
+              Company account they are signed in with. Read and set them with{" "}
+              {ref(
+                "getStandingInstructions",
+                "GET /conversations/{id}/standing-instructions",
+              )}{" "}
+              and{" "}
+              {ref(
+                "putStandingInstruction",
+                "PUT /conversations/{id}/standing-instructions",
+              )}
+              ; setting one needs a sign-in there. After a sign-in that
+              isn&apos;t shown to be the same account, an instruction is off
+              until the person confirms it with the same limit. The agent makes
+              these approvals today only for the conversation open in the
+              playground&apos;s page: through the API alone, a proposal waits
+              for the person.
+            </p>
+            <p>
               The agent also asks about each proposal in the conversation, in
               its own words from the terms: a message with an approve and a
               decline among its <code>choices</code>, whose <code>spoken</code>{" "}
@@ -428,8 +473,9 @@ session.start()`)}
               <code>proposals</code>: show the proposal&apos;s card after that
               message, and leave it there once it is decided. For a badge or an
               inbox, list what waits for the person in all their conversations:
-              proposals, sign-ins to finish, and the agent&apos;s open
-              questions, each with its conversation to open.
+              proposals, approvals whose outcome is unknown, sign-ins to finish,
+              and the agent&apos;s open questions, each with its conversation to
+              open.
             </p>
             {example("listPending")}
 
@@ -462,6 +508,26 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              29 November 2026: standing instructions are kept by the agent for
+              the Company account they were set for, read and set with{" "}
+              <code>GET</code> and <code>PUT</code>{" "}
+              <code>/conversations/{"{id}"}/standing-instructions</code>.
+              Starting a sixth running conversation when none can end is refused
+              with 409 <code>too_many_conversations</code>, and a turn with 20
+              unknown outcomes at one Company with 409{" "}
+              <code>proposals_full</code>. A <code>signin</code> choice, or a
+              yes to a sign-in in words, starts it, and the result carries{" "}
+              <code>signIn</code>. A new <code>together</code> answer looks at
+              another Company too, and the inbox lists the agent&apos;s
+              questions whether to connect a Company or look at another one too.
+            </p>
+            <p>
+              28 November 2026: a conversation holds up to six Companies. At
+              six, connecting another asks which to remove, with a{" "}
+              <code>swap</code> answer, and each item of the inbox is in its
+              conversation&apos;s language.
+            </p>
             <p>
               28 November 2026: adding a passkey, removing one and asking for a
               link code need a step-up. Until an app sends{" "}

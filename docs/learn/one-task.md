@@ -251,7 +251,9 @@ An existing public API only gains the Session header check.
 ## 5. Ask the user for access
 
 To read and change the order, the agent asks for `orders:read` and
-`orders:write`. It pushes the request first
+`orders:write`. An agent may ask for the read scope alone first and for both
+once a change needs them, as Iris does; this is the request with both. It
+pushes the request first
 ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126), which Lantern offers), so
 the parameters never travel in a URL:
 
@@ -375,7 +377,8 @@ replaces it and the old approval no longer applies.
 The agent shows the terms and asks the user. The model can read and explain
 them but can't approve them. In Iris the user approves with the card's button,
 or in words in the chat ("approve"), which fixed rules read from the user's own
-message; nothing the model or Lantern writes counts as an approval.
+message and apply only to terms the user was shown; nothing the model or
+Lantern writes counts as an approval.
 
 The agent resends the identical request with the approval:
 
