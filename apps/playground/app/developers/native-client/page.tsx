@@ -349,6 +349,16 @@ for try await line in bytes.lines where line.hasPrefix("data: ") {
 
             <h2 id="company">Connect a Company</h2>
             <p>
+              The Companies the deployment offers by name are in{" "}
+              {ref("listCompanies", "GET /companies")}, with no sign-in: each
+              one&apos;s <code>url</code>, <code>name</code> and{" "}
+              <code>area</code>, the kind of task it is for, in the{" "}
+              <code>language</code> asked for. The person can name one of them
+              in a message (&quot;connect with the bank&quot;), and connect any
+              other Company by its address. A deployment that offers none
+              answers an empty list.
+            </p>
+            <p>
               The person signs in on the Company&apos;s own page; the agent
               never sees a password. Ask for a sign-in link with the
               Company&apos;s origin and the access it needs, <code>read</code>{" "}
@@ -419,24 +429,45 @@ session.start()`)}
               performed: the decision is refused with 409{" "}
               <code>terms_changed</code>, and the proposal comes back with a new
               revision, as <code>proposal.replaced</code> on the events, which
-              waits for the person again. A proposal past its{" "}
-              <code>expiresAt</code> or already decided is refused with 410{" "}
-              <code>proposal_expired</code>.
+              waits for the person again. A decision on a revision that
+              isn&apos;t the current one gets the same answer: read the
+              conversation again and show the terms as they are. A decision is
+              never made twice: on a proposal already decided or answered, it is
+              refused with 409 <code>outcome_known</code> and nothing is sent,
+              so an app that sends a decision again after losing its answer
+              learns how it ended, and must not ask for the change again. Only a
+              proposal past its <code>expiresAt</code> is refused with 410{" "}
+              <code>proposal_expired</code>, the one answer that means asking
+              for the change again. Once it was performed, the proposal says who
+              approved it in <code>approvedBy</code>: the person, or the agent
+              on their standing instruction.
             </p>
             <p>
               When an approval was sent and no clear answer came back, its
               outcome is unknown: the proposal&apos;s <code>state</code> is{" "}
               <code>uncertain</code>, and it may have been performed. It stays
-              in the inbox, to check, and the decision request refuses it (410{" "}
-              <code>proposal_expired</code>). Once the person has checked with
-              the Company, send their word as a message: &quot;it was done&quot;
-              or &quot;it wasn&apos;t done&quot;, while no question of the
-              agent&apos;s is open, and with the Company&apos;s{" "}
-              <code>company</code> when more than one Company has one. It is
-              recorded as the person&apos;s word, and nothing is sent to the
-              Company. The agent keeps 20 proposals for each Company and never
-              drops one whose outcome is unknown, so when all 20 are, a turn
-              that brings another is refused with 409{" "}
+              in the inbox, to check. It can&apos;t be approved again or
+              declined (409 <code>outcome_unknown</code>), and asking for the
+              change again could make it twice. Offer the person the two ways
+              out, with the same decision request: <code>retry</code> resends
+              that same approval, which the Company performs at most once;{" "}
+              <code>settle</code>, with <code>outcome</code> <code>done</code>{" "}
+              or <code>not_done</code>, records what they found when they
+              checked with the Company, and sends nothing. A settled proposal
+              carries <code>userSaid</code>: <code>done</code> leaves it{" "}
+              <code>succeeded</code>, <code>not_done</code> <code>expired</code>
+              , and on the events either is <code>proposal.updated</code>, never{" "}
+              <code>proposal.expired</code>. Either decision on an outcome that
+              is already known is refused with 409 <code>outcome_known</code>,
+              and a <code>retry</code> with no approval out with 409{" "}
+              <code>nothing_to_retry</code>. The person can also say it in a
+              message, &quot;it was done&quot; or &quot;it wasn&apos;t
+              done&quot;, while no question of the agent&apos;s is open. When
+              more than one outcome is unknown, the agent names them and asks
+              which change they checked; with a model, their answer in their own
+              words records it. The agent keeps 20 proposals for each Company
+              and never drops one whose outcome is unknown, so when all 20 are,
+              a turn that brings another is refused with 409{" "}
               <code>proposals_full</code>.
             </p>
             <p>
@@ -510,13 +541,37 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
-              29 November 2026: a conversation started with a{" "}
-              <code>company</code> that can&apos;t be connected (422{" "}
-              <code>discovery_failed</code>, or 409) is no longer kept: it
-              isn&apos;t in the list and takes none of the five places. Saving a
-              standing instruction while other saves of it keep coming between
-              is answered 409 <code>instruction_conflict</code>: nothing was
-              saved, and sending it again works.
+              29 November 2026, later still:{" "}
+              {ref("listCompanies", "GET /companies")} lists the Companies the
+              deployment offers by name. Which ones it offers is now the
+              deployment&apos;s configuration, and the agent&apos;s own lines
+              name them as its own (&quot;I can connect …&quot;) rather than as
+              the lab&apos;s. A conversation started with a <code>company</code>{" "}
+              that can&apos;t be connected (422 <code>discovery_failed</code>,
+              or 409) is no longer kept: it isn&apos;t in the list and takes
+              none of the five places. Saving a standing instruction while other
+              saves of it keep coming between is answered 409{" "}
+              <code>instruction_conflict</code>: nothing was saved, and sending
+              it again works.
+            </p>
+            <p>
+              29 November 2026, later: an approval whose outcome is unknown is
+              decided with <code>retry</code> or <code>settle</code> (with{" "}
+              <code>outcome</code>); approving or declining one is refused with
+              409 <code>outcome_unknown</code>, no longer 410{" "}
+              <code>proposal_expired</code>, and a retry or settle of a known
+              outcome with 409 <code>outcome_known</code>. Approving or
+              declining a proposal already decided or answered is refused with
+              409 <code>outcome_known</code> too; 410{" "}
+              <code>proposal_expired</code> is now only for terms that ran out.
+              A retry with no approval out is 409 <code>nothing_to_retry</code>,
+              a decision on a revision that isn&apos;t the current one 409{" "}
+              <code>terms_changed</code>, and on an unknown proposal 404{" "}
+              <code>proposal_not_found</code> (all three were 400). A proposal
+              carries <code>approvedBy</code> once performed and{" "}
+              <code>userSaid</code> once settled, and a settle as not done is{" "}
+              <code>proposal.updated</code> on the events, no longer{" "}
+              <code>proposal.expired</code>.
             </p>
             <p>
               29 November 2026: standing instructions are kept by the agent for

@@ -58,17 +58,17 @@ export type Part = {
 };
 
 /**
- * The key a Company's tools are named with: the lab's own key for it
+ * The key a Company's tools are named with: the catalog's key for it
  * ("harborline"), or the start of its name in plain letters. Each is the
  * turn's only one: a second Company of the same name gets a number.
  */
 export function toolKeys(
-  companies: ReadonlyArray<{ name: string; lab?: string | undefined }>,
+  companies: ReadonlyArray<{ name: string; key?: string | undefined }>,
 ) {
   const keys: string[] = [];
   for (const company of companies) {
     const base =
-      company.lab ??
+      company.key ??
       (company.name
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "_")
@@ -90,11 +90,11 @@ export function newParts(
   companies: ReadonlyArray<{
     connection: Connection;
     ref: CompanyRef;
-    lab?: string | undefined;
+    key?: string | undefined;
   }>,
 ): Part[] {
   const keys = toolKeys(
-    companies.map((c) => ({ name: c.ref.name, lab: c.lab })),
+    companies.map((c) => ({ name: c.ref.name, key: c.key })),
   );
   return companies.map((c, i) => ({
     connection: c.connection,

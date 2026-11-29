@@ -4,16 +4,16 @@ import { connected } from "./company-fixture";
 import {
   answeredByArea,
   areasOf,
-  labTopicFit,
+  catalogTopicFit,
   topicFit,
 } from "./company-topics";
 import { connectionAt } from "./connections";
-import { labCompanies } from "./lab-companies";
+import { labCatalogFixture } from "./catalog-fixture";
 import { type AskModel, offeredTools, turnConnection } from "./routing";
 import type { Connection, Run } from "./runtime";
 import { recordOwn, recordTurn } from "./transcript";
 
-const lab = labCompanies("http://localhost:3000");
+const lab = labCatalogFixture("http://localhost:3000");
 const at = (name: string) => lab.find((c) => c.name.startsWith(name))!;
 const juniper = at("Juniper");
 const lantern = at("Lantern");
@@ -192,7 +192,7 @@ describe("what a message is about, against what each Company publishes", () => {
       expect(
         said(
           await turnConnection(run, message, undefined, {
-            lab,
+            catalog: lab,
             ...(ask ? { ask, timeout: 20 } : {}),
           }),
         ),
@@ -217,9 +217,9 @@ describe("what a message is about, against what each Company publishes", () => {
     ["¿Cuándo hacéis la entrega?", [juniper, lantern]],
   ])("asks about %j when several of them fit", async (message, sites) => {
     const run = conversation(sites);
-    expect(said(await turnConnection(run, message, undefined, { lab }))).toBe(
-      `ask both: ${sites.map((s) => s.name).join(", ")}`,
-    );
+    expect(
+      said(await turnConnection(run, message, undefined, { catalog: lab })),
+    ).toBe(`ask both: ${sites.map((s) => s.name).join(", ")}`);
   });
 
   it("takes several Companies for a task only from the model's answer", async () => {
@@ -227,7 +227,7 @@ describe("what a message is about, against what each Company publishes", () => {
     const message = "¿me llega para pagar la luz?";
     // The model says the task needs both: both, the last one's turn.
     const both = await turnConnection(conversation(sites), message, undefined, {
-      lab,
+      catalog: lab,
       ask: async () => `${fernwick.url} ${harborline.url}`,
     });
     expect(both).toHaveProperty("also");
@@ -239,7 +239,7 @@ describe("what a message is about, against what each Company publishes", () => {
     ])
       expect(
         await turnConnection(conversation(sites), message, undefined, {
-          lab,
+          catalog: lab,
           ...(ask ? { ask } : {}),
         }),
       ).not.toHaveProperty("also");
@@ -265,7 +265,7 @@ describe("what a message is about, against what each Company publishes", () => {
         conversation(sites),
         message,
         undefined,
-        { lab, ask: async () => picked.url },
+        { catalog: lab, ask: async () => picked.url },
       );
       expect(routed).not.toHaveProperty("also");
       expect(routed).not.toHaveProperty("connection");
@@ -287,7 +287,7 @@ describe("what a message is about, against what each Company publishes", () => {
         conversation(sites),
         message,
         undefined,
-        { lab, ask: async () => picked.url },
+        { catalog: lab, ask: async () => picked.url },
       );
       expect(Object.keys(routed)).toEqual(["connection"]);
       expect(routed).toHaveProperty("connection.url", picked.url);
@@ -300,11 +300,13 @@ describe("what a message is about, against what each Company publishes", () => {
       "How much do I owe for electricity, and is my balance enough?";
     const ask = async () => fernwick.url;
     expect(
-      await turnConnection(run, message, undefined, { lab, ask }),
+      await turnConnection(run, message, undefined, { catalog: lab, ask }),
     ).toHaveProperty("suggest");
     run.notAlso = [harborline.url];
     expect(
-      said(await turnConnection(run, message, undefined, { lab, ask })),
+      said(
+        await turnConnection(run, message, undefined, { catalog: lab, ask }),
+      ),
     ).toBe("Fernwick Power & Light");
   });
 
@@ -326,7 +328,7 @@ describe("what a message is about, against what each Company publishes", () => {
       "Book a table for dinner from the menu",
     ]) {
       const routed = await turnConnection(run, message, undefined, {
-        lab,
+        catalog: lab,
         ask: async () => lantern.url,
       });
       // Not added, and not asked about either: its own words name no
@@ -354,7 +356,7 @@ describe("what a message is about, against what each Company publishes", () => {
     ])
       expect(
         await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
-          lab,
+          catalog: lab,
           ...(ask ? { ask } : {}),
         }),
       ).toEqual({ connection: bank, also: [power] });
@@ -362,7 +364,7 @@ describe("what a message is about, against what each Company publishes", () => {
     expect(
       said(
         await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
-          lab,
+          catalog: lab,
           ask: async () => "unsure",
         }),
       ),
@@ -376,7 +378,7 @@ describe("what a message is about, against what each Company publishes", () => {
     ])
       for (const ask of [undefined, async () => "unsure"]) {
         const routed = await turnConnection(run, message, undefined, {
-          lab,
+          catalog: lab,
           ...(ask ? { ask } : {}),
         });
         expect(routed, message).not.toHaveProperty("also");
@@ -384,13 +386,15 @@ describe("what a message is about, against what each Company publishes", () => {
     // Words of another Company's, or its name, leave the task.
     expect(
       said(
-        await turnConnection(run, "what's on the menu?", undefined, { lab }),
+        await turnConnection(run, "what's on the menu?", undefined, {
+          catalog: lab,
+        }),
       ),
     ).toBe("Lantern Noodle Bar");
     expect(
       said(
         await turnConnection(run, "and at Lantern?", undefined, {
-          lab,
+          catalog: lab,
           ask: async () => lantern.url,
         }),
       ),
@@ -421,7 +425,7 @@ describe("what a message is about, against what each Company publishes", () => {
               conversation(sites, northwind),
               message,
               undefined,
-              { lab, ...(ask ? { ask } : {}) },
+              { catalog: lab, ...(ask ? { ask } : {}) },
             ),
           ),
           message,
@@ -439,7 +443,7 @@ describe("what a message is about, against what each Company publishes", () => {
             conversation(sites, northwind),
             message,
             undefined,
-            { lab, ask: async () => "unsure" },
+            { catalog: lab, ask: async () => "unsure" },
           ),
         ),
       ).toBe("Northwind Air");
@@ -457,7 +461,7 @@ describe("what a message is about, against what each Company publishes", () => {
       ["quant val la factura de la llum?", "Fernwick Power & Light"],
     ] as const)
       expect(
-        said(await turnConnection(none, message, undefined, { lab })),
+        said(await turnConnection(none, message, undefined, { catalog: lab })),
       ).toBe(`offer ${expected}`);
     // Words several could have, or none's: the User is asked as before.
     for (const message of [
@@ -466,7 +470,7 @@ describe("what a message is about, against what each Company publishes", () => {
       "¿Qué tengo pendiente?",
     ])
       expect(
-        said(await turnConnection(none, message, undefined, { lab })),
+        said(await turnConnection(none, message, undefined, { catalog: lab })),
       ).toBe("ask none: ");
     // Nothing of it without the lab's list: no other Company is guessed.
     expect(
@@ -483,17 +487,17 @@ describe("what a message is about, against what each Company publishes", () => {
       ["the northwnd", "Northwind Air"],
     ] as const)
       expect(
-        said(await turnConnection(none, message, undefined, { lab })),
+        said(await turnConnection(none, message, undefined, { catalog: lab })),
       ).toBe(`offer ${expected}`);
     // A connected one is asked about too: a typo is a guess.
     const run = conversation([juniper, lantern]);
-    expect(said(await turnConnection(run, "junipr", undefined, { lab }))).toBe(
-      "offer Juniper Market",
-    );
+    expect(
+      said(await turnConnection(run, "junipr", undefined, { catalog: lab })),
+    ).toBe("offer Juniper Market");
     // Far from every name, or a plain word: no typo of any.
     for (const message of ["jupiter", "bank", "lights", "hello there"])
       expect(
-        said(await turnConnection(none, message, undefined, { lab })),
+        said(await turnConnection(none, message, undefined, { catalog: lab })),
       ).not.toMatch(/^offer/);
     // A short name is too near plain words: "strip" is no "Stripe".
     const stripe = conversation([lantern]);
@@ -501,7 +505,9 @@ describe("what a message is about, against what each Company publishes", () => {
     stripe.connections.push(outside);
     for (const message of ["strip", "strike"])
       expect(
-        said(await turnConnection(stripe, message, undefined, { lab })),
+        said(
+          await turnConnection(stripe, message, undefined, { catalog: lab }),
+        ),
       ).not.toMatch(/^offer/);
   });
 
@@ -511,7 +517,7 @@ describe("what a message is about, against what each Company publishes", () => {
     expect(
       said(
         await turnConnection(run, "When can you deliver?", undefined, {
-          lab,
+          catalog: lab,
           ask: choosing,
         }),
       ),
@@ -526,7 +532,7 @@ describe("what a message is about, against what each Company publishes", () => {
     expect(
       said(
         await turnConnection(run, "When can you deliver?", undefined, {
-          lab,
+          catalog: lab,
           ask: choosing,
         }),
       ),
@@ -538,7 +544,7 @@ describe("what a message is about, against what each Company publishes", () => {
           conversation([juniper, lantern], lantern),
           "When can you deliver?",
           undefined,
-          { lab, ask: choosing },
+          { catalog: lab, ask: choosing },
         ),
       ),
     ).toBe("Lantern Noodle Bar");
@@ -549,7 +555,7 @@ describe("what a message is about, against what each Company publishes", () => {
           "When can the restaurant deliver?",
           undefined,
           {
-            lab,
+            catalog: lab,
             ask: choosing,
           },
         ),
@@ -562,7 +568,7 @@ describe("what a message is about, against what each Company publishes", () => {
           conversation([harborline, lantern]),
           "what is the menu today?",
           undefined,
-          { lab, ask: async () => lantern.url },
+          { catalog: lab, ask: async () => lantern.url },
         ),
       ),
     ).toBe("Lantern Noodle Bar");
@@ -616,7 +622,7 @@ describe("what a message is about, against what each Company publishes", () => {
           conversation([harborline, lantern]),
           "what can you do for me today?",
           undefined,
-          { lab, ask: slow, timeout: 20 },
+          { catalog: lab, ask: slow, timeout: 20 },
         ),
       ),
     ).toBe("ask none: Harborline Bank, Lantern Noodle Bar");
@@ -656,7 +662,7 @@ describe("a lab Company the message names, with one connected", () => {
     expect(
       said(
         await turnConnection(conversation([lantern]), message, undefined, {
-          lab,
+          catalog: lab,
         }),
       ),
     ).toBe(expected);
@@ -673,7 +679,7 @@ describe("the lab's Companies, by the kinds of task they publish", () => {
     ["I want a refund", undefined],
     ["¿Qué tengo pendiente?", undefined],
   ])("reads %j as %s's", (message, name) => {
-    expect(labTopicFit(message, lab)?.name).toBe(name);
+    expect(catalogTopicFit(message, lab)?.name).toBe(name);
   });
 
   it("asks between them by kind, and reads an answer by kind in any language", () => {

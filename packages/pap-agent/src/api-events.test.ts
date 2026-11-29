@@ -236,6 +236,40 @@ describe("what changed between two readings of a conversation", () => {
     ]);
   });
 
+  it("tells the User's word on an unknown outcome from terms that ran out", () => {
+    const unknown = state({ proposals: [proposal({ state: "uncertain" })] });
+    // "It wasn't done": the User's word, not an expiry.
+    const notDone = proposal({
+      state: "expired",
+      result: "You checked and said this wasn't done.",
+      userSaid: { outcome: "not_done", at: 5_000 },
+    });
+    expect(
+      between(unknown, state({ proposals: [notDone] }), { since: 0, now: 1 }),
+    ).toEqual([{ type: "proposal.updated", proposal: notDone }]);
+    // "It was done": who approved it, and the User's word.
+    const done = proposal({
+      state: "succeeded",
+      approvedBy: { approver: "user", reference: "apr_1" },
+      userSaid: { outcome: "done", at: 5_000 },
+    });
+    expect(
+      between(unknown, state({ proposals: [done] }), { since: 0, now: 1 }),
+    ).toEqual([{ type: "proposal.updated", proposal: done }]);
+    // Terms that ran out are still an expiry.
+    const lapsed = proposal({ state: "expired" });
+    expect(
+      between(
+        state({ proposals: [proposal()] }),
+        state({ proposals: [lapsed] }),
+        {
+          since: 0,
+          now: 1,
+        },
+      ),
+    ).toEqual([{ type: "proposal.expired", proposal: lapsed }]);
+  });
+
   it("gives the whole state when a proposal was withdrawn, which no event says", () => {
     const waiting = state({ proposals: [proposal()] });
     expect(between(waiting, state(), { since: 0, now: 1 })).toEqual([

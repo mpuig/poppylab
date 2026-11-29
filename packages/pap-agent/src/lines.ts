@@ -861,15 +861,24 @@ export const LINES = {
   }),
 
   // ── The conversation's Companies ───────────────────────────────────
-  labCompanies: line<Names>({
+  /** The Companies the deployment offers by name (its catalog), if any. */
+  offeredCompanies: line<Names>({
     en: (p) =>
-      `The lab's companies are ${list("en", p.names)}. To connect one, say its name; to connect another company, give me its address.`,
+      p.names.length
+        ? `I can connect ${list("en", p.names)}. To connect one, say its name; to connect another company, give me its address.`
+        : "To connect a company, give me its address.",
     es: (p) =>
-      `Las empresas del laboratorio son ${list("es", p.names)}. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.`,
+      p.names.length
+        ? `Puedo conectar ${list("es", p.names)}. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.`
+        : "Para conectar una empresa, dame su dirección.",
     ca: (p) =>
-      `Les empreses del laboratori són ${list("ca", p.names)}. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.`,
+      p.names.length
+        ? `Puc connectar ${list("ca", p.names)}. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.`
+        : "Per connectar una empresa, dona'm la seva adreça.",
     fr: (p) =>
-      `Les entreprises du laboratoire sont ${list("fr", p.names)}. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.`,
+      p.names.length
+        ? `Je peux connecter ${list("fr", p.names)}. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.`
+        : "Pour connecter une entreprise, donnez-moi son adresse.",
   }),
   whichOneMeant: line<Names>({
     en: (p) => `Which one do you mean: ${list("en", p.names, "or")}?`,
@@ -924,22 +933,22 @@ export const LINES = {
     ca: (p) => `Et refereixes a ${list("ca", p.areas, "or")}?`,
     fr: (p) => `Vous parlez de ${list("fr", p.areas, "or")} ?`,
   }),
-  noSuchLabCompany: line<{ named?: string | undefined }>({
+  noSuchCompany: line<{ named?: string | undefined }>({
     en: (p) =>
       p.named
-        ? `The lab has no company called ${q("en", p.named)}.`
+        ? `I don't know a company called ${q("en", p.named)}.`
         : "Which company?",
     es: (p) =>
       p.named
-        ? `El laboratorio no tiene ninguna empresa llamada ${q("es", p.named)}.`
+        ? `No conozco ninguna empresa llamada ${q("es", p.named)}.`
         : "¿Qué empresa?",
     ca: (p) =>
       p.named
-        ? `El laboratori no té cap empresa anomenada ${q("ca", p.named)}.`
+        ? `No conec cap empresa anomenada ${q("ca", p.named)}.`
         : "Quina empresa?",
     fr: (p) =>
       p.named
-        ? `Le laboratoire n'a aucune entreprise nommée ${q("fr", p.named)}.`
+        ? `Je ne connais aucune entreprise nommée ${q("fr", p.named)}.`
         : "Quelle entreprise ?",
   }),
   noSuchConnected: line<{ named: string } & Names>({
@@ -1227,13 +1236,13 @@ export const LINES = {
   }),
   noCompanyToAsk: line<Names>({
     en: (p) =>
-      `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of ${list("en", p.names, "or")} from the lab, or give me another company's address.`,
+      `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: ${p.names.length ? `say the name of ${list("en", p.names, "or")}, or give me another company's address` : "give me its address"}.`,
     es: (p) =>
-      `Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: di el nombre de ${list("es", p.names, "or")} del laboratorio, o dame la dirección de otra empresa.`,
+      `Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: ${p.names.length ? `di el nombre de ${list("es", p.names, "or")}, o dame la dirección de otra empresa` : "dame su dirección"}.`,
     ca: (p) =>
-      `Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: digues el nom de ${list("ca", p.names, "or")} del laboratori, o dona'm l'adreça d'una altra empresa.`,
+      `Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: ${p.names.length ? `digues el nom de ${list("ca", p.names, "or")}, o dona'm l'adreça d'una altra empresa` : "dona'm la seva adreça"}.`,
     fr: (p) =>
-      `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : dites le nom de ${list("fr", p.names, "or")} du laboratoire, ou donnez-moi l'adresse d'une autre entreprise.`,
+      `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : ${p.names.length ? `dites le nom de ${list("fr", p.names, "or")}, ou donnez-moi l'adresse d'une autre entreprise` : "donnez-moi son adresse"}.`,
   }),
   needsTwo: line<{
     reads: string;
@@ -1344,16 +1353,36 @@ export const LINES = {
     fr: (p) =>
       `C'est noté : vous avez vérifié et ${p.what} n'a pas été fait. Je ne renverrai pas cette approbation ; redemandez la modification à ${p.name} si vous la voulez toujours.`,
   }),
-  /** Several approvals with unknown outcomes: words don't say which. */
-  whichOutcome: line<{ count: number }>({
+  /**
+   * Several approvals with unknown outcomes: words don't say which. Each
+   * is named (`names`, the first few of `count`), and the User is asked
+   * which one they checked: their answer, in words, says it for any
+   * channel, a voice too.
+   */
+  whichOutcome: line<Names & { count: number }>({
     en: (p) =>
-      `${p.count} approvals have no known outcome yet, so I can't tell which one you mean. Say it on that change's card: “It was done” or “It wasn't done”.`,
+      `${p.count} approvals have no known outcome yet: ${list("en", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} more`] : [])])}. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?`,
     es: (p) =>
-      `Hay ${p.count} aprobaciones sin resultado conocido, así que no sé a cuál te refieres. Dilo en la tarjeta de ese cambio: «Se hizo» o «No se hizo».`,
+      `Hay ${p.count} aprobaciones sin resultado conocido: ${list("es", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} más`] : [])])}. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?`,
     ca: (p) =>
-      `Hi ha ${p.count} aprovacions sense resultat conegut, així que no sé a quina et refereixes. Digues-ho a la targeta d'aquest canvi: «Es va fer» o «No es va fer».`,
+      `Hi ha ${p.count} aprovacions sense resultat conegut: ${list("ca", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} més`] : [])])}. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?`,
     fr: (p) =>
-      `${p.count} approbations n'ont pas encore de résultat connu, je ne sais donc pas de laquelle vous parlez. Dites-le sur la carte de cette modification : « C'est fait » ou « Ce n'est pas fait ».`,
+      `${p.count} approbations n'ont pas encore de résultat connu : ${list("fr", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} autres`] : [])])}. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?`,
+  }),
+  /**
+   * A Company that can't be removed: an approval sent there has an unknown
+   * outcome, and without the Company it could never be retried. Retrying
+   * needs the sign-in; the User's word on what they found needs none.
+   */
+  removalUnsettled: line<Name & { signedIn: boolean }>({
+    en: (p) =>
+      `An approval sent to ${p.name} has an unknown outcome, so ${p.name} can't be removed yet: without ${p.name}, that approval could never be retried, and the same change could be asked for twice. ${p.signedIn ? "Retry the same approval" : `Sign in to ${p.name} again and retry the same approval`}, which ${p.name} performs at most once, or check with ${p.name} and tell me whether the change was done.`,
+    es: (p) =>
+      `Una aprobación enviada a ${p.name} tiene un resultado desconocido, así que aún no puedo quitar ${p.name}: sin ${p.name}, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. ${p.signedIn ? "Reintenta la misma aprobación" : `Vuelve a iniciar sesión en ${p.name} y reintenta la misma aprobación`}, que ${p.name} hace como mucho una vez, o compruébalo con ${p.name} y dime si el cambio se hizo.`,
+    ca: (p) =>
+      `Una aprovació enviada a ${p.name} té un resultat desconegut, així que encara no puc treure ${p.name}: sense ${p.name}, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. ${p.signedIn ? "Torna a provar la mateixa aprovació" : `Torna a iniciar sessió a ${p.name} i torna a provar la mateixa aprovació`}, que ${p.name} fa com a molt una vegada, o comprova-ho amb ${p.name} i digues-me si el canvi es va fer.`,
+    fr: (p) =>
+      `Une approbation envoyée à ${p.name} a un résultat inconnu, je ne peux donc pas encore retirer ${p.name} : sans ${p.name}, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. ${p.signedIn ? "Relancez la même approbation" : `Reconnectez-vous à ${p.name} et relancez la même approbation`}, que ${p.name} effectue au plus une fois, ou vérifiez auprès de ${p.name} et dites-moi si la modification a été faite.`,
   }),
   chatFailed: line({
     en: () =>

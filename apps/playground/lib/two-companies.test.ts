@@ -383,7 +383,7 @@ describe("One conversation with Lantern and Harborline, end to end", () => {
       id: transfer.operation_id,
       revision: transfer.revision,
     });
-    expect(wrong.status).toBe(400);
+    expect(wrong.status).toBe(404);
     const from = net.seen.length;
     const approved = await post(act, "/api/account", {
       action: "approve",

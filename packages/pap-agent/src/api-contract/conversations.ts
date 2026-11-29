@@ -81,11 +81,17 @@ export const answerChoiceInputSchema = z.object({
   model: modelChoiceSchema.optional(),
 });
 
-export const decideProposalInputSchema = z.object({
-  company: companyInputSchema,
-  revision: operationIdSchema,
-  decision: z.enum(["approve", "decline"]),
-});
+export const decideProposalInputSchema = z
+  .object({
+    company: companyInputSchema,
+    revision: operationIdSchema,
+    decision: z.enum(["approve", "decline", "retry", "settle"]),
+    outcome: z.enum(["done", "not_done"]).optional(),
+  })
+  // What the User found at the Company goes with `settle`, and only there.
+  .refine((input) => (input.decision === "settle") === !!input.outcome, {
+    path: ["outcome"],
+  });
 
 export const startSignInInputSchema = z.object({
   company: companyInputSchema,
@@ -129,7 +135,8 @@ const messages = {
     company: "company must be a non-empty string of at most 2,048 characters.",
     revision:
       "revision must be a URL-safe operation ID of at most 256 characters.",
-    decision: "decision must be approve or decline.",
+    decision: "decision must be approve, decline, retry or settle.",
+    outcome: "outcome must be done or not_done, with the decision settle only.",
   },
   startSignIn: {
     company: "company must be a non-empty string of at most 2,048 characters.",
@@ -163,6 +170,11 @@ export const conversationOperations = {
     method: "GET",
     path: "/pending",
     operationId: "listPending",
+  }),
+  listCompanies: defineOperation({
+    method: "GET",
+    path: "/companies",
+    operationId: "listCompanies",
   }),
   sendMessage: defineOperation({
     method: "POST",

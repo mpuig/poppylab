@@ -10,6 +10,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { LANGUAGES } from "./language";
 import { LINES, say, type LineKey, type LineParams } from "./lines";
+import { outcomeUnknown } from "./operation-store";
 
 const lantern = { name: "Lantern Noodle Bar" };
 const two = { names: ["Lantern Noodle Bar", "Harborline Bank"] };
@@ -145,7 +146,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   outcomeUnknown: [{ ...lantern, ...what }],
   expired: [{ ...what, approve: true }],
   noLongerWaits: [{ ...what, approve: false }],
-  labCompanies: [two],
+  offeredCompanies: [two, { names: [] }],
   whichOneMeant: [two],
   lookThereToo: [two],
   togetherButton: [two],
@@ -159,7 +160,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { ...lantern, topics: ["the menu", "orders", "deliveries"] },
   ],
   whichArea: [{ areas: ["food orders", "banking", "travel"] }],
-  noSuchLabCompany: [{}, { named: "Acme Bakery" }],
+  noSuchCompany: [{}, { named: "Acme Bakery" }],
   noSuchConnected: [
     { named: "Acme Bakery", names: [] },
     { named: "Acme Bakery", ...two },
@@ -222,7 +223,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { names: ["Lantern Noodle Bar"], did: "agent" },
     { names: ["Lantern Noodle Bar"], did: "proposed" },
   ],
-  noCompanyToAsk: [two],
+  noCompanyToAsk: [two, { names: [] }],
   needsTwo: [
     {
       reads: "Fernwick Power & Light",
@@ -252,7 +253,14 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   proposalsFull: [lantern, {}],
   outcomeSaidDone: [{ ...lantern, what: "the $88.00 change" }],
   outcomeSaidNotDone: [{ ...lantern, what: "the $88.00 change" }],
-  whichOutcome: [{ count: 2 }],
+  whichOutcome: [
+    { count: 2, names: ["the $88.00 change", "the $25.00 transfer"] },
+    { count: 5, names: ["the $88.00 change", "the $25.00 transfer", "x"] },
+  ],
+  removalUnsettled: [
+    { ...lantern, signedIn: true },
+    { ...lantern, signedIn: false },
+  ],
   chatFailed: [{}],
   freeModel: [
     { why: "notDeployed" },
@@ -271,26 +279,27 @@ const SAMPLES_FACTS = [
 
 /**
  * A control named by its label or where it sits on a page, in each
- * language: a box, a button, a bar, a link, a tab or a field, below, to
- * press or click. A voice or another app has none of them.
+ * language: a box, a button, a bar, a link, a tab, a field or a card,
+ * below, to press or click. A voice or another app has none of them.
  */
 const controlWords = (list: string) =>
   new RegExp(`(?<!\\p{L})(?:${list})(?!\\p{L})`, "iu");
 const CONTROLS: Record<"en" | "es" | "ca" | "fr", RegExp> = {
   en: controlWords(
-    "box|boxes|button|buttons|press|click|bar|link|links|below|tab|tabs|field|fields",
+    "box|boxes|button|buttons|press|click|bar|link|links|below|tab|tabs|field|fields|(?<!gift )cards?",
   ),
   es: controlWords(
-    "cuadro|casilla|botón|botones|pulsa|pulse|clic|barra|enlace|enlaces|abajo|pestaña|pestañas|campo|campos",
+    "cuadro|casilla|botón|botones|pulsa|pulse|clic|barra|enlace|enlaces|abajo|pestaña|pestañas|campo|campos|tarjeta|tarjetas",
   ),
   ca: controlWords(
-    "quadre|casella|botó|botons|prem|clica|clic|barra|enllaç|enllaços|sota|pestanya|pestanyes|camp|camps",
+    "quadre|casella|botó|botons|prem|clica|clic|barra|enllaç|enllaços|sota|pestanya|pestanyes|camp|camps|targeta|targetes",
   ),
   fr: controlWords(
-    "case|bouton|boutons|appuyez|appuie|cliquez|clique|clic|barre|lien|liens|ci-dessous|onglet|onglets|champ|champs",
+    "case|bouton|boutons|appuyez|appuie|cliquez|clique|clic|barre|lien|liens|ci-dessous|onglet|onglets|champ|champs|carte|cartes",
   ),
 };
 const here = path.dirname(fileURLToPath(import.meta.url));
+const sourceOf = (file: string) => readFileSync(path.join(here, file), "utf8");
 
 const render = (key: LineKey) =>
   LINES[key] as Record<string, (p: unknown) => string>;
@@ -374,12 +383,60 @@ describe("the agent's own lines", () => {
             ts.isTemplateHead(node) ||
             ts.isTemplateMiddle(node) ||
             ts.isTemplateTail(node)) &&
-          !stored.has(node.text)
+          !stored.has(node.text) &&
+          // One word alone ("card") is matched in the User's message,
+          // never a sentence the User reads.
+          !/^\w+$/.test(node.text)
         )
           expect(node.text, file).not.toMatch(CONTROLS.en);
         ts.forEachChild(node, visit);
       };
       visit(source);
+    }
+  });
+
+  it("and neither do the notes on an unknown outcome, which the model or the User reads", () => {
+    // What the model is told when it asks again for an operation whose
+    // approval is out, and what the User reads under the Company's offer
+    // and from the API: what is unknown and what they can do, in words.
+    const op = {
+      operation_id: "op_1",
+      revision: "r1",
+      terms: {},
+      expires_at: "2026-01-01T00:00:00.000Z",
+      state: "uncertain" as const,
+    };
+    // Every string these files write about an outcome that is unknown.
+    const notes = [outcomeUnknown(op).note];
+    for (const file of [
+      "conversations.ts",
+      "account.ts",
+      "account-approvals.ts",
+      "operation-store.ts",
+    ]) {
+      const visit = (node: ts.Node) => {
+        // A template whole, with its facts left out.
+        const text = ts.isTemplateExpression(node)
+          ? node.head.text +
+            node.templateSpans.map((s) => `… ${s.literal.text}`).join("")
+          : ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+            ? node.text
+            : undefined;
+        if (text !== undefined && /(response|outcome) is unknown/.test(text))
+          notes.push(text);
+        ts.forEachChild(node, visit);
+      };
+      visit(ts.createSourceFile(file, sourceOf(file), ts.ScriptTarget.Latest));
+    }
+    expect(notes.length).toBeGreaterThan(4);
+    for (const note of notes) expect(note).not.toMatch(CONTROLS.en);
+    // Both ways out, every time: the same approval, or the User's word.
+    for (const note of [
+      outcomeUnknown(op).note,
+      ...notes.filter((n) => /Retry|retry/.test(n)),
+    ]) {
+      expect(note).toMatch(/retry the same approval/i);
+      expect(note).toMatch(/\bsay\b/);
     }
   });
 

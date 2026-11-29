@@ -22,7 +22,7 @@
 export type Nameable = {
   url: string;
   name: string;
-  /** Another name it goes by: the lab's, for one of the lab's Companies. */
+  /** Another name it goes by: the catalog's, for one of the catalog's Companies. */
   alias?: string;
   /** Plain words for the kind of company it is: "bank", "airline". */
   words?: readonly string[];
@@ -115,7 +115,7 @@ const FILLER = wordSet(`the a an my our your one ones that this with of for
 /** A name that is a host: what a Company not read yet goes by. */
 const isHost = (name: string) => /^\S+\.\S+$/.test(name.trim());
 
-/** A Company's names: its own, and the lab's for it. */
+/** A Company's names: its own, and the catalog's for it. */
 const names = (company: Nameable) =>
   [company.name, company.alias ?? ""].filter((name) => said(name));
 
@@ -279,7 +279,7 @@ export function namedIn<T extends Nameable>(
 export function pointsAt(
   text: string,
   company: Nameable,
-  /** Only its whole names count: a Company that isn't the lab's. */
+  /** Only its whole names count: a Company that isn't the catalog's. */
   whole = false,
 ): "name" | "kind" | undefined {
   const has = within(text);

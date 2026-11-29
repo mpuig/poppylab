@@ -6,7 +6,7 @@
  * model or rule of the demo sees the message.
  *
  * A Company is matched by name against the Companies it is given (the
- * lab's, and the ones the conversation is connected to), and against
+ * catalog's, and the ones the conversation is connected to), and against
  * nothing else: a name is never turned into an address. An address the
  * User types after "connect with" is taken as one, as the page's field
  * for an address takes it, and discovery says whether a Company is there.
@@ -277,7 +277,7 @@ const HOST =
 /**
  * Whether the words begin with an address, or with what is written as one
  * ("javascript:…", "file:///…"): it is read as an address and nothing else,
- * never for a name it holds ("https://bank.example" is no bank of the lab's).
+ * never for a name it holds ("https://bank.example" is no bank of the catalog's).
  */
 const addressFirst = (words: string) => {
   const token = firstWord(words)?.[1] ?? "";
@@ -324,23 +324,23 @@ function typedAddress(words: string) {
   };
 }
 
-/** The Companies a request can name: the conversation's, then the lab's. */
+/** The Companies a request can name: the conversation's, then the catalog's. */
 export type Known = {
   connected: readonly Nameable[];
-  lab: readonly Nameable[];
+  catalog: readonly Nameable[];
 };
 
 /**
  * Every Company a name is looked for among, once each. A connected Company
- * of the lab's goes by its own name, and by the lab's name and words for
+ * of the catalog's goes by its own name, and by the catalog's name and words for
  * it as well.
  */
 export function namePool(known: Known): Nameable[] {
-  const labAt = (url: string) =>
-    known.lab.find((c) => place(c.url) === place(url));
+  const catalogAt = (url: string) =>
+    known.catalog.find((c) => place(c.url) === place(url));
   return [
     ...known.connected.map((c) => {
-      const listed = labAt(c.url);
+      const listed = catalogAt(c.url);
       return listed
         ? {
             ...c,
@@ -349,7 +349,7 @@ export function namePool(known: Known): Nameable[] {
           }
         : c;
     }),
-    ...known.lab.filter(
+    ...known.catalog.filter(
       (c) => !known.connected.some((own) => place(own.url) === place(c.url)),
     ),
   ];
@@ -358,7 +358,7 @@ export function namePool(known: Known): Nameable[] {
 /**
  * What the message asks about the conversation's Companies, if it does.
  * `connected` are the conversation's Companies, each by its own name, and
- * `lab` the lab's. A name is looked for among all of them. Whether the
+ * `catalog` the catalog's. A name is looked for among all of them. Whether the
  * Company named can be connected, or removed, is for the caller to say.
  */
 export function connectCommand(

@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { DEMO_SUGGESTIONS } from "./demo-examples";
 import { nearlyNamed, type Nameable } from "./company-names";
 import { connectCommand, namedCommand } from "./connect-command";
-import { labCompanies, nameable } from "./lab-companies";
+import { labCatalogFixture } from "./catalog-fixture";
+import { nameable } from "./company-catalog";
 
-const lab: Nameable[] = labCompanies("http://localhost:3000");
+const lab: readonly Nameable[] = labCatalogFixture("http://localhost:3000");
 const url = (name: string) => lab.find((c) => c.name.startsWith(name))!.url;
 /** Connected to Juniper, under the name its own discovery gives. */
 const connected = [{ url: url("Juniper"), name: "Juniper" }];
-const read = (message: string, known = { connected, lab }) => {
+const read = (message: string, known = { connected, catalog: lab }) => {
   const command = connectCommand(message, known);
   if (!command) return undefined;
   if ("companies" in command)
@@ -22,7 +23,7 @@ const read = (message: string, known = { connected, lab }) => {
   return [command.verb, "unknown", command.unknown];
 };
 /** Whether the words are only ever meant for this. */
-const sure = (message: string, known = { connected, lab }) =>
+const sure = (message: string, known = { connected, catalog: lab }) =>
   connectCommand(message, known)?.sure;
 
 describe("the lab's Companies, as a person may name them", () => {
@@ -38,13 +39,15 @@ describe("the lab's Companies, as a person may name them", () => {
     expect(words.length).toBeGreaterThanOrEqual(lab.length);
     expect(new Set(words).size).toBe(words.length);
     // Where each is depends on where the playground runs.
-    expect(labCompanies("https://poppylab.dev").map((c) => c.url)).toEqual([
-      "https://grocery-demo.poppylab.dev",
-      "https://food-demo.poppylab.dev",
-      "https://bank-demo.poppylab.dev",
-      "https://airline-demo.poppylab.dev",
-      "https://energy-demo.poppylab.dev",
-    ]);
+    expect(labCatalogFixture("https://poppylab.dev").map((c) => c.url)).toEqual(
+      [
+        "https://grocery-demo.poppylab.dev",
+        "https://food-demo.poppylab.dev",
+        "https://bank-demo.poppylab.dev",
+        "https://airline-demo.poppylab.dev",
+        "https://energy-demo.poppylab.dev",
+      ],
+    );
   });
 
   it("lists kinds of company for them, and nothing a Company sells", () => {
@@ -90,7 +93,9 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
     ["connecta't amb Harborline", "connect", "Harborline Bank"],
     ["connecte-toi à Northwind", "connect", "Northwind Air"],
   ])("%j: %s %s, after the User confirms", (message, verb, name) => {
-    expect(connectCommand(message, { connected: [], lab })).toMatchObject({
+    expect(
+      connectCommand(message, { connected: [], catalog: lab }),
+    ).toMatchObject({
       verb,
       sure: false,
       companies: [{ name }],
@@ -166,7 +171,7 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
   it("asks about a name typed with a typo, after words only ever meant for this", () => {
     const command = connectCommand("connect with Junipr", {
       connected: [],
-      lab,
+      catalog: lab,
     });
     expect(command).toMatchObject({
       verb: "connect",
@@ -174,15 +179,18 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
       near: { name: "Juniper Market" },
     });
     expect(
-      namedCommand("connect", "Harbrline", { connected: [], lab }),
+      namedCommand("connect", "Harbrline", { connected: [], catalog: lab }),
     ).toMatchObject({ near: { name: "Harborline Bank" } });
     // No typo of any: the list, as before.
     expect(
-      connectCommand("connect with Acme", { connected: [], lab }),
+      connectCommand("connect with Acme", { connected: [], catalog: lab }),
     ).not.toHaveProperty("near");
     // Among other names, the others are connected and the typo asked about.
     expect(
-      connectCommand("connect with Junipr and Lantern", { connected: [], lab }),
+      connectCommand("connect with Junipr and Lantern", {
+        connected: [],
+        catalog: lab,
+      }),
     ).toMatchObject({
       companies: [{ name: "Lantern Noodle Bar" }],
       near: { name: "Juniper Market" },
@@ -234,13 +242,11 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
   it("reads a whole name that holds a “y” as that name", () => {
     const ms = { url: "https://ms.example", name: "Marks y Spencer" };
     expect(
-      read("añade Marks y Spencer", { connected, lab: [...lab, ms] }),
+      read("añade Marks y Spencer", { connected, catalog: [...lab, ms] }),
     ).toEqual(["connect", "Marks y Spencer", ""]);
-    expect(read("quita Marks y Spencer", { connected: [ms], lab })).toEqual([
-      "remove",
-      "Marks y Spencer",
-      "",
-    ]);
+    expect(
+      read("quita Marks y Spencer", { connected: [ms], catalog: lab }),
+    ).toEqual(["remove", "Marks y Spencer", ""]);
   });
 
   it.each([
@@ -252,7 +258,9 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
     "añade el ramen y la sopa",
     "conecta el ramen",
   ])("leaves %j, about an order or no name alone, to the turn", (message) => {
-    expect(connectCommand(message, { connected: [], lab })).toBeUndefined();
+    expect(
+      connectCommand(message, { connected: [], catalog: lab }),
+    ).toBeUndefined();
   });
 });
 
@@ -321,11 +329,9 @@ describe("a request to connect a Company, in words only ever meant for that", ()
       "",
     ]);
     const other = [{ url: "https://acme.example", name: "Acme Travel" }];
-    expect(read("connect with Acme", { connected: other, lab })).toEqual([
-      "connect",
-      "Acme Travel",
-      "",
-    ]);
+    expect(
+      read("connect with Acme", { connected: other, catalog: lab }),
+    ).toEqual(["connect", "Acme Travel", ""]);
   });
 
   it("asks which when the words fit two", () => {
@@ -338,7 +344,7 @@ describe("a request to connect a Company, in words only ever meant for that", ()
       ...lab,
       { url: "https://trust.example", name: "Harborline Trust" },
     ];
-    expect(read("add Harborline", { connected: [], lab: twin })).toEqual([
+    expect(read("add Harborline", { connected: [], catalog: twin })).toEqual([
       "connect",
       "which",
       ["Harborline Bank", "Harborline Trust"],
@@ -346,7 +352,7 @@ describe("a request to connect a Company, in words only ever meant for that", ()
     // A whole name is that Company, though another's begins with it.
     const short = [...lab, { url: "https://h.example", name: "Harborline" }];
     expect(
-      read("connect with Harborline", { connected: [], lab: short }),
+      read("connect with Harborline", { connected: [], catalog: short }),
     ).toEqual(["connect", "Harborline", ""]);
   });
 
@@ -453,7 +459,7 @@ describe("a request to remove a Company, in the User's words", () => {
       ...connected,
       { url: url("Harborline"), name: "Harborline Bank" },
     ],
-    lab,
+    catalog: lab,
   };
 
   it.each([
@@ -538,7 +544,7 @@ describe("a request to remove a Company, in the User's words", () => {
       nameable({ url: url("Lantern") }, lab),
       nameable({ url: url("Juniper") }, lab),
     ],
-    lab,
+    catalog: lab,
   };
   it.each([
     "remove the noodles",
@@ -597,7 +603,7 @@ describe("a message that is for a Company, and no request about the Companies", 
 });
 
 describe("the ways a person names one of the lab's Companies after “connect with”", () => {
-  const none = { connected: [], lab };
+  const none = { connected: [], catalog: lab };
   it.each([
     // The words of a conversation that found no Company, and others like them.
     ["the noodles bar", "Lantern Noodle Bar"],
@@ -643,14 +649,12 @@ describe("the ways a person names one of the lab's Companies after “connect wi
       ...lab,
       { url: "https://lantern-books.example", name: "Lantern Books" },
     ];
-    expect(read("connect to lantern", { connected: [], lab: twins })).toEqual([
-      "connect",
-      "which",
-      ["Lantern Noodle Bar", "Lantern Books"],
-    ]);
+    expect(
+      read("connect to lantern", { connected: [], catalog: twins }),
+    ).toEqual(["connect", "which", ["Lantern Noodle Bar", "Lantern Books"]]);
     // A word only one of them has still names that one.
     expect(
-      read("connect to the noodle place", { connected: [], lab: twins }),
+      read("connect to the noodle place", { connected: [], catalog: twins }),
     ).toEqual(["connect", "Lantern Noodle Bar", ""]);
   });
 

@@ -33,6 +33,9 @@ const restrictedInternalDynamicImports = [
   },
 ];
 
+const labListMessage =
+  "pap-agent reads the configured catalog (companyCatalog in company-catalog.ts), never the lab's list: a channel passes it as `companies`.";
+
 const restrictedSiblingPackageImportPatterns = [
   ...restrictedInternalImportPatterns,
   {
@@ -134,6 +137,50 @@ export default tseslint.config(
       "no-restricted-syntax": [
         "error",
         ...restrictedSiblingPackageDynamicImports,
+      ],
+    },
+  },
+  {
+    // The agent's core offers the Companies a channel configures
+    // (`companies`, `company-catalog.ts`), never the lab's own list. Only
+    // its tests and their fixtures read the lab's, as the playground does,
+    // and no other code reaches a fixture (`testing.ts` is the tests' own
+    // entry point). pap-core is imported statically only, so these rules
+    // see every name taken from it.
+    files: ["packages/pap-agent/src/**/*.ts"],
+    ignores: [
+      "packages/pap-agent/src/**/*.test.ts",
+      "packages/pap-agent/src/**/*-fixture.ts",
+      "packages/pap-agent/src/testing.ts",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            ...restrictedSiblingPackageImportPatterns,
+            {
+              regex: "(?:^|/)[^/]*-fixture(?:\\.ts)?$",
+              message:
+                "Test fixtures are for tests only: production code doesn't import a *-fixture module.",
+            },
+          ],
+          paths: [
+            {
+              name: "@poppy-lab/pap-core",
+              importNames: ["labSites", "labCatalog"],
+              message: labListMessage,
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        ...restrictedSiblingPackageDynamicImports,
+        {
+          selector: "ImportExpression[source.value='@poppy-lab/pap-core']",
+          message: labListMessage,
+        },
       ],
     },
   },

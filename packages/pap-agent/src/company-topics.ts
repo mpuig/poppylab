@@ -214,7 +214,7 @@ const VOCABULARY = new Set(Object.values(ENGLISH).flat());
 /**
  * The connected Companies other than `at`, the one chosen, that only they
  * publish a kind of task the message names, in Iris's own vocabulary
- * (`vocabulary`, the lab's topics, and the words above): "and is my
+ * (`vocabulary`, the catalog's topics, and the words above): "and is my
  * balance enough?" is the bank's. A word with several senses counts for
  * the chosen Company's sense when it has one ("la carte" at a restaurant
  * is its menu, not a bank card). A Company's description is read only to
@@ -247,18 +247,18 @@ export function alsoFit(
 }
 
 /**
- * The one lab Company a message is about, of those given, by the kinds of
- * task only it publishes (`topics`, in pap-core's `labSites`): "mueve la
+ * The one catalog Company a message is about, of those given, by the kinds of
+ * task only it publishes (`topics`, in the catalog): "mueve la
  * compra al sábado" is Juniper Market's. None when no word fits, or when
- * two fit as well as each other. Only the lab's: no other Company is ever
+ * two fit as well as each other. Only the catalog's: no other Company is ever
  * guessed, and the caller only asks before connecting it.
  */
-export function labTopicFit<T extends { topics: readonly string[] }>(
+export function catalogTopicFit<T extends { topics: readonly string[] }>(
   message: string,
-  lab: readonly T[],
+  catalog: readonly T[],
 ): T | undefined {
   const asked = [...said(message)];
-  const topics = lab.map((c) => new Set(c.topics));
+  const topics = catalog.map((c) => new Set(c.topics));
   const alone = topics.map(
     (own, i) =>
       asked.filter(
@@ -268,7 +268,7 @@ export function labTopicFit<T extends { topics: readonly string[] }>(
       ).length,
   );
   const best = Math.max(0, ...alone);
-  const fitting = lab.filter((_, i) => alone[i] === best);
+  const fitting = catalog.filter((_, i) => alone[i] === best);
   return best > 0 && fitting.length === 1 ? fitting[0] : undefined;
 }
 
@@ -364,7 +364,7 @@ export function topicsOf(connection: Connection, language: Language): string[] {
 }
 
 /** A Company that can be asked about by the kind of task it is for. */
-type WithArea = { area: Record<Language, string> } | undefined;
+type WithArea = { area?: Partial<Record<Language, string>> } | undefined;
 
 /**
  * The one of these Companies a short answer names by the kind of task Iris
@@ -377,7 +377,8 @@ export function answeredByArea(
 ): number {
   if (plain(text).split(" ").length > 6) return -1;
   const hits = companies.flatMap((company, i) =>
-    company && Object.values(company.area).some((area) => holds(text, area))
+    company?.area &&
+    Object.values(company.area).some((area) => !!area && holds(text, area))
       ? [i]
       : [],
   );
@@ -393,7 +394,7 @@ export function areasOf(
   companies: readonly WithArea[],
   language: Language,
 ): string[] | undefined {
-  const areas = companies.map((company) => company?.area[language]);
+  const areas = companies.map((company) => company?.area?.[language]);
   return areas.every((a): a is string => !!a) &&
     new Set(areas).size === areas.length
     ? areas

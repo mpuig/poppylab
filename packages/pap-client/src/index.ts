@@ -112,16 +112,22 @@ const localName = (fqdn: string) => {
     ) || !hostname.includes(".")
   );
 };
+/**
+ * Whether a URL's host is this machine's or a private network's by its
+ * name or address alone (`localhost`, `*.local`, a name with no dot, a
+ * loopback, private or link-local IP), with no DNS lookup.
+ */
+export function isLocalHost(hostname: string): boolean {
+  const bare = hostname.replace(/^\[|\]$/g, "");
+  return localName(bare) || (ipaddr.isValid(bare) && isPrivateAddress(bare));
+}
+
 function assertPublicHttpsHost(url: URL) {
   if (url.protocol !== "https:")
     throw new Error("Poppy discovery requires HTTPS");
   if (url.username || url.password)
     throw new Error("URLs with credentials are not allowed");
-  const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  if (
-    localName(hostname) ||
-    (ipaddr.isValid(hostname) && isPrivateAddress(hostname))
-  )
+  if (isLocalHost(url.hostname))
     throw new Error(
       "Private, loopback, and link-local destinations are blocked",
     );

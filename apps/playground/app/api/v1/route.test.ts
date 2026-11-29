@@ -839,6 +839,200 @@ describe("a conversation stored before the core was a package", () => {
     expect(listed).toEqual({ status: 200, data: { items: [] } });
   });
 
+  describe("an approval whose outcome is unknown", () => {
+    /** The stored conversation, with Harborline's transfer approved and its outcome unknown. */
+    const seedUnknown = async () => {
+      vi.useFakeTimers({ now: two.capturedAt, toFake: ["Date"] });
+      const run = structuredClone(two.run) as unknown as Run;
+      const bank = run.connections[1]!;
+      const op = Object.values(bank.operations!)[0]!;
+      op.state = "uncertain";
+      op.approval = {
+        approver: "user",
+        approved_at: Math.floor(two.capturedAt / 1000),
+        reference: "apr_unknown_1",
+      };
+      await seedRun("t".repeat(43), two.id, run);
+      return {
+        id: op.operation_id,
+        company: new URL(bank.url).origin,
+        revision: op.revision,
+      };
+    };
+    const decide = (
+      p: Awaited<ReturnType<typeof seedUnknown>>,
+      body: Record<string, unknown>,
+    ) =>
+      call("POST", `/conversations/${two.id}/proposals/${p.id}/decision`, {
+        company: p.company,
+        revision: p.revision,
+        ...body,
+      });
+    const shown = async (p: { id: string }) =>
+      (
+        (await call("GET", `/conversations/${two.id}`)).data as {
+          proposals: Array<Record<string, unknown>>;
+        }
+      ).proposals.find((q) => q.id === p.id)!;
+
+    it("answers approve and decline with 409 outcome_unknown, says what can be done, and changes nothing", async () => {
+      const p = await seedUnknown();
+      for (const decision of ["approve", "decline"]) {
+        const answer = await decide(p, { decision });
+        expect(answer.status).toBe(409);
+        fits("decideProposal", answer);
+        expect(answer.data.code).toBe("outcome_unknown");
+        // Never "ask for the change again": it may have been made.
+        expect(answer.data.error).toBe(
+          "An approval of this change was already sent to Harborline Bank, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which Harborline Bank performs at most once, or check with Harborline Bank and say whether the change was done.",
+        );
+      }
+      expect((await shown(p)).state).toBe("uncertain");
+    });
+
+    it("settles it with the User's word, and says who approved once it was done", async () => {
+      const p = await seedUnknown();
+      // `outcome` goes with `settle`, and only with it.
+      for (const body of [
+        { decision: "settle" },
+        { decision: "settle", outcome: "maybe" },
+        { decision: "approve", outcome: "done" },
+      ]) {
+        const refused = await decide(p, body);
+        expect(refused.status).toBe(400);
+        expect(refused.data.code).toBe("invalid_request");
+      }
+      const settled = await decide(p, { decision: "settle", outcome: "done" });
+      expect(settled.status).toBe(200);
+      fits("decideProposal", settled);
+      expect(settled.data.proposal).toMatchObject({
+        state: "succeeded",
+        approvedBy: { approver: "user", reference: "apr_unknown_1" },
+        userSaid: { outcome: "done", at: two.capturedAt },
+      });
+      expect(await shown(p)).toEqual(settled.data.proposal);
+      // Settled: nothing more to settle or retry.
+      for (const body of [
+        { decision: "settle", outcome: "not_done" },
+        { decision: "retry" },
+      ]) {
+        const known = await decide(p, body);
+        expect(known.status).toBe(409);
+        fits("decideProposal", known);
+        expect(known.data.code).toBe("outcome_known");
+      }
+    });
+
+    it("settles it as not done, which no one approved", async () => {
+      const p = await seedUnknown();
+      const settled = await decide(p, {
+        decision: "settle",
+        outcome: "not_done",
+      });
+      expect(settled.status).toBe(200);
+      expect(settled.data.proposal).toMatchObject({
+        state: "expired",
+        userSaid: { outcome: "not_done", at: two.capturedAt },
+      });
+      expect(settled.data.proposal).not.toHaveProperty("approvedBy");
+    });
+
+    it("retries the same approval, as the page does", async () => {
+      const p = await seedUnknown();
+      const sent: unknown[] = [];
+      papMocks.protocolRequest = async (...args: unknown[]) => {
+        sent.push(args);
+        return { summary: "Moved $25.00 to Reserve savings." };
+      };
+      const retried = await decide(p, { decision: "retry" });
+      expect(retried.status).toBe(200);
+      fits("decideProposal", retried);
+      expect(retried.data.proposal).toMatchObject({
+        state: "succeeded",
+        result: "Moved $25.00 to Reserve savings.",
+        approvedBy: { approver: "user", reference: "apr_unknown_1" },
+      });
+      expect(retried.data.proposal).not.toHaveProperty("userSaid");
+      // The approval sent first, with its reference: never a new one.
+      expect(JSON.stringify(sent)).toContain("apr_unknown_1");
+    });
+  });
+
+  describe("a decision on a proposal that no longer waits as it was", () => {
+    /** Harborline's transfer, waiting, as the stored conversation has it. */
+    const transfer = async () => {
+      vi.useFakeTimers({ now: two.capturedAt, toFake: ["Date"] });
+      const run = structuredClone(two.run) as unknown as Run;
+      await seedRun("t".repeat(43), two.id, run);
+      const bank = run.connections[1]!;
+      const op = Object.values(bank.operations!)[0]!;
+      return {
+        id: op.operation_id,
+        company: new URL(bank.url).origin,
+        revision: op.revision,
+      };
+    };
+    const decide = (
+      p: { id: string; company: string; revision: string },
+      body: Record<string, unknown>,
+    ) =>
+      call("POST", `/conversations/${two.id}/proposals/${p.id}/decision`, {
+        company: p.company,
+        revision: p.revision,
+        ...body,
+      });
+
+    it("says a decided proposal's outcome is known, and never to ask again", async () => {
+      const p = await transfer();
+      expect((await decide(p, { decision: "decline" })).status).toBe(200);
+      // A client whose answer was lost sends it again: nothing more is
+      // done, and nothing tells the person to ask for the change again.
+      for (const decision of ["approve", "decline"]) {
+        const again = await decide(p, { decision });
+        expect(again.status).toBe(409);
+        fits("decideProposal", again);
+        expect(again.data.code).toBe("outcome_known");
+        expect(again.data.error).not.toMatch(/ask for the change again/i);
+      }
+    });
+
+    it("keeps 410 and asking again for terms that ran out", async () => {
+      const p = await transfer();
+      vi.setSystemTime(two.capturedAt + 660_000);
+      const late = await decide(p, { decision: "approve" });
+      expect(late.status).toBe(410);
+      fits("decideProposal", late);
+      expect(late.data.code).toBe("proposal_expired");
+      expect(late.data.error).toMatch(/Ask for the change again/);
+    });
+
+    it("has nothing to retry when no approval was sent", async () => {
+      const p = await transfer();
+      const retried = await decide(p, { decision: "retry" });
+      expect(retried.status).toBe(409);
+      fits("decideProposal", retried);
+      expect(retried.data.code).toBe("nothing_to_retry");
+    });
+
+    it("answers a stale revision with terms_changed, and an unknown ID with proposal_not_found", async () => {
+      const p = await transfer();
+      const stale = await decide(
+        { ...p, revision: "an-older-revision" },
+        { decision: "approve" },
+      );
+      expect(stale.status).toBe(409);
+      fits("decideProposal", stale);
+      expect(stale.data.code).toBe("terms_changed");
+      const unknown = await decide(
+        { ...p, id: "op_no_such_proposal" },
+        { decision: "approve" },
+      );
+      expect(unknown.status).toBe(404);
+      fits("decideProposal", unknown);
+      expect(unknown.data.code).toBe("proposal_not_found");
+    });
+  });
+
   it("declines a proposal, and streams its events from the state they start at", async () => {
     await seed();
     const { proposals } = (await call("GET", `/conversations/${two.id}`))

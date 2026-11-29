@@ -520,14 +520,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "D'accord, Lantern Noodle Bar et Harborline Bank restent connectées. Rien n'a été retiré ni révoqué.",
     },
   ],
-  "labCompanies": [
-    {
-      "ca": "Les empreses del laboratori són Lantern Noodle Bar i Harborline Bank. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.",
-      "en": "The lab's companies are Lantern Noodle Bar and Harborline Bank. To connect one, say its name; to connect another company, give me its address.",
-      "es": "Las empresas del laboratorio son Lantern Noodle Bar y Harborline Bank. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.",
-      "fr": "Les entreprises du laboratoire sont Lantern Noodle Bar et Harborline Bank. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.",
-    },
-  ],
   "lookThereToo": [
     {
       "ca": "Miro també a Lantern Noodle Bar i Harborline Bank?",
@@ -594,10 +586,16 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "noCompanyToAsk": [
     {
-      "ca": "Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: digues el nom de Lantern Noodle Bar o Harborline Bank del laboratori, o dona'm l'adreça d'una altra empresa.",
-      "en": "This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of Lantern Noodle Bar or Harborline Bank from the lab, or give me another company's address.",
-      "es": "Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: di el nombre de Lantern Noodle Bar o Harborline Bank del laboratorio, o dame la dirección de otra empresa.",
-      "fr": "Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : dites le nom de Lantern Noodle Bar ou Harborline Bank du laboratoire, ou donnez-moi l'adresse d'une autre entreprise.",
+      "ca": "Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: digues el nom de Lantern Noodle Bar o Harborline Bank, o dona'm l'adreça d'una altra empresa.",
+      "en": "This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: say the name of Lantern Noodle Bar or Harborline Bank, or give me another company's address.",
+      "es": "Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: di el nombre de Lantern Noodle Bar o Harborline Bank, o dame la dirección de otra empresa.",
+      "fr": "Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : dites le nom de Lantern Noodle Bar ou Harborline Bank, ou donnez-moi l'adresse d'une autre entreprise.",
+    },
+    {
+      "ca": "Aquesta conversa encara no té cap empresa, així que no he enviat la teva petició enlloc. Connecta'n una primer: dona'm la seva adreça.",
+      "en": "This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: give me its address.",
+      "es": "Esta conversación aún no tiene ninguna empresa, así que no he enviado tu petición a ninguna parte. Conecta una primero: dame su dirección.",
+      "fr": "Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : donnez-moi son adresse.",
     },
   ],
   "noCompanyYet": [
@@ -646,6 +644,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Lantern Noodle Bar et Harborline Bank ne proposent pas de connexion aux agents comme moi.",
     },
   ],
+  "noSuchCompany": [
+    {
+      "ca": "Quina empresa?",
+      "en": "Which company?",
+      "es": "¿Qué empresa?",
+      "fr": "Quelle entreprise ?",
+    },
+    {
+      "ca": "No conec cap empresa anomenada «Acme Bakery».",
+      "en": "I don't know a company called “Acme Bakery”.",
+      "es": "No conozco ninguna empresa llamada «Acme Bakery».",
+      "fr": "Je ne connais aucune entreprise nommée « Acme Bakery ».",
+    },
+  ],
   "noSuchConnected": [
     {
       "ca": "Aquesta conversa no està connectada a cap empresa anomenada «Acme Bakery». No està connectada a cap empresa.",
@@ -658,20 +670,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "This conversation isn't connected to a company called “Acme Bakery”. It's connected to Lantern Noodle Bar and Harborline Bank.",
       "es": "Esta conversación no está conectada a ninguna empresa llamada «Acme Bakery». Está conectada a Lantern Noodle Bar y Harborline Bank.",
       "fr": "Cette conversation n'est connectée à aucune entreprise nommée « Acme Bakery ». Elle est connectée à Lantern Noodle Bar et Harborline Bank.",
-    },
-  ],
-  "noSuchLabCompany": [
-    {
-      "ca": "Quina empresa?",
-      "en": "Which company?",
-      "es": "¿Qué empresa?",
-      "fr": "Quelle entreprise ?",
-    },
-    {
-      "ca": "El laboratori no té cap empresa anomenada «Acme Bakery».",
-      "en": "The lab has no company called “Acme Bakery”.",
-      "es": "El laboratorio no tiene ninguna empresa llamada «Acme Bakery».",
-      "fr": "Le laboratoire n'a aucune entreprise nommée « Acme Bakery ».",
     },
   ],
   "noneToRemove": [
@@ -782,6 +780,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte ?",
     },
   ],
+  "offeredCompanies": [
+    {
+      "ca": "Puc connectar Lantern Noodle Bar i Harborline Bank. Per connectar-ne una, digues-ne el nom; per connectar una altra empresa, dona'm la seva adreça.",
+      "en": "I can connect Lantern Noodle Bar and Harborline Bank. To connect one, say its name; to connect another company, give me its address.",
+      "es": "Puedo conectar Lantern Noodle Bar y Harborline Bank. Para conectar una, di su nombre; para conectar otra empresa, dame su dirección.",
+      "fr": "Je peux connecter Lantern Noodle Bar et Harborline Bank. Pour en connecter une, dites son nom ; pour connecter une autre entreprise, donnez-moi son adresse.",
+    },
+    {
+      "ca": "Per connectar una empresa, dona'm la seva adreça.",
+      "en": "To connect a company, give me its address.",
+      "es": "Para conectar una empresa, dame su dirección.",
+      "fr": "Pour connecter une entreprise, donnez-moi son adresse.",
+    },
+  ],
   "openPageAgain": [
     {
       "ca": "Tornar a obrir la pàgina de Lantern Noodle Bar",
@@ -864,6 +876,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "What I read with your account there is gone from here.",
       "es": "Lo que leí con tu cuenta allí ya no aparece aquí.",
       "fr": "Ce que j'ai lu avec votre compte là-bas n'apparaît plus ici.",
+    },
+  ],
+  "removalUnsettled": [
+    {
+      "ca": "Una aprovació enviada a Lantern Noodle Bar té un resultat desconegut, així que encara no puc treure Lantern Noodle Bar: sense Lantern Noodle Bar, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. Torna a provar la mateixa aprovació, que Lantern Noodle Bar fa com a molt una vegada, o comprova-ho amb Lantern Noodle Bar i digues-me si el canvi es va fer.",
+      "en": "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+      "es": "Una aprobación enviada a Lantern Noodle Bar tiene un resultado desconocido, así que aún no puedo quitar Lantern Noodle Bar: sin Lantern Noodle Bar, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. Reintenta la misma aprobación, que Lantern Noodle Bar hace como mucho una vez, o compruébalo con Lantern Noodle Bar y dime si el cambio se hizo.",
+      "fr": "Une approbation envoyée à Lantern Noodle Bar a un résultat inconnu, je ne peux donc pas encore retirer Lantern Noodle Bar : sans Lantern Noodle Bar, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. Relancez la même approbation, que Lantern Noodle Bar effectue au plus une fois, ou vérifiez auprès de Lantern Noodle Bar et dites-moi si la modification a été faite.",
+    },
+    {
+      "ca": "Una aprovació enviada a Lantern Noodle Bar té un resultat desconegut, així que encara no puc treure Lantern Noodle Bar: sense Lantern Noodle Bar, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. Torna a iniciar sessió a Lantern Noodle Bar i torna a provar la mateixa aprovació, que Lantern Noodle Bar fa com a molt una vegada, o comprova-ho amb Lantern Noodle Bar i digues-me si el canvi es va fer.",
+      "en": "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+      "es": "Una aprobación enviada a Lantern Noodle Bar tiene un resultado desconocido, así que aún no puedo quitar Lantern Noodle Bar: sin Lantern Noodle Bar, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. Vuelve a iniciar sesión en Lantern Noodle Bar y reintenta la misma aprobación, que Lantern Noodle Bar hace como mucho una vez, o compruébalo con Lantern Noodle Bar y dime si el cambio se hizo.",
+      "fr": "Une approbation envoyée à Lantern Noodle Bar a un résultat inconnu, je ne peux donc pas encore retirer Lantern Noodle Bar : sans Lantern Noodle Bar, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. Reconnectez-vous à Lantern Noodle Bar et relancez la même approbation, que Lantern Noodle Bar effectue au plus une fois, ou vérifiez auprès de Lantern Noodle Bar et dites-moi si la modification a été faite.",
     },
   ],
   "removeAsk": [
@@ -1322,10 +1348,16 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "whichOutcome": [
     {
-      "ca": "Hi ha 2 aprovacions sense resultat conegut, així que no sé a quina et refereixes. Digues-ho a la targeta d'aquest canvi: «Es va fer» o «No es va fer».",
-      "en": "2 approvals have no known outcome yet, so I can't tell which one you mean. Say it on that change's card: “It was done” or “It wasn't done”.",
-      "es": "Hay 2 aprobaciones sin resultado conocido, así que no sé a cuál te refieres. Dilo en la tarjeta de ese cambio: «Se hizo» o «No se hizo».",
-      "fr": "2 approbations n'ont pas encore de résultat connu, je ne sais donc pas de laquelle vous parlez. Dites-le sur la carte de cette modification : « C'est fait » ou « Ce n'est pas fait ».",
+      "ca": "Hi ha 2 aprovacions sense resultat conegut: the $88.00 change i the $25.00 transfer. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
+      "en": "2 approvals have no known outcome yet: the $88.00 change and the $25.00 transfer. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
+      "es": "Hay 2 aprobaciones sin resultado conocido: the $88.00 change y the $25.00 transfer. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
+      "fr": "2 approbations n'ont pas encore de résultat connu : the $88.00 change et the $25.00 transfer. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
+    },
+    {
+      "ca": "Hi ha 5 aprovacions sense resultat conegut: the $88.00 change, the $25.00 transfer, x i 2 més. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
+      "en": "5 approvals have no known outcome yet: the $88.00 change, the $25.00 transfer, x and 2 more. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
+      "es": "Hay 5 aprobaciones sin resultado conocido: the $88.00 change, the $25.00 transfer, x y 2 más. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
+      "fr": "5 approbations n'ont pas encore de résultat connu : the $88.00 change, the $25.00 transfer, x et 2 autres. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
     },
   ],
   "whichSignIn": [

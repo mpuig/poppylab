@@ -363,4 +363,54 @@ describe("a decision through the API", () => {
     // Read aloud as the conversation's own proposals are: in Spanish.
     expect(proposal).toEqual(state.proposals[0]);
   });
+
+  it("names the Company it was decided at, when another uses the same operation ID", async () => {
+    // Operation IDs are each Company's own: two can use the same one.
+    const noodles = connected(
+      "https://food.papsandbox.com",
+      "Kettle Street Noodles",
+      "orders:write",
+    );
+    const grocer = connected(
+      "https://flowers.papsandbox.com",
+      "Northlight Flowers",
+      "orders:write",
+    );
+    propose(noodles, "op_1", "Two bowls of ramen.");
+    propose(grocer, "op_1", "Send a dozen tulips on Saturday.");
+    const run: Run = {
+      protocol: "1.0",
+      expires: Date.now() + 3600000,
+      calls: 0,
+      busy: false,
+      connections: [noodles, grocer],
+      history: [],
+    };
+    configureBackend(memoryBackend());
+    const visitor = await seedRun(cookie, id, run);
+    const decided = await decideProposal(callerFor(visitor), id, {
+      proposal: "op_1",
+      // As a client may write it: the address, not just its origin.
+      company: "https://flowers.papsandbox.com/",
+      revision: "r1",
+      decision: "decline",
+    });
+    if (!decided.ok) throw new Error(decided.error);
+    const { proposal, state } = decided.value;
+    expect(proposal.company).toEqual({
+      origin: "https://flowers.papsandbox.com",
+      name: "Northlight Flowers",
+    });
+    expect(proposal).toEqual(
+      state.proposals.find(
+        (p) => p.company.origin === "https://flowers.papsandbox.com",
+      ),
+    );
+    // The other Company's proposal of the same ID still waits.
+    expect(
+      state.proposals.find(
+        (p) => p.company.origin === "https://food.papsandbox.com",
+      )?.state,
+    ).toBe("proposed");
+  });
 });

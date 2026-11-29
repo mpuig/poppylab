@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { createIdentity } from "@poppy-lab/pap-client";
-import { labSites, LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
+import { labCatalog, LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
 import type {
   ConversationState,
   CookieStore,
@@ -636,14 +636,19 @@ export async function main(argv: string[]) {
           })`;
 
   const log = (line: string) => console.log(`· ${line}`);
-  const sites = labSites(AGENT);
-  const urls = Object.fromEntries(
-    sites.filter((s) => "words" in s).map((s) => [s.id, s.url]),
-  ) as Record<Site, string>;
+  // The lab's five at their local addresses, as the playground offers
+  // them on this machine: what the agent routes to, names, and knows to
+  // refuse a second account in a Session (`companies`).
+  const catalog = labCatalog(AGENT);
+  const urls = Object.fromEntries(catalog.map((c) => [c.key, c.url])) as Record<
+    Site,
+    string
+  >;
   const companies = Object.fromEntries(
-    sites
-      .filter((s) => "words" in s)
-      .map((s) => [s.id, { origin: new URL(s.url).origin, name: s.label }]),
+    catalog.map((c) => [
+      c.key,
+      { origin: new URL(c.url).origin, name: c.name },
+    ]),
   ) as Companies;
   labOrigins = new Set(Object.values(companies).map((x) => x.origin));
 
@@ -656,6 +661,7 @@ export async function main(argv: string[]) {
     agentName: AGENT_NAME,
     serving: true,
     localOrigins: [...LOCAL_COMPANY_ORIGINS],
+    companies: catalog,
     storage: store,
     identity: process.env.POPPY_IDENTITY,
     ...(freeBinding

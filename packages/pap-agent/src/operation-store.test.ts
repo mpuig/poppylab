@@ -132,9 +132,11 @@ it("says so, not that a proposal waits, when the outcome is unknown", () => {
     note: expect.stringContaining("outcome is unknown"),
   });
   expect(told.note).toContain("Nothing new was proposed");
-  expect(told.note).toContain("Retry");
+  expect(told.note).toContain("retry the same approval");
   // Or the User checks with the Company and says what they found (§7).
-  expect(told.note).toContain("“It was done” or “It wasn't done”");
+  expect(told.note).toContain("say what they found");
+  // What the User can do, never a control to press (`lines.test.ts`).
+  expect(told.note).not.toMatch(/press|button|card|“Retry/i);
 });
 
 it("takes the operation as proposed when it answers the approval itself: that outcome is known", () => {

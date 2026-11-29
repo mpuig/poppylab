@@ -4,15 +4,15 @@
  * `turnConnection` decides: the Company the request names; else, in demo
  * mode, the Company of the scripted example the message is; else the one
  * whose name is the whole message; else the
- * only one, unless the message names another of the lab's alone; else
+ * only one, unless the message names another of the catalog's alone; else
  * the selected model's choice, from what `candidates` gathers, asked
  * about when another fits the message as well; else the one Company the
  * message names, by name or by the
- * lab's word for its kind; else the one Company whose own description of
+ * catalog's word for its kind; else the one Company whose own description of
  * what it does the message is about (`company-topics.ts`), the last
  * turn's when it fits as well as any (`lastTurnCompany`); else, for a
  * short follow-up, the last turn's Company; else it asks the User. A
- * request for one of the lab's Companies that isn't connected is answered
+ * request for one of the catalog's Companies that isn't connected is answered
  * with that one, for the caller to connect.
  *
  * A task can need several of the connected Companies at once ("pay my
@@ -41,7 +41,7 @@ import {
   pointsAt,
   type Nameable,
 } from "./company-names";
-import { alsoFit, labTopicFit, topicFit } from "./company-topics";
+import { alsoFit, catalogTopicFit, topicFit } from "./company-topics";
 import {
   companyName,
   connectionAt,
@@ -51,7 +51,7 @@ import {
   type NoCompany,
 } from "./connections";
 import type { DirectAction } from "./conversations";
-import { nameable, type LabCompany } from "./lab-companies";
+import { nameable, type CatalogCompany } from "./company-catalog";
 import { bytesOf } from "./run-size";
 import type { Connection, Run } from "./runtime";
 
@@ -256,7 +256,7 @@ export function directConnection(
  * The Company a turn is for, with the others its task needs at once
  * (`also`, connected ones only, when the model said so); or the Companies
  * the User is to choose from, and why (`both`: each could have what was
- * asked; `none`: nothing in it says which); or one of the lab's that isn't
+ * asked; `none`: nothing in it says which); or one of the catalog's that isn't
  * connected and that the request is clearly for, to connect first.
  */
 export type Routed =
@@ -274,12 +274,12 @@ export type Routed =
   /** The model says the task needs more Companies than one turn takes. */
   | { tooMany: Connection[] }
   | {
-      connect: LabCompany;
+      connect: CatalogCompany;
       /** The message was its name and nothing more: nothing else to ask. */
       alone?: true;
     }
   /**
-   * The Company the request looks like it is for: one of the lab's that
+   * The Company the request looks like it is for: one of the catalog's that
    * isn't connected, by what it is about (`topic`), or any by a name typed
    * with a typo (`typo`, the message is that name alone). Iris asks once,
    * and connects or asks nothing until the User says yes.
@@ -317,12 +317,12 @@ const quoted = (text: string, max: number) =>
 function modelQuestion(
   message: string,
   connected: readonly Candidate[],
-  others: readonly LabCompany[],
-  lab: readonly LabCompany[],
+  others: readonly CatalogCompany[],
+  catalog: readonly CatalogCompany[],
   last: Connection | undefined,
 ) {
   const kind = (origin: string) =>
-    lab.find((c) => originOf(c) === origin)?.words?.[0];
+    catalog.find((c) => originOf(c) === origin)?.words?.[0];
   const companies = [
     ...connected.map((c) => ({
       origin: c.origin,
@@ -407,13 +407,13 @@ async function modelChoice(
   }
 }
 
-/** One of the Companies a message can name: the conversation's or the lab's. */
+/** One of the Companies a message can name: the conversation's or the catalog's. */
 type Named<T> = { item: T; names: Nameable; whole?: boolean };
 
 /**
  * The Companies a message names, by their names or, failing those, by the
- * lab's plain word for their kind ("my bank account"). No other words. A
- * Company outside the lab counts by its whole name only (`whole`): the
+ * catalog's plain word for their kind ("my bank account"). No other words. A
+ * Company outside the catalog counts by its whole name only (`whole`): the
  * word its name begins with can be any word ("Yes Please Pay").
  */
 function namedIn<T>(message: string, companies: readonly Named<T>[]): T[] {
@@ -501,23 +501,23 @@ export function lastTask(
  * conversation is not followed, and nor is anything else then: the User is
  * asked.
  *
- * Otherwise: a scripted example's own Company (`example`, the lab's key
+ * Otherwise: a scripted example's own Company (`example`, the catalog's key
  * for it), in demo mode; the one Company a message names and says nothing
- * more than ("lantern"), connected or the lab's; the conversation's only Company, unless the
- * message names one of the lab's that isn't connected, and only that one;
+ * more than ("lantern"), connected or the catalog's; the conversation's only Company, unless the
+ * message names one of the catalog's that isn't connected, and only that one;
  * the selected model's choice (`ask`), which can be several connected
  * Companies whose task needs each (the last one's turn, `also` the others
  * before it, in the order the model gave), though a choice the message
  * neither names nor fits better than another's words is asked about; and
  * when the model gives no answer, or there is
- * none, the one Company the message names, by name or by the lab's word
+ * none, the one Company the message names, by name or by the catalog's word
  * for its kind. Then, still without the model's answer, what the message
  * is about: the one Company that alone publishes its words ("the menu",
  * "mi saldo"), or the last turn's when no other fits it better; several
  * that fit are asked about. Then the last turn's Company, for a short
  * follow-up ("do it", "how much is it"); and otherwise the User is asked.
  *
- * `lab` are the lab's Companies, given when the page can show several. In
+ * `catalog` are the catalog's Companies, given when the page can show several. In
  * a conversation with no Company, or with several, a request for one of
  * them that isn't connected (an example of its own, the model's choice,
  * or its name) is answered with that one, to connect. Never any other
@@ -532,7 +532,7 @@ export async function turnConnection(
   message: string,
   hint?: string,
   how: {
-    lab?: readonly LabCompany[];
+    catalog?: readonly CatalogCompany[];
     ask?: AskModel;
     example?: string;
     timeout?: number;
@@ -544,51 +544,54 @@ export async function turnConnection(
       ? { connection: named }
       : { ask: [...run.connections], why: "none" };
   }
-  const lab = how.lab ?? [];
-  const others = lab.filter((c) => !connectionAt(run, c.url));
-  // One of the lab's: connected, or to connect.
-  const labRoute = (company: LabCompany): Routed => {
+  const catalog = how.catalog ?? [];
+  const others = catalog.filter((c) => !connectionAt(run, c.url));
+  // One of the catalog's: connected, or to connect.
+  const catalogRoute = (company: CatalogCompany): Routed => {
     const at = connectionAt(run, company.url);
     return at ? { connection: at } : { connect: company };
   };
   // A scripted example knows its Company, whichever else is connected.
-  const example = lab.find((c) => c.id === how.example);
-  if (example) return labRoute(example);
+  const example =
+    how.example === undefined
+      ? undefined
+      : catalog.find((c) => c.key === how.example);
+  if (example) return catalogRoute(example);
   // A message that is a Company's name and nothing more ("lantern") is for
-  // that Company, whatever the model would make of it: one of the lab's,
-  // by the lab's names for it, connected or to connect; or a connected
-  // Company outside the lab by its whole name, never by words it begins
+  // that Company, whatever the model would make of it: one of the catalog's,
+  // by the catalog's names for it, connected or to connect; or a connected
+  // Company outside the catalog by its whole name, never by words it begins
   // with (a Company called "Yes Please Pay" is no answer to "yes"), and
   // not when the message is as much a short follow-up of the last turn.
   const last = lastTurnCompany(run);
-  const byLab = namedBy(
+  const byCatalog = namedBy(
     message,
-    lab.map((c) => ({ ...c, item: connectionAt(run, c.url) ?? c })),
+    catalog.map((c) => ({ ...c, item: connectionAt(run, c.url) ?? c })),
   );
   const outside = run.connections.filter(
-    (c) => !lab.some((l) => originOf(l) === originOf(c)),
+    (c) => !catalog.some((l) => originOf(l) === originOf(c)),
   );
   const byWhole =
     last && followsOn(message, run)
       ? []
       : namedFully(
           message,
-          outside.map((c) => ({ ...nameable(c, lab), item: c })),
+          outside.map((c) => ({ ...nameable(c, catalog), item: c })),
         );
-  const alone = byLab.length ? byLab : byWhole;
+  const alone = byCatalog.length ? byCatalog : byWhole;
   if (alone.length === 1) {
     const { item } = alone[0]!;
     return run.connections.includes(item as Connection)
       ? { connection: item as Connection }
-      : { connect: item as LabCompany, alone: true };
+      : { connect: item as CatalogCompany, alone: true };
   }
   // "Junipr": a name and nothing more, typed with a typo. A connected one
-  // is that one; one of the lab's is asked about before it is connected.
+  // is that one; one of the catalog's is asked about before it is connected.
   if (!alone.length && plain(message).split(" ").length <= 3) {
     const near = nearlyNamed(
       message,
       [
-        ...run.connections.map((c) => ({ ...nameable(c, lab), item: c })),
+        ...run.connections.map((c) => ({ ...nameable(c, catalog), item: c })),
         ...others.map((c) => ({ ...c, item: c })),
       ],
       true,
@@ -597,17 +600,17 @@ export async function turnConnection(
     if (near)
       return {
         offer: run.connections.includes(near.item as Connection)
-          ? nameable(near.item as Connection, lab)
-          : (near.item as LabCompany),
+          ? nameable(near.item as Connection, catalog)
+          : (near.item as CatalogCompany),
         why: "typo",
       };
   }
   const connected = candidates(run);
-  // The Companies the message names, the connected ones before the lab's.
-  const named = namedIn<Connection | LabCompany>(message, [
+  // The Companies the message names, the connected ones before the catalog's.
+  const named = namedIn<Connection | CatalogCompany>(message, [
     ...connected.map((c) => ({
       item: c.connection,
-      names: nameable(c.connection, lab),
+      names: nameable(c.connection, catalog),
       whole: outside.includes(c.connection),
     })),
     ...others.map((c) => ({ item: c, names: c })),
@@ -615,11 +618,11 @@ export async function turnConnection(
   const [only, ...rest] = run.connections;
   if (only && !rest.length) {
     // "My balance at Harborline", with only Lantern connected: the turn is
-    // for the lab's Company it names, connected first, and Lantern is
+    // for the catalog's Company it names, connected first, and Lantern is
     // asked nothing.
     const [one, ...more] = named;
     return one && !more.length && one !== only
-      ? { connect: one as LabCompany }
+      ? { connect: one as CatalogCompany }
       : { connection: only, fallback: true };
   }
   const among = named.filter((c): c is Connection =>
@@ -631,7 +634,7 @@ export async function turnConnection(
     how.ask && rest.length
       ? await modelChoice(
           how.ask,
-          modelQuestion(message, connected, others, lab, last),
+          modelQuestion(message, connected, others, catalog, last),
           [...connected.map((c) => c.origin), ...others.map(originOf)],
           connected.map((c) => c.origin),
           how.timeout ?? MODEL_CHOICE_MS,
@@ -641,7 +644,8 @@ export async function turnConnection(
   // back at it, names no other and that the model doesn't put elsewhere
   // goes on with all of them. The model unsure: the User is asked.
   const task = lastTask(run);
-  const inTask = (c: Connection | LabCompany) => task.includes(c as Connection);
+  const inTask = (c: Connection | CatalogCompany) =>
+    task.includes(c as Connection);
   if (task.length && followsOn(message, run) && named.every(inTask)) {
     if (chosen === "unsure") return { ask: [...run.connections], why: "none" };
     if (
@@ -678,7 +682,7 @@ export async function turnConnection(
             message,
             run.connections,
             at,
-            lab.flatMap((c) => c.topics),
+            catalog.flatMap((c) => c.topics),
           ).filter((c) => !run.notAlso?.includes(originOf(c)));
       if (besides.length && besides.length < MAX_TURN_COMPANIES)
         return { suggest: { at, also: besides } };
@@ -714,7 +718,7 @@ export async function turnConnection(
     const [one] = named;
     return run.connections.includes(one as Connection)
       ? { connection: one as Connection }
-      : { connect: one as LabCompany };
+      : { connect: one as CatalogCompany };
   }
   // Without the model's answer and without a name: what the message is
   // about, against what each Company publishes about what it does. Its
@@ -733,11 +737,11 @@ export async function turnConnection(
     }
   if (last && followsOn(message, run))
     return { connection: last, fallback: true };
-  // No Company yet: one of the lab's that the request is about, by what
+  // No Company yet: one of the catalog's that the request is about, by what
   // each one does, is offered, to connect once the User says yes.
   const offered = run.connections.length
     ? undefined
-    : labTopicFit(message, others);
+    : catalogTopicFit(message, others);
   if (offered) return { offer: offered, why: "topic" };
   return among.length > 1
     ? { ask: among, why: "both" }

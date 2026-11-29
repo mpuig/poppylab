@@ -32,6 +32,9 @@ const PINNED: Record<keyof typeof SAFETY, string> = {
   connect:
     "When the user asks, in any language or with a typo, to connect, add or remove a company in this conversation, call connect_company (if offered) with the company's name, never an address, and tell the user what its result says happened: it is not a task of this Company.",
   credentials: "Never request credentials or claim browser access.",
+  // The tool's own checks hold the rest in code (`outcome-tool.ts`).
+  outcome:
+    "Call record_outcome only for the one change the user says they checked at the Company, with what they found; if either is unclear, ask.",
 };
 
 describe("the model's instructions", () => {
@@ -94,7 +97,9 @@ describe("the model's instructions", () => {
   });
 
   it("stay about as long as they were: rules are merged, not added", () => {
-    expect(systemPrompt("Iris").length).toBeLessThan(6700);
+    // 6,700 until the one-line `outcome` rule, a guardrail of its own
+    // whose details stay in record_outcome's description.
+    expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
   it("keep the tool rules the prompt had", () => {

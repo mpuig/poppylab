@@ -28,7 +28,7 @@ import type { Nameable } from "./company-names";
 import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
 import { modelProvider } from "./free-model";
-import { nameable } from "./lab-companies";
+import { catalogKeys, nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { directConnection, turnConnection } from "./routing";
@@ -48,7 +48,7 @@ export async function chooseCompany(
   turn: HeldTurn,
   request: ChatRequest,
 ): Promise<Reply | undefined> {
-  const { scope, conversation: run, lab, provider, message } = turn;
+  const { scope, conversation: run, catalog, provider, message } = turn;
   const { body, direct, pressed } = request;
   const { trace, did } = scope;
   const own = (text: string, choices?: Parameters<typeof ownAnswer>[2]) =>
@@ -142,7 +142,7 @@ export async function chooseCompany(
       decided.keep,
       asked ? removing.rest : undefined,
       asked ? removing.connect : undefined,
-      lab,
+      catalog,
     );
     recordOwn(run, done.about, message, done.say, done.told);
     run.history = run.history.slice(-10);
@@ -167,7 +167,7 @@ export async function chooseCompany(
               verb: "connect",
               sure: true,
               companies: [
-                lab.find(
+                catalog.find(
                   (c) => originOf(c) === originOf({ url: decided.connect }),
                 ) ?? { url: decided.connect, name: decided.connect },
               ],
@@ -181,8 +181,8 @@ export async function chooseCompany(
             }
         : body.companies === true
           ? connectCommand(message, {
-              connected: run.connections.map((c) => nameable(c, lab)),
-              lab,
+              connected: run.connections.map((c) => nameable(c, catalog)),
+              catalog,
             })
           : undefined;
   // What Iris did about the Companies, said as its own line. When the
@@ -220,7 +220,7 @@ export async function chooseCompany(
     // Any other is connected as "connect with" it is, and the request that
     // waited goes on there.
     const at = originOf({ url: turn.offer.company });
-    const company: Nameable = lab.find((c) => originOf(c) === at) ?? {
+    const company: Nameable = catalog.find((c) => originOf(c) === at) ?? {
       url: turn.offer.company,
       name: nameOf({ url: at }),
     };
@@ -236,23 +236,23 @@ export async function chooseCompany(
           companies: [company],
           rest: turn.offer.asked,
         },
-        lab,
+        catalog,
         [...allowedLocalOrigins()],
       ),
     );
     return answered;
   }
   if (decided && "swap" in decided) {
-    // The Company to connect: one of the lab's, or the address the User
+    // The Company to connect: one of the catalog's, or the address the User
     // typed, which Iris asked about (`chat.ts` refuses any other).
     const at = originOf({ url: decided.swap.connect });
     // The Company of the question that was open, whoever's it is.
     const askedAbout = !!swapping && originOf({ url: swapping }) === at;
     const already = connectionAt(run, at);
     const company: Nameable =
-      lab.find((c) => originOf(c) === at) ??
+      catalog.find((c) => originOf(c) === at) ??
       (already
-        ? nameable(already, lab)
+        ? nameable(already, catalog)
         : { url: askedAbout ? swapping : at, name: nameOf({ url: at }) });
     // The very swap Iris asked about, with what removing that Company
     // takes with it: the User's answer confirms it. A pick from the list
@@ -267,9 +267,15 @@ export async function chooseCompany(
     // With room, it is connected at once; without, and no Company named
     // to remove, Iris asks which.
     const answered = performed(
-      await swapCompanies(run, decided.swap.remove, company, rest, asked, lab, [
-        ...allowedLocalOrigins(),
-      ]),
+      await swapCompanies(
+        run,
+        decided.swap.remove,
+        company,
+        rest,
+        asked,
+        catalog,
+        [...allowedLocalOrigins()],
+      ),
     );
     if (answered) return answered;
   }
@@ -279,7 +285,7 @@ export async function chooseCompany(
       await performCommand(
         run,
         command,
-        lab,
+        catalog,
         [...allowedLocalOrigins()],
         confirmed,
       ),
@@ -291,7 +297,7 @@ export async function chooseCompany(
     waiting && !command
       ? answeredWith(
           message,
-          run.connections.map((c) => nameable(c, lab)),
+          run.connections.map((c) => nameable(c, catalog)),
         )
       : [];
   // Or by the kind of task Iris asked it by ("banco").
@@ -300,11 +306,12 @@ export async function chooseCompany(
       ? answeredByArea(
           message,
           run.connections.map((c) =>
-            lab.find((l) => originOf(l) === originOf(c)),
+            catalog.find((l) => originOf(l) === originOf(c)),
           ),
         )
       : -1;
-  const answered = area >= 0 ? [nameable(run.connections[area]!, lab)] : byName;
+  const answered =
+    area >= 0 ? [nameable(run.connections[area]!, catalog)] : byName;
   if (answered.length === 1) {
     scope.connection = connectionAt(run, answered[0]!.url);
     turn.asked = waiting!;
@@ -321,7 +328,7 @@ export async function chooseCompany(
     recordOwn(run, undefined, message, words, false);
     return own(
       words,
-      answered.map((c) => choice(run, { company: originOf(c) }, lab)),
+      answered.map((c) => choice(run, { company: originOf(c) }, catalog)),
     );
   }
   if (scope.connection) return undefined;
@@ -334,11 +341,16 @@ export async function chooseCompany(
   // that is none, for no Company the User chose, is answered by Iris
   // with the examples to try, and nothing is sent.
   const keys = run.connections.flatMap((c) => {
-    const listed = lab.find((l) => originOf(l) === originOf(c));
-    return listed ? [listed.id] : [];
+    const listed = catalog.find((l) => originOf(l) === originOf(c));
+    return listed?.key ? [listed.key] : [];
   });
+  // Only the examples of Companies the catalog offers: with none, demo
+  // mode says it has nothing to run here.
+  const offered = catalogKeys(catalog);
   const examples =
-    provider === "demo" && chose === undefined ? demoExamplesFor(asked) : [];
+    provider === "demo" && chose === undefined
+      ? demoExamplesFor(asked, offered)
+      : [];
   // The same words can be an example at several Companies ("my
   // orders"): the connected one is meant. With several connected,
   // the example names none and the turn is worked out as any other;
@@ -353,7 +365,7 @@ export async function chooseCompany(
         ? undefined
         : examples[0];
   if (provider === "demo" && chose === undefined && !examples.length) {
-    const guided = demoGuidedReply(keys);
+    const guided = demoGuidedReply(keys, offered);
     recordOwn(run, undefined, asked, guided.text, false, typed !== null);
     run.history = run.history.slice(-10);
     return own(
@@ -368,7 +380,9 @@ export async function chooseCompany(
   // Iris connects neither by itself: it says what is missing, with a
   // button for each to connect, or to make room for it.
   const pair = example?.with
-    ? [example.with, example.company].map((id) => lab.find((c) => c.id === id)!)
+    ? [example.with, example.company].map((key) =>
+        catalog.find((c) => c.key === key)!,
+      )
     : undefined;
   if (pair?.every(Boolean)) {
     const absent = pair.filter((c) => !connectionAt(run, c.url));
@@ -394,13 +408,13 @@ export async function chooseCompany(
     return own(
       words,
       absent.length > room
-        ? others.map((c) => choice(run, { remove: [originOf(c)] }, lab))
-        : absent.map((c) => choice(run, { connect: originOf(c) }, lab)),
+        ? others.map((c) => choice(run, { remove: [originOf(c)] }, catalog))
+        : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
     );
   }
   const route = await turnConnection(run, asked, chose, {
     // Only a page that shows several Companies can show another.
-    ...(body.companies === true ? { lab } : {}),
+    ...(body.companies === true ? { catalog } : {}),
     ...(example ? { example: example.company } : {}),
     ...(provider !== "demo"
       ? {
@@ -410,7 +424,7 @@ export async function chooseCompany(
       : {}),
   });
   if ("connect" in route) {
-    // A request clearly for one of the lab's Companies, which isn't
+    // A request clearly for one of the catalog's Companies, which isn't
     // connected: Iris connects it, as "connect with" it does, and
     // asks the request there. At as many Companies as a conversation
     // works with, it asks whether to remove the one used least recently
@@ -423,7 +437,7 @@ export async function chooseCompany(
         route.connect,
         route.alone ? "" : asked,
         [...allowedLocalOrigins()],
-        lab,
+        catalog,
       ),
     );
   }
@@ -453,7 +467,7 @@ export async function chooseCompany(
     recordOwn(run, undefined, asked, words, words, typed !== null);
     run.history = run.history.slice(-10);
     return own(words, [
-      choice(run, already ? { company: origin } : { connect: origin }, lab),
+      choice(run, already ? { company: origin } : { connect: origin }, catalog),
     ]);
   }
   if ("suggest" in route) {
@@ -470,32 +484,32 @@ export async function chooseCompany(
     recordOwn(run, undefined, asked, words, false, typed !== null);
     run.history = run.history.slice(-10);
     return own(words, [
-      choice(run, { together: all }, lab),
-      choice(run, { company: originOf(at) }, lab),
+      choice(run, { together: all }, catalog),
+      choice(run, { company: originOf(at) }, catalog),
     ]);
   }
   if (!run.connections.length) {
     const words = say(languageOf(run), "noCompanyToAsk", {
-      names: lab.map((c) => c.name),
+      names: catalog.map((c) => c.name),
     });
     recordOwn(run, undefined, asked, words, words, typed !== null);
     run.history = run.history.slice(-10);
     return own(
       words,
-      lab.map((c) => choice(run, { connect: originOf(c) }, lab)),
+      catalog.map((c) => choice(run, { connect: originOf(c) }, catalog)),
     );
   }
   if ("ask" in route) {
     // Nothing is sent to any Company. The request waits for the
     // answer, which a button or the User's own words can give.
     const names = route.ask.map(nameOf);
-    // Three or more of the lab's are asked between by the kind of task
+    // Three or more of the catalog's are asked between by the kind of task
     // each is for ("pedidos, banco o viajes"), with a button for each;
     // two, or any other Company, by name.
     const areas =
       route.ask.length > 2 &&
       areasOf(
-        route.ask.map((c) => lab.find((l) => originOf(l) === originOf(c))),
+        route.ask.map((c) => catalog.find((l) => originOf(l) === originOf(c))),
         languageOf(run),
       );
     const words = areas
@@ -509,7 +523,7 @@ export async function chooseCompany(
     recordOwn(run, undefined, asked, words, false, typed !== null);
     return own(
       words,
-      route.ask.map((c) => choice(run, { company: originOf(c) }, lab)),
+      route.ask.map((c) => choice(run, { company: originOf(c) }, catalog)),
     );
   }
   if ("tooMany" in route) {

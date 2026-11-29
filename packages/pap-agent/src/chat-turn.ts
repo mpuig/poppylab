@@ -8,7 +8,7 @@ import { originOf } from "./connections";
 import { companiesView } from "./conversation-view";
 import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
-import { nameable, type LabCompany } from "./lab-companies";
+import { nameable, type CatalogCompany } from "./company-catalog";
 import { languageOf } from "./language";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
@@ -97,7 +97,7 @@ export type HeldTurn = {
   conversation: Run;
   /** The conversation's ID, once the turn holds it. */
   id?: string;
-  lab: LabCompany[];
+  catalog: readonly CatalogCompany[];
   /** `demo`, `free` (the deployment's own model) or the User's provider. */
   provider: string;
   modelConfig: {
@@ -125,7 +125,7 @@ export type HeldTurn = {
    */
   also: Connection[];
   /**
-   * Iris asked whether to connect this Company, one of the lab's, and go
+   * Iris asked whether to connect this Company, one of the catalog's, and go
    * on with the request that waited (`Asking`'s `connect`): the User said
    * yes, by the button or in their words.
    */
@@ -150,13 +150,13 @@ export function turnAddressed(
   at: readonly Connection[],
   aboutCompanies?: () => boolean,
 ): Addressed {
-  const { conversation: run, lab, scope } = turn;
+  const { conversation: run, catalog, scope } = turn;
   return {
     asked: turn.asked,
     companies: () =>
       namePool({
-        connected: run.connections.map((c) => nameable(c, lab)),
-        lab,
+        connected: run.connections.map((c) => nameable(c, catalog)),
+        catalog,
       }),
     chosen: scope.fallback && at.length < 2 ? [] : at.map(originOf),
     ...(aboutCompanies ? { aboutCompanies } : {}),

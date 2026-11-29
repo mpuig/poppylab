@@ -5,6 +5,7 @@
  * `agent.ts`), pulling in no Node built-ins.
  */
 import type { WorkersAiBinding } from "@poppy-lab/llm-adapters/server";
+import type { CatalogCompany, CompanyCatalogEntry } from "./company-catalog";
 import type { Backend } from "./runs";
 
 /** Free-model settings supplied for one request. */
@@ -50,6 +51,15 @@ export type AgentRuntimeConfig = {
   mcpReadTools?: Readonly<Record<string, readonly string[]>> | undefined;
   /** Raw JSON agent signing identity (`POPPY_IDENTITY`). */
   identity?: string | undefined;
+  /**
+   * The Companies this deployment offers and lets the User name
+   * (`company-catalog.ts`). Omitted or empty: none, and the User connects
+   * a Company by its address. Each array is checked and copied the first
+   * time a provider returns it, and that copy is used for as long as the
+   * provider returns the same array: to change the catalog, return a new
+   * array, never one changed in place.
+   */
+  companies?: readonly CompanyCatalogEntry[] | undefined;
 };
 
 /** Frozen, resolved configuration snapshot held for one in-flight request. */
@@ -80,6 +90,8 @@ export type AgentRuntimeSnapshot = {
     Readonly<Record<string, readonly string[]>> | undefined;
   readonly mcpReadToolsRaw: string | undefined;
   readonly identity: string | undefined;
+  /** The configured catalog, checked (`checkedCatalog`). */
+  readonly companies: readonly CatalogCompany[];
 };
 
 const RUNTIME_READER = Symbol.for("poppy.papAgent.runtimeSnapshotReader");

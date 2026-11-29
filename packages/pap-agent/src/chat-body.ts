@@ -2,7 +2,7 @@ import { agentName } from "./agent";
 import { readAnswer, type Answer } from "./company-commands";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
-import { labCompanies } from "./lab-companies";
+import { catalogKeys, companyCatalog } from "./company-catalog";
 import { UserFacingError } from "./user-error";
 import { json, type Caller, type Reply } from "./web";
 
@@ -96,12 +96,14 @@ export function checkChatBody(
     );
   // The button of one of demo mode's scripted examples sends it as the
   // User's message. Only the demo's own words are taken so, never a
-  // Company's: anything else is refused.
+  // Company's: anything else is refused, and so is an example for a
+  // Company the catalog doesn't offer.
+  const offered = catalogKeys(companyCatalog());
   if (
     answer &&
     "message" in answer &&
-    !demoExamplesFor(answer.message).length &&
-    !demoGuidedReply(labCompanies(caller.origin).map((c) => c.id)).choices.some(
+    !demoExamplesFor(answer.message, offered).length &&
+    !demoGuidedReply(offered, offered).choices.some(
       (c) => c.message === answer.message,
     )
   )

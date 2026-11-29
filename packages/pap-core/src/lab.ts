@@ -146,6 +146,34 @@ export function labSites(origin: string) {
   ];
 }
 
+/**
+ * The lab's five Companies as an agent's catalog of the Companies it
+ * offers (`companies` in pap-agent's runtime configuration): each with
+ * its name, words, topics and area from `labSites`, and the lab's key for
+ * it, which the demo's examples name it by. All five refuse a second
+ * account in a Session, in the gateway they share
+ * (`packages/pap-company/src/gateway/sessions.ts`), which nothing a
+ * Company publishes says (§5.4).
+ */
+export function labCatalog(origin: string) {
+  return labSites(origin).flatMap((site) =>
+    // The lab's own pages have no words: only its Companies are offered.
+    "words" in site && site.words && site.topics && site.area
+      ? [
+          {
+            key: site.id,
+            url: site.url,
+            name: site.label,
+            words: site.words,
+            topics: site.topics,
+            area: site.area,
+            oneAccountPerSession: true,
+          },
+        ]
+      : [],
+  );
+}
+
 export type LabFootLink = {
   label: string;
   href: string;
