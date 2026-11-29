@@ -43,6 +43,7 @@ import {
 } from "./runs";
 import type { Operation, Run } from "./run-types";
 import { forgetLostAccount } from "./transcript";
+import { shownOperation } from "./shown-operation";
 const issuer = "http://juniper.localhost:4100";
 
 /**
@@ -332,7 +333,10 @@ async function act(
       const removal = await removeCompany(run, connection);
       reply = removal.refused
         ? json(
-            { ...removal.refused, operations: removal.operations },
+            {
+              ...removal.refused,
+              operations: removal.operations.map(shownOperation),
+            },
             { status: 409, headers: { "Cache-Control": "no-store" } },
           )
         : json(removal, {

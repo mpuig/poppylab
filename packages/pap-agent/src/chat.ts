@@ -75,6 +75,7 @@ import {
   type Run,
 } from "./runtime";
 import { shownSkills, shownTasks } from "./shown-tasks";
+import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
 import {
   accountsIn,
@@ -634,7 +635,7 @@ async function reply(
             question: brought,
             proposals: brought.proposals,
             // For the cards: the turn's Company's proposals as they are.
-            operations: Object.values(scope.connection?.operations ?? {}),
+            operations: shownOperations(scope.connection?.operations),
           },
         }
       : failed;
@@ -797,7 +798,7 @@ async function directReply(
       from,
       signedIn: !!connection.accountToken && !connection.accountUnavailable,
       scopes: connection.scopes,
-      operations: Object.values(connection.operations ?? {}),
+      operations: shownOperations(connection.operations),
       company: shown.map((entry) => ({ ...entry, from })),
       excludedTasks: shownTasks(connection),
       skills: shownSkills(connection),

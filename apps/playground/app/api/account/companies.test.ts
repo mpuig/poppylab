@@ -57,6 +57,17 @@ const proposal = (origin: string): Operation => ({
   expires_at: expires,
   request: { url: `${origin}/api/account/change`, body: {} },
 });
+/**
+ * A proposal as the page is told of it: what its card reads. The request
+ * resent with an approval, and the approval's ledger reference, stay on
+ * the server.
+ */
+const card = (op: Operation) => {
+  const shown: Record<string, unknown> = structuredClone(op);
+  delete shown.request;
+  if (op.approval) shown.approval = { approved_at: op.approval.approved_at };
+  return shown;
+};
 
 let count = 0;
 let id = "";
@@ -388,7 +399,7 @@ describe("removing a Company from a conversation", () => {
       code: "approval_unsettled",
       error:
         "An approval sent to Juniper Market has an unknown outcome, so Juniper Market can't be removed yet. Retry that approval first: it is performed at most once. Without Juniper Market there would be no way to retry it, and the same change could be asked for twice.",
-      operations: [structuredClone(sentThere)],
+      operations: [card(sentThere)],
     });
     expect(transport).not.toHaveBeenCalled();
     expect(run.connections).toHaveLength(2);
@@ -473,7 +484,7 @@ describe("a reload of a conversation with several Companies", () => {
       fdx: false,
       espi: false,
       directConversation: { direct: false, conversation: false },
-      operations: [proposal(shop)],
+      operations: [card(proposal(shop))],
       excludedTasks: [],
       skills: [],
     });
@@ -483,7 +494,7 @@ describe("a reload of a conversation with several Companies", () => {
       signedIn: true,
       consentVersion: 0,
       fdx: true,
-      operations: [proposal(food)],
+      operations: [card(proposal(food))],
     });
     // A Company that left: its name, and the approval it left unanswered.
     expect(data.former).toEqual([
@@ -492,7 +503,7 @@ describe("a reload of a conversation with several Companies", () => {
         name: "Harborline Bank",
         url: "https://bank.example/",
         operations: [
-          { ...proposal("https://bank.example"), state: "uncertain" },
+          card({ ...proposal("https://bank.example"), state: "uncertain" }),
         ],
       },
     ]);
