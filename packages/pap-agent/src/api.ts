@@ -684,11 +684,12 @@ export async function decideProposal(
   if (!read.ok) return read;
   const { state, language } = read.value;
   const op = done.value.operation as ShownOperation;
-  const company = state.companies.find((c) =>
-    state.proposals.some(
-      (p) => p.id === op.operation_id && p.company.origin === c.origin,
-    ),
-  ) ?? { origin: input.company, name: input.company };
+  // The Company the decision named: an operation ID is only that
+  // Company's own, and another one can use the same.
+  const origin = originOf({ url: input.company });
+  const company = [...state.companies, ...state.removed].find(
+    (c) => c.origin === origin,
+  ) ?? { origin, name: origin };
   return {
     ok: true,
     value: {
