@@ -246,7 +246,7 @@ export function conversationSession(connection: Connection, options: Options) {
                 "Conversation operation · approval already sent · outcome not known yet",
               );
               note =
-                "Offered an operation whose approval was already sent. Its outcome is unknown, so it isn't up for approval again: retry it below.";
+                "Offered an operation whose approval was already sent. Its outcome is unknown, so it isn't up for approval again: retry the same approval, or check with the Company and say whether it was done.";
               result.approval = outcomeUnknown(op);
             } else if (op) {
               // §8.10: the mark outlasts the thread, which Iris forgets

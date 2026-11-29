@@ -216,6 +216,16 @@ export function notSentReply(
     : `This needs a permission your sign-in to ${company} doesn't include. ${agentName()} didn't send this request to the Company, and asks you next for it; it can then go on with it.`;
 }
 
+/**
+ * What the demo says when a change to every occurrence was asked about one
+ * (`broader_than_asked`, from the OpenAPI adapter): nothing went to the
+ * Company. Undefined for any other answer.
+ */
+export function broaderReply(value: unknown, company: string) {
+  if (!isObject(value) || value.reason !== "broader_than_asked") return;
+  return `${company} only offers this change for every delivery from now on, and you asked about one. Nothing was sent or proposed. To change every delivery, ask for your recurring delivery.`;
+}
+
 /** How the demo words a change the Company holds for the User's approval. */
 export const HOLDING =
   "The company is holding this change until you approve it:";
@@ -273,7 +283,7 @@ export function readable(value: unknown): string {
   // §7): nothing is held for a new approval. The note that says so is
   // hidden with the other bookkeeping, so it is said here.
   if (value.status === "outcome_unknown")
-    return `The company offered this change again, but an approval for it was already sent and its outcome is unknown. Nothing new is waiting for your approval. Retry that same approval, or check with the company whether it was made and say so on its card: “It was done” or “It wasn't done”.${typeof value.summary === "string" ? `\n${value.summary}` : ""}`;
+    return `The company offered this change again, but an approval for it was already sent and its outcome is unknown. Nothing new is waiting for your approval. Retry that same approval, or check with the company whether it was made and say what you found: “It was done” or “It wasn't done”.${typeof value.summary === "string" ? `\n${value.summary}` : ""}`;
   if (typeof value.error === "string")
     return `The company answered with an error: ${value.error.replace(/_/g, " ")}${typeof value.message === "string" ? ` (${value.message})` : ""}.`;
   const out = lines(value, undefined, 0);

@@ -456,7 +456,7 @@ export async function actOn(
           : "account_request_failed",
         next: request.operationRequested ? "status" : "signin",
         error: request.operationRequested
-          ? "The Company's response is unknown. The change may already have completed. Use Retry the same approval; it is performed at most once. Don't ask for a new proposal yet."
+          ? "The Company's response is unknown, so the change may already have been made. Don't ask for a new proposal yet: retry the same approval, which is performed at most once, or check with the Company and say whether it was done."
           : "Account request failed. Retry sign-in, or reconnect if the Company restarted.",
         trace,
       },

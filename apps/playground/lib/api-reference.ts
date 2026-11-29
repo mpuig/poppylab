@@ -443,7 +443,7 @@ export const EVENT_NOTES = {
   },
   "proposal.expired": {
     carries: ["proposal"],
-    text: "The proposal passed `expiresAt` without approval, and nothing was executed. Also sent when the user said an approval whose outcome was unknown wasn't done: its state is `expired`, and that approval is never sent again.",
+    text: "The proposal passed `expiresAt` without approval, and nothing was executed. Not sent when the user settles an unknown outcome as not done: that is `proposal.updated`, with `userSaid`.",
   },
   "proposal.replaced": {
     carries: ["proposal"],
@@ -451,7 +451,7 @@ export const EVENT_NOTES = {
   },
   "proposal.updated": {
     carries: ["proposal"],
-    text: "The proposal changed otherwise: it ended (`succeeded`, `declined` or `refused`), its approval's outcome became unknown (`uncertain`), the user said such an approval was done (`succeeded`), or something else it shows changed, such as its result or `spoken`.",
+    text: "The proposal changed otherwise: it ended (`succeeded`, `declined` or `refused`), its approval's outcome became unknown (`uncertain`), the user settled such an outcome (`userSaid`: `done` leaves it `succeeded`, `not_done` `expired`), or something else it shows changed, such as its result or `spoken`.",
   },
   "company.added": {
     carries: ["company"],
@@ -527,12 +527,32 @@ export const ERROR_CODES = [
   [
     "terms_changed",
     "409",
-    "The Company answered the approval with other terms. Nothing was performed; the proposal waits again at a new `revision`.",
+    "The decision named a revision that isn't the proposal's current one, or the Company answered the approval with other terms. Nothing was performed; read the proposal again and show it at its current `revision`.",
   ],
   [
     "proposal_expired",
     "410",
-    "The proposal passed `expiresAt`, was already decided, or its approval was sent and its outcome is unknown. Nothing was submitted. For an expired one, ask for the change again; for an unknown outcome, check with the Company first.",
+    "The proposal's terms ran out before it was approved. Nothing was submitted. Ask for the change again to get fresh terms: the one case where asking again is right.",
+  ],
+  [
+    "outcome_unknown",
+    "409",
+    "The proposal's approval was already sent and its outcome is unknown, so it is neither approved again nor declined: the change may have been made. Decide `retry` to resend that same approval, or `settle` with what the user found at the Company. Don't ask for the change again. An approval whose answer was lost just now is answered 502 with the same code.",
+  ],
+  [
+    "outcome_known",
+    "409",
+    "The proposal was already decided or answered (performed, declined, refused, superseded or settled), or a `retry` or `settle` found its outcome known. Nothing was sent; the proposal says how it ended. Never ask for the change again on this answer: a resent decision whose first answer was lost gets it.",
+  ],
+  [
+    "nothing_to_retry",
+    "409",
+    "A `retry` of a proposal with no approval out: none was sent, or none is left to resend. Nothing was sent; approve or decline it instead.",
+  ],
+  [
+    "proposal_not_found",
+    "404",
+    "No proposal with that ID at that Company in the conversation. Nothing was sent.",
   ],
   [
     "last_passkey",
@@ -563,7 +583,7 @@ export const ERROR_CODES = [
   [
     "proposals_full",
     "409",
-    'All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can\'t be kept for approval. Nothing was done. Once the person has checked with the Company, send their word as a message ("it was done", "it wasn\'t done") to settle one; for something new, start a new conversation.',
+    'All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can\'t be kept for approval. Nothing was done. Retry one of them, or once the person has checked with the Company settle it with their word (the decision `settle`, or a message: "it was done", "it wasn\'t done"); for something new, start a new conversation.',
   ],
 ] as const;
 

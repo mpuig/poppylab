@@ -39,6 +39,8 @@ import { onlyConnection as at } from "@poppy-lab/pap-agent/connections";
 import { POST } from "./route";
 
 const origin = "https://shop.papsandbox.com";
+// The delivery-day change as Juniper's spec declares it: a change to every
+// occurrence (`x-poppy-change-scope`), so its tool takes `user_asked_for`.
 const api = {
   servers: [{ url: origin }],
   paths: {
@@ -50,6 +52,7 @@ const api = {
       post: {
         operationId: "propose_delivery_change",
         "x-poppy-proposal": true,
+        "x-poppy-change-scope": "recurring",
         "x-poppy-scopes": ["poppy:write"],
         requestBody: {
           content: {
@@ -301,6 +304,28 @@ it("says a limit the Company gave, and nothing of a body it doesn't know", async
   expect(bare.answer.trace!.at(-1)).toBe(
     "POST /api/account/delivery-change · request failed · HTTP 503",
   );
+});
+
+it("sends the recurring delivery's change the demo example asks for, and nothing for one week's delivery", async () => {
+  const run = shop("poppy:read poppy:write");
+  at(run).dpop = (await createIdentity()).privateKey;
+  const every = await say(run, "Move my recurring delivery to Saturday.");
+  expect(every.status).toBe(200);
+  expect(every.asked).toContain(origin + "/api/account/delivery-change");
+  expect(every.answer.text).toContain("The company answered:");
+  // The agent's own field never reaches the Company.
+  expect(JSON.stringify(transport.mock.calls)).not.toContain("user_asked_for");
+
+  transport.mockClear();
+  const once = shop("poppy:read poppy:write");
+  at(once).dpop = (await createIdentity()).privateKey;
+  const one = await say(once, "Move just this week's delivery to Saturday.");
+  expect(one.status).toBe(200);
+  expect(one.asked).not.toContain(origin + "/api/account/delivery-change");
+  expect(one.answer.text).toBe(
+    "Protocol demo (no LLM). Juniper Market only offers this change for every delivery from now on, and you asked about one. Nothing was sent or proposed. To change every delivery, ask for your recurring delivery.",
+  );
+  expect(one.answer).not.toHaveProperty("data");
 });
 
 it("still shows the Company's answer, and the request, for a read that was sent", async () => {

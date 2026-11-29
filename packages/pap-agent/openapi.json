@@ -337,7 +337,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Once the user has checked with the Company, send their word as a message (\"it was done\", \"it wasn't done\") to settle one; for something new, start a new conversation.",
+            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Retry one of them, or once the user has checked with the Company settle it with their word (`decideProposal` with `settle`, or a message: \"it was done\", \"it wasn't done\"); for something new, start a new conversation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -449,7 +449,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Once the user has checked with the Company, send their word as a message (\"it was done\", \"it wasn't done\") to settle one; for something new, start a new conversation.",
+            "description": "Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Retry one of them, or once the user has checked with the Company settle it with their word (`decideProposal` with `settle`, or a message: \"it was done\", \"it wasn't done\"); for something new, start a new conversation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -477,8 +477,8 @@
           "Conversations"
         ],
         "operationId": "decideProposal",
-        "summary": "Approve or decline a proposal",
-        "description": "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).",
+        "summary": "Decide a proposal, or an approval whose outcome is unknown",
+        "description": "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).\n\nAn approval whose outcome is unknown (`state: uncertain`: it was sent and no answer came) may have been performed, so it is neither approved again nor declined (409 `outcome_unknown`). Two decisions answer it, as the playground's own do: `retry` resends that same approval, which the Company performs at most once; `settle`, with `outcome` (`done` or `not_done`), records what the user found when they checked with the Company, and sends nothing. A settled proposal carries `userSaid`. Either is answered 409 `outcome_known` once the outcome is known, and a `retry` with no approval out 409 `nothing_to_retry`.\n\nA decision is never made twice: on a proposal already decided or answered (performed, declined, refused, superseded, settled) it is answered 409 `outcome_known` and nothing is sent, so a client that resends a decision whose answer was lost learns what happened. Only terms that ran out are answered 410 `proposal_expired`, the one case to ask for the change again.",
         "parameters": [
           {
             "name": "id",
@@ -522,9 +522,19 @@
                     "type": "string",
                     "enum": [
                       "approve",
-                      "decline"
+                      "decline",
+                      "retry",
+                      "settle"
                     ],
-                    "description": "User decision (`approve` or `decline`)."
+                    "description": "The user's decision: `approve` or `decline` a proposal that waits; for an approval whose outcome is unknown, `retry` it or `settle` it."
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "done",
+                      "not_done"
+                    ],
+                    "description": "With `settle` only, and required there: `done` when the user found the change made at the Company, `not_done` when they found it wasn't."
                   }
                 },
                 "required": [
@@ -538,7 +548,7 @@
         },
         "responses": {
           "200": {
-            "description": "Decision recorded.",
+            "description": "Decision recorded. A retry performed is `succeeded`; a settle is `succeeded` (`done`) or `expired` (`not_done`), with `userSaid`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -568,7 +578,7 @@
             }
           },
           "404": {
-            "description": "Conversation not found for this caller.",
+            "description": "No such conversation for this caller (`conversation_not_found`), or no proposal with that ID at that Company in it (`proposal_not_found`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -578,7 +588,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation, or the Company answered the approval with other terms (`terms_changed`): nothing was performed.",
+            "description": "Another request holds the conversation; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already sent and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -588,7 +598,17 @@
             }
           },
           "410": {
-            "description": "The conversation has ended (`conversation_ended`), or the proposal expired or no longer waits for a decision (`proposal_expired`): it was already decided, or its approval was sent and its outcome is unknown.",
+            "description": "The conversation has ended (`conversation_ended`), or the proposal's terms ran out before it was approved (`proposal_expired`): nothing was sent. Ask for the change again to get fresh terms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The approval (or its retry) was sent and the Company's answer was lost (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3346,6 +3366,53 @@
           "result": {
             "type": "string",
             "description": "Outcome message or refusal reason once resolved."
+          },
+          "approvedBy": {
+            "type": "object",
+            "properties": {
+              "approver": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "agent"
+                ],
+                "description": "`user`: the user approved it. `agent`: the agent approved it on the user's standing instruction."
+              },
+              "rule": {
+                "type": "string",
+                "description": "For an agent approval: the standing instruction's words it was approved under."
+              },
+              "reference": {
+                "type": "string",
+                "description": "The approval's ledger reference, as the Company was shown it."
+              }
+            },
+            "required": [
+              "approver"
+            ],
+            "description": "Who approved it. Present once it was performed (`succeeded`), including when the user settled an unknown outcome as done; absent while an approval waits or its outcome is unknown."
+          },
+          "userSaid": {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "not_done"
+                ],
+                "description": "`done`: the proposal is `succeeded`. `not_done`: it is `expired`, and that approval is never sent again."
+              },
+              "at": {
+                "type": "integer",
+                "description": "When the user said it, as a Unix timestamp (ms)."
+              }
+            },
+            "required": [
+              "outcome",
+              "at"
+            ],
+            "description": "The user's own word on an approval whose outcome was unknown, once they checked with the Company (`decision: settle`, or in words). The Company didn't confirm it. Tells a settle from terms that ran out."
           },
           "spoken": {
             "type": "string",

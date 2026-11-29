@@ -866,6 +866,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Ce que j'ai lu avec votre compte là-bas n'apparaît plus ici.",
     },
   ],
+  "removalUnsettled": [
+    {
+      "ca": "Una aprovació enviada a Lantern Noodle Bar té un resultat desconegut, així que encara no puc treure Lantern Noodle Bar: sense Lantern Noodle Bar, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. Torna a provar la mateixa aprovació, que Lantern Noodle Bar fa com a molt una vegada, o comprova-ho amb Lantern Noodle Bar i digues-me si el canvi es va fer.",
+      "en": "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+      "es": "Una aprobación enviada a Lantern Noodle Bar tiene un resultado desconocido, así que aún no puedo quitar Lantern Noodle Bar: sin Lantern Noodle Bar, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. Reintenta la misma aprobación, que Lantern Noodle Bar hace como mucho una vez, o compruébalo con Lantern Noodle Bar y dime si el cambio se hizo.",
+      "fr": "Une approbation envoyée à Lantern Noodle Bar a un résultat inconnu, je ne peux donc pas encore retirer Lantern Noodle Bar : sans Lantern Noodle Bar, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. Relancez la même approbation, que Lantern Noodle Bar effectue au plus une fois, ou vérifiez auprès de Lantern Noodle Bar et dites-moi si la modification a été faite.",
+    },
+    {
+      "ca": "Una aprovació enviada a Lantern Noodle Bar té un resultat desconegut, així que encara no puc treure Lantern Noodle Bar: sense Lantern Noodle Bar, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. Torna a iniciar sessió a Lantern Noodle Bar i torna a provar la mateixa aprovació, que Lantern Noodle Bar fa com a molt una vegada, o comprova-ho amb Lantern Noodle Bar i digues-me si el canvi es va fer.",
+      "en": "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+      "es": "Una aprobación enviada a Lantern Noodle Bar tiene un resultado desconocido, así que aún no puedo quitar Lantern Noodle Bar: sin Lantern Noodle Bar, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. Vuelve a iniciar sesión en Lantern Noodle Bar y reintenta la misma aprobación, que Lantern Noodle Bar hace como mucho una vez, o compruébalo con Lantern Noodle Bar y dime si el cambio se hizo.",
+      "fr": "Une approbation envoyée à Lantern Noodle Bar a un résultat inconnu, je ne peux donc pas encore retirer Lantern Noodle Bar : sans Lantern Noodle Bar, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. Reconnectez-vous à Lantern Noodle Bar et relancez la même approbation, que Lantern Noodle Bar effectue au plus une fois, ou vérifiez auprès de Lantern Noodle Bar et dites-moi si la modification a été faite.",
+    },
+  ],
   "removeAsk": [
     {
       "ca": "Trec Lantern Noodle Bar i Harborline Bank d'aquesta conversa?",
@@ -1322,10 +1336,16 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "whichOutcome": [
     {
-      "ca": "Hi ha 2 aprovacions sense resultat conegut, així que no sé a quina et refereixes. Digues-ho a la targeta d'aquest canvi: «Es va fer» o «No es va fer».",
-      "en": "2 approvals have no known outcome yet, so I can't tell which one you mean. Say it on that change's card: “It was done” or “It wasn't done”.",
-      "es": "Hay 2 aprobaciones sin resultado conocido, así que no sé a cuál te refieres. Dilo en la tarjeta de ese cambio: «Se hizo» o «No se hizo».",
-      "fr": "2 approbations n'ont pas encore de résultat connu, je ne sais donc pas de laquelle vous parlez. Dites-le sur la carte de cette modification : « C'est fait » ou « Ce n'est pas fait ».",
+      "ca": "Hi ha 2 aprovacions sense resultat conegut: the $88.00 change i the $25.00 transfer. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
+      "en": "2 approvals have no known outcome yet: the $88.00 change and the $25.00 transfer. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
+      "es": "Hay 2 aprobaciones sin resultado conocido: the $88.00 change y the $25.00 transfer. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
+      "fr": "2 approbations n'ont pas encore de résultat connu : the $88.00 change et the $25.00 transfer. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
+    },
+    {
+      "ca": "Hi ha 5 aprovacions sense resultat conegut: the $88.00 change, the $25.00 transfer, x i 2 més. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
+      "en": "5 approvals have no known outcome yet: the $88.00 change, the $25.00 transfer, x and 2 more. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
+      "es": "Hay 5 aprobaciones sin resultado conocido: the $88.00 change, the $25.00 transfer, x y 2 más. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
+      "fr": "5 approbations n'ont pas encore de résultat connu : the $88.00 change, the $25.00 transfer, x et 2 autres. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
     },
   ],
   "whichSignIn": [

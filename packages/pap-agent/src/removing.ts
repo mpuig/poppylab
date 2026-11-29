@@ -7,6 +7,8 @@ import { agentName } from "./agent";
 import { companyName, companyRef, originOf } from "./connections";
 import { companiesView, wordsView } from "./conversation-view";
 import { keepLines } from "./inspector-log";
+import { languageOf, type Language } from "./language";
+import { say } from "./lines";
 import {
   revokeRefreshToken,
   type Connection,
@@ -24,12 +26,6 @@ export const unsettled = (connection: Pick<Connection, "operations">) =>
   Object.values(connection.operations ?? {}).filter(
     (op) => op.state === "uncertain",
   );
-
-/** Why a Company can't be removed yet, in words the page can show. */
-const unsettledRefusal = (name: string, signedIn: boolean) =>
-  signedIn
-    ? `An approval sent to ${name} has an unknown outcome, so ${name} can't be removed yet. Retry that approval first: it is performed at most once. Without ${name} there would be no way to retry it, and the same change could be asked for twice.`
-    : `An approval sent to ${name} has an unknown outcome, so ${name} can't be removed yet. Sign in to ${name} first and retry that approval to settle it: it is performed at most once. Without ${name} there would be no way to retry it, and the same change could be asked for twice.`;
 
 /** What to say when the Company's grant couldn't be revoked on the way out. */
 const notRevokedNotice = (name: string) =>
@@ -61,19 +57,21 @@ export type Removal =
 /**
  * Why this Company can't be removed yet, if it can't: asked before the
  * User is asked to confirm a removal, and again when it is carried out.
+ * Said in the conversation's language, as the User reads it in the chat.
  */
 export function removalRefusal(
   connection: Connection,
+  language: Language = "en",
 ): Extract<Removal, { operations: Operation[] }> | undefined {
   const waiting = unsettled(connection);
   return waiting.length
     ? {
         refused: {
           code: "approval_unsettled",
-          error: unsettledRefusal(
-            companyName(connection),
-            !!connection.accountToken,
-          ),
+          error: say(language, "removalUnsettled", {
+            name: companyName(connection),
+            signedIn: !!connection.accountToken,
+          }),
         },
         operations: waiting,
       }
@@ -97,7 +95,7 @@ export async function removeCompany(
   connection: Connection,
 ): Promise<Removal> {
   const name = companyName(connection);
-  const refusal = removalRefusal(connection);
+  const refusal = removalRefusal(connection, languageOf(run));
   if (refusal) return refusal;
   let revoked: boolean | undefined;
   if (connection.accountToken) {

@@ -82,6 +82,23 @@ export type Proposal = {
   /** How it ended, in the Company's words or the agent's. */
   result?: string;
   /**
+   * Who approved it, once it was performed (or the User said it was
+   * done): the User, or the agent on the User's standing instruction,
+   * with the instruction's words (`rule`) and the approval's reference.
+   */
+  approvedBy?: {
+    approver: "user" | "agent";
+    rule?: string;
+    reference?: string;
+  };
+  /**
+   * The User's own word on an approval whose outcome was unknown, once
+   * they checked with the Company (`settle`): `done` (it is `succeeded`)
+   * or `not_done` (it is `expired`, and that approval is never sent
+   * again). The Company didn't confirm it.
+   */
+  userSaid?: { outcome: "done" | "not_done"; at: number };
+  /**
    * What it is, said aloud in the agent's words, from its terms: the
    * Company, what it wants and how much. Never the Company's summary.
    */
@@ -122,8 +139,8 @@ export type AgentMessage = {
   /**
    * Quick replies: send one's `answer` to `answerChoice`, never its label
    * as words. The User can also answer in words, with `sendMessage`. A
-   * `signin` answer is the client's to carry out: open `startSignIn` for
-   * that Company and access.
+   * `signin` answer starts the sign-in, and the turn's result says what
+   * to open (`TurnResult.signIn`).
    */
   choices?: Choice[];
   /**
@@ -278,6 +295,8 @@ const proposalOf = (
   state: op.state,
   expiresAt: op.expires_at,
   ...(op.result?.summary ? { result: op.result.summary } : {}),
+  ...(op.approvedBy ? { approvedBy: op.approvedBy } : {}),
+  ...(op.userSaid ? { userSaid: op.userSaid } : {}),
   spoken: spokenProposal(op, company.name, language),
 });
 /**
@@ -606,10 +625,24 @@ async function act(
   return { ok: true, value: done.body as Record<string, unknown> };
 }
 
+/** A decision on a proposal, and on an approval of it whose outcome is unknown. */
+export type Decision = "approve" | "decline" | "retry" | "settle";
+const DECISIONS: readonly Decision[] = [
+  "approve",
+  "decline",
+  "retry",
+  "settle",
+];
+
 /**
  * The User's decision on a proposal, found by its Company and its ID. An
  * approval covers exactly `revision`; the Company performs it at most
  * once. A decline stays here: nothing is sent to the Company.
+ *
+ * An approval whose outcome is unknown (`uncertain`) is neither approved
+ * anew nor declined: `retry` resends that same approval, and `settle`
+ * records what the User found at the Company (`outcome`), sending nothing.
+ * Both go through the handler the page's own buttons use, with its checks.
  */
 export async function decideProposal(
   caller: Caller,
@@ -618,27 +651,45 @@ export async function decideProposal(
     proposal: string;
     company: string;
     revision: string;
-    decision: "approve" | "decline";
+    decision: Decision;
+    /** With `settle` only: whether the User found the change done. */
+    outcome?: "done" | "not_done" | undefined;
   },
 ): Promise<Result<{ proposal: Proposal; state: ConversationState }>> {
-  if (input.decision !== "approve" && input.decision !== "decline")
-    return refused(400, "invalid_request", "Decide approve or decline.");
+  if (!DECISIONS.includes(input.decision))
+    return refused(
+      400,
+      "invalid_request",
+      "Decide approve, decline, retry or settle.",
+    );
+  const settling = input.decision === "settle";
+  if (
+    settling !== (input.outcome !== undefined) ||
+    (settling && input.outcome !== "done" && input.outcome !== "not_done")
+  )
+    return refused(
+      400,
+      "invalid_request",
+      "outcome must be done or not_done, with the decision settle only.",
+    );
   const done = await act(caller, id, {
     action: input.decision,
     company: input.company,
     id: input.proposal,
     revision: input.revision,
+    ...(settling ? { outcome: input.outcome } : {}),
   });
   if (!done.ok) return done;
   const read = await readState(caller, id);
   if (!read.ok) return read;
   const { state, language } = read.value;
   const op = done.value.operation as ShownOperation;
-  const company = state.companies.find((c) =>
-    state.proposals.some(
-      (p) => p.id === op.operation_id && p.company.origin === c.origin,
-    ),
-  ) ?? { origin: input.company, name: input.company };
+  // The Company the decision named: an operation ID is only that
+  // Company's own, and another one can use the same.
+  const origin = originOf({ url: input.company });
+  const company = [...state.companies, ...state.removed].find(
+    (c) => c.origin === origin,
+  ) ?? { origin, name: origin };
   return {
     ok: true,
     value: {
