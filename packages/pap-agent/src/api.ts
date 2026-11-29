@@ -31,6 +31,7 @@ import {
   ConversationLimit,
   conversationLimit,
   createRun,
+  discardRun,
   readConversation as storedConversation,
   releaseRun,
 } from "./runs";
@@ -418,13 +419,18 @@ export async function startConversation(
     return refused(status, code, words);
   }
   if (input.company !== undefined) {
+    // A start whose Company can't be connected leaves no conversation.
+    const discard = () =>
+      discardRun(user, held).catch(() =>
+        releaseRun(user, held).catch(() => {}),
+      );
     let added: Awaited<ReturnType<typeof connectCompany>>;
     try {
       added = await connectCompany(held.run, input.company, [
         ...allowedLocalOrigins(),
       ]);
     } catch (error) {
-      await releaseRun(user, held).catch(() => {});
+      await discard();
       return refused(
         422,
         "discovery_failed",
@@ -434,7 +440,7 @@ export async function startConversation(
       );
     }
     if ("code" in added) {
-      await releaseRun(user, held).catch(() => {});
+      await discard();
       return refused(409, added.code, added.error);
     }
   }

@@ -53,8 +53,10 @@ import { createHash } from "node:crypto";
 import {
   configureBackend,
   createRun,
+  listConversations,
   memoryBackend,
   seedRun,
+  storage,
 } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { TRANSCRIPT_LIMITS } from "@poppy-lab/pap-agent/transcript";
@@ -677,6 +679,45 @@ describe("a new conversation in demo mode", () => {
       error:
         "You have 5 conversations running or being started, and none of them can end yet, so a new one wasn't started. Try again in a moment.",
     });
+  });
+
+  it("leaves nothing of a start whose first Company couldn't be connected", async () => {
+    const visitor = createHash("sha256")
+      .update("t".repeat(43))
+      .digest("base64url");
+    papMocks.discoverCompany = async () => {
+      throw new Error("unreachable");
+    };
+    for (let i = 0; i < 5; i++) {
+      const failed = await call("POST", "/conversations", {
+        company: "https://unreachable.example",
+      });
+      expect(failed.status).toBe(422);
+      fits("startConversation", failed);
+      expect(failed.data.code).toBe("discovery_failed");
+    }
+    // Nor of one the new conversation refuses: documents too large to keep.
+    const company = structuredClone(two.run.connections[0]!.company);
+    papMocks.discoverCompany = async () => ({
+      ...company,
+      requestedUrl: "https://large.example",
+      padding: "x".repeat(1_000_000),
+    });
+    const refused = await call("POST", "/conversations", {
+      company: "https://large.example",
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.data.code).toBe("conversation_full");
+    expect(await listConversations(visitor)).toEqual([]);
+    // No place is held for any of them either.
+    const starting = (await storage().get(visitor, "starting"))?.value;
+    expect(starting ?? []).toEqual([]);
+    // The next start is the only conversation.
+    const started = await call("POST", "/conversations", {});
+    expect(started.status).toBe(201);
+    expect((await listConversations(visitor)).map((c) => c.id)).toEqual([
+      started.data.id,
+    ]);
   });
 
   it("refuses what isn't the user's own, and what isn't there", async () => {

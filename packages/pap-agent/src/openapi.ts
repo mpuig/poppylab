@@ -1156,13 +1156,14 @@ export function openApiDocument() {
               ...json(ref("ConversationState")),
             },
             "422": {
-              description: "Company discovery failed.",
+              description:
+                "Company discovery failed (`discovery_failed`). No conversation was started: nothing is left in the user's list, and no place among their five is taken.",
               ...json(ref("Error")),
             },
             ...errors,
             "409": {
               description:
-                "The user has five conversations running or being started, and none of them can end yet (`too_many_conversations`): none is ended under its request, and no conversation was started. Try again in a moment. Or the Company cannot be added.",
+                "The user has five conversations running or being started, and none of them can end yet (`too_many_conversations`): none is ended under its request, and no conversation was started. Try again in a moment. Or the Company cannot be added (`conversation_full`), and then too no conversation was started.",
               ...json(ref("Error")),
             },
           },

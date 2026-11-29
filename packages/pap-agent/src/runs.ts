@@ -1027,6 +1027,20 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
   }
 }
 
+/**
+ * Takes back a conversation `createRun` just started, whose first Company
+ * couldn't be connected: nothing of it is left, in the list or among the
+ * user's running conversations (its place was given back once it was
+ * stored). Only while this request still holds it as it was stored; one
+ * another request has changed since is left as it is.
+ */
+export async function discardRun(visitor: string, held: Held) {
+  const b = backend();
+  const current = await b.get(visitor, `run:${held.id}`);
+  if (current?.version === held.version)
+    await b.remove(visitor, `run:${held.id}`);
+}
+
 /** A new conversation's run, stored locked under `id`. */
 async function storeNewRun(
   visitor: string,
