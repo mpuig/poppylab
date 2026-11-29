@@ -94,6 +94,8 @@ import { GET as account, POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
+import { readConversation } from "@poppy-lab/pap-agent/runs";
+import { createHash } from "node:crypto";
 
 const agent = "http://localhost:3000";
 const food = lantern.origin;
@@ -151,6 +153,18 @@ const reload = async () =>
       operations: Operation[];
     }>;
   }>;
+/**
+ * The request a proposal's approval is sent with, as the server keeps it:
+ * the page is never told it.
+ */
+const keptRequest = async (origin: string, id: string) => {
+  const visitor = createHash("sha256")
+    .update(net.cookies.get("poppy_visitor")!)
+    .digest("base64url");
+  const run = await readConversation(visitor, conversation);
+  const at = run!.connections.find((c) => c.url.startsWith(origin));
+  return at!.operations![id]!.request as { url: string; body: unknown };
+};
 const since = (from: number) => net.seen.slice(from);
 const at = (from: number, origin: string) =>
   since(from).filter((r) => r.origin === origin);
@@ -356,6 +370,8 @@ describe("Iris asks, and the User answers in words", () => {
     expect(transfer.status).toBe(200);
     const page = await reload();
     const order = page.connections[0]!.operations[0]!;
+    expect(order).not.toHaveProperty("request");
+    const ordered = await keptRequest(food, order.operation_id);
     const total = `$${(Number(order.terms!.new_total_cents) / 100).toFixed(2)}`;
     expect(transfer.data.question.text).toBe(
       `Harborline Bank wants to move $500.00 from Operating checking to Reserve savings. It expires in 10 minutes. The ${total} change at Lantern Noodle Bar is waiting for you too. Which one should I approve: the $500.00 transfer at Harborline Bank or the ${total} change at Lantern Noodle Bar?`,
@@ -378,7 +394,7 @@ describe("Iris asks, and the User answers in words", () => {
     );
     const sent = at(from, food);
     expect(sent.map((r) => [r.method, new URL(r.url).pathname])).toContainEqual(
-      ["POST", new URL(order.request!.url!).pathname],
+      ["POST", new URL(ordered.url).pathname],
     );
     expect(at(from, bank)).toEqual([]);
     const now = await reload();
@@ -412,6 +428,7 @@ describe("Iris asks, and the User answers in words", () => {
       const op = (await reload()).connections[1]!.operations.find(
         (o) => o.state === "proposed",
       )!;
+      const asked = await keptRequest(bank, op.operation_id);
       const from = net.seen.length;
       const done =
         how === "typed"
@@ -430,7 +447,7 @@ describe("Iris asks, and the User answers in words", () => {
         body: request.body,
         url: request.url,
         method: request.method,
-        asked: op.request as { url: string; body: unknown },
+        asked,
       });
     }
     const [typed, click] = approvals as [
