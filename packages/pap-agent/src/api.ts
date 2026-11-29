@@ -35,6 +35,7 @@ import {
   releaseRun,
 } from "./runs";
 import type { Operation, Run } from "./runtime";
+import type { ShownOperation } from "./shown-operation";
 import {
   standingInstructionsView,
   type InstructionView,
@@ -266,7 +267,7 @@ export function messageOf(
 }
 const proposalOf = (
   company: CompanyRef,
-  op: Operation,
+  op: ShownOperation,
   language: Language = "en",
 ): Proposal => ({
   id: op.operation_id,
@@ -364,11 +365,22 @@ export async function getConversation(
   caller: Caller,
   id: string,
 ): Promise<Result<ConversationState>> {
+  const read = await readState(caller, id);
+  return read.ok ? { ok: true, value: read.value.state } : read;
+}
+/** `getConversation`, and the language the conversation goes on in. */
+async function readState(
+  caller: Caller,
+  id: string,
+): Promise<Result<{ state: ConversationState; language: Language }>> {
   const { reply, run } = await accountReading(id, caller);
   if (reply.status !== 200) return failure(reply);
   const view = reply.body as View;
   if (view.missing) return NOT_FOUND;
-  return { ok: true, value: stateOf(id, view, run) };
+  return {
+    ok: true,
+    value: { state: stateOf(id, view, run), language: languageOf(run) },
+  };
 }
 
 /**
@@ -618,19 +630,25 @@ export async function decideProposal(
     revision: input.revision,
   });
   if (!done.ok) return done;
-  const state = await getConversation(caller, id);
-  if (!state.ok) return state;
-  const op = done.value.operation as Operation;
-  const company = state.value.companies.find((c) =>
-    state.value.proposals.some(
+  const read = await readState(caller, id);
+  if (!read.ok) return read;
+  const { state, language } = read.value;
+  const op = done.value.operation as ShownOperation;
+  const company = state.companies.find((c) =>
+    state.proposals.some(
       (p) => p.id === op.operation_id && p.company.origin === c.origin,
     ),
   ) ?? { origin: input.company, name: input.company };
   return {
     ok: true,
     value: {
-      proposal: proposalOf({ origin: company.origin, name: company.name }, op),
-      state: state.value,
+      // Said as the conversation's proposals are, in its language.
+      proposal: proposalOf(
+        { origin: company.origin, name: company.name },
+        op,
+        language,
+      ),
+      state,
     },
   };
 }

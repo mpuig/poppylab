@@ -714,13 +714,14 @@ function buildSchemas(): Record<string, Schema> {
     AgentEvent: {
       type: "object",
       description:
-        "One Server-Sent Event payload. `type` matches the SSE `event:` field; the initial event is always `state`.",
+        "One Server-Sent Event payload. `type` matches the SSE `event:` field; the initial event is always `state`. Applied in order to that `state`, the events give what `getConversation` returns: `message` appends, `messages.changed` replaces earlier messages in place (as `Array.prototype.splice`), `company.added` and `company.updated` carry the Company as it stands, `proposal.*` the proposal as it stands, and `messages.replaced` the whole state, sent only when a change has no event of its own.",
       properties: {
         type: {
           type: "string",
           enum: [
             "state",
             "message",
+            "messages.changed",
             "messages.replaced",
             "signin.completed",
             "signin.failed",
@@ -731,6 +732,7 @@ function buildSchemas(): Record<string, Schema> {
             "proposal.replaced",
             "proposal.updated",
             "company.added",
+            "company.updated",
             "company.removed",
             "conversation.ended",
             "session.ended",
@@ -742,10 +744,21 @@ function buildSchemas(): Record<string, Schema> {
           "Present on `state` and `messages.replaced`.",
         ),
         message: ref("AgentMessage", "Present on `message`."),
-        company: ref(
-          "CompanyRef",
-          "Present on `signin.*`, `access.lost`, `signout`, and `company.*`.",
+        start: int(
+          "Present on `messages.changed`: the index of the first earlier message replaced.",
         ),
+        deleteCount: int(
+          "Present on `messages.changed`: how many messages from `start` are replaced.",
+        ),
+        messages: array(
+          ref("AgentMessage"),
+          "Present on `messages.changed`: the messages that take their place, possibly none.",
+        ),
+        company: {
+          anyOf: [ref("CompanyRef"), ref("CompanyState")],
+          description:
+            "Present on `signin.*`, `access.lost`, `signout` and `company.removed` as the Company's `CompanyRef`; on `company.added` and `company.updated` as the Company as it stands now (`CompanyState`).",
+        },
         proposal: ref("Proposal", "Present on `proposal.*`."),
         keptUntil: int(
           "Unix timestamp (ms) until an ended conversation is purged. Present on `conversation.ended`.",

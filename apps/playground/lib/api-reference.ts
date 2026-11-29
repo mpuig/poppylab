@@ -22,6 +22,7 @@ export type Schema = {
   required?: string[];
   items?: Schema;
   oneOf?: Schema[];
+  anyOf?: Schema[];
   description?: string;
 };
 
@@ -281,6 +282,13 @@ export function typeParts(schema: Schema): TypePart[] {
       { code: value === null ? "null" : JSON.stringify(value) },
     ]);
   if (schema.oneOf) return [{ text: "one of the shapes below" }];
+  // Shapes of which a value fits at least one, such as a Company's
+  // reference or its whole state: each named.
+  if (schema.anyOf)
+    return schema.anyOf.flatMap((branch, i) => [
+      ...(i ? [{ text: " or " }] : []),
+      ...typeParts(branch),
+    ]);
   const types = [schema.type ?? []].flat();
   if (types.includes("array") && schema.items)
     return [{ text: "array of " }, ...typeParts(schema.items)];
@@ -350,6 +358,10 @@ export function mismatches(
     );
     return fit.length === 1 ? [] : [`${at}: fits ${fit.length} of oneOf`];
   }
+  if (schema.anyOf)
+    return schema.anyOf.some((s) => !mismatches(document, value, s, at).length)
+      ? []
+      : [`${at}: fits none of anyOf`];
   if (schema.enum && !schema.enum.includes(value))
     return [`${at}: ${JSON.stringify(value)} not in enum`];
   const types = [schema.type ?? []].flat();
@@ -395,15 +407,19 @@ export function mismatches(
 export const EVENT_NOTES = {
   state: {
     carries: ["state"],
-    text: "Initial snapshot emitted when the stream opens. Every subsequent event describes a delta from this state.",
+    text: "Initial snapshot emitted when the stream opens. Every subsequent event describes a delta from this state: applied in order, the events give what `getConversation` returns.",
   },
   message: {
     carries: ["message"],
     text: "A new message appended by the user, agent, or Company.",
   },
+  "messages.changed": {
+    carries: ["start", "deleteCount", "messages"],
+    text: "Earlier messages changed: replace `deleteCount` of them from index `start` with `messages`, as `Array.prototype.splice` does. Sent when a question's choices go with the next turn, the conversation's language changes, the oldest messages go as a long transcript is kept to its bound, or something said is taken back.",
+  },
   "messages.replaced": {
     carries: ["state"],
-    text: "Earlier messages were withdrawn (for example, after losing access or disconnecting a Company). Replace your local transcript with `state.messages`.",
+    text: "Something changed that no other event carries, such as a proposal withdrawn with a lost sign-in. Replace your local state with `state`.",
   },
   "signin.completed": {
     carries: ["company"],
@@ -435,11 +451,15 @@ export const EVENT_NOTES = {
   },
   "proposal.updated": {
     carries: ["proposal"],
-    text: "The proposal moved to a terminal state (`succeeded`, `declined`, `refused`, or `uncertain`).",
+    text: "The proposal moved to a terminal state (`succeeded`, `declined`, `refused`, or `uncertain`), or something else it shows changed, such as its result.",
   },
   "company.added": {
     carries: ["company"],
-    text: "A Company was connected to the conversation.",
+    text: "A Company was connected to the conversation. `company` is its full `CompanyState`.",
+  },
+  "company.updated": {
+    carries: ["company"],
+    text: "Where the user stands at a Company changed (sign-in, permissions, Direct Conversation). `company` is its full `CompanyState`; it follows `signin.*`, `access.lost` or `signout` when one says why.",
   },
   "company.removed": {
     carries: ["company"],

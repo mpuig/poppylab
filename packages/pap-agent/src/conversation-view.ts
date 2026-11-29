@@ -2,19 +2,16 @@
  * A conversation and its Companies as the page is told of them: what
  * `GET /api/account` answers for a reload, and what an answer carries when
  * it changed which Companies the conversation works with. No token, key,
- * Session header or request body is in any of it.
+ * Session header or request body is in any of it: an operation is told
+ * by the fields its card reads (`shownOperation`).
  */
 import { accountUnavailableNotice } from "./account-recovery";
 import { companyRef, originOf, type CompanyRef } from "./connections";
 import { directState } from "./direct-state";
 import { languageOf } from "./language";
 import { shownLog } from "./inspector-log";
-import {
-  espiAuthorizationTarget,
-  type Connection,
-  type Operation,
-  type Run,
-} from "./runtime";
+import { espiAuthorizationTarget, type Connection, type Run } from "./runtime";
+import { shownOperations, type ShownOperation } from "./shown-operation";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { forgetLostAccount, shownTranscript } from "./transcript";
 
@@ -64,7 +61,7 @@ export function connectionState(
     // An ended conversation shows how its proposals ended.
     operations:
       run && connection && (run.archived || run.expires > Date.now())
-        ? Object.values(connection.operations ?? {})
+        ? shownOperations(connection.operations)
         : [],
   };
 }
@@ -84,7 +81,10 @@ export const connectionView = (
  * page still shows from it, and an approval it was left with an unknown
  * outcome, which can't be retried from here.
  */
-export type FormerView = CompanyRef & { url: string; operations: Operation[] };
+export type FormerView = CompanyRef & {
+  url: string;
+  operations: ShownOperation[];
+};
 
 /**
  * The conversation's Companies: the connected ones in the order they were
@@ -100,7 +100,7 @@ export function companiesView(run: Run): {
       origin: originOf(left),
       name: left.name,
       url: left.url,
-      operations: Object.values(left.operations ?? {}),
+      operations: shownOperations(left.operations),
     })),
   };
 }

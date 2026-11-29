@@ -21,6 +21,7 @@ import { say } from "./lines";
 import { keepUncertainOperations, operationAccounts } from "./operation-store";
 import { logEntry } from "./protocol-log";
 import type { Connection, Operation, Run, Turn } from "./runtime";
+import { shownOperations } from "./shown-operation";
 
 /**
  * One thing the page showed, kept so a reload or the History view shows it
@@ -722,7 +723,7 @@ export function forgetLostAccount(
   const withdrew = backToPublic(run, connection);
   return {
     history: shownTranscript(run),
-    operations: Object.values(connection.operations ?? {}),
+    operations: shownOperations(connection.operations),
     withdrew,
   };
 }

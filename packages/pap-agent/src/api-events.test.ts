@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConversationState, Proposal } from "./api";
+import type { AgentMessage, ConversationState, Proposal } from "./api";
 import {
+  applyEvent,
   eventsBetween,
   holdStream,
   MAX_STREAMS,
@@ -40,48 +41,72 @@ const state = (change: Partial<ConversationState> = {}): ConversationState => ({
   ...change,
 });
 
+/** The events between two readings, held to rebuilding the second. */
+function between(
+  before: ConversationState,
+  after: ConversationState,
+  times?: { since?: number; now?: number },
+) {
+  const events = eventsBetween(before, after, times);
+  expect(events.reduce(applyEvent, before)).toEqual(after);
+  return events;
+}
+
 describe("what changed between two readings of a conversation", () => {
-  it("says a sign-in finished, once, and a sign-in again after it", () => {
+  it("says a sign-in finished, once, and a sign-in again after it, with the Company as it stands", () => {
+    expect(between(state(), state({ companies: [company(true, 1)] }))).toEqual([
+      { type: "signin.completed", company: bank },
+      { type: "company.updated", company: company(true, 1) },
+    ]);
     expect(
-      eventsBetween(state(), state({ companies: [company(true, 1)] })),
-    ).toEqual([{ type: "signin.completed", company: bank }]);
-    expect(
-      eventsBetween(
+      between(
         state({ companies: [company(true, 1)] }),
         state({ companies: [company(true, 2)] }),
       ),
-    ).toEqual([{ type: "signin.completed", company: bank }]);
+    ).toEqual([
+      { type: "signin.completed", company: bank },
+      { type: "company.updated", company: company(true, 2) },
+    ]);
     expect(
-      eventsBetween(
+      between(
         state({ companies: [company(true, 1)] }),
         state({ companies: [company(true, 1)] }),
       ),
     ).toEqual([]);
   });
 
-  it("says a sign-in under way ended without signing in, and nothing while it waits", () => {
+  it("says a sign-in under way ended without signing in, and only how the Company stands while it waits", () => {
     const waiting = { ...company(), signingIn: true };
-    expect(eventsBetween(state(), state({ companies: [waiting] }))).toEqual([]);
-    expect(eventsBetween(state({ companies: [waiting] }), state())).toEqual([
+    expect(between(state(), state({ companies: [waiting] }))).toEqual([
+      { type: "company.updated", company: waiting },
+    ]);
+    expect(between(state({ companies: [waiting] }), state())).toEqual([
       { type: "signin.failed", company: bank },
+      { type: "company.updated", company: company() },
     ]);
     // Asking for more access, signed in: the sign-in that had been there stays.
     const more = { ...company(true, 1), signingIn: true };
     expect(
-      eventsBetween(
+      between(
         state({ companies: [more] }),
         state({ companies: [company(true, 1)] }),
       ),
-    ).toEqual([{ type: "signin.failed", company: bank }]);
+    ).toEqual([
+      { type: "signin.failed", company: bank },
+      { type: "company.updated", company: company(true, 1) },
+    ]);
     expect(
-      eventsBetween(
+      between(
         state({ companies: [more] }),
         state({ companies: [company(true, 2)] }),
       ),
-    ).toEqual([{ type: "signin.completed", company: bank }]);
+    ).toEqual([
+      { type: "signin.completed", company: bank },
+      { type: "company.updated", company: company(true, 2) },
+    ]);
   });
 
-  it("gives what was said since, and the whole state when it was taken back", () => {
+  it("gives what was said since, and what changed before it in place", () => {
     const said = {
       from: "company" as const,
       text: "Yes, I can.",
@@ -89,43 +114,145 @@ describe("what changed between two readings of a conversation", () => {
       direct: true,
     };
     expect(
-      eventsBetween(state(), state({ messages: [...state().messages, said] })),
+      between(state(), state({ messages: [...state().messages, said] })),
     ).toEqual([{ type: "message", message: said }]);
-    const after = state({ messages: [said] });
-    expect(eventsBetween(state(), after)).toEqual([
-      { type: "messages.replaced", state: after },
+    expect(between(state(), state({ messages: [said] }))).toEqual([
+      { type: "messages.changed", start: 0, deleteCount: 1, messages: [said] },
+    ]);
+  });
+
+  it("splices an earlier message that changed, though its author and words didn't", () => {
+    const asked = {
+      from: "agent" as const,
+      text: "Sign in to Harborline Bank?",
+      spoken: "Sign in to Harborline Bank?",
+      choices: [
+        {
+          label: "Sign in",
+          answer: { signin: { company: bank.origin, access: "read" as const } },
+        },
+      ],
+    };
+    const answered = { from: "user" as const, text: "Sign in" };
+    const first = { from: "user" as const, text: "my balances" };
+    const before = state({ messages: [first, asked] });
+    // The next turn took its buttons away: that message, then the new one.
+    const without: AgentMessage = { ...asked };
+    delete without.choices;
+    expect(
+      between(before, state({ messages: [first, without, answered] })),
+    ).toEqual([
+      {
+        type: "messages.changed",
+        start: 1,
+        deleteCount: 1,
+        messages: [without],
+      },
+      { type: "message", message: answered },
+    ]);
+    // Read aloud in another language.
+    const spanish = { ...asked, spoken: "¿Iniciar sesión en Harborline Bank?" };
+    expect(between(before, state({ messages: [first, spanish] }))).toEqual([
+      {
+        type: "messages.changed",
+        start: 1,
+        deleteCount: 1,
+        messages: [spanish],
+      },
+    ]);
+    // The same message read again, its members in another order, is no change.
+    const reordered = state({
+      messages: [
+        first,
+        Object.fromEntries(Object.entries(asked).reverse()) as never,
+      ],
+    });
+    expect(between(before, reordered)).toEqual([]);
+  });
+
+  it("drops the oldest messages as a long transcript is kept to its bound, and sends only what is new", () => {
+    const line = (i: number) => ({ from: "user" as const, text: `line ${i}` });
+    const lines = Array.from({ length: 200 }, (_, i) => line(i));
+    const before = state({ messages: lines });
+    const after = state({
+      messages: [...lines.slice(2), line(200), line(201)],
+    });
+    const events = between(before, after);
+    expect(events).toEqual([
+      { type: "messages.changed", start: 0, deleteCount: 2, messages: [] },
+      { type: "message", message: line(200) },
+      { type: "message", message: line(201) },
+    ]);
+    expect(JSON.stringify(events).length).toBeLessThan(400);
+  });
+
+  it("splices what was taken back between what stays", () => {
+    const line = (i: number) => ({ from: "agent" as const, text: `line ${i}` });
+    const before = state({ messages: [line(0), line(1), line(2), line(3)] });
+    expect(
+      between(before, state({ messages: [line(0), line(9), line(3)] })),
+    ).toEqual([
+      {
+        type: "messages.changed",
+        start: 1,
+        deleteCount: 2,
+        messages: [line(9)],
+      },
+    ]);
+    expect(between(before, state({ messages: [] }))).toEqual([
+      { type: "messages.changed", start: 0, deleteCount: 4, messages: [] },
     ]);
   });
 
   it("says a proposal came, ran out on its time, or came back with new terms", () => {
     const waiting = state({ proposals: [proposal()] });
-    expect(eventsBetween(state(), waiting)).toEqual([
+    expect(between(state(), waiting)).toEqual([
       { type: "proposal.created", proposal: proposal() },
     ]);
     // Nothing is written when its time passes: the readings' times tell.
-    expect(
-      eventsBetween(waiting, waiting, { since: 9_000, now: 11_000 }),
-    ).toEqual([{ type: "proposal.expired", proposal: proposal() }]);
-    expect(
-      eventsBetween(waiting, waiting, { since: 11_000, now: 12_000 }),
-    ).toEqual([]);
+    expect(between(waiting, waiting, { since: 9_000, now: 11_000 })).toEqual([
+      { type: "proposal.expired", proposal: proposal() },
+    ]);
+    expect(between(waiting, waiting, { since: 11_000, now: 12_000 })).toEqual(
+      [],
+    );
     const renewed = state({ proposals: [proposal({ revision: "r2" })] });
-    expect(eventsBetween(waiting, renewed, { since: 0, now: 1 })).toEqual([
+    expect(between(waiting, renewed, { since: 0, now: 1 })).toEqual([
       { type: "proposal.replaced", proposal: proposal({ revision: "r2" }) },
     ]);
     const done = state({ proposals: [proposal({ state: "succeeded" })] });
-    expect(eventsBetween(waiting, done, { since: 0, now: 1 })).toEqual([
+    expect(between(waiting, done, { since: 0, now: 1 })).toEqual([
       { type: "proposal.updated", proposal: proposal({ state: "succeeded" }) },
+    ]);
+    // Anything else it shows that changed: its result, how it is read aloud.
+    const told = state({
+      proposals: [proposal({ state: "succeeded", result: "Moved." })],
+    });
+    expect(between(done, told, { since: 0, now: 1 })).toEqual([
+      {
+        type: "proposal.updated",
+        proposal: proposal({ state: "succeeded", result: "Moved." }),
+      },
+    ]);
+  });
+
+  it("gives the whole state when a proposal was withdrawn, which no event says", () => {
+    const waiting = state({ proposals: [proposal()] });
+    expect(between(waiting, state(), { since: 0, now: 1 })).toEqual([
+      { type: "messages.replaced", state: state() },
     ]);
   });
 
   it("says a Company came or went, and that the conversation ended", () => {
-    expect(eventsBetween(state({ companies: [] }), state())).toEqual([
-      { type: "company.added", company: bank },
+    expect(between(state({ companies: [] }), state())).toEqual([
+      { type: "company.added", company: company() },
     ]);
-    expect(
-      eventsBetween(state(), state({ active: false, keptUntil: 5 })),
-    ).toEqual([{ type: "conversation.ended", keptUntil: 5 }]);
+    expect(between(state(), state({ companies: [], removed: [bank] }))).toEqual(
+      [{ type: "company.removed", company: bank }],
+    );
+    expect(between(state(), state({ active: false, keptUntil: 5 }))).toEqual([
+      { type: "conversation.ended", keptUntil: 5 },
+    ]);
   });
 });
 

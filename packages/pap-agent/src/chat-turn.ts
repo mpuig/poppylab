@@ -13,6 +13,7 @@ import { languageOf } from "./language";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
+import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
 import { offerChoices } from "./transcript";
 import { json } from "./web";
@@ -174,7 +175,7 @@ export const turnState = (connection: Connection | undefined) => ({
   recovery: connection?.accountUnavailable
     ? accountUnavailableNotice
     : undefined,
-  operations: Object.values(connection?.operations ?? {}),
+  operations: shownOperations(connection?.operations),
   excludedTasks: connection ? shownTasks(connection) : [],
   skills: connection ? shownSkills(connection) : [],
   ...directState(connection ?? {}),
