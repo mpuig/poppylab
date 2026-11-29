@@ -1026,8 +1026,21 @@ main {
 }
 .key-field,
 .settings-note,
+.settings-check,
 .settings-actions {
   grid-column: 1/-1;
+}
+.model-config .settings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 0;
+  font-weight: 400;
+}
+.model-config .settings-check input {
+  width: auto;
+  height: auto;
+  margin: 0;
 }
 .settings-note {
   font-size: 13px;

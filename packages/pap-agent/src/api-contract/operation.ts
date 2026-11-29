@@ -1,7 +1,7 @@
 import type { ZodType } from "zod";
 import type { ValidationMessages } from "./errors.ts";
 
-export type ApiMethod = "GET" | "POST" | "DELETE";
+export type ApiMethod = "GET" | "POST" | "PUT" | "DELETE";
 
 /**
  * One public HTTP operation. Later route migrations use the same schemas for

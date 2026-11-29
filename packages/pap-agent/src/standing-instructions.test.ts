@@ -1,13 +1,12 @@
 import { expect, it } from "vitest";
 import {
-  clearInstructions,
+  browserInstructions,
   coveredBy,
+  forgetBrowserInstructions,
   loadApprovals,
-  loadInstruction,
   notCovered,
   parseLimit,
   recordApproval,
-  saveInstruction,
   type Instruction,
 } from "./standing-instructions";
 
@@ -403,7 +402,7 @@ it("keeps a record of recent approvals for an hour, and ignores damaged ones", (
   }
 });
 
-it("clears every Company's instruction at once, and keeps the hour's approvals", () => {
+it("reads the instructions a browser kept once, strictly, and forgets them, keeping the hour's approvals", () => {
   const store = new Map<string, string>();
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -416,16 +415,26 @@ it("clears every Company's instruction at once, and keeps the hour's approvals",
   });
   try {
     const now = Date.now();
-    saveInstruction("https://a.example", rule);
-    saveInstruction("https://b.example", { maxCents: 500, currency: "EUR" });
+    // As the page kept them before the agent did.
+    store.set(
+      "poppy-lab:standing-instructions",
+      JSON.stringify({
+        "https://a.example": rule,
+        "https://b.example": { maxCents: 500, currency: "EUR" },
+        "https://c.example": { maxCents: 0, currency: "USD" },
+        "https://d.example": { maxCents: 200_000, currency: "USD" },
+      }),
+    );
     recordApproval("https://a.example", { at: now - 1000, cents: 200 }, now);
-    expect(loadInstruction("https://a.example")).toEqual(rule);
-    // A reset of the demo data: the rules were written for the old test
-    // customers' accounts, so none of them carries over.
-    clearInstructions();
-    expect(loadInstruction("https://a.example")).toBeUndefined();
-    expect(loadInstruction("https://b.example")).toBeUndefined();
-    // The hourly allowance still counts what was approved before the reset.
+    expect(browserInstructions()).toEqual({
+      "https://a.example": rule,
+      "https://b.example": { maxCents: 500, currency: "EUR" },
+    });
+    // Once the server has them, the browser keeps none.
+    forgetBrowserInstructions();
+    expect(browserInstructions()).toEqual({});
+    expect(store.has("poppy-lab:standing-instructions")).toBe(false);
+    // The hourly allowance still counts what was approved before.
     expect(loadApprovals("https://a.example", now)).toEqual([
       { at: now - 1000, cents: 200 },
     ]);

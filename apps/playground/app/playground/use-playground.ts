@@ -13,6 +13,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -42,11 +43,11 @@ import {
 import { withOperations } from "@/lib/operation-list";
 import { pageSay } from "@/lib/page-lines";
 import {
-  clearInstructions,
+  browserInstructions,
+  forgetBrowserInstructions,
   loadApprovals,
-  loadInstruction,
+  parseInstruction,
   recordApproval,
-  saveInstruction,
   type Approval,
   type Instruction,
 } from "@poppy-lab/pap-agent/standing-instructions";
@@ -135,6 +136,51 @@ type ChatReply = ChatAnswer &
 
 /** §8.10: the User's own actions on a Direct Conversation. */
 type DirectAction = "say" | "start" | "accept" | "decline" | "close";
+
+/**
+ * The User's standing instruction at one Company, as the agent keeps it
+ * (`/api/v1/conversations/{id}/standing-instructions`): its limit, and
+ * whether it applies to the account signed in there now. Only `on` does.
+ */
+export type InstructionShown = Instruction & {
+  status: "on" | "unconfirmed" | "other_account" | "signed_out";
+};
+
+/** The instructions an answer of the agent's lists, by Company origin. */
+export function instructionsFrom(
+  list: unknown,
+): Record<string, InstructionShown> {
+  if (!Array.isArray(list)) return {};
+  const shown: Record<string, InstructionShown> = {};
+  for (const item of list as Array<Record<string, unknown>>) {
+    const origin = (item?.company as { origin?: unknown } | undefined)?.origin;
+    const instruction = parseInstruction(item);
+    const status = item?.status;
+    if (
+      typeof origin === "string" &&
+      instruction &&
+      (status === "on" ||
+        status === "unconfirmed" ||
+        status === "other_account" ||
+        status === "signed_out")
+    )
+      shown[origin] = { ...instruction, status };
+  }
+  return shown;
+}
+
+/** The instructions that apply now, for the page's check: `on` only. */
+export const applying = (
+  shown: Record<string, InstructionShown>,
+): Record<string, Instruction | undefined> =>
+  Object.fromEntries(
+    Object.entries(shown)
+      .filter(([, view]) => view.status === "on")
+      .map(([origin, { maxCents, currency }]) => [
+        origin,
+        { maxCents, currency },
+      ]),
+  );
 
 /** The domain extension a Company lists, valid, for Use FDX or Use ESPI. */
 export const extensionOf = (company: CompanyState) =>
@@ -341,10 +387,23 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
   const [accountBusy, setAccountBusy] = useState(false);
   /** The next message starts a Direct Conversation with this Company. */
   const [startingDirect, setStartingDirect] = useState<string | undefined>();
-  /** The User's standing instruction at each Company, if they wrote one. */
-  const [instructions, setInstructions] = useState<
-    Record<string, Instruction | undefined>
+  /**
+   * The User's standing instruction at each Company, if they wrote one,
+   * as the agent keeps it: with whether it applies to the account signed
+   * in there now.
+   */
+  const [instructionsShown, setInstructionsShown] = useState<
+    Record<string, InstructionShown>
   >({});
+  /** The ones that apply now, which the page's check reads. */
+  const instructions = useMemo(
+    () => applying(instructionsShown),
+    [instructionsShown],
+  );
+  /** What saving an instruction ran into, by the Company it was for. */
+  const [instructionError, setInstructionError] = useState<
+    { origin: string; text: string } | undefined
+  >();
   /** The revisions each Company's instruction was tried on, once each. */
   const decided = useRef(new Map<string, Set<string>>());
   const decidedAt = (origin: string) => {
@@ -387,6 +446,8 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     setChatLog([]);
     setStartingDirect(undefined);
     setHeldBack({});
+    setInstructionsShown({});
+    setInstructionError(undefined);
     decided.current.clear();
     grantRead.current.clear();
   }
@@ -1138,19 +1199,100 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     }
   }
 
-  // The User's standing instruction at each Company, if they wrote one.
-  const origins = companies.map((c) => c.origin).join();
+  /**
+   * The User's standing instructions at this conversation's Companies, as
+   * the agent keeps them. Read again whenever a Company joins or leaves,
+   * or a sign-in there starts or ends: whether one applies depends on the
+   * account signed in.
+   */
+  async function readInstructions(id: string) {
+    try {
+      const response = await fetch(
+        `/api/v1/conversations/${id}/standing-instructions`,
+        { headers: { Accept: "application/json" } },
+      );
+      if (!response.ok || id !== current.current) return;
+      const data = await response.json();
+      if (id === current.current)
+        setInstructionsShown(instructionsFrom(data.instructions));
+    } catch {
+      // Read again with the next change; none applies meanwhile.
+    }
+  }
+  const signIns = companies
+    .map((c) => `${c.origin} ${c.signedIn} ${c.consentVersion}`)
+    .join();
   useEffect(() => {
-    setInstructions(
-      Object.fromEntries(
-        companies.map((c) => [c.origin, loadInstruction(c.origin)]),
-      ),
-    );
-    // Read again only when the Companies change, not their state.
-  }, [origins]);
-  function setLimit(origin: string, next: Instruction | null) {
-    saveInstruction(origin, next);
-    setInstructions((all) => ({ ...all, [origin]: next ?? undefined }));
+    if (!conversation || missing) {
+      setInstructionsShown({});
+      return;
+    }
+    void readInstructions(conversation);
+    // readInstructions reads the conversation from a ref and only sets state.
+  }, [conversation, missing, signIns]);
+  // An instruction this browser kept before the agent kept them goes to the
+  // agent once, unconfirmed, and the browser's copy goes.
+  useEffect(() => {
+    const kept = browserInstructions();
+    if (!Object.keys(kept).length) {
+      forgetBrowserInstructions();
+      return;
+    }
+    void fetch("/api/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "import-instructions",
+        instructions: kept,
+      }),
+    })
+      .then((response) => {
+        if (!response.ok) return;
+        forgetBrowserInstructions();
+        if (current.current) void readInstructions(current.current);
+      })
+      .catch(() => {});
+    // Once, when the page opens.
+  }, []);
+  /**
+   * Sets the instruction at a Company for the account signed in there, or
+   * removes it (null). The same limit again confirms one that is off.
+   */
+  async function setLimit(origin: string, next: Instruction | null) {
+    const id = current.current;
+    if (!id || busy || ended || missing) return;
+    setAccountBusy(true);
+    setInstructionError(undefined);
+    try {
+      const response = await fetch(
+        `/api/v1/conversations/${id}/standing-instructions`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ company: origin, instruction: next }),
+        },
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        setInstructionError({
+          origin,
+          text:
+            typeof data.error === "string" && data.error
+              ? data.error
+              : pageSay(language, "instructionNotSaved"),
+        });
+        return;
+      }
+      if (id === current.current)
+        setInstructionsShown(instructionsFrom(data.instructions));
+    } catch {
+      setInstructionError({
+        origin,
+        text: pageSay(language, "instructionNotSaved"),
+      });
+    } finally {
+      setAccountBusy(false);
+    }
   }
 
   /**
@@ -1645,8 +1787,8 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
      * they were given for.
      */
     demoReset: () => {
-      clearInstructions();
-      setInstructions({});
+      // The server removed them with the reset.
+      setInstructionsShown({});
       if (current.current) setEnded({});
     },
     companyUrl,
@@ -1718,7 +1860,11 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     directAction,
     retryMessage,
     removeMessage,
+    /** The standing instructions that apply now, by Company. */
     instructions,
+    /** Every standing instruction, with whether it applies now. */
+    instructionsShown,
+    instructionError,
     setLimit,
     heldBack,
   };

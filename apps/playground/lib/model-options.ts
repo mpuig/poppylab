@@ -33,11 +33,45 @@ export const freeModel: ModelConfig = {
   apiKey: "",
   model: "gemma-4",
 };
+/**
+ * A saved choice, as this browser keeps it: the provider, and the key only
+ * when the person chose to remember it on this device. A choice saved
+ * without one restores with an empty key.
+ */
 export function restoreModel(value: unknown): ModelConfig | null {
   if (!value || typeof value !== "object") return null;
   const saved = value as Record<string, unknown>;
   const option = chatModels.find((p) => p.id === saved.provider);
-  if (!option || typeof saved.apiKey !== "string" || saved.apiKey.length > 2048)
+  if (
+    !option ||
+    (saved.apiKey !== undefined &&
+      (typeof saved.apiKey !== "string" || saved.apiKey.length > 2048))
+  )
     return null;
-  return { provider: option.id, apiKey: saved.apiKey, model: option.model };
+  return {
+    provider: option.id,
+    apiKey: typeof saved.apiKey === "string" ? saved.apiKey : "",
+    model: option.model,
+  };
 }
+
+/** Where the model choice is kept in this browser's local storage. */
+export const MODEL_STORAGE_KEY = "poppy.model.v1";
+
+/**
+ * What "Save model" writes: the provider and model, always, as a
+ * preference; the key only when the person asked to remember it on this
+ * device. Without that, the key stays in the page's memory and goes with
+ * a reload.
+ */
+export const savedModel = (config: ModelConfig, rememberKey: boolean) =>
+  JSON.stringify({
+    provider: config.provider,
+    model: config.model,
+    ...(rememberKey && needsKey(config.provider) && config.apiKey
+      ? { apiKey: config.apiKey }
+      : {}),
+  });
+
+/** The saved choice without its key: what "Forget key" leaves. */
+export const withoutKey = (config: ModelConfig) => savedModel(config, false);

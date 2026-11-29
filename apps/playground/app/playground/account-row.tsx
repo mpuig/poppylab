@@ -206,11 +206,17 @@ export function AccountRow({
       </button>
       {signedIn && canWrite && (
         <StandingInstruction
-          instruction={p.instructions[c.origin]}
+          instruction={p.instructionsShown[c.origin]}
           currency={
-            p.instructions[c.origin]?.currency ?? currencyOf(c.operations)
+            p.instructionsShown[c.origin]?.currency ?? currencyOf(c.operations)
           }
-          onChange={(next) => p.setLimit(c.origin, next)}
+          onChange={(next) => void p.setLimit(c.origin, next)}
+          error={
+            p.instructionError?.origin === c.origin
+              ? p.instructionError.text
+              : undefined
+          }
+          busy={busy}
           operations={c.operations}
           leftToUser={leftOutAt(p, c, now)}
           language={language}

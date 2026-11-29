@@ -130,6 +130,7 @@ const page = (language: Language, more: Partial<Playground> = {}): Playground =>
     error: "",
     task: "",
     instructions: {},
+    instructionsShown: {},
     heldBack: {},
     canWrite: (c: CompanyState) => c.scopes.includes("poppy:write"),
     moreAccess: (c: CompanyState) =>

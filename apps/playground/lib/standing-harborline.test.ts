@@ -71,6 +71,7 @@ import { POST as discover } from "../app/api/discover/route";
 import { POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
+import { PUT as v1 } from "../app/api/v1/[...path]/route";
 import { OperationReview } from "../app/operation-review";
 import {
   leftToUser,
@@ -132,6 +133,20 @@ const upTo = (dollars: number) => ({
   maxCents: dollars * 100,
   currency: "USD",
 });
+/** The User sets their instruction at Harborline, as the Companies bar does. */
+async function instruct(instruction: ReturnType<typeof upTo>) {
+  const set = await v1(
+    new Request(
+      `${agent}/api/v1/conversations/${conversation}/standing-instructions`,
+      {
+        method: "PUT",
+        headers: { origin: agent, "Content-Type": "application/json" },
+        body: JSON.stringify({ company: origin, instruction }),
+      },
+    ),
+  );
+  expect(set.status).toBe(200);
+}
 
 describe("A standing instruction at Harborline, end to end", () => {
   let op: ReviewOperation;
@@ -242,6 +257,7 @@ describe("A standing instruction at Harborline, end to end", () => {
   });
 
   it("is refused by the server for a limit the transfer is over", async () => {
+    await instruct(upTo(20));
     const refused = await post(act, "/api/account", {
       action: "approve",
       id: op.operation_id,
@@ -253,6 +269,7 @@ describe("A standing instruction at Harborline, end to end", () => {
   });
 
   it("gives the proposal back to the User with the bank's reason", async () => {
+    await instruct(upTo(50));
     const answer = await post(act, "/api/account", {
       action: "approve",
       id: op.operation_id,

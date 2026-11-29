@@ -5,11 +5,14 @@ import {
   freeModel,
   needsKey,
   initialModel,
+  MODEL_STORAGE_KEY,
   restoreModel,
+  savedModel,
+  withoutKey,
   type ModelConfig,
 } from "@/lib/model-options";
 import { TurnstileCheck } from "./turnstile";
-const storageKey = "poppy.model.v1";
+const storageKey = MODEL_STORAGE_KEY;
 /**
  * "Try the protocol demo" lasts for this tab. It is kept apart from the saved
  * settings so it never replaces a saved key, and it survives a change of view,
@@ -31,6 +34,28 @@ function rememberDemo(chosen: boolean) {
     // Without session storage the choice lasts until the view changes.
   }
 }
+/**
+ * A key the person didn't ask to remember: in this page's memory only, so
+ * a change of view, which mounts this component again, keeps it, and a
+ * reload or a closed tab forgets it.
+ */
+let keyInMemory: { provider: string; apiKey: string } | undefined;
+/** The saved choice, with the key in memory when none was saved. */
+function withMemory(saved: ModelConfig): ModelConfig {
+  return !saved.apiKey && keyInMemory?.provider === saved.provider
+    ? { ...saved, apiKey: keyInMemory.apiKey }
+    : saved;
+}
+/** Whether this browser keeps a key in its local storage now. */
+function keyRemembered() {
+  try {
+    return !!restoreModel(
+      JSON.parse(localStorage.getItem(storageKey) ?? "null"),
+    )?.apiKey;
+  } catch {
+    return false;
+  }
+}
 /** Whether the deployment offers the free model (`/api/model`), or why not. */
 type FreeStatus = { available: boolean; siteKey?: string; reason?: string };
 const FREE_LINE =
@@ -47,7 +72,11 @@ export function ModelSettings({
     [applied, setApplied] = useState(initialModel),
     [open, setOpen] = useState(needsKey(initialModel.provider)),
     [notice, setNotice] = useState(""),
-    [free, setFree] = useState<FreeStatus>({ available: false });
+    [free, setFree] = useState<FreeStatus>({ available: false }),
+    // The key is in this browser's local storage, by the person's choice.
+    [remembered, setRemembered] = useState(false),
+    // "Remember on this device", as the form shows it.
+    [remember, setRemember] = useState(false);
   const [defaults, setDefaults] = useState<
     Record<string, { configured: boolean }>
   >({});
@@ -75,11 +104,16 @@ export function ModelSettings({
             JSON.parse(localStorage.getItem(storageKey) ?? "null"),
           );
           if (saved) {
-            choose(saved);
+            // A key saved before keys were kept only by choice is one the
+            // person remembered: it goes on working, and says so.
+            setRemembered(!!saved.apiKey);
+            setRemember(!!saved.apiKey);
+            const next = withMemory(saved);
+            choose(next);
             setOpen(
-              needsKey(saved.provider) &&
-                !saved.apiKey &&
-                !data.providers?.[saved.provider]?.configured,
+              needsKey(next.provider) &&
+                !next.apiKey &&
+                !data.providers?.[next.provider]?.configured,
             );
             return;
           }
@@ -120,10 +154,17 @@ export function ModelSettings({
   );
   function save(event: FormEvent) {
     event.preventDefault();
+    const keep = remember && needsKey(config.provider) && !!config.apiKey;
+    keyInMemory =
+      needsKey(config.provider) && config.apiKey
+        ? { provider: config.provider, apiKey: config.apiKey }
+        : undefined;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(config));
+      localStorage.setItem(storageKey, savedModel(config, keep));
+      setRemembered(keep);
       setNotice("");
     } catch {
+      setRemembered(false);
       setNotice(
         "Not saved: browser storage is unavailable. Settings work for this tab.",
       );
@@ -131,6 +172,30 @@ export function ModelSettings({
     rememberDemo(false);
     choose(config);
     setOpen(false);
+  }
+  /** The key goes from this device's storage; it stays for this page. */
+  function forgetKey() {
+    try {
+      // The saved choice, which may not be the one in use (the protocol
+      // demo, chosen for this tab, leaves it as it was), without its key.
+      const saved = restoreModel(
+        JSON.parse(localStorage.getItem(storageKey) ?? "null"),
+      );
+      if (saved) localStorage.setItem(storageKey, withoutKey(saved));
+      else localStorage.removeItem(storageKey);
+    } catch {
+      setNotice(
+        "Could not forget the key. Clear this site’s browser storage to remove it.",
+      );
+      return;
+    }
+    if (needsKey(applied.provider) && applied.apiKey)
+      keyInMemory = { provider: applied.provider, apiKey: applied.apiKey };
+    setRemembered(keyRemembered());
+    setRemember(false);
+    setNotice(
+      "Key forgotten on this device. It stays in this page until you reload or close it.",
+    );
   }
   return (
     <section className="model-settings" aria-label="Model settings">
@@ -159,6 +224,19 @@ export function ModelSettings({
       {!open && applied.provider === "free" && freeNote}
       {applied.provider === "free" && free.available && free.siteKey && (
         <TurnstileCheck siteKey={free.siteKey} />
+      )}
+      {remembered && (
+        <p className="settings-note">
+          Your key is remembered on this device, in this browser&apos;s storage.{" "}
+          <button
+            type="button"
+            className="text-button"
+            disabled={disabled}
+            onClick={forgetKey}
+          >
+            Forget key
+          </button>
+        </p>
       )}
       {open && (
         <form onSubmit={save} className="model-config">
@@ -219,12 +297,25 @@ export function ModelSettings({
             </p>
           )}
           {needsKey(config.provider) && (
-            <p className="settings-note">
-              Your key is saved in this browser, not encrypted. Use only on a
-              trusted device. It passes through this server to your provider,
-              never to the Company or model context. Local environment keys stay
-              on the server.
-            </p>
+            <>
+              <label className="settings-check">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  disabled={disabled}
+                  onChange={(e) => setRemember(e.target.checked)}
+                />{" "}
+                Remember the key on this device
+              </label>
+              <p className="settings-note">
+                {remember
+                  ? "Remembered, the key is saved in this browser's local storage, not encrypted, until you forget it: anyone who uses this browser on this device can read it. Use this only on a device you trust."
+                  : "The key stays in this page's memory only: it is gone when you reload or close the page, and you paste it again next time."}{" "}
+                It passes through this server to your provider for each message,
+                never to the Company or the model context. Local environment
+                keys stay on the server.
+              </p>
+            </>
           )}
           <div className="settings-actions">
             <button
@@ -247,6 +338,9 @@ export function ModelSettings({
                   );
                   return;
                 }
+                keyInMemory = undefined;
+                setRemembered(false);
+                setRemember(false);
                 rememberDemo(false);
                 choose(free.available ? freeModel : initialModel);
                 setOpen(false);

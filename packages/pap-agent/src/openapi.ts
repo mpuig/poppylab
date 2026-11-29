@@ -669,6 +669,33 @@ function buildSchemas(): Record<string, Schema> {
       ["proposal", "state"],
       "Outcome of approving or declining a proposal.",
     ),
+    StandingInstruction: object(
+      {
+        company: ref("CompanyRef", "The Company the instruction is for."),
+        maxCents: int(
+          "The most the agent approves per exchange without asking, in whole cents of `currency` (1 to 100000).",
+        ),
+        currency: str("Three-letter currency code, such as `USD`."),
+        status: {
+          type: "string",
+          enum: ["on", "unconfirmed", "other_account", "signed_out"],
+          description:
+            "Whether it applies now. `on`: set for the Company account the user is signed in with there. `unconfirmed`: kept from a browser before the agent kept instructions, never confirmed for an account. `other_account`: set for an account the current sign-in isn't shown to be. `signed_out`: no sign-in there. Only `on` approves anything; confirm one that is off with `PUT` and the same limit.",
+        },
+      },
+      ["company", "maxCents", "currency", "status"],
+      "The user's standing instruction at one Company: the agent approves exchanges there up to the limit, with approver `agent`, only for the Company account it was set for.",
+    ),
+    StandingInstructions: object(
+      {
+        instructions: array(
+          ref("StandingInstruction"),
+          "One for each of the conversation's Companies the user has an instruction for.",
+        ),
+      },
+      ["instructions"],
+      "The user's standing instructions at the conversation's Companies.",
+    ),
     SignIn: object(
       {
         url: str(
@@ -1039,6 +1066,11 @@ const tags = [
       "Authenticate a user directly on a Company's own consent page without exposing credentials to the agent. Final outcomes arrive over the SSE event stream.",
   },
   {
+    name: "Standing instructions",
+    description:
+      "The user's own rules for one Company: the agent approves exchanges there up to a limit without asking. Each is kept by the agent, never sent to the Company, and applies only to the Company account it was set for.",
+  },
+  {
     name: "Events",
     description:
       "Real-time Server-Sent Events stream delivering sign-in outcomes and the questions after them, proposal updates, cross-device activity, and a Company's Direct Conversation messages once a request has read them.",
@@ -1298,6 +1330,77 @@ export function openApiDocument() {
                   schema: string,
                 },
               },
+            },
+          },
+        },
+      },
+      "/api/v1/conversations/{id}/standing-instructions": {
+        get: {
+          tags: ["Standing instructions"],
+          operationId: "getStandingInstructions",
+          summary: "List standing instructions",
+          description:
+            "The user's standing instructions at the conversation's Companies, each with whether it applies to the sign-in there now. A Company never says which of its accounts a sign-in is for, so the agent keeps each instruction with the account it was set for: a later sign-in at that Company that isn't shown to be the same account (a check in the earlier Session, §5.4) leaves it off until the user confirms it again.",
+          parameters: pathParameters(
+            conversationOperations.getStandingInstructions.parameters,
+            { id: "Conversation ID." },
+          ),
+          responses: {
+            "200": {
+              description: "The instructions, with their status.",
+              ...json(ref("StandingInstructions")),
+            },
+            "401": accountErrors["401"],
+            "403": {
+              description:
+                "The agent is disabled on this deployment (`disabled`).",
+              ...json(ref("Error")),
+            },
+            "404": errors["404"],
+          },
+        },
+        put: {
+          tags: ["Standing instructions"],
+          operationId: "putStandingInstruction",
+          summary: "Set, confirm or remove a standing instruction",
+          description:
+            "Sets the user's standing instruction at one of the conversation's Companies for the account signed in there now, or removes it with `instruction: null`. Setting the same limit again confirms an instruction that is off. Setting one needs a sign-in at the Company (`409 signin_required`). Nothing is sent to the Company.",
+          parameters: pathParameters(
+            conversationOperations.putStandingInstruction.parameters,
+            { id: "Conversation ID." },
+          ),
+          requestBody: body(
+            fromZod(conversationOperations.putStandingInstruction.body, {
+              properties: {
+                company: "Origin URL of the connected Company.",
+                instruction: {
+                  description:
+                    "The limit to set, or `null` to remove the instruction.",
+                  properties: {
+                    maxCents:
+                      "The most to approve per exchange, in whole cents (1 to 100000).",
+                    currency: "Three-letter currency code, such as `USD`.",
+                  },
+                },
+              },
+            }),
+          ),
+          responses: {
+            "200": {
+              description: "The instructions as they now apply.",
+              ...json(ref("StandingInstructions")),
+            },
+            ...errors,
+            "401": accountErrors["401"],
+            "403": {
+              description:
+                "Cross-origin browser request rejected, or the agent is disabled on this deployment (`disabled`).",
+              ...json(ref("Error")),
+            },
+            "409": {
+              description:
+                "Another request holds the conversation, there is no sign-in at the Company to set the instruction for (`signin_required`), or the user already has 20 instructions and this one is for another Company (`too_many_instructions`).",
+              ...json(ref("Error")),
             },
           },
         },
