@@ -12,8 +12,9 @@
  * Companies reads that Company's discovery as connecting any other does
  * (§3), and private-network addresses still need `localOrigins`.
  */
+import { isLocalHost } from "@poppy-lab/pap-client";
 import { z } from "zod";
-import type { Nameable } from "./company-names";
+import { plain, type Nameable } from "./company-names";
 import { companyName, originOf } from "./connections";
 import { LANGUAGES, type Language } from "./language";
 import { activeAgentRuntime } from "./runtime-snapshot";
@@ -27,8 +28,9 @@ export type CompanyCatalogEntry = {
   name: string;
   /**
    * Plain words a person may use for it instead of its name, in any of
-   * the agent's languages: "bank", "banco", "banque". No two Companies
-   * should share one.
+   * the agent's languages: "bank", "banco", "banque". Two Companies may
+   * share one ("bank" for two banks): a request that names it then makes
+   * the agent ask which of them the User means.
    */
   words?: readonly string[] | undefined;
   /**
@@ -89,9 +91,12 @@ const onThisMachine = (hostname: string) =>
   hostname === "[::1]";
 
 /**
- * Where a catalog's Company may be: an exact HTTPS origin, or, outside
- * production and public mode, a plain-HTTP origin on this machine (the
- * lab's Companies in development).
+ * Where a catalog's Company may be: an exact HTTPS origin on a public
+ * host, or, outside production and public mode (`local`), a local one
+ * too: plain HTTP on this machine (the lab's Companies in development),
+ * or HTTPS on this machine or a private network. A loopback, private or
+ * link-local address, `localhost`, `*.localhost` and other local names
+ * (`isLocalHost`, as discovery refuses them) are refused otherwise.
  */
 function placeError(url: string, local: boolean): string | undefined {
   let parsed: URL;
@@ -102,7 +107,10 @@ function placeError(url: string, local: boolean): string | undefined {
   }
   if (parsed.origin !== url)
     return "must be an origin, with no path, query or trailing slash (https://bank.example)";
-  if (parsed.protocol === "https:") return undefined;
+  if (parsed.protocol === "https:")
+    return local || !isLocalHost(parsed.hostname)
+      ? undefined
+      : "must be on a public host: a local or private-network address is only for development";
   if (local && parsed.protocol === "http:" && onThisMachine(parsed.hostname))
     return undefined;
   return local
@@ -125,8 +133,8 @@ const frozenCopy = (
 
 /**
  * The catalog a channel configured, checked: each Company at an exact
- * origin (HTTPS; plain-HTTP local ones only when `local` allows them), no
- * origin or key twice, and at most `MAX_CATALOG_COMPANIES`. Throws an
+ * origin (HTTPS on a public host; local ones only when `local` allows
+ * them), no origin, name or key twice, and at most `MAX_CATALOG_COMPANIES`. Throws an
  * error that says which entry is wrong and why.
  */
 export function checkedCatalog(
@@ -146,6 +154,7 @@ export function checkedCatalog(
   }
   const entries = parsed.data!;
   const origins = new Set<string>();
+  const names = new Set<string>();
   const keys = new Set<string>();
   entries.forEach((entry, i) => {
     const wrong = placeError(entry.url, local);
@@ -153,6 +162,12 @@ export function checkedCatalog(
     if (origins.has(entry.url))
       fail(`companies[${i}].url`, `repeats ${entry.url}`);
     origins.add(entry.url);
+    // Two Companies of one name could only be told apart by their
+    // addresses: a question between them would show the same name twice.
+    const name = plain(entry.name);
+    if (names.has(name))
+      fail(`companies[${i}].name`, `repeats "${entry.name}"`);
+    names.add(name);
     if (entry.key !== undefined) {
       if (keys.has(entry.key))
         fail(`companies[${i}].key`, `repeats "${entry.key}"`);

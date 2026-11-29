@@ -48,6 +48,11 @@ const s = vi.hoisted(() => {
      * Session (`oneAccountPerSession`), as the lab's Companies do.
      */
     oneAccount: true,
+    /**
+     * Whether the catalog is the one the playground configures
+     * (`lib/agent.ts`), read as the core reads it, rather than this fake.
+     */
+    realCatalog: false,
     set: vi.fn(),
     remove: vi.fn(),
     dpop: true,
@@ -81,20 +86,26 @@ vi.mock("@poppy-lab/pap-agent/runtime", () => {
     probeSession: s.probe,
   };
 });
-vi.mock("@poppy-lab/pap-agent/company-catalog", async (original) => ({
-  ...(await original<typeof import("@poppy-lab/pap-agent/company-catalog")>()),
-  catalogCompanyAt: (url: string) =>
-    new URL(url).origin === "https://food.papsandbox.com"
-      ? {
-          key: "lantern",
-          url: "https://food.papsandbox.com",
-          name: "Lantern Noodle Bar",
-          topics: [],
-          area: {},
-          oneAccountPerSession: s.oneAccount,
-        }
-      : undefined,
-}));
+vi.mock("@poppy-lab/pap-agent/company-catalog", async (original) => {
+  const actual =
+    await original<typeof import("@poppy-lab/pap-agent/company-catalog")>();
+  return {
+    ...actual,
+    catalogCompanyAt: (url: string) =>
+      s.realCatalog
+        ? actual.catalogCompanyAt(url)
+        : new URL(url).origin === "https://food.papsandbox.com"
+          ? {
+              key: "lantern",
+              url: "https://food.papsandbox.com",
+              name: "Lantern Noodle Bar",
+              topics: [],
+              area: {},
+              oneAccountPerSession: s.oneAccount,
+            }
+          : undefined,
+  };
+});
 vi.mock("@poppy-lab/pap-client", async (original) => ({
   ...(await original<typeof import("@poppy-lab/pap-client")>()),
   assertion: async () => "assertion_test",
@@ -135,6 +146,7 @@ beforeEach(async () => {
   s.revoke.mockClear();
   s.probe.mockReset().mockResolvedValue("unknown");
   s.oneAccount = true;
+  s.realCatalog = false;
   s.set.mockReset();
   s.dpop = true;
   Object.assign(s.run, {
@@ -1020,6 +1032,33 @@ describe("what the page shows of the conversation after a sign-in", () => {
       expect((await GET(req())).status).toBe(303);
       split();
       expect(s.probe).not.toHaveBeenCalled();
+    });
+
+    describe("with the catalog the playground configures", () => {
+      beforeEach(() => {
+        s.realCatalog = true;
+      });
+      afterEach(() => {
+        s.connection.url = "https://food.papsandbox.com";
+      });
+
+      it("tells another account by the Session at one of the lab's Companies, which refuse a second one", async () => {
+        // Juniper Market, at its local address: the playground offers it
+        // with `oneAccountPerSession` (`labCatalog`).
+        s.connection.url = "http://juniper.localhost:4100";
+        s.probe
+          .mockResolvedValueOnce("accepted")
+          .mockResolvedValueOnce("session_ended");
+        expect((await GET(req())).status).toBe(303);
+        split();
+        expect(s.probe).toHaveBeenCalledTimes(2);
+      });
+
+      it("never checks at a Company the playground doesn't offer", async () => {
+        expect((await GET(req())).status).toBe(303);
+        split();
+        expect(s.probe).not.toHaveBeenCalled();
+      });
     });
   });
 });

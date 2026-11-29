@@ -3,7 +3,7 @@
  * a channel sets it, read by routing and naming, listed for a client app,
  * and nothing offered when there is none.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { labCatalogFixture } from "./catalog-fixture";
 import { v1 } from "./api-http";
 import {
@@ -23,7 +23,10 @@ import { example } from "./runtime-fixture";
 import { turnConnection } from "./routing";
 import type { CookieStore } from "./web";
 
-afterEach(() => clearAgentRuntime());
+afterEach(() => {
+  clearAgentRuntime();
+  vi.unstubAllEnvs();
+});
 
 /** Two Companies of an app's own, made up for the test. */
 const APP_CATALOG: readonly CompanyCatalogEntry[] = [
@@ -102,6 +105,62 @@ describe("a catalog, checked where the channel sets it", () => {
     expect(one("http://127.0.0.1:4100", true)).not.toThrow();
   });
 
+  it("refuses a local or private-network host over HTTPS too, outside development", () => {
+    const one =
+      (url: string, local = false) =>
+      () =>
+        checkedCatalog([{ url, name: "Acme" }], local);
+    for (const url of [
+      "https://localhost",
+      "https://bank.localhost",
+      "https://127.0.0.1",
+      "https://10.0.0.5",
+      "https://192.168.1.20:8443",
+      "https://169.254.169.254",
+      "https://[::1]",
+      "https://[fe80::1]",
+      "https://[::ffff:a00:5]", // 10.0.0.5, as a URL writes it
+      "https://intranet",
+      "https://printer.local",
+    ]) {
+      expect(one(url), url).toThrow(
+        "companies[0].url must be on a public host: a local or private-network address is only for development.",
+      );
+      expect(one(url, true), url).not.toThrow();
+    }
+    expect(one("https://8.8.8.8")).not.toThrow();
+  });
+
+  it("asks which Company a shared word means, and refuses one name twice", () => {
+    const banks = checkedCatalog(
+      [
+        { url: "https://north.example", name: "North Bank", words: ["bank"] },
+        { url: "https://south.example", name: "South Bank", words: ["bank"] },
+      ],
+      false,
+    );
+    expect(
+      connectCommand("connect with the bank", {
+        connected: [],
+        catalog: banks,
+      }),
+    ).toMatchObject({
+      verb: "connect",
+      which: [{ name: "North Bank" }, { name: "South Bank" }],
+    });
+    expect(() =>
+      checkedCatalog(
+        [
+          { url: "https://north.example", name: "North Bank" },
+          { url: "https://south.example", name: "north  bank" },
+        ],
+        false,
+      ),
+    ).toThrow(
+      'Invalid companies catalog: companies[1].name repeats "north  bank".',
+    );
+  });
+
   it("refuses an origin or a key twice, a wrong field and too many Companies", () => {
     expect(() =>
       checkedCatalog([...APP_CATALOG, { ...APP_CATALOG[0]! }], false),
@@ -168,6 +227,28 @@ describe("a catalog, checked where the channel sets it", () => {
     expect(() => withAgentRuntime(() => companyCatalog())).toThrow(
       "companies[0].url must be an HTTPS origin.",
     );
+  });
+
+  it("allows local Companies only outside production, public mode or not", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const lab = labCatalogFixture().map(({ url, name }) => ({ url, name }));
+    configureAgentRuntime(() => ({ serving: true, companies: lab }));
+    expect(() => withAgentRuntime(() => companyCatalog())).toThrow(
+      "Invalid companies catalog: companies[0].url must be an HTTPS origin.",
+    );
+    configureAgentRuntime(() => ({
+      serving: true,
+      companies: [{ url: "https://localhost:4443", name: "Acme" }],
+    }));
+    expect(() => withAgentRuntime(() => companyCatalog())).toThrow(
+      "companies[0].url must be on a public host",
+    );
+    configureAgentRuntime(() => ({ serving: true, companies: APP_CATALOG }));
+    expect(withAgentRuntime(() => companyCatalog().length)).toBe(2);
+    // The same local catalog, in development.
+    vi.stubEnv("NODE_ENV", "development");
+    configureAgentRuntime(() => ({ serving: true, companies: lab }));
+    expect(withAgentRuntime(() => companyCatalog().length)).toBe(5);
   });
 
   it("is the request's own, checked once for each catalog, and none outside a request", () => {
@@ -259,7 +340,22 @@ describe("an app's own catalog", () => {
 
 describe("no catalog", () => {
   it("routes among the connected Companies only, and guesses no other", async () => {
+    const lab = labCatalogFixture();
+    const lantern = lab.find((c) => c.key === "lantern")!;
     const none = { connections: [], history: [] };
+    // The same messages find Lantern when the catalog offers it…
+    expect(
+      await turnConnection(none, "What's on the menu?", undefined, {
+        catalog: lab,
+      }),
+    ).toEqual({ offer: lantern, why: "topic" });
+    expect(
+      await turnConnection(none, "lantern", undefined, { catalog: lab }),
+    ).toEqual({ connect: lantern, alone: true });
+    expect(
+      await turnConnection(none, "Lanter", undefined, { catalog: lab }),
+    ).toEqual({ offer: lantern, why: "typo" });
+    // …and nothing without a catalog.
     for (const message of ["What's on the menu?", "lantern", "Lanter"]) {
       const routed = await turnConnection(none, message, undefined, {
         catalog: [],
@@ -267,12 +363,30 @@ describe("no catalog", () => {
       expect(routed).not.toHaveProperty("offer");
       expect(routed).not.toHaveProperty("connect");
     }
+
+    // With two connected, the model is offered those two and nothing else,
+    // and an answer naming a Company that isn't connected doesn't count.
     const food = example("food");
     const bank = example("bank");
     const run = { connections: [food, bank], history: [] };
-    expect(await turnConnection(run, "food", undefined, {})).toEqual({
-      connection: food,
+    const harborline = lab.find((c) => c.key === "harborline")!;
+    const offered: string[] = [];
+    const ask = async (question: { prompt: string }) => {
+      offered.push(question.prompt);
+      return harborline.url;
+    };
+    expect(
+      await turnConnection(run, "my balance", undefined, { catalog: lab, ask }),
+    ).toEqual({ connect: harborline });
+    expect(offered.pop()).toContain(harborline.url);
+    const routed = await turnConnection(run, "my balance", undefined, {
+      catalog: [],
+      ask,
     });
+    expect(routed).not.toHaveProperty("connect");
+    expect(routed).toEqual({ ask: [food, bank], why: "none" });
+    expect(offered.pop()).not.toContain(harborline.url);
+    // Chosen among the connected ones, the model's answer is taken.
     expect(
       await turnConnection(run, "my balance", undefined, {
         catalog: [],

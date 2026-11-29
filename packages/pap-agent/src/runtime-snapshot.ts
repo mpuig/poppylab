@@ -54,7 +54,10 @@ export type AgentRuntimeConfig = {
   /**
    * The Companies this deployment offers and lets the User name
    * (`company-catalog.ts`). Omitted or empty: none, and the User connects
-   * a Company by its address.
+   * a Company by its address. Each array is checked and copied the first
+   * time a provider returns it, and that copy is used for as long as the
+   * provider returns the same array: to change the catalog, return a new
+   * array, never one changed in place.
    */
   companies?: readonly CompanyCatalogEntry[] | undefined;
 };
