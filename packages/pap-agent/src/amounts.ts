@@ -31,18 +31,26 @@ const PLAIN = String.raw`\d+(?:[.,]\d{1,2})?`;
 const NUMBER = `(?:${GROUPED}|${PLAIN})`;
 /** A number with exactly two decimals and nothing beside it. */
 const BARE = String.raw`(?:\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+|\d+)[.,]\d{2}`;
-/** Not run into another number (a date, a time, a version), nor an hour. */
+/**
+ * Not run into another number (a date, a time, a version), nor an hour
+ * or a percentage.
+ */
 const BEFORE = String.raw`(?<![\d.,:/])`;
-const AFTER = String.raw`(?![\d%]|[.,:/]\d|\s?(?:h|hrs?|am|pm)\b)`;
+const AFTER = String.raw`(?![\d]|\s?%|[.,:/]\d|\s?(?:h|hrs?|am|pm)\b)`;
+/** Thousands or millions, as "$12.3k" says them. */
+const SCALE = String.raw`(?:\s?([kKM])\b)?`;
 
 const AMOUNT = new RegExp(
   [
-    `(?:${SIGN}|${CODE})\\s?-?${BEFORE}(${NUMBER})${AFTER}`,
-    `${BEFORE}(${NUMBER})${AFTER}\\s?(?:${SIGN}|${CODE})`,
+    `(?:${SIGN}|${CODE})\\s?-?${BEFORE}(${NUMBER})${SCALE}${AFTER}`,
+    `${BEFORE}(${NUMBER})${SCALE}${AFTER}\\s?(?:${SIGN}|${CODE})`,
     `${BEFORE}(${BARE})${AFTER}`,
   ].join("|"),
   "gu",
 );
+
+/** "12.05" alone reads as a day and a month as much as an amount. */
+const DOTTED_DATE = /^(\d{1,2})\.(\d{2})$/;
 
 /** ISO 4217 codes this runtime knows, for what three capitals could be. */
 const CODES: ReadonlySet<string> = (() => {
@@ -53,8 +61,8 @@ const CODES: ReadonlySet<string> = (() => {
   }
 })();
 
-/** A number as an amount is written, in hundredths of its unit. */
-export function hundredths(written: string): number | undefined {
+/** A number as an amount is written: its value in hundredths, and its decimals. */
+function parsed(written: string) {
   const text = written.replace(/[\u00a0\u202f ]/gu, "");
   const last = Math.max(text.lastIndexOf("."), text.lastIndexOf(","));
   const tail = last >= 0 ? text.slice(last + 1) : "";
@@ -64,21 +72,55 @@ export function hundredths(written: string): number | undefined {
     return undefined;
   const value =
     Number(whole) * 100 + (decimal ? Number(tail.padEnd(2, "0")) : 0);
-  return Number.isSafeInteger(value) ? value : undefined;
+  return Number.isSafeInteger(value)
+    ? { value, decimals: decimal ? tail.length : 0, whole }
+    : undefined;
 }
 
-/** The money amounts an answer states: each as written, and its value. */
+/** A number as an amount is written, in hundredths of its unit. */
+export const hundredths = (written: string) => parsed(written)?.value;
+
+/**
+ * The money amounts an answer states: each as written, its value, and the
+ * precision it is stated to (`step`, in hundredths): 1 for "$12.34", 10
+ * for "$12.3", a unit for "$12", and for a round figure ("about $12,000",
+ * "$12.3k") its last nonzero place.
+ */
 export function amountsIn(text: string) {
-  const found: Array<{ text: string; value: number }> = [];
+  const found: Array<{ text: string; value: number; step: number }> = [];
   for (const match of text.matchAll(AMOUNT)) {
-    const number = match[1] ?? match[2] ?? match[3];
+    const number = match[1] ?? match[3] ?? match[5];
+    const scale = match[2] ?? match[4];
     if (number === undefined) continue;
     // Three capitals are a currency only when they are one ("ORD 12").
     const code = /[A-Z]{3}/u.exec(match[0])?.[0];
-    if (code && !match[3] && !/[$€£¥₹]/u.test(match[0]) && !CODES.has(code))
+    if (code && !match[5] && !/[$€£¥₹]/u.test(match[0]) && !CODES.has(code))
       continue;
-    const value = hundredths(number);
-    if (value !== undefined) found.push({ text: match[0].trim(), value });
+    // "12.05" with nothing beside it: a date as likely as money.
+    const date = match[5] ? DOTTED_DATE.exec(number) : null;
+    if (
+      date &&
+      Number(date[1]) >= 1 &&
+      Number(date[1]) <= 31 &&
+      Number(date[2]) >= 1 &&
+      Number(date[2]) <= 12
+    )
+      continue;
+    const read = parsed(number);
+    if (!read) continue;
+    const times = scale ? (scale === "M" ? 1e6 : 1e3) : 1;
+    const zeros = /0*$/.exec(read.whole)![0].length;
+    const step =
+      read.decimals === 2
+        ? 1
+        : read.decimals === 1
+          ? 10
+          : !scale && zeros >= 3
+            ? 100 * 10 ** Math.min(zeros, 9)
+            : 100;
+    const value = read.value * times;
+    if (Number.isSafeInteger(value))
+      found.push({ text: match[0].trim(), value, step: step * times });
   }
   return found;
 }
@@ -119,10 +161,15 @@ export function sourceValues(texts: readonly string[]) {
  */
 export function unsourcedAmounts(answer: string, sources: readonly string[]) {
   const held = sourceValues(sources);
+  // A sourced amount rounded to the precision the answer states it in
+  // ("about $12,000" for $11,987.34) is that amount.
+  const rounded = (value: number, step: number) =>
+    held.has(value) ||
+    (step > 1 && [...held].some((v) => Math.round(v / step) * step === value));
   return [
     ...new Set(
       amountsIn(answer)
-        .filter(({ value }) => value !== 0 && !held.has(value))
+        .filter(({ value, step }) => value !== 0 && !rounded(value, step))
         .map(({ text }) => text),
     ),
   ];

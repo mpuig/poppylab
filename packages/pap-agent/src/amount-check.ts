@@ -139,15 +139,25 @@ export function amountCheck(run: Run, trace: string[], words: string[]) {
       trace.push(
         `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,
       );
-      const kept = answer
-        .split("\n")
-        .map((line) =>
-          sentencesOf(line)
-            .filter((sentence) => !missing.some((m) => sentence.includes(m)))
-            .join("")
-            .trim(),
-        )
-        .join("\n")
+      // Each sentence, and each line, with its spaces: joined, the answer.
+      const pieces = sentencesOf(answer);
+      const keep = pieces.map(
+        (piece) => !missing.some((amount) => piece.includes(amount)),
+      );
+      // A lead-in ("What's left:") with nothing kept after it, to the end
+      // of its paragraph, leads into nothing.
+      for (let i = pieces.length - 1; i >= 0; i--) {
+        if (!keep[i] || !/:\s*$/.test(pieces[i]!)) continue;
+        const after: number[] = [];
+        for (let j = i + 1; j < pieces.length; j++) {
+          after.push(j);
+          if (pieces[j]!.trim() && /\n\s*\n\s*$/.test(pieces[j]!)) break;
+        }
+        if (!after.some((j) => keep[j] && pieces[j]!.trim())) keep[i] = false;
+      }
+      const kept = pieces
+        .filter((_, i) => keep[i])
+        .join("")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
       const line = say(language, "figureUnsure", { count: missing.length });

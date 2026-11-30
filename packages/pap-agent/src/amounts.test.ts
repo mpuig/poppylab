@@ -15,9 +15,30 @@ describe("money amounts in an answer", () => {
   it("leave dates, times, percentages, counts and codes alone", () => {
     expect(
       amountsIn(
-        "On 12.05.2026 at 18:30, or 12.30 h: 6 portions, 15.50%, order ORD 123, version 2.1, 3 items.",
+        "On 12.05.2026 at 18:30, or 12.30 h: 6 portions, 15.50%, 2,50 %, order ORD 123, version 2.1, 3 items, due 12.05.",
       ),
     ).toEqual([]);
+    // A day and a month alone are a date; past them, two decimals are money.
+    expect(amountsIn("due 31.12, or 45.80").map((a) => a.text)).toEqual([
+      "45.80",
+    ]);
+  });
+
+  it("take a sourced amount rounded to the precision it is stated in", () => {
+    const sources = ['{"balance_cents":1198734}'];
+    for (const said of [
+      "about $12,000",
+      "$12k",
+      "nearly 12.0k USD",
+      "$11,987",
+      "$11,987.3",
+    ])
+      expect(unsourcedAmounts(`You have ${said}.`, sources), said).toEqual([]);
+    // Stated to the cent, it has to be the cent; rounded wrong, it isn't.
+    for (const said of ["$11,987.35", "about $13,000", "$12.5k"])
+      expect(unsourcedAmounts(`You have ${said}.`, sources), said).toHaveLength(
+        1,
+      );
   });
 
   it("are unsourced when no source holds them, read leniently", () => {
