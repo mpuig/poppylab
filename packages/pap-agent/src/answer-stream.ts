@@ -12,6 +12,7 @@
  */
 import { opaqueId } from "./account-store";
 import { sentenceSplitter, sentencesOf } from "./sentences";
+import type { Language } from "./language";
 import { spokenText } from "./spoken";
 
 /** One sentence of one of the agent's messages, as it is written. */
@@ -35,6 +36,11 @@ export type MessageDelta = {
 export type TurnStream = {
   text(piece: string): void;
   line(text: string): void;
+  /**
+   * The conversation's language, once the turn knows it: what each
+   * sentence's spoken form says its amounts in.
+   */
+  language?(language: Language): void;
 };
 
 type Said = {
@@ -54,6 +60,7 @@ type Said = {
 export function answerStream(send: (delta: MessageDelta) => void) {
   const said: Said[] = [];
   let open: Said | undefined;
+  let language: Language = "en";
   const begin = (text = "") => {
     const message: Said = {
       id: opaqueId(),
@@ -72,14 +79,14 @@ export function answerStream(send: (delta: MessageDelta) => void) {
           message: message.id,
           index: message.index++,
           text,
-          spoken: spokenText(text),
+          spoken: spokenText(text, language),
         });
   };
   const close = () => {
     if (open) say(open, open.split.end());
     open = undefined;
   };
-  const stream: TurnStream = {
+  const stream: Required<TurnStream> = {
     text(piece) {
       open ??= begin();
       open.text += piece;
@@ -88,6 +95,9 @@ export function answerStream(send: (delta: MessageDelta) => void) {
     line(text) {
       close();
       say(begin(text), sentencesOf(text));
+    },
+    language(said) {
+      language = said;
     },
   };
   return {

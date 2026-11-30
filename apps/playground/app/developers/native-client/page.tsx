@@ -321,6 +321,13 @@ request.userVerificationPreference = .required`)}
               result, as the Company&apos;s message, to be shown or said as the
               Company&apos;s.
             </p>
+            <p>
+              Each <code>spoken</code> is in the conversation&apos;s language,
+              with its amounts in words as that language says them
+              (&quot;12.345,00 USD&quot; is &quot;12.345 dólares&quot;), so give
+              the synthesizer a voice for that language. A sentence never ends
+              inside a number: an amount, a time or a date is said whole.
+            </p>
             {swift(`var request = URLRequest(url: messagesURL)
 request.httpMethod = "POST"
 request.setValue("Bearer \\(accessToken)", forHTTPHeaderField: "Authorization")

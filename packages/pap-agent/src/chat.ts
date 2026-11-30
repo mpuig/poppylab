@@ -234,6 +234,7 @@ export async function chat(request: Request, cookies: CookieStore) {
         ...input,
         stream: {
           text: stream.text,
+          language: stream.language,
           // Iris's own line before the answer, whole, which the page shows
           // as its own words and not as an answer.
           line: (text) =>
@@ -496,6 +497,8 @@ async function reply(
         modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
       }
     }
+    // What the turn's streamed sentences are said in.
+    input.stream?.language?.(languageOf(run));
     const turn: HeldTurn = {
       scope,
       conversation: run,

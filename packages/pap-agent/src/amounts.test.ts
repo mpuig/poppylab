@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { amountsIn, hundredths, unsourcedAmounts } from "./amounts";
+import {
+  amountsIn,
+  hundredths,
+  unsourcedAmounts,
+  writtenAmounts,
+} from "./amounts";
 
 describe("money amounts in an answer", () => {
   it("are read in the formats of the four languages, in hundredths", () => {
@@ -10,6 +15,28 @@ describe("money amounts in an answer", () => {
     ).toEqual([1216422, 1216422, 1216422, 500]);
     expect(hundredths("1.234")).toBe(123400);
     expect(hundredths("1,5")).toBe(150);
+  });
+
+  it("say where each is, its currency and its sign", () => {
+    const text =
+      "Refund -$6.00, $-1.50, −6,00 € and 12.345,00 USD; $10-$12 or 45.80.";
+    expect(
+      writtenAmounts(text).map(({ index, end, currency, minus, value }) => [
+        text.slice(index, end),
+        currency,
+        minus,
+        value,
+      ]),
+    ).toEqual([
+      ["-$6.00", "USD", true, 600],
+      ["$-1.50", "USD", true, 150],
+      ["−6,00 €", "EUR", true, 600],
+      ["12.345,00 USD", "USD", false, 1234500],
+      // A dash between two amounts is no minus.
+      ["$10", "USD", false, 1000],
+      ["$12", "USD", false, 1200],
+      ["45.80", undefined, false, 4580],
+    ]);
   });
 
   it("leave dates, times, percentages, counts and codes alone", () => {

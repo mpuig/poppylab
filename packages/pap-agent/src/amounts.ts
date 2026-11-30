@@ -42,7 +42,7 @@ const SCALE = String.raw`(?:\s?([kKM])\b)?`;
 
 const AMOUNT = new RegExp(
   [
-    `(?:${SIGN}|${CODE})\\s?-?${BEFORE}(${NUMBER})${SCALE}${AFTER}`,
+    `(?:${SIGN}|${CODE})\\s?[-−]?${BEFORE}(${NUMBER})${SCALE}${AFTER}`,
     `${BEFORE}(${NUMBER})${SCALE}${AFTER}\\s?(?:${SIGN}|${CODE})`,
     `${BEFORE}(${BARE})${AFTER}`,
   ].join("|"),
@@ -80,14 +80,40 @@ function parsed(written: string) {
 /** A number as an amount is written, in hundredths of its unit. */
 export const hundredths = (written: string) => parsed(written)?.value;
 
+/** The currency each sign stands for. */
+export const SIGNS: Readonly<Record<string, string>> = {
+  $: "USD",
+  "€": "EUR",
+  "£": "GBP",
+  "¥": "JPY",
+  "₹": "INR",
+};
+
+/** An amount as a text writes it, and where. */
+export type WrittenAmount = {
+  /** Where it starts and ends in the text, its minus sign among it. */
+  index: number;
+  end: number;
+  /** As written, without its minus sign. */
+  text: string;
+  /** In hundredths of its unit, without its sign. */
+  value: number;
+  /** The precision it is stated to, in hundredths (`amountsIn`). */
+  step: number;
+  /** Its currency code, from its sign or code; none for a bare number. */
+  currency?: string;
+  /** Written with a minus sign: "-$6.00", "$-6.00", "−6,00 €". */
+  minus: boolean;
+};
+
 /**
- * The money amounts an answer states: each as written, its value, and the
- * precision it is stated to (`step`, in hundredths): 1 for "$12.34", 10
- * for "$12.3", a unit for "$12", and for a round figure ("about $12,000",
- * "$12.3k") its last nonzero place.
+ * The money amounts a text states, in the order it states them, with
+ * where each is, its currency and its sign: every format `amountsIn`
+ * reads. What a voice says of a text's amounts is read here too
+ * (`spoken.ts`), so there is one reading of them.
  */
-export function amountsIn(text: string) {
-  const found: Array<{ text: string; value: number; step: number }> = [];
+export function writtenAmounts(text: string) {
+  const found: WrittenAmount[] = [];
   for (const match of text.matchAll(AMOUNT)) {
     const number = match[1] ?? match[3] ?? match[5];
     const scale = match[2] ?? match[4];
@@ -119,11 +145,34 @@ export function amountsIn(text: string) {
             ? 100 * 10 ** Math.min(zeros, 9)
             : 100;
     const value = read.value * times;
-    if (Number.isSafeInteger(value))
-      found.push({ text: match[0].trim(), value, step: step * times });
+    if (!Number.isSafeInteger(value)) continue;
+    const written = match[0].trim();
+    const sign = /[$€£¥₹]/u.exec(written)?.[0];
+    // A minus inside ("$-6.00"), or right before, after no word or digit
+    // ("-$6.00", not the dash of "$10-$12").
+    const before = /(?<![\p{L}\p{N}])[-−]$/u.test(text.slice(0, match.index!));
+    const inside = /^(?:[$€£¥₹]|[A-Z]{3})\s?[-−]/u.test(written);
+    found.push({
+      index: match.index! - (before ? 1 : 0),
+      end: match.index! + match[0].length,
+      text: written,
+      value,
+      step: step * times,
+      ...(sign ? { currency: SIGNS[sign] } : code ? { currency: code } : {}),
+      minus: before || inside,
+    });
   }
   return found;
 }
+
+/**
+ * The money amounts an answer states: each as written, its value, and the
+ * precision it is stated to (`step`, in hundredths): 1 for "$12.34", 10
+ * for "$12.3", a unit for "$12", and for a round figure ("about $12,000",
+ * "$12.3k") its last nonzero place.
+ */
+export const amountsIn = (text: string) =>
+  writtenAmounts(text).map(({ text, value, step }) => ({ text, value, step }));
 
 /**
  * Every value a source's numbers could be, in hundredths: as an amount

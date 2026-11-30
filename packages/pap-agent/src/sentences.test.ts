@@ -104,4 +104,23 @@ describe("sentences", () => {
     expect(splitter.push("50. Next")).toEqual(["It costs $12.50. "]);
     expect(splitter.end()).toEqual(["Next"]);
   });
+
+  it.each([
+    "Te quedarían 12.161,22 USD y 12.345,00 € a las 12.30 del 12.05.2026. ",
+    "Il reste 12 345,67 € et 1 234 567,89 USD. ",
+    "You'd have $12,164.22 left, or 3.5 more. ",
+  ])("never ends one at a separator between digits: %j", (sentence) => {
+    expect(sentencesOf(`${sentence}Next.`)).toEqual([sentence, "Next."]);
+  });
+
+  it("never cuts a sentence too long to say at once inside a number", () => {
+    for (let words = 40; words < 46; words++) {
+      const text = `${"word ".repeat(words)}left 12 345 678 901 234,50 points and more words to end with.`;
+      const pieces = sentencesOf(text);
+      expect(pieces.join("")).toBe(text);
+      expect(pieces.some((p) => p.includes("12 345 678 901 234,50"))).toBe(
+        true,
+      );
+    }
+  });
 });
