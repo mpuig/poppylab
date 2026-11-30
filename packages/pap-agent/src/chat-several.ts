@@ -138,10 +138,12 @@ export async function severalTurn(
   const ran = { any: false };
   let wrote = false;
   const stream = turn.stream;
-  const onText = stream
+  // Each sentence checked for an amount with no source before it is sent.
+  const checked = stream ? check.streamed((s) => stream.text(s)) : undefined;
+  const onText = checked
     ? (piece: string) => {
         wrote = true;
-        stream.text(piece);
+        checked.push(piece);
       }
     : undefined;
   // The conversation's newest turns, after the summary of the earlier
@@ -230,7 +232,11 @@ export async function severalTurn(
     },
     () => !ran.any && !wrote,
   )
-    .then((answer) => check.final(answer, languageOf(conversation)))
+    .then((answer) => {
+      // The answer's last sentence, which nothing after it ended.
+      checked?.end();
+      return check.final(answer, languageOf(conversation));
+    })
     .catch((error: unknown) => {
       throw stop.full?.error ?? error;
     });

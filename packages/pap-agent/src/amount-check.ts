@@ -28,7 +28,7 @@ import { keyOf } from "./chat-decisions";
 import type { Language } from "./language";
 import { say } from "./lines";
 import type { Run } from "./runtime";
-import { sentencesOf } from "./sentences";
+import { sentenceSplitter, sentencesOf } from "./sentences";
 
 /** The agent's own tools that change something when they run. */
 const CHANGING = new Set([
@@ -63,6 +63,8 @@ export function amountCheck(run: Run, trace: string[], words: string[]) {
   const sources = [...words];
   const before = operationsNow(run);
   let changedBy = false;
+  // The answer's stream stopped at an amount with no source.
+  let stopped = false;
   return {
     sources,
     tools<T extends { execute: (...args: never[]) => Promise<unknown> }>(
@@ -83,9 +85,43 @@ export function amountCheck(run: Run, trace: string[], words: string[]) {
         ]),
       );
     },
+    /**
+     * The model's answer as it is written, to `send` a sentence at a time,
+     * each checked first against the sources known by then: a sentence
+     * with an amount none holds stops the stream of this answer, so no
+     * delta ever carries it, and nothing after it is sent either. The
+     * answer then goes on as one that isn't streamed (asked once more,
+     * or the agent's line), and the client gets it whole at the end.
+     */
+    streamed(send: (sentence: string) => void) {
+      const splitter = sentenceSplitter();
+      const pass = (sentences: readonly string[]) => {
+        for (const sentence of sentences) {
+          if (stopped) return;
+          if (unsourcedAmounts(sentence, sources).length) {
+            stopped = true;
+            trace.push(
+              "Checked the answer's amounts as it was written: one with no source · stopped streaming it",
+            );
+            return;
+          }
+          send(sentence);
+        }
+      };
+      return {
+        push: (piece: string) => {
+          if (!stopped) pass(splitter.push(piece));
+        },
+        end: () => {
+          if (!stopped) pass(splitter.end());
+        },
+      };
+    },
     recheck(answer: string) {
       const missing = unsourcedAmounts(answer, sources);
       if (!missing.length) return undefined;
+      // Whatever follows, this answer is no longer the one streamed.
+      stopped = true;
       if (changedBy || operationsNow(run) !== before) {
         trace.push(
           `Checked the answer's amounts: ${missing.length} with no source in this turn · not asked again after a change`,

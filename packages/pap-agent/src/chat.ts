@@ -964,10 +964,12 @@ async function modelReply(
   const ran = { any: false };
   let wrote = false;
   const stream = turn.stream;
-  const onText = stream
+  // Each sentence checked for an amount with no source before it is sent.
+  const checked = stream ? check.streamed((s) => stream.text(s)) : undefined;
+  const onText = checked
     ? (piece: string) => {
         wrote = true;
-        stream.text(piece);
+        checked.push(piece);
       }
     : undefined;
   // The model is sent the conversation's newest turns, after the summary
@@ -1078,6 +1080,8 @@ async function modelReply(
     throw stop.full ?? error;
   });
   if (stop.full) throw stop.full;
+  // The answer's last sentence, which nothing after it ended.
+  checked?.end();
   return {
     text: check.final(text, languageOf(run)),
     raw: answered.length ? answered : undefined,
