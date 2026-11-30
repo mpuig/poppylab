@@ -842,6 +842,10 @@ describe("a conversation stored before the core was a package", () => {
       const { ProtocolError } = await import("@poppy-lab/pap-client");
       throw new ProtocolError(401, "invalid_token");
     };
+    // Lantern's discovery, as the conversation stored it: the turn reads
+    // it again, and nothing here may depend on a Lantern running locally.
+    papMocks.discoverCompany = async () =>
+      structuredClone(two.run.connections[0]!.company);
     const said = await call("POST", `/conversations/${two.id}/messages`, {
       text: "Show my orders",
       company: lantern,
