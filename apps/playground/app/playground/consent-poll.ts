@@ -33,6 +33,8 @@ export type ConsentAnswer = {
   language?: unknown;
   log?: unknown;
   former?: unknown;
+  /** What Iris remembers of the earlier part, when it has a summary. */
+  summary?: unknown;
 };
 
 /** What one check found. */

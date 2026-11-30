@@ -13,6 +13,7 @@ const transport = vi.hoisted(() =>
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
 const choose = vi.hoisted(() => vi.fn());
+const summarizer = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
   protocolRequest: transport,
@@ -22,6 +23,7 @@ vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
   askModel: choose,
+  summarize: summarizer,
 }));
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
@@ -206,6 +208,10 @@ beforeEach(() => {
     );
   model.mockReset();
   choose.mockReset().mockResolvedValue("unsure");
+  summarizer.mockReset().mockResolvedValue({
+    text: "## What the user is trying to do\n- Order.",
+    whole: true,
+  });
   summary = plainSummary;
   revision = "r1";
 });
@@ -323,11 +329,21 @@ describe("a change the User approved in words", () => {
         },
       ],
     });
-    // Long after the line about the approval left the model's turns.
+    // Long after the line about the approval left the model's turns,
+    // past the budget of the turns sent word for word.
     for (let i = 0; i < 6; i++) {
-      model.mockResolvedValueOnce("Vale.");
+      model.mockResolvedValueOnce(
+        `Vale. ${"Hay ramen y gyozas. ".repeat(400)}`,
+      );
       await say(`¿qué platos hay? ${i}`);
     }
+    // The summary never took the line in: how an approval ended is the
+    // operations note's to say.
+    expect(summarizer).toHaveBeenCalled();
+    for (const [, question] of summarizer.mock.calls)
+      expect((question as { prompt: string }).prompt).not.toContain(
+        "Company operation succeeded",
+      );
     expect(
       given()
         .turns.map((t) => t.content)

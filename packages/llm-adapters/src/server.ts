@@ -286,6 +286,18 @@ function workersAiFetch(
       // The binding throws with its code in the message: 4006 is the
       // account's daily free allocation used up, 3040 no capacity now.
       const message = error instanceof Error ? error.message : "";
+      // Messages longer than the model's context: said in the provider's
+      // own code, so the agent can summarize and ask once more. Never a
+      // request that took too long: that is a timeout.
+      if (
+        /context (?:window|length)|too many (?:input )?tokens|(?:prompt|input|messages?) (?:is |are )?too long|exceeds? (?:the )?(?:model'?s? )?(?:maximum )?context/i.test(
+          message,
+        )
+      )
+        return Response.json(
+          { error: { message: "context_length_exceeded" } },
+          { status: 400 },
+        );
       const status = /\b(4006|3040)\b|allocation|capacity/i.test(message)
         ? 429
         : 502;
@@ -407,6 +419,27 @@ function selectedModel(
   };
 }
 
+/**
+ * The turns as every provider takes them: the roles alternate, the user's
+ * first. Turns of one role in a row are joined, such as the summary of the
+ * conversation's earlier part and the user's first turn after it, or two
+ * lines of the agent's: some chat templates (Workers AI's Gemma) refuse
+ * two in a row, or a first turn that isn't the user's.
+ */
+export function alternated(
+  messages: ReadonlyArray<{ role: "user" | "assistant"; content: string }>,
+) {
+  const out: Array<{ role: "user" | "assistant"; content: string }> = [];
+  for (const { role, content } of messages) {
+    const last = out.at(-1);
+    if (last?.role === role) last.content = `${last.content}\n\n${content}`;
+    else out.push({ role, content });
+  }
+  if (out[0]?.role === "assistant")
+    out.unshift({ role: "user", content: "(Earlier in this conversation:)" });
+  return out;
+}
+
 export async function runModel(
   provider: string,
   messages: Array<{ role: "user" | "assistant"; content: string }>,
@@ -475,7 +508,7 @@ export async function runModel(
     .join("\n\n");
   const options = {
     system,
-    messages,
+    messages: alternated(messages),
     tools,
     // The budget's last step is kept for the answer, when the steps
     // before it called tools and wrote none (`recovered`).
@@ -515,7 +548,7 @@ export async function runModel(
         ? await generateText({
             ...options,
             system: `${system}\n\n${stalled ? GO_ON : ANSWER_NOW}`,
-            messages: [...messages, ...(await made())],
+            messages: [...options.messages, ...(await made())],
             stopWhen: stepCountIs(left),
             ...(stalled ? {} : { toolChoice: "none" as const }),
             abortSignal: AbortSignal.timeout(30000),
@@ -640,6 +673,7 @@ export async function runModel(
         "provider_access",
         "provider_quota",
         "provider_timeout",
+        "provider_context",
       ].includes(failed.code)
     )
       throw failed;
@@ -715,6 +749,34 @@ export async function askModel(
     reasoning: 1024,
   },
 ) {
+  return (await asked(provider, question, config, limits)).text;
+}
+
+/**
+ * A summary of the earlier part of a conversation, from the selected
+ * model: asked as `askModel` asks, with room for a longer answer and more
+ * time. `whole` is false when the model stopped at its token limit, so a
+ * summary cut short is never kept. The caller writes the instructions.
+ */
+export function summarize(
+  provider: string,
+  question: { system: string; prompt: string },
+  config?: ModelConfig,
+) {
+  return asked(provider, question, config, {
+    timeout: 20000,
+    maxOutputTokens: 900,
+    reasoning: 1024,
+  });
+}
+
+/** `askModel`'s call, with whether the answer ended before its limit. */
+async function asked(
+  provider: string,
+  question: { system: string; prompt: string },
+  config: ModelConfig | undefined,
+  limits: { timeout: number; maxOutputTokens: number; reasoning?: number },
+): Promise<{ text: string; whole: boolean }> {
   const deadline = AbortSignal.timeout(limits.timeout);
   const ask = (lowest: boolean) => {
     const { options, lowered } = selectedModel(
@@ -742,9 +804,13 @@ export async function askModel(
       }),
     };
   };
+  const answered = (response: { text: string; finishReason: string }) => ({
+    text: response.text,
+    whole: response.finishReason !== "length",
+  });
   const first = ask(true);
   try {
-    return (await first.answer).text;
+    return answered(await first.answer);
   } catch (error) {
     if (
       !first.lowered ||
@@ -752,6 +818,6 @@ export async function askModel(
       error.code !== "provider_request"
     )
       throw error;
-    return (await ask(false).answer).text;
+    return answered(await ask(false).answer);
   }
 }

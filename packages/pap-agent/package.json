@@ -46,6 +46,7 @@
     "./runs": "./src/runs.ts",
     "./runtime": "./src/runtime.ts",
     "./sealed": "./src/sealed.ts",
+    "./session-memory": "./src/session-memory.ts",
     "./shown-tasks": "./src/shown-tasks.ts",
     "./sign-in-callback": "./src/sign-in-callback.ts",
     "./sign-in-cookie": "./src/sign-in-cookie.ts",

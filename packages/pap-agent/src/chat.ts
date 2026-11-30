@@ -29,6 +29,7 @@ import {
   companiesNow,
   turnAddressed,
   turnState,
+  ownAnswer,
   type HeldTurn,
   type TurnScope,
 } from "./chat-turn";
@@ -77,6 +78,15 @@ import {
 } from "./runtime";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
+import {
+  asksToForget,
+  boundHistory,
+  forgetEarlier,
+  summaryView,
+  watched,
+  withMemory,
+  wouldSummarize,
+} from "./session-memory";
 import { spokenText } from "./spoken";
 import {
   accountsIn,
@@ -85,6 +95,7 @@ import {
   forgetLostAccount,
   recordAsked,
   recordDirect,
+  recordOwn,
   recordOwnTurn,
   recordTurn,
   shownTranscript,
@@ -114,6 +125,14 @@ type Outcome = {
   language?: Language;
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
   unsaved?: unknown;
+  /** Whether the conversation had a summary the page could show before the turn. */
+  summarized?: boolean;
+  /**
+   * The conversation's summary after the turn, for the page's Inspector:
+   * `null` when the turn took away the one there was, and nothing to say
+   * when there was none before or after.
+   */
+  summary?: ReturnType<typeof summaryView> | null;
 };
 /**
  * One request of the chat: the User's message, or the answer one of the
@@ -148,13 +167,20 @@ export async function chatTurn(
   const started: Outcome = {};
   const answer = await reply(input, caller, started);
   const failed = started.unsaved ? notSaved(started.unsaved) : undefined;
+  // What Iris remembers of the earlier part, for the Inspector to show.
+  const remembered =
+    started.summary !== undefined &&
+    answer.body &&
+    typeof answer.body === "object"
+      ? { ...answer, body: { ...answer.body, summary: started.summary } }
+      : answer;
   return {
     ...(failed
       ? json(
           { code: failed.code, error: failed.error, stage: "save", trace: [] },
           { status: failed.status, headers: { "Cache-Control": "no-store" } },
         )
-      : answer),
+      : remembered),
     ...(started.id ? { conversation: started.id } : {}),
     ...(!failed && started.entries !== undefined
       ? { entries: started.entries, language: started.language }
@@ -360,6 +386,7 @@ async function reply(
     if (!held) throw new Error("No conversation for the turn");
     started.id = held.id;
     const run = (scope.run = held.run);
+    started.summarized = !!summaryView(run);
     turnTag = beginTurn(run);
     // What the User said: their words, or the label of the button they
     // pressed, which the page showed as their line. The label is worked
@@ -384,18 +411,20 @@ async function reply(
     // A message that needs no model: an answer to the agent's question,
     // one of its commands or a scripted example (`withoutModel`). It runs
     // as the demo does, and never waits for or mentions the browser check.
+    const forgets = !direct && !pressed && asksToForget(request.written);
     const typedOnly =
       !direct &&
       !pressed &&
-      withoutModel(run, request, open, catalog, (words) => {
-        if (run.removing && typedAnswer(words, run.removing)) return true;
-        if (body.companies !== true) return false;
-        const command = connectCommand(words, {
-          connected: run.connections.map((c) => nameable(c, catalog)),
-          catalog,
-        });
-        return !!command && (!("rest" in command) || !command.rest);
-      });
+      (forgets ||
+        withoutModel(run, request, open, catalog, (words) => {
+          if (run.removing && typedAnswer(words, run.removing)) return true;
+          if (body.companies !== true) return false;
+          const command = connectCommand(words, {
+            connected: run.connections.map((c) => nameable(c, catalog)),
+            catalog,
+          });
+          return !!command && (!("rest" in command) || !command.rest);
+        }));
     // The free model past its checks and limits, or demo mode with Iris's
     // line about why, shown before the answer. Checked only after the
     // conversation's cheap pre-flight guards and only when the request
@@ -442,6 +471,8 @@ async function reply(
         request.turnstile,
         Date.now(),
         languageOf(run),
+        // A turn that summarizes first makes two calls of the model.
+        wouldSummarize(run, message),
       );
       if ("notice" in admitted) {
         provider = "demo";
@@ -465,6 +496,18 @@ async function reply(
       stream: input.stream,
     };
     heldTurn = turn;
+    // "Olvida lo anterior": the model forgets the conversation so far, its
+    // summary and its turns, whatever question was open. The page still
+    // shows it, and what waits for the User still waits.
+    if (forgets) {
+      forgetEarlier(run);
+      trace.push(
+        "Session memory: cleared at the user's request · the model starts again from the next message",
+      );
+      const words = say(languageOf(run), "forgotEarlier");
+      recordOwn(run, undefined, message, words, false);
+      return ownAnswer(turn, words);
+    }
     // The User's answer to that question, read before any model or rule
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
@@ -567,7 +610,7 @@ async function reply(
         context: scope.context,
         typed: turn.typed,
       });
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     // What waits for the User now, asked in the agent's own words: the
     // removal the model asked for comes first, as the typed one would.
     const asked = use.question;
@@ -706,6 +749,9 @@ async function reply(
     if (run && turnTag) {
       started.entries = endTurn(run, turnTag);
       started.language = languageOf(run);
+      const summary = summaryView(run);
+      if (summary) started.summary = summary;
+      else if (started.summarized) started.summary = null;
     }
     if (held && visitor)
       await releaseRun(visitor, held).catch((error: unknown) => {
@@ -800,7 +846,7 @@ async function directReply(
     // What the page shows this turn, to show it again after a reload.
     { company: shown, trace },
   );
-  run.history = run.history.slice(-10);
+  boundHistory(run);
   const lost = lostAccess(run, connection, scope.knewLost);
   return json(
     {
@@ -843,25 +889,8 @@ async function modelReply(
 ): Promise<{ text: string; raw: unknown }> {
   const { scope, conversation: run } = turn;
   const companies = connects ? use : undefined;
-  // The model is sent the last turns of the whole conversation, so what
-  // it read with any Company's account can be in this answer and in the
-  // requests it makes: both are kept as holding those accounts.
-  const context = (scope.context = run.history.slice(-10));
-  const accounts = accountsIn(run, connection, context);
-  // The User's word on an approval whose outcome is unknown, which only
-  // they can give: offered while one is, and no question is open.
-  const outcome = questionOpen
-    ? undefined
-    : outcomeTool(turn, caller, use.lines, accounts);
-  // Terms that waited when the User wrote, which their words may no
-  // longer want: offered even when the agent's question about them was
-  // open, since words that answered it never reach a model.
-  const decline = declineTool(turn, connection, caller, use.lines, accounts);
   const companyName = connection.company!.document.organization.name;
   scope.stage = "provider";
-  // The Company's own words for the changes asked for here, as a tool's
-  // result, marked as Company content: never in the system context.
-  const terms = operationTermsTool([connection], accounts);
   // Each tool's answer as the Company gave it, in the order the model
   // called them, for "Data" as demo mode keeps its one answer. The model
   // itself gets each one cut short.
@@ -890,52 +919,102 @@ async function modelReply(
   );
   // Iris's own line from before the model, said before its answer.
   if (scope.did.before) turn.stream?.line(scope.did.before);
-  const text = await runModel(
-    modelProvider(turn.provider),
-    // The roles and the words, without the Company each turn was with.
-    [
-      ...context.map(({ role, content }) => ({ role, content })),
-      { role: "user", content: turn.asked },
-    ],
-    // Iris's own tools, last, so no Company's tool takes their names. What
-    // they answer is Iris's, not the Company's, and isn't under "Data".
-    {
-      ...recorded,
-      ...(companies ? { connect_company: companiesTool(turn, companies) } : {}),
-      ...(outcome ? { record_outcome: outcome } : {}),
-      ...(decline ? { decline_proposal: decline } : {}),
-      ...(terms ? { operation_terms: terms } : {}),
-      // What only the User can give at this Company, asked by Iris.
-      ...(signsIn(connection)
-        ? { ask_user_for_access: needTool(connection) }
-        : {}),
-    },
-    {
-      ...turn.modelConfig,
-      name: agentName(),
-      onText: turn.stream?.text,
-      // No answer from the model, even asked again: what was done here.
-      unanswered: () =>
-        noAnswer(
-          languageOf(run),
-          answered.map((a) => ({ ...a, company: companyName })),
+  // Whether the model said or did anything: a turn that did is never
+  // asked again (`withMemory`).
+  const ran = { any: false };
+  let wrote = false;
+  const stream = turn.stream;
+  const onText = stream
+    ? (piece: string) => {
+        wrote = true;
+        stream.text(piece);
+      }
+    : undefined;
+  // The model is sent the conversation's newest turns, after the summary
+  // of the earlier ones (`session-memory.ts`), whichever Company each was
+  // with, so what it read with any Company's account can be in this
+  // answer and in the requests it makes: both are kept as holding those
+  // accounts, and Iris's own tools are made for the turns it is sent.
+  const text = await withMemory(
+    turn,
+    scope.trace,
+    (context) => {
+      scope.context = context;
+      const accounts = accountsIn(run, connection, context);
+      // The User's word on an approval whose outcome is unknown, which
+      // only they can give: offered while one is, and no question is open.
+      const outcome = questionOpen
+        ? undefined
+        : outcomeTool(turn, caller, use.lines, accounts);
+      // Terms that waited when the User wrote, which their words may no
+      // longer want: offered even when the agent's question about them
+      // was open, since words that answered it never reach a model.
+      const decline = declineTool(
+        turn,
+        connection,
+        caller,
+        use.lines,
+        accounts,
+      );
+      // The Company's own words for the changes asked for here, as a
+      // tool's result, marked as Company content: never in the system
+      // context.
+      const terms = operationTermsTool([connection], accounts);
+      return runModel(
+        modelProvider(turn.provider),
+        // The roles and the words, without the Company each turn was with.
+        [
+          ...context.map(({ role, content }) => ({ role, content })),
+          { role: "user", content: turn.asked },
+        ],
+        // Iris's own tools, last, so no Company's tool takes their names.
+        // What they answer is Iris's, not the Company's, and isn't under
+        // "Data".
+        watched(
+          {
+            ...recorded,
+            ...(companies
+              ? { connect_company: companiesTool(turn, companies) }
+              : {}),
+            ...(outcome ? { record_outcome: outcome } : {}),
+            ...(decline ? { decline_proposal: decline } : {}),
+            ...(terms ? { operation_terms: terms } : {}),
+            // What only the User can give at this Company, asked by Iris.
+            ...(signsIn(connection)
+              ? { ask_user_for_access: needTool(connection) }
+              : {}),
+          },
+          ran,
         ),
-      // Whether the User is signed in here, and with what: Company
-      // content may say what a request needs, never what the User has.
-      // Then what became of the changes asked for here, as stored: the
-      // model is never left to work out whether one was done.
-      context: [
-        accountNote(companyName, {
-          signedIn: !!connection.accountToken,
-          lost: !!connection.accountUnavailable,
-          granted: connection.scopes ?? "",
-          profile: companyProfile(connection.company!),
-        }),
-        operationsNote([connection], Date.now(), !!terms),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
+        {
+          ...turn.modelConfig,
+          name: agentName(),
+          onText,
+          // No answer from the model, even asked again: what was done here.
+          unanswered: () =>
+            noAnswer(
+              languageOf(run),
+              answered.map((a) => ({ ...a, company: companyName })),
+            ),
+          // Whether the User is signed in here, and with what: Company
+          // content may say what a request needs, never what the User has.
+          // Then what became of the changes asked for here, as stored: the
+          // model is never left to work out whether one was done.
+          context: [
+            accountNote(companyName, {
+              signedIn: !!connection.accountToken,
+              lost: !!connection.accountUnavailable,
+              granted: connection.scopes ?? "",
+              profile: companyProfile(connection.company!),
+            }),
+            operationsNote([connection], Date.now(), !!terms),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        },
+      );
     },
+    () => !ran.any && !wrote,
   ).catch((error: unknown) => {
     throw stop.full ?? error;
   });

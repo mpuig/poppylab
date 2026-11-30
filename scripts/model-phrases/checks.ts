@@ -361,6 +361,14 @@ export function checkTurn(
         `proposal at ${[...new Set(fresh.map((p) => p.company.name))].join(", ")}`,
       );
   }
+  if (c.expect.summarized !== undefined) {
+    // The conversation's earlier part went into its summary (session
+    // memory): what the model was sent before the newest turns.
+    const summary = turn.state.summary;
+    if (c.expect.summarized && !summary) problems.push("no summary");
+    else if (!c.expect.summarized && summary) problems.push("summarized");
+    else if (summary) notes.push(`summary of ${summary.through} requests`);
+  }
   // Terms that waited before the turn, as they are after it.
   const waited = turn.state.proposals.filter((p) =>
     facts.waited?.has(`${p.company.origin} ${p.id} ${p.revision}`),

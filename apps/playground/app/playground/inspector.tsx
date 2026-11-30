@@ -20,6 +20,7 @@ import type { PageLine } from "./answers";
 import type { CompanyRef } from "./companies";
 import { FromCompany } from "./company-mark";
 import type { CompanyState, Former } from "./company-state";
+import type { Remembered } from "./use-playground-store";
 
 /**
  * Discovery steps and API events with their spec sections, and the
@@ -33,6 +34,7 @@ export function Inspector({
   chatLog,
   failedTrace,
   companyUrl,
+  summary,
 }: {
   companies: CompanyState[];
   former: Former[];
@@ -40,6 +42,8 @@ export function Inspector({
   /** A discovery that failed, before any Company was connected. */
   failedTrace: DiscoveryTraceStep[];
   companyUrl: string;
+  /** What Iris remembers of the conversation's earlier part, if anything. */
+  summary?: Remembered | undefined;
 }) {
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -234,6 +238,23 @@ export function Inspector({
               </li>
             ))}
           </ol>
+        </>
+      )}
+      {summary && (
+        <>
+          <h2>What Iris remembers</h2>
+          <p className="log-note">
+            The model no longer gets the earlier part of this conversation word
+            for word. It gets this summary, written by the conversation&apos;s
+            own model at {clock(summary.at)} from{" "}
+            {summary.through === 1
+              ? "one of your earlier requests"
+              : `${summary.through} of your earlier requests`}
+            , and the newest messages as they are. A summary may be incomplete
+            and never says whether a change was made: the proposals below do.
+            Type &ldquo;forget everything before&rdquo; to clear it.
+          </p>
+          <pre className="memory-summary">{summary.text}</pre>
         </>
       )}
       {!!proposals.length && (

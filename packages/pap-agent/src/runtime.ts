@@ -56,6 +56,7 @@ export type {
   FormerConnection,
   Operation,
   Run,
+  SessionSummary,
   Turn,
 } from "./run-types";
 export {

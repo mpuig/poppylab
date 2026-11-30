@@ -36,6 +36,7 @@ import {
   releaseRun,
 } from "./runs";
 import type { Operation, Run } from "./runtime";
+import { summaryView } from "./session-memory";
 import type { ShownOperation } from "./shown-operation";
 import {
   standingInstructionsView,
@@ -197,6 +198,18 @@ export type ConversationState = {
   messages: AgentMessage[];
   /** Every Company's proposals, waiting or ended. */
   proposals: Proposal[];
+  /**
+   * What the agent remembers of the conversation's earlier part, once it
+   * no longer sends those messages to the model word for word: a summary
+   * the conversation's model wrote from the User's words and the agent's
+   * answers (`session-memory.ts`). Absent until there is one. It may be
+   * incomplete and never says whether a change was made: `proposals` do.
+   * `through`: how many of the User's requests it was written from (fewer
+   * than came before when turns had to go without a summary); `at`: when
+   * it was last written. "Forget what came before",
+   * typed, clears it.
+   */
+  summary?: { text: string; through: number; at: number };
 };
 
 /** What a message or an answer did. */
@@ -366,6 +379,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
         ),
       ),
     ],
+    ...(run && summaryView(run) ? { summary: summaryView(run)! } : {}),
   };
 }
 

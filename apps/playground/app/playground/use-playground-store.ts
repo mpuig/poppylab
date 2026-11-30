@@ -22,6 +22,18 @@ import {
   type PageMessage,
 } from "./playground-state";
 
+/** What Iris remembers of the earlier part, as the page shows it. */
+export type Remembered = { text: string; through: number; at: number };
+const remembered = (value: unknown): Remembered | undefined => {
+  const v = value as Partial<Remembered> | null | undefined;
+  return v &&
+    typeof v.text === "string" &&
+    typeof v.through === "number" &&
+    typeof v.at === "number"
+    ? { text: v.text, through: v.through, at: v.at }
+    : undefined;
+};
+
 export function usePlaygroundStore() {
   const [companyUrl, setCompanyUrl] = useState(exampleUrl);
   /** The address form is open: another Company's address. */
@@ -88,6 +100,20 @@ export function usePlaygroundStore() {
    * reload lists them again.
    */
   const [chatLog, setChatLog] = useState<PageLine[]>([]);
+  /**
+   * What Iris remembers of the conversation's earlier part, once the
+   * model no longer gets it word for word: the summary the server keeps
+   * (`session-memory.ts`), for the Inspector to show.
+   */
+  const [summary, setSummary] = useState<Remembered | undefined>();
+  /**
+   * The summary an answer or a reload carries. An answer that says
+   * nothing of it leaves it; a reload (`whole`) without one has none.
+   */
+  const takeSummary = (data: { summary?: unknown }, whole = false) => {
+    if ("summary" in data) setSummary(remembered(data.summary));
+    else if (whole) setSummary(undefined);
+  };
   const addTrace = (lines: string[] | undefined, from?: CompanyRef) =>
     setChatLog((old) =>
       [...old, ...linesFor(lines, from)].slice(-LOG_LIMITS.lines),
@@ -183,6 +209,9 @@ export function usePlaygroundStore() {
     setCardError,
     chatLog,
     setChatLog,
+    summary,
+    setSummary,
+    takeSummary,
     addTrace,
     addAnswerLines,
     sending,

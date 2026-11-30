@@ -32,6 +32,7 @@ import { catalogKeys, nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { directConnection, turnConnection } from "./routing";
+import { boundHistory } from "./session-memory";
 import { recordOwn } from "./transcript";
 import { json, type Reply } from "./web";
 
@@ -145,7 +146,7 @@ export async function chooseCompany(
       catalog,
     );
     recordOwn(run, done.about, message, done.say, done.told);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(done.say);
   }
   // Confirmed only when it is the removal Iris asked about. A button
@@ -198,7 +199,7 @@ export async function chooseCompany(
       kept: trace.length,
     });
     recordOwn(run, done.about, message, done.say, done.told);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     if (!done.rest) return own(done.say, done.choices);
     // After the line about the free model, when the turn has one.
     did.before = did.before ? `${did.before} ${done.say}` : done.say;
@@ -367,7 +368,7 @@ export async function chooseCompany(
   if (provider === "demo" && chose === undefined && !examples.length) {
     const guided = demoGuidedReply(keys, offered);
     recordOwn(run, undefined, asked, guided.text, false, typed !== null);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(
       guided.text,
       guided.choices.map((c) => ({
@@ -404,7 +405,7 @@ export async function chooseCompany(
       remove: absent.length > room ? absent.length - room : 0,
     });
     recordOwn(run, undefined, asked, words, false, typed !== null);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(
       words,
       absent.length > room
@@ -465,7 +466,7 @@ export async function chooseCompany(
     };
     if (already) run.waiting = nameOf(already);
     recordOwn(run, undefined, asked, words, words, typed !== null);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(words, [
       choice(run, already ? { company: origin } : { connect: origin }, catalog),
     ]);
@@ -482,7 +483,7 @@ export async function chooseCompany(
     run.waiting = asked;
     run.asking = { together: { at: originOf(at), also: also.map(originOf) } };
     recordOwn(run, undefined, asked, words, false, typed !== null);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(words, [
       choice(run, { together: all }, catalog),
       choice(run, { company: originOf(at) }, catalog),
@@ -493,7 +494,7 @@ export async function chooseCompany(
       names: catalog.map((c) => c.name),
     });
     recordOwn(run, undefined, asked, words, words, typed !== null);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(
       words,
       catalog.map((c) => choice(run, { connect: originOf(c) }, catalog)),
@@ -534,7 +535,7 @@ export async function chooseCompany(
       most: MAX_TURN_COMPANIES,
     });
     recordOwn(run, undefined, asked, words, words, typed !== null);
-    run.history = run.history.slice(-10);
+    boundHistory(run);
     return own(words);
   }
   scope.connection = route.connection;
