@@ -413,23 +413,19 @@ export async function chooseCompany(
         : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
     );
   }
-  // Whether the routing model was asked: its word on an outcome, or none.
-  let routed = false;
   const route = await turnConnection(run, asked, chose, {
     // Only a page that shows several Companies can show another.
     ...(body.companies === true ? { catalog } : {}),
     ...(example ? { example: example.company } : {}),
     ...(provider !== "demo"
       ? {
-          ask: (question) => {
-            routed = true;
-            return askModel(
+          ask: (question) =>
+            askModel(
               modelProvider(provider),
               question,
               turn.modelConfig,
               ROUTING_ASK,
-            );
-          },
+            ),
         }
       : {}),
   });
@@ -550,14 +546,11 @@ export async function chooseCompany(
   scope.connection = route.connection;
   if (route.fallback) scope.fallback = true;
   turn.also = route.also ?? [];
-  // A routing answer with no word on it is asked no second time.
-  if (route.aboutOutcome !== undefined) turn.aboutOutcome = route.aboutOutcome;
-  else if (routed) turn.aboutOutcome = null;
   return undefined;
 }
 
 /**
  * The routing question's bounds: a short object, quickly. The Companies'
- * origins and the word on an outcome take more than a bare line did.
+ * origins in it take more than a bare line did.
  */
 const ROUTING_ASK = { timeout: 10000, maxOutputTokens: 160, reasoning: 1024 };

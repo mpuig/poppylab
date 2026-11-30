@@ -907,6 +907,29 @@ export function recordOwnTurn(
 }
 
 /**
+ * An answer of Iris's own, written by its code, that the model is told as
+ * well, so a follow-up ("cancel that one") has it: the User's words and
+ * the answer, in its context and on the page, kept with the accounts the
+ * answer could hold (`accounts`), as any turn's. `shown` is false when
+ * the page already shows the User's words.
+ */
+export function recordOwnTold(
+  run: Run,
+  about: Pick<Connection, "url">,
+  accounts: readonly string[],
+  said: string,
+  answer: string,
+  shown = true,
+) {
+  const user = { role: "user" as const, content: said };
+  show(run, about, accounts, ...(shown ? [user] : []), {
+    role: "assistant",
+    content: answer,
+  });
+  tell(run, about, accounts, user, { role: "assistant", content: answer });
+}
+
+/**
  * A question of Iris's own, or its answer to one, that can hold what a
  * Company's account showed: a proposal's terms, the request a sign-in
  * stopped. `about` is the Company it is about, and `accounts` the

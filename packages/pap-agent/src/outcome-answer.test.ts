@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { connected } from "./company-fixture";
-import { OUTCOME_LIMIT, outcomeAnswer } from "./outcome-answer";
+import { outcomeAllowed, outcomeLine } from "./outcome-answer";
 import type { Connection, Operation } from "./runtime";
 
 const food = "https://food.example";
@@ -29,64 +29,60 @@ const op = (
   account: "acct_a",
   ...more,
 });
-const lantern = (ops: Operation[], account = "acct_a"): Connection => ({
+const lantern = (account = "acct_a"): Connection => ({
   ...connected(food, "Lantern Noodle Bar", "poppy:read poppy:write"),
   companyAccount: account,
-  operations: Object.fromEntries(ops.map((o) => [o.operation_id, o])),
 });
 
-describe("the agent's answer about how a change ended", () => {
-  it("is nothing without changes, and leaves out terms newer ones replaced", () => {
-    expect(outcomeAnswer([lantern([])], "en", now)).toBeUndefined();
-    expect(
-      outcomeAnswer([lantern([op("op_old", "superseded")])], "en", now),
-    ).toBeUndefined();
-  });
-
+describe("the agent's answer about how one change ended", () => {
   it("says terms that wait again after a refusal, and terms that ran out while waiting", () => {
-    const answer = outcomeAnswer(
-      [
-        lantern([
-          op("op_again", "proposed", { notPerformed: "refused" }),
-          op("op_late", "proposed", {
-            expires_at: new Date(now - 1).toISOString(),
-            changed: now - 1,
-          }),
-        ]),
-      ],
-      "es",
-      now,
-    );
-    expect(answer?.text.split("\n")).toEqual([
+    expect(
+      outcomeLine(
+        lantern(),
+        op("op_again", "proposed", { notPerformed: "refused" }),
+        "es",
+        now,
+      ),
+    ).toBe(
       "No ha cambiado nada: Lantern Noodle Bar rechazó la solicitud aprobada, y el cambio de $55.00 en Lantern Noodle Bar vuelve a esperar tu aprobación.",
+    );
+    expect(
+      outcomeLine(
+        lantern(),
+        op("op_late", "proposed", {
+          expires_at: new Date(now - 1).toISOString(),
+        }),
+        "es",
+        now,
+      ),
+    ).toBe(
       "No cambió nada: las condiciones para el cambio de $55.00 en Lantern Noodle Bar caducaron.",
-    ]);
+    );
   });
 
-  it("says what changed only while the account that proposed it is signed in", () => {
-    const done = op("op_done", "succeeded", {
-      approvedBy: { approver: "agent" },
-    });
-    expect(outcomeAnswer([lantern([done])], "fr", now)?.text).toBe(
-      "C'est fait : j'ai donné mon approbation pour la modification de $55.00 chez Lantern Noodle Bar selon votre instruction permanente, et la demande a été exécutée. Ce qui a changé : « Pork gyoza » : 5 → 6 (+1) ; Total : $49.00 → $55.00 (+$6.00).",
+  it("says what the approved terms changed", () => {
+    expect(
+      outcomeLine(
+        lantern(),
+        op("op_done", "succeeded", { approvedBy: { approver: "agent" } }),
+        "fr",
+        now,
+      ),
+    ).toBe(
+      "C'est fait : j'ai donné mon approbation pour la modification de $55.00 chez Lantern Noodle Bar selon votre instruction permanente, et la demande a été exécutée. D'après les conditions approuvées : « Pork gyoza » : 5 → 6 (+1) ; Total : $49.00 → $55.00 (+$6.00).",
     );
-    // Signed in again as someone else, or in a Direct Conversation: the
-    // state alone.
-    for (const c of [
-      lantern([done], "acct_b"),
-      lantern([{ ...done, direct: true }]),
-    ])
-      expect(outcomeAnswer([c], "en", now)?.text).toBe(
-        "Done: I approved the $55.00 change at Lantern Noodle Bar on your standing instruction, and it was carried out.",
-      );
   });
 
-  it("names the latest few, and says how many more", () => {
-    const many = Array.from({ length: OUTCOME_LIMIT + 2 }, (_, i) =>
-      op(`op_${i}`, "declined", { changed: now - i }),
+  it("is the code's only while the account that proposed it is signed in, outside a Direct Conversation", () => {
+    const done = op("op_done", "succeeded");
+    expect(outcomeAllowed(lantern(), done)).toBe(true);
+    expect(outcomeAllowed(lantern("acct_b"), done)).toBe(false);
+    expect(outcomeAllowed(lantern(), { ...done, direct: true })).toBe(false);
+    expect(outcomeAllowed(connected(food, "Lantern Noodle Bar"), done)).toBe(
+      false,
     );
-    const lines = outcomeAnswer([lantern(many)], "ca", now)!.text.split("\n");
-    expect(lines).toHaveLength(OUTCOME_LIMIT + 1);
-    expect(lines.at(-1)).toBe("Hi ha 2 canvis més en aquesta conversa.");
+    expect(outcomeAllowed(lantern(), { ...done, state: "superseded" })).toBe(
+      false,
+    );
   });
 });

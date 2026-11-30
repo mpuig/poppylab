@@ -552,10 +552,10 @@ async function reply(
     // to a Company in a Direct Conversation are theirs to send again.
     if (!direct)
       scope.retry = { asked: turn.asked, company: originOf(connection) };
-    // A question about how a change ended: answered from the agent's
-    // record, by its code, with no model and no Company asked.
+    // A question about how one change of the conversation ended: answered
+    // from the agent's record, by its code, with no model or Company asked.
     if (!direct) {
-      const told = await outcomeTurn(turn, [...turn.also, connection]);
+      const told = await outcomeTurn(turn, run.connections);
       if (told) return told;
     }
     if (turn.also.length && !direct)

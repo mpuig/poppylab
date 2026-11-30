@@ -156,7 +156,6 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { ...what, yourWord: true },
   ],
   outcomeUncertain: [{ ...what, ...lantern }],
-  outcomeMore: [{ count: 1 }, { count: 4 }],
   notDoneYet: [
     { names: [what.what] },
     { names: [what.what, "the $25.00 transfer at Harborline Bank"] },

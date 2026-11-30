@@ -876,7 +876,7 @@ export const LINES = {
           : p.by === "agent"
             ? `Done: I approved ${p.what} on your standing instruction, and it was carried out.`
             : `Done: you approved ${p.what}, and it was carried out.`
-      }${p.changes.length ? ` What changed: ${p.changes.join("; ")}.` : ""}`,
+      }${p.changes.length ? ` By the approved terms: ${p.changes.join("; ")}.` : ""}`,
     es: (p) =>
       `${
         p.by === "yourWord"
@@ -884,7 +884,7 @@ export const LINES = {
           : p.by === "agent"
             ? `Hecho: aprobé ${p.what} según tu instrucción permanente y se llevó a cabo.`
             : `Hecho: aprobaste ${p.what} y se llevó a cabo.`
-      }${p.changes.length ? ` Lo que cambió: ${p.changes.join("; ")}.` : ""}`,
+      }${p.changes.length ? ` Según las condiciones aprobadas: ${p.changes.join("; ")}.` : ""}`,
     ca: (p) =>
       `${
         p.by === "yourWord"
@@ -892,7 +892,7 @@ export const LINES = {
           : p.by === "agent"
             ? `Fet: vaig aprovar ${p.what} segons la teva instrucció permanent i s'ha dut a terme.`
             : `Fet: vas aprovar ${p.what} i s'ha dut a terme.`
-      }${p.changes.length ? ` El que ha canviat: ${p.changes.join("; ")}.` : ""}`,
+      }${p.changes.length ? ` Segons les condicions aprovades: ${p.changes.join("; ")}.` : ""}`,
     fr: (p) =>
       `${
         p.by === "yourWord"
@@ -900,7 +900,7 @@ export const LINES = {
           : p.by === "agent"
             ? `C'est fait : j'ai donné mon approbation pour ${p.what} selon votre instruction permanente, et la demande a été exécutée.`
             : `C'est fait : vous avez donné votre approbation pour ${p.what}, et la demande a été exécutée.`
-      }${p.changes.length ? ` Ce qui a changé : ${p.changes.join(" ; ")}.` : ""}`,
+      }${p.changes.length ? ` D'après les conditions approuvées : ${p.changes.join(" ; ")}.` : ""}`,
   }),
   /** Declined, by the User or by the agent after the User's words. */
   outcomeDeclined: line<{ what: string; byAgent: boolean }>({
@@ -961,17 +961,6 @@ export const LINES = {
       `No sé si ${p.what} s'ha fet: la teva aprovació es va enviar i no va arribar cap resposta. Comprova-ho amb ${p.name} i digues-me si s'ha fet.`,
     fr: (p) =>
       `Je ne sais pas si c'est fait pour ${p.what} : votre approbation a été envoyée et aucune réponse n'est revenue. Vérifiez auprès de ${p.name}, puis dites-moi si c'est fait.`,
-  }),
-  /** More changes than the answer names. */
-  outcomeMore: line<{ count: number }>({
-    en: (p) =>
-      `There ${p.count > 1 ? `are ${p.count} more changes` : "is 1 more change"} in this conversation.`,
-    es: (p) =>
-      `Hay ${p.count > 1 ? `${p.count} cambios más` : "1 cambio más"} en esta conversación.`,
-    ca: (p) =>
-      `Hi ha ${p.count > 1 ? `${p.count} canvis més` : "1 canvi més"} en aquesta conversa.`,
-    fr: (p) =>
-      `Il y a ${p.count > 1 ? `${p.count} autres modifications` : "1 autre modification"} dans cette conversation.`,
   }),
   /**
    * After a model's answer that read the terms of changes still waiting

@@ -5,8 +5,6 @@ import { connectionAt } from "./connections";
 import { labCatalogFixture } from "./catalog-fixture";
 import {
   type AskModel,
-  aboutOutcome,
-  OUTCOME_RULE,
   candidates,
   directConnection,
   lastTurnCompany,
@@ -426,7 +424,7 @@ describe("the Company a message is for, among the lab's", () => {
     });
   });
 
-  it("reads the model's object: the Companies, and whether the message is about an outcome", async () => {
+  it("reads the model's object: the Companies it names", async () => {
     const run = companies([harborline, lantern, fernwick], lantern);
     const ask = (answer: string) => ({
       catalog: lab,
@@ -435,12 +433,12 @@ describe("the Company a message is for, among the lab's", () => {
     expect(
       await turnConnection(
         run,
-        "did that go through?",
+        "what's on the Lantern menu?",
         undefined,
-        ask(`{"companies": ["${lantern}"], "about_outcome": true}`),
+        ask(`{"companies": ["${lantern}"]}`),
       ),
-    ).toEqual({ connection: connectionAt(run, lantern), aboutOutcome: true });
-    // In a code fence, several Companies, and not about an outcome.
+    ).toEqual({ connection: connectionAt(run, lantern) });
+    // In a code fence, several Companies.
     expect(
       await turnConnection(
         run,
@@ -451,37 +449,18 @@ describe("the Company a message is for, among the lab's", () => {
             fernwick +
             '", "' +
             harborline +
-            '"], "about_outcome": false}\n```',
+            '"]}\n```',
         ),
       ),
     ).toEqual({
       connection: connectionAt(run, harborline),
       also: [connectionAt(run, fernwick)],
-      aboutOutcome: false,
     });
     // None is unsure; a follow-up then goes on with the last turn's.
     expect(
-      await turnConnection(
-        run,
-        "do it",
-        undefined,
-        ask('{"companies": [], "about_outcome": false}'),
-      ),
-    ).toEqual({
-      connection: connectionAt(run, lantern),
-      fallback: true,
-      aboutOutcome: false,
-    });
-    // An object of another shape is no answer; the bare line still is, with
-    // no word on the outcome.
-    expect(
-      await turnConnection(
-        run,
-        "what's on the menu?",
-        undefined,
-        ask('{"company": "x"}'),
-      ),
-    ).not.toHaveProperty("aboutOutcome");
+      await turnConnection(run, "do it", undefined, ask('{"companies": []}')),
+    ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
+    // An object of another shape is no answer; the bare line still is.
     expect(
       await turnConnection(
         run,
@@ -490,50 +469,19 @@ describe("the Company a message is for, among the lab's", () => {
         ask(lantern),
       ),
     ).toEqual({ connection: connectionAt(run, lantern) });
-    // The question asks for the object, and what about_outcome means.
+    // The question asks for the object, and nothing about outcomes.
     let question: { system: string } | undefined;
     await turnConnection(run, "and?", undefined, {
       catalog: lab,
       ask: async (q) => {
         question = q;
-        return "unsure";
+        return '{"company": "x"}';
       },
     });
     expect(question!.system).toContain(
-      'Answer with one JSON object and nothing else: {"companies": [...], "about_outcome": true or false}.',
+      'Answer with one JSON object and nothing else: {"companies": [...]}.',
     );
-    expect(question!.system).toContain(`about_outcome: ${OUTCOME_RULE}`);
-  });
-
-  it("asks only whether a message is about an outcome when there is nothing to route, the message alone", async () => {
-    let question: { system: string; prompt: string } | undefined;
-    const said = (answer: string) => async (q: typeof question) => {
-      question = q;
-      return answer;
-    };
-    expect(
-      await aboutOutcome(said('{"about_outcome": true}'), "¿ya está hecho?"),
-    ).toBe(true);
-    expect(JSON.parse(question!.prompt)).toEqual({
-      message: "¿ya está hecho?",
-    });
-    expect(question!.system).toContain(OUTCOME_RULE);
-    expect(
-      await aboutOutcome(said('{"about_outcome": false}'), "add a beer"),
-    ).toBe(false);
-    // Any other answer, an error or a model too slow: no word.
-    expect(await aboutOutcome(said("yes"), "done?")).toBeUndefined();
-    expect(
-      await aboutOutcome(said('{"about_outcome": "yes"}'), "done?"),
-    ).toBeUndefined();
-    expect(
-      await aboutOutcome(async () => {
-        throw new Error("down");
-      }, "done?"),
-    ).toBeUndefined();
-    expect(
-      await aboutOutcome(() => new Promise(() => {}), "done?", 10),
-    ).toBeUndefined();
+    expect(question!.system).not.toContain("outcome");
   });
 
   it("takes a Company outside the lab by its whole name alone, never by a word it begins with, and a short follow-up for the last turn's", async () => {

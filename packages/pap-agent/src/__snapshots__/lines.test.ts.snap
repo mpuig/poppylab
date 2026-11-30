@@ -876,10 +876,10 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "C'est fait : vous avez donné votre approbation pour the $88.00 change at Lantern Noodle Bar, et la demande a été exécutée.",
     },
     {
-      "ca": "Fet: vaig aprovar the $88.00 change at Lantern Noodle Bar segons la teva instrucció permanent i s'ha dut a terme. El que ha canviat: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
-      "en": "Done: I approved the $88.00 change at Lantern Noodle Bar on your standing instruction, and it was carried out. What changed: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
-      "es": "Hecho: aprobé the $88.00 change at Lantern Noodle Bar según tu instrucción permanente y se llevó a cabo. Lo que cambió: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
-      "fr": "C'est fait : j'ai donné mon approbation pour the $88.00 change at Lantern Noodle Bar selon votre instruction permanente, et la demande a été exécutée. Ce qui a changé : “Pork gyoza”: 5 → 6 (+1) ; Total: $49.00 → $55.00 (+$6.00).",
+      "ca": "Fet: vaig aprovar the $88.00 change at Lantern Noodle Bar segons la teva instrucció permanent i s'ha dut a terme. Segons les condicions aprovades: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+      "en": "Done: I approved the $88.00 change at Lantern Noodle Bar on your standing instruction, and it was carried out. By the approved terms: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+      "es": "Hecho: aprobé the $88.00 change at Lantern Noodle Bar según tu instrucción permanente y se llevó a cabo. Según las condiciones aprobadas: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+      "fr": "C'est fait : j'ai donné mon approbation pour the $88.00 change at Lantern Noodle Bar selon votre instruction permanente, et la demande a été exécutée. D'après les conditions approuvées : “Pork gyoza”: 5 → 6 (+1) ; Total: $49.00 → $55.00 (+$6.00).",
     },
     {
       "ca": "Em vas dir que the $88.00 change at Lantern Noodle Bar s'havia fet, després de comprovar-ho; Lantern Noodle Bar no m'ho va confirmar.",
@@ -900,20 +900,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "You told me that the $88.00 change at Lantern Noodle Bar wasn't done, after checking; I won't send its approval again.",
       "es": "Me dijiste que the $88.00 change at Lantern Noodle Bar no se hizo, tras comprobarlo; no volveré a enviar su aprobación.",
       "fr": "Vous m'avez dit que ce n'était pas fait pour the $88.00 change at Lantern Noodle Bar, après vérification ; je n'enverrai plus son approbation.",
-    },
-  ],
-  "outcomeMore": [
-    {
-      "ca": "Hi ha 1 canvi més en aquesta conversa.",
-      "en": "There is 1 more change in this conversation.",
-      "es": "Hay 1 cambio más en esta conversación.",
-      "fr": "Il y a 1 autre modification dans cette conversation.",
-    },
-    {
-      "ca": "Hi ha 4 canvis més en aquesta conversa.",
-      "en": "There are 4 more changes in this conversation.",
-      "es": "Hay 4 cambios más en esta conversación.",
-      "fr": "Il y a 4 autres modifications dans cette conversation.",
     },
   ],
   "outcomeRefused": [
