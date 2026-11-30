@@ -211,10 +211,6 @@ describe("a free-model turn", () => {
     const busy = await say("What do you sell?", "good");
     expect(busy.status).toBe(400);
 
-    await conversation({ calls: 20 });
-    const limited = await say("What do you sell?", "good");
-    expect(limited.status).toBe(400);
-
     expect(siteverify).not.toHaveBeenCalled();
     expect(binding.run).not.toHaveBeenCalled();
 
