@@ -14,7 +14,7 @@
  * Plain data and no I/O.
  */
 import { CURRENCY_NAMES, writtenAmounts } from "./amounts";
-import type { Language } from "./language";
+import { writtenIn, type Language } from "./language";
 import { lastSpace } from "./sentences";
 
 /** At most this many sentences, and about this many characters. */
@@ -167,11 +167,15 @@ function opening(text: string) {
 /**
  * The spoken form of something the agent wrote: its first sentence or
  * two, plain, without identifiers, with amounts in words. Empty for words
- * that hold nothing to say.
+ * that hold nothing to say. Amounts are said in the language the text is
+ * written in, when it reads clearly as one (`writtenIn`), and otherwise
+ * in `language`, the conversation's: Catalan prose never gets English
+ * words for its numbers.
  */
 export function spokenText(text: string, language: Language = "en") {
   const plainText = unformatted(
     text.replace(/^Protocol demo \(no LLM\)\.\s*/, ""),
   );
-  return opening(tidied(sayAmounts(plainText, language).replace(ID, " ")));
+  const said = writtenIn(plainText, language);
+  return opening(tidied(sayAmounts(plainText, said).replace(ID, " ")));
 }

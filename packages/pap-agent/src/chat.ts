@@ -419,7 +419,9 @@ async function reply(
     // What the User typed, and nothing else, says the language the agent's
     // own lines are in: never a button's label, a Company's words or a
     // model's answer. Before the label, which is in that language.
-    if (!pressed) noteLanguage(run, ownWords(run, request.written, catalog));
+    const latest = pressed
+      ? undefined
+      : noteLanguage(run, ownWords(run, request.written, catalog));
     const message = pressed
       ? answerLabel(run, pressed, catalog)
       : request.written;
@@ -515,6 +517,7 @@ async function reply(
       message,
       // The User's own words, typed: never a button's label.
       ...(pressed || direct ? {} : { written: request.written }),
+      ...(latest ? { latest } : {}),
       asked: message,
       typed: undefined,
       also: [],
@@ -1042,7 +1045,7 @@ async function modelReply(
           profile: companyProfile(connection.company!),
         }),
         operationsNote([connection], Date.now(), !!terms),
-        languageNote(run),
+        languageNote(run, turn.latest),
       ]
         .filter(Boolean)
         .join("\n\n");

@@ -9,7 +9,7 @@ import { companiesView } from "./conversation-view";
 import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
-import { languageOf } from "./language";
+import { languageOf, type Language } from "./language";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -117,6 +117,11 @@ export type HeldTurn = {
    * to forget (`forget-tool.ts`).
    */
   written?: string;
+  /**
+   * The language the User's message this turn reads clearly as, when it
+   * does (`noteLanguage`): what the model is told to answer in.
+   */
+  latest?: Language;
   /**
    * The request this turn answers, and what the User typed when that is
    * something else: a Company's name in answer to Iris's question, or

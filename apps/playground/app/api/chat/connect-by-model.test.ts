@@ -538,7 +538,7 @@ describe("the language of the agent's own lines", () => {
     // The answer was French; the User wrote English, and so does the agent.
     const connect = await post({ answer: { connect: food } });
     expect(connect.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
-    expect(run.language).toBeUndefined();
+    expect(run.language).toBe("en");
   });
 
   it("follows the User into Spanish, and stays there for a word of no language", async () => {
@@ -594,7 +594,10 @@ describe("the language the model is told", () => {
     async (first, name) => {
       await conversation([power]);
       await say(first);
-      expect(lastCall().context).toContain(`read as ${name}`);
+      // The message itself reads as it: the model is told to answer so.
+      expect(lastCall().context).toContain(
+        `the user's latest message reads as ${name}: answer in ${name}`,
+      );
       // A command as the page spells it, in English, says no language
       // (Fernwick is already connected: the turn stays with it).
       await say("connect with Fernwick");
@@ -610,15 +613,74 @@ describe("the language the model is told", () => {
     },
   );
 
-  it("follows the User's own words when they switch, and says nothing for English alone", async () => {
+  it("follows the User's own words when they switch, English included", async () => {
     const run = await conversation([power]);
     await say("What do I owe this month?");
-    expect(lastCall().context).not.toContain("Language note");
+    expect(lastCall().context).toContain("reads as English: answer in English");
     await say("¿y el mes pasado?");
-    expect(lastCall().context).toContain("read as Spanish");
+    expect(lastCall().context).toContain("reads as Spanish: answer in Spanish");
     await say("and the month before?");
-    expect(lastCall().context).toContain("read as English");
+    expect(lastCall().context).toContain("reads as English: answer in English");
+    expect(lastCall().context).not.toContain("Spanish");
     expect(run.language).toBe("en");
+  });
+
+  it.each([
+    [
+      "fr",
+      "ca",
+      "en",
+      "Combien j'ai sur mon compte ?",
+      "I quins moviments hi ha?",
+      "And what is the total across both accounts?",
+    ],
+    [
+      "en",
+      "es",
+      "ca",
+      "What's my balance?",
+      "¿Y cuánto debo de luz?",
+      "I quant em quedaria després?",
+    ],
+    [
+      "ca",
+      "fr",
+      "es",
+      "Quant tinc al compte?",
+      "Et combien je dois ?",
+      "¿Y cuánto me quedaría?",
+    ],
+  ])(
+    "names the latest message's language through a switch from %s to %s to %s",
+    async (_a, _b, last, ...messages) => {
+      const names = {
+        en: "English",
+        es: "Spanish",
+        ca: "Catalan",
+        fr: "French",
+      } as const;
+      const run = await conversation([power]);
+      for (const words of messages) await say(words);
+      const name = names[last as keyof typeof names];
+      expect(lastCall().context).toContain(
+        `reads as ${name}: answer in ${name}`,
+      );
+      expect(run.language).toBe(last);
+    },
+  );
+
+  it("says an answer written in another language with that language's numbers", async () => {
+    // The User switched to English; the model still wrote Catalan.
+    const run = await conversation([power]);
+    await say("Quant he de pagar aquest mes?");
+    model.mockResolvedValueOnce(
+      "En total, tens 55.345,00 $ entre tots dos comptes.",
+    );
+    const turn = await say("And is the total $55,345.00 across both of them?");
+    expect(run.language).toBe("en");
+    expect(turn.answer.spoken).toBe(
+      "En total, tens 55.345 dòlars entre tots dos comptes.",
+    );
   });
 });
 

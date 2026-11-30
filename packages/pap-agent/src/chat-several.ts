@@ -187,7 +187,7 @@ export async function severalTurn(
           !!terms,
         ),
         // The language the agent's own lines are in.
-        languageNote(conversation),
+        languageNote(conversation, turn.latest),
       ]
         .filter(Boolean)
         .join("\n\n");

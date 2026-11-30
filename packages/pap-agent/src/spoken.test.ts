@@ -117,13 +117,32 @@ describe("amounts in every language's format", () => {
     "says each amount whole in %s, and never ends a sentence inside it (%#)",
     (language, format, currency) => {
       for (const cents of values) {
-        const text = `Saldo ${format(cents)}. Fin. Nada más.`;
+        // Words of no language: the conversation's says the amount.
+        const text = `Total ${format(cents)}. Fin. Ok.`;
         expect(spokenText(text, language), text).toBe(
-          `Saldo ${spokenAmount(cents, currency, language)}. Fin.`,
+          `Total ${spokenAmount(cents, currency, language)}. Fin.`,
         );
       }
     },
   );
+
+  it("says an answer's amounts in the language the answer is written in", () => {
+    // A Catalan answer in an English conversation, and the other way
+    // round: each language's words for its own numbers, never another's.
+    expect(
+      spokenText("En total, tens 55.345,00 $ entre tots dos comptes.", "en"),
+    ).toBe("En total, tens 55.345 dòlars entre tots dos comptes.");
+    expect(
+      spokenText("You still have $12,345.50 in your checking account.", "es"),
+    ).toBe("You still have 12,345 dollars 50 in your checking account.");
+    expect(
+      spokenText("Il vous reste 1 250,00 € sur votre compte courant.", "ca"),
+    ).toBe(
+      `Il vous reste ${spokenAmount(125000, "EUR", "fr")} sur votre compte courant.`,
+    );
+    // Words of no language: the conversation's.
+    expect(spokenText("Total: 1.250,00 €.", "es")).toBe("Total: 1.250 euros.");
+  });
 
   it("says the retest's amounts, which a thousands dot cut short", () => {
     expect(

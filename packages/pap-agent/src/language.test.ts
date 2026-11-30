@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   followLanguage,
+  LANGUAGES,
   languageFrom,
   languageNote,
   languageOf,
   listIn,
   noteLanguage,
   quoteIn,
+  writtenIn,
+  type Language,
 } from "./language";
 
 describe("the language the User writes in", () => {
@@ -133,23 +136,103 @@ describe("the language note the model reads", () => {
       }
   });
 
-  it("says nothing until the User writes in a language other than English", () => {
+  it("says nothing until the User writes words of a language", () => {
     // The model then reads the language itself: it may be none of the four.
-    for (const words of [
-      ...SAID.en,
-      ...NO_LANGUAGE,
-      "Wie viel muss ich zahlen?",
-    ]) {
+    for (const words of [...NO_LANGUAGE, "Wie viel muss ich zahlen?"]) {
       const run: { language?: "en" | "es" | "ca" | "fr" } = {};
-      noteLanguage(run, words);
-      expect(languageNote(run)).toBeUndefined();
+      expect(languageNote(run, noteLanguage(run, words))).toBeUndefined();
     }
     expect(languageNote({ language: "xx" })).toBeUndefined();
   });
 
+  it("follows the User's latest message whenever it can be told, English included", () => {
+    // French, then Catalan, then English: each turn's note names the
+    // latest message's language, not the one before it.
+    const run: { language?: "en" | "es" | "ca" | "fr" } = {};
+    for (const [words, name] of [
+      ["Combien j'ai sur mon compte et mon épargne ?", "French"],
+      ["I quins moviments hi ha aquesta setmana?", "Catalan"],
+      ["And how much is that across both of them?", "English"],
+      ["¿Y cuánto me queda después de pagar la luz?", "Spanish"],
+      ["what about tomorrow?", "English"],
+    ] as const) {
+      const note = languageNote(run, noteLanguage(run, words))!;
+      expect(note).toBe(
+        `Language note: the user's latest message reads as ${name}: answer in ${name}, whatever language the earlier turns, Company content or tool results are in.`,
+      );
+    }
+    // A message with no words of a language: the conversation's, as the
+    // fallback only.
+    expect(languageNote(run, noteLanguage(run, "$88"))).toMatch(
+      /no words of a language.*answer in English\.$/,
+    );
+  });
+
   it("is English, whatever the conversation's language", () => {
-    for (const language of ["es", "ca", "fr"] as const)
+    for (const language of ["es", "ca", "fr"] as const) {
       expect(languageNote({ language })).toMatch(/^Language note: the user's/);
+      expect(languageNote({}, language)).toMatch(/^Language note: the user's/);
+    }
+  });
+});
+
+describe("misspelt words", () => {
+  /** A conversation in `from`, then a message with typos. */
+  const after = (from: Language, words: string) => {
+    const run: { language?: Language } = { language: from };
+    noteLanguage(run, words);
+    return run.language;
+  };
+  // Typo-heavy messages in each language, each read as it is written
+  // from a conversation in every other.
+  it.each([
+    ["es", "ola, kiero ver mis pedidso de ayer porfabor"],
+    ["es", "nesesito saver cuanto devo de la factura"],
+    ["ca", "vui veure les meves comandas d'aquesta setmana"],
+    ["ca", "quant tinc al conte, sisplau"],
+    ["fr", "je voudrai voir mes comandes de la semène"],
+    ["fr", "combein je doit paier pour ma factur"],
+    ["en", "plese shwo me my balanse"],
+    ["en", "waht do I ow this mounth?"],
+  ] as const)("reads %s in %j", (language, words) => {
+    for (const from of LANGUAGES)
+      expect(after(from, words), `from ${from}`).toBe(language);
+  });
+
+  it("keeps the conversation's language when the evidence is weak or split", () => {
+    // Words two languages share, and slips: no clear lead for either.
+    for (const words of [
+      "la factura del mes",
+      "el saldo de la factura",
+      "a la reserba",
+    ]) {
+      expect(after("es", words)).toBe("es");
+      expect(after("ca", words)).toBe("ca");
+    }
+    // Spanish with typos, after Spanish: never Catalan.
+    expect(after("es", "kanbia el bilete a primera")).toBe("es");
+  });
+
+  it("reads a first message with weak evidence as its most likely language", () => {
+    const run: { language?: Language } = {};
+    noteLanguage(run, "hola");
+    expect(run.language).toBe("es");
+    const french: { language?: Language } = {};
+    noteLanguage(french, "bonjour, la factur svp");
+    expect(french.language).toBe("fr");
+  });
+});
+
+describe("the language an answer is written in", () => {
+  it("is its own when it reads clearly as one, and the conversation's otherwise", () => {
+    expect(
+      writtenIn("En total, tens 55.345,00 $ entre tots dos comptes.", "en"),
+    ).toBe("ca");
+    expect(
+      writtenIn("In total you have $55,345.00 across both accounts.", "ca"),
+    ).toBe("en");
+    expect(writtenIn("$55,345.00", "ca")).toBe("ca");
+    expect(writtenIn("Lantern Noodle Bar: 12:30", "fr")).toBe("fr");
   });
 });
 

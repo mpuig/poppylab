@@ -61,7 +61,7 @@ export async function ownTurn(turn: HeldTurn): Promise<Reply> {
     scope.trace,
     (context) => {
       scope.context = context;
-      const told = [OWN_TURN_NOTE, languageNote(run)]
+      const told = [OWN_TURN_NOTE, languageNote(run, turn.latest)]
         .filter(Boolean)
         .join("\n\n");
       check.sources.push(told, ...context.map(({ content }) => content));
