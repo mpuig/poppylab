@@ -284,6 +284,62 @@ for (const backend of backends)
       );
     });
 
+    it("asks once more when the caller's check of the answer asks, with only the tools it names", async () => {
+      // A model that subtracts in its head, then does it with the tool.
+      script = [
+        { call: "accounts" },
+        { text: "You'd have $12,164.22 left." },
+        { call: "calculate", args: { expression: "12345.00 - 183.78" } },
+        { text: "You'd have $12,161.22 left." },
+      ];
+      const accounts = tool({ balance_cents: 1234500, bill_cents: 18378 });
+      const calculate = tool({ result: "12161.22", exact: true });
+      const recheck = vi.fn((answer: string) =>
+        answer.includes("12,164.22")
+          ? {
+              instruction: "Work it out with calculate and quote its result.",
+              tools: ["calculate"],
+            }
+          : undefined,
+      );
+      const { text } = await run(
+        [{ role: "user", content: "How much is left?" }],
+        { accounts, calculate },
+        { recheck },
+      );
+      expect(text).toBe("You'd have $12,161.22 left.");
+      expect(recheck).toHaveBeenCalledTimes(1);
+      expect(calculate.execute).toHaveBeenCalledTimes(1);
+      expect(accounts.execute).toHaveBeenCalledTimes(1);
+      // After the turn's messages, what the tools returned among them.
+      expect(sent(2)).toContain("Work it out with calculate");
+      expect(sent(2)).toContain("1234500");
+      // Each API's shape: Chat Completions' `function`, the Responses API's own.
+      const offered = (
+        requests[2] as {
+          tools?: Array<{ name?: string; function?: { name?: string } }>;
+        }
+      ).tools?.map((t) => t.function?.name ?? t.name);
+      expect(offered).toEqual(["calculate"]);
+    });
+
+    it("asks once more at most, and keeps the first answer when the second says nothing", async () => {
+      script = [{ text: "That's $5.00." }, { text: "" }];
+      const recheck = vi.fn(() => ({ instruction: "Check it." }));
+      const { text } = await run(
+        [{ role: "user", content: "x" }],
+        { a: tool({}) },
+        { recheck },
+      );
+      expect(text).toBe("That's $5.00.");
+      expect(recheck).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(2);
+      // No tool to call, when the check names none.
+      expect((requests[1] as { tools?: unknown[] }).tools ?? []).toHaveLength(
+        0,
+      );
+    });
+
     it("goes on when the answer stops at what it was about to do", async () => {
       script = [
         { text: "I'll check your balance for you now." },

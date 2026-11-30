@@ -800,8 +800,12 @@ describe("a follow-up to a task across two Companies", () => {
   async function readTogether() {
     const run = await conversation(power, bank, food);
     choose.mockResolvedValueOnce(`${power} ${bank}`);
-    model.mockResolvedValueOnce(
-      "La factura de luz suma 183,78 USD y en la cuenta corriente hay 12.345,00 USD, así que te alcanza.",
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        for (const [name, tool] of Object.entries(tools))
+          if (/__(bills|accounts)$/.test(name)) await tool.execute({});
+        return "La factura de luz suma 183,78 USD y en la cuenta corriente hay 12.345,00 USD, así que te alcanza.";
+      },
     );
     const first = await say(
       "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
@@ -831,6 +835,107 @@ describe("a follow-up to a task across two Companies", () => {
         expect.stringMatching(/__accounts$/),
       ]),
     );
+  });
+
+  /**
+   * A model that subtracts in its head (12,345.00 − 183.78 as 12,164.22,
+   * as one real run did), as `runModel` runs it: the check's instruction,
+   * when it gives one, is answered by `again`.
+   */
+  const inItsHead =
+    (
+      again?: (
+        tools: Record<string, ApiTool>,
+        asked: { instruction: string; tools?: string[] },
+      ) => Promise<string>,
+    ) =>
+    async (
+      _p: string,
+      _t: unknown,
+      tools: Record<string, ApiTool>,
+      config: {
+        recheck?: (
+          answer: string,
+        ) => { instruction: string; tools?: string[] } | undefined;
+      },
+    ) => {
+      const answer =
+        "La factura es de 183,78 USD. Te sobrarían 12.164,22 USD. Te alcanza de sobra.";
+      const asked = config.recheck?.(answer);
+      return asked && again ? again(tools, asked) : answer;
+    };
+
+  it("asks a model that worked a sum out in its head once more, to do it with calculate", async () => {
+    await readTogether();
+    let instruction: { instruction: string; tools?: string[] } | undefined;
+    model.mockImplementationOnce(
+      inItsHead(async (tools, asked) => {
+        instruction = asked;
+        const sum = (await tools.calculate!.execute({
+          expression: "12345.00 - 183.78",
+          currency: "USD",
+        })) as { result: string };
+        return `Te sobrarían ${sum.result.replace(".", ",")} USD.`;
+      }),
+    );
+    const next = await say("cuanto me sobraria exacto?");
+    expect(instruction).toEqual({
+      instruction: expect.stringMatching(
+        /^\(The agent's check, not the user's words: your answer states 12\.164,22 USD, which no message, tool result or calculation of this turn holds\. Work out every amount you derive with calculate/,
+      ),
+      tools: ["calculate"],
+    });
+    expect(next.answer.text).toBe("Te sobrarían 12161,22 USD.");
+    expect(next.answer.trace).toContain(
+      "Checked the answer's amounts: 1 with no source in this turn · asked the model once more to work it out with calculate",
+    );
+  });
+
+  it("answers with the agent's own line and the sourced sentences when the model still states a sum it didn't work out", async () => {
+    await readTogether();
+    // Asked once more, it says the same.
+    model.mockImplementationOnce(
+      inItsHead(async () => "Te sobrarían 12.164,22 USD."),
+    );
+    const next = await say("cuanto me sobraria exacto?");
+    expect(next.answer.text).toBe(
+      "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
+    );
+    // Not asked again at all: the first answer, without its sum.
+    await readTogether();
+    model.mockImplementationOnce(inItsHead());
+    const plain = await say("cuanto me sobraria exacto?");
+    expect(plain.answer.text).toBe(
+      "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.\n\nLa factura es de 183,78 USD. Te alcanza de sobra.",
+    );
+    expect(plain.answer.text).not.toContain("12.164,22");
+  });
+
+  it("never asks again after a tool that changed something ran", async () => {
+    const run = await conversation(food);
+    run.language = "en";
+    await seedRun("c".repeat(43), id, run);
+    let asked: unknown = "not checked";
+    model.mockImplementationOnce(
+      async (
+        _p,
+        _t,
+        tools: Record<string, ApiTool>,
+        config: { recheck?: (answer: string) => unknown },
+      ) => {
+        await tools.propose_order_change!.execute({ add: "matcha-ice" });
+        const answer = "Ready: your new total would be $56.00.";
+        asked = config.recheck?.(answer);
+        return answer;
+      },
+    );
+    const proposed = await say("add a matcha ice cream to my order");
+    expect(asked).toBeUndefined();
+    expect(proposed.answer.trace).toContain(
+      "Checked the answer's amounts: 1 with no source in this turn · not asked again after a change",
+    );
+    expect(proposed.answer.text).not.toContain("$56.00");
+    expect(proposed.answer.operations[0]).toMatchObject({ state: "proposed" });
   });
 
   it("never takes in a Company the last turn didn't use", async () => {

@@ -93,7 +93,11 @@ const asked: Array<Record<string, unknown>> = [];
 const binding = {
   run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
     asked.push(input);
-    const first = asked.length % 2 === 1;
+    // The products are read first, and the answer, which quotes their
+    // price, is written from them.
+    const first = !JSON.stringify(input.messages ?? []).includes(
+      '"role":"tool"',
+    );
     if (!input.stream || !streams)
       return {
         choices: [
@@ -156,7 +160,8 @@ beforeEach(async () => {
     const path = new URL(url).pathname;
     if (path === "/poppy/openapi.json") return api;
     if (path === "/poppy/tasks") return { excluded_tasks: [] };
-    if (path === "/api/products") return { products: [{ name: "Apples" }] };
+    if (path === "/api/products")
+      return { products: [{ name: "Apples", price_cents: 250 }] };
     return { ok: true };
   });
   discover

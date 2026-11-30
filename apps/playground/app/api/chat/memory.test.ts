@@ -182,7 +182,7 @@ async function careful(_provider: string, question: { prompt: string }) {
 }
 /** An answer long enough that a few of them cross the budget. */
 const long = (i: number) =>
-  `${"La factura de este mes es de 183,78 USD y vence el día 20. ".repeat(80)}(${i})`;
+  `${"La factura de este mes llega el lunes y vence el día veinte. ".repeat(80)}(${i})`;
 /** Earlier turns, `n` of them, at `company`, with its account in them. */
 const earlier = (n: number, company = food): Turn[] =>
   Array.from({ length: n }, (_, i) => [
@@ -428,7 +428,7 @@ describe("accounts", () => {
   it("keeps the summary's accounts with the answer the model wrote from it", async () => {
     const run = await conversation([food, power], earlier(8));
     choose.mockResolvedValue(power);
-    model.mockResolvedValueOnce("Tu factura es de 183,78 USD.");
+    model.mockResolvedValueOnce("Tu factura vence el día 20.");
     await say("¿cuánto debo de luz?");
     expect(given().turns[0]!.content).toMatch(SUMMARY_TURN);
     // A turn at Fernwick, sent a summary of turns with Lantern's account.

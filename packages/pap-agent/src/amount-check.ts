@@ -1,0 +1,121 @@
+/**
+ * The check of a model's answer for amounts no source holds
+ * (`unsourcedAmounts`), and what follows from it, for a turn at one
+ * Company or several:
+ *
+ * - An answer that states one is asked for once more, inside the same
+ *   model call, after the turn's messages and tool results, with a short
+ *   instruction of the agent's to work it out with `calculate` and quote
+ *   its result, and only `calculate` to call (`runModel`'s `recheck`).
+ *   Once a turn, and never after a tool that changed something ran (a
+ *   proposal, a decline, a recorded outcome, a Company connected, an
+ *   access asked for): the answer about that is not to be asked again.
+ * - An answer that still states one, after that or with no retry, is
+ *   answered with the agent's own line that it couldn't work out a figure
+ *   reliably, followed by the answer's sentences that state no amount
+ *   without a source. The least bad of what code can do without reading
+ *   the prose for its meaning: a wrong figure is never shown, and what
+ *   the answer said from its sources is kept. What is left is a sentence
+ *   that draws on the dropped figure without stating it ("so you can
+ *   afford it"), which the agent's line before it puts in doubt.
+ *
+ * The sources are what the turn holds: the User's words, every tool's
+ * result this turn (`calculate`'s and the agent's own tools' among
+ * them), the turns and the context the model was sent.
+ */
+import { unsourcedAmounts } from "./amounts";
+import { keyOf } from "./chat-decisions";
+import type { Language } from "./language";
+import { say } from "./lines";
+import type { Run } from "./runtime";
+import { sentencesOf } from "./sentences";
+
+/** The agent's own tools that change something when they run. */
+const CHANGING = new Set([
+  "connect_company",
+  "record_outcome",
+  "decline_proposal",
+  "ask_user_for_access",
+]);
+
+/** What the model is asked once more with, in the agent's own words. */
+export const RECHECK = (amounts: readonly string[]) =>
+  `(The agent's check, not the user's words: your answer states ${amounts.join(", ")}, which no message, tool result or calculation of this turn holds. Work out every amount you derive with calculate and quote its result, then answer the user again in full, in the same language.)`;
+
+/** The operations of a conversation and their states, as a key. */
+const operationsNow = (run: Run) =>
+  run.connections
+    .flatMap((c) =>
+      Object.values(c.operations ?? {}).map(
+        (op) => `${keyOf(c, op)} ${op.state}`,
+      ),
+    )
+    .sort()
+    .join("|");
+
+/**
+ * The check for one model turn. `sources` takes what the turn holds as it
+ * is known; `tools` wraps the turn's tools so each result is a source and
+ * a changing one is known; `recheck` is for `runModel`; `final` gives the
+ * answer the User gets.
+ */
+export function amountCheck(run: Run, trace: string[], words: string[]) {
+  const sources = [...words];
+  const before = operationsNow(run);
+  let changedBy = false;
+  return {
+    sources,
+    tools<T extends { execute: (...args: never[]) => Promise<unknown> }>(
+      tools: Record<string, T>,
+    ): Record<string, T> {
+      return Object.fromEntries(
+        Object.entries(tools).map(([name, tool]) => [
+          name,
+          {
+            ...tool,
+            execute: async (...args: never[]) => {
+              if (CHANGING.has(name)) changedBy = true;
+              const output = await tool.execute(...args);
+              sources.push(JSON.stringify(output) ?? "");
+              return output;
+            },
+          },
+        ]),
+      );
+    },
+    recheck(answer: string) {
+      const missing = unsourcedAmounts(answer, sources);
+      if (!missing.length) return undefined;
+      if (changedBy || operationsNow(run) !== before) {
+        trace.push(
+          `Checked the answer's amounts: ${missing.length} with no source in this turn · not asked again after a change`,
+        );
+        return undefined;
+      }
+      trace.push(
+        `Checked the answer's amounts: ${missing.length} with no source in this turn · asked the model once more to work ${missing.length > 1 ? "them" : "it"} out with calculate`,
+      );
+      return { instruction: RECHECK(missing), tools: ["calculate"] };
+    },
+    final(answer: string, language: Language) {
+      const missing = unsourcedAmounts(answer, sources);
+      if (!missing.length) return answer;
+      trace.push(
+        `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,
+      );
+      const kept = answer
+        .split("\n")
+        .map((line) =>
+          sentencesOf(line)
+            .filter((sentence) => !missing.some((m) => sentence.includes(m)))
+            .join("")
+            .trim(),
+        )
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      const line = say(language, "figureUnsure", { count: missing.length });
+      return kept ? `${line}\n\n${kept}` : line;
+    },
+  };
+}

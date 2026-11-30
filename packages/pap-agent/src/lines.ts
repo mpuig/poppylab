@@ -816,6 +816,28 @@ export const LINES = {
     fr: (p) =>
       `${capital(list("fr", p.names))} vous attendent encore. Laquelle dois-je approuver : ${list("fr", p.names, "or")} ?`,
   }),
+  /**
+   * Before a model's answer that stated amounts no source held, even
+   * asked once more: those sentences are left out (`amount-check.ts`).
+   */
+  figureUnsure: line<{ count: number }>({
+    en: (p) =>
+      p.count > 1
+        ? "I couldn't work out some of the figures reliably, so I've left them out. Ask me again and I'll calculate them."
+        : "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+    es: (p) =>
+      p.count > 1
+        ? "No he podido calcular algunas cifras con seguridad, así que las he dejado fuera. Pídemelo de nuevo y las calcularé."
+        : "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
+    ca: (p) =>
+      p.count > 1
+        ? "No he pogut calcular algunes xifres amb seguretat, així que les he deixat fora. Torna-m'ho a demanar i les calcularé."
+        : "No he pogut calcular una de les xifres amb seguretat, així que l'he deixat fora. Torna-m'ho a demanar i la calcularé.",
+    fr: (p) =>
+      p.count > 1
+        ? "Je n'ai pas pu calculer certains montants de façon fiable, je les ai donc laissés de côté. Redemandez-les-moi et je les calculerai."
+        : "Je n'ai pas pu calculer l'un des montants de façon fiable, je l'ai donc laissé de côté. Redemandez-le-moi et je le calculerai.",
+  }),
   // ── How a change ended, asked about: from the agent's record ───────
   /** It waits for the User; `refused`: the Company refused an approval of it. */
   outcomeWaits: line<Name & { what: string; refused: boolean }>({

@@ -131,6 +131,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   declined: [lantern],
   notSent: [{ ...lantern, approve: true }],
   stillWaitsOne: [what],
+  figureUnsure: [{ count: 1 }, { count: 2 }],
   outcomeWaits: [
     { ...what, ...lantern, refused: false },
     { ...what, ...lantern, refused: true },

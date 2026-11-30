@@ -440,6 +440,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "The $88.00 change at Lantern Noodle Bar a expiré, donc rien n'a été approuvé. Redemandez la modification pour recevoir de nouvelles conditions.",
     },
   ],
+  "figureUnsure": [
+    {
+      "ca": "No he pogut calcular una de les xifres amb seguretat, així que l'he deixat fora. Torna-m'ho a demanar i la calcularé.",
+      "en": "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+      "es": "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
+      "fr": "Je n'ai pas pu calculer l'un des montants de façon fiable, je l'ai donc laissé de côté. Redemandez-le-moi et je le calculerai.",
+    },
+    {
+      "ca": "No he pogut calcular algunes xifres amb seguretat, així que les he deixat fora. Torna-m'ho a demanar i les calcularé.",
+      "en": "I couldn't work out some of the figures reliably, so I've left them out. Ask me again and I'll calculate them.",
+      "es": "No he podido calcular algunas cifras con seguridad, así que las he dejado fuera. Pídemelo de nuevo y las calcularé.",
+      "fr": "Je n'ai pas pu calculer certains montants de façon fiable, je les ai donc laissés de côté. Redemandez-les-moi et je les calculerai.",
+    },
+  ],
   "forgotEarlier": [
     {
       "ca": "Fet. He oblidat el que hem parlat abans i el que tenia pendent de continuar. Continua a la pàgina, i les teves propostes i instruccions permanents es queden com eren.",
