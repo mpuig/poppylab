@@ -373,59 +373,17 @@ export function ownLayout(op: ReviewOperation) {
  */
 const HIDDEN =
   /^(note|currency|image|images|version|revision|operation_id|expires_at|terms_url)$|_version$|_url$|(^|_)key$/;
-/** A field that names a thing by its ID: `card_id`, `old_flight_id`. */
+/**
+ * A field that names a thing by its ID: `card_id`, `source_account_id`.
+ * Its value is the Company's internal code ("acc_HLB_A100"), which tells a
+ * person nothing about which thing it is: the card says that with the
+ * terms' own words for it (`source_name`, `card_last4`), and the code is
+ * under "All exact terms" with everything else. A Company whose terms name
+ * a thing only by its ID should add its name to them.
+ */
 const ID_FIELD = /(^|_)id$/i;
-/** What a field says of a thing that names it in words: `card_last4`. */
-const IN_WORDS = /^(name|label|last_?4|number|reference|description)$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-/** A label as the words of a field's name: "Budget name" is `budget_name`. */
-const asName = (label: string | undefined) =>
-  label?.trim().toLowerCase().replace(/\s+/g, "_");
-/**
- * Whether the terms say in words what this ID names, so the ID adds
- * nothing a person reads: a field named after the thing (`meter`), one
- * that names it (`card_last4`, `source_name`, a flight's `flight_number`
- * in `from` and `to`), or one the Company labels as that thing. An ID that
- * is the only way to say which thing is part of what is approved
- * (Operations v3 §3), and is shown. "All exact terms" lists every one.
- */
-function saidInWords(op: ReviewOperation, key: string) {
-  const t = op.terms ?? {};
-  const stem = key.replace(/_?id$/i, "");
-  const words = stem.split("_").filter(Boolean);
-  const things = new Set(
-    [
-      stem,
-      words[0],
-      words.at(-1),
-      asName(op.labels?.[key]?.replace(/\s+ID$/i, "")),
-    ].filter(
-      (thing): thing is string => !!thing && !/^(old|new|from|to)$/.test(thing),
-    ),
-  );
-  const fields = [
-    ...Object.entries(t),
-    ...["from", "to"].flatMap((side) =>
-      isObject(t[side]) ? Object.entries(t[side]) : [],
-    ),
-  ];
-  return fields.some(([field, value]) => {
-    if (field === key || ID_FIELD.test(field) || HIDDEN.test(field))
-      return false;
-    if (value === null || value === undefined || value === "") return false;
-    const name = field.replace(/^(from|to)_/, "");
-    const label = asName(op.labels?.[field]);
-    return [...things].some(
-      (thing) =>
-        name === thing ||
-        (name.startsWith(`${thing}_`) &&
-          IN_WORDS.test(name.slice(thing.length + 1))) ||
-        label === thing ||
-        label === `${thing}_name`,
-    );
-  });
-}
 const BEFORE = /_before(?=_|$)/,
   AFTER = /_after(?=_|$)/;
 /** The two fields of a change, when a field's name says it is one of them. */
@@ -454,9 +412,9 @@ export function sides(key: string) {
  * Any Company's terms as rows, read from their shape alone. A field's name
  * is its label and `*_cents` is money. Two fields named as a pair (`from_x`
  * and `to_x`, `x_before` and `x_after`, or `from` and `to` holding the same
- * fields) are one change, before and after; an ID is never one, only a
- * row. Bookkeeping is left to the exact terms, and so is an ID the terms
- * say in words (`saidInWords`). Lists and nested fields are put into lines
+ * fields) are one change, before and after. An ID is never a change and
+ * never a row: it is left to the exact terms with the bookkeeping
+ * (`ID_FIELD`). Lists and nested fields are put into lines
  * by the reader the protocol demo uses for a Company's answers. Nothing
  * here says what a field means beyond its name.
  *
@@ -510,7 +468,7 @@ export function termRows(op: ReviewOperation, { titles = false } = {}) {
       }
     }
     if (HIDDEN.test(key) || value === null || value === "") continue;
-    if (ID_FIELD.test(key) && saidInWords(op, key)) continue;
+    if (ID_FIELD.test(key)) continue;
     if (typeof value !== "object") {
       rows.push({
         key,

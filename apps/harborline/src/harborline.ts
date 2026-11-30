@@ -224,8 +224,9 @@ const operationResponses = {
 /**
  * What each operation's terms are called, field by field, for an agent
  * to label them with when it shows them to the customer (Operations v3
- * §4: published on the 403 approval_required). An ID is named too: which
- * account pays, or which card, is part of what is approved.
+ * §4: published on the 403 approval_required). An ID is named too, for
+ * an agent that lists the exact terms; the terms also name each account
+ * and card in words, which is what the customer reads.
  */
 const TERM_TITLES = {
   create_budget: {
@@ -241,7 +242,7 @@ const TERM_TITLES = {
     spent_cents: "Spent so far",
   },
   request_payment: {
-    source_account_id: "Paying from account",
+    source_name: "Paying from account",
     recipient_id: "Recipient ID",
     recipient_name: "Recipient",
     recipient_account_last4: "Recipient account ending in",
@@ -826,6 +827,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     const terms = {
       ...request,
       idempotency_key: key,
+      // Which account pays, in words: its ID is the bank's own code.
+      source_name: source.name,
       source_account_version: source.version,
       source_balance_before_cents: source.balance_cents,
       source_balance_after_cents: source.balance_cents - amount,

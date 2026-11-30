@@ -418,8 +418,8 @@ const post = (
   schema: Record<string, unknown>,
   /**
    * What the terms' fields are called, for an agent to label them with
-   * (Operations v3 §4). An ID is named too: which flight changes is part
-   * of what is approved.
+   * (Operations v3 §4). An ID is named too, for an agent that lists the
+   * exact terms.
    */
   titles: Record<string, string | Record<string, string>>,
 ) => ({

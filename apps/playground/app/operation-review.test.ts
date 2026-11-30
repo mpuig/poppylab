@@ -588,11 +588,11 @@ it("presents an airline's terms as rows, with what is due as the headline", () =
   expect(html).toContain("<dt>Amount due</dt><dd>$248.00</dd>");
   expect(html).toContain("<dt>Refund terms</dt>");
   expect(html).toContain("<dt>Payment</dt>");
-  // Bookkeeping stays in the exact terms, one click away and closed. What
-  // the upgrade is for, its offer and its flight, is part of the terms.
+  // Bookkeeping and the airline's internal IDs stay in the exact terms,
+  // one click away and closed.
   expect(html).not.toContain("version");
-  expect(html).toContain("<dt>Offer ID</dt><dd>upg_elena_1</dd>");
-  expect(html).toContain("<dt>Flight ID</dt><dd>flt_na118_20270518</dd>");
+  expect(html).not.toContain("upg_elena_1");
+  expect(html).not.toContain("flt_na118_20270518");
   expect(card(northwindUpgrade, "Northwind Air")).toMatch(
     /<details class="operation-terms"><summary>All exact terms/,
   );

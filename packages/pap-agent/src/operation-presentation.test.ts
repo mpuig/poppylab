@@ -477,8 +477,6 @@ it("reads an airline's terms as rows without knowing the airline", () => {
     changes: [{ label: "Cabin", before: "Economy", after: "Business" }],
     rows: [
       { key: "booking_reference", label: "Booking reference", value: "NW7K2P" },
-      { key: "offer_id", label: "Offer ID", value: "upg_elena_1" },
-      { key: "flight_id", label: "Flight ID", value: "flt_na118_20270518" },
       { key: "amount_due_cents", label: "Amount due", value: "$248.00" },
       {
         key: "refund_terms",
@@ -507,7 +505,6 @@ it("reads an airline's terms as rows without knowing the airline", () => {
     termRows(pending(northwind.bag)).rows.map((r) => `${r.label}: ${r.value}`),
   ).toEqual([
     "Booking reference: NW7K2P",
-    "Flight ID: flt_na402_20270518",
     "Current checked bags: 1",
     "Additional pieces: 1",
     "New checked bags: 2",
@@ -542,12 +539,15 @@ it("labels each term as the Company names it, on the card only", () => {
   // Harborline's titles for its payment's terms, from its OpenAPI
   // description of the answer that carries the operation.
   const labels = {
-    source_account_id: "Paying from account",
+    source_name: "Paying from account",
     recipient_name: "Recipient",
     recipient_account_last4: "Recipient account ending in",
     source_balance_before_cents: "Balance of the paying account",
   };
-  const op = { ...pending(harborline.payment), labels };
+  const op = {
+    ...pending({ ...harborline.payment, source_name: "Operating checking" }),
+    labels,
+  };
   const payment = termRows(op, { titles: true });
   expect(payment.changes).toEqual([
     {
@@ -557,19 +557,19 @@ it("labels each term as the Company names it, on the card only", () => {
     },
   ]);
   expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
-    // Which account pays: the terms name it no other way.
-    "Paying from account: acct_checking",
     "Amount: $125.00",
     "Memo: June rent share",
     "Recipient: Maple Court Rentals",
     "Recipient account ending in: 4471",
     "Fee: $0.00",
     "Execution: Immediate fictional payment after approval",
+    // Which account pays, in the bank's words: never its internal code.
+    "Paying from account: Operating checking",
   ]);
   // Anywhere else, the agent's own labels: a Company's words are never
   // said in the agent's voice.
   expect(termRows(op).changes[0]!.label).toBe("Source balance");
-  expect(termRows(op).rows[0]!.label).toBe("Source account ID");
+  expect(termRows(op).rows.map((r) => r.label)).toContain("Source name");
   // A label of the Company's is text, one short line: anything else is
   // left for the field's own name.
   const odd = termRows(
@@ -596,9 +596,9 @@ it("never says a Company's label in the agent's own sentences", () => {
   expect(firstChange(op)).toBe("name from Dining to Eating out");
 });
 
-it("shows an ID only when the terms say which thing no other way", () => {
-  // The card says which it is in words: its last four digits, and its
-  // name, so its ID stays in the exact terms.
+it("never shows a Company's internal ID as a row: it says which thing in words", () => {
+  // The card says which it is in words, its last four digits, and its ID
+  // stays in the exact terms.
   const card = termRows(
     pending({
       card_id: "card_1",
@@ -611,12 +611,11 @@ it("shows an ID only when the terms say which thing no other way", () => {
   expect(card.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
     "Card last 4: 1842",
   ]);
-  // A seat on a flight the terms name only by its ID: shown.
-  expect(termRows(pending(northwind.seat)).rows).toContainEqual({
-    key: "flight_id",
-    label: "Flight ID",
-    value: "flt_na118_20270518",
-  });
+  // A code is no way of saying which flight to a person, even when the
+  // terms have nothing else: the summary and the exact terms say it.
+  expect(
+    termRows(pending(northwind.seat)).rows.map((r) => r.key),
+  ).not.toContain("flight_id");
   // A flight change names both flights by number, in `from` and `to`.
   const change = termRows(pending(northwind.flightChange(11300, 0)));
   expect(change.rows.map((r) => r.key)).not.toContain("old_flight_id");
@@ -635,14 +634,10 @@ it("shows an ID only when the terms say which thing no other way", () => {
     { titles: true },
   );
   expect(plan.rows.map((r) => r.key)).toEqual(["meter", "effective_date"]);
-  // An ID that changes is never a change the agent says: it is a row,
-  // and the question names no ID.
+  // An ID that changes is never a change, and never a row: the question
+  // names no ID.
   const moved = pending({ from_meter_id: "m1", to_meter_id: "m2" });
-  expect(termRows(moved).changes).toEqual([]);
-  expect(termRows(moved).rows.map((r) => r.label)).toEqual([
-    "From meter ID",
-    "To meter ID",
-  ]);
+  expect(termRows(moved)).toEqual({ changes: [], rows: [] });
   expect(firstChange(moved)).toBeUndefined();
 });
 
@@ -664,7 +659,6 @@ it("reads a bank's terms as rows: balances before and after, and the accounts by
   ]);
   const payment = termRows(pending(harborline.payment));
   expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
-    "Source account ID: acct_checking",
     "Amount: $125.00",
     "Memo: June rent share",
     "Recipient name: Maple Court Rentals",

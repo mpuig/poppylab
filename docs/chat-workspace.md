@@ -214,12 +214,13 @@ in the page; the server's approval endpoint is the one it always was.
     and otherwise with a readable form of its name ("Card last 4", "Flight
     ID"). `*_cents` is money, `from_x` and `to_x` (or `x_before` and
     `x_after`) are one change shown before and after, named by the first
-    half's label, and a date reads as one ("1 December"). An ID is shown
-    only when it is the only way the terms say which thing (a flight ID
-    with no flight number): one the terms also say in words ("Card last 4",
-    a source account's name, a flight's number) stays under "All exact
-    terms", with versions, links, request keys and the currency, and an ID
-    is never a change. The Company's titles label the card only: Iris's
+    half's label, and a date reads as one ("1 December"). An `*_id` is the
+    Company's internal code, no way of saying which thing to a person: it is
+    never a row or a change, and stays under "All exact terms" with
+    versions, links, request keys and the currency. The card says which
+    thing with the terms' own words for it ("Card last 4", an account's
+    name), so a Company names it there; Harborline's payment carries
+    `source_name` for the account that pays. The Company's titles label the card only: Iris's
     question, its spoken words and the inbox say the terms in Iris's own
     labels, in the conversation's language.
 - **A standing instruction.** One rule per Company, set in the Company's account
