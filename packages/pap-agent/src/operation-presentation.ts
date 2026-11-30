@@ -35,6 +35,11 @@ export type ReviewOperation = {
   changed?: number;
   /** The User's own word on an approval whose outcome was unknown. */
   userSaid?: { outcome: "done" | "not_done"; at: number };
+  /**
+   * The Company's own names for its terms' fields, by key, as it
+   * publishes them (`term-labels.ts`): what the card labels them with.
+   */
+  labels?: Record<string, string>;
 };
 /** The full stop a Company's words still need to end a sentence, if any. */
 const stop = (words: string) => (/[.!?…]["'”’)\]]*$/.test(words) ? "" : ".");
@@ -270,14 +275,37 @@ const AMOUNT_KEYS = [
   "total_cents",
   "refund_cents",
 ];
-/** A field's name as a label: `amount_due_cents` reads "Amount due". */
+/**
+ * A field's name as a label: `amount_due_cents` reads "Amount due",
+ * `card_id` "Card ID" and `card_last4` "Card last 4".
+ */
 export const fieldLabel = (key: string) => {
   const words = key
     .replace(/_cents$/, "")
+    .replace(/(^|_)id$/i, "$1ID")
+    .replace(/([a-z])(\d)/gi, "$1 $2")
     .replace(/_/g, " ")
     .trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
+
+/**
+ * A field's label: the Company's own name for it, when it publishes one
+ * (`ReviewOperation.labels`) that is one short line of text, else a
+ * readable form of the field's name (`fallback`: a change's, for its
+ * first half). The Company's name is its content, shown as text.
+ */
+export function termLabel(
+  op: Pick<ReviewOperation, "labels">,
+  key: string,
+  fallback = key,
+) {
+  const named = op.labels?.[key];
+  return typeof named === "string" &&
+    /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,60}$/u.test(named.trim())
+    ? named.trim()
+    : fieldLabel(fallback);
+}
 /**
  * The amount an approval commits the User to, from the Company's own terms:
  * the first of `AMOUNT_KEYS` that holds one, labelled by its field. A zero
@@ -339,9 +367,14 @@ export function ownLayout(op: ReviewOperation) {
     (typeof t.order_id === "string" && typeof t.refund_cents === "number")
   );
 }
-/** Bookkeeping a reader doesn't need, as in `demo-text`, and request keys. */
+/**
+ * Bookkeeping a reader doesn't need: versions, links, request keys and
+ * the currency, which each amount says. Never what the action is done to:
+ * an ID that says which account pays or which flight changes is part of
+ * what is approved (Operations v3 §3), so it is shown.
+ */
 const HIDDEN =
-  /^(note|currency|image|images|version|revision|operation_id|expires_at|terms_url)$|_version$|_url$|_id$|(^|_)key$/;
+  /^(note|currency|image|images|version|revision|operation_id|expires_at|terms_url)$|_version$|_url$|(^|_)key$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const BEFORE = /_before(?=_|$)/,
@@ -390,7 +423,8 @@ export function termRows(op: ReviewOperation) {
         // Shown once, where the terms name its first half.
         if (key === side.from)
           changes.push({
-            label: fieldLabel(side.name),
+            // A change is named by its first half's label.
+            label: termLabel(op, side.from, side.name),
             before: termValue(side.from, before, t),
             after: termValue(side.to, after, t),
           });
@@ -405,7 +439,7 @@ export function termRows(op: ReviewOperation) {
           ]))
             if (!HIDDEN.test(field))
               changes.push({
-                label: fieldLabel(field),
+                label: termLabel(op, field),
                 before: termValue(field, before[field], t),
                 after: termValue(field, after[field], t),
               });
@@ -416,7 +450,7 @@ export function termRows(op: ReviewOperation) {
     if (typeof value !== "object") {
       rows.push({
         key,
-        label: fieldLabel(key),
+        label: termLabel(op, key),
         value: termValue(key, value, t),
       });
       continue;
@@ -429,7 +463,7 @@ export function termRows(op: ReviewOperation) {
         : "";
     const text = readable({ [key]: value, currency });
     const lines = text.slice(text.indexOf(":") + 1).trim();
-    if (lines) rows.push({ key, label: fieldLabel(key), value: lines });
+    if (lines) rows.push({ key, label: termLabel(op, key), value: lines });
   }
   return { changes: inWords(changes), rows };
 }

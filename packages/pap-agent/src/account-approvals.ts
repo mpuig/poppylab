@@ -577,6 +577,8 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
           error.operation,
           op.request!,
           named.operation_id === op.operation_id,
+          // The same endpoint's terms: named as the Company named them.
+          op.labels,
         );
         // That other operation offers nothing to approve: a refusal, below.
         if (next.state === "uncertain") next = undefined;

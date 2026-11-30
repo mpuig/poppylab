@@ -9,7 +9,11 @@ import type {
   CompanyMountContext,
   Session,
 } from "@poppy-lab/pap-company";
-import { MCP_PATH, mcpToolRowsHtml } from "@poppy-lab/pap-company";
+import {
+  approvalRequiredResponse,
+  MCP_PATH,
+  mcpToolRowsHtml,
+} from "@poppy-lab/pap-company";
 import {
   airports,
   customers,
@@ -412,6 +416,12 @@ const post = (
   summary: string,
   scopes: string[],
   schema: Record<string, unknown>,
+  /**
+   * What the terms' fields are called, for an agent to label them with
+   * (Operations v3 §4). An ID is named too: which flight changes is part
+   * of what is approved.
+   */
+  titles: Record<string, string | Record<string, string>>,
 ) => ({
   post: {
     operationId,
@@ -427,10 +437,10 @@ const post = (
     },
     responses: {
       "200": { description: "Performed once after approval" },
-      "403": {
-        description:
-          "approval_required: no change was made; review the exact revision and terms",
-      },
+      "403": approvalRequiredResponse(
+        "approval_required: no change was made; review the exact revision and terms",
+        titles,
+      ),
       "409": {
         description:
           "The booking, price or inventory changed; request fresh terms and approval",
@@ -551,6 +561,7 @@ export const northwindPaths = {
       required: ["flight_id", "seat"],
       additionalProperties: false,
     },
+    { flight_id: "Flight ID", reversibility: "Changing it later" },
   ),
   "/api/account/bookings/{booking_reference}/baggage": post(
     "add_baggage",
@@ -564,6 +575,12 @@ export const northwindPaths = {
       },
       required: ["flight_id", "additional_pieces"],
       additionalProperties: false,
+    },
+    {
+      flight_id: "Flight ID",
+      current_checked_bags: "Checked bags now",
+      additional_pieces: "Bags added",
+      new_checked_bags: "Checked bags after",
     },
   ),
   "/api/account/bookings/{booking_reference}/preferences": post(
@@ -590,12 +607,18 @@ export const northwindPaths = {
       required: ["meal", "assistance"],
       additionalProperties: false,
     },
+    {
+      passenger_id: "Passenger ID",
+      reversibility: "Changing it later",
+      from: { meal: "Meal", assistance: "Assistance at the airport" },
+    },
   ),
   "/api/account/bookings/{booking_reference}/cancel": post(
     "cancel_booking",
     "Cancel the entire fictional booking with exact fee and refund terms.",
     ["bookings:read", "bookings:change"],
     { type: "object", properties: {}, additionalProperties: false },
+    { finality: "After cancelling" },
   ),
   "/api/account/bookings/{booking_reference}/upgrade": post(
     "accept_upgrade",
@@ -607,6 +630,7 @@ export const northwindPaths = {
       required: ["offer_id"],
       additionalProperties: false,
     },
+    { offer_id: "Upgrade offer ID", flight_id: "Flight ID" },
   ),
   "/api/account/bookings/{booking_reference}/change-flight": post(
     "change_flight",
@@ -621,6 +645,7 @@ export const northwindPaths = {
       required: ["old_flight_id", "new_flight_id"],
       additionalProperties: false,
     },
+    { old_flight_id: "Flight ID now", new_flight_id: "New flight ID" },
   ),
 };
 

@@ -518,6 +518,12 @@ function buildSchemas(): Record<string, Schema> {
           description:
             "Authoritative structured terms computed by the Company (amounts, dates, balances).",
         },
+        labels: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description:
+            "The Company's own names for fields of `terms`, by key, from the `title` of each field in its OpenAPI description of the operation (the `403 approval_required` answer's `operation.terms`), one short line each; a field of an object in `terms` is named by its own key. Company content: show it as text, as the label of that field. A field without one is labelled from its key. The playground's card labels the terms the same way.",
+        },
         state: {
           type: "string",
           enum: [

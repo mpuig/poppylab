@@ -227,6 +227,32 @@ describe("A standing instruction at Harborline, end to end", () => {
       destination_balance_after_cents: expect.any(Number),
       currency: "USD",
     });
+    // The card labels the terms as the bank names them in its OpenAPI
+    // description, and shows which accounts the money moves between.
+    expect(op.labels).toMatchObject({
+      source_name: "From account",
+      destination_name: "To account",
+      source_account_id: "From account ID",
+    });
+    const card = renderToStaticMarkup(
+      createElement(OperationReview, {
+        op,
+        company: "Harborline Bank",
+        busy: false,
+        signedIn: true,
+        onAction: vi.fn(),
+      }),
+    );
+    for (const label of [
+      "Balance of the account it leaves",
+      "Balance of the account it goes to",
+      "From account ID",
+      "To account ID",
+      "From account",
+      "To account",
+    ])
+      expect(card).toContain(`>${label}<`);
+    expect(card).not.toMatch(/>(Source|Destination) (name|balance)</);
     // What the page decides: nothing for a smaller limit, with the reason;
     // an approval for a limit the transfer is within.
     const page = { operations, signedIn: true, busy: false };

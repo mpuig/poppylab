@@ -472,6 +472,8 @@ it("reads an airline's terms as rows without knowing the airline", () => {
     changes: [{ label: "Cabin", before: "Economy", after: "Business" }],
     rows: [
       { key: "booking_reference", label: "Booking reference", value: "NW7K2P" },
+      { key: "offer_id", label: "Offer ID", value: "upg_elena_1" },
+      { key: "flight_id", label: "Flight ID", value: "flt_na118_20270518" },
       { key: "amount_due_cents", label: "Amount due", value: "$248.00" },
       {
         key: "refund_terms",
@@ -500,6 +502,7 @@ it("reads an airline's terms as rows without knowing the airline", () => {
     termRows(pending(northwind.bag)).rows.map((r) => `${r.label}: ${r.value}`),
   ).toEqual([
     "Booking reference: NW7K2P",
+    "Flight ID: flt_na402_20270518",
     "Current checked bags: 1",
     "Additional pieces: 1",
     "New checked bags: 2",
@@ -522,6 +525,8 @@ it("reads an airline's terms as rows without knowing the airline", () => {
   ]);
   expect(change.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
     "Booking reference: NW7K2P",
+    "Old flight ID: flt_na118_20270518",
+    "New flight ID: flt_na120_20270518",
     "Change fee: $75.00",
     "Fare difference: $38.00",
     "Amount due: $113.00",
@@ -530,7 +535,61 @@ it("reads an airline's terms as rows without knowing the airline", () => {
   ]);
 });
 
-it("reads a bank's terms as rows: balances before and after, no request keys", () => {
+it("labels each term as the Company names it, and hides none that affects the action", () => {
+  // Harborline's titles for its payment's terms, from its OpenAPI
+  // description of the answer that carries the operation.
+  const labels = {
+    source_account_id: "Paying from account",
+    recipient_name: "Recipient",
+    recipient_account_last4: "Recipient account ending in",
+    source_balance_before_cents: "Balance of the paying account",
+  };
+  const payment = termRows({ ...pending(harborline.payment), labels });
+  expect(payment.changes).toEqual([
+    {
+      label: "Balance of the paying account",
+      before: "$11,720.00",
+      after: "$11,595.00",
+    },
+  ]);
+  expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
+    // Which account pays is part of the action: shown, by the bank's name.
+    "Paying from account: acct_checking",
+    "Recipient ID: rcp_landlord",
+    "Amount: $125.00",
+    "Memo: June rent share",
+    "Recipient: Maple Court Rentals",
+    "Recipient account ending in: 4471",
+    "Fee: $0.00",
+    "Execution: Immediate fictional payment after approval",
+  ]);
+  // Without a name of the Company's, a readable form of the field's own:
+  // no raw names, and still nothing hidden that the action depends on.
+  const seat = termRows(pending(northwind.seat));
+  expect(seat.rows.map((r) => r.label)).toContain("Flight ID");
+  const card = termRows(
+    pending({
+      card_id: "card_1",
+      card_last4: "1842",
+      from_status: "active",
+      to_status: "frozen",
+      card_version: 3,
+    }),
+  );
+  expect(card.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
+    "Card ID: card_1",
+    "Card last 4: 1842",
+  ]);
+  // A label of the Company's is text, one short line: anything else is
+  // left for the field's own name.
+  const odd = termRows({
+    ...pending({ memo: "x" }),
+    labels: { memo: "Line one\nLine two" },
+  });
+  expect(odd.rows[0]!.label).toBe("Memo");
+});
+
+it("reads a bank's terms as rows: balances before and after, and the accounts it moves money between", () => {
   const transfer = termRows(pending(harborline.transfer));
   expect(transfer.changes).toEqual([
     { label: "Source balance", before: "$11,720.00", after: "$11,695.00" },
@@ -541,6 +600,8 @@ it("reads a bank's terms as rows: balances before and after, no request keys", (
     },
   ]);
   expect(transfer.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
+    "Source account ID: acct_checking",
+    "Destination account ID: acct_savings",
     "Amount: $25.00",
     "Source name: Operating checking",
     "Destination name: Reserve savings",
@@ -548,10 +609,12 @@ it("reads a bank's terms as rows: balances before and after, no request keys", (
   ]);
   const payment = termRows(pending(harborline.payment));
   expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
+    "Source account ID: acct_checking",
+    "Recipient ID: rcp_landlord",
     "Amount: $125.00",
     "Memo: June rent share",
     "Recipient name: Maple Court Rentals",
-    "Recipient account last4: 4471",
+    "Recipient account last 4: 4471",
     "Fee: $0.00",
     "Execution: Immediate fictional payment after approval",
   ]);

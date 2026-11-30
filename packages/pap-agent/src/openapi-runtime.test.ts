@@ -77,6 +77,82 @@ it("tells the model an API operation's terms, and its summary only when the Comp
   }
 });
 
+it("keeps the Company's names for a proposal's terms, as its description of the operation gives them", async () => {
+  const r = example("shop", false);
+  vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://shop.papsandbox.com");
+  try {
+    rediscover.mockResolvedValueOnce(r.company!);
+    transport.mockResolvedValueOnce({
+      servers: [{ url: "https://shop.papsandbox.com/api" }],
+      components: {
+        schemas: {
+          OrderTerms: {
+            type: "object",
+            properties: {
+              slot_code: { type: "string", title: "Delivery slot" },
+              // Not one short line: no label.
+              total_cents: { type: "integer", title: "Total\nnow" },
+              // A sentence about the field is no name for it.
+              note: { type: "string", description: "What the shop says." },
+              to: {
+                type: "object",
+                properties: { cabin: { type: "string", title: "Cabin class" } },
+              },
+            },
+          },
+        },
+      },
+      paths: {
+        "/orders/{order}": {
+          post: {
+            operationId: "change_order",
+            "x-poppy-proposal": true,
+            parameters: [
+              { name: "order", in: "path", schema: { type: "string" } },
+            ],
+            responses: {
+              "403": {
+                description: "approval_required",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: {
+                        operation: {
+                          type: "object",
+                          properties: {
+                            terms: { $ref: "#/components/schemas/OrderTerms" },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const tools = await connect(r, []);
+    transport.mockRejectedValueOnce(
+      new ProtocolError(403, "approval_required", undefined, undefined, {
+        operation_id: "op_1",
+        revision: "r1",
+        terms: { slot_code: "sun-1300", total_cents: 1400, currency: "EUR" },
+        expires_at: new Date(Date.now() + 60000).toISOString(),
+      }),
+    );
+    await tools.change_order!.execute({ order: "L-1" });
+    expect(r.operations!.op_1!.labels).toEqual({
+      slot_code: "Delivery slot",
+      cabin: "Cabin class",
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("shows no card for terms that change nothing, and tells the model so", async () => {
   const r = example("shop", false);
   vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://shop.papsandbox.com");
