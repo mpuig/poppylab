@@ -11,7 +11,7 @@ This page follows the instruction screen by screen at Lantern, and then at
 [Harborline Bank](https://bank-demo.poppylab.dev), where Iris approves a small
 transfer on the same instruction, the bank declines the agent's approval, and
 Elena approves the transfer herself. Every screenshot is from the live lab at
-[poppylab.dev](https://poppylab.dev), taken on 26 and 28 November 2026.
+[poppylab.dev](https://poppylab.dev) or from a local copy of it, taken from 26 to 30 November 2026.
 
 ## Who does what
 

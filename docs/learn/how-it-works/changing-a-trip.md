@@ -9,7 +9,7 @@ makes each change after Elena has read the terms and approved them.
 
 This page follows those requests screen by screen, on Iris's side and on
 Northwind's. Every screenshot is from the live lab at
-[poppylab.dev](https://poppylab.dev), taken on 26 and 28 November 2026.
+[poppylab.dev](https://poppylab.dev) or from a local copy of it, taken from 26 to 30 November 2026.
 
 ## Who does what
 

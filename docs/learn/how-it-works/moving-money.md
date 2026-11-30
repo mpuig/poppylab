@@ -9,7 +9,7 @@ Harborline refuses it.
 
 This page follows those three requests screen by screen, on Iris's side and on
 Harborline's. Every screenshot is from the live lab at
-[poppylab.dev](https://poppylab.dev), taken on 26 and 28 November 2026. Harborline is fictional, and no real money exists or moves.
+[poppylab.dev](https://poppylab.dev) or from a local copy of it, taken from 26 to 30 November 2026. Harborline is fictional, and no real money exists or moves.
 
 ## Who does what
 
@@ -276,11 +276,10 @@ the account's history, with the memo, and checking stands at 11,720 dollars.
 
 ### 10. When the bank says no
 
-![Elena asks to send Beacon Studio 4,500 dollars, and Iris shows an error: Harborline Bank answered HTTP 409 insufficient_funds, available balance 4,220 dollars. I didn't retry anything; see the Inspector. Two buttons read Try again and Remove](../../../apps/playground/public/learn-media/how-it-works/moving-money/10-bank-refuses.webp "Harborline refused the payment and gave its reason. Iris did not try again.")
+![Elena asks to send Beacon Studio 4,500 dollars, and Iris shows an error: Harborline Bank answered HTTP 409 insufficient_funds, available balance 2,720 dollars. I didn't retry anything; see the Inspector. Two buttons read Try again and Remove](../../../apps/playground/public/learn-media/how-it-works/moving-money/10-bank-refuses.webp "Harborline refused the payment and gave its reason. Iris did not try again.")
 
-By now Elena has paid Beacon Studio a larger invoice and moved more money to
-savings, and checking holds 4,220 dollars. She asks Iris to send Beacon
-Studio 4,500 dollars.
+By now Elena has paid Beacon Studio two larger invoices, and checking holds
+2,720 dollars. She asks Iris to send Beacon Studio 4,500 dollars.
 
 Harborline refuses. There are no terms to approve this time, because the bank
 does not offer a payment the account cannot cover. Iris shows the bank's

@@ -24,7 +24,7 @@ for those who want it.
 | [When the company can't do it](when-the-company-cant-do-it.md)              | The customer asks for something the company does not offer to agents, and the agent tells the company without any personal data.               |
 | [When something goes wrong](when-something-goes-wrong.md)                   | A declined proposal, an approval that expires, terms that change and a request the company refuses. Nothing is done twice or without approval. |
 
-Every screenshot comes from the live lab at [poppylab.dev](https://poppylab.dev)
-and its fictional companies, so each page is also a record of that process
+Every screenshot comes from the lab at [poppylab.dev](https://poppylab.dev),
+live or in a local copy, and its fictional companies, so each page is also a record of that process
 working end to end on the day it was captured. Nothing in them is real: no
 account, money, food, flight or electricity.
