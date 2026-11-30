@@ -20,7 +20,7 @@ import {
   pickAutoApproval,
   retryOriginFor,
   type PageMessage,
-} from "./use-playground";
+} from "./playground-state";
 
 const lantern = new URL(lanternUrl).origin;
 const harborline = new URL(harborlineUrl).origin;
