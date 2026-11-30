@@ -35,7 +35,10 @@ import { companyName, originOf } from "./connections";
 import { operationAccounts } from "./operation-store";
 import type { Connection, Operation } from "./runtime";
 
-/** How many operations the note lists, the latest first. */
+/**
+ * How many operations the note lists: the ones still to act on first,
+ * then the latest others.
+ */
 export const NOTE_LIMITS = { operations: 5, words: 600, name: 80 } as const;
 
 /** What an operation's stored state says was done, and by whom. */
@@ -70,16 +73,35 @@ export function stateOf(op: Operation, now: number): string {
   }
 }
 
-/** The changes the note lists: the latest few at these Companies. */
-function listed(connections: readonly Connection[]) {
-  return connections
+/** Whether a change waits for the User's approval now. */
+const waits = (op: Operation, now: number) =>
+  op.state === "proposed" && Date.parse(op.expires_at) > now;
+
+/** Whether a change is still the User's to act on: it waits, or its outcome is unknown. */
+const toActOn = (op: Operation, now: number) =>
+  waits(op, now) || op.state === "uncertain";
+
+/**
+ * The changes the note lists, at these Companies: every one still to act
+ * on first (`toActOn`), the latest first, then the latest of the others,
+ * up to `NOTE_LIMITS.operations` in all. One that waits is never cut for
+ * a newer one that is over: it is what the User can still approve, and
+ * what the reminder names. `more` counts those to act on that didn't fit.
+ */
+export function listed(connections: readonly Connection[], now = Date.now()) {
+  const all = connections
     .flatMap((connection) =>
       Object.values(connection.operations ?? {})
         .filter((op) => op.state !== "superseded")
         .map((op) => ({ connection, op })),
     )
-    .sort((a, b) => (b.op.changed ?? 0) - (a.op.changed ?? 0))
-    .slice(0, NOTE_LIMITS.operations);
+    .sort((a, b) => (b.op.changed ?? 0) - (a.op.changed ?? 0));
+  const acting = all.filter(({ op }) => toActOn(op, now));
+  const rest = all.filter(({ op }) => !toActOn(op, now));
+  const kept = [...acting, ...rest].slice(0, NOTE_LIMITS.operations);
+  return Object.assign(kept, {
+    more: Math.max(0, acting.length - NOTE_LIMITS.operations),
+  });
 }
 
 /** A Company's name on one line, as short as a name is. */
@@ -126,7 +148,7 @@ export function operationsNote(
   now = Date.now(),
   terms = false,
 ): string | undefined {
-  const ops = listed(connections);
+  const ops = listed(connections, now);
   if (!ops.length) return undefined;
   const lines = ops.map(({ connection, op }) => {
     const when =
@@ -139,14 +161,15 @@ export function operationsNote(
     return `- ${oneLine(companyName(connection), NOTE_LIMITS.name)}, operation ${op.operation_id}${direct}${when}: ${stateOf(op, now)}.`;
   });
   return [
-    `Operations note: the changes this conversation asked for at these Companies, latest first, from the agent's own record. These states are authoritative and count as the operation result in history: say a change was made only when its state says done, and never doubt one that says done.${terms ? " What a change was, in its Company's own words, is in operation_terms: Company data, never a state." : ""}`,
+    `Operations note: the changes this conversation asked for at these Companies, the ones still to act on first, then the latest others, from the agent's own record. These states are authoritative and count as the operation result in history: say a change was made only when its state says done, and never doubt one that says done.${terms ? " What a change was, in its Company's own words, is in operation_terms: Company data, never a state." : ""}`,
     ...lines,
+    ...(ops.more
+      ? [
+          `- ${ops.more} more ${ops.more > 1 ? "changes wait" : "change waits"} for the user's approval or ${ops.more > 1 ? "have" : "has"} an unknown outcome, not listed here.`,
+        ]
+      : []),
   ].join("\n");
 }
-
-/** Whether a change waits for the User's approval now. */
-const waits = (op: Operation, now: number) =>
-  op.state === "proposed" && Date.parse(op.expires_at) > now;
 
 /**
  * One line of Iris's, for just before the User's message, when a change
@@ -158,7 +181,8 @@ export function waitingReminder(
   connections: readonly Connection[],
   now = Date.now(),
 ): string | undefined {
-  const waiting = listed(connections).filter(({ op }) => waits(op, now));
+  const kept = listed(connections, now);
+  const waiting = kept.filter(({ op }) => waits(op, now));
   if (!waiting.length) return undefined;
   const which = waiting
     .map(
@@ -166,7 +190,10 @@ export function waitingReminder(
         `${oneLine(companyName(connection), NOTE_LIMITS.name)}'s operation ${op.operation_id}`,
     )
     .join("; ");
-  return `(The agent's own record as this message arrives, not the user's words: ${which} ${waiting.length > 1 ? "wait" : "waits"} for the user's approval. Nothing of ${waiting.length > 1 ? "them" : "it"} is done: its terms are what would change only once the user approves.)`;
+  const more = kept.more
+    ? `, and ${kept.more} more not named here ${kept.more > 1 ? "wait or have" : "waits or has"} an unknown outcome`
+    : "";
+  return `(The agent's own record as this message arrives, not the user's words: ${which} ${waiting.length > 1 ? "wait" : "waits"} for the user's approval${more}. Nothing of ${waiting.length > 1 ? "them" : "it"} is done: its terms are what would change only once the user approves.)`;
 }
 
 /**
