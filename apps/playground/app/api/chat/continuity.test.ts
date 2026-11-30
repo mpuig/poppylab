@@ -464,6 +464,46 @@ describe("a change that waits for the User", () => {
   );
 
   it.each(cases)(
+    "is answered by the code when the question names it, as one that was made is, with no word of the guard after it ($language)",
+    async (c) => {
+      // The retest: terms the model proposed, then "what changed?".
+      await proposedAfterWords(c);
+      choose.mockImplementation(
+        async (_provider: string, q: { system: string; prompt: string }) =>
+          q.system.includes('{"about": "<id>" or null')
+            ? JSON.stringify({ about: "op_1", kind: "asks" })
+            : "unsure",
+      );
+      const calls = model.mock.calls.length;
+      const { answer } = await toldAsDone(c.later);
+      // The agent's list said what waits did nothing yet.
+      const question = choose.mock.calls
+        .map(([, q]) => q as { system: string; prompt: string })
+        .find((q) => q.system.includes('{"about": "<id>" or null'))!;
+      expect(JSON.parse(question.prompt).changes).toEqual([
+        {
+          id: "op_1",
+          company: "Lantern Noodle Bar",
+          kind: "change",
+          state: "waiting for the user's approval; nothing is done yet",
+        },
+      ]);
+      expect(model.mock.calls.length).toBe(calls);
+      expect(answer.mode).toBe("own");
+      expect(answer.text).toBe(
+        c.language === "es"
+          ? "Aún no ha cambiado nada: el cambio de $55.00 en Lantern Noodle Bar espera tu aprobación."
+          : "Nothing has changed yet: the $55.00 change at Lantern Noodle Bar waits for your approval.",
+      );
+      expect(answer.text).not.toMatch(c.line);
+      expect(answer.trace).toContain(
+        "Answered from the agent's record: the message asks how op_1 ended · no model or Company asked",
+      );
+      expect(answer.operations[0]).toMatchObject({ state: "proposed" });
+    },
+  );
+
+  it.each(cases)(
     "gets no word of the agent's once approved, nor after an answer that didn't read its terms ($language)",
     async (c) => {
       await proposedAfterWords(c);
@@ -567,7 +607,7 @@ describe("a question about how a change ended", () => {
           id: "op_1",
           company: "Lantern Noodle Bar",
           kind: "change",
-          state: "waiting for the user's approval",
+          state: "waiting for the user's approval; nothing is done yet",
         },
       ],
       message: "¿ya está hecho lo del pedido?",
@@ -976,7 +1016,8 @@ describe("a follow-up to a task across two Companies", () => {
         config: { recheck?: (answer: string) => unknown },
       ) => {
         await tools.propose_order_change!.execute({ add: "matcha-ice" });
-        const answer = "Ready: your new total would be $56.00.";
+        // Cents no clock reading holds: an `expires_at` minute of 56 would.
+        const answer = "Ready: your new total would be $56.37.";
         asked = config.recheck?.(answer);
         return answer;
       },
@@ -986,7 +1027,7 @@ describe("a follow-up to a task across two Companies", () => {
     expect(proposed.answer.trace).toContain(
       "Checked the answer's amounts: 1 with no source in this turn · not asked again after a change",
     );
-    expect(proposed.answer.text).not.toContain("$56.00");
+    expect(proposed.answer.text).not.toContain("$56.37");
     expect(proposed.answer.operations[0]).toMatchObject({ state: "proposed" });
   });
 

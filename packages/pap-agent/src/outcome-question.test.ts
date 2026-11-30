@@ -83,7 +83,7 @@ describe("the question which change a message is about", () => {
           id: "op_1",
           company: "Lantern Noodle Bar",
           kind: "change",
-          state: "waiting for the user's approval",
+          state: "waiting for the user's approval; nothing is done yet",
         },
       ],
       message: "did it go through?",
@@ -94,6 +94,33 @@ describe("the question which change a message is about", () => {
     // Its examples are generic and English, and no data question is one.
     expect(question.system).toContain('"did it go through?"');
     expect(question.system).not.toMatch(/what changed/i);
+  });
+
+  it("tells the model that asking what a change did is about its outcome in every state, a waiting one's among them", () => {
+    // The retest: asked what had changed, a model named the change that
+    // was made, and none for the one that waited, which went to the model.
+    const candidates = outcomeCandidates(
+      [
+        at(food, "Lantern Noodle Bar", [
+          op("op_wait", "proposed"),
+          op("op_again", "proposed", { notPerformed: "refused" }),
+        ]),
+      ],
+      now,
+    );
+    const question = outcomeQuestion("so?", candidates, now);
+    expect(question.system).toContain(
+      "whether it was made, went through, was approved or still waits, or what it did. That holds in every state: a change that still waits did nothing yet, and a question of what it did is about its outcome as much as one about a change that was made.",
+    );
+    // Each waiting change's state says it did nothing yet.
+    expect(
+      (
+        JSON.parse(question.prompt) as { changes: Array<{ state: string }> }
+      ).changes.map((c) => c.state),
+    ).toEqual([
+      "waiting for the user's approval; nothing is done yet",
+      "waiting again, after the company refused it; nothing is done yet",
+    ]);
   });
 
   it("reads one change of the list and whether the User asks or reports, and nothing else", () => {
