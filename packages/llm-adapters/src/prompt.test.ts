@@ -98,13 +98,26 @@ describe("the model's instructions", () => {
     );
   });
 
+  it("leave arithmetic on amounts to a tool", () => {
+    // A remainder off by three dollars once in a few runs: sums of
+    // amounts are `calculate`'s, exact, in code (`calculate-tool.ts`).
+    expect(TOOL_USE.join(" ")).toContain(
+      "Do arithmetic on amounts with calculate, never in your head; quote its result.",
+    );
+  });
+
   it("stay about as long as they were: rules are merged, not added", () => {
     // 6,700 until the one-line `outcome` rule, a guardrail of its own
     // whose details stay in record_outcome's description. The rule for
     // terms the user's words no longer match was made room for by
     // tightening others, and decline_proposal's description holds when.
     // The rule for what matches nothing took the room the pack rule and
-    // the broader-change example left, now that code backs both.
+    // the broader-change example left, now that code backs both. The
+    // arithmetic rule took what the proposal example's second half and
+    // two restatements left: the answer after new terms is cut to what
+    // doesn't repeat them (`withoutTerms`), a step that only says what
+    // it will do is asked to go on (`promises`), and a Company's own
+    // agent is offered only where it has one.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 

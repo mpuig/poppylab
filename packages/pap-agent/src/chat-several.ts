@@ -40,6 +40,7 @@ import {
 } from "./operation-note";
 import { ProposalsFull } from "./operation-store";
 import { boundHistory, watched, withMemory } from "./session-memory";
+import { calculateTool } from "./calculate-tool";
 import { spokenText } from "./spoken";
 import { json } from "./web";
 
@@ -164,7 +165,12 @@ export async function severalTurn(
           { role: "user", content: turn.asked },
         ],
         watched(
-          { ...offered.tools, ...(terms ? { operation_terms: terms } : {}) },
+          {
+            ...offered.tools,
+            ...(terms ? { operation_terms: terms } : {}),
+            // Arithmetic on amounts, exact: never the model's own.
+            calculate: calculateTool(),
+          },
           ran,
         ),
         {

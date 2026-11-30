@@ -620,6 +620,63 @@ describe("a follow-up to a task across two Companies", () => {
   });
 });
 
+describe("arithmetic on amounts", () => {
+  /** A model that works its sums out with the agent's tool, as told. */
+  const summing =
+    (
+      sums: Array<{ expression: string; currency?: string; decimals?: number }>,
+    ) =>
+    async (_p: string, _t: unknown, tools: Record<string, ApiTool>) => {
+      const results: unknown[] = [];
+      for (const sum of sums) results.push(await tools.calculate!.execute(sum));
+      return `Results: ${results
+        .map((r) => (r as { result: string }).result)
+        .join(", ")}.`;
+    };
+
+  it("goes through the agent's exact tool in a turn at one Company, never Company data", async () => {
+    await conversation(bank);
+    model.mockImplementationOnce(
+      summing([
+        { expression: "12345.00 - 183.78", currency: "USD" },
+        { expression: "0.1 + 0.2" },
+        { expression: "250 / 3", currency: "EUR" },
+        { expression: "(19.99 + 5.01) * 4", decimals: 2 },
+      ]),
+    );
+    const turn = await say("how much is left after the bills, and per month?");
+    expect(turn.answer.text).toBe("Results: 12161.22, 0.3, 83.33, 100.00.");
+    // The agent's own working: nothing of it under the Company's "Data".
+    expect(turn.answer.data ?? "").not.toContain("12161.22");
+    const { tools } = given();
+    expect(
+      await tools.calculate!.execute({
+        expression: "250 / 3",
+        currency: "EUR",
+      }),
+    ).toEqual({
+      result: "83.33",
+      exact: false,
+      rounded: "half away from zero, to 2 decimal places",
+      currency: "EUR",
+    });
+  });
+
+  it("is offered in a turn across several Companies too", async () => {
+    await conversation(power, bank, food);
+    choose.mockResolvedValueOnce(`${power} ${bank}`);
+    model.mockImplementationOnce(
+      summing([{ expression: "4302500 - 18378", decimals: 0 }]),
+    );
+    const turn = await say(
+      "what do I owe for power and is my checking enough? only look, pay nothing",
+    );
+    expect(turn.answer.using).toHaveLength(2);
+    expect(turn.answer.text).toBe("Results: 4284122.");
+    expect(Object.keys(given().tools)).toContain("calculate");
+  });
+});
+
 describe("an acknowledgement after an answer", () => {
   it("is answered by Iris with no model when the answer asked nothing, as in the retest", async () => {
     await conversation(food, bank, power);

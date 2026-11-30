@@ -76,6 +76,7 @@ import {
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { declineTool } from "./decline-tool";
+import { calculateTool } from "./calculate-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -1003,6 +1004,8 @@ async function modelReply(
             ...(outcome ? { record_outcome: outcome } : {}),
             ...(decline ? { decline_proposal: decline } : {}),
             ...(terms ? { operation_terms: terms } : {}),
+            // Arithmetic on amounts, exact: never the model's own.
+            calculate: calculateTool(),
             // What only the User can give at this Company, asked by Iris.
             ...(signsIn(connection)
               ? { ask_user_for_access: needTool(connection) }

@@ -213,8 +213,10 @@ describe("a model turn with two Companies", () => {
     const turn = await say("Pay my power bill from my bank account.");
     expect(turn.status).toBe(200);
     const { tools, config } = given();
+    // Each Company's, and the agent's own arithmetic.
     expect(Object.keys(tools).sort()).toEqual([
       "ashby_power__bills",
+      "calculate",
       "kestrel_bank__accounts",
       "kestrel_bank__pay_bill",
     ]);
@@ -413,11 +415,13 @@ describe("a model turn with two Companies", () => {
     const turn = await say("What is my bank balance?");
     expect(turn.answer.from).toEqual(kestrel);
     expect(turn.answer).not.toHaveProperty("using");
-    // The bank's tools, and Iris's own: connecting or removing one, and
-    // asking the User for what only they can give at the bank.
+    // The bank's tools, and Iris's own: connecting or removing one,
+    // asking the User for what only they can give at the bank, and exact
+    // arithmetic.
     expect(Object.keys(given().tools).sort()).toEqual([
       "accounts",
       "ask_user_for_access",
+      "calculate",
       "connect_company",
       "pay_bill",
     ]);
