@@ -274,7 +274,7 @@ describe("an app's own catalog", () => {
       none,
       "When is my pet's vaccine appointment?",
       undefined,
-      { catalog: pawpaw },
+      { catalog: pawpaw, ask: async () => pawpaw[0]!.url },
     );
     expect(routed).toEqual({ offer: pawpaw[0], why: "topic" });
     expect(
@@ -347,6 +347,7 @@ describe("no catalog", () => {
     expect(
       await turnConnection(none, "What's on the menu?", undefined, {
         catalog: lab,
+        ask: async () => lantern.url,
       }),
     ).toEqual({ offer: lantern, why: "topic" });
     expect(

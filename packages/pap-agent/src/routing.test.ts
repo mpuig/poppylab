@@ -252,7 +252,7 @@ describe("the Company a message is for, among the lab's", () => {
     ).toBe("Lantern Noodle Bar");
   });
 
-  it("offers one that isn't connected when only the model or a word for its kind points at it", async () => {
+  it("offers one that isn't connected when only the model or a word for its kind points at it, and the model says it is a request for it", async () => {
     // No one asked for Northwind: the model's choice, or "the airline", is
     // offered, and connected only on the User's yes.
     const run = () => companies([harborline, lantern], harborline);
@@ -264,31 +264,100 @@ describe("the Company a message is for, among the lab's", () => {
         }),
       ),
     ).toBe("offer topic: Northwind Air");
+    // A word for its kind and nothing else: offered on the routing model's
+    // word only. Unsure, no answer or no model: nothing is offered.
+    for (const [ask, expected] of [
+      [choosing(northwind), "offer topic: Northwind Air"],
+      [
+        model(async () => '{"companies": []}'),
+        "ask none: Harborline Bank, Lantern Noodle Bar",
+      ],
+      [
+        model(async () => new Promise<string>(() => {})),
+        "ask none: Harborline Bank, Lantern Noodle Bar",
+      ],
+      [undefined, "ask none: Harborline Bank, Lantern Noodle Bar"],
+    ] as const)
+      expect(
+        name(
+          await turnConnection(
+            run(),
+            "ask the airline about my seat",
+            undefined,
+            {
+              catalog: lab,
+              timeout: 50,
+              ...(ask ? { ask } : {}),
+            },
+          ),
+        ),
+      ).toBe(expected);
+    // With only the bank connected, a request nothing connected fits: the
+    // routing question is asked with the bank and that one alone.
+    asked.length = 0;
     expect(
       name(
         await turnConnection(
-          run(),
-          "ask the airline about my seat",
+          companies([harborline]),
+          "get me dinner from a restaurant tonight",
+          undefined,
+          { catalog: lab, ask: choosing(lantern) },
+        ),
+      ),
+    ).toBe("offer topic: Lantern Noodle Bar");
+    expect(
+      JSON.parse(asked[0]!.prompt).companies.map(
+        (c: { origin: string; connected: boolean }) => [c.origin, c.connected],
+      ),
+    ).toEqual([
+      [harborline, true],
+      [lantern, false],
+    ]);
+    // The model says it is a note: no offer, and no Company is asked.
+    expect(
+      name(
+        await turnConnection(
+          companies([harborline]),
+          "get me dinner from a restaurant tonight",
           undefined,
           {
             catalog: lab,
+            ask: model(async () => '{"companies": [], "none": true}'),
           },
         ),
       ),
-    ).toBe("offer topic: Northwind Air");
-    // The User's own note, with only the bank connected: a restaurant
-    // budget asks nothing of a restaurant.
+    ).toBe("none");
+    // Without the model's word, the connected one's turn answers it.
+    expect(
+      name(
+        await turnConnection(
+          companies([harborline]),
+          "get me dinner from a restaurant tonight",
+          undefined,
+          { catalog: lab },
+        ),
+      ),
+    ).toBe("Harborline Bank");
+    // The User's own note, or a question about what they said, with the
+    // bank connected, which publishes budgets: a restaurant budget asks
+    // nothing of a restaurant, and the model isn't even asked.
+    asked.length = 0;
     for (const message of [
       "apunta que mi presupuesto mensual para restaurantes es de 300",
       "remember that my restaurant budget is 300 a month",
+      "quin era el meu pressupost per a restaurants?",
+      "c'était combien, mon budget restaurant ?",
     ])
       expect(
         name(
           await turnConnection(companies([harborline]), message, undefined, {
             catalog: lab,
+            ask: choosing(lantern),
           }),
         ),
-      ).toBe("offer topic: Lantern Noodle Bar");
+        message,
+      ).toBe("Harborline Bank");
+    expect(asked).toEqual([]);
     // Asked for by name, or with a connect command, it is connected.
     for (const message of [
       "what's on the menu at Lantern tonight?",
@@ -354,15 +423,10 @@ describe("the Company a message is for, among the lab's", () => {
       undefined,
       "ask none: Harborline Bank, Lantern Noodle Bar",
     ],
-    // No Company yet: the lab's that is named, the one a word for its
-    // kind points at offered, or nothing.
+    // No Company yet: the lab's that is named, or nothing. One a word for
+    // its kind points at is offered only on the model's word.
     ["what does Harborline offer?", [], undefined, "connect Harborline Bank"],
-    [
-      "what does the bank offer?",
-      [],
-      undefined,
-      "offer topic: Harborline Bank",
-    ],
+    ["what does the bank offer?", [], undefined, "ask none: "],
     ["hello", [], undefined, "ask none: "],
   ])(
     "%j with %j, the last turn at %s, by names and kinds: %s",
@@ -510,7 +574,7 @@ describe("the Company a message is for, among the lab's", () => {
       'A message that asks nothing of any company is answered {"companies": [], "none": true}',
     );
     expect(question!.system).toContain(
-      "A message that names a company, or asks something one of them would serve, is never one.",
+      "A message that names a company, or asks something one of them would serve, is never one; a word for what a company sells or does, in a note or a question about what the user said, asks nothing of it.",
     );
     // An empty list alone is unsure, as it always was: the User is asked.
     expect(
