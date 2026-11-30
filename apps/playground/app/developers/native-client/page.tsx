@@ -550,6 +550,19 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
+              30 November 2026, newest: the agent no longer declines a proposal
+              because a model read the person&apos;s message as wanting that. It
+              declines one only in place of new terms for the same change,
+              proposed in the same turn (&quot;no, better 25&quot;), and only
+              that decline carries <code>declinedBy</code>. Otherwise the
+              proposal waits, and the agent&apos;s message asks whether to
+              withdraw it, with two choices: <code>decline</code> and the new
+              answer kind <code>{"{ wait: ProposalRef }"}</code>, which leaves
+              it waiting. Send either back as it came. A typed &quot;yes&quot;
+              declines it, &quot;no&quot; keeps it, and any other message leaves
+              it waiting.
+            </p>
+            <p>
               30 November 2026, latest: a message that only asks whether one
               change the User asked for went through (&quot;did it go
               through?&quot;) can be answered by the agent from its own record

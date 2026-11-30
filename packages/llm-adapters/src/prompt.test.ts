@@ -147,7 +147,9 @@ describe("the model's instructions", () => {
     // number and the rest of that room left. The language rule's latest
     // message took the room the English-only examples left. Connecting
     // only a company the user asked for (`companies-tool.ts` holds it in
-    // code) took what four tightened voice and tool rules left.
+    // code) took what four tightened voice and tool rules left. The
+    // principle for a waiting change kept the room of the rule it took
+    // the place of.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
@@ -200,10 +202,11 @@ describe("the model's instructions", () => {
       // The agent's question about new terms follows the answer: the
       // answer asks nothing besides (the tool's result says so too).
       "or ask anything: the chat asks with the exact terms",
-      // A correction to waiting terms, in any wording: the terms don't
-      // wait for a yes that was never to them (`decline_proposal`, whose
-      // own checks hold the rest in code).
-      "When the user's words no longer match a change waiting for their approval, decline it or ask; never leave it waiting as if they still wanted it.",
+      // A waiting change stays through a message about something else;
+      // a correction to it is declined or asked about. Code holds the
+      // rest (`decline_proposal` declines only in place of new terms for
+      // the same change, and otherwise the agent asks the user).
+      "A message about something else leaves a waiting change as it is. Decline one only if the user says so or asks for other terms; if unsure, ask.",
     ])
       expect(tools).toContain(words);
   });

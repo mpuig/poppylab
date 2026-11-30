@@ -1444,6 +1444,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Cela demande à la fois Lantern Noodle Bar, Harborline Bank, Juniper Market et Fernwick Power & Light, et je travaille avec 3 entreprises au plus par demande, je ne l'ai donc envoyé nulle part. Demandez-le en plusieurs fois.",
     },
   ],
+  "waitButton": [
+    {
+      "ca": "Deixar en espera",
+      "en": "Leave it waiting",
+      "es": "Dejar en espera",
+      "fr": "Laisser en attente",
+    },
+  ],
   "waitingForYou": [
     {
       "ca": "T'espera",
@@ -1520,6 +1528,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Which company should I remove? This conversation is connected to Lantern Noodle Bar and Harborline Bank.",
       "es": "¿Qué empresa quito? Esta conversación está conectada a Lantern Noodle Bar y Harborline Bank.",
       "fr": "Quelle entreprise dois-je retirer ? Cette conversation est connectée à Lantern Noodle Bar et Harborline Bank.",
+    },
+  ],
+  "withdrawAsk": [
+    {
+      "ca": "No he retirat res. Retiro the $88.00 change at Lantern Noodle Bar, que encara espera la teva aprovació?",
+      "en": "I haven't withdrawn anything. Shall I withdraw the $88.00 change at Lantern Noodle Bar, which is still waiting for your approval?",
+      "es": "No he retirado nada. ¿Retiro the $88.00 change at Lantern Noodle Bar, que sigue esperando tu aprobación?",
+      "fr": "Je n'ai rien retiré. Je retire the $88.00 change at Lantern Noodle Bar, qui attend toujours votre approbation ?",
     },
   ],
   "writeAsk": [

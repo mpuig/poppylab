@@ -83,6 +83,9 @@ function parsed(written: string) {
     : undefined;
 }
 
+/** Whether three capitals are a currency's code ("USD"), not a word. */
+export const isCurrencyCode = (code: string) => CODES.has(code);
+
 /** A number as an amount is written, in hundredths of its unit. */
 export const hundredths = (written: string) => parsed(written)?.value;
 

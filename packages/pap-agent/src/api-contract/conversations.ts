@@ -48,6 +48,7 @@ export const answerInputSchema = z.union([
   z.strictObject({ message: answerMessageSchema }),
   z.strictObject({ approve: proposalRefInputSchema }),
   z.strictObject({ decline: proposalRefInputSchema }),
+  z.strictObject({ wait: proposalRefInputSchema }),
   z.strictObject({
     signin: z.strictObject({
       company: companyInputSchema,
