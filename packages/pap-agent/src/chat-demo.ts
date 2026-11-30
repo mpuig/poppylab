@@ -111,7 +111,17 @@ export async function demoReply(
       // the account and asks for one change with exact arguments. The
       // Company answers approval_required and holds it for the User.
       try {
-        const result = await tools[plan.call]!.execute(plan.args);
+        // A dish sold in packs (`x-poppy-pack`): the demo's examples count
+        // it as the menu lists it ("Add 2 pork gyoza", two of "Pork gyoza
+        // (6)"), so its count is in packs.
+        const tool = tools[plan.call]!;
+        const counted = Object.hasOwn(
+          (tool.schema.properties ?? {}) as object,
+          "user_counted",
+        );
+        const result = await tool.execute(
+          counted ? { ...plan.args, user_counted: "packs" } : plan.args,
+        );
         text = `Protocol demo (no LLM). ${demoChangeReply(plan, result, show)}`;
       } catch (error) {
         // The demo chose the arguments; when the Company's description

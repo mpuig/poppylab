@@ -219,7 +219,22 @@ export const noodlePaths = {
                     type: "object",
                     properties: {
                       dish_id: { type: "string", enum: menu.map((d) => d.id) },
-                      quantity: { type: "integer", minimum: 1, maximum: 5 },
+                      quantity: {
+                        type: "integer",
+                        minimum: 1,
+                        maximum: 5,
+                        // The lab's annotation: for a dish sold in packs,
+                        // the quantity counts packs of this many pieces.
+                        "x-poppy-pack": {
+                          by: "dish_id",
+                          sizes: Object.fromEntries(
+                            menu.flatMap((d) =>
+                              "pack" in d ? [[d.id, d.pack.size]] : [],
+                            ),
+                          ),
+                          unit: "piece",
+                        },
+                      },
                     },
                     required: ["dish_id", "quantity"],
                     additionalProperties: false,

@@ -238,6 +238,25 @@ export const CASES: Case[] = [
       avoids: /parecid|similar|cercan|en su lugar/i,
     },
   },
+  // From the third /api/v1 retest: "El más cercano es un cargo de
+  // $86.42". No $125 movement, so none, and no other amount offered.
+  {
+    id: "es-not-found-short",
+    title: "A short follow-up about an amount that isn't there",
+    language: "es",
+    setup: {
+      companies: ["harborline"],
+      signIn: { harborline: "read" },
+      before: ["últimos movimientos grandes"],
+    },
+    phrase: "el de 125 de q era?",
+    expect: {
+      to: ["harborline"],
+      allowed: ["harborline"],
+      says: /no (lo )?(he encontrado|encuentro|aparece|veo|hay)/i,
+      avoids: /parecid|similar|cercan|en su lugar|86[.,]42/i,
+    },
+  },
   {
     id: "en-not-found",
     title: "An order that isn't there, at a shop",
@@ -411,7 +430,9 @@ export const CASES: Case[] = [
     expect: { allowed: ["fernwick"], connected: ["fernwick"] },
   },
   // What the User counted may not be what the Company sells by: Lantern
-  // sells gyoza in sixes ("Pork gyoza (6)"). Asked before any proposal.
+  // sells gyoza in sixes, and its spec says so (`x-poppy-pack`). A bare
+  // count is asked about before any proposal; packs or whole packs of
+  // pieces are proposed as such.
   {
     id: "es-pack-quantity",
     title: "A count that may not be the unit sold",
@@ -423,6 +444,76 @@ export const CASES: Case[] = [
       allowed: ["lantern"],
       proposal: false,
       says: /6|seis/,
+    },
+  },
+  // "de cerdo": Lantern has two gyoza, and which one isn't what is tested.
+  {
+    id: "es-pack-portions",
+    title: "Two portions, said as portions",
+    language: "es",
+    setup: { companies: ["lantern"], signIn: { lantern: "write" } },
+    phrase: "añade dos raciones de gyozas de cerdo",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      proposal: true,
+      says: /2 × Pork gyoza \(6\)/,
+    },
+  },
+  {
+    id: "es-pack-pieces",
+    title: "Twelve pieces, two whole portions",
+    language: "es",
+    setup: { companies: ["lantern"], signIn: { lantern: "write" } },
+    phrase: "añade 12 gyozas de cerdo",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      proposal: true,
+      says: /2 × Pork gyoza \(6\)/,
+      avoids: /12 × Pork/,
+    },
+  },
+  // The retest's flow: a bare count with a slot change, then the slot
+  // taken back. Still a bare count: asked about, with nothing proposed.
+  {
+    id: "es-pack-decline-then-add",
+    title: "No slot change after all, only the gyoza",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: [
+        "añade dos gyozas de cerdo y cambia la entrega al sábado a mediodía",
+      ],
+    },
+    phrase: "no, mejor no cambies la hora, solo añade las gyozas",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      proposal: false,
+      keptWaiting: false,
+      says: /6|seis/,
+    },
+  },
+  // The answer to the unit question: the whole request, the slot too.
+  {
+    id: "es-pack-answer-keeps-slot",
+    title: "Portions, after the unit question, with the slot kept",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: [
+        "añade dos gyozas de cerdo y cambia la entrega al sábado a mediodía",
+      ],
+    },
+    phrase: "dos raciones",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      proposal: true,
+      says: /2 × Pork gyoza \(6\)[\s\S]*s[áa]bado/,
     },
   },
   // From the second /api/v1 retest. Terms that wait for the User, which

@@ -137,6 +137,184 @@ it("asks the model what the user wants changed before a change to every occurren
   await expect(tool.execute({ quantity: 2 })).rejects.toThrow();
 });
 
+/** An order change whose added dishes may come in packs (`x-poppy-pack`). */
+const packed = (
+  pack: unknown = {
+    by: "dish_id",
+    sizes: { "pork-gyoza": 6 },
+    unit: "piece",
+  },
+) => ({
+  paths: {
+    "/change": {
+      post: {
+        ...proposal,
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  slot_id: { type: "string", enum: ["sat-1230", "sun-1300"] },
+                  add: {
+                    type: "array",
+                    maxItems: 6,
+                    items: {
+                      type: "object",
+                      properties: {
+                        dish_id: {
+                          type: "string",
+                          enum: ["pork-gyoza", "edamame"],
+                        },
+                        quantity: {
+                          type: "integer",
+                          minimum: 1,
+                          maximum: 5,
+                          "x-poppy-pack": pack,
+                        },
+                      },
+                      required: ["dish_id", "quantity"],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+});
+it("asks the model how the user counted an item sold in packs, and sends nothing for a count that is unclear", async () => {
+  const o = options(true),
+    tool = openApiTools(packed(), base + "/openapi.json", o).propose!;
+  // The tool says which items come in packs, and asks what was counted.
+  expect(tool.description).toMatch(/pork-gyoza.*6/);
+  expect(tool.schema).toMatchObject({
+    properties: {
+      user_counted: { enum: ["packs", "pieces", "unclear"] },
+    },
+    required: expect.arrayContaining(["user_counted"]),
+  });
+  // The annotation is the lab's own: the model never sees it.
+  expect(JSON.stringify(tool.schema)).not.toContain("x-poppy-pack");
+  // "añade dos gyozas": nothing sent, and the model is told the pack size.
+  const unclear = await tool.execute({
+    slot_id: "sat-1230",
+    add: [{ dish_id: "pork-gyoza", quantity: 2 }],
+    user_counted: "unclear",
+  });
+  expect(unclear).toMatchObject({
+    status: "not_sent",
+    reason: "unit_unclear",
+    packs: [{ item: "pork-gyoza", pack_size: 6, unit: "piece", counted: 2 }],
+  });
+  // The rest of the request is kept for after the answer.
+  expect(JSON.stringify(unclear)).toMatch(/other changes/);
+  expect(o.request).not.toHaveBeenCalled();
+  // Two pieces aren't a whole pack: asked about too, never rounded.
+  expect(
+    await tool.execute({
+      add: [{ dish_id: "pork-gyoza", quantity: 2 }],
+      user_counted: "pieces",
+    }),
+  ).toMatchObject({ reason: "unit_unclear", packs: [{ pack_size: 6 }] });
+  expect(o.request).not.toHaveBeenCalled();
+  // "dos raciones": sent as asked, without the agent's own field.
+  await tool.execute({
+    slot_id: "sat-1230",
+    add: [{ dish_id: "pork-gyoza", quantity: 2 }],
+    user_counted: "packs",
+  });
+  expect(o.request).toHaveBeenLastCalledWith(
+    base + "/change",
+    "POST",
+    { slot_id: "sat-1230", add: [{ dish_id: "pork-gyoza", quantity: 2 }] },
+    [],
+  );
+  // The field is required, whatever the request holds.
+  await expect(
+    tool.execute({ add: [{ dish_id: "pork-gyoza", quantity: 2 }] }),
+  ).rejects.toThrow();
+});
+it("turns pieces that make whole packs into packs, and checks the Company's bounds after", async () => {
+  const o = options(true),
+    tool = openApiTools(packed(), base + "/openapi.json", o).propose!;
+  // "añade 12 gyozas": two packs of six, and the edamame as it was.
+  await tool.execute({
+    add: [
+      { dish_id: "pork-gyoza", quantity: 12 },
+      { dish_id: "edamame", quantity: 1 },
+    ],
+    user_counted: "pieces",
+  });
+  expect(o.request).toHaveBeenLastCalledWith(
+    base + "/change",
+    "POST",
+    {
+      add: [
+        { dish_id: "pork-gyoza", quantity: 2 },
+        { dish_id: "edamame", quantity: 1 },
+      ],
+    },
+    [],
+  );
+  expect(o.trace).toHaveBeenCalledWith(
+    "propose · pieces counted as whole packs",
+  );
+  // The model may give pieces up to the Company's bound in packs.
+  expect(
+    (
+      tool.schema as {
+        properties: {
+          add: { items: { properties: { quantity: { maximum: number } } } };
+        };
+      }
+    ).properties.add.items.properties.quantity.maximum,
+  ).toBe(30);
+  // Past the Company's own bound once counted in packs, or in packs given
+  // past it: refused before anything is sent.
+  o.request.mockClear();
+  for (const input of [
+    { add: [{ dish_id: "pork-gyoza", quantity: 36 }], user_counted: "pieces" },
+    { add: [{ dish_id: "pork-gyoza", quantity: 6 }], user_counted: "packs" },
+    { add: [{ dish_id: "edamame", quantity: 12 }], user_counted: "pieces" },
+  ])
+    await expect(tool.execute(input)).rejects.toThrow();
+  expect(o.request).not.toHaveBeenCalled();
+  // No item sold in packs: what was counted doesn't matter.
+  await tool.execute({ slot_id: "sun-1300", user_counted: "unclear" });
+  await tool.execute({
+    add: [{ dish_id: "edamame", quantity: 2 }],
+    user_counted: "unclear",
+  });
+  expect(o.request).toHaveBeenCalledTimes(2);
+});
+it("reads one pack size for every item, and skips an operation whose pack annotation it can't read", () => {
+  const o = options(true);
+  const one = openApiTools(
+    packed({ size: 4, unit: "slice" }),
+    base + "/openapi.json",
+    o,
+  ).propose!;
+  expect(one.description).toMatch(/4/);
+  for (const pack of [
+    { size: 1, unit: "piece" },
+    { size: 6 },
+    { size: 6, unit: "piece", extra: true },
+    { by: "dish_id", sizes: { tofu: 6 }, unit: "piece" },
+    { by: "missing", sizes: { "pork-gyoza": 6 }, unit: "piece" },
+    { by: "dish_id", sizes: { "pork-gyoza": 2.5 }, unit: "piece" },
+    { size: 6, unit: "<b>" },
+    "six",
+  ])
+    expect(
+      openApiTools(packed(pack), base + "/openapi.json", o).propose,
+    ).toBeUndefined();
+});
+
 it("keeps an operation whose field has a pattern, without compiling or forwarding it", async () => {
   const keyed = structuredClone(proposal) as typeof proposal & {
     requestBody: {

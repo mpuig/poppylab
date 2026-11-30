@@ -118,6 +118,7 @@ const rules: Rule[] = [
         args: {
           order_id: "ord_LNB1001",
           add: [{ dish_id: "matcha-ice", quantity: 1 }],
+          user_counted: "packs",
         },
       },
     ],

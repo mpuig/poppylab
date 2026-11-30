@@ -1,9 +1,23 @@
-/** Lantern's fictional menu, delivery slots and test customers. */
+/**
+ * Lantern's fictional menu, delivery slots and test customers. A dish
+ * sold in packs says how many pieces one holds (`pack`): its quantity
+ * counts packs, and the API says so (`x-poppy-pack`).
+ */
 export const menu = [
   { id: "shoyu-ramen", name: "Shoyu ramen", price_cents: 1450 },
   { id: "miso-ramen", name: "Miso vegetable ramen", price_cents: 1350 },
-  { id: "pork-gyoza", name: "Pork gyoza (6)", price_cents: 800 },
-  { id: "veg-gyoza", name: "Vegetable gyoza (6)", price_cents: 750 },
+  {
+    id: "pork-gyoza",
+    name: "Pork gyoza (6)",
+    price_cents: 800,
+    pack: { size: 6, unit: "piece" },
+  },
+  {
+    id: "veg-gyoza",
+    name: "Vegetable gyoza (6)",
+    price_cents: 750,
+    pack: { size: 6, unit: "piece" },
+  },
   { id: "edamame", name: "Salted edamame", price_cents: 500 },
   { id: "matcha-ice", name: "Matcha ice cream", price_cents: 600 },
 ] as const;

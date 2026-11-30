@@ -91,8 +91,10 @@ describe("the model's instructions", () => {
   });
 
   it("never give something else in place of what was asked for", () => {
+    // "el de 125 de q era?", with no $125 movement: never "the closest is
+    // a charge of $86.42". A wider search only where a tool does one.
     expect(TOOL_USE.join(" ")).toContain(
-      "If what was asked for isn't there, say so and offer to look further; never pass off something else as it.",
+      "When nothing matches what the user named (an amount, a date, a name), say so plainly and offer nothing else in its place. Offer a wider search only if a tool can do it.",
     );
   });
 
@@ -101,6 +103,8 @@ describe("the model's instructions", () => {
     // whose details stay in record_outcome's description. The rule for
     // terms the user's words no longer match was made room for by
     // tightening others, and decline_proposal's description holds when.
+    // The rule for what matches nothing took the room the pack rule and
+    // the broader-change example left, now that code backs both.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
@@ -146,10 +150,10 @@ describe("the model's instructions", () => {
       "If the only change is broader than asked",
       "ask before any permission or proposal",
       "A declined proposal is settled",
-      // What the user counted may not be what the Company sells by: a
-      // pack, a portion or a box, as an item's name can say ("(6)").
-      "so too for a count that may not be the unit the Company sells (a pack, portion or box)",
-      '"2 packs of 6, or 2 pieces?"',
+      // What the user counted may not be what the Company sells by. The
+      // tool's own field asks it (`x-poppy-pack`), and a count that may
+      // be either is never sent: the rule only says what the field means.
+      "user_counted is what the user's own words counted: a bare count is unclear.",
       // The agent's question about new terms follows the answer: the
       // answer asks nothing besides (the tool's result says so too).
       "or ask anything: the chat asks with the exact terms",

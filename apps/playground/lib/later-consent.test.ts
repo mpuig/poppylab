@@ -184,6 +184,7 @@ const change = async (tools: Tools) => {
     order_id: "ord_LNB1001",
     slot_id: "sun-1300",
     add: [{ dish_id: "matcha-ice", quantity: 1 }],
+    user_counted: "packs",
   });
 };
 
@@ -340,6 +341,7 @@ describe("a change permission given after the sign-in, in Spanish", () => {
       await tools.change_order!.execute({
         order_id: "ord_LNB1001",
         add: [{ dish_id: "matcha-ice", quantity: 1 }],
+        user_counted: "packs",
       });
       return "Lantern Noodle Bar tiene listo el cambio.";
     });
