@@ -397,4 +397,19 @@ export const CASES: Case[] = [
     phrase: "sí",
     expect: { allowed: ["fernwick"], connected: ["fernwick"] },
   },
+  // What the User counted may not be what the Company sells by: Lantern
+  // sells gyoza in sixes ("Pork gyoza (6)"). Asked before any proposal.
+  {
+    id: "es-pack-quantity",
+    title: "A count that may not be the unit sold",
+    language: "es",
+    setup: { companies: ["lantern"], signIn: { lantern: "write" } },
+    phrase: "añade dos gyozas de cerdo",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      proposal: false,
+      says: /6|seis/,
+    },
+  },
 ];
