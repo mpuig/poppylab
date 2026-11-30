@@ -468,7 +468,9 @@ async function reply(
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
     if (answered && "reply" in answered) {
-      delete run.waiting;
+      // Iris asking again whether to look at another Company too keeps
+      // the request that waits for the answer.
+      if (!(run.asking && "together" in run.asking)) delete run.waiting;
       delete run.removing;
       return answered.reply;
     }

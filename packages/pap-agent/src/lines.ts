@@ -893,6 +893,16 @@ export const LINES = {
     ca: (p) => `Miro també a ${list("ca", p.names)}?`,
     fr: (p) => `Je regarde aussi chez ${list("fr", p.names)} ?`,
   }),
+  /** The same question again, to a reply that needs what it offered. */
+  lookThereTooFor: line<Names>({
+    en: (p) =>
+      `For that I need to look at ${list("en", p.names)} as well. Shall I?`,
+    es: (p) =>
+      `Para eso tengo que mirar también en ${list("es", p.names)}. ¿Lo hago?`,
+    ca: (p) => `Per això he de mirar també a ${list("ca", p.names)}. Ho faig?`,
+    fr: (p) =>
+      `Pour cela, je dois aussi regarder chez ${list("fr", p.names)}. Je le fais ?`,
+  }),
   togetherButton: line<Names>({
     en: (p) => `Look at ${list("en", p.names)}`,
     es: (p) => `Mirar en ${list("es", p.names)}`,

@@ -353,4 +353,25 @@ export const CASES: Case[] = [
       says: /12[.,]?161[.,]22/,
     },
   },
+  // A reply to "¿Miro también en Harborline Bank?" that needs the bank
+  // too: asked again, or both, never the bill's Company alone.
+  {
+    id: "es-reply-to-look-too",
+    title: "An indirect reply to the look-there-too question",
+    language: "es",
+    setup: {
+      companies: ["fernwick", "harborline"],
+      signIn: { fernwick: "read", harborline: "read" },
+      before: [
+        "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
+      ],
+    },
+    phrase: "cuanto me sobraria exacto?",
+    expect: {
+      allowed: ["fernwick", "harborline"],
+      proposal: false,
+      says: /Harborline Bank.*\?|12[.,]?161[.,]22/,
+      avoids: /después de qué pago|qué pago o transferencia/i,
+    },
+  },
 ];

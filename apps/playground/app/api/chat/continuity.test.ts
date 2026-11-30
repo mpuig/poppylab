@@ -245,6 +245,63 @@ describe("a change the User approved in words", () => {
   });
 });
 
+describe("a reply to Iris asking whether to look at another Company too", () => {
+  const message =
+    "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada";
+  /** The model chose the bill's Company alone; the bank's words are in it. */
+  async function asked() {
+    const run = await conversation(power, bank);
+    run.connections[0]!.company!.document.apis![0]!.description =
+      "Electricity bills, usage and meter readings";
+    run.connections[1]!.company!.document.apis![0]!.description =
+      "Accounts, balances, checking and savings, transfers and bill payments";
+    await seedRun("c".repeat(43), id, run);
+    choose.mockResolvedValue(power);
+    const question = await say(message);
+    expect(question.answer.text).toBe("¿Miro también en Harborline Bank?");
+    return run;
+  }
+  const sentTo = (origin: string) =>
+    transport.mock.calls.filter(
+      ([url]) => new URL(url).origin === origin && /\/api\//.test(url),
+    );
+
+  it("asks again, briefly, when the reply needs what it offered, and never becomes a turn at one", async () => {
+    await asked();
+    transport.mockClear();
+    const reply = await say("cuanto me sobraria exacto?");
+    expect(reply.answer).toMatchObject({
+      mode: "own",
+      text: "Para eso tengo que mirar también en Harborline Bank. ¿Lo hago?",
+      choices: [
+        { answer: { together: [bank, power] } },
+        { answer: { company: power } },
+      ],
+    });
+    expect(model).not.toHaveBeenCalled();
+    expect(sentTo(bank)).toEqual([]);
+    expect(sentTo(power)).toEqual([]);
+    // "sí": the request that waited, with the reply, at both.
+    model.mockResolvedValueOnce("Te sobrarían 12.161,22 USD.");
+    const yes = await say("sí");
+    expect(yes.answer.using.map((c: { name: string }) => c.name)).toEqual([
+      "Harborline Bank",
+      "Fernwick Power & Light",
+    ]);
+    expect(given().turns.at(-1)!.content).toBe(
+      `${message}\ncuanto me sobraria exacto?`,
+    );
+  });
+
+  it("leaves it for a new request, as before", async () => {
+    await asked();
+    choose.mockResolvedValue(bank);
+    model.mockResolvedValueOnce("Tienes 12.345,00 USD.");
+    const other = await say("¿cuál es mi saldo de ahorros?");
+    expect(other.answer.mode).not.toBe("own");
+  });
+});
+
 describe("a follow-up to a task across two Companies", () => {
   /** The bill and the balance read together, as the retest had it. */
   async function readTogether() {

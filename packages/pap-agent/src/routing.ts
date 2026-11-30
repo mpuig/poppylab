@@ -471,13 +471,22 @@ const justAsked = (run: Pick<Run, "transcript">) =>
  * "qué tengo pendiente?", "hola" or "cuéntame un chiste" ask anew: the
  * last turn's Company is a hint, not enough for them.
  */
-const followsOn = (message: string, run: Pick<Run, "transcript">) => {
+const followsOn = (message: string, run: Pick<Run, "transcript">) =>
+  pointsBack(message) ||
+  (plain(message).split(" ").filter(Boolean).length <= 4 &&
+    !QUESTION.test(message) &&
+    justAsked(run));
+
+/**
+ * A few words that go on from what was just asked by pointing back at it
+ * or adding to it ("¿y cuánto me sobraría?", "how much is left?"): no new
+ * request of their own.
+ */
+export const pointsBack = (message: string) => {
   const words = plain(message).split(" ").filter(Boolean);
   return (
     words.length <= 4 &&
-    (ADDS.has(words[0] ?? "") ||
-      words.some((word) => BACK.has(word)) ||
-      (!QUESTION.test(message) && justAsked(run)))
+    (ADDS.has(words[0] ?? "") || words.some((word) => BACK.has(word)))
   );
 };
 

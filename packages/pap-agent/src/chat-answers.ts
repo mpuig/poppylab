@@ -37,7 +37,8 @@ import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import type { Connection, Run } from "./runtime";
-import { recordAsked } from "./transcript";
+import { pointsBack } from "./routing";
+import { recordAsked, recordOwn } from "./transcript";
 import {
   acknowledgement,
   SAYS_CONNECT,
@@ -388,7 +389,8 @@ async function answerOpen(
     return undefined;
   }
   if (open && "together" in open) {
-    // "sí": there too; "no": only where the model chose. Any other words
+    // "sí": there too; "no": only where the model chose. A reply that
+    // needs what the question offered is asked it again; any other words
     // drop the question, and the request with it (`chooseCompany`).
     const answer = yesOrNo(written);
     if (answer === "yes")
@@ -397,6 +399,7 @@ async function answerOpen(
       turn.together = [open.together.at];
       saidNoTo(run, open.together.also);
     }
+    if (!answer) return askTogetherAgain(turn, open.together, written, said);
     return undefined;
   }
   if (open && "connect" in open) {
@@ -427,6 +430,42 @@ async function answerOpen(
     return undefined;
   }
   return undefined;
+}
+
+/**
+ * A reply to "Shall I look at Harborline Bank as well?" that isn't a yes
+ * or a no but goes on from the request that waits ("¿y cuánto me sobraría
+ * exacto?"): it needs what the question offered as much as the request
+ * did. It is never asked of the chosen Company alone, and never of the
+ * others on its words alone, which never add a Company: the question is
+ * asked again, briefly, and the reply waits with the request. Any other
+ * reply is a new request, and the question goes.
+ */
+function askTogetherAgain(
+  turn: HeldTurn,
+  open: Extract<Asking, { together: unknown }>["together"],
+  written: string,
+  said: string,
+): Answered {
+  const { conversation: run, catalog } = turn;
+  const at = connectionAt(run, open.at);
+  const also = open.also.flatMap((origin) => connectionAt(run, origin) ?? []);
+  const waiting = run.waiting;
+  if (!at || !also.length || !waiting) return undefined;
+  if (!pointsBack(written)) return undefined;
+  const words = say(languageOf(run), "lookThereTooFor", {
+    names: also.map(companyName),
+  });
+  // The request as the model will be asked it, once the User says.
+  run.waiting = `${waiting}\n${written}`.slice(0, 4000);
+  run.asking = { together: open };
+  recordOwn(run, undefined, said, words, false);
+  return {
+    reply: ownAnswer(turn, words, [
+      choice(run, { together: [...open.also, open.at] }, catalog),
+      choice(run, { company: open.at }, catalog),
+    ]),
+  };
 }
 
 /**
@@ -476,6 +515,15 @@ export function withoutModel(
     )
       return true;
   if (open && "resume" in open && yesOrNo(written) === "no") return true;
+  // Whether to look at another Company too, asked again (`askTogetherAgain`).
+  if (
+    open &&
+    "together" in open &&
+    !!run.waiting &&
+    !yesOrNo(written) &&
+    pointsBack(written)
+  )
+    return true;
   // Whether to connect a Company that isn't connected: a no, or a yes with
   // no request waiting, needs no model.
   if (open && "connect" in open && !connectionAt(run, open.connect.company)) {

@@ -528,6 +528,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je regarde aussi chez Lantern Noodle Bar et Harborline Bank ?",
     },
   ],
+  "lookThereTooFor": [
+    {
+      "ca": "Per això he de mirar també a Lantern Noodle Bar i Harborline Bank. Ho faig?",
+      "en": "For that I need to look at Lantern Noodle Bar and Harborline Bank as well. Shall I?",
+      "es": "Para eso tengo que mirar también en Lantern Noodle Bar y Harborline Bank. ¿Lo hago?",
+      "fr": "Pour cela, je dois aussi regarder chez Lantern Noodle Bar et Harborline Bank. Je le fais ?",
+    },
+  ],
   "needsTwo": [
     {
       "ca": "Això necessita dues empreses: Fernwick Power & Light, on llegeixo la teva factura, i Harborline Bank, on proposo el pagament. Fernwick Power & Light encara no és en aquesta conversa. Connecta-la, inicia sessió a totes dues i torna a preguntar. No he enviat res a cap empresa.",
