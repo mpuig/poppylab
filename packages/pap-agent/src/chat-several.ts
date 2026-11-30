@@ -9,7 +9,7 @@ import { demoPayBill } from "./demo-pay-bill";
 import { modelProvider } from "./free-model";
 import { readable } from "./demo-text";
 import { offeredTools } from "./routing";
-import { connect, type Connection } from "./runtime";
+import { connect, type Connection, type Operation } from "./runtime";
 import {
   modelTools,
   newParts,
@@ -23,7 +23,7 @@ import {
 import { recordTurn, turnAccounts } from "./transcript";
 import { withoutTerms } from "./approval-question";
 import { askAfter } from "./chat-answers";
-import { before, freshProposals } from "./chat-decisions";
+import { answerWithState, before, freshProposals } from "./chat-decisions";
 import {
   companiesNow,
   turnAddressed,
@@ -33,7 +33,11 @@ import {
 import { languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
-import { operationsNote, operationTermsTool } from "./operation-note";
+import {
+  operationsNote,
+  operationTermsTool,
+  waitingReminder,
+} from "./operation-note";
 import { ProposalsFull } from "./operation-store";
 import { boundHistory, watched, withMemory } from "./session-memory";
 import { spokenText } from "./spoken";
@@ -109,7 +113,7 @@ export async function severalTurn(
     const end = done.at === "biller" ? biller : bank;
     scope.connection = end.connection;
     scope.knewLost = end.knewLost;
-    return severalAnswer(turn, end.connection, done.text, calls, true);
+    return severalAnswer(turn, end.connection, done.text, calls, true, []);
   }
   scope.stage = "provider";
   const offered = modelTools(parts, tools);
@@ -118,6 +122,8 @@ export async function severalTurn(
       `Offered the model ${Object.keys(part.tools).length - count} of ${part.ref.name}'s ${Object.keys(part.tools).length} tools · at most ${SEVERAL_LIMITS.tools} in a turn with several Companies`,
     );
   if (scope.did.before) turn.stream?.line(scope.did.before);
+  // The changes whose terms the model read with `operation_terms`.
+  const read: Array<{ connection: Connection; op: Operation }> = [];
   // Whether the model said or did anything: a turn that did is never
   // asked again (`withMemory`).
   const ran = { any: false };
@@ -146,11 +152,15 @@ export async function severalTurn(
           parts.map((part) => part.connection),
           context,
         ),
+        (told) => read.push(...told),
       );
+      // What waits for the User, said again next to their message.
+      const waiting = waitingReminder(parts.map((part) => part.connection));
       return runModel(
         modelProvider(provider),
         [
           ...context.map(({ role, content }) => ({ role, content })),
+          ...(waiting ? [{ role: "user" as const, content: waiting }] : []),
           { role: "user", content: turn.asked },
         ],
         watched(
@@ -202,7 +212,7 @@ export async function severalTurn(
     scope.failure = stop.full;
     throw stop.full.error;
   }
-  return severalAnswer(turn, at, text, calls, false);
+  return severalAnswer(turn, at, text, calls, false, read);
 }
 
 /**
@@ -217,6 +227,8 @@ function severalAnswer(
   answered: string,
   calls: Call[],
   demo: boolean,
+  /** The changes whose terms the model read (`operationTermsTool`). */
+  read: ReadonlyArray<{ connection: Connection; op: Operation }>,
 ) {
   const { scope, conversation } = turn;
   // The question about the proposals the turn brought says their terms,
@@ -224,10 +236,17 @@ function severalAnswer(
   const fresh = demo
     ? []
     : freshProposals(conversation, scope.before ?? before(conversation));
-  const text = fresh.length
-    ? withoutTerms(answered, fresh, languageOf(conversation)) ||
-      say(languageOf(conversation), "changeReady")
-    : answered;
+  // The state of what waits, from the agent's record, after an answer
+  // that read its terms; and the model's copy of a turn that proposed.
+  const { text, told } = answerWithState(
+    fresh.length
+      ? withoutTerms(answered, fresh, languageOf(conversation)) ||
+          say(languageOf(conversation), "changeReady")
+      : answered,
+    read,
+    fresh,
+    languageOf(conversation),
+  );
   const { parts, trace } = scope;
   const exact = calls.length
     ? JSON.stringify(calls).slice(0, 20000)
@@ -244,6 +263,7 @@ function severalAnswer(
     data: exact,
     context: scope.context,
     typed: turn.typed,
+    told,
   });
   boundHistory(conversation);
   // What waits for the User now, asked in the agent's own words: a

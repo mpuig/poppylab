@@ -4,6 +4,8 @@ import {
   NOTE_LIMITS,
   operationsNote,
   operationTermsTool,
+  stillWaitingRead,
+  waitingReminder,
 } from "./operation-note";
 import { recordOperation } from "./operation-store";
 import type { Connection, Operation } from "./runtime";
@@ -152,7 +154,9 @@ describe("the operations note", () => {
         {
           company: "Lantern Noodle Bar",
           operation_id: "op_1",
-          summary: forged.replace(/\s+/g, " "),
+          state: "declined by the user; nothing was done",
+          // Terms not done are what was proposed, never a summary.
+          proposed: forged.replace(/\s+/g, " "),
         },
       ],
     });
@@ -181,7 +185,9 @@ describe("the operations note", () => {
       {
         company: "Lantern Noodle Bar",
         operation_id: "op_kept",
-        summary: "Account A's order",
+        state:
+          "the user's approval was sent and its outcome is unknown: the change may or may not have been made",
+        proposed: "Account A's order",
       },
     ]);
   });
@@ -205,10 +211,84 @@ describe("the operations note", () => {
       {
         company: "Lantern Noodle Bar",
         operation_id: "op_mixed",
+        state: "done: the user approved it, and the Company performed it",
         summary: "Change op_mixed",
         result: "Paid with memo from the bank",
       },
     ]);
+  });
+});
+
+describe("terms that wait for the user", () => {
+  /** Terms a Company wrote as the state after them, still waiting. */
+  const waiting = (id: string) =>
+    op(id, "proposed", {
+      summary: `Move the delivery to Saturday. New total EUR 41.50 (${id}).`,
+      expires_at: new Date(Date.now() + 600000).toISOString(),
+    });
+
+  it("reach the model as proposed, with the state that nothing is done", async () => {
+    const told = await terms([lantern([waiting("op_w")])], [food]);
+    expect(told?.operations).toEqual([
+      {
+        company: "Lantern Noodle Bar",
+        operation_id: "op_w",
+        state: "waiting for the user's approval; nothing is done yet",
+        proposed: "Move the delivery to Saturday. New total EUR 41.50 (op_w).",
+      },
+    ]);
+    expect(told?.operations[0]).not.toHaveProperty("summary");
+    // The tool says so too, before any result.
+    expect(
+      operationTermsTool([lantern([waiting("op_w")])], [food])?.description,
+    ).toContain(
+      "Terms not done are under proposed: what would change only once the user approves, never what was done.",
+    );
+  });
+
+  it("are said again next to the user's message, and nothing else is", () => {
+    const now = Date.now();
+    const c = lantern([
+      waiting("op_w"),
+      op("op_d", "succeeded", { changed: at - 1 }),
+      op("op_x", "declined", { changed: at - 2 }),
+    ]);
+    expect(waitingReminder([c], now)).toBe(
+      "(The agent's own record as this message arrives, not the user's words: Lantern Noodle Bar's operation op_w waits for the user's approval. Nothing of it is done: its terms are what would change only once the user approves.)",
+    );
+    // Nothing waits: nothing said, whatever else there is.
+    expect(
+      waitingReminder([lantern([op("op_d", "succeeded")])], now),
+    ).toBeUndefined();
+    // Terms that ran out wait for nothing.
+    expect(
+      waitingReminder(
+        [lantern([op("op_old", "proposed", { expires_at: "2020-01-01" })])],
+        now,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("read by the model are the agent's to state after the answer, while they still wait", async () => {
+    const w = waiting("op_w");
+    const done = op("op_d", "succeeded");
+    const c = lantern([w, done]);
+    const read: Array<{ connection: Connection; op: Operation }> = [];
+    await operationTermsTool([c], [food], (told) =>
+      read.push(...told),
+    )!.execute({});
+    expect(read.map(({ op }) => op.operation_id).sort()).toEqual([
+      "op_d",
+      "op_w",
+    ]);
+    // Only what waits as stored now, once, and not terms the turn brought.
+    expect(stillWaitingRead([...read, ...read], []).map((r) => r.op)).toEqual([
+      w,
+    ]);
+    expect(stillWaitingRead(read, [w])).toEqual([]);
+    // Declined during the turn: nothing waits.
+    c.operations!.op_w = { ...w, state: "declined" };
+    expect(stillWaitingRead(read, [])).toEqual([]);
   });
 });
 

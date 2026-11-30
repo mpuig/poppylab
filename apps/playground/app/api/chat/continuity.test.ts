@@ -324,6 +324,7 @@ describe("a change the User approved in words", () => {
         {
           company: "Lantern Noodle Bar",
           operation_id: "op_1",
+          state: "done: the user approved it, and the Company performed it",
           summary: plainSummary,
           result: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
         },
@@ -353,6 +354,126 @@ describe("a change the User approved in words", () => {
       "done: the user approved it, and the Company performed it",
     );
   });
+});
+
+describe("a change that waits for the User", () => {
+  const cases = [
+    {
+      language: "es",
+      ask: "añade otro helado a mi pedido y cámbialo al sábado",
+      words: "vale, apruébalo",
+      later: "¿y cómo ha quedado el pedido?",
+      yes: "sí",
+      line: /\n\nEl cambio de \$55\.00 en Lantern Noodle Bar aún espera tu aprobación: no se ha hecho nada\.$/,
+    },
+    {
+      language: "en",
+      ask: "add one more ice cream to my order",
+      words: "fine, approve it",
+      later: "so what's different now?",
+      yes: "yes",
+      line: /\n\nThe \$55\.00 change at Lantern Noodle Bar still waits for your approval: nothing has been done yet\.$/,
+    },
+  ] as const;
+
+  /**
+   * The model asks first, so words that approve find nothing to approve
+   * and go to it; it proposes then, and says it as if it were done.
+   */
+  async function proposedAfterWords(c: (typeof cases)[number]) {
+    const run = await conversation(food);
+    run.language = c.language;
+    await seedRun("c".repeat(43), id, run);
+    model.mockResolvedValueOnce("¿Lo añado?");
+    await say(c.ask);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "matcha-ice" });
+        return "Approved and done.";
+      },
+    );
+    const proposed = await say(c.words);
+    expect(proposed.answer.operations[0]).toMatchObject({ state: "proposed" });
+    expect(proposed.answer.question.choices.length).toBeGreaterThan(0);
+  }
+  /** A later turn whose model reads the terms and tells them as done. */
+  const toldAsDone = async (later: string) => {
+    let read: unknown;
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        read = await tools.operation_terms!.execute({});
+        return "Now you have 3 ice creams, and the total went up to $55.";
+      },
+    );
+    const answer = await say(later);
+    return { answer: answer.answer, read };
+  };
+
+  it.each(cases)(
+    "is never presented as done: its terms come as proposed, its state next to the message, and the agent's own word after the answer ($language)",
+    async (c) => {
+      await proposedAfterWords(c);
+      const { answer, read } = await toldAsDone(c.later);
+      const { turns } = given();
+      // The turn that proposed reads, to the model, as terms put to the
+      // User, whatever its answer said.
+      expect(turns.at(-3)).toEqual({
+        role: "assistant",
+        content: expect.stringMatching(
+          /\(The agent then asked the user to approve the proposed terms\. Nothing was done in this turn\.\)$/,
+        ),
+      });
+      // What waits is said again right before the User's message.
+      expect(turns.at(-2)!.content).toMatch(
+        /^\(The agent's own record as this message arrives, not the user's words: Lantern Noodle Bar's operation op_1 waits for the user's approval\. Nothing of it is done/,
+      );
+      expect(turns.at(-1)!.content).toBe(c.later);
+      // The Company's words for the terms are what was proposed.
+      expect(read).toMatchObject({
+        operations: [
+          {
+            operation_id: "op_1",
+            state: "waiting for the user's approval; nothing is done yet",
+            proposed: plainSummary,
+          },
+        ],
+      });
+      expect(
+        (read as { operations: object[] }).operations[0],
+      ).not.toHaveProperty("summary");
+      // Whatever the model said, the User reads the state from the agent.
+      expect(answer.text).toMatch(c.line);
+      expect(answer.operations[0]).toMatchObject({ state: "proposed" });
+      // And the model's copy of the answer keeps it, for the next turn.
+      model.mockResolvedValueOnce("Ok.");
+      await say(c.later);
+      expect(given().turns.at(-3)!.content).toMatch(c.line);
+    },
+  );
+
+  it.each(cases)(
+    "gets no word of the agent's once approved, nor after an answer that didn't read its terms ($language)",
+    async (c) => {
+      await proposedAfterWords(c);
+      // A read of something else: the state is next to the message, and
+      // the answer is the model's alone.
+      model.mockResolvedValueOnce("There's ramen.");
+      const other = await say("menu?");
+      expect(given().turns.at(-2)!.content).toContain("op_1 waits");
+      expect(other.answer.text).toBe("There's ramen.");
+      // Approved: nothing waits, so nothing is said again or added.
+      await proposedAfterWords(c);
+      const approved = await say(c.yes);
+      expect(approved.answer.operations[0]).toMatchObject({
+        state: "succeeded",
+      });
+      const { answer } = await toldAsDone(c.later);
+      expect(given().turns.at(-2)!.content).not.toContain("waits for");
+      expect(answer.text).toBe(
+        "Now you have 3 ice creams, and the total went up to $55.",
+      );
+    },
+  );
 });
 
 describe("a reply to Iris asking whether to look at another Company too", () => {

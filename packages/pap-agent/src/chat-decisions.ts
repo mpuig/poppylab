@@ -29,6 +29,7 @@ import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { spokenText } from "./spoken";
 import { operationAccounts } from "./operation-store";
+import { PROPOSED_THEN, stillWaitingRead } from "./operation-note";
 import type { Connection, Operation, Run } from "./runtime";
 import type { ShownOperation } from "./shown-operation";
 import { recordAsked, recordOutcome } from "./transcript";
@@ -83,6 +84,38 @@ export const freshProposals = (run: Run, was: Before) =>
   waitingProposals(run)
     .filter(({ connection, op }) => !was.proposals.has(keyOf(connection, op)))
     .map(({ op }) => op);
+
+/**
+ * A model's answer as the User gets it and as the model's context keeps
+ * it, from what the agent's record says, never from what the answer says:
+ *
+ * - Terms the model read this turn (`operation_terms`) that still wait
+ *   for the User get the agent's own line after the answer, that nothing
+ *   of them is done. Whatever the answer said of them, the User reads the
+ *   state from the agent.
+ * - A turn that brought terms is kept for the model with the agent's line
+ *   that they were then put to the User (`PROPOSED_THEN`): the question
+ *   is no turn of the model's, and the answer alone ("here it is", after
+ *   "approve it") can read as an approval.
+ */
+export function answerWithState(
+  answer: string,
+  read: ReadonlyArray<{ connection: Connection; op: Operation }>,
+  brought: readonly Operation[],
+  language: Language,
+): { text: string; told?: string } {
+  const waiting = stillWaitingRead(read, brought);
+  const text = waiting.length
+    ? `${answer}\n\n${say(language, "notDoneYet", {
+        names: waiting.map(({ connection, op }) =>
+          proposalName(op, companyName(connection), language),
+        ),
+      })}`
+    : answer;
+  return brought.length
+    ? { text, told: `${text}\n\n${PROPOSED_THEN}` }
+    : { text };
+}
 
 const refOf = (connection: Connection, op: Operation): ProposalRef => ({
   company: originOf(connection),
