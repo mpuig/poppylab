@@ -95,3 +95,91 @@ describe("spokenText", () => {
     expect(said.endsWith("…")).toBe(true);
   });
 });
+
+describe("amounts in every language's format", () => {
+  /** A number of hundredths, written with these separators. */
+  const written = (cents: number, group: string, decimal: string) =>
+    `${String(Math.floor(cents / 100)).replace(/\B(?=(?:\d{3})+$)/g, group)}${decimal}${String(cents % 100).padStart(2, "0")}`;
+  const values = [5, 99, 100, 1205, 18378, 123456, 1234500, 1216122, 987654321];
+  const formats = [
+    ["en", (c: number) => `$${written(c, ",", ".")}`, "USD"],
+    ["en", (c: number) => `USD ${written(c, ",", ".")}`, "USD"],
+    ["es", (c: number) => `${written(c, ".", ",")} USD`, "USD"],
+    ["es", (c: number) => `${written(c, ".", ",")} €`, "EUR"],
+    ["ca", (c: number) => `${written(c, ".", ",")} €`, "EUR"],
+    ["ca", (c: number) => `€${written(c, ".", ",")}`, "EUR"],
+    ["fr", (c: number) => `${written(c, " ", ",")} €`, "EUR"],
+    ["fr", (c: number) => `${written(c, " ", ",")} €`, "EUR"],
+    ["fr", (c: number) => `${written(c, " ", ",")} £`, "GBP"],
+  ] as const;
+
+  it.each(formats)(
+    "says each amount whole in %s, and never ends a sentence inside it (%#)",
+    (language, format, currency) => {
+      for (const cents of values) {
+        const text = `Saldo ${format(cents)}. Fin. Nada más.`;
+        expect(spokenText(text, language), text).toBe(
+          `Saldo ${spokenAmount(cents, currency, language)}. Fin.`,
+        );
+      }
+    },
+  );
+
+  it("says the retest's amounts, which a thousands dot cut short", () => {
+    expect(
+      spokenText(
+        "Tienes un saldo disponible de 12.345,00 USD en la cuenta corriente.",
+        "es",
+      ),
+    ).toBe(
+      "Tienes un saldo disponible de 12.345 dólares en la cuenta corriente.",
+    );
+    expect(
+      spokenText(
+        "Después del pago te quedarían 12.161,22 USD. ¿Quieres que lo pague?",
+        "es",
+      ),
+    ).toBe(
+      "Después del pago te quedarían 12.161 dólares con 22. ¿Quieres que lo pague?",
+    );
+  });
+
+  it("says a sign before or after, and a minus wherever it is written", () => {
+    expect(spokenText("Refund: -$6.00, or $-6.00.")).toBe(
+      "Refund: minus 6 dollars, or minus 6 dollars.",
+    );
+    expect(spokenText("Un cargo de −6,00 € y otro de -1.250,50 €.", "es")).toBe(
+      "Un cargo de menos 6 euros y otro de menos 1.250 euros con 50.",
+    );
+    expect(spokenText("Il reste 12 345,67 € et EUR 5.", "fr")).toBe(
+      "Il reste 12 345 euros 67 et 5 euros.",
+    );
+  });
+
+  it.each([
+    ["es", "Llega a las 12.30 del 12.05.2026.", "Pesa 3,5 kg."],
+    ["en", "It leaves at 12.30 on 12.05.2026.", "It weighs 3.5 kg."],
+    ["fr", "Il reste 12.164,22 au total.", "Soit 1 234,5 points."],
+    ["ca", "Queden 12.164,22 i 0,75 de marge.", "Res més."],
+  ] as const)(
+    "leaves times, dates and numbers with no currency whole, in their sentence (%s)",
+    (language, first, second) => {
+      expect(spokenText(`${first} ${second} Y nada más.`, language)).toBe(
+        `${first} ${second}`,
+      );
+    },
+  );
+
+  it.each([30, 31, 32, 33, 34])(
+    "never cuts a long sentence inside a number (%i words before it)",
+    (words) => {
+      const said = spokenText(
+        `${"palabra ".repeat(words)}y quedan 12 345 678 901 234,50 puntos.`,
+        "es",
+      );
+      // The number whole, or none of it.
+      expect(said.length).toBeLessThanOrEqual(281);
+      if (said.includes("12")) expect(said).toContain("12 345 678 901 234,50");
+    },
+  );
+});

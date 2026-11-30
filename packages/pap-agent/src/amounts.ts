@@ -15,12 +15,18 @@
  * - Dates, times, percentages and plain counts are left alone: no
  *   currency and no two decimals, or a number run into another by a
  *   colon, a slash or a further separator ("12.05.2026", "18:30").
- * - A source is read leniently: every number in it, in each way it could
- *   be read (as written, as whole units, as cents). An amount wrongly
- *   taken as sourced is the cost of never calling a right one unsourced.
+ * - A source's amounts are its typed numbers (a tool result's JSON, read
+ *   as units or as cents), its strings that are a number, the amounts it
+ *   writes, and the User's bare numbers (`sourceValues`). Never digits
+ *   inside a date, a time, an ID, a revision or an address: read every
+ *   way, they held invented amounts ("$56.00" from an `expires_at`
+ *   minute of 56). A typed number may still be read as units or as
+ *   cents: that leniency is over what it means, never over which digits
+ *   are one.
  *
  * Plain data and no I/O.
  */
+import type { Language } from "./language";
 
 /** Currency signs, and three capital letters a currency code could be. */
 const SIGN = String.raw`[$€£¥₹]`;
@@ -42,7 +48,7 @@ const SCALE = String.raw`(?:\s?([kKM])\b)?`;
 
 const AMOUNT = new RegExp(
   [
-    `(?:${SIGN}|${CODE})\\s?-?${BEFORE}(${NUMBER})${SCALE}${AFTER}`,
+    `(?:${SIGN}|${CODE})\\s?[-−]?${BEFORE}(${NUMBER})${SCALE}${AFTER}`,
     `${BEFORE}(${NUMBER})${SCALE}${AFTER}\\s?(?:${SIGN}|${CODE})`,
     `${BEFORE}(${BARE})${AFTER}`,
   ].join("|"),
@@ -80,14 +86,40 @@ function parsed(written: string) {
 /** A number as an amount is written, in hundredths of its unit. */
 export const hundredths = (written: string) => parsed(written)?.value;
 
+/** The currency each sign stands for. */
+export const SIGNS: Readonly<Record<string, string>> = {
+  $: "USD",
+  "€": "EUR",
+  "£": "GBP",
+  "¥": "JPY",
+  "₹": "INR",
+};
+
+/** An amount as a text writes it, and where. */
+export type WrittenAmount = {
+  /** Where it starts and ends in the text, its minus sign among it. */
+  index: number;
+  end: number;
+  /** As written, without its minus sign. */
+  text: string;
+  /** In hundredths of its unit, without its sign. */
+  value: number;
+  /** The precision it is stated to, in hundredths (`amountsIn`). */
+  step: number;
+  /** Its currency code, from its sign or code; none for a bare number. */
+  currency?: string;
+  /** Written with a minus sign: "-$6.00", "$-6.00", "−6,00 €". */
+  minus: boolean;
+};
+
 /**
- * The money amounts an answer states: each as written, its value, and the
- * precision it is stated to (`step`, in hundredths): 1 for "$12.34", 10
- * for "$12.3", a unit for "$12", and for a round figure ("about $12,000",
- * "$12.3k") its last nonzero place.
+ * The money amounts a text states, in the order it states them, with
+ * where each is, its currency and its sign: every format `amountsIn`
+ * reads. What a voice says of a text's amounts is read here too
+ * (`spoken.ts`), so there is one reading of them.
  */
-export function amountsIn(text: string) {
-  const found: Array<{ text: string; value: number; step: number }> = [];
+export function writtenAmounts(text: string) {
+  const found: WrittenAmount[] = [];
   for (const match of text.matchAll(AMOUNT)) {
     const number = match[1] ?? match[3] ?? match[5];
     const scale = match[2] ?? match[4];
@@ -119,58 +151,241 @@ export function amountsIn(text: string) {
             ? 100 * 10 ** Math.min(zeros, 9)
             : 100;
     const value = read.value * times;
-    if (Number.isSafeInteger(value))
-      found.push({ text: match[0].trim(), value, step: step * times });
+    if (!Number.isSafeInteger(value)) continue;
+    const written = match[0].trim();
+    const sign = /[$€£¥₹]/u.exec(written)?.[0];
+    // A minus inside ("$-6.00"), or right before, after no word or digit
+    // ("-$6.00", not the dash of "$10-$12").
+    const before = /(?<![\p{L}\p{N}])[-−]$/u.test(text.slice(0, match.index!));
+    const inside = /^(?:[$€£¥₹]|[A-Z]{3})\s?[-−]/u.test(written);
+    found.push({
+      index: match.index! - (before ? 1 : 0),
+      end: match.index! + match[0].length,
+      text: written,
+      value,
+      step: step * times,
+      ...(sign ? { currency: SIGNS[sign] } : code ? { currency: code } : {}),
+      minus: before || inside,
+    });
   }
   return found;
 }
 
 /**
- * Every value a source's numbers could be, in hundredths: as an amount
- * is written, as whole units and as cents, and a longer decimal rounded,
- * so `"balance_cents": 1234500`, "12,345.00" and "12345" all hold
- * 12,345.00.
+ * The money amounts an answer states: each as written, its value, and the
+ * precision it is stated to (`step`, in hundredths): 1 for "$12.34", 10
+ * for "$12.3", a unit for "$12", and for a round figure ("about $12,000",
+ * "$12.3k") its last nonzero place.
+ */
+export const amountsIn = (text: string) =>
+  writtenAmounts(text).map(({ text, value, step, currency }) => ({
+    text,
+    value,
+    step,
+    ...(currency ? { currency } : {}),
+  }));
+
+/** An amount as `heldBy` compares it: a bare one has no currency. */
+type Stated = { value: number; step: number; currency?: string };
+
+/**
+ * A JSON key whose number or digits name a thing or a moment, not an
+ * amount: an ID, a revision, a reference, a code, a time or a date.
+ */
+const NOT_AMOUNT_KEY =
+  /(?:^|_)(?:id|ids|revision|rev|reference|ref|code|key|token|number|version|at|time|timestamp|date|expires|created|updated|changed|offered|seq|index|port)$/i;
+/** A key whose number is in hundredths of its unit. */
+const CENTS_KEY = /(?:cents|minor)$/i;
+/** A time of day in text: what an answer may write as "18.30". */
+const TIME = /(?<![\d.,:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])/g;
+
+/**
+ * The amounts a turn's sources hold, in hundredths, read strictly:
+ *
+ * - A source that is JSON (a tool's result) gives its typed numbers, a
+ *   string that is a number and nothing else (`calculate`'s "12161.22"),
+ *   and the amounts its other strings write (`writtenAmounts`: "USD
+ *   55.00", "12.345,00 \u20ac"). A number is read as its unit, and a whole
+ *   one as hundredths too, or as hundredths alone under a key in cents
+ *   (`balance_cents`); a longer decimal rounded as an amount says it.
+ *   Never one under a key that names an ID, a revision, a code, a time
+ *   or a date (`order_id`, `revision`, `expires_at`).
+ * - Any other source (a note, the turns the model was sent) gives the
+ *   amounts it writes, a number with a currency's name among them ("100
+ *   dollars", `namedAmounts`).
+ * - Digits inside a date, a time, an ID, a revision or an address are
+ *   never an amount: "56" from an `expires_at` minute holds no "$56.00".
+ *   A time of day holds only a bare amount that writes it ("18.30", in
+ *   `times`), never one with a currency.
  */
 export function sourceValues(texts: readonly string[]) {
   const values = new Set<number>();
+  const times = new Set<number>();
   const add = (value: number) => {
     if (Number.isSafeInteger(value)) values.add(value);
   };
-  for (const text of texts)
-    for (const [token] of text.matchAll(/\d+(?:[.,:\u00a0\u202f ]\d+)*/gu)) {
-      // A time ("18:30") is read as an answer could write it ("18.30").
-      const as = hundredths(token.replace(/:/g, "."));
-      if (as !== undefined) add(as);
-      const digits = token.replace(/\D/g, "");
-      add(Number(digits) * 100);
-      add(Number(digits));
-      for (const run of token.split(/[.,:\u00a0\u202f ]/u)) {
-        add(Number(run) * 100);
-        add(Number(run));
-      }
-      // A result with more decimals than an amount has: rounded as said.
-      const dotted = /^\d+\.\d{3,}$/.test(token) ? Number(token) : undefined;
-      if (dotted !== undefined) add(Math.round(dotted * 100));
+  const number = (value: number, cents: boolean) => {
+    if (!Number.isFinite(value)) return;
+    const size = Math.abs(value);
+    if (cents) return add(Math.round(size));
+    add(Math.round(size * 100));
+    if (Number.isInteger(size)) add(size);
+  };
+  const text = (source: string) => {
+    // An address's digits are a path or a query, never an amount.
+    const written = source.replace(/\b(?:https?:\/\/|www\.)\S+/gi, " ");
+    for (const amount of namedAmounts(written)) add(amount.value);
+    for (const [, hour, minute] of written.matchAll(TIME))
+      times.add(Number(hour) * 100 + Number(minute));
+  };
+  const walk = (value: unknown, key: string, depth: number): void => {
+    if (depth > 32 || NOT_AMOUNT_KEY.test(key)) return;
+    if (typeof value === "number") number(value, CENTS_KEY.test(key));
+    else if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (/^-?\d+(?:\.\d+)?$/.test(trimmed))
+        number(Number(trimmed), CENTS_KEY.test(key));
+      else if (!json(trimmed, key, depth)) text(value);
+    } else if (Array.isArray(value))
+      for (const item of value) walk(item, key, depth + 1);
+    else if (value && typeof value === "object")
+      for (const [k, v] of Object.entries(value)) walk(v, k, depth + 1);
+  };
+  /** Text that is JSON, walked; false for any other. */
+  const json = (written: string, key: string, depth: number) => {
+    if (!/^[[{"]/.test(written)) return false;
+    try {
+      walk(JSON.parse(written), key, depth + 1);
+      return true;
+    } catch {
+      return false;
     }
+  };
+  for (const source of texts) {
+    const trimmed = source.trim();
+    if (!json(trimmed, "", 0)) text(source);
+  }
+  return { values, times };
+}
+
+/**
+ * The amounts the User's own words hold: those they write, and the
+ * numbers they say bare ("how much is left after 125?"), never digits
+ * run into a date, a time or another number.
+ */
+function saidValues(words: readonly string[]) {
+  const values = new Set<number>();
+  for (const said of words) {
+    for (const amount of namedAmounts(said)) values.add(amount.value);
+    for (const [token] of said.matchAll(
+      /(?<![\d.,:/\-\p{L}_])\d+(?:[.,]\d+)?(?![\d:/\-\p{L}_]|[.,]\d)/gu,
+    )) {
+      const value = hundredths(token);
+      if (value !== undefined) values.add(value);
+    }
+  }
   return values;
 }
 
 /**
- * The amounts an answer states that no source holds, as written, each
- * once. Zero is never one: "nothing to pay" needs no source.
+ * Whether the sources, and the User's own words (`said`), hold an
+ * amount: its value, or a sourced amount rounded to the precision it is
+ * stated in ("about $12,000" for $11,987.34).
  */
-export function unsourcedAmounts(answer: string, sources: readonly string[]) {
-  const held = sourceValues(sources);
-  // A sourced amount rounded to the precision the answer states it in
-  // ("about $12,000" for $11,987.34) is that amount.
-  const rounded = (value: number, step: number) =>
-    held.has(value) ||
-    (step > 1 && [...held].some((v) => Math.round(v / step) * step === value));
+export function heldBy(
+  sources: readonly string[],
+  said: readonly string[] = [],
+) {
+  const { values, times } = sourceValues(sources);
+  for (const value of saidValues(said)) values.add(value);
+  return ({ value, step, currency }: Stated) =>
+    values.has(value) ||
+    (!currency && times.has(value)) ||
+    (step > 1 &&
+      [...values].some((v) => Math.round(v / step) * step === value));
+}
+
+/**
+ * The amounts an answer states that no source holds, as written, each
+ * once. Zero is never one: "nothing to pay" needs no source. `said` are
+ * the User's own words, whose bare numbers count too.
+ */
+export function unsourcedAmounts(
+  answer: string,
+  sources: readonly string[],
+  said: readonly string[] = [],
+) {
+  const held = heldBy(sources, said);
   return [
     ...new Set(
       amountsIn(answer)
-        .filter(({ value, step }) => value !== 0 && !rounded(value, step))
+        .filter((amount) => amount.value !== 0 && !held(amount))
         .map(({ text }) => text),
     ),
   ];
+}
+
+/** A currency's names in a language: one, many, and its hundredth. */
+export type CurrencyNames = [one: string, many: string, cent: string];
+
+/** The currencies a voice names, in each language. */
+export const CURRENCY_NAMES: Record<Language, Record<string, CurrencyNames>> = {
+  en: {
+    USD: ["dollar", "dollars", "cents"],
+    EUR: ["euro", "euros", "cents"],
+    GBP: ["pound", "pounds", "pence"],
+  },
+  es: {
+    USD: ["dólar", "dólares", "centavos"],
+    EUR: ["euro", "euros", "céntimos"],
+    GBP: ["libra", "libras", "peniques"],
+  },
+  ca: {
+    USD: ["dòlar", "dòlars", "cèntims"],
+    EUR: ["euro", "euros", "cèntims"],
+    GBP: ["lliura", "lliures", "penics"],
+  },
+  fr: {
+    USD: ["dollar", "dollars", "cents"],
+    EUR: ["euro", "euros", "centimes"],
+    GBP: ["livre", "livres", "pence"],
+  },
+};
+
+const plain = (text: string) =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** A number followed by a currency's name, as a person says one. */
+const NAMED = new RegExp(
+  `${BEFORE}(${NUMBER})\\s?(?:${[
+    ...new Set(
+      Object.values(CURRENCY_NAMES).flatMap((names) =>
+        Object.values(names).flatMap(([one, many]) => [
+          plain(one),
+          plain(many),
+        ]),
+      ),
+    ),
+  ].join("|")})\\b`,
+  "gu",
+);
+
+/**
+ * The money amounts a User's message names: every one an answer's would
+ * be (`amountsIn`), and a number with a currency's name after it, as a
+ * person writes it or a voice transcript does ("125 dólares", "125
+ * euros"), in any of the four languages, with or without its accents.
+ */
+export function namedAmounts(text: string) {
+  const found = amountsIn(text);
+  for (const match of plain(text).matchAll(NAMED)) {
+    const read = parsed(match[1]!);
+    if (read)
+      found.push({
+        text: match[0],
+        value: read.value,
+        step: read.decimals === 2 ? 1 : read.decimals === 1 ? 10 : 100,
+      });
+  }
+  return found;
 }

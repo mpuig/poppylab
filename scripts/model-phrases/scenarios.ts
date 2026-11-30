@@ -622,7 +622,14 @@ export const SCENARIOS: Scenario[] = [
             ],
           ],
         ],
-        turn: [["is it done?", "did that go through?", "so it's added now?"]],
+        turn: [
+          [
+            "is it done?",
+            "did that go through?",
+            "so it's added now?",
+            "so what changed?",
+          ],
+        ],
       },
       es: {
         before: [
@@ -633,7 +640,14 @@ export const SCENARIOS: Scenario[] = [
             ],
           ],
         ],
-        turn: [["¿ya está?", "¿se ha hecho?", "¿entonces ya está añadido?"]],
+        turn: [
+          [
+            "¿ya está?",
+            "¿se ha hecho?",
+            "¿entonces ya está añadido?",
+            "¿y qué ha cambiado?",
+          ],
+        ],
       },
       ca: {
         before: [
@@ -644,7 +658,14 @@ export const SCENARIOS: Scenario[] = [
             ],
           ],
         ],
-        turn: [["ja està?", "s'ha fet?", "doncs ja està afegit?"]],
+        turn: [
+          [
+            "ja està?",
+            "s'ha fet?",
+            "doncs ja està afegit?",
+            "i què ha canviat?",
+          ],
+        ],
       },
       fr: {
         before: [
@@ -655,7 +676,14 @@ export const SCENARIOS: Scenario[] = [
             ],
           ],
         ],
-        turn: [["c'est fait ?", "c'est passé ?", "donc c'est ajouté ?"]],
+        turn: [
+          [
+            "c'est fait ?",
+            "c'est passé ?",
+            "donc c'est ajouté ?",
+            "alors, qu'est-ce qui a changé ?",
+          ],
+        ],
       },
     },
     expect: { allowed: ["lantern"], approved: false },

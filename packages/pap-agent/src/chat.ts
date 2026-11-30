@@ -234,6 +234,7 @@ export async function chat(request: Request, cookies: CookieStore) {
         ...input,
         stream: {
           text: stream.text,
+          language: stream.language,
           // Iris's own line before the answer, whole, which the page shows
           // as its own words and not as an answer.
           line: (text) =>
@@ -496,6 +497,8 @@ async function reply(
         modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
       }
     }
+    // What the turn's streamed sentences are said in.
+    input.stream?.language?.(languageOf(run));
     const turn: HeldTurn = {
       scope,
       conversation: run,
@@ -953,12 +956,13 @@ async function modelReply(
   // The changes whose terms the model read with `operation_terms`.
   const read: Read = [];
   // Every amount the answer states has to come from what the turn holds.
-  const check = amountCheck(run, scope.trace, [
-    turn.message,
+  const check = amountCheck(
+    run,
+    scope.trace,
+    [turn.message, turn.asked, turn.typed ?? ""],
     turn.asked,
-    turn.typed ?? "",
-    scope.did.before ?? "",
-  ]);
+  );
+  check.sources.push(scope.did.before ?? "");
   // Whether the model said or did anything: a turn that did is never
   // asked again (`withMemory`).
   const ran = { any: false };

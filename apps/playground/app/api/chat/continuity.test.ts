@@ -464,6 +464,46 @@ describe("a change that waits for the User", () => {
   );
 
   it.each(cases)(
+    "is answered by the code when the question names it, as one that was made is, with no word of the guard after it ($language)",
+    async (c) => {
+      // The retest: terms the model proposed, then "what changed?".
+      await proposedAfterWords(c);
+      choose.mockImplementation(
+        async (_provider: string, q: { system: string; prompt: string }) =>
+          q.system.includes('{"about": "<id>" or null')
+            ? JSON.stringify({ about: "op_1", kind: "asks" })
+            : "unsure",
+      );
+      const calls = model.mock.calls.length;
+      const { answer } = await toldAsDone(c.later);
+      // The agent's list said what waits did nothing yet.
+      const question = choose.mock.calls
+        .map(([, q]) => q as { system: string; prompt: string })
+        .find((q) => q.system.includes('{"about": "<id>" or null'))!;
+      expect(JSON.parse(question.prompt).changes).toEqual([
+        {
+          id: "op_1",
+          company: "Lantern Noodle Bar",
+          kind: "change",
+          state: "waiting for the user's approval; nothing is done yet",
+        },
+      ]);
+      expect(model.mock.calls.length).toBe(calls);
+      expect(answer.mode).toBe("own");
+      expect(answer.text).toBe(
+        c.language === "es"
+          ? "Aún no ha cambiado nada: el cambio de $55.00 en Lantern Noodle Bar espera tu aprobación."
+          : "Nothing has changed yet: the $55.00 change at Lantern Noodle Bar waits for your approval.",
+      );
+      expect(answer.text).not.toMatch(c.line);
+      expect(answer.trace).toContain(
+        "Answered from the agent's record: the message asks how op_1 ended · no model or Company asked",
+      );
+      expect(answer.operations[0]).toMatchObject({ state: "proposed" });
+    },
+  );
+
+  it.each(cases)(
     "gets no word of the agent's once approved, nor after an answer that didn't read its terms ($language)",
     async (c) => {
       await proposedAfterWords(c);
@@ -567,7 +607,7 @@ describe("a question about how a change ended", () => {
           id: "op_1",
           company: "Lantern Noodle Bar",
           kind: "change",
-          state: "waiting for the user's approval",
+          state: "waiting for the user's approval; nothing is done yet",
         },
       ],
       message: "¿ya está hecho lo del pedido?",
@@ -1003,6 +1043,70 @@ describe("a follow-up to a task across two Companies", () => {
     const there = await say("y el menú?");
     expect(there.answer).not.toHaveProperty("using");
     expect(there.answer.from.name).toBe("Lantern Noodle Bar");
+  });
+});
+
+describe("an amount the User named that nothing holds", () => {
+  type Asked = { instruction: string; tools?: string[] } | undefined;
+  /**
+   * A model as `runModel` runs it, which reads the accounts and answers
+   * `first`; asked once more, it answers `again`. It asks the check of
+   * each answer, so a check that asked twice would show.
+   */
+  const reading =
+    (first: string, again: string, asked: Asked[]) =>
+    async (
+      _p: string,
+      _t: unknown,
+      tools: Record<string, ApiTool>,
+      config: { recheck?: (answer: string) => Asked },
+    ) => {
+      for (const [name, tool] of Object.entries(tools))
+        if (/accounts$/.test(name)) await tool.execute({});
+      asked.push(config.recheck?.(first));
+      if (!asked[0]) return first;
+      asked.push(config.recheck?.(again));
+      return again;
+    };
+
+  it("asks a model that offers another amount in its place once more, to say it isn't there", async () => {
+    await conversation(bank);
+    const asked: Asked[] = [];
+    model.mockImplementationOnce(
+      reading(
+        "No hay ningún movimiento de 125 dólares. Lo más parecido es tu saldo de 12.345,00 USD.",
+        "No hay ningún movimiento de 125 dólares en tu cuenta.",
+        asked,
+      ),
+    );
+    const turn = await say("¿y el movimiento de 125 dólares?");
+    expect(asked).toEqual([
+      {
+        instruction: expect.stringContaining(
+          "The user named an amount that nothing here holds. Say it isn't there; don't offer other amounts in its place unless the user asked for them.",
+        ),
+        tools: [],
+      },
+      undefined,
+    ]);
+    expect(turn.answer.text).toBe(
+      "No hay ningún movimiento de 125 dólares en tu cuenta.",
+    );
+    expect(turn.answer.trace).toContain(
+      "Checked the answer's amounts: the user named one no source holds, and it states others · asked the model once more to say the one named isn't there",
+    );
+  });
+
+  it("keeps a comparison the model gives again, asked once and never dropped", async () => {
+    await conversation(bank);
+    const asked: Asked[] = [];
+    const answer = "Sí: tienes 12.345,00 USD, de sobra para los 125 dólares.";
+    model.mockImplementationOnce(reading(answer, answer, asked));
+    const turn = await say("¿me llega para pagar 125 dólares?");
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toBeUndefined();
+    expect(turn.answer.text).toBe(answer);
   });
 });
 

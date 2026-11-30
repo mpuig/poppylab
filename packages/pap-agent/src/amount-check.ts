@@ -18,12 +18,29 @@
  *   the answer said from its sources is kept. What is left is a sentence
  *   that draws on the dropped figure without stating it ("so you can
  *   afford it"), which the agent's line before it puts in doubt.
+ * - The User's message names an amount that no source of this turn holds
+ *   besides their own words, and the answer states other amounts: it may
+ *   offer those in place of the one named ("none of 125; the nearest is
+ *   86.42"). It is asked once more, in the same bounds, with the agent's
+ *   instruction to say the amount isn't there and offer no other in its
+ *   place unless the User asked for one. Only asked, never dropped: the
+ *   model judges, since "you have 12,345, enough for 125" answers the
+ *   User, and the answer after that stands. An amount the User names is
+ *   one an answer's would be, a number with a currency's name ("125
+ *   dólares", `namedAmounts`), or a bare number of theirs ("125") that
+ *   the answer states as an amount ("125,00 €").
  *
  * The sources are what the turn holds: the User's words, every tool's
  * result this turn (`calculate`'s and the agent's own tools' among
  * them), the turns and the context the model was sent.
  */
-import { unsourcedAmounts } from "./amounts";
+import {
+  amountsIn,
+  heldBy,
+  hundredths,
+  namedAmounts,
+  unsourcedAmounts,
+} from "./amounts";
 import { keyOf } from "./chat-decisions";
 import type { Language } from "./language";
 import { say } from "./lines";
@@ -42,6 +59,10 @@ const CHANGING = new Set([
 export const RECHECK = (amounts: readonly string[]) =>
   `(The agent's check, not the user's words: your answer states ${amounts.join(", ")}, which no message, tool result or calculation of this turn holds. Work out every amount you derive with calculate and quote its result, then answer the user again in full, in the same language.)`;
 
+/** What the model is asked once more with, for an amount the User named. */
+export const NAMED_MISSING =
+  "(The agent's check, not the user's words: The user named an amount that nothing here holds. Say it isn't there; don't offer other amounts in its place unless the user asked for them. Then answer the user again in full, in the same language.)";
+
 /** The operations of a conversation and their states, as a key. */
 const operationsNow = (run: Run) =>
   run.connections
@@ -53,18 +74,62 @@ const operationsNow = (run: Run) =>
     .sort()
     .join("|");
 
+/** The nonzero money amounts a text states. */
+const stated = (text: string) =>
+  amountsIn(text).filter(({ value }) => value !== 0);
+
 /**
- * The check for one model turn. `sources` takes what the turn holds as it
- * is known; `tools` wraps the turn's tools so each result is a source and
- * a changing one is known; `recheck` is for `runModel`; `final` gives the
- * answer the User gets.
+ * The check for one model turn. `words` are the User's words this turn,
+ * and `asked` the message of theirs the model answers. `sources` takes
+ * what else the turn holds as it is known; `tools` wraps the turn's
+ * tools so each result is a source and a changing one is known;
+ * `recheck` is for `runModel`; `final` gives the answer the User gets.
  */
-export function amountCheck(run: Run, trace: string[], words: string[]) {
+export function amountCheck(
+  run: Run,
+  trace: string[],
+  words: readonly string[],
+  asked = "",
+) {
   const sources = [...words];
   const before = operationsNow(run);
   let changedBy = false;
   // The answer's stream stopped at an amount with no source.
   let stopped = false;
+  // The model was asked once more this turn.
+  let again = false;
+  const named = namedAmounts(asked).filter(({ value }) => value !== 0);
+  // The User's bare numbers ("the one for 125"), in hundredths.
+  const bare = new Set(
+    [...asked.matchAll(/\d+(?:[.,]\d+)*/g)].flatMap(([token]) => {
+      const value = hundredths(token);
+      return value ? [value] : [];
+    }),
+  );
+  /**
+   * The amounts the User named that no source besides their own words
+   * holds: those `named`, and their bare numbers `answer` states as
+   * amounts.
+   */
+  const namedMissing = (answer: string) => {
+    const amounts = [
+      ...named,
+      ...stated(answer).filter(({ value }) => bare.has(value)),
+    ];
+    if (!amounts.length) return [];
+    const held = heldBy(sources.slice(words.length));
+    return amounts.filter((amount) => !held(amount));
+  };
+  /** Whether `answer` states amounts besides one the User named that nothing holds. */
+  const inPlace = (answer: string) => {
+    const missing = namedMissing(answer);
+    return (
+      !!missing.length &&
+      stated(answer).some(
+        ({ value }) => !missing.some((m) => m.value === value),
+      )
+    );
+  };
   return {
     sources,
     tools<T extends { execute: (...args: never[]) => Promise<unknown> }>(
@@ -89,22 +154,36 @@ export function amountCheck(run: Run, trace: string[], words: string[]) {
      * The model's answer as it is written, to `send` a sentence at a time,
      * each checked first against the sources known by then: a sentence
      * with an amount none holds stops the stream of this answer, so no
-     * delta ever carries it, and nothing after it is sent either. The
-     * answer then goes on as one that isn't streamed (asked once more,
-     * or the agent's line), and the client gets it whole at the end.
+     * delta ever carries it, and nothing after it is sent either. So does
+     * a sentence with any amount once the User named one that nothing
+     * holds, since the answer may be asked again. The answer then goes on
+     * as one that isn't streamed (asked once more, or the agent's line),
+     * and the client gets it whole at the end.
      */
     streamed(send: (sentence: string) => void) {
       const splitter = sentenceSplitter();
+      let sent = "";
       const pass = (sentences: readonly string[]) => {
         for (const sentence of sentences) {
           if (stopped) return;
-          if (unsourcedAmounts(sentence, sources).length) {
+          if (unsourcedAmounts(sentence, sources, words).length) {
             stopped = true;
             trace.push(
               "Checked the answer's amounts as it was written: one with no source · stopped streaming it",
             );
             return;
           }
+          if (
+            stated(sentence).length &&
+            namedMissing(`${sent}${sentence}`).length
+          ) {
+            stopped = true;
+            trace.push(
+              "Checked the answer's amounts as it was written: the user named one no source holds · stopped streaming it",
+            );
+            return;
+          }
+          sent += sentence;
           send(sentence);
         }
       };
@@ -118,23 +197,47 @@ export function amountCheck(run: Run, trace: string[], words: string[]) {
       };
     },
     recheck(answer: string) {
-      const missing = unsourcedAmounts(answer, sources);
-      if (!missing.length) return undefined;
+      // Once a turn: the answer after it stands, as `runModel` keeps it.
+      if (again) return undefined;
+      const missing = unsourcedAmounts(answer, sources, words);
+      const substitutes = inPlace(answer);
+      if (!missing.length && !substitutes) return undefined;
       // Whatever follows, this answer is no longer the one streamed.
       stopped = true;
+      const found = [
+        ...(missing.length
+          ? [`${missing.length} with no source in this turn`]
+          : []),
+        ...(substitutes
+          ? ["the user named one no source holds, and it states others"]
+          : []),
+      ].join("; ");
       if (changedBy || operationsNow(run) !== before) {
         trace.push(
-          `Checked the answer's amounts: ${missing.length} with no source in this turn · not asked again after a change`,
+          `Checked the answer's amounts: ${found} · not asked again after a change`,
         );
         return undefined;
       }
+      const asks = [
+        ...(missing.length
+          ? [`to work ${missing.length > 1 ? "them" : "it"} out with calculate`]
+          : []),
+        ...(substitutes ? ["to say the one named isn't there"] : []),
+      ];
       trace.push(
-        `Checked the answer's amounts: ${missing.length} with no source in this turn · asked the model once more to work ${missing.length > 1 ? "them" : "it"} out with calculate`,
+        `Checked the answer's amounts: ${found} · asked the model once more ${asks.join(" and ")}`,
       );
-      return { instruction: RECHECK(missing), tools: ["calculate"] };
+      again = true;
+      return {
+        instruction: [
+          ...(missing.length ? [RECHECK(missing)] : []),
+          ...(substitutes ? [NAMED_MISSING] : []),
+        ].join("\n\n"),
+        tools: missing.length ? ["calculate"] : [],
+      };
     },
     final(answer: string, language: Language) {
-      const missing = unsourcedAmounts(answer, sources);
+      const missing = unsourcedAmounts(answer, sources, words);
       if (!missing.length) return answer;
       trace.push(
         `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,

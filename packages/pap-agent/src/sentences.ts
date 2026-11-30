@@ -3,7 +3,8 @@
  * or says each one as it comes: a voice client starts speaking at the
  * first. A sentence ends at a stop followed by a space, at a line's end,
  * or, in a sentence too long to say in one breath, at the last comma or
- * space before `LONGEST`; never inside a word. A code block is one piece.
+ * space before `LONGEST`; never inside a word or a number ("12.345,00",
+ * "12 345,00", "12.30"). A code block is one piece.
  * The pieces, joined, are the text as it was written, spaces and all.
  *
  * Plain data and no I/O.
@@ -48,8 +49,22 @@ function end(text: string): number {
     head.lastIndexOf(" — ") + 2,
   );
   if (clause > start + LONGEST / 3) return spaced(text, clause);
-  const space = head.lastIndexOf(" ");
+  const space = lastSpace(text, head.length);
   return space > start ? spaced(text, space) : -1;
+}
+
+/**
+ * The last space of `text` before `upTo` that isn't between two digits
+ * ("12 345"), or -1.
+ */
+export function lastSpace(text: string, upTo = text.length) {
+  for (
+    let at = text.lastIndexOf(" ", upTo - 1);
+    at > 0;
+    at = text.lastIndexOf(" ", at - 1)
+  )
+    if (!(/\d/.test(text[at - 1]!) && /\d/.test(text[at + 1] ?? ""))) return at;
+  return -1;
 }
 
 /** `at`, past the spaces and line ends after it. */

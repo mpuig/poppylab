@@ -92,6 +92,29 @@ describe("a turn's answer as it is written", () => {
     expect(sent.map((d) => ids.indexOf(d.message))).toEqual([0, 1, 1, 2, 2]);
   });
 
+  it("says each sentence's amounts in the conversation's language, and never ends one inside a number", () => {
+    const sent: MessageDelta[] = [];
+    const said = answerStream((delta) => sent.push(delta));
+    said.stream.language("es");
+    for (const piece of [
+      "Tienes un saldo disponible de 12.",
+      "345,00 USD. Te quedarían 12.161,22",
+      " USD a las 12.30. ¿Lo pago?",
+    ])
+      said.stream.text(piece);
+    said.finish([
+      {
+        from: "agent",
+        text: "Tienes un saldo disponible de 12.345,00 USD. Te quedarían 12.161,22 USD a las 12.30. ¿Lo pago?",
+      },
+    ]);
+    expect(sent.map((d) => d.spoken)).toEqual([
+      "Tienes un saldo disponible de 12.345 dólares.",
+      "Te quedarían 12.161 dólares con 22 a las 12.30.",
+      "¿Lo pago?",
+    ]);
+  });
+
   it("gives no ID to a streamed answer the result doesn't hold", () => {
     const sent: MessageDelta[] = [];
     const said = answerStream((delta) => sent.push(delta));
