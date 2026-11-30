@@ -73,6 +73,11 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // The Worker build (`build:worker`) leaves undici out: pap-client uses it
+  // only on Node, to pin checked DNS answers (worker/undici.ts).
+  ...(process.env.POPPY_WORKER_BUILD === "true"
+    ? { turbopack: { resolveAlias: { undici: "./worker/undici.ts" } } }
+    : {}),
   transpilePackages: [
     "@poppy-lab/pap-agent",
     "@poppy-lab/pap-core",
