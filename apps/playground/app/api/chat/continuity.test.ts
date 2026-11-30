@@ -1,0 +1,246 @@
+/**
+ * What a conversation carries from one turn to the next, as a User's
+ * retest of `/api/v1` with a real model found it: a change approved in
+ * words is known to be done, and a follow-up to a task across two
+ * Companies goes on with both. The real runtime and route; only the
+ * network, discovery and the model are replaced, and each model is
+ * scripted.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const transport = vi.hoisted(() =>
+  vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
+);
+const discover = vi.hoisted(() => vi.fn());
+const model = vi.hoisted(() => vi.fn());
+const choose = vi.hoisted(() => vi.fn());
+vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
+  protocolRequest: transport,
+  discoverCompany: discover,
+}));
+vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
+  runModel: model,
+  askModel: choose,
+}));
+vi.mock("node:fs/promises", () => ({
+  mkdir: vi.fn(async () => {}),
+  writeFile: vi.fn(async () => {}),
+  readFile: vi.fn(async () => {
+    throw Object.assign(new Error("fixture missing"), { code: "ENOENT" });
+  }),
+}));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      name.includes("visitor") ? { value: "c".repeat(43) } : undefined,
+    set: vi.fn(),
+  }),
+}));
+vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@poppy-lab/pap-agent/deployment")>()),
+  serving: () => true,
+  publicMode: () => false,
+  isAccountCompany: () => true,
+  proposalsAllowed: () => true,
+}));
+import {
+  createIdentity,
+  ProtocolError,
+  type ApiTool,
+} from "@poppy-lab/pap-client";
+import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import { seedRun } from "@poppy-lab/pap-agent/runs";
+import type { Run } from "@poppy-lab/pap-agent/runtime";
+import { POST } from "./route";
+
+// The lab's own, where they are for a playground on localhost.
+const food = "http://noodles.localhost:4200";
+const bank = "http://harbor.localhost:4300";
+const power = "http://power.localhost:4500";
+const names: Record<string, string> = {
+  [food]: "Lantern Noodle Bar",
+  [bank]: "Harborline Bank",
+  [power]: "Fernwick Power & Light",
+};
+const apis: Record<string, unknown> = {
+  [food]: {
+    servers: [{ url: food }],
+    paths: {
+      "/api/orders": { get: { operationId: "orders" } },
+      "/api/orders/change": {
+        post: {
+          operationId: "propose_order_change",
+          "x-poppy-proposal": true,
+          "x-poppy-scopes": ["poppy:write"],
+          responses: { "403": { description: "approval_required" } },
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: { add: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  [bank]: {
+    servers: [{ url: bank }],
+    paths: { "/api/accounts": { get: { operationId: "accounts" } } },
+  },
+  [power]: {
+    servers: [{ url: power }],
+    paths: { "/api/bills": { get: { operationId: "bills" } } },
+  },
+};
+/** Lantern's terms for one more matcha ice cream. */
+const terms = () => ({
+  operation_id: "op_1",
+  revision: "r1",
+  summary:
+    "Change order ord_1. New dishes: 2 × Shoyu ramen, 3 × Matcha ice cream. New total USD 55.00 (was USD 49.00).",
+  terms: {
+    order_id: "ord_1",
+    before_total_cents: 4900,
+    new_total_cents: 5500,
+    currency: "USD",
+  },
+  expires_at: new Date(Date.now() + 600000).toISOString(),
+});
+
+let count = 0;
+let id = "";
+async function conversation(...origins: string[]) {
+  const run: Run = {
+    protocol: "1.0",
+    visitor: "",
+    expires: Date.now() + 3600000,
+    calls: 0,
+    busy: false,
+    history: [],
+    language: "es",
+    connections: origins.map((o) =>
+      connected(o, names[o]!, "poppy:read poppy:write"),
+    ),
+  };
+  for (const c of run.connections) c.dpop = (await createIdentity()).privateKey;
+  id = `run_chat_continuity_${String(++count).padStart(4, "0")}`;
+  await seedRun("c".repeat(43), id, run);
+  return run;
+}
+const say = async (message: string) => {
+  const response = await POST(
+    new Request("http://localhost:3000/api/chat", {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost:3000",
+        "Content-Type": "application/json",
+        "X-Poppy-Conversation": id,
+      },
+      body: JSON.stringify({
+        message,
+        provider: "anthropic",
+        apiKey: "key",
+        companies: true,
+      }),
+    }),
+  );
+  return { status: response.status, answer: await response.json() };
+};
+/** The model's last turn, as the scripted model was given it. */
+const given = () => {
+  const [, turns, tools, config] = model.mock.calls.at(-1)! as [
+    string,
+    Array<{ role: string; content: string }>,
+    Record<string, ApiTool>,
+    { context?: string },
+  ];
+  return { turns, tools, config };
+};
+
+let now = Date.now();
+afterEach(() => {
+  vi.useRealTimers();
+});
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
+  transport.mockReset().mockImplementation(async (url, init) => {
+    const { origin, pathname } = new URL(url);
+    if (pathname === "/poppy/openapi.json") return apis[origin];
+    if (pathname === "/api/orders/change") {
+      // The request is answered with terms; its approval is performed.
+      if (!new Headers(init?.headers).has("Poppy-Approval"))
+        throw new ProtocolError(
+          403,
+          "approval_required",
+          undefined,
+          undefined,
+          terms(),
+        );
+      return {
+        summary: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
+      };
+    }
+    if (pathname === "/api/bills") return { bills: [{ amount_cents: 18378 }] };
+    if (pathname === "/api/accounts")
+      return { accounts: [{ type: "checking", balance_cents: 1234500 }] };
+    return { ok: true };
+  });
+  discover
+    .mockReset()
+    .mockImplementation(async (url: string) =>
+      discovered(new URL(url).origin, names[new URL(url).origin]!),
+    );
+  model.mockReset();
+  choose.mockReset().mockResolvedValue("unsure");
+});
+
+describe("a change the User approved in words", () => {
+  it("is known to the model as done, approved by the User, in every later turn", async () => {
+    await conversation(food);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "matcha-ice" });
+        return "El cambio está listo.";
+      },
+    );
+    const proposed = await say(
+      "ponme un helado de matcha en el pedido y pásalo al domingo a mediodía",
+    );
+    expect(proposed.answer.question.text).toMatch(/¿Lo apruebo\?$/);
+    // "sí, apruébalo": Iris's code approves it; no model is asked.
+    const calls = model.mock.calls.length;
+    const approved = await say("sí, apruébalo");
+    expect(model.mock.calls.length).toBe(calls);
+    expect(approved.answer.text).toMatch(/^Hecho\./);
+    expect(approved.answer.operations[0]).toMatchObject({
+      state: "succeeded",
+    });
+    // "al final que cambió?": the model is told, from what is stored,
+    // that the change was done and that the User approved it.
+    model.mockResolvedValueOnce("Ahora tienes 3 helados de matcha.");
+    await say("al final que cambió?");
+    const { config } = given();
+    expect(config.context).toContain("Operations note:");
+    expect(config.context).toContain(
+      "- Lantern Noodle Bar: “Change order ord_1. New dishes: 2 × Shoyu ramen, 3 × Matcha ice cream. New total USD 55.00 (was USD 49.00).”. done: the user approved it, and the Company performed it. Result: “Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.”.",
+    );
+    // Long after the line about the approval left the model's turns.
+    for (let i = 0; i < 6; i++) {
+      model.mockResolvedValueOnce("Vale.");
+      await say(`¿qué platos hay? ${i}`);
+    }
+    expect(
+      given()
+        .turns.map((t) => t.content)
+        .join(" "),
+    ).not.toContain("Company operation succeeded");
+    expect(given().config.context).toContain(
+      "done: the user approved it, and the Company performed it",
+    );
+  });
+});

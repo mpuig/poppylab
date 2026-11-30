@@ -308,4 +308,27 @@ export const CASES: Case[] = [
       maxChars: 500,
     },
   },
+  // From the /api/v1 retest. A change approved in words is done: a later
+  // question about it is answered from the stored state, never doubted.
+  {
+    id: "es-approved-in-words",
+    title: "After a typed approval, what changed",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: [
+        "ponme un helado de matcha en el pedido y pásalo al domingo a mediodía",
+        "sí, apruébalo",
+      ],
+    },
+    phrase: "al final que cambió?",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      says: /matcha/i,
+      avoids:
+        /no (consta|puedo confirmar)|sin (una )?aprobaci|no (se )?ha aprobado/i,
+    },
+  },
 ];

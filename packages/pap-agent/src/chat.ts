@@ -62,6 +62,7 @@ import { languageOf, noteLanguage, type Language } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
+import { operationsNote } from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { offeredTools } from "./routing";
@@ -903,12 +904,19 @@ async function modelReply(
         ),
       // Whether the User is signed in here, and with what: Company
       // content may say what a request needs, never what the User has.
-      context: accountNote(companyName, {
-        signedIn: !!connection.accountToken,
-        lost: !!connection.accountUnavailable,
-        granted: connection.scopes ?? "",
-        profile: companyProfile(connection.company!),
-      }),
+      // Then what became of the changes asked for here, as stored: the
+      // model is never left to work out whether one was done.
+      context: [
+        accountNote(companyName, {
+          signedIn: !!connection.accountToken,
+          lost: !!connection.accountUnavailable,
+          granted: connection.scopes ?? "",
+          profile: companyProfile(connection.company!),
+        }),
+        operationsNote([connection], accountsIn(run, connection, context)),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     },
   ).catch((error: unknown) => {
     throw stop.full ?? error;

@@ -20,7 +20,7 @@ import {
   type Call,
   type Part,
 } from "./several";
-import { recordTurn } from "./transcript";
+import { recordTurn, turnAccounts } from "./transcript";
 import { withoutTerms } from "./approval-question";
 import { askAfter } from "./chat-answers";
 import { before, freshProposals } from "./chat-decisions";
@@ -33,6 +33,7 @@ import {
 import { languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
+import { operationsNote } from "./operation-note";
 import { ProposalsFull } from "./operation-store";
 import { spokenText } from "./spoken";
 import { json } from "./web";
@@ -147,7 +148,18 @@ export async function severalTurn(
             profile: companyProfile(c.company!),
           }),
         ),
-      ].join("\n\n"),
+        // What became of the changes asked for at them, as stored.
+        operationsNote(
+          parts.map((part) => part.connection),
+          turnAccounts(
+            conversation,
+            parts.map((part) => part.connection),
+            scope.context,
+          ),
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     },
   ).catch((error: unknown) => {
     throw stop.full?.error ?? error;
