@@ -27,6 +27,7 @@ import {
 import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
+import { outcomeTurn } from "./chat-outcomes";
 import { demoReply } from "./chat-demo";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
@@ -82,6 +83,7 @@ import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { declineTool } from "./decline-tool";
 import { calculateTool } from "./calculate-tool";
+import { amountCheck } from "./amount-check";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -550,6 +552,12 @@ async function reply(
     // to a Company in a Direct Conversation are theirs to send again.
     if (!direct)
       scope.retry = { asked: turn.asked, company: originOf(connection) };
+    // A question about how one change of the conversation ended: answered
+    // from the agent's record, by its code, with no model or Company asked.
+    if (!direct) {
+      const told = await outcomeTurn(turn, run.connections);
+      if (told) return told;
+    }
     if (turn.also.length && !direct)
       return await severalTurn(turn, [...turn.also, connection], connection);
     scope.knewLost = !!connection.accountUnavailable;
@@ -944,15 +952,24 @@ async function modelReply(
   if (scope.did.before) turn.stream?.line(scope.did.before);
   // The changes whose terms the model read with `operation_terms`.
   const read: Read = [];
+  // Every amount the answer states has to come from what the turn holds.
+  const check = amountCheck(run, scope.trace, [
+    turn.message,
+    turn.asked,
+    turn.typed ?? "",
+    scope.did.before ?? "",
+  ]);
   // Whether the model said or did anything: a turn that did is never
   // asked again (`withMemory`).
   const ran = { any: false };
   let wrote = false;
   const stream = turn.stream;
-  const onText = stream
+  // Each sentence checked for an amount with no source before it is sent.
+  const checked = stream ? check.streamed((s) => stream.text(s)) : undefined;
+  const onText = checked
     ? (piece: string) => {
         wrote = true;
-        stream.text(piece);
+        checked.push(piece);
       }
     : undefined;
   // The model is sent the conversation's newest turns, after the summary
@@ -989,6 +1006,28 @@ async function modelReply(
       );
       // What waits for the User, said again next to their message.
       const waiting = waitingReminder([connection]);
+      // Whether the User is signed in here, and with what: Company
+      // content may say what a request needs, never what the User has.
+      // Then what became of the changes asked for here, as stored: the
+      // model is never left to work out whether one was done. Last, the
+      // language the agent's own lines are in.
+      const told = [
+        accountNote(companyName, {
+          signedIn: !!connection.accountToken,
+          lost: !!connection.accountUnavailable,
+          granted: connection.scopes ?? "",
+          profile: companyProfile(connection.company!),
+        }),
+        operationsNote([connection], Date.now(), !!terms),
+        languageNote(run),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      check.sources.push(
+        told,
+        waiting ?? "",
+        ...context.map(({ content }) => content),
+      );
       return runModel(
         modelProvider(turn.provider),
         // The roles and the words, without the Company each turn was with.
@@ -1000,23 +1039,25 @@ async function modelReply(
         // Iris's own tools, last, so no Company's tool takes their names.
         // What they answer is Iris's, not the Company's, and isn't under
         // "Data".
-        watched(
-          {
-            ...recorded,
-            ...(companies
-              ? { connect_company: companiesTool(turn, companies) }
-              : {}),
-            ...(outcome ? { record_outcome: outcome } : {}),
-            ...(decline ? { decline_proposal: decline } : {}),
-            ...(terms ? { operation_terms: terms } : {}),
-            // Arithmetic on amounts, exact: never the model's own.
-            calculate: calculateTool(),
-            // What only the User can give at this Company, asked by Iris.
-            ...(signsIn(connection)
-              ? { ask_user_for_access: needTool(connection) }
-              : {}),
-          },
-          ran,
+        check.tools(
+          watched(
+            {
+              ...recorded,
+              ...(companies
+                ? { connect_company: companiesTool(turn, companies) }
+                : {}),
+              ...(outcome ? { record_outcome: outcome } : {}),
+              ...(decline ? { decline_proposal: decline } : {}),
+              ...(terms ? { operation_terms: terms } : {}),
+              // Arithmetic on amounts, exact: never the model's own.
+              calculate: calculateTool(),
+              // What only the User can give at this Company, asked by Iris.
+              ...(signsIn(connection)
+                ? { ask_user_for_access: needTool(connection) }
+                : {}),
+            },
+            ran,
+          ),
         ),
         {
           ...turn.modelConfig,
@@ -1028,23 +1069,9 @@ async function modelReply(
               languageOf(run),
               answered.map((a) => ({ ...a, company: companyName })),
             ),
-          // Whether the User is signed in here, and with what: Company
-          // content may say what a request needs, never what the User has.
-          // Then what became of the changes asked for here, as stored: the
-          // model is never left to work out whether one was done. Last,
-          // the language the agent's own lines are in.
-          context: [
-            accountNote(companyName, {
-              signedIn: !!connection.accountToken,
-              lost: !!connection.accountUnavailable,
-              granted: connection.scopes ?? "",
-              profile: companyProfile(connection.company!),
-            }),
-            operationsNote([connection], Date.now(), !!terms),
-            languageNote(run),
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
+          // An amount with no source: asked once more, with `calculate`.
+          recheck: (answer) => check.recheck(answer),
+          context: told,
         },
       );
     },
@@ -1053,7 +1080,13 @@ async function modelReply(
     throw stop.full ?? error;
   });
   if (stop.full) throw stop.full;
-  return { text, raw: answered.length ? answered : undefined, read };
+  // The answer's last sentence, which nothing after it ended.
+  checked?.end();
+  return {
+    text: check.final(text, languageOf(run)),
+    raw: answered.length ? answered : undefined,
+    read,
+  };
 }
 
 /** The changes whose terms a model read this turn (`operationTermsTool`). */

@@ -476,6 +476,16 @@ export async function runModel(
      * was done and what the User can do, in the conversation's language.
      */
     unanswered?: (() => string) | undefined;
+    /**
+     * The caller's check of the model's answer: an instruction to ask the
+     * model once more with, and the tools it may call then (none when not
+     * given), or nothing when the answer stands. Asked once a turn.
+     */
+    recheck?:
+      | ((
+          answer: string,
+        ) => { instruction: string; tools?: string[] } | undefined)
+      | undefined;
   },
 ) {
   const { options: selected } = selectedModel(provider, config);
@@ -541,7 +551,7 @@ export async function runModel(
     const text = said(steps.map((s) => s.text));
     const last = steps.at(-1);
     const stalled = !!text && !!last && !last.called && promises(last.text);
-    if (text && !stalled) return text;
+    if (text && !stalled) return checked(text, made);
     const left = budget - steps.length;
     const added =
       left > 0 && (used || stalled)
@@ -558,7 +568,44 @@ export async function runModel(
         : "";
     const late = added || unanswered();
     if (late) more?.(late);
-    return said([text, late]);
+    const answer = said([text, late]);
+    // Only the model's own words are checked: the caller's line is its own.
+    return added
+      ? checked(answer, made, [{ role: "assistant", content: added }])
+      : answer;
+  };
+  /**
+   * The answer, once more if the caller's check of it asks
+   * (`config.recheck`): its instruction after the turn's messages, with
+   * only the tools it names. Once a turn, and never streamed: the answer
+   * the caller gets replaces what was streamed. The first answer stands
+   * when the second is empty or fails.
+   */
+  let rechecked = false;
+  const checked = async (
+    answer: string,
+    made: () => PromiseLike<ModelMessage[]>,
+    after: ModelMessage[] = [],
+  ): Promise<string> => {
+    if (rechecked) return answer;
+    const ask = config?.recheck?.(answer);
+    if (!ask) return answer;
+    rechecked = true;
+    const again = await generateText({
+      ...options,
+      messages: [
+        ...options.messages,
+        ...(await made()),
+        ...after,
+        { role: "user", content: ask.instruction },
+      ],
+      activeTools: ask.tools ?? [],
+      stopWhen: stepCountIs(RECHECK_STEPS),
+      abortSignal: AbortSignal.timeout(30000),
+    })
+      .then((response) => said(response.steps.map((s) => s.text)))
+      .catch(() => "");
+    return again || answer;
   };
   const whole = async () => {
     const timeoutSignal = AbortSignal.timeout(60000);
@@ -718,6 +765,9 @@ const GO_ON =
  */
 const UNANSWERED =
   "I made the requests for this, but no answer came out of them. Ask me again, or tell me in other words what you'd like done.";
+
+/** The steps an answer asked for again (`recheck`) may take: a sum, then the answer. */
+const RECHECK_STEPS = 3;
 
 /** A model's answer: the words of each step, a paragraph each. */
 const said = (steps: string[]) =>

@@ -543,6 +543,18 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
+              30 November 2026, latest: a message that only asks whether one
+              change the User asked for went through (&quot;did it go
+              through?&quot;) can be answered by the agent from its own record
+              of that proposal, with no model and no Company asked. The answer
+              is an <code>agent</code> message with the Company and no{" "}
+              <code>steps</code> or <code>data</code>: the change&apos;s state
+              as the proposal gives it, who decided, and, for one that was made,
+              what the approved terms changed, before and after. A message that
+              reports an outcome, or asks anything else, is answered as before.
+              The shapes are unchanged.
+            </p>
+            <p>
               30 November 2026, later still: a long conversation keeps what the
               User said early on. Once its earlier messages no longer go to the
               model word for word, the agent keeps a summary of them, written by

@@ -131,6 +131,31 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   declined: [lantern],
   notSent: [{ ...lantern, approve: true }],
   stillWaitsOne: [what],
+  figureUnsure: [{ count: 1 }, { count: 2 }],
+  outcomeWaits: [
+    { ...what, ...lantern, refused: false },
+    { ...what, ...lantern, refused: true },
+  ],
+  outcomeDone: [
+    { ...what, ...lantern, by: "you", changes: [] },
+    {
+      ...what,
+      ...lantern,
+      by: "agent",
+      changes: ["“Pork gyoza”: 5 → 6 (+1)", "Total: $49.00 → $55.00 (+$6.00)"],
+    },
+    { ...what, ...lantern, by: "yourWord", changes: [] },
+  ],
+  outcomeDeclined: [
+    { ...what, byAgent: false },
+    { ...what, byAgent: true },
+  ],
+  outcomeRefused: [{ ...what, ...lantern }],
+  outcomeExpired: [
+    { ...what, yourWord: false },
+    { ...what, yourWord: true },
+  ],
+  outcomeUncertain: [{ ...what, ...lantern }],
   notDoneYet: [
     { names: [what.what] },
     { names: [what.what, "the $25.00 transfer at Harborline Bank"] },

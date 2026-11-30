@@ -440,6 +440,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "The $88.00 change at Lantern Noodle Bar a expiré, donc rien n'a été approuvé. Redemandez la modification pour recevoir de nouvelles conditions.",
     },
   ],
+  "figureUnsure": [
+    {
+      "ca": "No he pogut calcular una de les xifres amb seguretat, així que l'he deixat fora. Torna-m'ho a demanar i la calcularé.",
+      "en": "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+      "es": "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
+      "fr": "Je n'ai pas pu calculer l'un des montants de façon fiable, je l'ai donc laissé de côté. Redemandez-le-moi et je le calculerai.",
+    },
+    {
+      "ca": "No he pogut calcular algunes xifres amb seguretat, així que les he deixat fora. Torna-m'ho a demanar i les calcularé.",
+      "en": "I couldn't work out some of the figures reliably, so I've left them out. Ask me again and I'll calculate them.",
+      "es": "No he podido calcular algunas cifras con seguridad, así que las he dejado fuera. Pídemelo de nuevo y las calcularé.",
+      "fr": "Je n'ai pas pu calculer certains montants de façon fiable, je les ai donc laissés de côté. Redemandez-les-moi et je les calculerai.",
+    },
+  ],
   "forgotEarlier": [
     {
       "ca": "Fet. He oblidat el que hem parlat abans i el que tenia pendent de continuar. Continua a la pàgina, i les teves propostes i instruccions permanents es queden com eren.",
@@ -840,6 +854,62 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Rouvrir la page de Lantern Noodle Bar",
     },
   ],
+  "outcomeDeclined": [
+    {
+      "ca": "No ha canviat res: vas rebutjar the $88.00 change at Lantern Noodle Bar.",
+      "en": "Nothing changed: you declined the $88.00 change at Lantern Noodle Bar.",
+      "es": "No cambió nada: rechazaste the $88.00 change at Lantern Noodle Bar.",
+      "fr": "Rien n'a changé : vous avez refusé the $88.00 change at Lantern Noodle Bar.",
+    },
+    {
+      "ca": "No ha canviat res: vaig rebutjar the $88.00 change at Lantern Noodle Bar pel que em vas dir.",
+      "en": "Nothing changed: I declined the $88.00 change at Lantern Noodle Bar after what you told me.",
+      "es": "No cambió nada: rechacé the $88.00 change at Lantern Noodle Bar por lo que me dijiste.",
+      "fr": "Rien n'a changé : j'ai refusé the $88.00 change at Lantern Noodle Bar d'après ce que vous m'avez dit.",
+    },
+  ],
+  "outcomeDone": [
+    {
+      "ca": "Fet: vas aprovar the $88.00 change at Lantern Noodle Bar i s'ha dut a terme.",
+      "en": "Done: you approved the $88.00 change at Lantern Noodle Bar, and it was carried out.",
+      "es": "Hecho: aprobaste the $88.00 change at Lantern Noodle Bar y se llevó a cabo.",
+      "fr": "C'est fait : vous avez donné votre approbation pour the $88.00 change at Lantern Noodle Bar, et la demande a été exécutée.",
+    },
+    {
+      "ca": "Fet: vaig aprovar the $88.00 change at Lantern Noodle Bar segons la teva instrucció permanent i s'ha dut a terme. Segons les condicions aprovades: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+      "en": "Done: I approved the $88.00 change at Lantern Noodle Bar on your standing instruction, and it was carried out. By the approved terms: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+      "es": "Hecho: aprobé the $88.00 change at Lantern Noodle Bar según tu instrucción permanente y se llevó a cabo. Según las condiciones aprobadas: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+      "fr": "C'est fait : j'ai donné mon approbation pour the $88.00 change at Lantern Noodle Bar selon votre instruction permanente, et la demande a été exécutée. D'après les conditions approuvées : “Pork gyoza”: 5 → 6 (+1) ; Total: $49.00 → $55.00 (+$6.00).",
+    },
+    {
+      "ca": "Em vas dir que the $88.00 change at Lantern Noodle Bar s'havia fet, després de comprovar-ho; Lantern Noodle Bar no m'ho va confirmar.",
+      "en": "You told me that the $88.00 change at Lantern Noodle Bar was done, after checking; Lantern Noodle Bar didn't confirm it to me.",
+      "es": "Me dijiste que the $88.00 change at Lantern Noodle Bar se hizo, tras comprobarlo; Lantern Noodle Bar no me lo confirmó.",
+      "fr": "Vous m'avez dit que c'était fait pour the $88.00 change at Lantern Noodle Bar, après vérification ; Lantern Noodle Bar ne me l'a pas confirmé.",
+    },
+  ],
+  "outcomeExpired": [
+    {
+      "ca": "No ha canviat res: les condicions per a the $88.00 change at Lantern Noodle Bar van caducar.",
+      "en": "Nothing changed: the terms for the $88.00 change at Lantern Noodle Bar ran out.",
+      "es": "No cambió nada: las condiciones para the $88.00 change at Lantern Noodle Bar caducaron.",
+      "fr": "Rien n'a changé : les conditions pour the $88.00 change at Lantern Noodle Bar ont expiré.",
+    },
+    {
+      "ca": "Em vas dir que the $88.00 change at Lantern Noodle Bar no s'havia fet, després de comprovar-ho; no tornaré a enviar-ne l'aprovació.",
+      "en": "You told me that the $88.00 change at Lantern Noodle Bar wasn't done, after checking; I won't send its approval again.",
+      "es": "Me dijiste que the $88.00 change at Lantern Noodle Bar no se hizo, tras comprobarlo; no volveré a enviar su aprobación.",
+      "fr": "Vous m'avez dit que ce n'était pas fait pour the $88.00 change at Lantern Noodle Bar, après vérification ; je n'enverrai plus son approbation.",
+    },
+  ],
+  "outcomeRefused": [
+    {
+      "ca": "No ha canviat res: Lantern Noodle Bar va rebutjar l'aprovació que li vaig enviar per a the $88.00 change at Lantern Noodle Bar.",
+      "en": "Nothing changed: Lantern Noodle Bar declined the approval I sent for the $88.00 change at Lantern Noodle Bar.",
+      "es": "No cambió nada: Lantern Noodle Bar rechazó la aprobación que le envié para the $88.00 change at Lantern Noodle Bar.",
+      "fr": "Rien n'a changé : Lantern Noodle Bar a refusé l'approbation que je lui ai envoyée pour the $88.00 change at Lantern Noodle Bar.",
+    },
+  ],
   "outcomeSaidDone": [
     {
       "ca": "Anotat: ho has comprovat i the $88.00 change es va fer. Lantern Noodle Bar no m'ho ha confirmat, així que ho guardo com a paraula teva, i no tornaré a enviar aquesta aprovació.",
@@ -856,12 +926,34 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "C'est noté : vous avez vérifié et the $88.00 change n'a pas été fait. Je ne renverrai pas cette approbation ; redemandez la modification à Lantern Noodle Bar si vous la voulez toujours.",
     },
   ],
+  "outcomeUncertain": [
+    {
+      "ca": "No sé si the $88.00 change at Lantern Noodle Bar s'ha fet: la teva aprovació es va enviar i no va arribar cap resposta. Comprova-ho amb Lantern Noodle Bar i digues-me si s'ha fet.",
+      "en": "I don't know whether the $88.00 change at Lantern Noodle Bar was made: your approval was sent and no answer came back. Check with Lantern Noodle Bar, then tell me whether it was done.",
+      "es": "No sé si the $88.00 change at Lantern Noodle Bar se hizo: tu aprobación se envió y no llegó respuesta. Compruébalo con Lantern Noodle Bar y dime si se hizo.",
+      "fr": "Je ne sais pas si c'est fait pour the $88.00 change at Lantern Noodle Bar : votre approbation a été envoyée et aucune réponse n'est revenue. Vérifiez auprès de Lantern Noodle Bar, puis dites-moi si c'est fait.",
+    },
+  ],
   "outcomeUnknown": [
     {
       "ca": "Es va aprovar the $88.00 change at Lantern Noodle Bar, però encara no se sap si s'ha fet. Torna a provar aquesta mateixa aprovació; no he enviat res de nou.",
       "en": "The $88.00 change at Lantern Noodle Bar was approved, but there's no word yet on whether it was carried out. Retry that same approval; I sent nothing new.",
       "es": "Se aprobó the $88.00 change at Lantern Noodle Bar, pero aún no se sabe si se ha llevado a cabo. Reintenta esa misma aprobación; no he enviado nada nuevo.",
       "fr": "L'approbation de the $88.00 change at Lantern Noodle Bar a été envoyée, mais on ne sait pas encore si c'est fait. Relancez cette même approbation ; je n'ai rien envoyé de nouveau.",
+    },
+  ],
+  "outcomeWaits": [
+    {
+      "ca": "Encara no ha canviat res: the $88.00 change at Lantern Noodle Bar espera la teva aprovació.",
+      "en": "Nothing has changed yet: the $88.00 change at Lantern Noodle Bar waits for your approval.",
+      "es": "Aún no ha cambiado nada: the $88.00 change at Lantern Noodle Bar espera tu aprobación.",
+      "fr": "Rien n'a encore changé : the $88.00 change at Lantern Noodle Bar attend votre approbation.",
+    },
+    {
+      "ca": "No ha canviat res: Lantern Noodle Bar va rebutjar la sol·licitud aprovada, i the $88.00 change at Lantern Noodle Bar torna a esperar la teva aprovació.",
+      "en": "Nothing has changed: Lantern Noodle Bar refused the approved request, and the $88.00 change at Lantern Noodle Bar waits for your approval again.",
+      "es": "No ha cambiado nada: Lantern Noodle Bar rechazó la solicitud aprobada, y the $88.00 change at Lantern Noodle Bar vuelve a esperar tu aprobación.",
+      "fr": "Rien n'a changé : Lantern Noodle Bar a refusé la demande approuvée, et the $88.00 change at Lantern Noodle Bar attend de nouveau votre approbation.",
     },
   ],
   "performed": [

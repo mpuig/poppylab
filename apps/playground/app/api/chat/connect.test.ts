@@ -1418,10 +1418,10 @@ describe("which Company a message is for", () => {
     it("goes where the model chooses, and the model is told no key or token", async () => {
       const run = await conversation([bank, food], [bank, food]);
       choose.mockResolvedValueOnce(bank);
-      model.mockResolvedValueOnce("Your checking account has $1,200.");
+      model.mockResolvedValueOnce("Your checking account is open.");
       const turn = await say("what is my bank account", key);
       expect(turn.answer.from).toEqual(harborline);
-      expect(turn.answer.text).toBe("Your checking account has $1,200.");
+      expect(turn.answer.text).toBe("Your checking account is open.");
       for (const request of sent())
         expect(new URL(request.url).origin).toBe(bank);
       expect(choose).toHaveBeenCalledTimes(1);

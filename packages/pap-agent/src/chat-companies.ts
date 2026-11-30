@@ -420,7 +420,12 @@ export async function chooseCompany(
     ...(provider !== "demo"
       ? {
           ask: (question) =>
-            askModel(modelProvider(provider), question, turn.modelConfig),
+            askModel(
+              modelProvider(provider),
+              question,
+              turn.modelConfig,
+              ROUTING_ASK,
+            ),
         }
       : {}),
   });
@@ -543,3 +548,9 @@ export async function chooseCompany(
   turn.also = route.also ?? [];
   return undefined;
 }
+
+/**
+ * The routing question's bounds: a short object, quickly. The Companies'
+ * origins in it take more than a bare line did.
+ */
+const ROUTING_ASK = { timeout: 10000, maxOutputTokens: 160, reasoning: 1024 };

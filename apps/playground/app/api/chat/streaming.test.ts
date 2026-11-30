@@ -49,6 +49,8 @@ const api = {
   servers: [{ url: shop }],
   paths: { "/api/products": { get: { operationId: "list_products" } } },
 };
+/** What the model writes: `ANSWER`, unless a test says otherwise. */
+let written = "";
 const ANSWER =
   "Juniper Market sells apples at $2.50 a pound. They are picked this week. Anything else?";
 /** How long the fake binding waits between two chunks of words. */
@@ -93,7 +95,11 @@ const asked: Array<Record<string, unknown>> = [];
 const binding = {
   run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
     asked.push(input);
-    const first = asked.length % 2 === 1;
+    // The products are read first, and the answer, which quotes their
+    // price, is written from them.
+    const first = !JSON.stringify(input.messages ?? []).includes(
+      '"role":"tool"',
+    );
     if (!input.stream || !streams)
       return {
         choices: [
@@ -111,7 +117,7 @@ const binding = {
                     },
                   ],
                 }
-              : { role: "assistant", content: ANSWER },
+              : { role: "assistant", content: written },
             finish_reason: first ? "tool_calls" : "stop",
           },
         ],
@@ -130,7 +136,7 @@ const binding = {
             ],
           },
         ])
-      : streamed(words(ANSWER));
+      : streamed(words(written));
   }),
 };
 const siteverify = vi.fn(async () =>
@@ -140,6 +146,7 @@ const siteverify = vi.fn(async () =>
 let count = 0;
 let id = "";
 beforeEach(async () => {
+  written = ANSWER;
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
   vi.stubGlobal("fetch", siteverify);
@@ -156,7 +163,8 @@ beforeEach(async () => {
     const path = new URL(url).pathname;
     if (path === "/poppy/openapi.json") return api;
     if (path === "/poppy/tasks") return { excluded_tasks: [] };
-    if (path === "/api/products") return { products: [{ name: "Apples" }] };
+    if (path === "/api/products")
+      return { products: [{ name: "Apples", price_cents: 250 }] };
     return { ok: true };
   });
   discover
@@ -249,6 +257,31 @@ describe("the page's chat, streamed", () => {
     expect(
       transport.mock.calls.map(([url]) => new URL(url).pathname),
     ).toContain("/api/products");
+  });
+
+  it("never sends a sentence with an amount no source holds, and ends with the answer checked", async () => {
+    // Apples are $2.50 a pound: three pounds are $7.50, not $7.80.
+    written =
+      "Juniper Market sells apples at $2.50 a pound. Three pounds come to $7.80. Anything else?";
+    const response = await page("What do you sell?");
+    const events = await read(response, performance.now());
+    const deltas = events.filter((e) => e.type === "message.delta");
+    expect(deltas.map((d) => d.text)).toEqual([
+      "Juniper Market sells apples at $2.50 a pound. ",
+    ]);
+    for (const delta of deltas) expect(delta.text).not.toContain("7.80");
+    // Asked once more, it said the same: the agent's line and what had a
+    // source, whole, in the answer.
+    const answer = events.at(-1)!;
+    expect(answer).toMatchObject({
+      type: "answer",
+      body: {
+        text: "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.\n\nJuniper Market sells apples at $2.50 a pound. Anything else?",
+      },
+    });
+    expect((answer.body as { trace: string[] }).trace).toContain(
+      "Checked the answer's amounts as it was written: one with no source · stopped streaming it",
+    );
   });
 
   it("answers whole, as before, a request that doesn't ask for the stream", async () => {

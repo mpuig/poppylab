@@ -196,6 +196,8 @@ describe("the limits", () => {
   });
 
   it("holds visitors at one network address together, keeping no address", async () => {
+    // Room under the day's cap for every turn the limits let in.
+    vi.stubEnv("FREE_MODEL_DAILY_NEURONS", "50000");
     for (let i = 0; i < FREE_LIMITS.network.hour; i++)
       expect(await notice(`visitor-${i}`)).toBeUndefined();
     expect(await notice("visitor-new")).toMatch(/^Visitors on your network/);
@@ -236,8 +238,9 @@ describe("the limits", () => {
   it("reserves Neurons on admission and reconciles actual usage on settle", async () => {
     const first = await admit("visitor-r1");
     if ("notice" in first) throw new Error(first.notice);
-    // TURN_RESERVE (200) is already counted while the turn is in flight.
-    expect(await neuronsToday()).toBe(200);
+    // TURN_RESERVE (200) and CHECKS_RESERVE (50), the outcome question and
+    // a recheck of the answer's amounts, are counted while the turn runs.
+    expect(await neuronsToday()).toBe(250);
     first.workersAi.onUsage(60);
     await first.settle();
     expect(await neuronsToday()).toBe(60);
@@ -248,16 +251,16 @@ describe("the limits", () => {
     // Zero usage releases the full reservation.
     const unused = await admit("visitor-r2");
     if ("notice" in unused) throw new Error(unused.notice);
-    expect(await neuronsToday()).toBe(260);
+    expect(await neuronsToday()).toBe(310);
     await unused.settle();
     expect(await neuronsToday()).toBe(60);
 
-    // Usage exceeding TURN_RESERVE adds the excess.
+    // Usage exceeding the reserve adds the excess.
     const heavy = await admit("visitor-r3");
     if ("notice" in heavy) throw new Error(heavy.notice);
-    heavy.workersAi.onUsage(250);
+    heavy.workersAi.onUsage(300);
     await heavy.settle();
-    expect(await neuronsToday()).toBe(310);
+    expect(await neuronsToday()).toBe(360);
 
     // Clamps at 0 if the stored value was reset before settle.
     const clamped = await admit("visitor-r4");
@@ -308,7 +311,7 @@ describe("the limits", () => {
       expect(d.notice).toMatch(
         /^The free model has used today's allowance for everyone/,
       );
-    expect(await neuronsToday()).toBe(200);
+    expect(await neuronsToday()).toBe(250);
   });
 
   it("fails closed when reservation CAS contention exhausts retries", async () => {

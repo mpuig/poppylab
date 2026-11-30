@@ -1,16 +1,24 @@
 /**
- * Unknown outcomes: an approval sent whose result the agent never learned,
- * and what the User says they found out about it ("it was done").
+ * Outcomes: an approval sent whose result the agent never learned, what
+ * the User says they found out about it ("it was done"), and the User's
+ * question about how a change ended, answered from the agent's record.
  */
+import { askModel } from "@poppy-lab/llm-adapters/server";
 import { actOn } from "./account";
 import { proposalName } from "./approval-question";
-import type { HeldTurn } from "./chat-turn";
+import { ownAnswer, type HeldTurn } from "./chat-turn";
 import { companyName, companyRef, originOf } from "./connections";
 import { companiesView } from "./conversation-view";
+import { modelProvider } from "./free-model";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import type { Run } from "./runtime";
-import type { Caller } from "./web";
+import { operationAccounts } from "./operation-store";
+import { outcomeAllowed, outcomeLine } from "./outcome-answer";
+import { askOutcome, OUTCOME_TIMEOUT_MS } from "./outcome-question";
+import type { Connection, Run } from "./runtime";
+import { boundHistory } from "./session-memory";
+import { recordOwnTold } from "./transcript";
+import type { Caller, Reply } from "./web";
 import { says, type Answered } from "./chat-questions";
 
 /**
@@ -93,4 +101,71 @@ export async function settleInWords(
     traces: [{ from, trace }],
     ...companiesView(run),
   });
+}
+
+/** The outcome question's bounds: a short object, quickly. */
+const OUTCOME_ASK = { maxOutputTokens: 48, reasoning: 1024 };
+
+/**
+ * A message that asks how one change of this conversation ended ("did it
+ * go through?"), answered by the agent's code from that change's stored
+ * state, with no main model and no Company asked (`outcomeLine`): the
+ * answer can't tell terms that wait as done, nor say a difference wrong.
+ *
+ * Which change, if any, is the model's word, from the agent's own list of
+ * the conversation's changes and with no Company content
+ * (`askOutcome`). Only for a change named on that list that the code may
+ * answer about (`outcomeAllowed`), and only when the User asks: a User
+ * who reports what they found out ("I checked, it went through") is the
+ * model's, which records it with `record_outcome`. Anything else, demo
+ * mode, no change to list, or no answer in time, leaves the turn to the
+ * model, with its guard (`answerWithState`).
+ */
+export async function outcomeTurn(
+  turn: HeldTurn,
+  connections: readonly Connection[],
+): Promise<Reply | undefined> {
+  const run = turn.conversation;
+  if (turn.provider === "demo") return undefined;
+  const read = await askOutcome(
+    (question) =>
+      askModel(modelProvider(turn.provider), question, turn.modelConfig, {
+        ...OUTCOME_ASK,
+        timeout: OUTCOME_TIMEOUT_MS,
+      }),
+    turn.asked,
+    connections,
+  );
+  if (!read) return undefined;
+  const { connection, op } = read;
+  if (read.kind === "reports") {
+    turn.scope.trace.push(
+      `The message reports how ${op.operation_id} ended · the model records it`,
+    );
+    return undefined;
+  }
+  if (!outcomeAllowed(connection, op)) return undefined;
+  const text = outcomeLine(connection, op, languageOf(run));
+  if (!text) return undefined;
+  turn.scope.trace.push(
+    `Answered from the agent's record: the message asks how ${op.operation_id} ended · no model or Company asked`,
+  );
+  // Its terms are what an account showed: kept with those accounts, and
+  // told to the model, so a follow-up ("cancel that one") has it.
+  const accounts = [
+    ...new Set([
+      originOf(connection),
+      ...operationAccounts(connection, op.operation_id),
+    ]),
+  ];
+  recordOwnTold(
+    run,
+    connection,
+    accounts,
+    turn.asked,
+    text,
+    turn.typed !== null,
+  );
+  boundHistory(run);
+  return ownAnswer(turn, text, [], companiesView(run));
 }

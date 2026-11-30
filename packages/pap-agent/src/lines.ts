@@ -817,6 +817,152 @@ export const LINES = {
       `${capital(list("fr", p.names))} vous attendent encore. Laquelle dois-je approuver : ${list("fr", p.names, "or")} ?`,
   }),
   /**
+   * Before a model's answer that stated amounts no source held, even
+   * asked once more: those sentences are left out (`amount-check.ts`).
+   */
+  figureUnsure: line<{ count: number }>({
+    en: (p) =>
+      p.count > 1
+        ? "I couldn't work out some of the figures reliably, so I've left them out. Ask me again and I'll calculate them."
+        : "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+    es: (p) =>
+      p.count > 1
+        ? "No he podido calcular algunas cifras con seguridad, así que las he dejado fuera. Pídemelo de nuevo y las calcularé."
+        : "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
+    ca: (p) =>
+      p.count > 1
+        ? "No he pogut calcular algunes xifres amb seguretat, així que les he deixat fora. Torna-m'ho a demanar i les calcularé."
+        : "No he pogut calcular una de les xifres amb seguretat, així que l'he deixat fora. Torna-m'ho a demanar i la calcularé.",
+    fr: (p) =>
+      p.count > 1
+        ? "Je n'ai pas pu calculer certains montants de façon fiable, je les ai donc laissés de côté. Redemandez-les-moi et je les calculerai."
+        : "Je n'ai pas pu calculer l'un des montants de façon fiable, je l'ai donc laissé de côté. Redemandez-le-moi et je le calculerai.",
+  }),
+  // ── How a change ended, asked about: from the agent's record ───────
+  /** It waits for the User; `refused`: the Company refused an approval of it. */
+  outcomeWaits: line<Name & { what: string; refused: boolean }>({
+    en: (p) =>
+      p.refused
+        ? `Nothing has changed: ${p.name} refused the approved request, and ${p.what} waits for your approval again.`
+        : `Nothing has changed yet: ${p.what} waits for your approval.`,
+    es: (p) =>
+      p.refused
+        ? `No ha cambiado nada: ${p.name} rechazó la solicitud aprobada, y ${p.what} vuelve a esperar tu aprobación.`
+        : `Aún no ha cambiado nada: ${p.what} espera tu aprobación.`,
+    ca: (p) =>
+      p.refused
+        ? `No ha canviat res: ${p.name} va rebutjar la sol·licitud aprovada, i ${p.what} torna a esperar la teva aprovació.`
+        : `Encara no ha canviat res: ${p.what} espera la teva aprovació.`,
+    fr: (p) =>
+      p.refused
+        ? `Rien n'a changé : ${p.name} a refusé la demande approuvée, et ${p.what} attend de nouveau votre approbation.`
+        : `Rien n'a encore changé : ${p.what} attend votre approbation.`,
+  }),
+  /**
+   * It was made: who approved it, or the User's own word that it was
+   * done, and what changed, worked out by the agent (`changes`).
+   */
+  outcomeDone: line<
+    Name & {
+      what: string;
+      by: "you" | "agent" | "yourWord";
+      changes: readonly string[];
+    }
+  >({
+    en: (p) =>
+      `${
+        p.by === "yourWord"
+          ? `You told me that ${p.what} was done, after checking; ${p.name} didn't confirm it to me.`
+          : p.by === "agent"
+            ? `Done: I approved ${p.what} on your standing instruction, and it was carried out.`
+            : `Done: you approved ${p.what}, and it was carried out.`
+      }${p.changes.length ? ` By the approved terms: ${p.changes.join("; ")}.` : ""}`,
+    es: (p) =>
+      `${
+        p.by === "yourWord"
+          ? `Me dijiste que ${p.what} se hizo, tras comprobarlo; ${p.name} no me lo confirmó.`
+          : p.by === "agent"
+            ? `Hecho: aprobé ${p.what} según tu instrucción permanente y se llevó a cabo.`
+            : `Hecho: aprobaste ${p.what} y se llevó a cabo.`
+      }${p.changes.length ? ` Según las condiciones aprobadas: ${p.changes.join("; ")}.` : ""}`,
+    ca: (p) =>
+      `${
+        p.by === "yourWord"
+          ? `Em vas dir que ${p.what} s'havia fet, després de comprovar-ho; ${p.name} no m'ho va confirmar.`
+          : p.by === "agent"
+            ? `Fet: vaig aprovar ${p.what} segons la teva instrucció permanent i s'ha dut a terme.`
+            : `Fet: vas aprovar ${p.what} i s'ha dut a terme.`
+      }${p.changes.length ? ` Segons les condicions aprovades: ${p.changes.join("; ")}.` : ""}`,
+    fr: (p) =>
+      `${
+        p.by === "yourWord"
+          ? `Vous m'avez dit que c'était fait pour ${p.what}, après vérification ; ${p.name} ne me l'a pas confirmé.`
+          : p.by === "agent"
+            ? `C'est fait : j'ai donné mon approbation pour ${p.what} selon votre instruction permanente, et la demande a été exécutée.`
+            : `C'est fait : vous avez donné votre approbation pour ${p.what}, et la demande a été exécutée.`
+      }${p.changes.length ? ` D'après les conditions approuvées : ${p.changes.join(" ; ")}.` : ""}`,
+  }),
+  /** Declined, by the User or by the agent after the User's words. */
+  outcomeDeclined: line<{ what: string; byAgent: boolean }>({
+    en: (p) =>
+      p.byAgent
+        ? `Nothing changed: I declined ${p.what} after what you told me.`
+        : `Nothing changed: you declined ${p.what}.`,
+    es: (p) =>
+      p.byAgent
+        ? `No cambió nada: rechacé ${p.what} por lo que me dijiste.`
+        : `No cambió nada: rechazaste ${p.what}.`,
+    ca: (p) =>
+      p.byAgent
+        ? `No ha canviat res: vaig rebutjar ${p.what} pel que em vas dir.`
+        : `No ha canviat res: vas rebutjar ${p.what}.`,
+    fr: (p) =>
+      p.byAgent
+        ? `Rien n'a changé : j'ai refusé ${p.what} d'après ce que vous m'avez dit.`
+        : `Rien n'a changé : vous avez refusé ${p.what}.`,
+  }),
+  /** The Company declined the approval sent. */
+  outcomeRefused: line<Name & { what: string }>({
+    en: (p) =>
+      `Nothing changed: ${p.name} declined the approval I sent for ${p.what}.`,
+    es: (p) =>
+      `No cambió nada: ${p.name} rechazó la aprobación que le envié para ${p.what}.`,
+    ca: (p) =>
+      `No ha canviat res: ${p.name} va rebutjar l'aprovació que li vaig enviar per a ${p.what}.`,
+    fr: (p) =>
+      `Rien n'a changé : ${p.name} a refusé l'approbation que je lui ai envoyée pour ${p.what}.`,
+  }),
+  /** Its terms ran out; `yourWord`: the User said it wasn't done. */
+  outcomeExpired: line<{ what: string; yourWord: boolean }>({
+    en: (p) =>
+      p.yourWord
+        ? `You told me that ${p.what} wasn't done, after checking; I won't send its approval again.`
+        : `Nothing changed: the terms for ${p.what} ran out.`,
+    es: (p) =>
+      p.yourWord
+        ? `Me dijiste que ${p.what} no se hizo, tras comprobarlo; no volveré a enviar su aprobación.`
+        : `No cambió nada: las condiciones para ${p.what} caducaron.`,
+    ca: (p) =>
+      p.yourWord
+        ? `Em vas dir que ${p.what} no s'havia fet, després de comprovar-ho; no tornaré a enviar-ne l'aprovació.`
+        : `No ha canviat res: les condicions per a ${p.what} van caducar.`,
+    fr: (p) =>
+      p.yourWord
+        ? `Vous m'avez dit que ce n'était pas fait pour ${p.what}, après vérification ; je n'enverrai plus son approbation.`
+        : `Rien n'a changé : les conditions pour ${p.what} ont expiré.`,
+  }),
+  /** The approval was sent and its outcome is unknown. */
+  outcomeUncertain: line<Name & { what: string }>({
+    en: (p) =>
+      `I don't know whether ${p.what} was made: your approval was sent and no answer came back. Check with ${p.name}, then tell me whether it was done.`,
+    es: (p) =>
+      `No sé si ${p.what} se hizo: tu aprobación se envió y no llegó respuesta. Compruébalo con ${p.name} y dime si se hizo.`,
+    ca: (p) =>
+      `No sé si ${p.what} s'ha fet: la teva aprovació es va enviar i no va arribar cap resposta. Comprova-ho amb ${p.name} i digues-me si s'ha fet.`,
+    fr: (p) =>
+      `Je ne sais pas si c'est fait pour ${p.what} : votre approbation a été envoyée et aucune réponse n'est revenue. Vérifiez auprès de ${p.name}, puis dites-moi si c'est fait.`,
+  }),
+  /**
    * After a model's answer that read the terms of changes still waiting
    * for the User: the agent's own word on their state, from its record.
    */

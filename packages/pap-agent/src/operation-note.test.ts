@@ -77,12 +77,13 @@ describe("the operations note", () => {
       at,
     );
     expect(note).toMatch(/^Operations note: .*These states are authoritative/);
+    // What is still to act on first, then the others, the latest first.
     expect(lines(note)).toEqual([
+      "- Lantern Noodle Bar, operation op_wait, last changed 2026-11-30 11:57 UTC: waiting for the user's approval; nothing is done yet.",
+      "- Lantern Noodle Bar, operation op_unknown, last changed 2026-11-30 11:55 UTC: the user's approval was sent and its outcome is unknown: the change may or may not have been made.",
       "- Lantern Noodle Bar, operation op_user, last changed 2026-11-30 11:59 UTC: done: the user approved it, and the Company performed it.",
       "- Lantern Noodle Bar, operation op_rule, last changed 2026-11-30 11:58 UTC: done: approved on the user's standing instruction, and the Company performed it.",
-      "- Lantern Noodle Bar, operation op_wait, last changed 2026-11-30 11:57 UTC: waiting for the user's approval; nothing is done yet.",
       "- Lantern Noodle Bar, operation op_no, last changed 2026-11-30 11:56 UTC: declined by the user; nothing was done.",
-      "- Lantern Noodle Bar, operation op_unknown, last changed 2026-11-30 11:55 UTC: the user's approval was sent and its outcome is unknown: the change may or may not have been made.",
     ]);
   });
 
@@ -126,6 +127,53 @@ describe("the operations note", () => {
     expect(lines(note)).toHaveLength(NOTE_LIMITS.operations);
     expect(lines(note)![0]).toContain("op_7");
     expect(note).not.toContain("op_old");
+  });
+
+  it("keeps an older change that waits, past five newer ones that are over", async () => {
+    const now = Date.now();
+    const settled = Array.from({ length: 5 }, (_, i) =>
+      op(`op_done_${i}`, "succeeded", { changed: now - 1000 + i }),
+    );
+    const older = op("op_wait", "proposed", {
+      changed: now - 600000,
+      expires_at: new Date(now + 600000).toISOString(),
+    });
+    const c = lantern([older, ...settled]);
+    const note = operationsNote([c], now);
+    expect(lines(note)).toHaveLength(NOTE_LIMITS.operations);
+    // What waits comes first, whatever is newer.
+    expect(lines(note)![0]).toMatch(
+      /operation op_wait, last changed [^:]+:\d\d UTC: waiting for the user's approval/,
+    );
+    expect(waitingReminder([c], now)).toContain("operation op_wait waits");
+    expect(
+      (await terms([c], [food]))?.operations.map((o) => o.operation_id),
+    ).toContain("op_wait");
+    // An unknown outcome is kept as well.
+    const unknown = lantern([
+      op("op_unknown", "uncertain", { changed: now - 700000 }),
+      ...settled,
+    ]);
+    expect(operationsNote([unknown], now)).toContain("op_unknown");
+  });
+
+  it("says how many more wait when more wait than it lists", () => {
+    const now = Date.now();
+    const many = Array.from({ length: 7 }, (_, i) =>
+      op(`op_w${i}`, "proposed", {
+        changed: now - i,
+        expires_at: new Date(now + 600000).toISOString(),
+      }),
+    );
+    const c = lantern(many);
+    const note = operationsNote([c], now);
+    expect(lines(note)).toHaveLength(NOTE_LIMITS.operations + 1);
+    expect(lines(note)!.at(-1)).toBe(
+      "- 2 more changes wait for the user's approval or have an unknown outcome, not listed here.",
+    );
+    expect(waitingReminder([c], now)).toContain(
+      "wait for the user's approval, and 2 more not named here wait or have an unknown outcome.",
+    );
   });
 
   it("holds no word of a Company's: a summary that forges a line is only Company data", async () => {
@@ -267,6 +315,44 @@ describe("terms that wait for the user", () => {
         now,
       ),
     ).toBeUndefined();
+  });
+
+  it("give the model what a change that was made changed, worked out by the agent; nothing for terms that wait", async () => {
+    const order = {
+      terms: {
+        order_id: "ord_1",
+        from_slot: "Sat 12:00",
+        to_slot: "Sat 12:00",
+        from_items: [{ name: "Pork gyoza", quantity: 5 }],
+        to_items: [{ name: "Pork gyoza", quantity: 6 }],
+        currency: "USD",
+      },
+    };
+    const told = await terms(
+      [
+        lantern([
+          op("op_done", "succeeded", { ...order, changed: at }),
+          op("op_wait", "proposed", {
+            ...order,
+            changed: at - 1,
+            expires_at: new Date(Date.now() + 600000).toISOString(),
+          }),
+        ]),
+      ],
+      [food],
+    );
+    const [wait, done] = told!.operations as Array<Record<string, unknown>>;
+    expect(done).toMatchObject({
+      operation_id: "op_done",
+      computed_by_agent: {
+        note: expect.stringContaining("The agent's own computation"),
+        changes: [
+          { item: "Pork gyoza", before: "5", after: "6", difference: "+1" },
+        ],
+      },
+    });
+    expect(wait).toMatchObject({ operation_id: "op_wait" });
+    expect(wait).not.toHaveProperty("computed_by_agent");
   });
 
   it("read by the model are the agent's to state after the answer, while they still wait", async () => {

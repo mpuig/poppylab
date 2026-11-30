@@ -1,6 +1,8 @@
 import { it, expect } from "vitest";
 import {
+  differenceText,
   money,
+  termDifferences,
   changes,
   termValue,
   operationTitle,
@@ -742,4 +744,96 @@ it("says a card's own words in the conversation's language, and the Company's va
   expect(waitsAgain({ ...slot, notPerformed: "new_terms" }, null, "es")).toBe(
     "Volvió con términos nuevos",
   );
+});
+
+it("works out what a change changed, item by item, so no model subtracts", () => {
+  // Five gyoza became six: one more, never "six added".
+  const order = op({
+    order_id: "ord_1",
+    from_slot: "Sat 12:00",
+    to_slot: "Sat 12:00",
+    from_items: [
+      { name: "Pork gyoza", quantity: 5 },
+      { name: "Shoyu ramen", quantity: 2 },
+    ],
+    to_items: [
+      { name: "Pork gyoza", quantity: 6 },
+      { name: "Shoyu ramen", quantity: 2 },
+      { name: "Matcha ice cream", quantity: 1 },
+    ],
+    before_total_cents: 4900,
+    new_total_cents: 5500,
+    currency: "USD",
+  });
+  const found = termDifferences(order);
+  expect(found).toEqual([
+    { item: "Pork gyoza", named: true, before: 5, after: 6, difference: 1 },
+    {
+      item: "Matcha ice cream",
+      named: true,
+      before: 0,
+      after: 1,
+      difference: 1,
+    },
+    {
+      item: "Total",
+      named: false,
+      before: 4900,
+      after: 5500,
+      difference: 600,
+      currency: "USD",
+    },
+  ]);
+  expect(found.map(differenceText)).toEqual([
+    "5 → 6 (+1)",
+    "0 → 1 (+1)",
+    "$49.00 → $55.00 (+$6.00)",
+  ]);
+  // Any Company's pair of numbers, by the shape of its terms alone; a
+  // pair of words, or one that stays the same, is no difference.
+  expect(
+    termDifferences(
+      op({
+        from_seats: 3,
+        to_seats: 1,
+        fee_before_cents: 1250,
+        fee_after_cents: 1250,
+        from_plan: "basic",
+        to_plan: "plus",
+        currency: "EUR",
+      }),
+    ).map((d) => [d.item, differenceText(d)]),
+  ).toEqual([["Seats", "3 → 1 (−2)"]]);
+  // A field only the terms after the change have is one from nothing.
+  expect(
+    termDifferences(op({ to_bags: 2, to_plan: "plus" })).map(differenceText),
+  ).toEqual(["0 → 2 (+2)"]);
+  expect(
+    termDifferences(
+      op({
+        from: { seats: 2 },
+        to: { seats: 3, bags: 1, fee_cents: 1500 },
+        currency: "USD",
+      }),
+    ).map((d) => [d.item, differenceText(d)]),
+  ).toEqual([
+    ["Seats", "2 → 3 (+1)"],
+    ["Bags", "0 → 1 (+1)"],
+    ["Fee", "$0.00 → $15.00 (+$15.00)"],
+  ]);
+  // A basket's line; cents in no known currency say nothing.
+  expect(
+    termDifferences(
+      op({
+        kind: "basket",
+        product_name: "Oat milk",
+        from_quantity: 2,
+        quantity: 0,
+        before_total_cents: 100,
+        new_total_cents: 300,
+      }),
+    ),
+  ).toEqual([
+    { item: "Oat milk", named: true, before: 2, after: 0, difference: -2 },
+  ]);
 });

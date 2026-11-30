@@ -406,7 +406,7 @@ describe("the Company a message is for, among the lab's", () => {
       },
     });
     expect(question!.system).toContain(
-      "A task needs each Company that holds a fact the answer depends on. When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, or whether a shop's refund has reached a bank account, answer with the origin of each of them on that one line, separated by spaces, in the order the task uses them, at most 3 of them.",
+      "A task needs each Company that holds a fact the answer depends on. When the User's task clearly needs several of the connected Companies together, such as reading a bill at one and paying it at another, or whether a shop's refund has reached a bank account, companies holds the origin of each of them, in the order the task uses them, at most 3 of them.",
     );
     // However many the conversation holds, a turn is with three at most:
     // the tools it loads stay bounded. More is said so, not dropped.
@@ -422,6 +422,66 @@ describe("the Company a message is for, among the lab's", () => {
         connectionAt(four, origin)!,
       ),
     });
+  });
+
+  it("reads the model's object: the Companies it names", async () => {
+    const run = companies([harborline, lantern, fernwick], lantern);
+    const ask = (answer: string) => ({
+      catalog: lab,
+      ask: model(async () => answer),
+    });
+    expect(
+      await turnConnection(
+        run,
+        "what's on the Lantern menu?",
+        undefined,
+        ask(`{"companies": ["${lantern}"]}`),
+      ),
+    ).toEqual({ connection: connectionAt(run, lantern) });
+    // In a code fence, several Companies.
+    expect(
+      await turnConnection(
+        run,
+        "Pay my Fernwick bill from checking.",
+        undefined,
+        ask(
+          '```json\n{"companies": ["' +
+            fernwick +
+            '", "' +
+            harborline +
+            '"]}\n```',
+        ),
+      ),
+    ).toEqual({
+      connection: connectionAt(run, harborline),
+      also: [connectionAt(run, fernwick)],
+    });
+    // None is unsure; a follow-up then goes on with the last turn's.
+    expect(
+      await turnConnection(run, "do it", undefined, ask('{"companies": []}')),
+    ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
+    // An object of another shape is no answer; the bare line still is.
+    expect(
+      await turnConnection(
+        run,
+        "what's on the Lantern menu?",
+        undefined,
+        ask(lantern),
+      ),
+    ).toEqual({ connection: connectionAt(run, lantern) });
+    // The question asks for the object, and nothing about outcomes.
+    let question: { system: string } | undefined;
+    await turnConnection(run, "and?", undefined, {
+      catalog: lab,
+      ask: async (q) => {
+        question = q;
+        return '{"company": "x"}';
+      },
+    });
+    expect(question!.system).toContain(
+      'Answer with one JSON object and nothing else: {"companies": [...]}.',
+    );
+    expect(question!.system).not.toContain("outcome");
   });
 
   it("takes a Company outside the lab by its whole name alone, never by a word it begins with, and a short follow-up for the last turn's", async () => {
