@@ -222,6 +222,23 @@ describe("the Company a message is for, among the lab's", () => {
           ),
           message,
         ).toBe("offer slip: Lantern Noodle Bar");
+    // A short follow-up of the last turn goes on there, slip or not.
+    for (const message of [
+      "and lanturn too?",
+      "y en lanturn también?",
+      "i al lantren també?",
+    ])
+      expect(
+        name(
+          await turnConnection(
+            companies([harborline, fernwick], harborline),
+            message,
+            undefined,
+            { catalog: lab, ask: model(async () => '{"companies": []}') },
+          ),
+        ),
+        message,
+      ).toBe("Harborline Bank");
     // Connected already: the slip is no reason to offer it.
     expect(
       name(
