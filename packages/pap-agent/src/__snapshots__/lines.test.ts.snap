@@ -728,6 +728,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Cette conversation n'est pas connectée à Lantern Noodle Bar.",
     },
   ],
+  "notDoneYet": [
+    {
+      "ca": "The $88.00 change at Lantern Noodle Bar encara espera la teva aprovació: no s'ha fet res.",
+      "en": "The $88.00 change at Lantern Noodle Bar still waits for your approval: nothing has been done yet.",
+      "es": "The $88.00 change at Lantern Noodle Bar aún espera tu aprobación: no se ha hecho nada.",
+      "fr": "The $88.00 change at Lantern Noodle Bar attend encore votre approbation : rien n'a été fait.",
+    },
+    {
+      "ca": "The $88.00 change at Lantern Noodle Bar i the $25.00 transfer at Harborline Bank encara esperen la teva aprovació: no s'ha fet res.",
+      "en": "The $88.00 change at Lantern Noodle Bar and the $25.00 transfer at Harborline Bank still wait for your approval: nothing has been done yet.",
+      "es": "The $88.00 change at Lantern Noodle Bar y the $25.00 transfer at Harborline Bank aún esperan tu aprobación: no se ha hecho nada.",
+      "fr": "The $88.00 change at Lantern Noodle Bar et the $25.00 transfer at Harborline Bank attendent encore votre approbation : rien n'a été fait.",
+    },
+  ],
   "notNowButton": [
     {
       "ca": "Ara no",

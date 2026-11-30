@@ -131,6 +131,10 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   declined: [lantern],
   notSent: [{ ...lantern, approve: true }],
   stillWaitsOne: [what],
+  notDoneYet: [
+    { names: [what.what] },
+    { names: [what.what, "the $25.00 transfer at Harborline Bank"] },
+  ],
   stillWaitMany: [
     {
       names: [

@@ -324,6 +324,7 @@ describe("a change the User approved in words", () => {
         {
           company: "Lantern Noodle Bar",
           operation_id: "op_1",
+          state: "done: the user approved it, and the Company performed it",
           summary: plainSummary,
           result: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
         },
@@ -353,6 +354,126 @@ describe("a change the User approved in words", () => {
       "done: the user approved it, and the Company performed it",
     );
   });
+});
+
+describe("a change that waits for the User", () => {
+  const cases = [
+    {
+      language: "es",
+      ask: "añade otro helado a mi pedido y cámbialo al sábado",
+      words: "vale, apruébalo",
+      later: "¿y cómo ha quedado el pedido?",
+      yes: "sí",
+      line: /\n\nEl cambio de \$55\.00 en Lantern Noodle Bar aún espera tu aprobación: no se ha hecho nada\.$/,
+    },
+    {
+      language: "en",
+      ask: "add one more ice cream to my order",
+      words: "fine, approve it",
+      later: "so what's different now?",
+      yes: "yes",
+      line: /\n\nThe \$55\.00 change at Lantern Noodle Bar still waits for your approval: nothing has been done yet\.$/,
+    },
+  ] as const;
+
+  /**
+   * The model asks first, so words that approve find nothing to approve
+   * and go to it; it proposes then, and says it as if it were done.
+   */
+  async function proposedAfterWords(c: (typeof cases)[number]) {
+    const run = await conversation(food);
+    run.language = c.language;
+    await seedRun("c".repeat(43), id, run);
+    model.mockResolvedValueOnce("¿Lo añado?");
+    await say(c.ask);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "matcha-ice" });
+        return "Approved and done.";
+      },
+    );
+    const proposed = await say(c.words);
+    expect(proposed.answer.operations[0]).toMatchObject({ state: "proposed" });
+    expect(proposed.answer.question.choices.length).toBeGreaterThan(0);
+  }
+  /** A later turn whose model reads the terms and tells them as done. */
+  const toldAsDone = async (later: string) => {
+    let read: unknown;
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        read = await tools.operation_terms!.execute({});
+        return "Now you have 3 ice creams, and the total went up to $55.";
+      },
+    );
+    const answer = await say(later);
+    return { answer: answer.answer, read };
+  };
+
+  it.each(cases)(
+    "is never presented as done: its terms come as proposed, its state next to the message, and the agent's own word after the answer ($language)",
+    async (c) => {
+      await proposedAfterWords(c);
+      const { answer, read } = await toldAsDone(c.later);
+      const { turns } = given();
+      // The turn that proposed reads, to the model, as terms put to the
+      // User, whatever its answer said.
+      expect(turns.at(-3)).toEqual({
+        role: "assistant",
+        content: expect.stringMatching(
+          /\(The agent then asked the user to approve the proposed terms\. Nothing was done in this turn\.\)$/,
+        ),
+      });
+      // What waits is said again right before the User's message.
+      expect(turns.at(-2)!.content).toMatch(
+        /^\(The agent's own record as this message arrives, not the user's words: Lantern Noodle Bar's operation op_1 waits for the user's approval\. Nothing of it is done/,
+      );
+      expect(turns.at(-1)!.content).toBe(c.later);
+      // The Company's words for the terms are what was proposed.
+      expect(read).toMatchObject({
+        operations: [
+          {
+            operation_id: "op_1",
+            state: "waiting for the user's approval; nothing is done yet",
+            proposed: plainSummary,
+          },
+        ],
+      });
+      expect(
+        (read as { operations: object[] }).operations[0],
+      ).not.toHaveProperty("summary");
+      // Whatever the model said, the User reads the state from the agent.
+      expect(answer.text).toMatch(c.line);
+      expect(answer.operations[0]).toMatchObject({ state: "proposed" });
+      // And the model's copy of the answer keeps it, for the next turn.
+      model.mockResolvedValueOnce("Ok.");
+      await say(c.later);
+      expect(given().turns.at(-3)!.content).toMatch(c.line);
+    },
+  );
+
+  it.each(cases)(
+    "gets no word of the agent's once approved, nor after an answer that didn't read its terms ($language)",
+    async (c) => {
+      await proposedAfterWords(c);
+      // A read of something else: the state is next to the message, and
+      // the answer is the model's alone.
+      model.mockResolvedValueOnce("There's ramen.");
+      const other = await say("menu?");
+      expect(given().turns.at(-2)!.content).toContain("op_1 waits");
+      expect(other.answer.text).toBe("There's ramen.");
+      // Approved: nothing waits, so nothing is said again or added.
+      await proposedAfterWords(c);
+      const approved = await say(c.yes);
+      expect(approved.answer.operations[0]).toMatchObject({
+        state: "succeeded",
+      });
+      const { answer } = await toldAsDone(c.later);
+      expect(given().turns.at(-2)!.content).not.toContain("waits for");
+      expect(answer.text).toBe(
+        "Now you have 3 ice creams, and the total went up to $55.",
+      );
+    },
+  );
 });
 
 describe("a reply to Iris asking whether to look at another Company too", () => {
@@ -496,6 +617,63 @@ describe("a follow-up to a task across two Companies", () => {
     const there = await say("y el menú?");
     expect(there.answer).not.toHaveProperty("using");
     expect(there.answer.from.name).toBe("Lantern Noodle Bar");
+  });
+});
+
+describe("arithmetic on amounts", () => {
+  /** A model that works its sums out with the agent's tool, as told. */
+  const summing =
+    (
+      sums: Array<{ expression: string; currency?: string; decimals?: number }>,
+    ) =>
+    async (_p: string, _t: unknown, tools: Record<string, ApiTool>) => {
+      const results: unknown[] = [];
+      for (const sum of sums) results.push(await tools.calculate!.execute(sum));
+      return `Results: ${results
+        .map((r) => (r as { result: string }).result)
+        .join(", ")}.`;
+    };
+
+  it("goes through the agent's exact tool in a turn at one Company, never Company data", async () => {
+    await conversation(bank);
+    model.mockImplementationOnce(
+      summing([
+        { expression: "12345.00 - 183.78", currency: "USD" },
+        { expression: "0.1 + 0.2" },
+        { expression: "250 / 3", currency: "EUR" },
+        { expression: "(19.99 + 5.01) * 4", decimals: 2 },
+      ]),
+    );
+    const turn = await say("how much is left after the bills, and per month?");
+    expect(turn.answer.text).toBe("Results: 12161.22, 0.3, 83.33, 100.00.");
+    // The agent's own working: nothing of it under the Company's "Data".
+    expect(turn.answer.data ?? "").not.toContain("12161.22");
+    const { tools } = given();
+    expect(
+      await tools.calculate!.execute({
+        expression: "250 / 3",
+        currency: "EUR",
+      }),
+    ).toEqual({
+      result: "83.33",
+      exact: false,
+      rounded: "half away from zero, to 2 decimal places",
+      currency: "EUR",
+    });
+  });
+
+  it("is offered in a turn across several Companies too", async () => {
+    await conversation(power, bank, food);
+    choose.mockResolvedValueOnce(`${power} ${bank}`);
+    model.mockImplementationOnce(
+      summing([{ expression: "4302500 - 18378", decimals: 0 }]),
+    );
+    const turn = await say(
+      "what do I owe for power and is my checking enough? only look, pay nothing",
+    );
+    expect(turn.answer.using).toHaveLength(2);
+    expect(turn.answer.text).toBe("Results: 4284122.");
+    expect(Object.keys(given().tools)).toContain("calculate");
   });
 });
 
