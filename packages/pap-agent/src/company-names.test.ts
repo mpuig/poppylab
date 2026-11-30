@@ -6,7 +6,10 @@ import {
   namedPlainly,
   plain,
   pointsAt,
+  slipIn,
+  type Nameable,
 } from "./company-names";
+import { commonWord } from "./language";
 
 const lantern = {
   url: "https://food.example",
@@ -236,5 +239,74 @@ describe("an answer to “Which company is this for?”", () => {
     expect(names(answeredWith("for Harborline", [...all, short]))).toEqual([
       "Harborline",
     ]);
+  });
+});
+
+describe("a slip of a Company's name inside a sentence", () => {
+  const juniper = {
+    url: "https://shop.example",
+    name: "Juniper Market",
+    words: ["shop"],
+  };
+  const northwind = {
+    url: "https://air.example",
+    name: "Northwind Air",
+    words: ["airline"],
+  };
+  const lab = [...all, juniper, northwind];
+  const slip = (text: string, taken: readonly Nameable[] = lab) =>
+    slipIn(text, lab, commonWord, taken)?.name;
+
+  it("finds the Company in each shape of slip, in each language", () => {
+    for (const [text, name] of [
+      // A letter left out, changed, doubled or two swapped.
+      ["k tengo pa comer en lanter", "Lantern Noodle Bar"],
+      ["what's on the menu at Lanturn tonight?", "Lantern Noodle Bar"],
+      ["quant tinc al compte de Harbrline?", "Harborline Bank"],
+      ["combien je dois chez Fernwik ce mois-ci ?", "Fernwick Power & Light"],
+      ["show me the Junpier opening hours", "Juniper Market"],
+      ["mi vuelo con nortwind sale a las 9?", "Northwind Air"],
+      ["quan obre el lanterrn avui?", "Lantern Noodle Bar"],
+    ] as const)
+      expect(slip(text), text).toBe(name);
+  });
+
+  it("never takes a short, common or spelt-out word, or a word built on the name", () => {
+    for (const text of [
+      // Built on the name: French and Italian words for a lantern.
+      "j'ai besoin d'une lanterne pour camper",
+      "una lanterna rossa",
+      // Too far, or too short to tell.
+      "busco una linterna",
+      "the northern lights",
+      "my harbour line",
+      "lantr",
+      // Spelt right: a name, for `namedIn`, not a slip.
+      "what's on at Lantern?",
+    ])
+      expect(slip(text), text).toBeUndefined();
+    // A word of another Company's name, as it is spelt, is that one's.
+    const lantorn = { url: "https://books.example", name: "Lantorn Books" };
+    expect(slip("is my order at Lantorn ready?", [...lab, lantorn])).toBe(
+      undefined,
+    );
+    // A common word of the agent's languages is no slip of a name.
+    const graciaz = { url: "https://g.example", name: "Graciaz Market" };
+    expect(
+      slipIn("gracias por todo", [graciaz], commonWord, [graciaz]),
+    ).toBeUndefined();
+    expect(slipIn("graciaa por todo", [graciaz], commonWord, [graciaz])).toBe(
+      graciaz,
+    );
+  });
+
+  it("fits one Company only: a word as near two names is no slip of either", () => {
+    const lanterns = [
+      lantern,
+      { url: "https://l2.example", name: "Lanterm Hardware" },
+    ];
+    expect(
+      slipIn("k tengo en lanterx", lanterns, commonWord, lanterns),
+    ).toBeUndefined();
   });
 });

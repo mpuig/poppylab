@@ -201,6 +201,40 @@ describe("the Company a message is for, among the lab's", () => {
     },
   );
 
+  it("offers one of the lab's a sentence names with a slip, when nothing else says which", async () => {
+    // Nothing connected, or several that aren't it with the model unsure:
+    // asked about, never connected.
+    for (const run of [
+      companies([]),
+      companies([harborline, fernwick], harborline),
+    ])
+      for (const message of [
+        "qué platos tienes hoy en lanturn?",
+        "is my Lanteern order on its way?",
+        "quan obre el lantren?",
+      ])
+        expect(
+          name(
+            await turnConnection(run, message, undefined, {
+              catalog: lab,
+              ask: model(async () => '{"companies": [], "unsure": true}'),
+            }),
+          ),
+          message,
+        ).toBe("offer slip: Lantern Noodle Bar");
+    // Connected already: the slip is no reason to offer it.
+    expect(
+      name(
+        await turnConnection(
+          companies([harborline, lantern], harborline),
+          "qué platos tienes hoy en lanturn?",
+          undefined,
+          { catalog: lab, ask: model(async () => lantern) },
+        ),
+      ),
+    ).toBe("Lantern Noodle Bar");
+  });
+
   it("offers one that isn't connected when only the model or a word for its kind points at it", async () => {
     // No one asked for Northwind: the model's choice, or "the airline", is
     // offered, and connected only on the User's yes.

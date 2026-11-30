@@ -39,8 +39,10 @@ import {
   nearlyNamed,
   plain,
   pointsAt,
+  slipIn,
   type Nameable,
 } from "./company-names";
+import { commonWord } from "./language";
 import { alsoFit, catalogTopicFit, topicFit } from "./company-topics";
 import { askedInWords } from "./connect-command";
 import {
@@ -281,11 +283,12 @@ export type Routed =
     }
   /**
    * The Company the request looks like it is for: one of the catalog's that
-   * isn't connected, by what it is about (`topic`), or any by a name typed
+   * isn't connected, by what it is about (`topic`), or by a word of the
+   * request that is a slip of its name (`slip`), or any by a name typed
    * with a typo (`typo`, the message is that name alone). Iris asks once,
    * and connects or asks nothing until the User says yes.
    */
-  | { offer: Nameable; why: "topic" | "typo" }
+  | { offer: Nameable; why: "topic" | "slip" | "typo" }
   /**
    * The model chose `at`, and words of the request only `also` publish:
    * Iris asks once whether to look there too. Words never add a Company.
@@ -859,6 +862,15 @@ export async function turnConnection(
         ? { connection: fitting[0]! }
         : { ask: fitting, why: "both" };
     }
+  // "k tengo pa comer en lanter": nothing else says which, and a word of
+  // the sentence is a slip of the name of one of the catalog's that isn't
+  // connected. Iris asks whether it is that one, and connects it only on
+  // a yes; the request waits with the question.
+  const slip = slipIn(message, others, commonWord, [
+    ...catalog,
+    ...run.connections.map((c) => nameable(c, catalog)),
+  ]);
+  if (slip) return { offer: slip, why: "slip" };
   if (last && followsOn(message, run))
     return { connection: last, fallback: true };
   // No Company yet: one of the catalog's that the request is about, by what

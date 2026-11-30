@@ -456,14 +456,18 @@ export async function chooseCompany(
     // request waits with the question. A name typed with a typo asks
     // nothing more of it. One that is connected is asked by its button
     // (`company`), any other connected by "connect".
-    const goOn = route.why === "topic";
+    const goOn = route.why !== "typo";
     const words =
       route.why === "typo"
         ? say(languageOf(run), "didYouMean", { name: route.offer.name })
-        : say(languageOf(run), "offerConnect", {
-            name: route.offer.name,
-            goOn,
-          });
+        : route.why === "slip"
+          ? say(languageOf(run), "didYouMeanConnect", {
+              name: route.offer.name,
+            })
+          : say(languageOf(run), "offerConnect", {
+              name: route.offer.name,
+              goOn,
+            });
     const origin = originOf(route.offer);
     const already = connectionAt(run, origin);
     run.asking = {

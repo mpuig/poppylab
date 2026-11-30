@@ -312,6 +312,16 @@ export const languageFrom = (messages: readonly string[]) =>
 export const writtenIn = (text: string, fallback: Language): Language =>
   clearLanguage(text) ?? fallback;
 
+/**
+ * Whether a word is one of the common words of the four languages, as
+ * the lists hold them: never a slip of a Company's name
+ * (`company-names.ts`'s `slipIn`).
+ */
+export const commonWord = (word: string) => {
+  const lower = word.toLowerCase();
+  return EXACT.has(lower) || BARE.has(withoutAccents(lower));
+};
+
 /** "A", "A and B", "A, B or C", in the language. */
 export function listIn(
   language: Language,

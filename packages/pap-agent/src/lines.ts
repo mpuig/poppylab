@@ -1086,6 +1086,19 @@ export const LINES = {
     ca: (p) => `Vols dir ${p.name}?`,
     fr: (p) => `Vous voulez dire ${p.name} ?`,
   }),
+  /**
+   * A request with a slip of a Company's name in it, which isn't connected:
+   * the Company it is a guess of, to connect and go on with the request.
+   */
+  didYouMeanConnect: line<Name>({
+    en: (p) =>
+      `Do you mean ${p.name}? Shall I connect it and go on with your request?`,
+    es: (p) => `¿Te refieres a ${p.name}? ¿La conecto y sigo con tu petición?`,
+    ca: (p) =>
+      `Vols dir ${p.name}? La connecto i continuo amb la teva petició?`,
+    fr: (p) =>
+      `Vous voulez dire ${p.name} ? Je la connecte et je poursuis votre demande ?`,
+  }),
   /** A request to connect with a slip in it: the Company it is a guess of. */
   connectNear: line<Name>({
     en: (p) => `Shall I connect ${p.name}?`,

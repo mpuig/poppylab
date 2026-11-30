@@ -342,24 +342,76 @@ export function nearlyNamed<T extends Nameable>(
 ): T | undefined {
   const typed = tokens(text).filter((word) => !FILLER.has(word));
   if (only && typed.length !== 1) return undefined;
+  return slipOf(typed, companies);
+}
+
+/** The one Company one of these words is a slip of, by `nearlyNamed`'s rule. */
+function slipOf<T extends Nameable>(
+  typed: readonly string[],
+  companies: readonly T[],
+): T | undefined {
   const fits = companies.filter((company) =>
-    names(company)
-      .filter((name) => !isHost(name))
-      .map((name) => tokens(name)[0] ?? "")
-      .some(
-        (first) =>
-          first.length >= 7 &&
-          typed.some((word) => {
-            const apart = typoDistance(word, first);
-            return (
-              apart > 0 &&
-              Math.abs(word.length - first.length) <= 2 &&
-              apart <= (first.length >= 8 ? 2 : 1)
-            );
-          }),
-      ),
+    firstWords(company).some(
+      (first) =>
+        first.length >= 7 && typed.some((word) => slipped(word, first)),
+    ),
   );
   return fits.length === 1 ? fits[0] : undefined;
+}
+
+/** The words a Company's names begin with: what a person types for it. */
+const firstWords = (company: Nameable) =>
+  names(company)
+    .filter((name) => !isHost(name))
+    .map((name) => tokens(name)[0] ?? "");
+
+/** A word a letter or two from a name's first word, as `nearlyNamed` reads it. */
+const slipped = (word: string, first: string) => {
+  const apart = typoDistance(word, first);
+  return (
+    apart > 0 &&
+    Math.abs(word.length - first.length) <= 2 &&
+    apart <= (first.length >= 8 ? 2 : 1)
+  );
+};
+
+/**
+ * The Company a word somewhere in a sentence is a slip of ("k tengo pa
+ * comer en lanter", "¿qué vuelos tiene nortwind?"), by the same rule as
+ * a name typed alone (`nearlyNamed`), with what a sentence holds besides
+ * kept out: a word of five letters or fewer, a common word (`common`, a
+ * word of the agent's languages), a word of any Company's name as it is
+ * spelt (`taken`), and a word that is the whole name with more after it,
+ * which is another word made from it ("lanterne", "lanterna"). Only one
+ * Company can fit. A guess, for the caller to ask about.
+ */
+export function slipIn<T extends Nameable>(
+  text: string,
+  companies: readonly T[],
+  common: (word: string) => boolean,
+  taken: readonly Nameable[],
+): T | undefined {
+  const spelt = new Set(taken.flatMap((c) => [...nameWords(c)]));
+  const firsts = companies.flatMap(firstWords);
+  // Common words as typed, before a plural is read off them ("gracias").
+  const commonly = new Set(
+    plain(text)
+      .split(" ")
+      .filter((word) => word && common(word))
+      .map(singular),
+  );
+  const typed = tokens(text).filter(
+    (word) =>
+      word.length > 5 &&
+      !FILLER.has(word) &&
+      !spelt.has(word) &&
+      !common(word) &&
+      !commonly.has(word) &&
+      !firsts.some(
+        (first) => word.length > first.length && word.startsWith(first),
+      ),
+  );
+  return typed.length ? slipOf(typed, companies) : undefined;
 }
 
 /**
