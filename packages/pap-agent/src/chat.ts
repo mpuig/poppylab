@@ -27,6 +27,7 @@ import {
 import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
+import { outcomeTurn } from "./chat-outcomes";
 import { demoReply } from "./chat-demo";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
@@ -550,6 +551,12 @@ async function reply(
     // to a Company in a Direct Conversation are theirs to send again.
     if (!direct)
       scope.retry = { asked: turn.asked, company: originOf(connection) };
+    // A question about how a change ended: answered from the agent's
+    // record, by its code, with no model and no Company asked.
+    if (!direct) {
+      const told = await outcomeTurn(turn, [...turn.also, connection]);
+      if (told) return told;
+    }
     if (turn.also.length && !direct)
       return await severalTurn(turn, [...turn.also, connection], connection);
     scope.knewLost = !!connection.accountUnavailable;

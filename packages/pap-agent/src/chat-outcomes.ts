@@ -1,16 +1,24 @@
 /**
- * Unknown outcomes: an approval sent whose result the agent never learned,
- * and what the User says they found out about it ("it was done").
+ * Outcomes: an approval sent whose result the agent never learned, what
+ * the User says they found out about it ("it was done"), and the User's
+ * question about how a change ended, answered from the agent's record.
  */
+import { askModel } from "@poppy-lab/llm-adapters/server";
 import { actOn } from "./account";
 import { proposalName } from "./approval-question";
-import type { HeldTurn } from "./chat-turn";
+import { ownAnswer, type HeldTurn } from "./chat-turn";
 import { companyName, companyRef, originOf } from "./connections";
 import { companiesView } from "./conversation-view";
+import { modelProvider } from "./free-model";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import type { Run } from "./runtime";
-import type { Caller } from "./web";
+import { operationAccounts } from "./operation-store";
+import { changesAt, outcomeAnswer } from "./outcome-answer";
+import { aboutOutcome } from "./routing";
+import type { Connection, Run } from "./runtime";
+import { boundHistory } from "./session-memory";
+import { recordAsked } from "./transcript";
+import type { Caller, Reply } from "./web";
 import { says, type Answered } from "./chat-questions";
 
 /**
@@ -93,4 +101,63 @@ export async function settleInWords(
     traces: [{ from, trace }],
     ...companiesView(run),
   });
+}
+
+/** The question whether a message is about an outcome: a line, quickly. */
+const OUTCOME_ASK = { timeout: 10000, maxOutputTokens: 32, reasoning: 1024 };
+
+/**
+ * A question about how a change ended ("did it go through?", "¿qué cambió
+ * al final?"), answered by the agent's code from the stored state, with no
+ * main model and no Company asked (`outcomeAnswer`): the answer can't tell
+ * terms that wait as done, nor say a difference wrong. Only when the
+ * turn's Companies hold changes of this conversation, and the routing
+ * model says the message asks about that and nothing else
+ * (`Routed.aboutOutcome`), or, when no routing question was asked, the
+ * same model asked only that (`aboutOutcome`). Demo mode, a routing call
+ * that gave no word, or a question that fails leave the turn to the
+ * model, with its guard (`answerWithState`).
+ */
+export async function outcomeTurn(
+  turn: HeldTurn,
+  connections: readonly Connection[],
+): Promise<Reply | undefined> {
+  const run = turn.conversation;
+  if (turn.provider === "demo" || turn.aboutOutcome === null) return undefined;
+  if (!changesAt(connections).length) return undefined;
+  const about =
+    turn.aboutOutcome ??
+    (await aboutOutcome(
+      (question) =>
+        askModel(
+          modelProvider(turn.provider),
+          question,
+          turn.modelConfig,
+          OUTCOME_ASK,
+        ),
+      turn.asked,
+    ));
+  turn.aboutOutcome = about ?? null;
+  if (!about) return undefined;
+  const language = languageOf(run);
+  const answer = outcomeAnswer(connections, language);
+  if (!answer) return undefined;
+  turn.scope.trace.push(
+    "Answered from the agent's record: the message asks how a change ended · no model or Company asked",
+  );
+  // Its terms are what an account showed: kept with those accounts.
+  const accounts = [
+    ...new Set(
+      answer.named.flatMap(({ connection, op }) => [
+        ...(connection.accountToken ? [originOf(connection)] : []),
+        ...operationAccounts(connection, op.operation_id),
+      ]),
+    ),
+  ];
+  recordAsked(run, answer.named[0]!.connection, accounts, {
+    ...(turn.typed === null ? {} : { said: turn.typed ?? turn.asked }),
+    text: answer.text,
+  });
+  boundHistory(run);
+  return ownAnswer(turn, answer.text, [], companiesView(run));
 }

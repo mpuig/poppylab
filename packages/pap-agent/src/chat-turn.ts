@@ -135,6 +135,12 @@ export type HeldTurn = {
    * at another one too (`Asking`'s `together`), the turn's own last.
    */
   together?: string[];
+  /**
+   * Whether the request asks only how a change the User asked for ended
+   * (`Routed.aboutOutcome`): the routing model's word, `null` when it was
+   * asked and gave none, absent when it wasn't asked (`outcomeTurn`).
+   */
+  aboutOutcome?: boolean | null;
   /** Where the model's answer goes as it is written, when it is streamed. */
   stream?: TurnStream | undefined;
 };

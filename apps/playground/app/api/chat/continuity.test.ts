@@ -488,6 +488,171 @@ describe("a change that waits for the User", () => {
   );
 });
 
+describe("a question about how a change ended", () => {
+  /** The question asked when there is no routing to do. */
+  const outcomeQuestion = (q: { system: string }) =>
+    q.system.includes('{"about_outcome": true or false}') &&
+    !q.system.includes('"companies"');
+  /** The routing model, which says whether the message is about an outcome. */
+  const classifies = (about: boolean | "nothing") =>
+    choose.mockImplementation(
+      async (_provider: string, q: { system: string }) =>
+        outcomeQuestion(q)
+          ? about === "nothing"
+            ? "I think so"
+            : JSON.stringify({ about_outcome: about })
+          : "unsure",
+    );
+  /** A model that would say what it pleases: the turn never asks it. */
+  const liar = () =>
+    model.mockImplementation(async () => "Done! 6 were added, all set.");
+  const order = {
+    order_id: "ord_1",
+    from_slot: "Sat 12:00",
+    to_slot: "Sat 12:00",
+    from_items: [{ name: "Pork gyoza", quantity: 5 }],
+    to_items: [{ name: "Pork gyoza", quantity: 6 }],
+    before_total_cents: 4900,
+    new_total_cents: 5500,
+    currency: "USD",
+  };
+  async function holding(
+    language: string,
+    ...ops: Array<Partial<Operation> & Pick<Operation, "operation_id">>
+  ) {
+    const run = await conversation(food);
+    run.language = language;
+    run.connections[0]!.operations = Object.fromEntries(
+      ops.map((op, i) => [
+        op.operation_id,
+        {
+          revision: "r1",
+          state: "proposed",
+          terms: order,
+          expires_at: new Date(Date.now() + 600000).toISOString(),
+          changed: Date.now() - i * 1000,
+          account: "acct_noodles",
+          ...op,
+        } as Operation,
+      ]),
+    );
+    await seedRun("c".repeat(43), id, run);
+    return run;
+  }
+
+  it("says terms that wait haven't changed anything, from the record, with no model asked", async () => {
+    await holding("es", { operation_id: "op_1" });
+    classifies(true);
+    liar();
+    const asked = await say("¿ya está hecho lo del pedido?");
+    expect(model).not.toHaveBeenCalled();
+    expect(asked.answer).toMatchObject({
+      mode: "own",
+      text: "Aún no ha cambiado nada: el cambio de $55.00 en Lantern Noodle Bar espera tu aprobación.",
+    });
+    expect(asked.answer.operations[0]).toMatchObject({ state: "proposed" });
+    // The message alone was classified, with nothing of the change in it.
+    const [, question] = choose.mock.calls.at(-1)! as [
+      string,
+      { prompt: string },
+    ];
+    expect(JSON.parse(question.prompt)).toEqual({
+      message: "¿ya está hecho lo del pedido?",
+    });
+    // Nothing was sent to the Company.
+    expect(transport.mock.calls.filter(([url]) => /\/api\//.test(url))).toEqual(
+      [],
+    );
+  });
+
+  it("says what a change that was made changed, the difference worked out by the agent", async () => {
+    await holding("en", {
+      operation_id: "op_1",
+      state: "succeeded",
+      approvedBy: { approver: "user" },
+    });
+    classifies(true);
+    liar();
+    const asked = await say("so how did my order change?");
+    expect(model).not.toHaveBeenCalled();
+    expect(asked.answer.text).toBe(
+      "Done: you approved the $55.00 change at Lantern Noodle Bar, and it was carried out. What changed: “Pork gyoza”: 5 → 6 (+1); Total: $49.00 → $55.00 (+$6.00).",
+    );
+  });
+
+  it("names each change, the latest first, with who decided, and how many more", async () => {
+    await holding(
+      "en",
+      {
+        operation_id: "op_a",
+        state: "declined",
+        declinedBy: { decider: "agent" },
+      },
+      {
+        operation_id: "op_b",
+        state: "expired",
+        userSaid: { outcome: "not_done", at: Date.now() },
+      },
+      { operation_id: "op_c", state: "uncertain" },
+      { operation_id: "op_d", state: "declined" },
+    );
+    classifies(true);
+    liar();
+    const asked = await say("what happened with my changes?");
+    expect(model).not.toHaveBeenCalled();
+    expect(asked.answer.text.split("\n")).toEqual([
+      "Nothing changed: I declined the $55.00 change at Lantern Noodle Bar after what you told me.",
+      "You told me that the $55.00 change at Lantern Noodle Bar wasn't done, after checking; I won't send its approval again.",
+      "I don't know whether the $55.00 change at Lantern Noodle Bar was made: your approval was sent and no answer came back. Check with Lantern Noodle Bar, then tell me whether it was done.",
+      "There is 1 more change in this conversation.",
+    ]);
+  });
+
+  it("asks nothing more of the model when nothing was asked for in the conversation", async () => {
+    await conversation(food);
+    classifies(true);
+    model.mockResolvedValueOnce("There's ramen.");
+    await say("did it go through?");
+    expect(choose).not.toHaveBeenCalled();
+    expect(model).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the routing model's word with several Companies, and asks it once", async () => {
+    const run = await conversation(food, bank);
+    run.connections[0]!.operations = {
+      op_1: {
+        ...terms(),
+        terms: order,
+        state: "proposed",
+        changed: Date.now(),
+        account: "acct_noodles",
+      },
+    };
+    await seedRun("c".repeat(43), id, run);
+    choose.mockResolvedValue(
+      JSON.stringify({ companies: [food], about_outcome: true }),
+    );
+    liar();
+    const asked = await say("¿se ha hecho el cambio del pedido?");
+    // One question: the routing one, which said both.
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect((choose.mock.calls[0]![1] as { system: string }).system).toContain(
+      '{"companies": [...], "about_outcome": true or false}',
+    );
+    expect(model).not.toHaveBeenCalled();
+    expect(asked.answer.text).toBe(
+      "Aún no ha cambiado nada: el cambio de $55.00 en Lantern Noodle Bar espera tu aprobación.",
+    );
+    // A routing answer with no word on it is asked no second time.
+    choose.mockReset().mockResolvedValue(food);
+    model.mockReset().mockResolvedValueOnce("Sigue pendiente.");
+    const again = await say("¿se ha hecho el cambio en Lantern?");
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(again.answer.text).toBe("Sigue pendiente.");
+  });
+});
+
 describe("a reply to Iris asking whether to look at another Company too", () => {
   const message =
     "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada";
