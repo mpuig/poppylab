@@ -79,10 +79,10 @@ export function operationsNote(
   if (!listed.length) return undefined;
   const lines = listed.map(({ connection, op }) => {
     const own = originOf(connection);
-    const held = [
-      ...(connection.accountToken ? [own] : []),
-      ...operationAccounts(connection, op.operation_id),
-    ];
+    // A proposal comes from the account signed in at its Company, so its
+    // words hold that account, even once the User has signed out there
+    // (an approval of unknown outcome stays through a sign-out).
+    const held = [own, ...operationAccounts(connection, op.operation_id)];
     const words =
       !op.direct && held.every((origin) => accounts.includes(origin));
     const what = op.direct

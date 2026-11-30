@@ -121,6 +121,15 @@ describe("the operations note", () => {
     expect(operationsNote([c], [food, bank], at)).toContain(
       "Paid with memo from the bank",
     );
+    // Signed out there, an approval of unknown outcome stays, and its
+    // words are that account's: the state alone.
+    const out = {
+      ...connected(food, "Lantern Noodle Bar"),
+      operations: { op_kept: op("op_kept", "uncertain") },
+    };
+    expect(lines(operationsNote([out], [], at))).toEqual([
+      "- Lantern Noodle Bar: a change. the user's approval was sent and its outcome is unknown: the change may or may not have been made.",
+    ]);
   });
 
   it("quotes a Company's words on one line, cut short", () => {
