@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearLanguage,
   followLanguage,
+  languageScores,
   LANGUAGES,
   languageFrom,
   languageNote,
@@ -190,7 +192,7 @@ describe("misspelt words", () => {
     ["es", "nesesito saver cuanto devo de la factura"],
     ["ca", "vui veure les meves comandas d'aquesta setmana"],
     ["ca", "quant tinc al conte, sisplau"],
-    ["fr", "je voudrai voir mes comandes de la semène"],
+    ["fr", "je voudrai voir mes comandes de cette semène"],
     ["fr", "combein je doit paier pour ma factur"],
     ["en", "plese shwo me my balanse"],
     ["en", "waht do I ow this mounth?"],
@@ -220,6 +222,56 @@ describe("misspelt words", () => {
     const french: { language?: Language } = {};
     noteLanguage(french, "bonjour, la factur svp");
     expect(french.language).toBe("fr");
+    // Words Spanish and Catalan share lean neither way: Spanish, first.
+    const shared: { language?: Language } = {};
+    noteLanguage(shared, "son 30 al mes");
+    expect(shared.language).toBe("es");
+  });
+});
+
+describe("words with and without their accents", () => {
+  /** A conversation in `from`, then a reply. */
+  const after = (from: Language, words: string) => {
+    const run: { language?: Language } = { language: from };
+    noteLanguage(run, words);
+    return run.language;
+  };
+
+  it("counts a word for every list that holds it, accents or not", () => {
+    // Catalan "sí" typed without its accent, and "més" as "mes": never
+    // Spanish or French alone.
+    expect(languageScores("si").ca).toBeGreaterThan(0);
+    expect(languageScores("si").es).toBe(languageScores("si").ca);
+    expect(languageScores("mes").ca).toBe(languageScores("mes").fr);
+    for (const word of ["si", "sí", "mes", "al", "son", "te", "té"])
+      expect(clearLanguage(word), word).toBeUndefined();
+  });
+
+  it("never moves a conversation on a short reply of Catalan or Spanish", () => {
+    for (const words of [
+      "sí",
+      "si",
+      "d'acord",
+      "són dos",
+      "al final no",
+      "et vaig dir que no",
+      "el mes vinent",
+      "sí, aquesta",
+      "si, mes tard",
+    ])
+      expect(after("ca", words), words).toBe("ca");
+    for (const words of [
+      "sí",
+      "si",
+      "vale",
+      "son dos",
+      "al final no",
+      "te lo dije",
+      "el mes que viene",
+      "sí, esa",
+      "son 30 al mes",
+    ])
+      expect(after("es", words), words).toBe("es");
   });
 });
 
@@ -233,6 +285,10 @@ describe("the language an answer is written in", () => {
     ).toBe("en");
     expect(writtenIn("$55,345.00", "ca")).toBe("ca");
     expect(writtenIn("Lantern Noodle Bar: 12:30", "fr")).toBe("fr");
+    // A short answer is its own only on a clear lead of two such words.
+    expect(writtenIn("Son 12,50 € al mes.", "es")).toBe("es");
+    expect(writtenIn("Són dos, al mes.", "es")).toBe("es");
+    expect(writtenIn("Són 12,50 € al mes.", "ca")).toBe("ca");
   });
 });
 

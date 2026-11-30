@@ -144,6 +144,28 @@ describe("amounts in every language's format", () => {
     expect(spokenText("Total: 1.250,00 €.", "es")).toBe("Total: 1.250 euros.");
   });
 
+  it.each([
+    ["es", "Son 12,50 € al mes.", "Son", "al mes."],
+    ["es", "Te quedan 12,50 € este mes.", "Te quedan", "este mes."],
+    [
+      "es",
+      "Son 12,50 € al mes, te lo cargan el 5.",
+      "Son",
+      "al mes, te lo cargan el 5.",
+    ],
+    ["ca", "Són 12,50 € al mes.", "Són", "al mes."],
+    ["ca", "Et queden 12,50 € aquest mes.", "Et queden", "aquest mes."],
+    ["fr", "C'est 12,50 € par mois.", "C'est", "par mois."],
+    ["en", "That's €12.50 a month.", "That's", "a month."],
+  ] as const)(
+    "keeps a short %s answer's spoken amounts in its own language: %j",
+    (language, text, before, after) => {
+      expect(spokenText(text, language)).toBe(
+        `${before} ${spokenAmount(1250, "EUR", language)} ${after}`,
+      );
+    },
+  );
+
   it("says the retest's amounts, which a thousands dot cut short", () => {
     expect(
       spokenText(

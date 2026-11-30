@@ -54,7 +54,7 @@ const WORDS: Record<Language, readonly string[]> = {
     cambiar cámbiame cambiame vuelo vuelos comer comida cena cenas mucho
     poco muy más menos este ese eso esto ayer semana necesito gustaría
     puedo hacer haz pon ponme busca buscar apunta acuérdate acuerdate
-    recuerda olvida borra gastar presupuesto hemos tienes tenemos todos
+    recuerda olvida borra gastar presupuesto hemos tienes tenemos todos son te mes
     todas
   `),
   ca: words(`
@@ -68,7 +68,7 @@ const WORDS: Record<Language, readonly string[]> = {
     canviar canvia vol vols menjar sopar sopars molt poc més menys ahir
     setmana necessito voldria fer estic sóc són perquè doncs jo nosaltres
     recorda oblida esborra apunta gastar pressupost explicat parlat t'he al
-    tens té tenim tots totes comptes sisplau
+    tens té tenim tots totes comptes sisplau et vaig
   `),
   fr: words(`
     le la les de des du que et est mon ma mes je tu vous votre vos pour avec
@@ -129,16 +129,24 @@ const SLIP_WORDS = [...BARE.entries()].filter(
 
 /**
  * The languages a word of a message is a word of, and how much it says of
- * each: a word in one list alone says the most ("quiero", "vull",
- * "combien"), one shared by several says that much less for each ("de",
- * "la", "hola"). A word in no list, five letters or more, that is one
- * slip from a word of one list alone ("pedidso", "balanse") counts half
- * for that one; a slip as near words of several says nothing.
+ * each. It is a word of every list that holds it, with its accents or
+ * without them, since people leave accents out and put them where they
+ * aren't: "si" is Spanish and Catalan ("sí"), "mes" Catalan ("més") and
+ * French. A word in one list alone says the most ("quiero", "vull",
+ * "combien"); one several share says little for each ("de", "la", "hola",
+ * "al", "son"), never enough alone to move a conversation. A word in no
+ * list, five letters or more, that is one slip from a word of one list
+ * alone ("pedidso", "balanse") counts half for that one; a slip as near
+ * words of several says nothing.
  */
 function weighed(word: string): Array<[Language, number]> {
-  const listed = EXACT.get(word) ?? BARE.get(withoutAccents(word));
-  if (listed) return listed.map((language) => [language, 1 / listed.length]);
   const bare = withoutAccents(word);
+  const listed = [
+    ...new Set([...(EXACT.get(word) ?? []), ...(BARE.get(bare) ?? [])]),
+  ];
+  if (listed.length === 1) return [[listed[0]!, 1]];
+  if (listed.length)
+    return listed.map((language) => [language, 1 / (2 * listed.length)]);
   if (bare.length < 5) return [];
   const near = new Set(
     SLIP_WORDS.filter(
@@ -198,10 +206,15 @@ const CLEAR_LEAD = 1 - 1e-9;
  * of, by a word that only that language's list holds at least. "sí",
  * "hola", "el vuelo a Lisboa" and "Lantern" read clearly as none.
  */
-export function clearLanguage(text: string): Language | undefined {
+export function clearLanguage(
+  text: string,
+  /** How far ahead it has to be, in words only its list holds. */
+  lead = 1,
+): Language | undefined {
   const scores = languageScores(text);
   const [first, second] = [...ORDER].sort((a, b) => scores[b] - scores[a]);
-  return scores[first!] > 0 && scores[first!] - scores[second!] >= CLEAR_LEAD
+  return scores[first!] > 0 &&
+    scores[first!] - scores[second!] >= lead * CLEAR_LEAD
     ? first
     : undefined;
 }
@@ -310,7 +323,18 @@ export const languageFrom = (messages: readonly string[]) =>
  * another's sentences.
  */
 export const writtenIn = (text: string, fallback: Language): Language =>
-  clearLanguage(text) ?? fallback;
+  clearLanguage(
+    text,
+    // A short answer has few words to tell by ("Son 12,50 € al mes."): it
+    // takes two that only one list holds, or stays the conversation's.
+    text.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length <
+      SHORT_ANSWER
+      ? 2
+      : 1,
+  ) ?? fallback;
+
+/** Fewer words than this make a short answer, for `writtenIn`. */
+const SHORT_ANSWER = 12;
 
 /**
  * Whether a word is one of the common words of the four languages, as
