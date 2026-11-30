@@ -468,7 +468,7 @@ describe("the Company a message is for, among the lab's", () => {
     for (const message of [
       "olvida todo lo que te he contado hasta ahora",
       "please wipe what we talked about and start fresh",
-      "apunta que el meu pressupost per sopars és de 200 al mes",
+      "recorda que prefereixo respostes curtes",
       "bonsoir !",
       "what do you remember about me?",
     ])
@@ -476,7 +476,7 @@ describe("the Company a message is for, among the lab's", () => {
         name(
           await turnConnection(run(), message, undefined, {
             catalog: lab,
-            ask: model(async () => '{"companies": []}'),
+            ask: model(async () => '{"companies": [], "none": true}'),
           }),
         ),
       ).toBe("none");
@@ -486,26 +486,61 @@ describe("the Company a message is for, among the lab's", () => {
       catalog: lab,
       ask: async (q) => {
         question = q;
-        return '{"companies": []}';
+        return '{"companies": [], "none": true}';
       },
     });
     expect(question!.system).toContain(
-      "A message that asks nothing of any company is for none of them: companies is empty, without unsure.",
+      'A message that asks nothing of any company is answered {"companies": [], "none": true}',
     );
     expect(question!.system).toContain(
-      'When it could be for more than one of them, or you can\'t tell which, answer {"companies": [], "unsure": true}.',
+      "A message that names a company, or asks something one of them would serve, is never one.",
     );
-    // A model that is unsure still has the User asked which.
+    // An empty list alone is unsure, as it always was: the User is asked.
     expect(
       name(
         await turnConnection(run(), "what's new?", undefined, {
           catalog: lab,
-          ask: model(async () => '{"companies": [], "unsure": true}'),
+          ask: model(async () => '{"companies": []}'),
         }),
       ),
     ).toBe(
       "ask none: Harborline Bank, Lantern Noodle Bar, Fernwick Power & Light",
     );
+  });
+
+  it("is the Company a message names, whatever the model says about none", async () => {
+    // Two connected: a reminder or a question about what one said names
+    // it, and goes there though the model says the message is about none.
+    const run = () => companies([harborline, lantern], harborline);
+    const none = model(async () => '{"companies": [], "none": true}');
+    for (const [message, expected] of [
+      [
+        "remember what Lantern told me about the delivery fee?",
+        "Lantern Noodle Bar",
+      ],
+      ["¿qué me dijo Harborline de la comisión?", "Harborline Bank"],
+      ["recorda'm què va dir Lantern de l'horari", "Lantern Noodle Bar"],
+      ["note que Harborline m'a parlé d'un virement", "Harborline Bank"],
+      ["what did the bank say about my savings?", "Harborline Bank"],
+    ] as const)
+      expect(
+        name(
+          await turnConnection(run(), message, undefined, {
+            catalog: lab,
+            ask: none,
+          }),
+        ),
+        message,
+      ).toBe(expected);
+    // A follow-up of the last turn goes on with it.
+    expect(
+      name(
+        await turnConnection(run(), "and how much?", undefined, {
+          catalog: lab,
+          ask: none,
+        }),
+      ),
+    ).toBe("Harborline Bank");
   });
 
   it("goes on from the last turn for a follow-up, or asks, when the model is unsure", async () => {
@@ -599,20 +634,19 @@ describe("the Company a message is for, among the lab's", () => {
       connection: connectionAt(run, harborline),
       also: [connectionAt(run, fernwick)],
     });
-    // Unsure in so many words; a follow-up then goes on with the last
-    // turn's.
+    // None is unsure; a follow-up then goes on with the last turn's.
+    expect(
+      await turnConnection(run, "do it", undefined, ask('{"companies": []}')),
+    ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
+    // So it does when the model says none: it goes on from the last turn.
     expect(
       await turnConnection(
         run,
         "do it",
         undefined,
-        ask('{"companies": [], "unsure": true}'),
+        ask('{"companies": [], "none": true}'),
       ),
     ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
-    // None, and not unsure: the message asks nothing of any Company.
-    expect(
-      await turnConnection(run, "do it", undefined, ask('{"companies": []}')),
-    ).toEqual({ none: true });
     // An object of another shape is no answer; the bare line still is.
     expect(
       await turnConnection(

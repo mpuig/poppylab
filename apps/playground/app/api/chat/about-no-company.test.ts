@@ -140,7 +140,7 @@ const checks = () =>
     .map(([, question]) => question as Question)
     .filter((q) => /whether it asks the agent to forget/.test(q.system));
 /** The routing model's answer, and the check's, scripted. */
-let routed = '{"companies": []}';
+let routed = '{"companies": [], "none": true}';
 let forget = '{"forget": true}';
 /** The turn's model, as it was called: its turns, tools and note. */
 const given = () => {
@@ -172,7 +172,7 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
-  routed = '{"companies": []}';
+  routed = '{"companies": [], "none": true}';
   forget = '{"forget": true}';
   transport.mockReset().mockImplementation(async (url) => {
     const { origin, pathname } = new URL(url);
@@ -197,7 +197,7 @@ beforeEach(() => {
 
 describe("a message about no Company, with several connected", () => {
   it.each([
-    ["es", "apunta que mi presupuesto para cenas es de 200 al mes"],
+    ["es", "apunta que prefiero que me trates de tú"],
     ["en", "just so you know, I prefer short answers"],
     ["ca", "bon dia! com va?"],
     ["fr", "qu'est-ce que tu te rappelles de moi ?"],
@@ -236,7 +236,7 @@ describe("a message about no Company, with several connected", () => {
 
   it("still asks which Company when the routing model is unsure", async () => {
     await conversation([bank, food]);
-    routed = '{"companies": [], "unsure": true}';
+    routed = '{"companies": []}';
     const { answer } = await say("what's new?");
     expect(answer.choices.map((c: { label: string }) => c.label)).toEqual([
       "Harborline Bank",
