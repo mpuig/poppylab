@@ -13,7 +13,7 @@
  *
  * Plain data and no I/O.
  */
-import { CURRENCY_NAMES, writtenAmounts } from "./amounts";
+import { CURRENCY_NAMES, isCurrencyCode, writtenAmounts } from "./amounts";
 import { writtenIn, type Language } from "./language";
 import { lastSpace } from "./sentences";
 
@@ -86,15 +86,62 @@ function sayAmounts(text: string, language: Language) {
   let said = "";
   let at = 0;
   for (const amount of writtenAmounts(text)) {
-    if (!amount.currency) continue;
-    said += `${text.slice(at, amount.index)}${spokenAmount(
+    if (!amount.currency || amount.index < at) continue;
+    // A currency written twice ("$55,345.00 USD", "USD $5", "$88
+    // dollars") is said once: its code, when a sign stood for it.
+    const before = codeBefore(text.slice(at, amount.index));
+    const after = markAfter(text, amount.end);
+    const signed = /[$€£¥₹]/u.test(amount.text);
+    const currency =
+      (signed && (after?.code ?? before?.code)) || amount.currency;
+    said += `${text.slice(at, amount.index - (before?.length ?? 0))}${spokenAmount(
       amount.minus ? -amount.value : amount.value,
-      amount.currency,
+      currency,
       language,
     )}`;
-    at = amount.end;
+    at = after?.end ?? amount.end;
   }
   return `${said}${text.slice(at)}`;
+}
+
+/** Without accents and in lower case, to compare a currency's name. */
+const plainWord = (word: string) =>
+  word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Every currency name a voice says, in every language, as plain words. */
+const NAMES = new Set(
+  Object.values(UNITS).flatMap((names) =>
+    Object.values(names).flatMap(([one, many]) => [
+      plainWord(one),
+      plainWord(many),
+    ]),
+  ),
+);
+
+/** A currency's code right before an amount, as in "USD $5". */
+function codeBefore(text: string) {
+  const code = /(?<![\p{L}\p{N}])([A-Z]{3})\s?$/u.exec(text);
+  return code && isCurrencyCode(code[1]!)
+    ? { code: code[1]!, length: code[0].length }
+    : undefined;
+}
+
+/**
+ * A currency's sign, code or name right after an amount that already
+ * says one ("$5 USD", "USD 5 $", "$5 dollars"), and where it ends; never
+ * one that starts the next amount ("$5 USD 10").
+ */
+function markAfter(text: string, at: number) {
+  const mark = /^\s?(?:([$€£¥₹])|([A-Z]{3})(?![\p{L}\p{N}])|(\p{L}+))/u.exec(
+    text.slice(at),
+  );
+  if (!mark || /^\s?[-−]?\d/u.test(text.slice(at + mark[0].length)))
+    return undefined;
+  const end = at + mark[0].length;
+  if (mark[1]) return { end };
+  if (mark[2])
+    return isCurrencyCode(mark[2]) ? { end, code: mark[2] } : undefined;
+  return NAMES.has(plainWord(mark[3]!)) ? { end } : undefined;
 }
 
 /**
