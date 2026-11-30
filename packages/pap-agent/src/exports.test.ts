@@ -268,7 +268,7 @@ describe("architectural ESLint boundary rules", () => {
     expect(
       await lintRuleIds(
         'import type { Language } from "../../packages/pap-agent/src/language.ts";\nexport type L = Language;\n',
-        "scripts/model-phrases/cases.ts",
+        "scripts/model-phrases/scenarios.ts",
       ),
     ).toContain("no-restricted-imports");
 
@@ -289,7 +289,7 @@ describe("architectural ESLint boundary rules", () => {
     expect(
       await lintRuleIds(
         'export type L = import("../../packages/pap-agent/src/language.ts").Language;\n',
-        "scripts/model-phrases/cases.ts",
+        "scripts/model-phrases/scenarios.ts",
       ),
     ).toContain("no-restricted-syntax");
   });
@@ -401,7 +401,7 @@ describe("architectural ESLint boundary rules", () => {
     expect(
       await lintRuleIds(
         'import type { Language } from "@poppy-lab/pap-agent/language";\nexport type L = Language;\n',
-        "scripts/model-phrases/cases.ts",
+        "scripts/model-phrases/scenarios.ts",
       ),
     ).toEqual([]);
 
