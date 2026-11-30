@@ -288,7 +288,8 @@ describe("the page's chat, streamed", () => {
       // A sentence's space comes with the one after it, so the last ends
       // where the answer does.
       " They are picked this week.",
-      " Anything else?",
+      // The last sentence waits for the turn's result, which the page
+      // shows in place of what was streamed.
     ]);
     const answer = events.at(-1)!;
     expect(answer).toMatchObject({
@@ -317,13 +318,13 @@ describe("the page's chat, streamed", () => {
       "Juniper Market sells apples at $2.50 a pound.",
     ]);
     for (const delta of deltas) expect(delta.text).not.toContain("7.80");
-    // Asked once more, it said the same: the agent's line and what had a
-    // source, whole, in the answer.
+    // Asked once more, it said the same: what had a source and the
+    // agent's line after it, whole, in the answer.
     const answer = events.at(-1)!;
     expect(answer).toMatchObject({
       type: "answer",
       body: {
-        text: "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.\n\nJuniper Market sells apples at $2.50 a pound. Anything else?",
+        text: "Juniper Market sells apples at $2.50 a pound. Anything else?\n\nI couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
       },
     });
     expect((answer.body as { trace: string[] }).trace).toContain(
@@ -513,25 +514,36 @@ describe("the stream's text contract", () => {
       text: "Apples are $2.50 a pound, so three pounds are $7.50.",
     },
     {
-      name: "an answer the amount check cut, with the agent's line before it",
+      name: "an answer the amount check cut, with the agent's line after it",
       steps: [
         products,
         { text: "Apples are $2.50 a pound. Three pounds come to $7.80." },
         // Asked once more, it says the same.
         { text: "Apples are $2.50 a pound. Three pounds come to $7.80." },
       ],
-      text: "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.\n\nApples are $2.50 a pound.",
+      text: "Apples are $2.50 a pound.\n\nI couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
     },
     {
       // A remainder worked out in its head stopped the stream; asked
-      // again, the model left it out and calculated nothing.
-      name: "an answer asked again that left the figure out",
+      // again, the model left it out, and marked it.
+      name: "an answer asked again that left out a figure the user asked for",
       steps: [
         products,
         { text: "Apples are $2.50 a pound.\n\nThree pounds come to $7.50." },
+        // The mark the question asks for (`LEFT_OUT` in amount-check.ts).
+        { text: "Apples are $2.50 a pound.\n[[FIGURE_LEFT_OUT]]" },
+      ],
+      text: "Apples are $2.50 a pound.\n\nI couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+    },
+    {
+      // Asked again, it dropped an aside nobody asked for.
+      name: "an answer asked again that dropped an aside",
+      steps: [
+        products,
+        { text: "Apples are $2.50 a pound, about $0.16 an ounce." },
         { text: "Apples are $2.50 a pound." },
       ],
-      text: "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.\n\nApples are $2.50 a pound.",
+      text: "Apples are $2.50 a pound.",
     },
     {
       name: "a quotation no source holds, its marks taken off",
@@ -557,7 +569,7 @@ describe("the stream's text contract", () => {
       const agent = turn.result.messages.filter((m) => m.from === "agent");
       expect(agent.map((m) => m.text)).toEqual([text]);
       const deltas = events.filter((e) => e.type === "message.delta") as Array<
-        Event & { message: string; index: number; text: string }
+        Event & { message: string; index: number; text: string; spoken: string }
       >;
       for (const message of agent) {
         const own = deltas.filter((d) => d.message === message.id);
@@ -566,6 +578,9 @@ describe("the stream's text contract", () => {
       }
       // No delta is only space: a sentence's space comes with the next.
       for (const delta of deltas) expect(delta.text).not.toMatch(/^\s*$/);
+      // A voice client never hears a sentence twice.
+      const spoken = deltas.map((d) => d.spoken).filter(Boolean);
+      expect(new Set(spoken).size).toBe(spoken.length);
     },
   );
 });

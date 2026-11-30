@@ -386,13 +386,13 @@ export const EXAMPLES = {
     },
     status: 200,
     text: `event: message.delta
-data: {"type":"message.delta","message":"${DELTA}","index":0,"text":"Lantern Noodle Bar has shoyu ramen for $14.00 and salted edamame for $5.50 tonight. ","spoken":"Lantern Noodle Bar has shoyu ramen for 14 dollars and salted edamame for 5 dollars 50 tonight."}
+data: {"type":"message.delta","message":"${DELTA}","index":0,"text":"Lantern Noodle Bar has shoyu ramen for $14.00 and salted edamame for $5.50 tonight.","spoken":"Lantern Noodle Bar has shoyu ramen for 14 dollars and salted edamame for 5 dollars 50 tonight."}
 
 event: message.delta
-data: {"type":"message.delta","message":"${DELTA}","index":1,"text":"The matcha ice cream is back too. ","spoken":"The matcha ice cream is back too."}
+data: {"type":"message.delta","message":"${DELTA}","index":1,"text":" The matcha ice cream is back too.","spoken":"The matcha ice cream is back too."}
 
 event: message.delta
-data: {"type":"message.delta","message":"${DELTA}","index":2,"text":"Shall I add anything to your order?\\n\\n","spoken":"Shall I add anything to your order?"}
+data: {"type":"message.delta","message":"${DELTA}","index":2,"text":" Shall I add anything to your order?","spoken":"Shall I add anything to your order?"}
 
 event: turn
 data: {"type":"turn","result":{"conversation":"${CONVERSATION}","messages":[{"from":"user",…},{"id":"${DELTA}","from":"agent","text":"Lantern Noodle Bar has shoyu ramen…",…}],…}}`,

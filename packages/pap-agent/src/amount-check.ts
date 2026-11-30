@@ -11,16 +11,23 @@
  *   proposal, a decline, a recorded outcome, a Company connected, an
  *   access asked for): the answer about that is not to be asked again.
  * - An answer that still states one, after that or with no retry, is
- *   answered with the agent's own line that it couldn't work out a figure
- *   reliably, followed by the answer's sentences that state no amount
- *   without a source. The least bad of what code can do without reading
- *   the prose for its meaning: a wrong figure is never shown, and what
- *   the answer said from its sources is kept. What is left is a sentence
- *   that draws on the dropped figure without stating it ("so you can
- *   afford it"), which the agent's line before it puts in doubt.
- * - An answer asked again that no longer states the figure, with no
- *   calculation made for it, left it out: the agent's same line comes
- *   before it, so a figure the User asked for is never left out silently.
+ *   answered with its sentences that state no amount without a source,
+ *   followed by the agent's own line that it couldn't work out a figure
+ *   reliably. The least bad of what code can do without reading the
+ *   prose for its meaning: a wrong figure is never shown, and what the
+ *   answer said from its sources is kept. What is left is a sentence that
+ *   draws on the dropped figure without stating it ("so you can afford
+ *   it"), which the agent's line after it puts in doubt. The line comes
+ *   last so that a client that heard those sentences as they were written
+ *   hears only the line added.
+ * - Whether an answer asked again left out a figure the User asked for,
+ *   or one they never asked for, is a question of meaning, which code
+ *   can't read in four languages: an answer that states the right figure
+ *   now, or drops an aside nobody asked for, needs no line. So the
+ *   question asks the model to mark, on a line of its own, a figure the
+ *   User asked for that it still can't work out (`LEFT_OUT`), and the
+ *   agent's same line follows the answer for that mark, in the User's
+ *   language; the mark itself never reaches them.
  * - The User's message names an amount that no source of this turn holds
  *   besides their own words, and the answer states other amounts: it may
  *   offer those in place of the one named ("none of 125; the nearest is
@@ -51,7 +58,7 @@ import {
 import { keyOf } from "./chat-decisions";
 import type { Language } from "./language";
 import { say } from "./lines";
-import { quoteCheck, quotationsIn } from "./quotes";
+import { quoteCheck } from "./quotes";
 import type { Run } from "./runtime";
 import { sentenceSplitter, sentencesOf } from "./sentences";
 
@@ -63,9 +70,15 @@ const CHANGING = new Set([
   "ask_user_for_access",
 ]);
 
+/**
+ * The model's mark, on a line of its own, for a figure the User asked for
+ * that it still couldn't work out: replaced by the agent's line.
+ */
+export const LEFT_OUT = "[[FIGURE_LEFT_OUT]]";
+
 /** What the model is asked once more with, in the agent's own words. */
 export const RECHECK = (amounts: readonly string[]) =>
-  `(The agent's check, not the user's words: your answer states ${amounts.join(", ")}, which no message, tool result or calculation of this turn holds. Work out every amount you derive with calculate and quote its result, then answer the user again in full, in the same language.)`;
+  `(The agent's check, not the user's words: your answer states ${amounts.join(", ")}, which no message, tool result or calculation of this turn holds. Work out every amount you derive with calculate and quote its result, then answer the user again in full, in the same language. If a figure the user asked for still can't be worked out, leave it out and write ${LEFT_OUT} on a line of its own; never for a figure they didn't ask for.)`;
 
 /** What the model is asked once more with, for an amount the User named. */
 export const NAMED_MISSING =
@@ -107,10 +120,8 @@ export function amountCheck(
   let stopped = false;
   // The model was asked once more this turn.
   let again = false;
-  // The calculations made this turn, and, once the model was asked again
-  // for amounts with no source, those amounts and the calculations then.
-  let calculated = 0;
-  let askedFor: { values: number[]; calculated: number } | undefined;
+  // The model was asked once more to work out amounts with no source.
+  let askedToWork = false;
   const named = namedAmounts(asked).filter(({ value }) => value !== 0);
   // The User's bare numbers ("the one for 125"), in hundredths.
   const bare = new Set(
@@ -157,12 +168,6 @@ export function amountCheck(
               if (CHANGING.has(name)) changedBy = true;
               const output = await tool.execute(...args);
               sources.push(JSON.stringify(output) ?? "");
-              // A calculation that gave a result, not one it refused.
-              if (
-                name === "calculate" &&
-                !(output && typeof output === "object" && "error" in output)
-              )
-                calculated++;
               return output;
             },
           },
@@ -179,20 +184,22 @@ export function amountCheck(
      * as one that isn't streamed (asked once more, or the agent's line),
      * and the client gets it whole at the end.
      *
-     * A sentence that opens a quotation waits for the one that closes it,
-     * and they go together, with the marks taken off if no source holds
-     * the words (`quotes.ts`), as `final` takes them off the answer.
+     * What follows an opening mark, a backtick or a brace waits until its
+     * paragraph (a straight mark's line) settles it, and then goes with
+     * the marks taken off a quotation no source holds (`quotes.ts`),
+     * exactly as `final` takes them off the answer.
      */
     streamed(send: (sentence: string) => void) {
       const splitter = sentenceSplitter();
       let sent = "";
-      // Sentences inside a quotation not closed yet.
-      let waiting = "";
-      const out = (sentence: string) => {
-        waiting += sentence;
-        if (quotationsIn(waiting).open) return;
-        send(quotes(waiting).text);
-        waiting = "";
+      // The sentences passed, and how much of them went out.
+      let passed = "";
+      let out = 0;
+      const settle = (final: boolean) => {
+        const seen = quotes(passed, final);
+        if (seen.settled <= out) return;
+        send(seen.from(out));
+        out = seen.settled;
       };
       const pass = (sentences: readonly string[]) => {
         for (const sentence of sentences) {
@@ -215,7 +222,8 @@ export function amountCheck(
             return;
           }
           sent += sentence;
-          out(sentence);
+          passed += sentence;
+          settle(false);
         }
       };
       return {
@@ -224,9 +232,8 @@ export function amountCheck(
         },
         end: () => {
           if (!stopped) pass(splitter.end());
-          // A quotation nothing closed: its mark stays, as in `final`.
-          if (!stopped && waiting) send(quotes(waiting).text);
-          waiting = "";
+          // Marks nothing closed stay, as in `final`.
+          if (!stopped) settle(true);
         },
       };
     },
@@ -262,13 +269,7 @@ export function amountCheck(
         `Checked the answer's amounts: ${found} · asked the model once more ${asks.join(" and ")}`,
       );
       again = true;
-      if (missing.length)
-        askedFor = {
-          values: stated(answer)
-            .filter(({ text }) => missing.includes(text))
-            .map(({ value }) => value),
-          calculated,
-        };
+      if (missing.length) askedToWork = true;
       return {
         instruction: [
           ...(missing.length ? [RECHECK(missing)] : []),
@@ -278,7 +279,18 @@ export function amountCheck(
       };
     },
     final(written: string, language: Language) {
-      const { text: answer, unquoted } = quotes(written);
+      // The model's word that it left out a figure the User asked for,
+      // which only an answer asked again to work one out can give.
+      const marked = written.includes(LEFT_OUT);
+      const left = askedToWork && marked;
+      const { text: answer, unquoted } = quotes(
+        marked
+          ? written
+              .replaceAll(LEFT_OUT, "\n")
+              .replace(/[^\S\n]*\n[^\S\n]*\n\s*/g, "\n\n")
+              .trim()
+          : written,
+      );
       if (unquoted)
         trace.push(
           `Checked the answer's quotations: ${unquoted} that no source holds as written · took off ${unquoted > 1 ? "their" : "its"} quotation marks`,
@@ -286,17 +298,11 @@ export function amountCheck(
       const missing = unsourcedAmounts(answer, sources, words);
       const line = (count: number) => say(language, "figureUnsure", { count });
       if (!missing.length) {
-        // Asked again for a figure, the answer left it out and worked
-        // nothing out in its place: it says so.
-        const left =
-          askedFor &&
-          calculated === askedFor.calculated &&
-          !stated(answer).some(({ value }) => askedFor!.values.includes(value));
         if (!left) return answer;
         trace.push(
-          "Checked the answer's amounts: the answer asked again left the figure out, with no calculation · said so",
+          "Checked the answer's amounts: the answer asked again left out a figure the user asked for · said so",
         );
-        return `${line(askedFor!.values.length || 1)}\n\n${answer}`;
+        return answer ? `${answer}\n\n${line(1)}` : line(1);
       }
       trace.push(
         `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,
@@ -322,8 +328,10 @@ export function amountCheck(
         .join("")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
+      // The line after what is kept: a client that heard the kept
+      // sentences as they were written hears only the line added.
       const said = line(missing.length);
-      return kept ? `${said}\n\n${kept}` : said;
+      return kept ? `${kept}\n\n${said}` : said;
     },
   };
 }

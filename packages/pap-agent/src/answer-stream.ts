@@ -44,17 +44,14 @@ export type TurnStream = {
    * sentence's spoken form says its amounts in.
    */
   language?(language: Language): void;
-  /**
-   * The model's answer is all written, and checked: its last sentence,
-   * which nothing after it ended, goes now.
-   */
-  end?(): void;
 };
 
 type Said = {
   id: string;
   /** What the turn wrote to it. */
   text: string;
+  /** The model's answer as it was written, not a line said whole. */
+  streamed: boolean;
   /** Its deltas' texts, joined. */
   sent: string;
   /** Space after the last sentence sent, held back until words follow. */
@@ -73,19 +70,23 @@ type Said = {
  * The texts of a message's deltas, joined, are its text, exactly: a
  * message of the result carries an ID only when they are. A sentence's
  * trailing space goes with the sentence after it, so a message never
- * ends in space its text doesn't have, and one the result holds in other
- * words (asked once more, cut by the amount check, the agent's line in
- * its place) is sent again, whole, under an ID of its own: what the
- * first ID named was taken back.
+ * ends in space its text doesn't have. The answer's last sentence waits
+ * for the result, since what the turn keeps can still differ from what
+ * the model wrote: the agent's line after it, a sentence cut. A kept text
+ * that goes on from what was sent gets the rest as more sentences of the
+ * same message, so nothing is said twice; one the result holds in other
+ * words (asked once more and rewritten) is sent again, whole, under an
+ * ID of its own: what the first ID named was taken back.
  */
 export function answerStream(send: (delta: MessageDelta) => void) {
   const said: Said[] = [];
   let open: Said | undefined;
   let language: Language = "en";
-  const begin = (text = "") => {
+  const begin = (text = "", streamed = false) => {
     const message: Said = {
       id: opaqueId(),
       text,
+      streamed,
       sent: "",
       held: "",
       index: 0,
@@ -98,9 +99,10 @@ export function answerStream(send: (delta: MessageDelta) => void) {
   const say = (message: Said, pieces: string[], whole = false) => {
     pieces.forEach((piece, i) => {
       const pending = message.held + piece;
-      const text =
-        whole && i === pieces.length - 1 ? pending : pending.trimEnd();
-      if (!text.trim()) {
+      const last = whole && i === pieces.length - 1;
+      const text = last ? pending : pending.trimEnd();
+      // Space waits for words, unless it is how the text ends.
+      if (!text.trim() && !(last && text)) {
         message.held = pending;
         return;
       }
@@ -115,24 +117,21 @@ export function answerStream(send: (delta: MessageDelta) => void) {
       });
     });
   };
-  const close = () => {
-    if (open) say(open, open.split.end());
-    open = undefined;
-  };
   const stream: Required<TurnStream> = {
     text(piece) {
-      open ??= begin();
+      open ??= begin("", true);
       open.text += piece;
       say(open, open.split.push(piece));
     },
     line(text) {
-      close();
+      // What the model wrote before it keeps its last sentence for the
+      // result, as at the end.
+      open = undefined;
       say(begin(text), sentencesOf(text), true);
     },
     language(said) {
       language = said;
     },
-    end: close,
   };
   return {
     stream,
@@ -143,25 +142,25 @@ export function answerStream(send: (delta: MessageDelta) => void) {
     finish<M extends { from: string; text: string }>(
       messages: M[],
     ): Array<M & { id?: string }> {
-      // The last sentence of a message the result holds as it was written.
-      if (
-        open &&
-        messages.some(
-          (message) =>
-            message.from === "agent" &&
-            !!message.text.trim() &&
-            open!.text.trim() === message.text.trim(),
-        )
-      )
-        close();
-      else open = undefined;
-      const left = said.slice();
+      open = undefined;
+      const left = said.filter((s) => s.index > 0);
       return messages.map((message) => {
         if (message.from !== "agent" || !message.text.trim()) return message;
-        const at = left.findIndex(
-          (s) => s.index > 0 && s.sent === message.text,
-        );
+        const at = left.findIndex((s) => s.sent === message.text);
         if (at >= 0) return { ...message, id: left.splice(at, 1)[0]!.id };
+        // The model's answer, kept as it was sent and then some: the rest,
+        // its last sentence or the agent's line after it, follows.
+        const on = left.findIndex(
+          (s) => s.streamed && message.text.startsWith(s.sent),
+        );
+        if (on >= 0) {
+          const [going] = left.splice(on, 1);
+          const rest = message.text.slice(going!.sent.length);
+          going!.held = "";
+          say(going!, rest.trim() ? sentencesOf(rest) : [rest], true);
+          if (going!.sent === message.text)
+            return { ...message, id: going!.id };
+        }
         const whole = begin(message.text);
         say(whole, sentencesOf(message.text), true);
         return whole.index > 0 ? { ...message, id: whole.id } : message;

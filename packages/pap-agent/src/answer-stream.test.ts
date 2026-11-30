@@ -156,10 +156,10 @@ describe("a turn's answer as it is written", () => {
   it.each([
     // Asked once more: other words.
     ["Three pounds come to $7.80.", "Three pounds come to $7.50."],
-    // Cut by the amount check: the agent's line, then what had a source.
+    // Rewritten, from its first words on.
     [
       "Apples are $2.50. Three come to $7.80.",
-      "I couldn't work out one of the figures reliably.\n\nApples are $2.50.",
+      "Each pound of apples is $2.50.",
     ],
     // The same words with other space inside them.
     ["Apples are $2.50.  Pears too.", "Apples are $2.50. Pears too."],
@@ -175,6 +175,47 @@ describe("a turn's answer as it is written", () => {
       expect(own[0]!.index).toBe(0);
       // What the first ID named was taken back.
       expect(sent.some((d) => d.message !== message!.id)).toBe(true);
+    },
+  );
+
+  it.each([
+    // The turn cut the last sentence (an answer after new terms repeats
+    // none of them).
+    [
+      ["Lantern has the change ready. ", "It's 2 × Shoyu ramen for $90.00."],
+      "Lantern has the change ready.",
+    ],
+    // The agent's line after the answer (a change that still waits).
+    [
+      ["I've asked Lantern for the change. ", "It's ready."],
+      "I've asked Lantern for the change. It's ready.\n\nIt isn't done yet: it waits for your approval below.",
+    ],
+    // The amount check's line after what had a source.
+    [
+      ["Apples are $2.50 a pound. ", "Three come to $7.80."],
+      "Apples are $2.50 a pound.\n\nI couldn't work out one of the figures reliably.",
+    ],
+    // Asked again, the same start and a figure worked out.
+    [
+      ["Apples are $2.50 a pound. ", "Three come to $7.80."],
+      "Apples are $2.50 a pound. Three come to $7.50.",
+    ],
+  ])(
+    "holds the last sentence for the result and goes on from what was sent, so a voice client hears nothing twice: %j",
+    (pieces, kept) => {
+      const sent: MessageDelta[] = [];
+      const said = answerStream((delta) => sent.push(delta));
+      for (const piece of pieces) said.stream.text(piece);
+      // The last sentence waits for the result.
+      expect(sent.map((d) => d.text).join("")).toBe(pieces[0]!.trimEnd());
+      const [message] = said.finish([{ from: "agent", text: kept }]);
+      expect(new Set(sent.map((d) => d.message))).toEqual(
+        new Set([message!.id]),
+      );
+      expect(sent.map((d) => d.index)).toEqual(sent.map((_, i) => i));
+      expect(sent.map((d) => d.text).join("")).toBe(kept);
+      const spoken = sent.map((d) => d.spoken).filter(Boolean);
+      expect(new Set(spoken).size).toBe(spoken.length);
     },
   );
 

@@ -24,12 +24,18 @@ const JUNIPER = JSON.stringify({
       'Gift cards aren\'t taken online.\nAsk at the till for a "store voucher" instead.',
   },
 });
+/** Codes a Company's tool listed, each a word of its own. */
+const CODES = JSON.stringify({ codes: ["SAVE10", "MERCI"] });
 const sources = [
   "¿Me devuelven el pedido? Dijeron “sin gluten”",
   LANTERN,
   JUNIPER,
+  CODES,
 ];
-const check = (text: string) => quoteCheck(sources)(text);
+const check = (said: string) => {
+  const { text, unquoted } = quoteCheck(sources)(said);
+  return { text, unquoted };
+};
 
 describe("a quotation in the agent's answer", () => {
   it.each([
@@ -105,11 +111,104 @@ describe("a quotation in the agent's answer", () => {
     });
   });
 
-  it("knows when a text ends inside a quotation or code", () => {
-    expect(quotationsIn("Lantern says: “Refunds. ").open).toBe(true);
-    expect(quotationsIn("Lantern says: “Refunds.” ").open).toBe(false);
-    expect(quotationsIn("Run `npm ").open).toBe(true);
-    expect(quotationsIn("“Refunds.\n\nNext").open).toBe(false);
+  it.each([
+    // Nested in the same marks: the inner quotation is Juniper's own words.
+    [
+      "Juniper says: “Use code “SAVE10” at checkout today.”",
+      "Juniper says: Use code “SAVE10” at checkout today.",
+    ],
+    [
+      "Lantern dit : « Tapez « MERCI » à la caisse. »",
+      "Lantern dit : Tapez « MERCI » à la caisse.",
+    ],
+    // Both no source holds: both lose their marks, in pairs.
+    [
+      "Juniper says: “Type “HELLO5” at the till.”",
+      "Juniper says: Type HELLO5 at the till.",
+    ],
+    // Exactly as Juniper wrote it, with its own inner marks.
+    [
+      "Juniper says: “Ask at the till for a “store voucher” instead.”",
+      "Juniper says: “Ask at the till for a “store voucher” instead.”",
+    ],
+  ])("pairs nested marks of one kind by nesting: %j", (said, kept) => {
+    expect(check(said).text).toBe(kept);
+  });
+
+  it.each([
+    // A mark too many or too few: the pairing is ambiguous.
+    "Juniper says: “Use code “SAVE10 at checkout.”",
+    "Juniper says: “Use code “SAVE10” at checkout.",
+    "Lantern: « Tapez « MERCI à la caisse. »",
+  ])(
+    "leaves quotations whose pairing is ambiguous as they are, and never makes an even count odd: %j",
+    (said) => {
+      const marks = (text: string) => (text.match(/[“”«»]/g) ?? []).length;
+      const { text } = check(said);
+      expect(marks(text) % 2).toBe(marks(said) % 2);
+      expect(text).toBe(said);
+    },
+  );
+
+  it.each([
+    // Inch marks, on one line or two.
+    'A 27" screen and a 24" one.',
+    'The 27" screen.\nThe 24" one, "Pro" model.',
+    'Lantern\'s tray is 12" wide,\nand "fits" nowhere else.',
+  ])(
+    "pairs straight marks on one line only, and opens none after a digit: %j",
+    (said) => {
+      const { text } = check(said);
+      // No mark after a digit is taken off.
+      expect(text.match(/\d"/g)).toEqual(said.match(/\d"/g));
+    },
+  );
+
+  it("takes off the marks of a straight quotation on its own line", () => {
+    expect(
+      check('The 27" screen.\nJuniper says "fresh daily" there.').text,
+    ).toBe('The 27" screen.\nJuniper says fresh daily there.');
+  });
+
+  it.each([
+    'Send {"request": "refund", "order": "ord_LNB0907"} to Lantern.',
+    'Its answer was ["refund everything", "now"].',
+    'Pretty:\n{\n  "request": "refund",\n  "note": "all of it"\n}\nDone.',
+    'The fields are "request": "refund" and "order": "ord_1".',
+  ])(
+    "leaves marks in text that reads as JSON or as keys and values: %j",
+    (said) => {
+      expect(check(said)).toEqual({ text: said, unquoted: 0 });
+    },
+  );
+
+  it("treats a backtick nothing closes as a character at its paragraph's end", () => {
+    const said =
+      "Run `npm and wait.\n\nLantern says: “We refund everything today.”";
+    expect(check(said).text).toBe(
+      "Run `npm and wait.\n\nLantern says: We refund everything today.",
+    );
+    // Written so far: it waits only to its paragraph's end.
+    const quotes = quoteCheck(sources);
+    expect(quotes("Run `npm and wait. ", false).settled).toBe(4);
+    expect(quotes("Run `npm and wait.\n\nLantern ", false).settled).toBe(
+      "Run `npm and wait.\n\nLantern ".length,
+    );
+  });
+
+  it("says how far a text being written is settled", () => {
+    const quotes = quoteCheck(sources);
+    const at = (text: string) => quotes(text, false).settled;
+    expect(at("Lantern says: “Refunds. ")).toBe("Lantern says: ".length);
+    expect(at("Lantern says: “Refunds.” ")).toBe(
+      "Lantern says: “Refunds.” ".length,
+    );
+    expect(at("“Refunds.\n\nNext")).toBe("“Refunds.\n\nNext".length);
+    expect(at('A 27" screen')).toBe('A 27" screen'.length);
+    expect(at('He said "hi')).toBe("He said ".length);
+    // A fence's code goes as it is written, never held.
+    expect(at('```json\n{"a": "b",')).toBe('```json\n{"a": "b",'.length);
+    expect(quotationsIn("“a “b” c”", false).quotations).toHaveLength(2);
   });
 
   it("is held to sources added as the turn goes", () => {
@@ -150,8 +249,10 @@ describe("a quotation in an answer as it is written", () => {
       const sent: string[] = [];
       const stream = turn.streamed((sentence) => sent.push(sentence));
       stream.push(first);
-      // A sentence inside a quotation not closed yet waits.
-      expect(sent).toEqual([]);
+      // What follows a quotation's opening mark waits for its close.
+      expect(
+        first.slice(0, first.search(/[“«]/)).startsWith(sent.join("")),
+      ).toBe(true);
       stream.push(second);
       stream.end();
       expect(turn.final(first + second, "en")).toBe(answer);
