@@ -11,8 +11,11 @@
  *
  * - Offered only for a message the User typed this turn (`written`):
  *   never for a button's label or a request that waited from before, and
- *   never while a question of Iris's was open, since the message answers
- *   it first ("olvídalo" to an offer drops the offer, nothing more).
+ *   never for a bare dismissal ("forget it", "olvídalo", "laisse tomber"),
+ *   which only ever drops the thing just offered or asked about. A
+ *   question of Iris's that was open read the message first, as its
+ *   answer (`chat-answers.ts`); any other message dropped it, and may
+ *   still ask to forget the conversation in its own words.
  * - Done only when the User's own message asks it. The tool's call is the
  *   model's, and the model reads Company content in this turn and the
  *   ones before it; so the call is checked against the User's message
@@ -28,6 +31,7 @@ import type { HeldTurn } from "./chat-turn";
 import { modelProvider } from "./free-model";
 import { bounded, jsonAnswer, type AskModel } from "./routing";
 import { asksToForget, forgetEarlier } from "./session-memory";
+import { yesOrNo } from "./typed-answers";
 
 /** What the tool did in a turn. */
 export type Forgot = { done: boolean };
@@ -67,7 +71,12 @@ export function forgetTool(
   forgot: Forgot,
 ): ApiTool | undefined {
   const written = turn.written;
-  if (written === undefined || turn.questionOpen || turn.provider === "demo")
+  if (
+    written === undefined ||
+    turn.provider === "demo" ||
+    // A bare no drops what was offered or asked, and nothing more.
+    yesOrNo(written) === "no"
+  )
     return undefined;
   return {
     description:

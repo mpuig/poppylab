@@ -416,6 +416,113 @@ describe("forgetting what came before, in any wording", () => {
     },
   );
 
+  /** Iris asked whether to connect Lantern, which isn't connected. */
+  const offerOpen = (run: Run) => {
+    run.asking = {
+      connect: { company: food, name: "Lantern Noodle Bar", asked: "" },
+    };
+  };
+  /**
+   * A model that doesn't follow its instructions: it forgets when it can,
+   * and otherwise takes the message as dropping what waits.
+   */
+  const careless = () => {
+    const seen = { offered: false };
+    model.mockImplementation(
+      async (_p: string, _t: unknown, tools: Record<string, ApiTool>) => {
+        if (!tools.forget_earlier)
+          return "He descartado la transferencia que estaba pendiente.";
+        seen.offered = true;
+        await tools.forget_earlier.execute({});
+        return "Hecho: he olvidado lo anterior.";
+      },
+    );
+    return seen;
+  };
+
+  it.each([
+    ["es", "olvida lo que hemos hablado antes"],
+    ["en", "wipe what we've talked about so far, please"],
+    ["ca", "esborra el que hem parlat fins ara"],
+    ["fr", "efface ce dont on a parlé avant"],
+  ])(
+    "forgets on a reset worded anew while an offer is open, and the proposal still waits (%s)",
+    async (_language, words) => {
+      // One Company, as at the start: the message goes to its turn.
+      const run = await conversation([bank]);
+      offerOpen(run);
+      const seen = careless();
+      const { status, answer } = await say(words);
+      expect(status).toBe(200);
+      // The tool was offered, and the check read the User's words alone.
+      expect(seen.offered).toBe(true);
+      expect(checks().map((q) => JSON.parse(q.prompt))).toEqual([
+        { message: words },
+      ]);
+      expect(run.summary).toBeUndefined();
+      expect(run.history).toEqual([]);
+      expect(run.asking).toBeUndefined();
+      expect(answer.trace).toContain(
+        "Session memory: cleared at the user's request · the model starts again from the next message",
+      );
+      // Nothing connected, and the transfer still waits for the User.
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+    },
+  );
+
+  it.each([
+    ["en", "forget it"],
+    ["es", "olvídalo"],
+    ["ca", "deixa-ho"],
+    ["fr", "laisse tomber"],
+  ])(
+    "answers an open offer with a bare dismissal and forgets nothing (%s)",
+    async (_language, words) => {
+      const run = await conversation([bank]);
+      offerOpen(run);
+      const seen = careless();
+      const { status, answer } = await say(words);
+      expect(status).toBe(200);
+      // The offer's answer, before any model: nothing connected.
+      expect(answer.mode).toBe("own");
+      expect(model).not.toHaveBeenCalled();
+      expect(seen.offered).toBe(false);
+      expect(checks()).toEqual([]);
+      expect(run.asking).toBeUndefined();
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(run.summary).toBeDefined();
+      expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+    },
+  );
+
+  it.each([
+    ["en", "forget it"],
+    ["es", "olvídalo, no hace falta"],
+    ["ca", "no, deixa-ho"],
+    ["fr", "non merci, laisse tomber"],
+  ])(
+    "never offers to forget for a bare dismissal that goes on to a model (%s)",
+    async (_language, words) => {
+      // Iris asked whether Lantern, connected already, is the one: a no
+      // to that connects nothing and goes on as a message.
+      const run = await conversation([bank, food]);
+      run.asking = {
+        connect: { company: food, name: "Lantern Noodle Bar", asked: "" },
+      };
+      routed = `{"companies": ["${bank}"]}`;
+      const seen = careless();
+      const { status } = await say(words);
+      expect(status).toBe(200);
+      expect(model).toHaveBeenCalled();
+      expect(seen.offered).toBe(false);
+      expect(checks()).toEqual([]);
+      expect(run.summary).toBeDefined();
+      expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
+    },
+  );
+
   it("asks the check whether the earlier conversation is to go, not the thing just offered", async () => {
     const run = await conversation([food]);
     forget = '{"forget": false}';

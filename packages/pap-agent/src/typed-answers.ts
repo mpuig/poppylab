@@ -153,16 +153,18 @@ const DECLINE = [
 
 const NO = new Set([
   ...words(`no, n, nope, nah, not now, not yet, later, never mind, nevermind,
-    stop, dont, do not, leave, leave it, skip`),
+    stop, dont, do not, leave, leave it, skip, forget it, forget about it,
+    drop it, no need, not needed`),
   // Spanish
   ...words(`ahora no, todavia no, aun no, mas tarde, luego, no hagas, dejalo,
-    olvidalo, mejor no, para nada, de ninguna manera, nunca`),
+    olvidalo, mejor no, para nada, de ninguna manera, nunca, no hace falta`),
   // Catalan
   ...words(`ara no, encara no, mes tard, despres, no facis, deixa, oblida,
-    millor no, de cap manera, mai`),
+    millor no, de cap manera, mai, no cal`),
   // French
   ...words(`non, pas maintenant, pas encore, plus tard, ne fais pas, laisse,
-    laisse tomber, surtout pas, jamais, pas question, plutot pas`),
+    laisse tomber, surtout pas, jamais, pas question, plutot pas, oublie ca,
+    pas besoin`),
   ...DECLINE,
 ]);
 
