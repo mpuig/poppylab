@@ -152,7 +152,9 @@ describe("the Company a message is for, among the lab's", () => {
             ? `offer ${routed.why}: ${routed.offer.name}`
             : "suggest" in routed
               ? `suggest`
-              : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+              : "none" in routed
+                ? "none"
+                : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
   const asked: Array<{ system: string; prompt: string }> = [];
   /** A fake model that answers each question with `answer`. */
   const model =
@@ -365,6 +367,54 @@ describe("the Company a message is for, among the lab's", () => {
     expect(question!.prompt).not.toMatch(/refresh-|access-|token/i);
   });
 
+  it("is no Company when the model says the message asks nothing of any, before any question of which", async () => {
+    // Several connected, the last turn at one of them: a message about the
+    // conversation or the User's own notes is answered as about none, and
+    // the User is never asked which Company it is for.
+    const run = () => companies([harborline, lantern, fernwick], harborline);
+    for (const message of [
+      "olvida todo lo que te he contado hasta ahora",
+      "please wipe what we talked about and start fresh",
+      "apunta que el meu pressupost per sopars és de 200 al mes",
+      "bonsoir !",
+      "what do you remember about me?",
+    ])
+      expect(
+        name(
+          await turnConnection(run(), message, undefined, {
+            catalog: lab,
+            ask: model(async () => '{"companies": []}'),
+          }),
+        ),
+      ).toBe("none");
+    // The question says when a message is about none, and how to say so.
+    let question: { system: string } | undefined;
+    await turnConnection(run(), "hola", undefined, {
+      catalog: lab,
+      ask: async (q) => {
+        question = q;
+        return '{"companies": []}';
+      },
+    });
+    expect(question!.system).toContain(
+      "A message that asks nothing of any company is for none of them: companies is empty, without unsure.",
+    );
+    expect(question!.system).toContain(
+      'When it could be for more than one of them, or you can\'t tell which, answer {"companies": [], "unsure": true}.',
+    );
+    // A model that is unsure still has the User asked which.
+    expect(
+      name(
+        await turnConnection(run(), "what's new?", undefined, {
+          catalog: lab,
+          ask: model(async () => '{"companies": [], "unsure": true}'),
+        }),
+      ),
+    ).toBe(
+      "ask none: Harborline Bank, Lantern Noodle Bar, Fernwick Power & Light",
+    );
+  });
+
   it("goes on from the last turn for a follow-up, or asks, when the model is unsure", async () => {
     const ask = model(async () => "unsure");
     const run = () => companies([harborline, lantern], lantern);
@@ -456,10 +506,20 @@ describe("the Company a message is for, among the lab's", () => {
       connection: connectionAt(run, harborline),
       also: [connectionAt(run, fernwick)],
     });
-    // None is unsure; a follow-up then goes on with the last turn's.
+    // Unsure in so many words; a follow-up then goes on with the last
+    // turn's.
+    expect(
+      await turnConnection(
+        run,
+        "do it",
+        undefined,
+        ask('{"companies": [], "unsure": true}'),
+      ),
+    ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
+    // None, and not unsure: the message asks nothing of any Company.
     expect(
       await turnConnection(run, "do it", undefined, ask('{"companies": []}')),
-    ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
+    ).toEqual({ none: true });
     // An object of another shape is no answer; the bare line still is.
     expect(
       await turnConnection(

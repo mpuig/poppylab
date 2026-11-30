@@ -112,6 +112,12 @@ export type HeldTurn = {
    */
   message: string;
   /**
+   * What the User typed this turn, as they typed it: none for a button,
+   * whose label is never the User's words. Only these words can ask Iris
+   * to forget (`forget-tool.ts`).
+   */
+  written?: string;
+  /**
    * The request this turn answers, and what the User typed when that is
    * something else: a Company's name in answer to Iris's question, or
    * nothing more (`null`), when the request is the rest of a message the

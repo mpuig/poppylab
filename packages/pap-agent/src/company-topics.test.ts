@@ -165,7 +165,9 @@ const said = (routed: Routed) =>
           ? `offer ${routed.offer.name}`
           : "suggest" in routed
             ? `suggest ${[...routed.suggest.also, routed.suggest.at].map((c) => c.company!.document.organization.name).join(" + ")}`
-            : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+            : "none" in routed
+              ? "none"
+              : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
 /** A model that gives no answer in time, as a slow reasoning model did. */
 const slow: AskModel = () => new Promise<string>(() => {});
 
