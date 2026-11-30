@@ -153,12 +153,15 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
    */
   function offerInstead(company: Nameable): Record<string, unknown> {
     const language = languageOf(run);
+    // The User's request waits with the question: their yes connects it
+    // and goes on with the request there, with no second offer.
+    const asked = turn.asked.trim();
     const words = say(language, "offerConnect", {
       name: company.name,
-      goOn: false,
+      goOn: !!asked,
     });
     run.asking = {
-      connect: { company: company.url, name: company.name, asked: "" },
+      connect: { company: company.url, name: company.name, asked },
     };
     use.question = {
       text: words,
@@ -168,7 +171,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     return {
       done: "not_connected",
       companies_now: run.connections.map((c) => ({ name: companyName(c) })),
-      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. ${agentName()} offers it to the user itself, right after your answer. Never say it is connected, don't offer it again, and never name a button or control.`,
+      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. ${agentName()} is asking the user itself, right after your answer, whether to connect it and go on with their request. Don't offer it or ask about it yourself, never say it is connected, and never name a button or control.`,
     };
   }
   async function carryOutCommand(
@@ -233,7 +236,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     };
   }
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: any other is offered to them instead. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too, and ${agentName()} asks the user itself whether to connect it, so never offer one in your own words. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {

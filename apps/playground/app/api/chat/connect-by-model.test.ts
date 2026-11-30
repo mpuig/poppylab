@@ -340,25 +340,25 @@ describe("never connecting a Company the User didn't ask for", () => {
     [
       "es",
       "apunta que este mes quiero gastar como mucho 300 en cenas fuera",
-      "Parece una gestión de Lantern Noodle Bar. ¿La conecto?",
+      "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
     ],
     [
       "en",
       "keep in mind I'm trying to eat out less this month",
-      "That looks like one for Lantern Noodle Bar. Shall I connect it?",
+      "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
     ],
     [
       "ca",
       "recorda que aquest mes vull gastar menys en sopars fora",
-      "Sembla una gestió de Lantern Noodle Bar. La connecto?",
+      "Sembla una gestió de Lantern Noodle Bar. La connecto i continuo amb la teva petició?",
     ],
     [
       "fr",
       "retiens que je veux dépenser moins en dîners ce mois-ci",
-      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte ?",
+      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
     ],
   ])(
-    "stops the model connecting one on a personal note, and offers it instead (%s)",
+    "stops the model connecting one on a personal note, offers it with the request, and a yes goes on with no second offer (%s)",
     async (_language, message, offer) => {
       const run = await conversation([bank]);
       calls([
@@ -381,15 +381,29 @@ describe("never connecting a Company the User didn't ask for", () => {
         text: offer,
         choices: [{ label: "Lantern Noodle Bar", answer: { connect: food } }],
       });
+      // The model is told the agent is asking, so it offers nothing more.
+      expect((results[0] as { note: string }).note).toContain(
+        "is asking the user itself, right after your answer, whether to connect it and go on with their request. Don't offer it or ask about it yourself",
+      );
+      // The User's request waits with the question.
       expect(run.asking).toEqual({
-        connect: { company: food, name: "Lantern Noodle Bar", asked: "" },
+        connect: { company: food, name: "Lantern Noodle Bar", asked: message },
       });
-      // The User's yes connects it.
+      // The User's yes connects it and goes on with the request there,
+      // with no second offer.
+      results = [];
       const yes = await post({
         answer: turn.answer.question.choices[0].answer,
       });
       expect(yes.status).toBe(200);
       expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+      const [, turns] = model.mock.calls.at(-1)! as [
+        string,
+        Array<{ content: string }>,
+      ];
+      expect(turns.at(-1)!.content).toBe(message);
+      expect(yes.answer.question).toBeUndefined();
+      expect(yes.answer.choices).toBeUndefined();
     },
   );
 
