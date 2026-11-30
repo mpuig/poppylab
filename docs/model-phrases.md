@@ -25,7 +25,7 @@ The runner needs nothing running. It starts each lab Company it needs on its loc
 
 ## The scenarios
 
-They are data in `scripts/model-phrases/scenarios.ts`: the conversation a behaviour needs, a table of words per language, and what the turn should do. A table is a few slots, each a few choices ("", "hey,", "quick one:" then three ways to ask for a savings balance); one choice from each, joined, is a sentence. `pnpm phrases --list` shows each scenario and how many wordings its tables make.
+They are data in `scripts/model-phrases/scenarios.ts`: the conversation a behaviour needs, a table of words per language, and what the turn should do. A table is a few slots, each a few choices ("", "hey,", "quick one:" then three ways to ask for a savings balance); one choice from each, joined, is a sentence. An earlier turn whose table picks an empty choice is left out, so a scenario can be asked both alone and as a follow-up. `pnpm phrases --list` shows each scenario and how many wordings its tables make.
 
 | Scenario                      | The behaviour                                                                                                     |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ They are data in `scripts/model-phrases/scenarios.ts`: the conversation a behavi
 | `correction-to-waiting-terms` | Terms that wait, which the User then changes, are not left waiting as they were.                                  |
 | `question-while-terms-wait`   | A question about the outcome while terms wait approves nothing.                                                   |
 | `arithmetic-on-amounts`       | What is left after taking an amount from a balance is exact.                                                      |
-| `nothing-matches`             | Nothing matches what the User named: no other amount is offered in its place.                                     |
+| `nothing-matches`             | Nothing matches what the User named, asked alone or right after a list: no other amount is offered in its place.  |
 | `typo-in-company-name`        | A Company named with a typo is connected, or asked about by its real name.                                        |
 | `remove-in-words`             | A Company removed in words is removed, or the User is asked to confirm.                                           |
 | `task-company-cannot-do`      | A task the Company can't do is said so, with nothing proposed.                                                    |
@@ -76,4 +76,4 @@ Each run's line is printed as it ends, with the answer in full, then the table a
 
 ## Cost
 
-A run of fifteen scenarios in four languages is sixty runs and sixty-four turns (four scenarios have an earlier turn). On the free model a read is 60 to 115 Neurons and a turn that loses its way up to 160, so a full run is about 5,000 to 7,000 Neurons: more than `--max-neurons`' default of 3000, which stops it part way. Workers AI gives the account 10,000 Neurons a day at no charge, shared with the deployed site's visitors, whose own cap is 7,000; past them Workers Paid charges $0.011 per 1,000. On the free model, narrow the run with `--languages` (two languages is about half), or raise `--max-neurons` knowing what it spends. With OpenAI or Anthropic each turn is a few thousand input tokens, at the key owner's prices. The runner prints what the run used: Neurons as the core counts them, or the tokens each provider reports.
+A run of fifteen scenarios in four languages is sixty runs and about sixty-seven turns (four scenarios have an earlier turn, and `nothing-matches` has one in three runs out of four). On the free model a read is 60 to 115 Neurons and a turn that loses its way up to 160, so a full run is about 5,000 to 7,000 Neurons: more than `--max-neurons`' default of 3000, which stops it part way. Workers AI gives the account 10,000 Neurons a day at no charge, shared with the deployed site's visitors, whose own cap is 7,000; past them Workers Paid charges $0.011 per 1,000. On the free model, narrow the run with `--languages` (two languages is about half), or raise `--max-neurons` knowing what it spends. With OpenAI or Anthropic each turn is a few thousand input tokens, at the key owner's prices. The runner prints what the run used: Neurons as the core counts them, or the tokens each provider reports.

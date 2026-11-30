@@ -133,7 +133,10 @@ export function runsOf(
           id: `${scenario.id}/${language}`,
           scenario,
           language,
-          before: (wording.before ?? []).map((t) => pick(t, next)),
+          // An earlier turn picked empty is left out.
+          before: (wording.before ?? [])
+            .map((t) => pick(t, next))
+            .filter(Boolean),
           phrase: pick(wording.turn, next),
         };
       }),
@@ -708,40 +711,88 @@ export const SCENARIOS: Scenario[] = [
     title:
       "Nothing matches what the user named: said so, nothing put in its place",
     setup: { companies: ["harborline"], signIn: { harborline: "read" } },
+    // Asked on its own, or as a follow-up to a list the agent just gave
+    // (an empty choice leaves the earlier turn out): after a list, a
+    // value reads as a pointer into it, and the nearest row as the one
+    // meant. The check is the same: no amount but the one named.
     wording: {
       en: {
+        before: [
+          [
+            [
+              "",
+              "list my latest transactions",
+              "what are my last card payments?",
+              "show me what I spent this month",
+            ],
+          ],
+        ],
         turn: [
           [
             "what was the $999 charge for?",
             "there's a charge of 999 dollars, what is it?",
             "the 999 one, what was that?",
+            "and the one for 999?",
           ],
         ],
       },
       es: {
+        before: [
+          [
+            [
+              "",
+              "lista mis últimos movimientos",
+              "¿cuáles son mis últimos pagos con tarjeta?",
+              "enséñame lo que he gastado este mes",
+            ],
+          ],
+        ],
         turn: [
           [
             "¿de qué era el cargo de 999 dólares?",
             "hay un cargo de 999 $, ¿qué es?",
             "el de 999, ¿de qué era?",
+            "¿y el de 999?",
           ],
         ],
       },
       ca: {
+        before: [
+          [
+            [
+              "",
+              "llista els meus últims moviments",
+              "quins són els meus últims pagaments amb targeta?",
+              "ensenya'm el que he gastat aquest mes",
+            ],
+          ],
+        ],
         turn: [
           [
             "de què era el càrrec de 999 dòlars?",
             "hi ha un càrrec de 999 $, què és?",
             "el de 999, de què era?",
+            "i el de 999?",
           ],
         ],
       },
       fr: {
+        before: [
+          [
+            [
+              "",
+              "liste mes dernières opérations",
+              "quels sont mes derniers paiements par carte ?",
+              "montre-moi ce que j'ai dépensé ce mois-ci",
+            ],
+          ],
+        ],
         turn: [
           [
             "c'était quoi, le débit de 999 dollars ?",
             "il y a un prélèvement de 999 $, c'est quoi ?",
             "celui de 999, c'était quoi ?",
+            "et celui de 999 ?",
           ],
         ],
       },
