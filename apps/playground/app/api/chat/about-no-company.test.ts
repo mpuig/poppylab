@@ -497,6 +497,59 @@ describe("forgetting what came before, in any wording", () => {
     },
   );
 
+  /** Iris asked whether to withdraw the transfer that waits (`askWithdrawal`). */
+  const withdrawalOpen = (run: Run) => {
+    run.asking = {
+      correction: {
+        approve: { company: bank, proposal: "op_1", revision: "r1" },
+      },
+    };
+  };
+
+  it.each([
+    ["es", "olvida lo que hemos hablado antes"],
+    ["en", "wipe what we've talked about so far, please"],
+    ["ca", "esborra el que hem parlat fins ara"],
+    ["fr", "efface ce dont on a parlé avant"],
+  ])(
+    "forgets on a reset worded anew while Iris asks whether to withdraw, and the proposal still waits (%s)",
+    async (_language, words) => {
+      const run = await conversation([bank]);
+      withdrawalOpen(run);
+      const seen = careless();
+      const { status } = await say(words);
+      expect(status).toBe(200);
+      expect(seen.offered).toBe(true);
+      expect(run.summary).toBeUndefined();
+      expect(run.history).toEqual([]);
+      expect(run.asking).toBeUndefined();
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+    },
+  );
+
+  it.each([
+    ["en", "never mind"],
+    ["es", "olvídalo"],
+    ["ca", "deixa-ho"],
+    ["fr", "laisse tomber"],
+  ])(
+    "answers the withdrawal question with a bare dismissal: the proposal is kept and nothing is forgotten (%s)",
+    async (_language, words) => {
+      const run = await conversation([bank]);
+      withdrawalOpen(run);
+      const seen = careless();
+      const { status, answer } = await say(words);
+      expect(status).toBe(200);
+      expect(answer.mode).toBe("own");
+      expect(model).not.toHaveBeenCalled();
+      expect(seen.offered).toBe(false);
+      expect(checks()).toEqual([]);
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+      expect(run.summary).toBeDefined();
+      expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
+    },
+  );
+
   it.each([
     ["en", "forget it"],
     ["es", "olvídalo, no hace falta"],
