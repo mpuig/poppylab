@@ -152,7 +152,9 @@ describe("the Company a message is for, among the lab's", () => {
             ? `offer ${routed.why}: ${routed.offer.name}`
             : "suggest" in routed
               ? `suggest`
-              : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+              : "none" in routed
+                ? "none"
+                : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
   const asked: Array<{ system: string; prompt: string }> = [];
   /** A fake model that answers each question with `answer`. */
   const model =
@@ -176,9 +178,9 @@ describe("the Company a message is for, among the lab's", () => {
       fernwick,
     ],
     ["upgrade my flight", [lantern, northwind], lantern, northwind],
-    // Not connected: the model's choice is connected first.
+    // Not connected, and the User named it: connected first.
     [
-      "book me a flight to Lisbon",
+      "book me a Northwind flight to Lisbon",
       [harborline, lantern],
       harborline,
       northwind,
@@ -199,6 +201,109 @@ describe("the Company a message is for, among the lab's", () => {
     },
   );
 
+  it("offers one of the lab's a sentence names with a slip, when nothing else says which", async () => {
+    // Nothing connected, or several that aren't it with the model unsure:
+    // asked about, never connected.
+    for (const run of [
+      companies([]),
+      companies([harborline, fernwick], harborline),
+    ])
+      for (const message of [
+        "qué platos tienes hoy en lanturn?",
+        "is my Lanteern order on its way?",
+        "quan obre el lantren?",
+      ])
+        expect(
+          name(
+            await turnConnection(run, message, undefined, {
+              catalog: lab,
+              ask: model(async () => '{"companies": [], "unsure": true}'),
+            }),
+          ),
+          message,
+        ).toBe("offer slip: Lantern Noodle Bar");
+    // A short follow-up of the last turn goes on there, slip or not.
+    for (const message of [
+      "and lanturn too?",
+      "y en lanturn también?",
+      "i al lantren també?",
+    ])
+      expect(
+        name(
+          await turnConnection(
+            companies([harborline, fernwick], harborline),
+            message,
+            undefined,
+            { catalog: lab, ask: model(async () => '{"companies": []}') },
+          ),
+        ),
+        message,
+      ).toBe("Harborline Bank");
+    // Connected already: the slip is no reason to offer it.
+    expect(
+      name(
+        await turnConnection(
+          companies([harborline, lantern], harborline),
+          "qué platos tienes hoy en lanturn?",
+          undefined,
+          { catalog: lab, ask: model(async () => lantern) },
+        ),
+      ),
+    ).toBe("Lantern Noodle Bar");
+  });
+
+  it("offers one that isn't connected when only the model or a word for its kind points at it", async () => {
+    // No one asked for Northwind: the model's choice, or "the airline", is
+    // offered, and connected only on the User's yes.
+    const run = () => companies([harborline, lantern], harborline);
+    expect(
+      name(
+        await turnConnection(run(), "book me a flight to Lisbon", undefined, {
+          catalog: lab,
+          ask: choosing(northwind),
+        }),
+      ),
+    ).toBe("offer topic: Northwind Air");
+    expect(
+      name(
+        await turnConnection(
+          run(),
+          "ask the airline about my seat",
+          undefined,
+          {
+            catalog: lab,
+          },
+        ),
+      ),
+    ).toBe("offer topic: Northwind Air");
+    // The User's own note, with only the bank connected: a restaurant
+    // budget asks nothing of a restaurant.
+    for (const message of [
+      "apunta que mi presupuesto mensual para restaurantes es de 300",
+      "remember that my restaurant budget is 300 a month",
+    ])
+      expect(
+        name(
+          await turnConnection(companies([harborline]), message, undefined, {
+            catalog: lab,
+          }),
+        ),
+      ).toBe("offer topic: Lantern Noodle Bar");
+    // Asked for by name, or with a connect command, it is connected.
+    for (const message of [
+      "what's on the menu at Lantern tonight?",
+      "add the restaurant",
+      "conecta también Lantern, porfa",
+    ])
+      expect(
+        name(
+          await turnConnection(companies([harborline]), message, undefined, {
+            catalog: lab,
+          }),
+        ),
+      ).toBe("connect Lantern Noodle Bar");
+  });
+
   it.each([
     // Without a model's answer: a name, or the lab's word for a kind.
     [
@@ -214,7 +319,7 @@ describe("the Company a message is for, among the lab's", () => {
       "Lantern Noodle Bar",
     ],
     [
-      "ask the airline about my seat",
+      "ask Northwind about my seat",
       [harborline, lantern],
       harborline,
       "connect Northwind Air",
@@ -249,8 +354,15 @@ describe("the Company a message is for, among the lab's", () => {
       undefined,
       "ask none: Harborline Bank, Lantern Noodle Bar",
     ],
-    // No Company yet: the lab's that is named, or nothing.
-    ["what does the bank offer?", [], undefined, "connect Harborline Bank"],
+    // No Company yet: the lab's that is named, the one a word for its
+    // kind points at offered, or nothing.
+    ["what does Harborline offer?", [], undefined, "connect Harborline Bank"],
+    [
+      "what does the bank offer?",
+      [],
+      undefined,
+      "offer topic: Harborline Bank",
+    ],
     ["hello", [], undefined, "ask none: "],
   ])(
     "%j with %j, the last turn at %s, by names and kinds: %s",
@@ -365,6 +477,89 @@ describe("the Company a message is for, among the lab's", () => {
     expect(question!.prompt).not.toMatch(/refresh-|access-|token/i);
   });
 
+  it("is no Company when the model says the message asks nothing of any, before any question of which", async () => {
+    // Several connected, the last turn at one of them: a message about the
+    // conversation or the User's own notes is answered as about none, and
+    // the User is never asked which Company it is for.
+    const run = () => companies([harborline, lantern, fernwick], harborline);
+    for (const message of [
+      "olvida todo lo que te he contado hasta ahora",
+      "please wipe what we talked about and start fresh",
+      "recorda que prefereixo respostes curtes",
+      "bonsoir !",
+      "what do you remember about me?",
+    ])
+      expect(
+        name(
+          await turnConnection(run(), message, undefined, {
+            catalog: lab,
+            ask: model(async () => '{"companies": [], "none": true}'),
+          }),
+        ),
+      ).toBe("none");
+    // The question says when a message is about none, and how to say so.
+    let question: { system: string } | undefined;
+    await turnConnection(run(), "hola", undefined, {
+      catalog: lab,
+      ask: async (q) => {
+        question = q;
+        return '{"companies": [], "none": true}';
+      },
+    });
+    expect(question!.system).toContain(
+      'A message that asks nothing of any company is answered {"companies": [], "none": true}',
+    );
+    expect(question!.system).toContain(
+      "A message that names a company, or asks something one of them would serve, is never one.",
+    );
+    // An empty list alone is unsure, as it always was: the User is asked.
+    expect(
+      name(
+        await turnConnection(run(), "what's new?", undefined, {
+          catalog: lab,
+          ask: model(async () => '{"companies": []}'),
+        }),
+      ),
+    ).toBe(
+      "ask none: Harborline Bank, Lantern Noodle Bar, Fernwick Power & Light",
+    );
+  });
+
+  it("is the Company a message names, whatever the model says about none", async () => {
+    // Two connected: a reminder or a question about what one said names
+    // it, and goes there though the model says the message is about none.
+    const run = () => companies([harborline, lantern], harborline);
+    const none = model(async () => '{"companies": [], "none": true}');
+    for (const [message, expected] of [
+      [
+        "remember what Lantern told me about the delivery fee?",
+        "Lantern Noodle Bar",
+      ],
+      ["¿qué me dijo Harborline de la comisión?", "Harborline Bank"],
+      ["recorda'm què va dir Lantern de l'horari", "Lantern Noodle Bar"],
+      ["note que Harborline m'a parlé d'un virement", "Harborline Bank"],
+      ["what did the bank say about my savings?", "Harborline Bank"],
+    ] as const)
+      expect(
+        name(
+          await turnConnection(run(), message, undefined, {
+            catalog: lab,
+            ask: none,
+          }),
+        ),
+        message,
+      ).toBe(expected);
+    // A follow-up of the last turn goes on with it.
+    expect(
+      name(
+        await turnConnection(run(), "and how much?", undefined, {
+          catalog: lab,
+          ask: none,
+        }),
+      ),
+    ).toBe("Harborline Bank");
+  });
+
   it("goes on from the last turn for a follow-up, or asks, when the model is unsure", async () => {
     const ask = model(async () => "unsure");
     const run = () => companies([harborline, lantern], lantern);
@@ -459,6 +654,15 @@ describe("the Company a message is for, among the lab's", () => {
     // None is unsure; a follow-up then goes on with the last turn's.
     expect(
       await turnConnection(run, "do it", undefined, ask('{"companies": []}')),
+    ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
+    // So it does when the model says none: it goes on from the last turn.
+    expect(
+      await turnConnection(
+        run,
+        "do it",
+        undefined,
+        ask('{"companies": [], "none": true}'),
+      ),
     ).toEqual({ connection: connectionAt(run, lantern), fallback: true });
     // An object of another shape is no answer; the bare line still is.
     expect(

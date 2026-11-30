@@ -117,11 +117,52 @@ describe("amounts in every language's format", () => {
     "says each amount whole in %s, and never ends a sentence inside it (%#)",
     (language, format, currency) => {
       for (const cents of values) {
-        const text = `Saldo ${format(cents)}. Fin. Nada más.`;
+        // Words of no language: the conversation's says the amount.
+        const text = `Total ${format(cents)}. Fin. Ok.`;
         expect(spokenText(text, language), text).toBe(
-          `Saldo ${spokenAmount(cents, currency, language)}. Fin.`,
+          `Total ${spokenAmount(cents, currency, language)}. Fin.`,
         );
       }
+    },
+  );
+
+  it("says an answer's amounts in the language the answer is written in", () => {
+    // A Catalan answer in an English conversation, and the other way
+    // round: each language's words for its own numbers, never another's.
+    expect(
+      spokenText("En total, tens 55.345,00 $ entre tots dos comptes.", "en"),
+    ).toBe("En total, tens 55.345 dòlars entre tots dos comptes.");
+    expect(
+      spokenText("You still have $12,345.50 in your checking account.", "es"),
+    ).toBe("You still have 12,345 dollars 50 in your checking account.");
+    expect(
+      spokenText("Il vous reste 1 250,00 € sur votre compte courant.", "ca"),
+    ).toBe(
+      `Il vous reste ${spokenAmount(125000, "EUR", "fr")} sur votre compte courant.`,
+    );
+    // Words of no language: the conversation's.
+    expect(spokenText("Total: 1.250,00 €.", "es")).toBe("Total: 1.250 euros.");
+  });
+
+  it.each([
+    ["es", "Son 12,50 € al mes.", "Son", "al mes."],
+    ["es", "Te quedan 12,50 € este mes.", "Te quedan", "este mes."],
+    [
+      "es",
+      "Son 12,50 € al mes, te lo cargan el 5.",
+      "Son",
+      "al mes, te lo cargan el 5.",
+    ],
+    ["ca", "Són 12,50 € al mes.", "Són", "al mes."],
+    ["ca", "Et queden 12,50 € aquest mes.", "Et queden", "aquest mes."],
+    ["fr", "C'est 12,50 € par mois.", "C'est", "par mois."],
+    ["en", "That's €12.50 a month.", "That's", "a month."],
+  ] as const)(
+    "keeps a short %s answer's spoken amounts in its own language: %j",
+    (language, text, before, after) => {
+      expect(spokenText(text, language)).toBe(
+        `${before} ${spokenAmount(1250, "EUR", language)} ${after}`,
+      );
     },
   );
 

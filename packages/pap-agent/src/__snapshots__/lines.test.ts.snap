@@ -386,6 +386,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Vous voulez dire Lantern Noodle Bar ?",
     },
   ],
+  "didYouMeanConnect": [
+    {
+      "ca": "Vols dir Lantern Noodle Bar? La connecto i continuo amb la teva petició?",
+      "en": "Do you mean Lantern Noodle Bar? Shall I connect it and go on with your request?",
+      "es": "¿Te refieres a Lantern Noodle Bar? ¿La conecto y sigo con tu petición?",
+      "fr": "Vous voulez dire Lantern Noodle Bar ? Je la connecte et je poursuis votre demande ?",
+    },
+  ],
   "didntResume": [
     {
       "ca": "D'acord. No he demanat res a Lantern Noodle Bar.",

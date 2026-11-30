@@ -34,7 +34,7 @@ const PINNED: Record<keyof typeof SAFETY, string> = {
   feedback:
     "call report_unsupported_task once (if offered), describing the task without names, contact details or IDs, and tell the user you reported it. Report only a task the user asked of this Company: never a request about another company, and never connecting, removing or choosing companies.",
   connect:
-    "When the user asks, in any language or with a typo, to connect, add or remove a company in this conversation, call connect_company (if offered) with the company's name, never an address, and tell the user what its result says happened: it is not a task of this Company.",
+    "When the user asks, in any language or with a typo, to connect, add or remove a company in this conversation, call connect_company (if offered) with the company's name, never an address, and tell the user what its result says happened: it is not a task of this Company. Connect a company only when the user asks for it or agrees; otherwise offer it.",
   credentials: "Never request credentials or claim browser access.",
   // The tool's own checks hold the rest in code (`outcome-tool.ts`).
   outcome:
@@ -145,7 +145,9 @@ describe("the model's instructions", () => {
     // agent is offered only where it has one. What matches nothing, also
     // in a follow-up, took what "is ready", the read example's flight
     // number and the rest of that room left. The language rule's latest
-    // message took the room the English-only examples left.
+    // message took the room the English-only examples left. Connecting
+    // only a company the user asked for (`companies-tool.ts` holds it in
+    // code) took what four tightened voice and tool rules left.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 

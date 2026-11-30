@@ -165,7 +165,9 @@ const said = (routed: Routed) =>
           ? `offer ${routed.offer.name}`
           : "suggest" in routed
             ? `suggest ${[...routed.suggest.also, routed.suggest.at].map((c) => c.company!.document.organization.name).join(" + ")}`
-            : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+            : "none" in routed
+              ? "none"
+              : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
 /** A model that gives no answer in time, as a slow reasoning model did. */
 const slow: AskModel = () => new Promise<string>(() => {});
 
@@ -515,8 +517,8 @@ describe("what a message is about, against what each Company publishes", () => {
     // Far from every name, or a plain word: no typo of any.
     for (const message of ["jupiter", "bank", "lights", "hello there"])
       expect(
-        said(await turnConnection(none, message, undefined, { catalog: lab })),
-      ).not.toMatch(/^offer/);
+        await turnConnection(none, message, undefined, { catalog: lab }),
+      ).not.toMatchObject({ why: "typo" });
     // A short name is too near plain words: "strip" is no "Stripe".
     const stripe = conversation([lantern]);
     const outside = connected("https://stripe.example", "Stripe", "x");
@@ -671,7 +673,8 @@ describe("a lab Company the message names, with one connected", () => {
   it.each([
     ["my balance at Harborline", "connect Harborline Bank"],
     ["ajoute la banque", "connect Harborline Bank"],
-    ["¿Qué tiene el banco para mí?", "connect Harborline Bank"],
+    // Only a word for its kind: offered, and connected on a yes.
+    ["¿Qué tiene el banco para mí?", "offer Harborline Bank"],
     // The connected one, or both, or none named: the turn is the connected one's.
     ["What's on the menu at Lantern?", "Lantern Noodle Bar"],
     ["pay my Lantern order from Harborline", "Lantern Noodle Bar"],

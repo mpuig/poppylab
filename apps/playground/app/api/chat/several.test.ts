@@ -416,13 +416,14 @@ describe("a model turn with two Companies", () => {
     expect(turn.answer.from).toEqual(kestrel);
     expect(turn.answer).not.toHaveProperty("using");
     // The bank's tools, and Iris's own: connecting or removing one,
-    // asking the User for what only they can give at the bank, and exact
-    // arithmetic.
+    // asking the User for what only they can give at the bank, exact
+    // arithmetic, and forgetting what came before at the User's word.
     expect(Object.keys(given().tools).sort()).toEqual([
       "accounts",
       "ask_user_for_access",
       "calculate",
       "connect_company",
+      "forget_earlier",
       "pay_bill",
     ]);
   });

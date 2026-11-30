@@ -259,7 +259,7 @@ describe("connecting a Company in the User's own language", () => {
 
   it.each([
     [
-      "Quel est mon solde à la banque, s'il te plaît ?",
+      "Quel est mon solde chez Harborline, s'il te plaît ?",
       bank,
       /je l'ai donc connectée à cette conversation/,
     ],
@@ -332,6 +332,103 @@ describe("connecting a Company in the User's own language", () => {
       });
     expect(discoveredElsewhere()).toEqual([]);
     expect(run.connections).toHaveLength(1);
+  });
+});
+
+describe("never connecting a Company the User didn't ask for", () => {
+  it.each([
+    [
+      "es",
+      "apunta que este mes quiero gastar como mucho 300 en cenas fuera",
+      "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
+    ],
+    [
+      "en",
+      "keep in mind I'm trying to eat out less this month",
+      "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
+    ],
+    [
+      "ca",
+      "recorda que aquest mes vull gastar menys en sopars fora",
+      "Sembla una gestió de Lantern Noodle Bar. La connecto i continuo amb la teva petició?",
+    ],
+    [
+      "fr",
+      "retiens que je veux dépenser moins en dîners ce mois-ci",
+      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
+    ],
+  ])(
+    "stops the model connecting one on a personal note, offers it with the request, and a yes goes on with no second offer (%s)",
+    async (_language, message, offer) => {
+      const run = await conversation([bank]);
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      // Nothing connected, nothing read there: the model is told so.
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect((results[0] as { note: string }).note).toMatch(
+        /^Nothing was connected: the user's message doesn't ask for Lantern Noodle Bar\./,
+      );
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(
+        discover.mock.calls.filter(([url]) => new URL(url).origin === food),
+      ).toEqual([]);
+      // Iris offers it, in the User's language, with its button.
+      expect(turn.answer.question).toMatchObject({
+        text: offer,
+        choices: [{ label: "Lantern Noodle Bar", answer: { connect: food } }],
+      });
+      // The model is told the agent is asking, so it offers nothing more.
+      expect((results[0] as { note: string }).note).toContain(
+        "is asking the user itself, right after your answer, whether to connect it and go on with their request. Don't offer it or ask about it yourself",
+      );
+      // The User's request waits with the question.
+      expect(run.asking).toEqual({
+        connect: { company: food, name: "Lantern Noodle Bar", asked: message },
+      });
+      // The User's yes connects it and goes on with the request there,
+      // with no second offer.
+      results = [];
+      const yes = await post({
+        answer: turn.answer.question.choices[0].answer,
+      });
+      expect(yes.status).toBe(200);
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+      const [, turns] = model.mock.calls.at(-1)! as [
+        string,
+        Array<{ content: string }>,
+      ];
+      expect(turns.at(-1)!.content).toBe(message);
+      expect(yes.answer.question).toBeUndefined();
+      expect(yes.answer.choices).toBeUndefined();
+    },
+  );
+
+  it("connects one the User asks for in their own words", async () => {
+    const run = await conversation([bank]);
+    calls(["connect_company", { action: "connect", company: "Lantern" }]);
+    await say("oye, ¿me conectas también con el de los noodles?");
+    expect(results[0]).toMatchObject({ done: "connected" });
+    expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+  });
+
+  it("offers, before any model, one that only a word for its kind points at", async () => {
+    // The User's note names a restaurant budget, not a restaurant.
+    const run = await conversation([bank]);
+    const turn = await say(
+      "apunta que mi presupuesto mensual para restaurantes es de 300 dólares",
+    );
+    expect(turn.answer).toMatchObject({
+      text: "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
+      mode: "own",
+      choices: [{ answer: { connect: food } }],
+    });
+    expect(model).not.toHaveBeenCalled();
+    expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    expect(discover).not.toHaveBeenCalled();
   });
 });
 
@@ -455,7 +552,7 @@ describe("the language of the agent's own lines", () => {
     // The answer was French; the User wrote English, and so does the agent.
     const connect = await post({ answer: { connect: food } });
     expect(connect.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
-    expect(run.language).toBeUndefined();
+    expect(run.language).toBe("en");
   });
 
   it("follows the User into Spanish, and stays there for a word of no language", async () => {
@@ -511,7 +608,10 @@ describe("the language the model is told", () => {
     async (first, name) => {
       await conversation([power]);
       await say(first);
-      expect(lastCall().context).toContain(`read as ${name}`);
+      // The message itself reads as it: the model is told to answer so.
+      expect(lastCall().context).toContain(
+        `the user's latest message reads as ${name}: answer in ${name}`,
+      );
       // A command as the page spells it, in English, says no language
       // (Fernwick is already connected: the turn stays with it).
       await say("connect with Fernwick");
@@ -527,15 +627,74 @@ describe("the language the model is told", () => {
     },
   );
 
-  it("follows the User's own words when they switch, and says nothing for English alone", async () => {
+  it("follows the User's own words when they switch, English included", async () => {
     const run = await conversation([power]);
     await say("What do I owe this month?");
-    expect(lastCall().context).not.toContain("Language note");
+    expect(lastCall().context).toContain("reads as English: answer in English");
     await say("¿y el mes pasado?");
-    expect(lastCall().context).toContain("read as Spanish");
+    expect(lastCall().context).toContain("reads as Spanish: answer in Spanish");
     await say("and the month before?");
-    expect(lastCall().context).toContain("read as English");
+    expect(lastCall().context).toContain("reads as English: answer in English");
+    expect(lastCall().context).not.toContain("Spanish");
     expect(run.language).toBe("en");
+  });
+
+  it.each([
+    [
+      "fr",
+      "ca",
+      "en",
+      "Combien j'ai sur mon compte ?",
+      "I quins moviments hi ha?",
+      "And what is the total across both accounts?",
+    ],
+    [
+      "en",
+      "es",
+      "ca",
+      "What's my balance?",
+      "¿Y cuánto debo de luz?",
+      "I quant em quedaria després?",
+    ],
+    [
+      "ca",
+      "fr",
+      "es",
+      "Quant tinc al compte?",
+      "Et combien je dois ?",
+      "¿Y cuánto me quedaría?",
+    ],
+  ])(
+    "names the latest message's language through a switch from %s to %s to %s",
+    async (_a, _b, last, ...messages) => {
+      const names = {
+        en: "English",
+        es: "Spanish",
+        ca: "Catalan",
+        fr: "French",
+      } as const;
+      const run = await conversation([power]);
+      for (const words of messages) await say(words);
+      const name = names[last as keyof typeof names];
+      expect(lastCall().context).toContain(
+        `reads as ${name}: answer in ${name}`,
+      );
+      expect(run.language).toBe(last);
+    },
+  );
+
+  it("says an answer written in another language with that language's numbers", async () => {
+    // The User switched to English; the model still wrote Catalan.
+    const run = await conversation([power]);
+    await say("Quant he de pagar aquest mes?");
+    model.mockResolvedValueOnce(
+      "En total, tens 55.345,00 $ entre tots dos comptes.",
+    );
+    const turn = await say("And is the total $55,345.00 across both of them?");
+    expect(run.language).toBe("en");
+    expect(turn.answer.spoken).toBe(
+      "En total, tens 55.345 dòlars entre tots dos comptes.",
+    );
   });
 });
 

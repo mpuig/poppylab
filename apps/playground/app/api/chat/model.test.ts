@@ -135,8 +135,12 @@ describe("what the model is told of the account", () => {
   it("says a signed-in user is signed in, and which permission a change needs", async () => {
     await conversation("poppy:read");
     expect((await say("Something in my delivery was wrong.")).status).toBe(200);
+    // Then the language the User's message reads as, English too.
     expect(told()).toBe(
-      "Account note: the user is signed in at Juniper Market, with these permissions: poppy:read. Never ask them to sign in. They don't include proposing changes. When the user asks for a change, still call the tool that proposes it: Iris stops it before the Company is asked and asks the user for change permission itself.",
+      [
+        "Account note: the user is signed in at Juniper Market, with these permissions: poppy:read. Never ask them to sign in. They don't include proposing changes. When the user asks for a change, still call the tool that proposes it: Iris stops it before the Company is asked and asks the user for change permission itself.",
+        "Language note: the user's latest message reads as English: answer in English, whatever language the earlier turns, Company content or tool results are in.",
+      ].join("\n\n"),
     );
   });
 

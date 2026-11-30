@@ -82,6 +82,12 @@ import {
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { declineTool } from "./decline-tool";
+import {
+  FORGOT_LINE,
+  forgetTool,
+  keepForgotten,
+  type Forgot,
+} from "./forget-tool";
 import { calculateTool } from "./calculate-tool";
 import { amountCheck } from "./amount-check";
 import { offeredTools } from "./routing";
@@ -413,7 +419,9 @@ async function reply(
     // What the User typed, and nothing else, says the language the agent's
     // own lines are in: never a button's label, a Company's words or a
     // model's answer. Before the label, which is in that language.
-    if (!pressed) noteLanguage(run, ownWords(run, request.written, catalog));
+    const latest = pressed
+      ? undefined
+      : noteLanguage(run, ownWords(run, request.written, catalog));
     const message = pressed
       ? answerLabel(run, pressed, catalog)
       : request.written;
@@ -507,6 +515,10 @@ async function reply(
       provider,
       modelConfig,
       message,
+      // The User's own words, typed: never a button's label.
+      ...(pressed || direct ? {} : { written: request.written }),
+      ...(open ? { questionOpen: true } : {}),
+      ...(latest ? { latest } : {}),
       asked: message,
       typed: undefined,
       also: [],
@@ -518,9 +530,7 @@ async function reply(
     // shows it, and what waits for the User still waits.
     if (forgets) {
       forgetEarlier(run);
-      trace.push(
-        "Session memory: cleared at the user's request · the model starts again from the next message",
-      );
+      trace.push(FORGOT_LINE);
       const words = say(languageOf(run), "forgotEarlier");
       recordOwn(run, undefined, message, words, false);
       return ownAnswer(turn, words);
@@ -588,7 +598,13 @@ async function reply(
       text: modelText,
       raw,
       read,
-    }: { text: string; raw: unknown; read?: Read } = turn.provider === "demo"
+      forgot,
+    }: {
+      text: string;
+      raw: unknown;
+      read?: Read;
+      forgot?: Forgot;
+    } = turn.provider === "demo"
       ? await demoReply(turn, connection, tools)
       : await modelReply(
           turn,
@@ -623,10 +639,11 @@ async function reply(
       languageOf(run),
     );
     // An answer about the conversation's Companies and nothing else: the
-    // model connected or removed one with Iris's tool and asked this
-    // Company nothing. It is Iris's own, as the typed request's is, and
-    // carries no Company's label.
-    const own = !!use.used && raw === undefined && !shown.length;
+    // model connected or removed one with Iris's tool, or forgot what came
+    // before, and asked this Company nothing. It is Iris's own, as the
+    // typed request's is, and carries no Company's label.
+    const own =
+      (!!use.used || !!forgot?.done) && raw === undefined && !shown.length;
     // The model's context gets the two turns. The page's transcript also
     // keeps what this turn shows, to show it again after a reload.
     if (own)
@@ -645,6 +662,8 @@ async function reply(
         told,
       });
     boundHistory(run);
+    // The model forgot what came before at the User's word: this turn too.
+    if (forgot) keepForgotten(turn, forgot);
     // What waits for the User now, asked in the agent's own words: the
     // removal the model asked for comes first, as the typed one would.
     const asked = use.question;
@@ -920,7 +939,7 @@ async function modelReply(
   connects: boolean,
   /** A question of Iris's was open when the message came. */
   questionOpen: boolean,
-): Promise<{ text: string; raw: unknown; read: Read }> {
+): Promise<{ text: string; raw: unknown; read: Read; forgot: Forgot }> {
   const { scope, conversation: run } = turn;
   const companies = connects ? use : undefined;
   const companyName = connection.company!.document.organization.name;
@@ -976,6 +995,8 @@ async function modelReply(
         checked.push(piece);
       }
     : undefined;
+  // Whether the model forgot what came before, at the User's own word.
+  const forgot: Forgot = { done: false };
   // The model is sent the conversation's newest turns, after the summary
   // of the earlier ones (`session-memory.ts`), whichever Company each was
   // with, so what it read with any Company's account can be in this
@@ -1010,6 +1031,8 @@ async function modelReply(
       );
       // What waits for the User, said again next to their message.
       const waiting = waitingReminder([connection]);
+      // "Forget what we said", in the User's own words only.
+      const forget = forgetTool(turn, forgot);
       // Whether the User is signed in here, and with what: Company
       // content may say what a request needs, never what the User has.
       // Then what became of the changes asked for here, as stored: the
@@ -1023,7 +1046,7 @@ async function modelReply(
           profile: companyProfile(connection.company!),
         }),
         operationsNote([connection], Date.now(), !!terms),
-        languageNote(run),
+        languageNote(run, turn.latest),
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -1053,6 +1076,7 @@ async function modelReply(
               ...(outcome ? { record_outcome: outcome } : {}),
               ...(decline ? { decline_proposal: decline } : {}),
               ...(terms ? { operation_terms: terms } : {}),
+              ...(forget ? { forget_earlier: forget } : {}),
               // Arithmetic on amounts, exact: never the model's own.
               calculate: calculateTool(),
               // What only the User can give at this Company, asked by Iris.
@@ -1090,6 +1114,7 @@ async function modelReply(
     text: check.final(text, languageOf(run)),
     raw: answered.length ? answered : undefined,
     read,
+    forgot,
   };
 }
 

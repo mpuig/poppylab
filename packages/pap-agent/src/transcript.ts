@@ -276,7 +276,13 @@ export const turnAccounts = (
   run: Pick<Run, "connections">,
   turn: readonly Connection[],
   context: readonly Turn[] = [],
-) => [...new Set(turn.flatMap((c) => accountsIn(run, c, context)))];
+) => [
+  ...new Set([
+    ...turn.flatMap((c) => accountsIn(run, c, context)),
+    // A turn with no Company (`chat-own.ts`) holds its context's.
+    ...context.flatMap((t) => accountsOf(run, t)),
+  ]),
+];
 
 const TURN_TAG = Symbol("turnTag");
 type TaggedTranscriptEntry = TranscriptEntry & { [TURN_TAG]?: symbol };
@@ -884,16 +890,21 @@ export function recordOwn(
  * Company's label and doesn't make that Company the last turn's. The
  * model was sent the conversation's last turns, so the answer is kept
  * with the accounts whose words those could hold, as any model turn's.
+ * A turn about no Company (`chat-own.ts`) has no `connection`.
  */
 export function recordOwnTurn(
   run: Run,
-  connection: Connection,
+  connection: Connection | undefined,
   said: string,
   answer: string,
   shown: Pick<Shown, "context" | "typed"> = {},
 ) {
   const user = { role: "user" as const, content: said };
-  const accounts = turnAccounts(run, [connection], shown.context);
+  const accounts = turnAccounts(
+    run,
+    connection ? [connection] : [],
+    shown.context,
+  );
   show(
     run,
     undefined,

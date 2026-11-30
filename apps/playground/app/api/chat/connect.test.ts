@@ -1452,15 +1452,33 @@ describe("which Company a message is for", () => {
         expect(new URL(request.url).origin).toBe(food);
     });
 
-    it("connects one of the lab's the model chooses, and asks it there", async () => {
+    it("connects one of the lab's the model chooses and the User names, and asks it there", async () => {
       const run = await conversation([bank, food], [bank]);
       choose.mockResolvedValueOnce(air);
-      const turn = await say("book me a flight to Lisbon", key);
+      const turn = await say("book me a Northwind flight to Lisbon", key);
       expect(turn.answer).toMatchObject({
         before:
           "That's one for Northwind Air, so I connected it to this conversation.",
         from: northwind,
       });
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food, air]);
+    });
+
+    it("offers one of the lab's the model chooses that the User didn't name, and connects it on a yes", async () => {
+      const run = await conversation([bank, food], [bank]);
+      choose.mockResolvedValueOnce(air);
+      const offered = await say("book me a flight to Lisbon", key);
+      expect(offered.answer).toMatchObject({
+        text: "That looks like one for Northwind Air. Shall I connect it and go on with your request?",
+        mode: "own",
+        choices: [{ answer: { connect: air } }],
+      });
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+      const turn = await post({
+        answer: offered.answer.choices[0].answer,
+        ...key,
+      });
+      expect(turn.answer.from).toEqual(northwind);
       expect(run.connections.map((c) => c.url)).toEqual([bank, food, air]);
     });
 
@@ -1617,6 +1635,64 @@ describe("what the playground reports showed, typed without buttons", () => {
       ["assistant", yes.answer.before],
       ["assistant", "Lo he pedido: la entrega pasa al sábado."],
     ]);
+  });
+
+  it.each([
+    [
+      "qué platos tienes hoy en lanturn, porfa?",
+      "¿Te refieres a Lantern Noodle Bar? ¿La conecto y sigo con tu petición?",
+      food,
+    ],
+    [
+      "which flights does Nortwind have to Lisbon tomorrow?",
+      "Do you mean Northwind Air? Shall I connect it and go on with your request?",
+      air,
+    ],
+    [
+      "quant tinc al compte de Harbrline?",
+      "Vols dir Harborline Bank? La connecto i continuo amb la teva petició?",
+      bank,
+    ],
+    [
+      "combien je dois chez Fernwik ce mois-ci ?",
+      "Vous voulez dire Fernwick Power & Light ? Je la connecte et je poursuis votre demande ?",
+      power,
+    ],
+  ])(
+    "offers the Company a sentence names with a slip, and connects it only on a yes: %j",
+    async (message, offered, origin) => {
+      const run = await conversation([]);
+      const offer = await say(message, modelled);
+      expect(offer.answer.text).toBe(offered);
+      expect(offer.answer.choices).toEqual([
+        { label: expect.any(String), answer: { connect: origin } },
+      ]);
+      expect(run.connections).toEqual([]);
+      expect(discover).not.toHaveBeenCalled();
+      expect(model).not.toHaveBeenCalled();
+      // The yes connects it, and the request that waited is asked there.
+      model.mockResolvedValueOnce("Done.");
+      await post({ answer: offer.answer.choices[0].answer, ...modelled });
+      expect(run.connections.map((c) => c.url)).toEqual([origin]);
+      const [, turns] = model.mock.calls[0]! as [string, { content: string }[]];
+      expect(turns.at(-1)!.content).toBe(message);
+    },
+  );
+
+  it("offers nothing for a word that only looks like a name", async () => {
+    const run = await conversation([]);
+    for (const message of [
+      "j'ai besoin d'une lanterne pour le camping",
+      "busco una linterna para la tienda",
+      "the northern lights were lovely",
+      "my harbour line is down",
+    ]) {
+      const turn = await say(message, modelled);
+      expect(turn.answer.text, message).not.toMatch(
+        /Do you mean|Te refieres|Vols dir|Vous voulez dire/,
+      );
+    }
+    expect(run.connections).toEqual([]);
   });
 
   it("asks by kind of task for an open question with three Companies", async () => {

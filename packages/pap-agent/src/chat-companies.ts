@@ -1,5 +1,6 @@
 import { askModel } from "@poppy-lab/llm-adapters/server";
 import type { ChatRequest } from "./chat-body";
+import { ownTurn } from "./chat-own";
 import { severalTurn } from "./chat-several";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
 import { answeredWith } from "./company-names";
@@ -429,6 +430,9 @@ export async function chooseCompany(
         }
       : {}),
   });
+  // About no Company (a greeting, a note to keep, a request to forget):
+  // the model answers with Iris's own tools, before any "which Company?".
+  if ("none" in route) return await ownTurn(turn);
   if ("connect" in route) {
     // A request clearly for one of the catalog's Companies, which isn't
     // connected: Iris connects it, as "connect with" it does, and
@@ -452,14 +456,18 @@ export async function chooseCompany(
     // request waits with the question. A name typed with a typo asks
     // nothing more of it. One that is connected is asked by its button
     // (`company`), any other connected by "connect".
-    const goOn = route.why === "topic";
+    const goOn = route.why !== "typo";
     const words =
       route.why === "typo"
         ? say(languageOf(run), "didYouMean", { name: route.offer.name })
-        : say(languageOf(run), "offerConnect", {
-            name: route.offer.name,
-            goOn,
-          });
+        : route.why === "slip"
+          ? say(languageOf(run), "didYouMeanConnect", {
+              name: route.offer.name,
+            })
+          : say(languageOf(run), "offerConnect", {
+              name: route.offer.name,
+              goOn,
+            });
     const origin = originOf(route.offer);
     const already = connectionAt(run, origin);
     run.asking = {
