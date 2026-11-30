@@ -341,6 +341,8 @@ function buildSchemas(): Record<string, Schema> {
             properties: {
               company: "Origin URL of the Company to sign in to.",
               access: "Permission level to request (`read` or `write`).",
+              scopes:
+                "The exact permissions the sign-in asks for besides `access`, as the Company names them: the ones the request that waits there needs. Present when the agent asks for some, so a client can say what is asked. Send the answer back as it came; the sign-in asks for what the agent keeps with the waiting request, whatever this list says.",
             },
           },
           signout: "Origin URL of the Company to sign out from.",

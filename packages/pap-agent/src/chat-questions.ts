@@ -21,6 +21,7 @@ import { directState } from "./direct-state";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
+import { consentKind } from "./pending";
 import { spokenText } from "./spoken";
 import type { Connection, Run } from "./runtime";
 import { recordAsked, replaceGoOn } from "./transcript";
@@ -204,6 +205,47 @@ export function askNeed(
 }
 
 /**
+ * The exact permissions a sign-in at this Company asks for besides its
+ * access: the ones the request that waits there needs, when it waits for
+ * this consent, as the sign-in itself reads them (`account-sign-in.ts`).
+ */
+export const askedScopes = (
+  connection: Connection,
+  access: "read" | "write",
+): string[] | undefined =>
+  connection.resume?.access === access && connection.resume.scopes?.length
+    ? [...connection.resume.scopes]
+    : undefined;
+
+/**
+ * A sign-in's answer for the button that asks for it: what it asks for,
+ * so a page or an app can say so without asking the agent again.
+ */
+export const signInAnswer = (
+  connection: Connection,
+  access: "read" | "write",
+) => {
+  const scopes = askedScopes(connection, access);
+  return {
+    signin: {
+      company: originOf(connection),
+      access,
+      ...(scopes ? { scopes } : {}),
+    },
+  };
+};
+
+/** What a consent at this Company is, by where the User stands there now. */
+export const consentAt = (connection: Connection, access: "read" | "write") =>
+  consentKind(
+    {
+      account: !!connection.accountToken,
+      lost: !!connection.accountUnavailable,
+    },
+    access,
+  );
+
+/**
  * The question before a consent at a Company, for a request or for none:
  * a sign-in, a sign-in again, change permission, or access to the exact
  * scopes named, by what the User has there now.
@@ -220,15 +262,7 @@ export function signInQuestion(
   const language = languageOf(run);
   const words = { name, request: request ? quoted(request) : undefined };
   const spokenWords = { name, goOn: !!request };
-  const kind = !connection.accountToken
-    ? access === "write"
-      ? "write"
-      : "signIn"
-    : connection.accountUnavailable
-      ? "again"
-      : access === "write"
-        ? "write"
-        : "access";
+  const kind = consentAt(connection, access);
   const text =
     kind === "signIn"
       ? say(language, "signInAsk", words)
@@ -248,13 +282,7 @@ export function signInQuestion(
   return {
     text,
     spoken,
-    choices: [
-      choice(
-        run,
-        { signin: { company: originOf(connection), access } },
-        catalog,
-      ),
-    ],
+    choices: [choice(run, signInAnswer(connection, access), catalog)],
   };
 }
 

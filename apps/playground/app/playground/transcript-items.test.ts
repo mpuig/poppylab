@@ -11,7 +11,7 @@ import {
 } from "./asks";
 import { focusGoesBack, type Focused } from "./focus-return";
 import { inboxItems } from "./pending-inbox";
-import { askOfChoices } from "./conversation";
+import { askOfChoices } from "@poppy-lab/pap-agent/pending";
 import {
   cardId,
   placeRows,

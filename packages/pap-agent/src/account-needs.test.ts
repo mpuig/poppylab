@@ -26,6 +26,8 @@ import {
 import { askNeed, askToResume } from "./chat-questions";
 import { connected } from "./company-fixture";
 import type { Language } from "./language";
+import { askOfChoices, pendingItems } from "./pending";
+import { pendingOf } from "./pending-runs";
 import type { Connection, Run } from "./runtime";
 import { SAYS_YES, yesOrNo } from "./typed-answers";
 
@@ -152,6 +154,38 @@ const WORDS: Record<
   },
 };
 
+/** The inbox's line for each question, in each language. */
+const INBOX: Record<
+  Language,
+  Record<"write" | "signIn" | "again" | "access", RegExp>
+> = {
+  en: {
+    write: /^Give change permission, if you want the change$/,
+    signIn: /^Sign in, read only, to go on$/,
+    again: /^Sign in again: the company no longer takes your sign-in$/,
+    access: /^Give access to .+, read only, to go on$/,
+  },
+  es: {
+    write: /^Da permiso de cambios, si quieres el cambio$/,
+    signIn: /^Inicia sesión, solo lectura, para seguir$/,
+    again: /^Vuelve a iniciar sesión: la empresa ya no acepta tu sesión$/,
+    access: /^Da acceso a .+, solo lectura, para seguir$/,
+  },
+  ca: {
+    write: /^Dona permís de canvis, si vols el canvi$/,
+    signIn: /^Inicia sessió, només lectura, per continuar$/,
+    again: /^Torna a iniciar sessió: l'empresa ja no accepta la teva sessió$/,
+    access: /^Dona accés a .+, només lectura, per continuar$/,
+  },
+  fr: {
+    write:
+      /^Donnez l'autorisation de modifier, si vous voulez la modification$/,
+    signIn: /^Connectez-vous, en lecture seule, pour continuer$/,
+    again: /^Reconnectez-vous : l'entreprise n'accepte plus votre connexion$/,
+    access: /^Donnez l'accès à .+, en lecture seule, pour continuer$/,
+  },
+};
+
 /**
  * Each signal: the Company, what the User has there, where the signal
  * came from (the tool kind), the need it is, the consent that meets it,
@@ -264,9 +298,41 @@ describe("what only the User can do at a Company, as one need", () => {
         )!;
         expect(question.text).toMatch(WORDS[language][row.asks]);
         expect(question.choices).toHaveLength(1);
+        // The button says what it asks for: the access, and the exact
+        // permissions the Company named, which the sign-in asks for.
         expect(question.choices[0]!.answer).toEqual({
-          signin: { company: row.company.origin, access: row.consent.access },
+          signin: {
+            company: row.company.origin,
+            access: row.consent.access,
+            ...(row.consent.scopes ? { scopes: row.consent.scopes } : {}),
+          },
         });
+        // What waits for the User says what is asked, from the ask's own
+        // fields: once, the same on the agent's API (`GET /api/v1/pending`)
+        // as the page reads it from the question's button.
+        const listed = pendingOf("c1", run).map((item) => item.text);
+        expect(listed).toHaveLength(1);
+        expect(listed[0]).toMatch(INBOX[language][row.asks]);
+        if (row.asks === "access")
+          for (const scope of row.consent.scopes!)
+            expect(listed[0]).toContain(scope);
+        const page = pendingItems(
+          "c1",
+          [
+            {
+              company: { origin: row.company.origin, name: row.company.name },
+              operations: [],
+              signedIn: !!c.accountToken && !c.accountUnavailable,
+              ...(c.accountToken && c.accountUnavailable
+                ? { accessLost: true }
+                : {}),
+            },
+          ],
+          askOfChoices(question.choices),
+          Date.now(),
+          language,
+        );
+        expect(page.map((item) => item.text)).toEqual(listed);
         // The waiting request, with exactly what it waits for.
         expect(run.asking).toEqual({
           signin: { company: row.company.origin, access: row.consent.access },

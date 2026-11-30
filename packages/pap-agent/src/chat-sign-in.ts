@@ -29,6 +29,7 @@ import {
   askNeed,
   RESUME_MS,
   says,
+  signInAnswer,
   signInQuestion,
   type Answered,
   type Question,
@@ -81,11 +82,7 @@ export async function openSignIn(
     write: asked.access === "write",
   });
   const choices = [
-    choice(
-      run,
-      { signin: { company: origin, access: asked.access } },
-      turn.catalog,
-    ),
+    choice(run, signInAnswer(connection, asked.access), turn.catalog),
   ];
   run.asking = { signin: { company: origin, access: asked.access } };
   recordAsked(run, connection, [], { said, text, choices });

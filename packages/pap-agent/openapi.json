@@ -3063,6 +3063,16 @@
                       "write"
                     ],
                     "description": "Permission level to request (`read` or `write`)."
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[!-~]{1,128}$"
+                    },
+                    "description": "The exact permissions the sign-in asks for besides `access`, as the Company names them: the ones the request that waits there needs. Present when the agent asks for some, so a client can say what is asked. Send the answer back as it came; the sign-in asks for what the agent keeps with the waiting request, whatever this list says."
                   }
                 },
                 "required": [
