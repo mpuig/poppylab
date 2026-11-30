@@ -18,8 +18,12 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import console from "node:console";
 
-/** Compressed KiB, as `wrangler deploy` reports it. Set at 2,226 KiB + 10%. */
-const BUDGET_GZIP_KIB = 2450;
+/**
+ * Compressed KiB, as `wrangler deploy` reports it. Set at 2,027 KiB + 10%,
+ * when undici left the Worker (next.config.ts): its return, about 250 KiB,
+ * fails here.
+ */
+const BUDGET_GZIP_KIB = 2230;
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const outdir = mkdtempSync(path.join(tmpdir(), "poppy-worker-size-"));
