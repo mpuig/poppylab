@@ -181,8 +181,11 @@ A page is as short as it can be while a reader loses nothing but padding.
   one file in [`scripts/learn-diagrams/figures`](../../scripts/learn-diagrams/figures),
   drawn with `pnpm learn:diagrams`; `pnpm learn:diagrams:check` fails when an
   SVG is not what its figure draws. Edit the figure, never the SVG.
-- **Screenshots.** As in How it works: one per step, from the live lab, with the
-  date in the opening.
+- **Screenshots.** As in How it works: one per step, from the live lab or a
+  local copy of it running the same code, with the date in the opening. A shot
+  from a local copy never shows a local address (a Company's `localhost` host
+  on a card, in a link or in data); take that step from the live lab or hold it.
+  Never edit the page before a capture.
 - **Tables.** For comparison and lookup. Never to lay out prose.
 - **Callouts.** One blockquote at most on a page, for a boundary the reader must
   not miss.

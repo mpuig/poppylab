@@ -8,7 +8,7 @@ and later to propose changes. At the end she takes it back.
 
 This page follows the access from the first sign-in to the sign-out, in
 Iris's conversation and on Juniper's website. Every screenshot is from the
-live lab at [poppylab.dev](https://poppylab.dev), taken from 26 to 28 November 2026.
+live lab at [poppylab.dev](https://poppylab.dev) or from a local copy of it, taken from 26 to 30 November 2026.
 
 ## Who does what
 
@@ -220,7 +220,7 @@ entry Juniper lists for Iris afterwards, with both permissions.
 
 ### 7. Iris asks to go on
 
-![Elena's line Request change permission at Juniper Market, then a block: Change permission given at Juniper Market. Iris says: Juniper Market's own page is open in a new tab for the change permission. Sign in there; I never see your password. Then: You're signed in at Juniper Market. Shall I go on with Move my recurring delivery to Saturday? A button reads Yes, go on](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/07-iris-asks-to-go-on.webp "Iris waits for Elena's word before it sends the request it held back.")
+![Elena's line Request change permission at Juniper Market, then a block: Change permission given at Juniper Market. Iris says: I've opened Juniper Market's own page for the change permission. Sign in there; I never see your password. Then: You're signed in at Juniper Market. Shall I go on with Move my recurring delivery to Saturday? A button reads Yes, go on](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/07-iris-asks-to-go-on.webp "Iris waits for Elena's word before it sends the request it held back.")
 
 Back in the conversation, a block reads "Change permission given at Juniper
 Market", and Iris says: "You're signed in at Juniper Market. Shall I go on

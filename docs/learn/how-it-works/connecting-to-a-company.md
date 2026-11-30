@@ -8,7 +8,7 @@ what an agent may see while no customer has signed in.
 
 This page follows that first contact screen by screen, on Juniper's website
 and in Iris's conversation. Every screenshot is from the live lab at
-[poppylab.dev](https://poppylab.dev), taken from 26 to 28 November 2026.
+[poppylab.dev](https://poppylab.dev), taken from 26 to 30 November 2026.
 
 ## Who does what
 
@@ -115,7 +115,7 @@ given.
 
 ### 4. Iris finds Juniper
 
-![Juniper Market, marked Public access, is open in the bar above the conversation. Its line reads: Juniper Market, grocery-demo.poppylab.dev, 2 APIs, Company agent, Poppy 1.0, and a green button reads Sign in to Juniper Market, read only](../../../apps/playground/public/learn-media/how-it-works/connecting-to-a-company/04-iris-finds-juniper.webp "Everything in the line after the name comes from Juniper's description.")
+![Juniper Market, marked Public access, is open in the bar above the conversation. Its line reads: Juniper Market, grocery-demo.poppylab.dev, 2 APIs, Company agent, Poppy 1.0, and a green button reads Sign in to Juniper Market, read only. The conversation below offers the same sign-in in a block of its own](../../../apps/playground/public/learn-media/how-it-works/connecting-to-a-company/04-iris-finds-juniper.webp "Everything in the line after the name comes from Juniper's description.")
 
 Iris fetches the description from Juniper's address and lists Juniper in the
 bar above the conversation. Opened, the entry says what Iris found: the

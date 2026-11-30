@@ -9,7 +9,7 @@ already run, and Iris talks to it on Elena's behalf.
 
 This page follows that conversation screen by screen, on Iris's side and on
 Lantern's. Every screenshot is from the live lab at
-[poppylab.dev](https://poppylab.dev), taken on 26 and 28 November 2026.
+[poppylab.dev](https://poppylab.dev) or from a local copy of it, taken from 26 to 30 November 2026.
 The lab ran in demo mode, which answers its guided examples without an AI
 model, so Iris sent fixed requests in answer to Elena's messages, and each
 step says which. No refund is proposed
@@ -131,16 +131,17 @@ Here it is with the descriptions of the fields left out:
 
 ### 4. Lantern asks Elena to sign in
 
-![Elena writes that her last order never arrived. Lantern's agent answers that this needs her Lantern account, and Lantern's event reads Asked for sign-in (orders:read). The demo's answer says the company answered with an error: sign in required](../../../apps/playground/public/learn-media/how-it-works/getting-help-from-the-company/04-asked-to-sign-in.webp "Lantern's agent keeps the conversation open and asks for the customer's account.")
+![Elena writes that her last order never arrived. Lantern's agent answers that this needs her Lantern account, and Lantern's event reads Asked for sign-in (orders:read). The demo's answer says the company answered with an error: sign in required. Iris then asks: Sign in on Lantern Noodle Bar's own page to go on with My last order never arrived? with a button to sign in, read only](../../../apps/playground/public/learn-media/how-it-works/getting-help-from-the-company/04-asked-to-sign-in.webp "Lantern's agent keeps the conversation open and asks for the customer's account.")
 
 Elena writes: "My last order never arrived." To report it Iris first needs to
 know which order she means, so it asks Lantern's agent for her orders. Lantern
 answers that this needs her account, and the conversation stays open while it
 waits.
 
-Iris adds no new block or question for it. The sign-in block at the top of
-the conversation already offers what Lantern asked for, read-only access to
-her account, and Elena signs in from there.
+Iris then asks for what Lantern asked for, read-only access to her account:
+"Sign in on Lantern Noodle Bar's own page to go on with 'My last order never
+arrived'? It's read only, and I never see your password." Elena presses the
+button under the question. Answering "yes" would open the same page.
 
 <details>
 <summary>What travelled</summary>
@@ -181,10 +182,11 @@ page and what travels when Elena allows it.
 
 ### 6. The order, from Lantern's agent
 
-![After signing in, Elena repeats her message. Lantern's agent answers with her scheduled orders and her last delivery, its Data opened at order ord_LNB0907, then says she hasn't allowed this agent to propose changes, and Lantern's event names the permissions orders:read and orders:write](../../../apps/playground/public/learn-media/how-it-works/getting-help-from-the-company/06-order-status-from-the-agent.webp "Lantern's agent answers the first request and asks for one more permission before the second.")
+![After signing in, Iris asks whether to go on with My last order never arrived, and Elena answers yes. Lantern's agent answers with her scheduled orders and her last delivery, its Data opened at order ord_LNB0907, then says she hasn't allowed this agent to propose changes, and Lantern's event names the permissions orders:read and orders:write. Iris then asks whether to ask Lantern Noodle Bar for change permission, with a button for it](../../../apps/playground/public/learn-media/how-it-works/getting-help-from-the-company/06-order-status-from-the-agent.webp "Lantern's agent answers the first request and asks for one more permission before the second.")
 
-Back in the conversation, Elena says it again. This time Lantern's agent
-answers with her scheduled order and her last delivery. The Data under its
+Back in the conversation, Iris says: "You're signed in at Lantern Noodle Bar.
+Shall I go on with 'My last order never arrived'?" Elena answers "yes", and
+Iris sends the same requests again. This time Lantern's agent answers with her scheduled order and her last delivery. The Data under its
 answer is opened in the screenshot: order ord_LNB0907, delivered, nothing
 refunded. It is the record Lantern's website showed in step 1.
 
@@ -192,9 +194,8 @@ Iris then reports that this order never arrived. Lantern's agent answers that
 this request needs more than Elena has allowed: "You're signed in, but you
 haven't allowed this agent to propose changes to your orders." The event that
 comes with it names the two permissions the request needs. Elena has given the
-first, and the block higher in the conversation that offers change permission
-is where she would give the second. Elena decides not to
-give it for the moment. If she gives it later, the answers Iris got before
+first. Iris asks whether to ask Lantern for the second, change permission, to
+go on with her message, and Elena decides not to give it for the moment. If she gives it later, the answers Iris got before
 stay in the conversation, marked as from her earlier sign-in, as in
 [Signing in and giving permission](signing-in-and-giving-permission.md).
 
