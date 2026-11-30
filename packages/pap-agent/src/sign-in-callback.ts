@@ -32,7 +32,7 @@ import {
   recordAsked,
 } from "./transcript";
 import { keepLines } from "./inspector-log";
-import { askToResume } from "./chat-answers";
+import { askToResume } from "./chat-questions";
 import { sameBySession } from "./same-account";
 import { languageOf } from "./language";
 import { say } from "./lines";

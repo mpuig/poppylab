@@ -1,7 +1,7 @@
 import { accountUnavailableNotice } from "./account-recovery";
 import type { Addressed } from "./addressed";
 import type { TurnStream } from "./answer-stream";
-import type { Before } from "./chat-answers";
+import type { Before } from "./chat-decisions";
 import type { Choice, Performed } from "./company-commands";
 import { namePool } from "./connect-command";
 import { originOf } from "./connections";

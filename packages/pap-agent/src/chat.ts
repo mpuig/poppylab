@@ -17,15 +17,9 @@ import {
   type TurnStream,
 } from "./answer-stream";
 import { withoutTerms } from "./approval-question";
-import {
-  answerQuestion,
-  askAfter,
-  before,
-  freshProposals,
-  askAboutBrought,
-  keepRequest,
-  withoutModel,
-} from "./chat-answers";
+import { answerQuestion, askAfter, withoutModel } from "./chat-answers";
+import { askAboutBrought, before, freshProposals } from "./chat-decisions";
+import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
 import { demoReply } from "./chat-demo";
