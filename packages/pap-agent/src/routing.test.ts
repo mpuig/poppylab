@@ -178,9 +178,9 @@ describe("the Company a message is for, among the lab's", () => {
       fernwick,
     ],
     ["upgrade my flight", [lantern, northwind], lantern, northwind],
-    // Not connected: the model's choice is connected first.
+    // Not connected, and the User named it: connected first.
     [
-      "book me a flight to Lisbon",
+      "book me a Northwind flight to Lisbon",
       [harborline, lantern],
       harborline,
       northwind,
@@ -201,6 +201,58 @@ describe("the Company a message is for, among the lab's", () => {
     },
   );
 
+  it("offers one that isn't connected when only the model or a word for its kind points at it", async () => {
+    // No one asked for Northwind: the model's choice, or "the airline", is
+    // offered, and connected only on the User's yes.
+    const run = () => companies([harborline, lantern], harborline);
+    expect(
+      name(
+        await turnConnection(run(), "book me a flight to Lisbon", undefined, {
+          catalog: lab,
+          ask: choosing(northwind),
+        }),
+      ),
+    ).toBe("offer topic: Northwind Air");
+    expect(
+      name(
+        await turnConnection(
+          run(),
+          "ask the airline about my seat",
+          undefined,
+          {
+            catalog: lab,
+          },
+        ),
+      ),
+    ).toBe("offer topic: Northwind Air");
+    // The User's own note, with only the bank connected: a restaurant
+    // budget asks nothing of a restaurant.
+    for (const message of [
+      "apunta que mi presupuesto mensual para restaurantes es de 300",
+      "remember that my restaurant budget is 300 a month",
+    ])
+      expect(
+        name(
+          await turnConnection(companies([harborline]), message, undefined, {
+            catalog: lab,
+          }),
+        ),
+      ).toBe("offer topic: Lantern Noodle Bar");
+    // Asked for by name, or with a connect command, it is connected.
+    for (const message of [
+      "what's on the menu at Lantern tonight?",
+      "add the restaurant",
+      "conecta también Lantern, porfa",
+    ])
+      expect(
+        name(
+          await turnConnection(companies([harborline]), message, undefined, {
+            catalog: lab,
+          }),
+        ),
+      ).toBe("connect Lantern Noodle Bar");
+  });
+
   it.each([
     // Without a model's answer: a name, or the lab's word for a kind.
     [
@@ -216,7 +268,7 @@ describe("the Company a message is for, among the lab's", () => {
       "Lantern Noodle Bar",
     ],
     [
-      "ask the airline about my seat",
+      "ask Northwind about my seat",
       [harborline, lantern],
       harborline,
       "connect Northwind Air",
@@ -251,8 +303,15 @@ describe("the Company a message is for, among the lab's", () => {
       undefined,
       "ask none: Harborline Bank, Lantern Noodle Bar",
     ],
-    // No Company yet: the lab's that is named, or nothing.
-    ["what does the bank offer?", [], undefined, "connect Harborline Bank"],
+    // No Company yet: the lab's that is named, the one a word for its
+    // kind points at offered, or nothing.
+    ["what does Harborline offer?", [], undefined, "connect Harborline Bank"],
+    [
+      "what does the bank offer?",
+      [],
+      undefined,
+      "offer topic: Harborline Bank",
+    ],
     ["hello", [], undefined, "ask none: "],
   ])(
     "%j with %j, the last turn at %s, by names and kinds: %s",

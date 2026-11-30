@@ -375,9 +375,10 @@ describe("no catalog", () => {
       offered.push(question.prompt);
       return harborline.url;
     };
+    // One of the lab's the User didn't name: offered, not connected.
     expect(
       await turnConnection(run, "my balance", undefined, { catalog: lab, ask }),
-    ).toEqual({ connect: harborline });
+    ).toEqual({ offer: harborline, why: "topic" });
     expect(offered.pop()).toContain(harborline.url);
     const routed = await turnConnection(run, "my balance", undefined, {
       catalog: [],

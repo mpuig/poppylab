@@ -8,7 +8,12 @@
  * into an address, and `performCommand` connects or removes it.
  *
  * Connecting is discovery, signed out: no sign-in starts, and the User
- * signs in on the Company's own page when a request needs it. Removing is
+ * signs in on the Company's own page when a request needs it. It goes
+ * ahead only for a Company the User asked for this turn (`askedFor`): by
+ * its name in their words, the typed command's reading of them, or their
+ * yes to Iris's offer of it. Any other the model would connect, as for a
+ * note about a restaurant budget, is offered instead, with the button
+ * and the open question a yes answers, and nothing is connected. Removing is
  * never done on the model's word: Iris asks, with the buttons the typed
  * "remove …" gives, and only the User's answer removes anything.
  *
@@ -18,12 +23,19 @@
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
-import { performCommand, type Choice } from "./company-commands";
-import { namedCommand } from "./connect-command";
-import { companyName, MAX_CONNECTIONS, originOf } from "./connections";
+import { choice, performCommand, type Choice } from "./company-commands";
+import type { Nameable } from "./company-names";
+import { askedInWords, namedCommand, type Known } from "./connect-command";
+import {
+  companyName,
+  connectionAt,
+  MAX_CONNECTIONS,
+  originOf,
+} from "./connections";
 import { allowedLocalOrigins } from "./deployment";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
+import { say } from "./lines";
 import { spokenText } from "./spoken";
 
 /** What the tool did in a turn, for the answer after it. */
@@ -43,6 +55,24 @@ const MOST = MAX_CONNECTIONS;
 
 /** An address, or anything that reads like one: never a name. */
 const ADDRESS = /:\/\/|[/\\@]|^\S+\.[a-z]{2,}(?::\d+)?$/i;
+
+/**
+ * Whether the User asked for this Company this turn: their yes to Iris's
+ * offer of it (`HeldTurn.offer`), or their own words, typed now or the
+ * request this turn goes on with, that ask for it (`askedInWords`). Never
+ * the model's reading of what they meant: a word for what a Company
+ * sells ("my restaurant budget") asks for none.
+ */
+export function askedFor(turn: HeldTurn, company: Nameable, known: Known) {
+  if (turn.offer && originOf({ url: turn.offer.company }) === originOf(company))
+    return true;
+  return [turn.written, turn.asked, turn.typed].some(
+    (text) =>
+      typeof text === "string" &&
+      !!text.trim() &&
+      askedInWords(text, company, known),
+  );
+}
 
 /**
  * The tool, for a turn on a page that shows several Companies. Calls are
@@ -102,10 +132,45 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
         ...before,
         note: "Already done in this turn, as the result says: nothing more was changed. Say what happened once.",
       };
-    const result = await carryOutCommand(action, command);
+    // A Company the User didn't ask for this turn is offered, never
+    // connected: the model's reading of a message is no request.
+    const unasked =
+      action === "connect" && "companies" in command
+        ? command.companies.find(
+            (c) => !connectionAt(run, c.url) && !askedFor(turn, c, known()),
+          )
+        : undefined;
+    const result = unasked
+      ? offerInstead(unasked)
+      : await carryOutCommand(action, command);
     results.set(key, result);
     return result;
   };
+  /**
+   * The agent's offer of a Company the model would have connected, with
+   * its button: the open question a yes answers (`Asking.connect`), as
+   * for a request that looks like one for it. Nothing is connected.
+   */
+  function offerInstead(company: Nameable): Record<string, unknown> {
+    const language = languageOf(run);
+    const words = say(language, "offerConnect", {
+      name: company.name,
+      goOn: false,
+    });
+    run.asking = {
+      connect: { company: company.url, name: company.name, asked: "" },
+    };
+    use.question = {
+      text: words,
+      spoken: spokenText(words, language),
+      choices: [choice(run, { connect: originOf(company) }, catalog)],
+    };
+    return {
+      done: "not_connected",
+      companies_now: run.connections.map((c) => ({ name: companyName(c) })),
+      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. ${agentName()} offers it to the user itself, right after your answer. Never say it is connected, don't offer it again, and never name a button or control.`,
+    };
+  }
   async function carryOutCommand(
     action: "connect" | "remove",
     command: ReturnType<typeof namedCommand>,
@@ -168,7 +233,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     };
   }
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else; removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: any other is offered to them instead. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {

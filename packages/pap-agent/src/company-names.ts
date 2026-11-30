@@ -289,6 +289,20 @@ export function pointsAt(
 }
 
 /**
+ * Whether a text points at a Company in any way at all, as whole words:
+ * by a name, by a plain word for its kind, or by one word of its name
+ * ("los noodles", "the bank"). Only for words that already say what is to
+ * be done with a Company, such as connecting it.
+ */
+export function mentions(text: string, company: Nameable): boolean {
+  if (pointsAt(text, company)) return true;
+  const has = within(text);
+  return [...nameWords(company)].some(
+    (word) => word.length >= 4 && has.name(word),
+  );
+}
+
+/**
  * How many letters differ between two words: one added, left out, changed,
  * or two side by side swapped ("junipr", "harbrline", "lnatern").
  */

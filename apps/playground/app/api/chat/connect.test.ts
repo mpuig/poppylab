@@ -1452,15 +1452,33 @@ describe("which Company a message is for", () => {
         expect(new URL(request.url).origin).toBe(food);
     });
 
-    it("connects one of the lab's the model chooses, and asks it there", async () => {
+    it("connects one of the lab's the model chooses and the User names, and asks it there", async () => {
       const run = await conversation([bank, food], [bank]);
       choose.mockResolvedValueOnce(air);
-      const turn = await say("book me a flight to Lisbon", key);
+      const turn = await say("book me a Northwind flight to Lisbon", key);
       expect(turn.answer).toMatchObject({
         before:
           "That's one for Northwind Air, so I connected it to this conversation.",
         from: northwind,
       });
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food, air]);
+    });
+
+    it("offers one of the lab's the model chooses that the User didn't name, and connects it on a yes", async () => {
+      const run = await conversation([bank, food], [bank]);
+      choose.mockResolvedValueOnce(air);
+      const offered = await say("book me a flight to Lisbon", key);
+      expect(offered.answer).toMatchObject({
+        text: "That looks like one for Northwind Air. Shall I connect it and go on with your request?",
+        mode: "own",
+        choices: [{ answer: { connect: air } }],
+      });
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+      const turn = await post({
+        answer: offered.answer.choices[0].answer,
+        ...key,
+      });
+      expect(turn.answer.from).toEqual(northwind);
       expect(run.connections.map((c) => c.url)).toEqual([bank, food, air]);
     });
 

@@ -37,11 +37,13 @@
  */
 import { agentName } from "./agent";
 import {
+  mentions,
   namedBy,
   namedHow,
   namedIn,
   nearlyNamed,
   plain,
+  pointsAt,
   typoDistance,
   type Nameable,
 } from "./company-names";
@@ -431,6 +433,50 @@ export function connectCommand(
     return { verb: "connect", sure: false, companies: also, rest: "" };
   return slipped(text, known);
 }
+
+/**
+ * Whether the User's own words ask for this Company: they name it, by its
+ * name ("Lantern", "Harborline Bank") or with a slip in it ("Lanturn");
+ * or ask to connect it, as the typed command reads them ("add the bank",
+ * "ajoute la banque", "conectate cn fernwik"), or with a word for
+ * connecting, in any of the four languages and with a slip in it, and a
+ * word for it ("¿me conectas con el de los noodles?"). A plain word for
+ * what it is or sells in any other message ("my restaurant budget", "mi
+ * cuenta del banco") only says what the message is about: that asks for
+ * no Company, and none is connected for it, only offered.
+ */
+export function askedInWords(
+  text: string,
+  company: Nameable,
+  known: Known,
+): boolean {
+  const at = place(company.url);
+  if (pointsAt(text, company) === "name" || nearlyNamed(text, [company]))
+    return true;
+  if (saysConnect(text) && mentions(text, company)) return true;
+  const command = connectCommand(text, known);
+  if (command?.verb !== "connect") return false;
+  return (
+    ("companies" in command &&
+      command.companies.some((c) => place(c.url) === at)) ||
+    ("near" in command && !!command.near && place(command.near.url) === at)
+  );
+}
+
+/**
+ * A word for connecting anywhere in the words, as `slipped` reads the
+ * command word ("conectas", "connecter", "afegeix"), never another verb
+ * as near ("contacta").
+ */
+const saysConnect = (text: string) =>
+  plain(text)
+    .split(" ")
+    .some(
+      (word) =>
+        word.length >= 5 &&
+        !OTHER_VERBS.has(word) &&
+        within(word, CONNECT_VERBS, word.length >= 8 ? 2 : 1),
+    );
 
 /**
  * The verbs a request to connect a Company begins with, in English,

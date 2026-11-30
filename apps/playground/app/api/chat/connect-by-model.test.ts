@@ -259,7 +259,7 @@ describe("connecting a Company in the User's own language", () => {
 
   it.each([
     [
-      "Quel est mon solde à la banque, s'il te plaît ?",
+      "Quel est mon solde chez Harborline, s'il te plaît ?",
       bank,
       /je l'ai donc connectée à cette conversation/,
     ],
@@ -332,6 +332,89 @@ describe("connecting a Company in the User's own language", () => {
       });
     expect(discoveredElsewhere()).toEqual([]);
     expect(run.connections).toHaveLength(1);
+  });
+});
+
+describe("never connecting a Company the User didn't ask for", () => {
+  it.each([
+    [
+      "es",
+      "apunta que este mes quiero gastar como mucho 300 en cenas fuera",
+      "Parece una gestión de Lantern Noodle Bar. ¿La conecto?",
+    ],
+    [
+      "en",
+      "keep in mind I'm trying to eat out less this month",
+      "That looks like one for Lantern Noodle Bar. Shall I connect it?",
+    ],
+    [
+      "ca",
+      "recorda que aquest mes vull gastar menys en sopars fora",
+      "Sembla una gestió de Lantern Noodle Bar. La connecto?",
+    ],
+    [
+      "fr",
+      "retiens que je veux dépenser moins en dîners ce mois-ci",
+      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte ?",
+    ],
+  ])(
+    "stops the model connecting one on a personal note, and offers it instead (%s)",
+    async (_language, message, offer) => {
+      const run = await conversation([bank]);
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      // Nothing connected, nothing read there: the model is told so.
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect((results[0] as { note: string }).note).toMatch(
+        /^Nothing was connected: the user's message doesn't ask for Lantern Noodle Bar\./,
+      );
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(
+        discover.mock.calls.filter(([url]) => new URL(url).origin === food),
+      ).toEqual([]);
+      // Iris offers it, in the User's language, with its button.
+      expect(turn.answer.question).toMatchObject({
+        text: offer,
+        choices: [{ label: "Lantern Noodle Bar", answer: { connect: food } }],
+      });
+      expect(run.asking).toEqual({
+        connect: { company: food, name: "Lantern Noodle Bar", asked: "" },
+      });
+      // The User's yes connects it.
+      const yes = await post({
+        answer: turn.answer.question.choices[0].answer,
+      });
+      expect(yes.status).toBe(200);
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+    },
+  );
+
+  it("connects one the User asks for in their own words", async () => {
+    const run = await conversation([bank]);
+    calls(["connect_company", { action: "connect", company: "Lantern" }]);
+    await say("oye, ¿me conectas también con el de los noodles?");
+    expect(results[0]).toMatchObject({ done: "connected" });
+    expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+  });
+
+  it("offers, before any model, one that only a word for its kind points at", async () => {
+    // The User's note names a restaurant budget, not a restaurant.
+    const run = await conversation([bank]);
+    const turn = await say(
+      "apunta que mi presupuesto mensual para restaurantes es de 300 dólares",
+    );
+    expect(turn.answer).toMatchObject({
+      text: "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
+      mode: "own",
+      choices: [{ answer: { connect: food } }],
+    });
+    expect(model).not.toHaveBeenCalled();
+    expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    expect(discover).not.toHaveBeenCalled();
   });
 });
 

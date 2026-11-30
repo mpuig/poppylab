@@ -42,6 +42,7 @@ import {
   type Nameable,
 } from "./company-names";
 import { alsoFit, catalogTopicFit, topicFit } from "./company-topics";
+import { askedInWords } from "./connect-command";
 import {
   companyName,
   connectionAt,
@@ -705,6 +706,19 @@ export async function turnConnection(
     })),
     ...others.map((c) => ({ item: c, names: c })),
   ]);
+  // One of the catalog's that the request is for and that isn't connected:
+  // connected first when the User's words ask for it, by its name or as
+  // the typed command reads them; offered when only a word for what it
+  // is or does points at it ("mi presupuesto para restaurantes"), or only
+  // the model chose it. A yes connects it, and the request goes on there.
+  const known = {
+    connected: run.connections.map((c) => nameable(c, catalog)),
+    catalog,
+  };
+  const toConnect = (company: CatalogCompany): Routed =>
+    askedInWords(message, company, known)
+      ? { connect: company }
+      : { offer: company, why: "topic" };
   const [only, ...rest] = run.connections;
   if (only && !rest.length) {
     // "My balance at Harborline", with only Lantern connected: the turn is
@@ -712,7 +726,7 @@ export async function turnConnection(
     // asked nothing.
     const [one, ...more] = named;
     return one && !more.length && one !== only
-      ? { connect: one as CatalogCompany }
+      ? toConnect(one as CatalogCompany)
       : { connection: only, fallback: true };
   }
   const among = named.filter((c): c is Connection =>
@@ -822,13 +836,13 @@ export async function turnConnection(
         ? { ask: [at, ...tied], why: "both" }
         : { connection: at };
     }
-    if (connect) return { connect };
+    if (connect) return toConnect(connect);
   }
   if (!chosen && named.length === 1) {
     const [one] = named;
     return run.connections.includes(one as Connection)
       ? { connection: one as Connection }
-      : { connect: one as CatalogCompany };
+      : toConnect(one as CatalogCompany);
   }
   // Without the model's answer and without a name: what the message is
   // about, against what each Company publishes about what it does. Its
