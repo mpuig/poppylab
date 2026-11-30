@@ -283,7 +283,9 @@ export function useChat(
               : next;
           }),
         );
-        setError(data.recovery?.error ?? "");
+        // A sign-in the Company no longer takes is an ask, not an error:
+        // Iris's question, or the Company's own block, says it.
+        setError("");
         // Nothing to talk from any more: the next message is for Iris.
         if (!data.conversation && startingDirect === from.origin)
           setStartingDirect(undefined);

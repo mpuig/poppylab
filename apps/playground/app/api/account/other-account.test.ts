@@ -343,12 +343,15 @@ describe("a proposal at one Company, prepared with another Company's account", (
       return { ok: true };
     });
     const turn = await say("my orders", food, "demo");
-    expect(turn.status).toBe(401);
+    // Iris asks to sign in again at Lantern, with its button.
+    expect(turn.status).toBe(200);
     expect(turn.answer).toMatchObject({
-      code: "account_unavailable",
-      from: { origin: food, name: "Lantern Noodle Bar" },
-      // Lantern's own proposals, as before; none here.
-      operations: [],
+      text: expect.stringMatching(
+        /^Lantern Noodle Bar no longer takes your sign-in/,
+      ),
+      choices: [
+        { answer: { signin: expect.objectContaining({ company: food }) } },
+      ],
     });
     expect(run.connections[1]!.operations).toEqual({});
     expect(

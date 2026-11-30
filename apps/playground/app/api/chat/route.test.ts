@@ -158,6 +158,7 @@ async function say(run: Run, message: string) {
   const answer = (await response.json()) as {
     text?: string;
     error?: string;
+    choices?: Array<{ label: string; answer: unknown }>;
     data?: string;
     trace?: string[];
     excludedTasks?: Array<{ task: string; alternative?: string }>;
@@ -507,16 +508,44 @@ it("drops what it showed with the account once the Company no longer takes the s
   });
 
   const turn = await say(run, "my orders");
-  expect(turn.status).toBe(401);
-  // The message about the lost access, and what the page still shows.
+  // Not an error: the agent asks, in the conversation, to sign in again,
+  // with its button, and the request waits for it. With the question goes
+  // what the page still shows.
+  expect(turn.status).toBe(200);
+  expect(turn.answer).not.toHaveProperty("error");
+  const asked =
+    "Juniper Market no longer takes your sign-in. Sign in again on Juniper Market's own page to go on with “my orders”? I never see your password.";
   expect(turn.answer).toMatchObject({
-    code: "account_unavailable",
-    error:
-      "The Company no longer accepts this access. It may have expired or been revoked. Sign in again to reconnect; no action has been retried.",
+    text: asked,
+    mode: "own",
+    choices: [
+      {
+        label: "Sign in to Juniper Market again",
+        answer: { signin: { company: origin, access: "read" } },
+      },
+    ],
     history: signedOut,
   });
+  expect(run.asking).toEqual({ signin: { company: origin, access: "read" } });
+  expect(at(run).resume).toMatchObject({ asked: "my orders", access: "read" });
   expect(at(run).accountUnavailable).toBe(true);
-  expect(run.transcript).toEqual(signedOut);
+  // The User's words and the question stay, as said signed out.
+  expect(run.transcript).toEqual([
+    ...signedOut,
+    expect.objectContaining({
+      role: "user",
+      content: "my orders",
+      signedOut: true,
+    }),
+    expect.objectContaining({
+      role: "assistant",
+      content: asked,
+      signedOut: true,
+      choices: [
+        expect.objectContaining({ answer: turn.answer.choices![0]!.answer }),
+      ],
+    }),
+  ]);
   expect(run.history).toEqual(publicTurns);
   expect(at(run).operations).toEqual({});
   expect(run.title).toBe("What do you sell?");
@@ -538,6 +567,8 @@ it("drops what it showed with the account once the Company no longer takes the s
   expect(run.transcript!.map((entry) => entry.content)).toEqual([
     "What do you sell?",
     "Oranges and coffee.",
+    "my orders",
+    asked,
     "what do you sell?",
     next.answer.text,
     "what do you sell?",

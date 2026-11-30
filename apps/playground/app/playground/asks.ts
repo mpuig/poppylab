@@ -91,7 +91,14 @@ function wanted(kind: AskKind, c: CompanyState, s: AskState) {
         s.moreAccess(c)
       );
     case "lost":
-      return !c.signedIn && !c.signingIn && !!(c.recovery || c.grantRevoked);
+      // Iris's own question asks to sign in again there, with its button:
+      // that is the ask, in the conversation, as an app gets it too.
+      return (
+        !c.signedIn &&
+        !c.signingIn &&
+        !!(c.recovery || c.grantRevoked) &&
+        !s.askedAt(c.origin)
+      );
     case "extension":
       return !c.signingIn && s.extensionSignIn(c);
     case "invitation":

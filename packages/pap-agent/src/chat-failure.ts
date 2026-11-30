@@ -1,8 +1,10 @@
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
+import { consentFor, needOfError } from "./account-needs";
 import { accountRecovery } from "./account-recovery";
-import type { TurnScope } from "./chat-turn";
+import { askNeed } from "./chat-questions";
+import { ownAnswer, type HeldTurn, type TurnScope } from "./chat-turn";
 import { companyRef, originOf } from "./connections";
 import { companiesView, lostAccess } from "./conversation-view";
 import { languageOf } from "./language";
@@ -12,6 +14,53 @@ import { refusalFacts } from "./protocol-log";
 import { ConversationLimit, conversationLimit, MAX_RUNS } from "./runs";
 import { UserFacingError } from "./user-error";
 import { json, type Reply } from "./web";
+
+/**
+ * A turn the Company stopped because it no longer takes the sign-in
+ * (§5.5: revoked, expired, or a sign-in asked for again): not an error,
+ * but the agent's ask, as for anything else only the User can do at a
+ * Company (`account-needs.ts`). What the page showed with the account
+ * goes, as at any lost access; then the agent asks, in the conversation
+ * and in its language, to sign in again, with its button, and the request
+ * waits for it (`askNeed`), to go on with once it is done. The question
+ * and the User's words are kept as said signed out, so they stay. Nothing
+ * when the access isn't what went, or no sign-in would help: the turn
+ * fails as before (`failedTurn`).
+ */
+export function askAfterLostAccess(
+  turn: HeldTurn,
+  error: unknown,
+): Reply | undefined {
+  const { scope, conversation: run } = turn;
+  const at = scope.failure?.connection ?? scope.connection;
+  if (!at?.accountToken || !scope.retry) return undefined;
+  const need = needOfError(at, error);
+  if (need?.kind !== "again") return undefined;
+  const knew =
+    scope.parts.find((part) => part.connection === at)?.knewLost ??
+    scope.knewLost;
+  at.accountUnavailable = true;
+  if (!consentFor(at, need)) return undefined;
+  const lost = lostAccess(run, at, knew);
+  const said = turn.typed === null ? undefined : (turn.typed ?? turn.asked);
+  const question = askNeed(
+    run,
+    at,
+    need,
+    turn.catalog,
+    scope.retry.asked,
+    said,
+  );
+  if (!question) return undefined;
+  return ownAnswer(turn, question.text, question.choices, {
+    spoken: question.spoken,
+    // Every line the turn wrote, each Company's too.
+    trace: [...scope.trace, ...scope.parts.flatMap((part) => part.trace)],
+    // Every Company as it is now: this one no longer signed in.
+    ...companiesView(run),
+    ...lost,
+  });
+}
 
 /**
  * The answer to a turn that failed: what went wrong in words safe to

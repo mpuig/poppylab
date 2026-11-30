@@ -195,10 +195,14 @@ export function askNeed(
   run.asking = {
     signin: { company: originOf(connection), access: consent.access },
   };
+  // Asked with the account, it goes with the account; asked once the
+  // Company no longer takes it, it is said signed out, and stays.
   recordAsked(
     run,
     connection,
-    connection.accountToken ? [originOf(connection)] : [],
+    connection.accountToken && !connection.accountUnavailable
+      ? [originOf(connection)]
+      : [],
     { ...(said ? { said } : {}), ...question },
   );
   return question;

@@ -619,16 +619,20 @@ describe("Use FDX against Harborline, end to end", () => {
     );
     expect(error).toMatchObject({ status: 401, code: "invalid_token" });
     await withRun(async (run) => expect(run.accountUnavailable).toBe(true));
-    // The chat says so as for any lost access.
+    // The chat asks to sign in again, as for any lost access.
     const reply = await post(chat, "/api/chat", {
       url: origin,
       message: "my recent transactions",
       provider: "demo",
     });
-    expect(reply.status).toBe(401);
+    expect(reply.status).toBe(200);
     expect(await reply.json()).toMatchObject({
-      code: "account_unavailable",
-      next: "signin",
+      text: expect.stringMatching(
+        /no longer takes your sign-in\. Sign in again/,
+      ),
+      choices: [
+        { answer: { signin: expect.objectContaining({ company: origin }) } },
+      ],
     });
   });
 });

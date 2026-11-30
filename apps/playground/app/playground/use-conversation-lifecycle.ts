@@ -135,11 +135,9 @@ export function useConversationLifecycle(
         .filter((o) => views.some((v) => v.origin === o))
         .at(-1),
     );
+    // A sign-in the Company no longer takes is an ask, not an error: the
+    // transcript has Iris's question about it, or the Company's own block.
     setChatLog(keptLines(data.log));
-    const lost = (data.connections ?? []).find(
-      (c: { recovery?: { error?: string } }) => c.recovery?.error,
-    );
-    if (lost) setError(lost.recovery.error);
   }
 
   // Restore the conversation the address names, or start empty with the

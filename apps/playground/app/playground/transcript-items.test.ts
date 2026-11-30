@@ -170,6 +170,21 @@ describe("asks about an account", () => {
     expect(suggested.some(waitsForPerson)).toBe(false);
   });
 
+  it("leaves a lost sign-in to Iris's question when it asks to sign in again there", () => {
+    // The turn in which the Company stopped taking the sign-in ended with
+    // Iris's ask, with its button: no block of the page's beside it.
+    expect(
+      nextAsks(
+        {
+          ...state(company({ recovery: "access_denied" })),
+          askedAt: () => true,
+        },
+        new Map(),
+        new Map(),
+      ),
+    ).toEqual([]);
+  });
+
   it("asks nothing where Iris's question asks it already, or once the conversation ended", () => {
     expect(
       nextAsks(
