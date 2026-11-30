@@ -53,7 +53,7 @@ import {
 } from "@poppy-lab/pap-client";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
-import type { Run } from "@poppy-lab/pap-agent/runtime";
+import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
 
 // The lab's own, where they are for a playground on localhost.
@@ -103,10 +103,12 @@ const apis: Record<string, unknown> = {
 const plainSummary =
   "Change order ord_1. New dishes: 2 × Shoyu ramen, 3 × Matcha ice cream. New total USD 55.00 (was USD 49.00).";
 let summary = plainSummary;
+/** The revision Lantern gives its terms: new terms for the same change. */
+let revision = "r1";
 /** Lantern's terms for one more matcha ice cream. */
 const terms = () => ({
   operation_id: "op_1",
-  revision: "r1",
+  revision,
   summary,
   terms: {
     order_id: "ord_1",
@@ -211,6 +213,7 @@ beforeEach(() => {
     whole: true,
   });
   summary = plainSummary;
+  revision = "r1";
 });
 
 describe("a change the User approved in words", () => {
@@ -539,5 +542,272 @@ describe("an acknowledgement after an answer", () => {
     model.mockResolvedValueOnce("Sigue esperando tu aprobación.");
     const ok = await say("gracias");
     expect(ok.answer.text).not.toBe("De nada.");
+  });
+});
+
+describe("a proposal the User's words no longer match", () => {
+  /**
+   * The retest's case: Lantern's terms for two portions of gyoza, put to
+   * the User, then "solo dos piezas", which the model answers with why it
+   * can't, and leaves the terms waiting.
+   */
+  async function contradicted(
+    answer = "No puedo añadir solo dos piezas: Lantern las vende en raciones de seis.",
+    /** A transfer at Harborline waits too, from before. */
+    transferToo = false,
+  ) {
+    const run = await conversation(...(transferToo ? [food, bank] : [food]));
+    if (transferToo) {
+      run.connections[1]!.operations = { op_bank: transfer() };
+      await seedRun("c".repeat(43), id, run);
+      choose.mockResolvedValue(food);
+    }
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "pork-gyoza" });
+        return "Cada ración incluye 6 gyozas.";
+      },
+    );
+    const proposed = await say("añade dos gyozas de cerdo");
+    expect(proposed.answer.question.text).toMatch(
+      transferToo ? /\?$/ : /¿Lo apruebo\?$/,
+    );
+    model.mockResolvedValueOnce(answer);
+    const after = await say("solo dos piezas");
+    expect(after.answer.operations[0].state).toBe("proposed");
+  }
+  const approveButton = {
+    answer: { approve: { company: food, proposal: "op_1", revision: "r1" } },
+  };
+  /** Harborline's terms for a $500 transfer, waiting since earlier. */
+  const transfer = (): Operation => ({
+    operation_id: "op_bank",
+    revision: "b1",
+    state: "proposed",
+    changed: Date.now() - 1000,
+    expires_at: new Date(Date.now() + 600000).toISOString(),
+    terms: {
+      amount_cents: 50000,
+      source_name: "Checking",
+      destination_name: "Savings",
+      currency: "USD",
+    },
+    request: { url: `${bank}/api/transfers`, body: {} },
+  });
+  /** Lantern's own terms, stored as waiting before the turn. */
+  const waiting = (operation_id: string, more: Partial<Operation> = {}) => ({
+    ...terms(),
+    operation_id,
+    state: "proposed" as const,
+    changed: Date.now() - 1000,
+    account: "acct_noodles",
+    request: { url: `${food}/api/orders/change`, body: {} },
+    ...more,
+  });
+
+  it.each(["sí", "apruébalo"])(
+    "shows every waiting proposal's terms, with its card, when \"%s\" with none open doesn't say which",
+    async (yes) => {
+      await contradicted(undefined, true);
+      const asked = await say(yes);
+      expect(asked.answer.operations[0].state).toBe("proposed");
+      expect(asked.answer.proposals).toEqual(
+        expect.arrayContaining([
+          { company: food, proposal: "op_1", revision: "r1" },
+          { company: bank, proposal: "op_bank", revision: "b1" },
+        ]),
+      );
+      expect(asked.answer.text).toMatch(/\$500\.00/);
+      // Shown now, so a reference to one answers a question that showed it.
+      const picked = await say("la de Lantern");
+      expect(picked.answer.operations[0].state).toBe("succeeded");
+    },
+  );
+
+  it("never offers the model a Direct Conversation's proposal, and names only terms it may be told", async () => {
+    const run = await conversation(food);
+    run.connections[0]!.operations = {
+      op_1: waiting("op_1"),
+      // Proposed in the User's Direct Conversation (§8.10).
+      op_direct: waiting("op_direct", { direct: true }),
+      // Proposed with another account signed in there.
+      op_other: waiting("op_other", { account: "acct_other" }),
+    };
+    await seedRun("c".repeat(43), id, run);
+    let tried: unknown;
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        tried = await tools.decline_proposal!.execute({
+          operation_id: "op_direct",
+        });
+        return "Vale.";
+      },
+    );
+    await say("solo dos piezas");
+    const { description } = given().tools.decline_proposal!;
+    expect(description).not.toContain("op_direct");
+    expect(description).toMatch(/op_1: the \$55\.00 change/);
+    expect(description).toMatch(/op_other(;|\.)/);
+    expect(description).not.toMatch(/op_other: /);
+    expect(tried).toMatchObject({ declined: false });
+    model.mockResolvedValueOnce("Hay ramen.");
+    expect(
+      (await say("¿qué hay?")).answer.operations.find(
+        (o: { operation_id: string }) => o.operation_id === "op_direct",
+      ).state,
+    ).toBe("proposed");
+  });
+
+  it("records that the agent declined it after the User's words, not the User with a control", async () => {
+    await contradicted();
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.decline_proposal!.execute({ operation_id: "op_1" });
+        return "He descartado el cambio.";
+      },
+    );
+    const after = await say("en realidad no quiero gyozas");
+    expect(after.answer.operations[0]).toMatchObject({
+      state: "declined",
+      declinedBy: { decider: "agent" },
+    });
+    expect(JSON.stringify(after.answer.traces)).toContain(
+      "Declined by the agent after the User's words",
+    );
+    model.mockResolvedValueOnce("Vale.");
+    await say("¿qué cambió?");
+    expect(given().config.context).toContain(
+      "declined by the agent after the user's words; nothing was done",
+    );
+  });
+
+  it.each(["sí", "ok", "dale", "yes", "d'acord", "oui"])(
+    'asks once, naming the terms, before "%s" approves what was asked about before the User spoke of it',
+    async (yes) => {
+      await contradicted();
+      const calls = model.mock.calls.length;
+      const asked = await say(yes);
+      expect(model.mock.calls.length).toBe(calls);
+      expect(asked.answer.mode).toBe("own");
+      expect(asked.answer.operations[0].state).toBe("proposed");
+      expect(asked.answer.choices).toContainEqual(
+        expect.objectContaining(approveButton),
+      );
+      // A yes to that question is a yes to these terms.
+      const approved = await say(yes);
+      expect(approved.answer.operations[0].state).toBe("succeeded");
+    },
+  );
+
+  it("asks too for an approval in so many words, though the terms were shown before", async () => {
+    await contradicted();
+    const asked = await say("apruébalo");
+    expect(asked.answer.operations[0].state).toBe("proposed");
+    expect(asked.answer.text).toMatch(/¿Lo apruebo\?$/);
+    expect(asked.answer.choices).toContainEqual(
+      expect.objectContaining(approveButton),
+    );
+  });
+
+  it("leaves a yes to the model's own question to the model", async () => {
+    await contradicted(
+      "No puedo añadir piezas sueltas: Lantern las vende en raciones de seis. ¿Te añado una ración?",
+    );
+    model.mockResolvedValueOnce("Vale.");
+    const calls = model.mock.calls.length;
+    const yes = await say("sí");
+    expect(model.mock.calls.length).toBe(calls + 1);
+    expect(yes.answer.operations[0].state).toBe("proposed");
+  });
+
+  it("approves at once on a yes to the question just asked, as before", async () => {
+    await conversation(food);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "pork-gyoza" });
+        return "Cada ración incluye 6 gyozas.";
+      },
+    );
+    await say("añade dos gyozas de cerdo");
+    const approved = await say("sí");
+    expect(approved.answer.operations[0].state).toBe("succeeded");
+  });
+
+  it("can be declined by the model, through the agent's own decline, when the User's words no longer want it", async () => {
+    await conversation(food);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "pork-gyoza" });
+        return "Cada ración incluye 6 gyozas.";
+      },
+    );
+    await say("añade dos gyozas de cerdo");
+    // The tool is offered only for terms that waited before this message.
+    expect(given().tools).not.toHaveProperty("decline_proposal");
+    let declined: unknown;
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        declined = await tools.decline_proposal!.execute({
+          operation_id: "op_1",
+        });
+        return "No puedo añadir piezas sueltas, así que he descartado el cambio.";
+      },
+    );
+    const after = await say("solo dos piezas");
+    expect(given().tools.decline_proposal!.description).toContain("op_1");
+    expect(declined).toMatchObject({ declined: true, operation_id: "op_1" });
+    expect(after.answer.operations[0].state).toBe("declined");
+    // Nothing waits, so a yes after it approves nothing.
+    model.mockResolvedValueOnce("No hay nada pendiente.");
+    const yes = await say("sí");
+    expect(yes.answer.operations[0].state).toBe("declined");
+  });
+
+  it("never declines terms that came in the same turn, nor a proposal it doesn't list", async () => {
+    await contradicted();
+    let answers: unknown[] = [];
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        // New terms for the same change, under the same ID: the earlier
+        // revision is replaced by them, and they are the User's to decide.
+        revision = "r2";
+        await tools.propose_order_change!.execute({ add: "pork-gyoza" });
+        answers = [
+          await tools.decline_proposal!.execute({ operation_id: "op_1" }),
+          await tools.decline_proposal!.execute({ operation_id: "op_9" }),
+        ];
+        return "Te propongo una ración.";
+      },
+    );
+    const after = await say("mejor una ración");
+    expect(answers).toMatchObject([
+      { declined: false, reason: "new_terms" },
+      { declined: false, reason: "not_found" },
+    ]);
+    expect(after.answer.operations[0]).toMatchObject({
+      state: "proposed",
+      revision: "r2",
+    });
+    expect(after.answer.question.text).toMatch(/¿Lo apruebo\?$/);
+  });
+
+  it("tells the model that the agent asks about the terms, so its answer asks nothing", async () => {
+    await conversation(food);
+    let result: unknown;
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        result = await tools.propose_order_change!.execute({
+          add: "pork-gyoza",
+        });
+        return "Cada ración incluye 6 gyozas.";
+      },
+    );
+    await say("añade dos gyozas de cerdo");
+    expect(result).toMatchObject({
+      status: "approval_required",
+      note: expect.stringMatching(
+        /The agent asks the user right after your answer whether to approve these exact terms.*Ask the user nothing in this answer/,
+      ),
+    });
   });
 });

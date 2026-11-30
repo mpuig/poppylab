@@ -371,7 +371,7 @@ function buildSchemas(): Record<string, Schema> {
         ),
       },
       ["label", "answer"],
-      'A quick-reply button attached to an agent message. Render `label` and submit `answer` verbatim. The user may also answer the question in words with `sendMessage` ("yes", "no", "approve the Lantern one"), in English, Spanish, Catalan or French: the agent\'s code, never a model, reads a short answer to the question just asked, and any other message drops the question. A message with a question mark is never an answer. A decision in so many words on a waiting proposal is read with no question open too, but approves only a revision the user was shown; other terms are shown and asked about first.',
+      'A quick-reply button attached to an agent message. Render `label` and submit `answer` verbatim. The user may also answer the question in words with `sendMessage` ("yes", "no", "approve the Lantern one"), in English, Spanish, Catalan or French: the agent\'s code, never a model, reads a short answer to the question just asked, and any other message drops the question. A message with a question mark is never an answer. A yes approves only the terms the agent\'s last message asked about. With no such question open, a decline in so many words still counts, but an approval, in so many words or a bare "yes", approves nothing: the agent shows the terms and asks once, and a yes to that approves them.',
     ),
     AgentStep: object(
       {
@@ -564,6 +564,18 @@ function buildSchemas(): Record<string, Schema> {
           },
           ["approver"],
           "Who approved it. Present once it was performed (`succeeded`), including when the user settled an unknown outcome as done; absent while an approval waits or its outcome is unknown.",
+        ),
+        declinedBy: object(
+          {
+            decider: {
+              type: "string",
+              enum: ["agent"],
+              description:
+                "`agent`: the agent declined it, after the user's own words in the chat no longer wanted these terms.",
+            },
+          },
+          ["decider"],
+          "Who declined it, when it wasn't the user. Present only on a `declined` proposal the agent declined; absent when the user declined it, with a choice, in words or with `decideProposal`.",
         ),
         userSaid: object(
           {

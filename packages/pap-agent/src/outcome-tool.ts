@@ -12,7 +12,10 @@
  *   outcome, and never while a question of the agent's is open, since a
  *   reply is that question's first and an outcome can't be taken back.
  * - One operation per call, found by its ID among this conversation's own
- *   operations and nowhere else.
+ *   operations and nowhere else, never one proposed in the User's Direct
+ *   Conversation (§8.10), which the model is told nothing of. Each is
+ *   named from its terms only where the model may be told them
+ *   (`wordsAllowed`); otherwise by ID alone.
  * - Recorded through the account route's own `settle`, with its checks:
  *   an operation whose outcome is known is answered `outcome_known`, as the
  *   page's buttons and `/api/v1` are, and nothing is sent to the Company.
@@ -23,6 +26,7 @@ import { proposalName } from "./approval-question";
 import type { HeldTurn } from "./chat-turn";
 import type { CompaniesUse } from "./companies-tool";
 import { companyName, originOf } from "./connections";
+import { wordsAllowed } from "./operation-note";
 import type { Connection, Operation } from "./runtime";
 import type { Caller } from "./web";
 
@@ -33,7 +37,7 @@ const LISTED = 20;
 const unknownOutcomes = (connections: readonly Connection[]) =>
   connections.flatMap((connection) =>
     Object.values(connection.operations ?? {})
-      .filter((op) => op.state === "uncertain")
+      .filter((op) => op.state === "uncertain" && !op.direct)
       .map((op) => ({ connection, op })),
   );
 
@@ -46,6 +50,8 @@ export function outcomeTool(
   turn: HeldTurn,
   caller: Caller,
   lines: CompaniesUse["lines"],
+  /** The accounts the turn holds (`accountsIn`), for `wordsAllowed`. */
+  accounts: readonly string[],
 ): ApiTool | undefined {
   const run = turn.conversation;
   if (run.asking) return undefined;
@@ -55,7 +61,9 @@ export function outcomeTool(
     .slice(0, LISTED)
     .map(({ connection, op }) => {
       const name = companyName(connection);
-      return `${op.operation_id} at ${name}: ${proposalName(op, name)}`;
+      return wordsAllowed(connection, op, accounts)
+        ? `${op.operation_id} at ${name}: ${proposalName(op, name)}`
+        : `${op.operation_id} at ${name}`;
     })
     .join("; ");
   return {
@@ -94,6 +102,7 @@ export function outcomeTool(
         run.connections.flatMap((connection) => {
           const op = connection.operations?.[operation_id];
           return op &&
+            !op.direct &&
             (company === undefined ||
               company.trim().toLowerCase() ===
                 companyName(connection).toLowerCase() ||

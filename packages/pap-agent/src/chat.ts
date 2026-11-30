@@ -66,6 +66,7 @@ import { conversationEnded, overBudget } from "./limits";
 import { operationsNote, operationTermsTool } from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
+import { declineTool } from "./decline-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -887,11 +888,6 @@ async function modelReply(
 ): Promise<{ text: string; raw: unknown }> {
   const { scope, conversation: run } = turn;
   const companies = connects ? use : undefined;
-  // The User's word on an approval whose outcome is unknown, which only
-  // they can give: offered while one is, and no question is open.
-  const outcome = questionOpen
-    ? undefined
-    : outcomeTool(turn, caller, use.lines);
   const companyName = connection.company!.document.organization.name;
   scope.stage = "provider";
   // Each tool's answer as the Company gave it, in the order the model
@@ -937,19 +933,32 @@ async function modelReply(
   // of the earlier ones (`session-memory.ts`), whichever Company each was
   // with, so what it read with any Company's account can be in this
   // answer and in the requests it makes: both are kept as holding those
-  // accounts.
+  // accounts, and Iris's own tools are made for the turns it is sent.
   const text = await withMemory(
     turn,
     scope.trace,
     (context) => {
       scope.context = context;
+      const accounts = accountsIn(run, connection, context);
+      // The User's word on an approval whose outcome is unknown, which
+      // only they can give: offered while one is, and no question is open.
+      const outcome = questionOpen
+        ? undefined
+        : outcomeTool(turn, caller, use.lines, accounts);
+      // Terms that waited when the User wrote, which their words may no
+      // longer want: offered even when the agent's question about them
+      // was open, since words that answered it never reach a model.
+      const decline = declineTool(
+        turn,
+        connection,
+        caller,
+        use.lines,
+        accounts,
+      );
       // The Company's own words for the changes asked for here, as a
       // tool's result, marked as Company content: never in the system
       // context.
-      const terms = operationTermsTool(
-        [connection],
-        accountsIn(run, connection, context),
-      );
+      const terms = operationTermsTool([connection], accounts);
       return runModel(
         modelProvider(turn.provider),
         // The roles and the words, without the Company each turn was with.
@@ -967,6 +976,7 @@ async function modelReply(
               ? { connect_company: companiesTool(turn, companies) }
               : {}),
             ...(outcome ? { record_outcome: outcome } : {}),
+            ...(decline ? { decline_proposal: decline } : {}),
             ...(terms ? { operation_terms: terms } : {}),
             // What only the User can give at this Company, asked by Iris.
             ...(signsIn(connection)

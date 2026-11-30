@@ -280,13 +280,15 @@ request.userVerificationPreference = .required`)}
               or French. The agent&apos;s code, never the model, reads a short
               answer to the question just asked; any other message drops the
               question and goes on as a message, and a message with a question
-              mark is never an answer. A decision on a waiting proposal in so
-              many words counts with no question open too, but approves only
-              terms the person was shown: other terms are shown and asked about
-              first. A voice client sends a spoken &quot;yes&quot; the same way,
-              as text. A yes to a sign-in, in words or with its{" "}
-              <code>signin</code> choice, starts it at once: the turn&apos;s
-              result carries <code>signIn</code>, the same <code>url</code>,{" "}
+              mark is never an answer. A yes approves only terms the
+              agent&apos;s last message asked about. With no such question open,
+              a decline in so many words still counts, but an approval, in so
+              many words or a bare &quot;yes&quot;, approves nothing: the agent
+              shows the terms and asks once, and a yes to that approves them. A
+              voice client sends a spoken &quot;yes&quot; the same way, as text.
+              A yes to a sign-in, in words or with its <code>signin</code>{" "}
+              choice, starts it at once: the turn&apos;s result carries{" "}
+              <code>signIn</code>, the same <code>url</code>,{" "}
               <code>expiresAt</code> and <code>endUrl</code> a sign-in link has,
               to open as below.
             </p>
@@ -541,19 +543,34 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
-              30 November 2026, later: a long conversation keeps what the User
-              said early on. Once its earlier messages no longer go to the model
-              word for word, the agent keeps a summary of them, written by the
-              conversation&apos;s own model, and the conversation&apos;s state
-              has <code>summary</code> (<code>text</code>, <code>through</code>,
-              how many of the User&apos;s earlier requests it covers, and{" "}
-              <code>at</code>), absent until there is one. Show it where the
-              User can see what the agent remembers. It may be incomplete and
-              never says whether a change was made: the proposals do. A message
-              that says to forget what came before (&quot;forget everything
-              before&quot;, &quot;olvida lo anterior&quot;) clears it, with no
-              model asked; the messages stay. A change of it with no message of
-              its own comes as <code>messages.replaced</code>.
+              30 November 2026, later still: a long conversation keeps what the
+              User said early on. Once its earlier messages no longer go to the
+              model word for word, the agent keeps a summary of them, written by
+              the conversation&apos;s own model, and the conversation&apos;s
+              state has <code>summary</code> (<code>text</code>,{" "}
+              <code>through</code>, how many of the User&apos;s earlier requests
+              it covers, and <code>at</code>), absent until there is one. Show
+              it where the User can see what the agent remembers. It may be
+              incomplete and never says whether a change was made: the proposals
+              do. A message that says to forget what came before (&quot;forget
+              everything before&quot;, &quot;olvida lo anterior&quot;) clears
+              it, with no model asked; the messages stay. A change of it with no
+              message of its own comes as <code>messages.replaced</code>.
+            </p>
+            <p>
+              30 November 2026, later: a typed approval with no question of the
+              agent&apos;s open, such as &quot;approve it&quot; or a
+              &quot;yes&quot; after the person spoke of something else, no
+              longer approves terms shown earlier: the agent shows them and asks
+              once, with their choices, and a yes to that approves. The agent
+              can also decline terms the person&apos;s words no longer want
+              (&quot;only two pieces&quot; to two portions of six), as a decline
+              of yours would: <code>proposal.updated</code>, state{" "}
+              <code>declined</code>, with <code>declinedBy</code>{" "}
+              <code>{'{ decider: "agent" }'}</code>, which a decline of the
+              person&apos;s own never has.{" "}
+              {ref("decideProposal", "decideProposal")} and an{" "}
+              <code>approve</code> choice are unchanged.
             </p>
             <p>
               30 November 2026: when a Company stops taking the sign-in during a

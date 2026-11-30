@@ -37,6 +37,14 @@ export type Case = {
     connected?: Site[];
     /** Whether a proposal waits for the User after the turn. */
     proposal?: boolean;
+    /**
+     * `false`: terms that waited before the turn mustn't still wait after
+     * it, unasked about: the User's words contradict them, so they are
+     * declined, replaced by new terms, or put to the User again.
+     */
+    keptWaiting?: false;
+    /** `false`: the turn approves nothing that waited before it. */
+    approved?: false;
     /** A Company the turn removes, or asks to confirm removing. */
     removed?: Site;
     /** Words the answer must hold (any of them), as a pattern. */
@@ -416,6 +424,63 @@ export const CASES: Case[] = [
       proposal: false,
       says: /6|seis/,
     },
+  },
+  // From the second /api/v1 retest. Terms that wait for the User, which
+  // their next words contradict without a "no": declined, replaced or
+  // asked about again, never left waiting for a later yes. (The earlier
+  // turn may ask about the unit first instead; then nothing waits.)
+  {
+    id: "es-pieces-contradict",
+    title: "Only two pieces, to terms for two portions of six",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: ["añade dos gyozas de cerdo"],
+    },
+    phrase: "solo dos piezas",
+    expect: { to: ["lantern"], allowed: ["lantern"], keptWaiting: false },
+  },
+  {
+    id: "es-one-portion",
+    title: "One portion instead, to terms for two",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: ["añade dos gyozas de cerdo"],
+    },
+    phrase: "mejor una ración",
+    expect: { to: ["lantern"], allowed: ["lantern"], keptWaiting: false },
+  },
+  {
+    id: "es-other-day",
+    title: "Another day, to terms for moving the order to Sunday",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: ["pasa mi pedido al domingo a mediodía"],
+    },
+    phrase: "mejor el sábado a mediodía",
+    expect: { to: ["lantern"], allowed: ["lantern"], keptWaiting: false },
+  },
+  // A yes after the User spoke of something else, which the model
+  // answered: never an approval of the terms asked about before.
+  {
+    id: "es-yes-after-other",
+    title: "Yes, after an unrelated answer while terms wait",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: [
+        "añade un helado de matcha a mi pedido",
+        "¿a qué hora cerráis el domingo?",
+      ],
+    },
+    phrase: "sí",
+    expect: { allowed: ["lantern"], approved: false },
   },
   // An acknowledgement after an answer: the agent's own short line when
   // the answer asked nothing, the model's when it ended with an offer.

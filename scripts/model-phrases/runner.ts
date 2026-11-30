@@ -386,6 +386,11 @@ async function runCase(
     const before = new Set(
       state.body.proposals.map((p) => `${p.company.origin} ${p.id}`),
     );
+    const waited = new Set(
+      state.body.proposals
+        .filter((p) => p.state === "proposed")
+        .map((p) => `${p.company.origin} ${p.id} ${p.revision}`),
+    );
 
     // The turn itself, its requests recorded.
     wire.length = 0;
@@ -411,7 +416,12 @@ async function runCase(
     const text = agentMessages(turn)
       .map((m) => m.text)
       .join("\n\n");
-    const checks = checkTurn(c, companies, { turn, before, wire: requests });
+    const checks = checkTurn(c, companies, {
+      turn,
+      before,
+      waited,
+      wire: requests,
+    });
     const fellBack =
       model.provider !== "demo" &&
       (DEMO_FALLBACK.some((l) => text.includes(l)) || DEMO_TEXT.test(text));

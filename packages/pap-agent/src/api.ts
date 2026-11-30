@@ -100,6 +100,12 @@ export type Proposal = {
     reference?: string;
   };
   /**
+   * Who declined it, when it wasn't the User: the agent, after the
+   * User's own words in the chat no longer wanted these terms. Absent
+   * when the User declined it themselves.
+   */
+  declinedBy?: { decider: "agent" };
+  /**
    * The User's own word on an approval whose outcome was unknown, once
    * they checked with the Company (`settle`): `done` (it is `succeeded`)
    * or `not_done` (it is `expired`, and that approval is never sent
@@ -316,6 +322,7 @@ const proposalOf = (
   expiresAt: op.expires_at,
   ...(op.result?.summary ? { result: op.result.summary } : {}),
   ...(op.approvedBy ? { approvedBy: op.approvedBy } : {}),
+  ...(op.declinedBy ? { declinedBy: op.declinedBy } : {}),
   ...(op.userSaid ? { userSaid: op.userSaid } : {}),
   spoken: spokenProposal(op, company.name, language),
 });

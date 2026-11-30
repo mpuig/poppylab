@@ -98,7 +98,9 @@ describe("the model's instructions", () => {
 
   it("stay about as long as they were: rules are merged, not added", () => {
     // 6,700 until the one-line `outcome` rule, a guardrail of its own
-    // whose details stay in record_outcome's description.
+    // whose details stay in record_outcome's description. The rule for
+    // terms the user's words no longer match was made room for by
+    // tightening others, and decline_proposal's description holds when.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
@@ -148,6 +150,13 @@ describe("the model's instructions", () => {
       // pack, a portion or a box, as an item's name can say ("(6)").
       "so too for a count that may not be the unit the Company sells (a pack, portion or box)",
       '"2 packs of 6, or 2 pieces?"',
+      // The agent's question about new terms follows the answer: the
+      // answer asks nothing besides (the tool's result says so too).
+      "or ask anything: the chat asks with the exact terms",
+      // "solo dos piezas" to terms for two portions of six: the terms
+      // don't wait for a yes that was never to them (`decline_proposal`,
+      // whose own checks hold the rest in code).
+      "When the user's words no longer match a change waiting for their approval, decline it or ask; never leave it waiting as if they still wanted it.",
     ])
       expect(tools).toContain(words);
   });
