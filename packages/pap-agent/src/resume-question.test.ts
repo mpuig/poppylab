@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { signedOutLocally } from "./account-sign-in";
-import { askToResume } from "./chat-answers";
+import { askToResume } from "./chat-questions";
 import { connected } from "./company-fixture";
 import { recordAsked, shownTranscript } from "./transcript";
 import type { Run } from "./runtime";

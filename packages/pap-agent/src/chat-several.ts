@@ -22,7 +22,8 @@ import {
 } from "./several";
 import { recordTurn } from "./transcript";
 import { withoutTerms } from "./approval-question";
-import { askAfter, before, freshProposals } from "./chat-answers";
+import { askAfter } from "./chat-answers";
+import { before, freshProposals } from "./chat-decisions";
 import {
   companiesNow,
   turnAddressed,

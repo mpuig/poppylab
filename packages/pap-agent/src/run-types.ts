@@ -1,7 +1,7 @@
 import type { SessionKey } from "@poppy-lab/pap-client";
 import type { DiscoveredCompany, TasksResponse } from "@poppy-lab/pap-core";
 import type { JWK } from "jose";
-import type { Asking } from "./chat-answers";
+import type { Asking } from "./chat-questions";
 import type { Removing } from "./company-commands";
 import type { ConversationState } from "./conversations";
 import type { KeptLine } from "./inspector-log";
@@ -223,7 +223,7 @@ export type Connection = {
    * again, or a permission the grant lacks. `access` is the consent to
    * ask for, and `scopes` the exact ones the Company named, which that
    * consent asks for too. Kept so that once it completes the agent can
-   * ask whether to go on with it (`chat-answers.ts`). One at a time: a
+   * ask whether to go on with it (`chat-questions.ts`). One at a time: a
    * newer turn here replaces it, and an answer, a sign-out or the
    * conversation's end takes it away. `at` is when it was asked.
    */
@@ -313,7 +313,7 @@ export type Run = {
   /**
    * The agent's own question that waits for the User's answer: approve a
    * proposal, sign in, go on with a request, and the like
-   * (`chat-answers.ts`). Only the next message can answer it, by a button
+   * (`chat-questions.ts`). Only the next message can answer it, by a button
    * or in the User's own words; any other message drops it.
    */
   asking?: Asking;
