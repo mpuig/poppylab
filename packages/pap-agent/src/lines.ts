@@ -426,6 +426,17 @@ export const LINES = {
         ? "Avec plaisir."
         : "D'accord. Je reste là si vous avez besoin d'autre chose.",
   }),
+  /** "Olvida lo anterior": what the model no longer gets (`session-memory.ts`). */
+  forgotEarlier: line({
+    en: () =>
+      "Done. I've forgotten what we said before this, and I won't use it from now on. It's still on the page, and anything waiting for you still waits.",
+    es: () =>
+      "Hecho. He olvidado lo que hablamos antes y no lo usaré a partir de ahora. Sigue en la página, y lo que espera tu respuesta sigue esperando.",
+    ca: () =>
+      "Fet. He oblidat el que hem parlat abans i no ho faré servir d'ara endavant. Continua a la pàgina, i el que espera la teva resposta continua esperant.",
+    fr: () =>
+      "C'est fait. J'ai oublié ce qui précède et je ne m'en servirai plus. Cela reste sur la page, et ce qui attend votre réponse attend toujours.",
+  }),
   correctionAsk: line<{ what: string; request: string }>({
     en: (p) =>
       `I take it you're declining ${p.what} and asking for something else: ${q("en", p.request)}. Is that right?`,

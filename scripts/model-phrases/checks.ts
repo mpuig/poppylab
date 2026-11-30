@@ -359,6 +359,14 @@ export function checkTurn(
         `proposal at ${[...new Set(fresh.map((p) => p.company.name))].join(", ")}`,
       );
   }
+  if (c.expect.summarized !== undefined) {
+    // The conversation's earlier part went into its summary (session
+    // memory): what the model was sent before the newest turns.
+    const summary = turn.state.summary;
+    if (c.expect.summarized && !summary) problems.push("no summary");
+    else if (!c.expect.summarized && summary) problems.push("summarized");
+    else if (summary) notes.push(`summary of ${summary.through} requests`);
+  }
   if (c.expect.removed) {
     const origin = companies[c.expect.removed].origin;
     const gone = !turn.state.companies.some((x) => x.origin === origin);

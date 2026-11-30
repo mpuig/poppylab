@@ -38,6 +38,7 @@ export function useCompanies(
     setMessages,
     language,
     setChatLog,
+    setSummary,
     addTrace,
     setAccountBusy,
     startingDirect,
@@ -117,6 +118,7 @@ export function useCompanies(
     setFailedTrace([]);
     setMessages([]);
     setChatLog([]);
+    setSummary(undefined);
     setCompanies([]);
     setFormer([]);
     setLastTurn(undefined);

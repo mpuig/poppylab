@@ -286,6 +286,13 @@ function workersAiFetch(
       // The binding throws with its code in the message: 4006 is the
       // account's daily free allocation used up, 3040 no capacity now.
       const message = error instanceof Error ? error.message : "";
+      // Messages longer than the model's context: said in the provider's
+      // own code, so the agent can summarize and ask once more.
+      if (/context (?:window|length)|too many tokens|too long/i.test(message))
+        return Response.json(
+          { error: { message: "context_length_exceeded" } },
+          { status: 400 },
+        );
       const status = /\b(4006|3040)\b|allocation|capacity/i.test(message)
         ? 429
         : 502;
@@ -640,6 +647,7 @@ export async function runModel(
         "provider_access",
         "provider_quota",
         "provider_timeout",
+        "provider_context",
       ].includes(failed.code)
     )
       throw failed;
@@ -715,6 +723,34 @@ export async function askModel(
     reasoning: 1024,
   },
 ) {
+  return (await asked(provider, question, config, limits)).text;
+}
+
+/**
+ * A summary of the earlier part of a conversation, from the selected
+ * model: asked as `askModel` asks, with room for a longer answer and more
+ * time. `whole` is false when the model stopped at its token limit, so a
+ * summary cut short is never kept. The caller writes the instructions.
+ */
+export function summarize(
+  provider: string,
+  question: { system: string; prompt: string },
+  config?: ModelConfig,
+) {
+  return asked(provider, question, config, {
+    timeout: 20000,
+    maxOutputTokens: 900,
+    reasoning: 1024,
+  });
+}
+
+/** `askModel`'s call, with whether the answer ended before its limit. */
+async function asked(
+  provider: string,
+  question: { system: string; prompt: string },
+  config: ModelConfig | undefined,
+  limits: { timeout: number; maxOutputTokens: number; reasoning?: number },
+): Promise<{ text: string; whole: boolean }> {
   const deadline = AbortSignal.timeout(limits.timeout);
   const ask = (lowest: boolean) => {
     const { options, lowered } = selectedModel(
@@ -742,9 +778,13 @@ export async function askModel(
       }),
     };
   };
+  const answered = (response: { text: string; finishReason: string }) => ({
+    text: response.text,
+    whole: response.finishReason !== "length",
+  });
   const first = ask(true);
   try {
-    return (await first.answer).text;
+    return answered(await first.answer);
   } catch (error) {
     if (
       !first.lowered ||
@@ -752,6 +792,6 @@ export async function askModel(
       error.code !== "provider_request"
     )
       throw error;
-    return (await ask(false).answer).text;
+    return answered(await ask(false).answer);
   }
 }

@@ -20,6 +20,11 @@ import { languageOf } from "./language";
 import { say } from "./lines";
 import { keepUncertainOperations, operationAccounts } from "./operation-store";
 import { logEntry } from "./protocol-log";
+import {
+  forgetSummaryWith,
+  MEMORY_LIMITS,
+  recentTurns,
+} from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import { shownOperations } from "./shown-operation";
 
@@ -500,14 +505,14 @@ export function keepSignedOutTranscript(run: Run, connection: Connection) {
 /**
  * A first sign-in at a Company: what the model was told of it so far is
  * from before any access to its account, and safe to go back to. Its own
- * turns among the model's last ten, as they are now, without those any
- * other Company's account could be in.
+ * turns among the model's newest (`MEMORY_LIMITS.keep`), as they are now,
+ * without those any other Company's account could be in.
  */
 export function keepPublicHistory(run: Run, connection: Connection) {
   connection.publicHistory = structuredClone(
-    run.history
-      .slice(-10)
-      .filter((turn) => cameFrom(turn, connection) && !turn.accounts?.length),
+    recentTurns(run.history, MEMORY_LIMITS.keep).filter(
+      (turn) => cameFrom(turn, connection) && !turn.accounts?.length,
+    ),
   );
 }
 
@@ -596,6 +601,8 @@ export function backToPublic(run: Run, connection: Connection) {
     ...structuredClone(connection.publicHistory ?? []),
     ...run.history.filter((turn) => !ofCompany(turn, connection)),
   ];
+  // The summary goes as the turns do, when this account could be in it.
+  forgetSummaryWith(run, connection);
   keepSignedOutTranscript(run, connection);
   keepUncertainOperations(connection);
   return withdrawProposals(run, connection);
@@ -620,6 +627,9 @@ export function keepEarlierSignIn(run: Run, connection: Connection) {
     ...structuredClone(connection.publicHistory ?? []),
     ...run.history.filter((turn) => !ofCompany(turn, connection)),
   ];
+  // A model signed in to another account never gets a summary of the
+  // earlier one's turns.
+  forgetSummaryWith(run, connection);
   if (run.transcript)
     run.transcript = run.transcript.map((entry) => {
       const shownWithAccount =
@@ -649,6 +659,8 @@ const ofCompany = (entry: FromCompany, connection: Connection) =>
 export function forgetCompany(run: Run, connection: Connection) {
   run.history = run.history.filter((turn) => !ofCompany(turn, connection));
   delete connection.publicHistory;
+  // And a summary of any turn with it, or that its account could be in.
+  forgetSummaryWith(run, connection, true);
   keepEntriesWhere(run, (entry) => !ofCompany(entry, connection));
   dropLines(run, connection);
   return withdrawProposals(run, connection);
@@ -758,8 +770,8 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
 });
 
 /**
- * Adds turns to the model's context (`history`, which callers cut to the
- * last ten) and to the transcript the page shows, which keeps the whole
+ * Adds turns to the model's context (`history`, within the budget of
+ * `session-memory.ts`) and to the transcript the page shows, which keeps the whole
  * conversation up to a bound. `connection` is the Company they were with.
  */
 export function record(run: Run, connection: Connection, ...turns: Turn[]) {
@@ -1003,7 +1015,11 @@ export function recordOutcome(
         ? `(An operation proposed in the user's direct conversation with ${company} was approved and performed.)`
         : `(The Company declined an operation proposed in the user's direct conversation with ${company}. Nothing was performed.)`;
   }
-  tell(run, connection, accounts, { role: "assistant", content: line });
+  tell(run, connection, accounts, {
+    role: "assistant",
+    content: line,
+    outcome: true,
+  });
 }
 
 /**
@@ -1058,7 +1074,8 @@ export function recordDirect(
           : sent
             ? `(The user wrote to ${company} directly, without ${agentName()}.)`
             : `(The user tried to write to ${company} directly, without ${agentName()}; it may not have been sent.)`,
+        direct: true,
       },
-      { role: "assistant", content: said },
+      { role: "assistant", content: said, direct: true },
     );
 }

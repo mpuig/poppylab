@@ -35,6 +35,7 @@ import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { operationsNote, operationTermsTool } from "./operation-note";
 import { ProposalsFull } from "./operation-store";
+import { boundHistory, watched, withMemory } from "./session-memory";
 import { spokenText } from "./spoken";
 import { json } from "./web";
 
@@ -111,63 +112,87 @@ export async function severalTurn(
     return severalAnswer(turn, end.connection, done.text, calls, true);
   }
   scope.stage = "provider";
-  scope.context = conversation.history.slice(-10);
   const offered = modelTools(parts, tools);
-  // The Companies' own words for the changes asked for at them, as a
-  // tool's result marked as Company content, never in the system context.
-  const terms = operationTermsTool(
-    parts.map((part) => part.connection),
-    turnAccounts(
-      conversation,
-      parts.map((part) => part.connection),
-      scope.context,
-    ),
-  );
   for (const { part, count } of offered.left)
     part.trace.push(
       `Offered the model ${Object.keys(part.tools).length - count} of ${part.ref.name}'s ${Object.keys(part.tools).length} tools · at most ${SEVERAL_LIMITS.tools} in a turn with several Companies`,
     );
   if (scope.did.before) turn.stream?.line(scope.did.before);
-  const text = await runModel(
-    modelProvider(provider),
-    [
-      ...scope.context.map(({ role, content }) => ({ role, content })),
-      { role: "user", content: turn.asked },
-    ],
-    { ...offered.tools, ...(terms ? { operation_terms: terms } : {}) },
-    {
-      ...turn.modelConfig,
-      name: agentName(),
-      steps: SEVERAL_LIMITS.steps,
-      onText: turn.stream?.text,
-      // No answer from the model, even asked again: what was done where.
-      unanswered: () =>
-        noAnswer(
-          languageOf(conversation),
-          calls.map((c) => ({ ...c, company: c.company.name })),
-        ),
-      // Whose each tool is and what may cross between them (§10.1),
-      // then the User's account at each, as a turn with one is told.
-      context: [
-        severalNote(parts),
-        ...parts.map(({ connection: c }) =>
-          accountNote(c.company!.document.organization.name, {
-            signedIn: !!c.accountToken,
-            lost: !!c.accountUnavailable,
-            granted: c.scopes ?? "",
-            profile: companyProfile(c.company!),
-          }),
-        ),
-        // What became of the changes asked for at them, as stored.
-        operationsNote(
+  // Whether the model said or did anything: a turn that did is never
+  // asked again (`withMemory`).
+  const ran = { any: false };
+  let wrote = false;
+  const stream = turn.stream;
+  const onText = stream
+    ? (piece: string) => {
+        wrote = true;
+        stream.text(piece);
+      }
+    : undefined;
+  // The conversation's newest turns, after the summary of the earlier
+  // ones (`session-memory.ts`). Its memory lines are the turn's own.
+  const text = await withMemory(
+    turn,
+    scope.trace,
+    (context) => {
+      scope.context = context;
+      // The Companies' own words for the changes asked for at them, as a
+      // tool's result marked as Company content, never in the system
+      // context.
+      const terms = operationTermsTool(
+        parts.map((part) => part.connection),
+        turnAccounts(
+          conversation,
           parts.map((part) => part.connection),
-          Date.now(),
-          !!terms,
+          context,
         ),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
+      );
+      return runModel(
+        modelProvider(provider),
+        [
+          ...context.map(({ role, content }) => ({ role, content })),
+          { role: "user", content: turn.asked },
+        ],
+        watched(
+          { ...offered.tools, ...(terms ? { operation_terms: terms } : {}) },
+          ran,
+        ),
+        {
+          ...turn.modelConfig,
+          name: agentName(),
+          steps: SEVERAL_LIMITS.steps,
+          onText,
+          // No answer from the model, even asked again: what was done where.
+          unanswered: () =>
+            noAnswer(
+              languageOf(conversation),
+              calls.map((c) => ({ ...c, company: c.company.name })),
+            ),
+          // Whose each tool is and what may cross between them (§10.1),
+          // then the User's account at each, as a turn with one is told.
+          context: [
+            severalNote(parts),
+            ...parts.map(({ connection: c }) =>
+              accountNote(c.company!.document.organization.name, {
+                signedIn: !!c.accountToken,
+                lost: !!c.accountUnavailable,
+                granted: c.scopes ?? "",
+                profile: companyProfile(c.company!),
+              }),
+            ),
+            // What became of the changes asked for at them, as stored.
+            operationsNote(
+              parts.map((part) => part.connection),
+              Date.now(),
+              !!terms,
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        },
+      );
     },
+    () => !ran.any && !wrote,
   ).catch((error: unknown) => {
     throw stop.full?.error ?? error;
   });
@@ -220,7 +245,7 @@ function severalAnswer(
     context: scope.context,
     typed: turn.typed,
   });
-  conversation.history = conversation.history.slice(-10);
+  boundHistory(conversation);
   // What waits for the User now, asked in the agent's own words: a
   // proposal at any of them, or the sign-in the task stopped for.
   const question = askAfter(turn, scope.before ?? before(conversation), [

@@ -41,6 +41,8 @@ export function useConversationLifecycle(
     setMessages,
     setLanguage,
     takeLanguage,
+    setSummary,
+    takeSummary,
     setCardError,
     setChatLog,
     setStartingDirect,
@@ -97,6 +99,7 @@ export function useConversationLifecycle(
     setLanguage("en");
     setCardError(undefined);
     setChatLog([]);
+    setSummary(undefined);
     setStartingDirect(undefined);
     setHeldBack({});
     setInstructionsShown({});
@@ -125,6 +128,7 @@ export function useConversationLifecycle(
     setFormer(formerFrom(data.former));
     if (!words) return;
     takeLanguage(data.language);
+    takeSummary(data, true);
     const shown = historyToMessages(data.history);
     setMessages(shown);
     // The Company the last turn was with, still connected.
@@ -232,10 +236,13 @@ export function useConversationLifecycle(
       history?: unknown;
       log?: unknown;
       language?: unknown;
+      summary?: unknown;
     },
     said: Message[] = [],
   ) {
     takeLanguage(data.language);
+    // What Iris remembers: a whole view of the conversation says it.
+    takeSummary(data, Array.isArray(data.log));
     if (Array.isArray(data.connections)) {
       const views = data.connections as Array<{ origin: string }>;
       // A Company just connected is the one the conversation is with now,

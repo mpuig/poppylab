@@ -55,6 +55,7 @@ export function useAccountActions(
     setMessages,
     language,
     takeLanguage,
+    takeSummary,
     setCardError,
     setChatLog,
     addTrace,
@@ -118,6 +119,7 @@ export function useAccountActions(
           ),
         );
         takeLanguage(data.language);
+        takeSummary(data, true);
         setChatLog(keptLines(data.log));
         setFormer(formerFrom(data.former));
         // A read the User asked for goes on by itself: the agent said

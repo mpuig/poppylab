@@ -541,6 +541,21 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
+              30 November 2026, later: a long conversation keeps what the User
+              said early on. Once its earlier messages no longer go to the model
+              word for word, the agent keeps a summary of them, written by the
+              conversation&apos;s own model, and the conversation&apos;s state
+              has <code>summary</code> (<code>text</code>, <code>through</code>,
+              how many of the User&apos;s earlier requests it covers, and{" "}
+              <code>at</code>), absent until there is one. Show it where the
+              User can see what the agent remembers. It may be incomplete and
+              never says whether a change was made: the proposals do. A message
+              that says to forget what came before (&quot;forget everything
+              before&quot;, &quot;olvida lo anterior&quot;) clears it, with no
+              model asked; the messages stay. A change of it with no message of
+              its own comes as <code>messages.replaced</code>.
+            </p>
+            <p>
               30 November 2026: when a Company stops taking the sign-in during a
               turn (revoked, expired, or asked for again), the message is
               answered 200, no longer 401 <code>account_unavailable</code>: the

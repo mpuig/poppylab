@@ -10,6 +10,7 @@ import { companyRef, originOf, type CompanyRef } from "./connections";
 import { directState } from "./direct-state";
 import { languageOf } from "./language";
 import { shownLog } from "./inspector-log";
+import { summaryView } from "./session-memory";
 import { espiAuthorizationTarget, type Connection, type Run } from "./runtime";
 import { shownOperations, type ShownOperation } from "./shown-operation";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -114,6 +115,9 @@ export const wordsView = (run: Run) => ({
   log: shownLog(run),
   // The language the conversation goes on in, for the page's own lines.
   language: languageOf(run),
+  // What the model remembers of the earlier part, for the Inspector:
+  // none when there is no summary it can be sent.
+  ...(summaryView(run) ? { summary: summaryView(run)! } : {}),
 });
 
 /**

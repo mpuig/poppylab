@@ -440,6 +440,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "The $88.00 change at Lantern Noodle Bar a expiré, donc rien n'a été approuvé. Redemandez la modification pour recevoir de nouvelles conditions.",
     },
   ],
+  "forgotEarlier": [
+    {
+      "ca": "Fet. He oblidat el que hem parlat abans i no ho faré servir d'ara endavant. Continua a la pàgina, i el que espera la teva resposta continua esperant.",
+      "en": "Done. I've forgotten what we said before this, and I won't use it from now on. It's still on the page, and anything waiting for you still waits.",
+      "es": "Hecho. He olvidado lo que hablamos antes y no lo usaré a partir de ahora. Sigue en la página, y lo que espera tu respuesta sigue esperando.",
+      "fr": "C'est fait. J'ai oublié ce qui précède et je ne m'en servirai plus. Cela reste sur la page, et ce qui attend votre réponse attend toujours.",
+    },
+  ],
   "freeModel": [
     {
       "ca": "El model gratuït només funciona al lloc publicat, així que aquest torn ha anat en mode demo, amb exemples guiats.",

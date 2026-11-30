@@ -94,6 +94,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     messages: s.messages,
     cardError: s.cardError,
     chatLog: s.chatLog,
+    summary: s.summary,
     sending: s.sending,
     busy: s.busy,
     /** The grant lets Iris propose changes there, not only read. */

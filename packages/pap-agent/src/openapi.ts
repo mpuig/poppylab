@@ -608,6 +608,19 @@ function buildSchemas(): Record<string, Schema> {
           ref("Proposal"),
           "All proposals raised in this conversation.",
         ),
+        summary: object(
+          {
+            text: str(
+              "The summary, in the model's words: what the user is trying to do, their constraints and preferences in their own words, open threads, and facts they gave.",
+            ),
+            through: int(
+              "How many of the user's earlier requests it covers, counted from the start of the conversation.",
+            ),
+            at: int("When it was last written, as a Unix timestamp (ms)."),
+          },
+          ["text", "through", "at"],
+          "What the agent remembers of the conversation's earlier part, once the model no longer gets those messages word for word: a summary the conversation's own model wrote from the user's words and the agent's answers. Absent until there is one. It may be incomplete, and it never says whether a change was made: `proposals` do. Show it so the user can see what the agent remembers. Sending a message that says to forget what came before (\"forget everything before\", \"olvida lo anterior\") clears it, and so does a new conversation.",
+        ),
       },
       ["id", "active", "companies", "removed", "messages", "proposals"],
       "Complete snapshot of a conversation, its connected Companies, transcript, and proposals.",

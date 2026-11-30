@@ -233,6 +233,7 @@ export function Workspace() {
             companies={p.companies}
             former={p.former}
             chatLog={p.chatLog}
+            summary={p.summary}
             failedTrace={p.failedTrace}
             companyUrl={p.companyUrl}
           />

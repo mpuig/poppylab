@@ -261,6 +261,39 @@ export type Turn = {
   content: string;
   company?: string;
   accounts?: string[];
+  /**
+   * How an approval ended, in the Company's words (`recordOutcome`): the
+   * model is told, and the conversation's summary never takes it in. The
+   * operations note says what was done.
+   */
+  outcome?: true;
+  /** Iris's line about a Direct Conversation (§8.10), never summarized. */
+  direct?: true;
+  /** The conversation's summary, as the model is sent it (`session-memory.ts`). */
+  summary?: true;
+};
+/**
+ * What the model remembers of the turns that no longer go to it word for
+ * word (`session-memory.ts`): a summary the conversation's model wrote
+ * from the User's words and the agent's answers, updated each time more
+ * turns fall out. Never authoritative about what was done.
+ */
+export type SessionSummary = {
+  text: string;
+  /** How many of the conversation's earlier requests it covers, from its start. */
+  through: number;
+  /** When it was last written, in milliseconds. */
+  at: number;
+  /** The origins of the Companies whose turns it covers. */
+  companies: string[];
+  /** The origins of the Companies whose accounts could be in it. */
+  accounts: string[];
+  /**
+   * For each of `accounts`, Iris's name for the account signed in there
+   * when the summary took in its turns (`Connection.companyAccount`): it
+   * is sent only while each is still the one signed in.
+   */
+  held: Record<string, string | undefined>;
 };
 /**
  * A Company the conversation was connected to and no longer is. Its name
@@ -295,9 +328,15 @@ export type Run = {
   connections: Connection[];
   /** The Companies that were removed from the conversation. */
   former?: FormerConnection[];
-  history: Turn[];
   /**
-   * What the page shows: `history` is cut to the model's last ten turns,
+   * The model's turns, the newest of the conversation: within a budget of
+   * tokens, with the earlier ones in `summary` (`session-memory.ts`).
+   */
+  history: Turn[];
+  /** What the model remembers of the turns before `history`. */
+  summary?: SessionSummary;
+  /**
+   * What the page shows: `history` keeps the model's newest turns,
    * this keeps the conversation, with the Company content and each
    * answer's label, steps and data that the model is never sent. It resets
    * wherever `history` does. Each entry says which Company it came from.

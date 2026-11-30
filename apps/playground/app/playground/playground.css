@@ -809,7 +809,8 @@ summary::before {
 details[open] > summary::before {
   transform: rotate(90deg);
 }
-.raw-document pre {
+.raw-document pre,
+.memory-summary {
   font: 12px/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

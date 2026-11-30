@@ -9,9 +9,34 @@ export class ModelRequestError extends Error {
 }
 
 /**
+ * Words providers use when a request's messages are longer than the
+ * model's context: OpenAI's `context_length_exceeded`, Anthropic's
+ * "prompt is too long", Gemini's "input token count … exceeds the
+ * maximum", and the like. Read only to classify the error; never shown.
+ */
+const CONTEXT_TOO_LONG =
+  /context[_ ](?:length|window)|maximum context|prompt is too long|input is too long|too many (?:input )?tokens|input token count.{0,80}exceeds|exceeds? (?:the )?(?:model'?s? )?(?:maximum )?(?:context|token limit)/i;
+
+/** The provider refused the request as longer than the model's context. */
+const tooLong = (chain: Array<Record<string, unknown>>) =>
+  chain.some(
+    (item) =>
+      [400, 413, 422].includes(item.statusCode as number) &&
+      CONTEXT_TOO_LONG.test(
+        `${String(item.message ?? "")} ${String(item.responseBody ?? "")}`,
+      ),
+  );
+
+/** What a request too long for the model's context is answered. */
+const CONTEXT_ERROR =
+  "This conversation is too long for the selected model, even with its earlier part summarized. Start a new conversation, or choose a model with a larger context.";
+
+/**
  * Never expose provider messages, request headers, URLs, or response
  * bodies. The free model (`workers-ai`) has no key or account of the
  * visitor's to check, so its errors say only what the visitor can do.
+ * A request longer than the model's context is `provider_context`: the
+ * agent summarizes the conversation's earlier part and asks once more.
  */
 export function modelError(
   error: unknown,
@@ -68,6 +93,8 @@ export function modelError(
       "provider_model",
       "The LLM model or endpoint was not found (HTTP 404). Check the model name, base URL, and model access for your account.",
     );
+  if (tooLong(chain))
+    return new ModelRequestError("provider_context", CONTEXT_ERROR);
   if (status === 400 || status === 422)
     return new ModelRequestError(
       "provider_request",
@@ -101,6 +128,8 @@ function freeModelError(error: unknown): ModelRequestError {
     depth++, current = (current as { cause?: unknown }).cause
   )
     chain.push(current as Record<string, unknown>);
+  if (tooLong(chain))
+    return new ModelRequestError("provider_context", CONTEXT_ERROR);
   if (chain.some((item) => item.statusCode === 429))
     return new ModelRequestError(
       "provider_quota",

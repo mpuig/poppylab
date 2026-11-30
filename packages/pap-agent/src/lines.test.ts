@@ -75,6 +75,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   resumeNoLonger: [{ request: "my orders" }],
   resumeReading: [{ ...lantern, request: "my orders" }],
   acknowledged: [{ thanks: true }, { thanks: false }],
+  forgotEarlier: [{}],
   correctionAsk: [{ ...what, request: "only this week" }],
   correctionKept: [what],
   restNotAsked: [{ request: "only this week" }],
