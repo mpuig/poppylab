@@ -541,6 +541,22 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
+              30 November 2026: when a Company stops taking the sign-in during a
+              turn (revoked, expired, or asked for again), the message is
+              answered 200, no longer 401 <code>account_unavailable</code>: the
+              agent&apos;s last message asks to sign in again, with a{" "}
+              <code>signin</code> choice, and the request waits to go on once
+              the User has. The result has <code>replaced</code>, the
+              Company&apos;s <code>accessLost</code>, and the inbox lists that
+              ask once. A <code>signin</code> answer can carry{" "}
+              <code>scopes</code>, the exact permissions the sign-in asks for;
+              send it back as it came. The inbox says what a sign-in ask is for:
+              access to those permissions, change permission, a sign-in, or a
+              sign-in again. A proposal can carry <code>labels</code>, the
+              Company&apos;s own names for fields of its <code>terms</code>, to
+              label them with.
+            </p>
+            <p>
               29 November 2026, later still:{" "}
               {ref("listCompanies", "GET /companies")} lists the Companies the
               deployment offers by name. Which ones it offers is now the
