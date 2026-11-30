@@ -3154,7 +3154,7 @@
           "label",
           "answer"
         ],
-        "description": "A quick-reply button attached to an agent message. Render `label` and submit `answer` verbatim. The user may also answer the question in words with `sendMessage` (\"yes\", \"no\", \"approve the Lantern one\"), in English, Spanish, Catalan or French: the agent's code, never a model, reads a short answer to the question just asked, and any other message drops the question. A message with a question mark is never an answer. A decision in so many words on a waiting proposal is read with no question open too, but approves only a revision the user was shown; other terms are shown and asked about first."
+        "description": "A quick-reply button attached to an agent message. Render `label` and submit `answer` verbatim. The user may also answer the question in words with `sendMessage` (\"yes\", \"no\", \"approve the Lantern one\"), in English, Spanish, Catalan or French: the agent's code, never a model, reads a short answer to the question just asked, and any other message drops the question. A message with a question mark is never an answer. A yes approves only the terms the agent's last message asked about. With no such question open, a decline in so many words still counts, but an approval, in so many words or a bare \"yes\", approves nothing: the agent shows the terms and asks once, and a yes to that approves them."
       },
       "AgentStep": {
         "type": "object",

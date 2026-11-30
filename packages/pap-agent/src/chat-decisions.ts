@@ -32,7 +32,7 @@ import { operationAccounts } from "./operation-store";
 import type { Connection, Operation, Run } from "./runtime";
 import type { ShownOperation } from "./shown-operation";
 import { recordAsked, recordOutcome } from "./transcript";
-import { readApproval } from "./typed-answers";
+import { approvalUnasked, readApproval } from "./typed-answers";
 import type { Caller } from "./web";
 import {
   quoted,
@@ -210,9 +210,21 @@ function decisionTargets(
 }
 
 /**
+ * Whether the agent's last words asked the User something ("¿Te añado
+ * una ración?"): a reply to them is the model's to read, which asked it.
+ */
+export function endedAsking(run: Run) {
+  const last = run.transcript?.at(-1);
+  return last?.role === "assistant" && /[?？¿]/.test(last.content);
+}
+
+/**
  * The User's words as a decision on a proposal: on the ones the open
  * question named, or, with none open, on every one that waits, when the
- * words decide in so many words and point at one (`readApproval`).
+ * words decide in so many words and point at one (`readApproval`), or
+ * are a bare yes after words of the agent's that asked nothing
+ * (`approvalUnasked`). With no question open, an approval is only ever
+ * asked about (`onDecision`).
  */
 export function typedDecision(
   run: Run,
@@ -225,38 +237,14 @@ export function typedDecision(
     waitingProposals(run).map(({ connection, op }) => refOf(connection, op));
   if (!refs.length) return undefined;
   const targets = decisionTargets(run, refs, catalog);
-  const read = readApproval(
-    written,
-    targets.map((t) => t.named),
-    open ? !!open.which : refs.length > 1,
-    { unasked: !open },
-  );
+  const named = targets.map((t) => t.named);
+  const which = open ? !!open.which : refs.length > 1;
+  const read =
+    readApproval(written, named, which, { unasked: !open }) ??
+    (open || endedAsking(run)
+      ? undefined
+      : approvalUnasked(written, named, which));
   return read ? { read, targets, refs, unasked: !open } : undefined;
-}
-
-/**
- * Whether the User was shown this revision of a proposal: a question of
- * the agent's brought its card, or asked about it with its buttons. Only
- * a revision they saw can be approved in words with no question open
- * (Operations v3 §5: the terms are shown before an approval).
- */
-function shownToUser(run: Run, ref: ProposalRef) {
-  const same = (r: unknown) =>
-    !!r &&
-    typeof r === "object" &&
-    "company" in r &&
-    "proposal" in r &&
-    "revision" in r &&
-    originOf({ url: String(r.company) }) === originOf({ url: ref.company }) &&
-    r.proposal === ref.proposal &&
-    r.revision === ref.revision;
-  return (run.transcript ?? []).some(
-    (entry) =>
-      entry.proposals?.some(same) ||
-      entry.choices?.some((c) =>
-        same("approve" in c.answer ? c.answer.approve : undefined),
-      ),
-  );
 }
 
 /** What a decision read from the User's words does. */
@@ -272,16 +260,18 @@ export async function onDecision(
   said: string,
 ): Promise<Answered> {
   const run = turn.conversation;
-  // An approval, with no question open, of terms the User never saw:
-  // they are shown now, and asked about, and nothing is approved.
+  // An approval with no question open: the agent's last words didn't put
+  // these terms to the User, or the User spoke of something since ("solo
+  // dos piezas"), so a yes may not be to them. They are shown now, with
+  // their card, and asked about once; nothing is approved until a yes to
+  // that question (Operations v3 §5: an approval is of the terms shown).
   const target = "decision" in read ? targets[read.picked] : undefined;
   if (
     unasked &&
     target?.connection &&
     target.op &&
     "decision" in read &&
-    read.decision === "approve" &&
-    !shownToUser(run, target.ref)
+    read.decision === "approve"
   ) {
     const { connection, op } = target;
     const question = askApproval(

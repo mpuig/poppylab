@@ -51,6 +51,7 @@ import type { Caller } from "./web";
 import {
   askApproval,
   decide,
+  endedAsking,
   keyOf,
   live,
   onDecision,
@@ -246,7 +247,9 @@ export async function answerQuestion(
   if (outcome && unknownOutcomes(run).length)
     return settleInWords(turn, caller, outcome, said);
   // A decision in so many words on a proposal that waits, with no
-  // question about it open: read the same way, before any model.
+  // question about it open, or a bare yes after words that asked
+  // nothing: read the same way, before any model. An approval read so is
+  // only asked about, once, naming the terms (`onDecision`).
   const read = typedDecision(run, undefined, written, turn.catalog);
   if (read) return onDecision(turn, caller, read, said);
   // "ok", "gracias": with nothing waiting and no question just asked,
@@ -272,9 +275,7 @@ function acknowledged(run: Run, open: Asking | undefined, written: string) {
   if (run.connections.some((c) => c.resume)) return undefined;
   // A question anywhere in the agent's last words ("¿Lo miro? Dime cuál.")
   // is answered by the model, which asked it.
-  const last = run.transcript?.at(-1);
-  if (last?.role === "assistant" && /[?？¿]/.test(last.content))
-    return undefined;
+  if (endedAsking(run)) return undefined;
   return acknowledgement(written);
 }
 

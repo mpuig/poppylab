@@ -21,6 +21,15 @@ export const unchangedResult = () => ({
 });
 
 /**
+ * What the model is told with terms that wait for the User. The agent's
+ * own question about them follows its answer, so a question of the
+ * model's in the same answer would be a second one, and the User's reply
+ * could be to either: the model asks first, or asks nothing.
+ */
+export const APPROVAL_NOTE =
+  "Nothing was done. The agent asks the user right after your answer whether to approve these exact terms; your words can't approve it. Ask the user nothing in this answer, so their reply is to that question.";
+
+/**
  * Validates and stores an operation from approval_required (Operations v3).
  * One whose approval was sent with an unknown outcome is returned as stored,
  * still `uncertain`: callers tell the model that with `outcomeUnknown`.

@@ -12,6 +12,7 @@ import type { Nameable } from "@poppy-lab/pap-agent/company-names";
 import { connectCommand } from "@poppy-lab/pap-agent/connect-command";
 import {
   acknowledgement,
+  approvalUnasked,
   readApproval,
   SAYS_YES,
   yesOrNo,
@@ -158,19 +159,20 @@ export function typedWithoutModel(
   if (command && (!("rest" in command) || !command.rest)) return true;
   const choices = openQuestion(known.messages);
   if (!choices) {
-    // A decision in so many words on a proposal that waits, or a thanks
-    // with nothing waiting and no question just asked.
-    const waiting = waitingNamed(known.companies);
-    if (waiting.length)
-      return (
-        readApproval(text, waiting, waiting.length > 1, { unasked: true }) !==
-        undefined
-      );
+    // A decision in so many words on a proposal that waits, a bare yes
+    // to one after words that asked nothing (asked about, never acted
+    // on), or a thanks with nothing waiting and no question just asked.
     const last = known.messages.at(-1);
-    return (
-      acknowledgement(text) !== undefined &&
-      !(last && "text" in last && /[?？¿]/.test(last.text ?? ""))
-    );
+    const asking = !!last && "text" in last && /[?？¿]/.test(last.text ?? "");
+    const waiting = waitingNamed(known.companies);
+    if (waiting.length) {
+      const which = waiting.length > 1;
+      return (
+        readApproval(text, waiting, which, { unasked: true }) !== undefined ||
+        (!asking && approvalUnasked(text, waiting, which) !== undefined)
+      );
+    }
+    return acknowledgement(text) !== undefined && !asking;
   }
   const proposals = asked(choices, known.companies);
   if (proposals.length) {

@@ -3,6 +3,7 @@ import { typedAnswer } from "./company-commands";
 import { DEMO_EXAMPLES } from "./demo-examples";
 import {
   acknowledgement,
+  approvalUnasked,
   readApproval,
   SAYS_YES,
   saysOutcome,
@@ -656,4 +657,24 @@ describe("what a typed decision never is (security review of #37)", () => {
       expect(yesOrNo(text)).toBeUndefined();
     },
   );
+
+  it("reads a yes with no question open only as one to ask about, and never a no", () => {
+    for (const yes of ["sí", "ok", "dale", "yes", "d'acord", "oui"])
+      expect(approvalUnasked(yes, [transfer])).toEqual({
+        decision: "approve",
+        picked: 0,
+      });
+    expect(approvalUnasked("yes", [delivery, transfer], true)).toEqual({
+      unclear: "approve",
+    });
+    for (const text of [
+      "no",
+      "no, only this week",
+      "no solo esta semana",
+      "ok?",
+      "solo dos piezas",
+      "mejor una ración",
+    ])
+      expect(approvalUnasked(text, [transfer])).toBeUndefined();
+  });
 });

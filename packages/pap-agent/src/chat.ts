@@ -65,6 +65,7 @@ import { conversationEnded, overBudget } from "./limits";
 import { operationsNote, operationTermsTool } from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
+import { declineTool } from "./decline-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -842,6 +843,10 @@ async function modelReply(
   const outcome = questionOpen
     ? undefined
     : outcomeTool(turn, caller, use.lines);
+  // Terms that waited when the User wrote, which their words may no
+  // longer want: offered even when the agent's question about them was
+  // open, since words that answered it never reach a model.
+  const decline = declineTool(turn, connection, caller, use.lines);
   const companyName = connection.company!.document.organization.name;
   scope.stage = "provider";
   // The model is sent the last turns of the whole conversation, so what
@@ -895,6 +900,7 @@ async function modelReply(
       ...recorded,
       ...(companies ? { connect_company: companiesTool(turn, companies) } : {}),
       ...(outcome ? { record_outcome: outcome } : {}),
+      ...(decline ? { decline_proposal: decline } : {}),
       ...(terms ? { operation_terms: terms } : {}),
       // What only the User can give at this Company, asked by Iris.
       ...(signsIn(connection)

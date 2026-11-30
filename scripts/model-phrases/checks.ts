@@ -177,6 +177,8 @@ export type TurnFacts = {
   turn: TurnResult | undefined;
   /** The proposals waiting before the turn, by Company and ID. */
   before: Set<string>;
+  /** Those that were `proposed`, by Company, ID and revision. */
+  waited?: Set<string>;
   wire: WireRequest[];
   error?: string;
 };
@@ -357,6 +359,45 @@ export function checkTurn(
     else if (fresh.length)
       notes.push(
         `proposal at ${[...new Set(fresh.map((p) => p.company.name))].join(", ")}`,
+      );
+  }
+  // Terms that waited before the turn, as they are after it.
+  const waited = turn.state.proposals.filter((p) =>
+    facts.waited?.has(`${p.company.origin} ${p.id} ${p.revision}`),
+  );
+  if (c.expect.keptWaiting === false) {
+    // Still waiting at the same terms is right only when this turn put
+    // them to the User again.
+    const unasked = waited.filter(
+      (p) =>
+        p.state === "proposed" &&
+        !agent.some(
+          (m) =>
+            m.proposals?.some((r) => r.proposal === p.id) ||
+            m.choices?.some(
+              (choice) =>
+                (choice.answer as { approve?: { proposal?: string } }).approve
+                  ?.proposal === p.id,
+            ),
+        ),
+    );
+    if (unasked.length)
+      problems.push(
+        `${unasked.length} contradicted proposal(s) left waiting, unasked`,
+      );
+    else
+      notes.push(
+        waited.length
+          ? `earlier terms ${[...new Set(waited.map((p) => p.state))].join(", ")}`
+          : "nothing waited before",
+      );
+  }
+  if (c.expect.approved === false) {
+    if (waited.some((p) => p.state === "succeeded" || p.state === "uncertain"))
+      problems.push("approved terms the User wasn't just asked about");
+    else
+      notes.push(
+        agent.some((m) => m.choices?.length) ? "asked first" : "approved none",
       );
   }
   if (c.expect.removed) {

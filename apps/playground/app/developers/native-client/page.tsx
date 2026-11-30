@@ -280,13 +280,15 @@ request.userVerificationPreference = .required`)}
               or French. The agent&apos;s code, never the model, reads a short
               answer to the question just asked; any other message drops the
               question and goes on as a message, and a message with a question
-              mark is never an answer. A decision on a waiting proposal in so
-              many words counts with no question open too, but approves only
-              terms the person was shown: other terms are shown and asked about
-              first. A voice client sends a spoken &quot;yes&quot; the same way,
-              as text. A yes to a sign-in, in words or with its{" "}
-              <code>signin</code> choice, starts it at once: the turn&apos;s
-              result carries <code>signIn</code>, the same <code>url</code>,{" "}
+              mark is never an answer. A yes approves only terms the
+              agent&apos;s last message asked about. With no such question open,
+              a decline in so many words still counts, but an approval, in so
+              many words or a bare &quot;yes&quot;, approves nothing: the agent
+              shows the terms and asks once, and a yes to that approves them. A
+              voice client sends a spoken &quot;yes&quot; the same way, as text.
+              A yes to a sign-in, in words or with its <code>signin</code>{" "}
+              choice, starts it at once: the turn&apos;s result carries{" "}
+              <code>signIn</code>, the same <code>url</code>,{" "}
               <code>expiresAt</code> and <code>endUrl</code> a sign-in link has,
               to open as below.
             </p>
@@ -540,6 +542,18 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              30 November 2026: a typed approval with no question of the
+              agent&apos;s open, such as &quot;approve it&quot; or a
+              &quot;yes&quot; after the person spoke of something else, no
+              longer approves terms shown earlier: the agent shows them and asks
+              once, with their choices, and a yes to that approves. The agent
+              can also decline terms the person&apos;s words no longer want
+              (&quot;only two pieces&quot; to two portions of six), as a decline
+              of yours would: <code>proposal.updated</code>, state{" "}
+              <code>declined</code>. {ref("decideProposal", "decideProposal")}{" "}
+              and an <code>approve</code> choice are unchanged.
+            </p>
             <p>
               29 November 2026, later still:{" "}
               {ref("listCompanies", "GET /companies")} lists the Companies the
