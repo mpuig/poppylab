@@ -442,6 +442,20 @@ const CONNECT_VERBS = `connect conecta conectate conectame conectar conectarte
   ajoute ajouter anade anadir agrega agregar`
   .split(/\s+/)
   .filter(Boolean);
+/**
+ * Other real verbs, in each language, as near a connect word as a slip:
+ * "contacta con Harborline" asks to contact it, never to connect it. A
+ * word here is never read as a slip of one above.
+ */
+const NOT_CONNECT: Record<"en" | "es" | "ca" | "fr", string> = {
+  en: "contact contacts correct collect connote convert",
+  es: "contacta contactar contactame contesta contestar contestame comenta comentar conoce conocer",
+  ca: "contacta contactar contactam contesta contestar comenta comentar coneix",
+  fr: "contacte contacter conteste contester commente commenter ajuste ajuster",
+};
+const OTHER_VERBS = new Set(
+  Object.values(NOT_CONNECT).flatMap((list) => list.split(" ")),
+);
 /** The words that may come between such a verb and the name. */
 const CONNECT_LINKS = "with to con a amb avec me te moi toi".split(" ");
 
@@ -463,7 +477,11 @@ const within = (word: string, list: readonly string[], most: number) =>
  */
 function slipped(text: string, known: Known): ConnectCommand | undefined {
   const [verb = "", ...after] = plain(tidy(text)).split(" ").filter(Boolean);
-  if (verb.length < 5 || !within(verb, CONNECT_VERBS, verb.length >= 8 ? 2 : 1))
+  if (
+    verb.length < 5 ||
+    OTHER_VERBS.has(verb) ||
+    !within(verb, CONNECT_VERBS, verb.length >= 8 ? 2 : 1)
+  )
     return undefined;
   let words = after;
   while (words.length > 1 && within(words[0]!, CONNECT_LINKS, 1))

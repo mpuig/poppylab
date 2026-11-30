@@ -229,6 +229,34 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
     ).not.toHaveProperty("near");
   });
 
+  it.each([
+    // Another real verb, near a connect word: never a slip of one.
+    ["en", "contact Harborline"],
+    ["en", "correct Harborline"],
+    ["en", "collect Fernwick"],
+    ["es", "contacta con Harborline"],
+    ["es", "contactar con Harborline"],
+    ["es", "contesta a Fernwick"],
+    ["es", "contestar a Fernwick"],
+    ["es", "comenta a Lantern"],
+    ["ca", "contacta amb Harborline"],
+    ["ca", "contactar amb Harborline"],
+    ["ca", "contesta a Fernwick"],
+    ["ca", "comenta a Lantern"],
+    ["fr", "contacte Harborline"],
+    ["fr", "contacter Harborline"],
+    ["fr", "conteste Fernwick"],
+    ["fr", "commente Lantern"],
+    ["fr", "ajuste Fernwick"],
+  ])(
+    "(%s) reads %j as another verb, not a connect slip",
+    (_language, message) => {
+      expect(
+        connectCommand(message, { connected: [], catalog: lab }) ?? {},
+      ).not.toHaveProperty("near");
+    },
+  );
+
   it("asks nothing about a Company already connected", () => {
     expect(
       connectCommand("conectate cn junipr", { connected, catalog: lab }),
