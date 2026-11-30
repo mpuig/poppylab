@@ -270,15 +270,33 @@ describe("the page's chat, streamed", () => {
     expect(asked.slice(1).every((a) => a.stream === undefined)).toBe(true);
   });
 
-  it("answers a turn refused before it said anything with its own status", async () => {
-    // A conversation past its 20 turns: refused before the model.
+  it("goes on answering a conversation however many turns it had", async () => {
+    // One conversation can go on for months: no count of turns ends it.
     id = `run_streaming_${String(++count).padStart(6, "0")}`;
     await seedRun("s".repeat(43), id, {
       protocol: "1.0",
       visitor: "",
       expires: Date.now() + 3600000,
-      calls: 20,
+      calls: 500,
       busy: false,
+      history: [],
+      connections: [connected(shop, "Juniper Market")],
+    });
+    const response = await page("What do you sell?", "application/json");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ text: ANSWER, mode: "free" });
+  });
+
+  it("answers a turn refused before it said anything with its own status", async () => {
+    // A conversation another request is answering: refused before the model.
+    id = `run_streaming_${String(++count).padStart(6, "0")}`;
+    await seedRun("s".repeat(43), id, {
+      protocol: "1.0",
+      visitor: "",
+      expires: Date.now() + 3600000,
+      calls: 0,
+      busy: true,
+      busyUntil: Date.now() + 60000,
       history: [],
       connections: [connected(shop, "Juniper Market")],
     });

@@ -331,7 +331,12 @@ export type Run = {
   /** While `busy`, the lock lapses after this time (a crashed request). */
   busyUntil?: number;
   expires: number;
-  /** The conversation's turns with Iris, whichever Company they went to. */
+  /**
+   * How many turns the conversation has had with Iris, whichever Company
+   * they went to. A count only: one conversation can go on for months, so
+   * no number of turns ends it. Its size is bounded by the transcript's
+   * and the run's own limits and its model context by session memory.
+   */
   calls: number;
   busy: boolean;
   /** One per Company, in the order they were connected. */
