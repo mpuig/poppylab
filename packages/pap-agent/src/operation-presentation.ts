@@ -222,14 +222,21 @@ export function termDifferences(op: ReviewOperation): TermDifference[] {
     );
   for (const key of Object.keys(t)) {
     const side = sides(key);
-    if (
-      !side ||
-      key !== side.from ||
-      !(side.to in t) ||
-      HIDDEN.test(side.name) ||
-      ID_FIELD.test(side.name)
-    )
+    if (!side || HIDDEN.test(side.name) || ID_FIELD.test(side.name)) continue;
+    // Only the after half: a number that comes from nothing.
+    if (key === side.to && side.name && !(side.from in t)) {
+      const after = t[side.to];
+      if (whole(after))
+        add(
+          fieldLabel(side.name),
+          false,
+          0,
+          after,
+          side.name.endsWith("_cents") || side.to.endsWith("_cents"),
+        );
       continue;
+    }
+    if (key !== side.from || !(side.to in t)) continue;
     const before = t[side.from],
       after = t[side.to];
     if (side.name && whole(before) && whole(after))
@@ -241,20 +248,21 @@ export function termDifferences(op: ReviewOperation): TermDifference[] {
         side.name.endsWith("_cents") || side.to.endsWith("_cents"),
       );
     else if (!side.name && isObject(before) && isObject(after))
-      for (const field of Object.keys(before))
+      // A field only one side has goes from or to nothing.
+      for (const field of new Set([
+        ...Object.keys(before),
+        ...Object.keys(after),
+      ])) {
+        const from = before[field] ?? (field in after ? 0 : undefined);
+        const to = after[field] ?? (field in before ? 0 : undefined);
         if (
           !HIDDEN.test(field) &&
           !ID_FIELD.test(field) &&
-          whole(before[field]) &&
-          whole(after[field])
+          whole(from) &&
+          whole(to)
         )
-          add(
-            fieldLabel(field),
-            false,
-            before[field],
-            after[field],
-            field.endsWith("_cents"),
-          );
+          add(fieldLabel(field), false, from, to, field.endsWith("_cents"));
+      }
   }
   return found.slice(0, DIFFERENCE_LIMIT);
 }
@@ -265,7 +273,12 @@ export function differenceText(d: TermDifference) {
   return `${before} → ${after} (${difference})`;
 }
 
-/** A difference's numbers, each written out, the difference signed. */
+/**
+ * A difference's numbers, each written out, the difference signed. Money
+ * as `money` writes it ("$49.00") in every language: the line it goes in
+ * names the change the same way (`proposalName`), and so do the card and
+ * the approval question, so one amount never reads two ways in an answer.
+ */
 export function differenceParts(d: TermDifference) {
   const value = (n: number) =>
     d.currency ? money(n, d.currency) : String(Number(n.toFixed(6)));

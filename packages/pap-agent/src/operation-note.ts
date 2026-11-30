@@ -265,7 +265,7 @@ function computedChanges(op: Operation) {
   return found.length
     ? {
         computed_by_agent: {
-          note: "The agent's own computation from the stored terms, not the Company's words: each item before and after the change, and the difference. Quote these numbers; never work them out again.",
+          note: "The agent's own computation from the approved terms, not from the Company's result and not the Company's words: each item before and after the change, and the difference. Quote these numbers as what the approved terms changed; never work them out again.",
           changes: found.map((d) => ({ item: d.item, ...differenceParts(d) })),
         },
       }

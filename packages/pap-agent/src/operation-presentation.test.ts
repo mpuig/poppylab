@@ -804,6 +804,23 @@ it("works out what a change changed, item by item, so no model subtracts", () =>
       }),
     ).map((d) => [d.item, differenceText(d)]),
   ).toEqual([["Seats", "3 → 1 (−2)"]]);
+  // A field only the terms after the change have is one from nothing.
+  expect(
+    termDifferences(op({ to_bags: 2, to_plan: "plus" })).map(differenceText),
+  ).toEqual(["0 → 2 (+2)"]);
+  expect(
+    termDifferences(
+      op({
+        from: { seats: 2 },
+        to: { seats: 3, bags: 1, fee_cents: 1500 },
+        currency: "USD",
+      }),
+    ).map((d) => [d.item, differenceText(d)]),
+  ).toEqual([
+    ["Seats", "2 → 3 (+1)"],
+    ["Bags", "0 → 1 (+1)"],
+    ["Fee", "$0.00 → $15.00 (+$15.00)"],
+  ]);
   // A basket's line; cents in no known currency say nothing.
   expect(
     termDifferences(
