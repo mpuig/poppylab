@@ -138,7 +138,9 @@ type Question = { system: string; prompt: string };
 const checks = () =>
   choose.mock.calls
     .map(([, question]) => question as Question)
-    .filter((q) => /whether it asks the agent to forget/.test(q.system));
+    .filter((q) =>
+      /wants the agent to forget the earlier conversation/.test(q.system),
+    );
 /** The routing model's answer, and the check's, scripted. */
 let routed = '{"companies": [], "none": true}';
 let forget = '{"forget": true}';
@@ -189,7 +191,7 @@ beforeEach(() => {
   choose
     .mockReset()
     .mockImplementation(async (_provider: string, question: Question) =>
-      /whether it asks the agent to forget/.test(question.system)
+      /wants the agent to forget the earlier conversation/.test(question.system)
         ? forget
         : routed,
     );
@@ -253,10 +255,9 @@ describe("forgetting what came before, in any wording", () => {
     ["ca", "esborra tot el que t'he explicat fins ara"],
     ["fr", "efface de ta mémoire ce qu'on s'est dit jusqu'ici"],
   ])(
-    "clears the summary, the turns, the waiting request and the question, with several Companies connected (%s)",
+    "clears the summary, the turns and the waiting request, with several Companies connected (%s)",
     async (_language, words) => {
       const run = await conversation([bank, food]);
-      run.asking = { retry: { asked: "my balance" } };
       calls("Done: I've forgotten what we said.", ["forget_earlier", {}]);
       const { answer } = await say(words);
       expect(answer).toMatchObject({ mode: "own", summary: null });
@@ -308,6 +309,61 @@ describe("forgetting what came before, in any wording", () => {
     expect(answer.trace).not.toContain(
       "Session memory: cleared at the user's request · the model starts again from the next message",
     );
+  });
+
+  it.each([
+    ["es", "olvídalo, no hace falta"],
+    ["en", "forget it, not needed"],
+    ["ca", "oblida-ho, no cal"],
+    ["fr", "oublie ça, pas besoin"],
+  ])(
+    "answers an open offer with a dismissal, and forgets nothing (%s)",
+    async (_language, words) => {
+      const run = await conversation([bank, food]);
+      // Iris asked whether to connect Juniper Market.
+      run.asking = {
+        connect: {
+          company: "http://juniper.localhost:4100",
+          name: "Juniper Market",
+          asked: "",
+        },
+      };
+      // A model that would forget if it could, and a check that says yes.
+      let offered = false;
+      model.mockImplementation(
+        async (_p: string, _t: unknown, tools: Record<string, ApiTool>) => {
+          if (tools.forget_earlier) {
+            offered = true;
+            await tools.forget_earlier.execute({});
+          }
+          return "Vale.";
+        },
+      );
+      const { status } = await say(words);
+      expect(status).toBe(200);
+      expect(offered).toBe(false);
+      expect(checks()).toEqual([]);
+      // The offer is answered: nothing connected, no question left open.
+      expect(run.asking).toBeUndefined();
+      expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
+      // And nothing of the conversation was forgotten.
+      expect(run.summary).toBeDefined();
+      expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
+    },
+  );
+
+  it("asks the check whether the earlier conversation is to go, not the thing just offered", async () => {
+    const run = await conversation([food]);
+    forget = '{"forget": false}';
+    calls("Okay.", ["forget_earlier", {}]);
+    await say("never mind that, let's leave it");
+    expect(checks()[0]!.system).toContain(
+      "whether the user wants the agent to forget the earlier conversation itself, what was said before this message",
+    );
+    expect(checks()[0]!.system).toContain(
+      'Dropping or cancelling the thing just offered or asked about ("forget it", "never mind", "leave it")',
+    );
+    expect(run.summary).toBeDefined();
   });
 
   it("is never offered for a button's label", async () => {

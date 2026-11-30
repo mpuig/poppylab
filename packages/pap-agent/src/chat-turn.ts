@@ -118,6 +118,12 @@ export type HeldTurn = {
    */
   written?: string;
   /**
+   * A question of Iris's was open when the message came: the message is
+   * its answer first ("olvídalo" to an offer drops the offer), so it
+   * never asks Iris to forget the conversation (`forget-tool.ts`).
+   */
+  questionOpen?: boolean;
+  /**
    * The language the User's message this turn reads clearly as, when it
    * does (`noteLanguage`): what the model is told to answer in.
    */

@@ -517,6 +517,7 @@ async function reply(
       message,
       // The User's own words, typed: never a button's label.
       ...(pressed || direct ? {} : { written: request.written }),
+      ...(open ? { questionOpen: true } : {}),
       ...(latest ? { latest } : {}),
       asked: message,
       typed: undefined,
