@@ -69,6 +69,8 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  *   chat route takes no others.
  * - `approve`, `decline`: the User's decision on the proposal the agent
  *   asked about, at that exact revision (`chat-decisions.ts`).
+ * - `wait`: leave that proposal waiting, at that revision: the answer to
+ *   the agent asking whether to withdraw it (`askWithdrawal`).
  * - `signin`: open this Company's sign-in. Only the User's browser or app
  *   can open it, so a channel carries it out itself (the page opens the
  *   Company's tab); sent to the chat, it is answered with the same button.
@@ -91,6 +93,7 @@ export type Answer =
   | { message: string }
   | { approve: ProposalRef }
   | { decline: ProposalRef }
+  | { wait: ProposalRef }
   | {
       signin: {
         company: string;
@@ -183,7 +186,7 @@ export function readAnswer(value: unknown): Answer | undefined {
     one && typeof one === "object" && !Array.isArray(one)
       ? (one as Record<string, unknown>)
       : undefined;
-  if (kind === "approve" || kind === "decline") {
+  if (kind === "approve" || kind === "decline" || kind === "wait") {
     const ref = fields(named);
     const short = (one: unknown): one is string =>
       typeof one === "string" && !!one && one.length <= 256;
@@ -200,7 +203,11 @@ export function readAnswer(value: unknown): Answer | undefined {
       proposal: ref.proposal,
       revision: ref.revision,
     };
-    return kind === "approve" ? { approve: proposal } : { decline: proposal };
+    return kind === "approve"
+      ? { approve: proposal }
+      : kind === "decline"
+        ? { decline: proposal }
+        : { wait: proposal };
   }
   if (kind === "signin") {
     const asked = fields(named);
@@ -339,6 +346,7 @@ export function answerLabel(
           : say(language, "thisChange"),
     });
   }
+  if ("wait" in answer) return say(language, "waitButton");
   if ("signin" in answer) {
     // What the consent is for, by what the User has there now: a sign-in,
     // a sign-in again, change permission, or more access.

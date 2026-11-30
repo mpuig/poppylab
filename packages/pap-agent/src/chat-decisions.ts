@@ -199,6 +199,71 @@ export function askApproval(
 }
 
 /**
+ * Asks whether to withdraw terms the model would have declined with no
+ * new terms in their place (`decline-tool.ts`), naming them, with their
+ * card, a choice to decline and one to keep them. A yes declines them as
+ * the User's own decline, a no keeps them (`keepWaiting`), and any other
+ * message leaves them waiting (`Asking`'s `correction`, with no `rest`).
+ */
+export function askWithdrawal(
+  run: Run,
+  { connection, op }: { connection: Connection; op: Operation },
+  catalog: readonly Nameable[],
+): Question {
+  const language = languageOf(run);
+  const text = say(language, "withdrawAsk", {
+    what: proposalName(op, companyName(connection), language),
+  });
+  const ref = refOf(connection, op);
+  const question = {
+    text,
+    spoken: spokenText(text, language),
+    choices: [
+      choice(run, { decline: ref }, catalog),
+      choice(run, { wait: ref }, catalog),
+    ],
+    proposals: [ref],
+  };
+  run.asking = { correction: { approve: ref } };
+  recordAsked(run, connection, accountsOf(connection, op), question);
+  return question;
+}
+
+/**
+ * The User kept terms the agent asked whether to decline: said so, and
+ * asked about once more, as they wait. Terms that no longer wait at that
+ * revision are said to, as a decline of them would.
+ */
+export async function keepWaiting(
+  turn: HeldTurn,
+  caller: Caller,
+  ref: ProposalRef,
+  said: string,
+): Promise<Answered> {
+  const run = turn.conversation;
+  const connection = connectionAt(run, ref.company);
+  const op = connection?.operations?.[ref.proposal];
+  if (!connection || !op || !live(op) || op.revision !== ref.revision)
+    return decide(turn, caller, ref, "decline", said, true);
+  const kept = say(languageOf(run), "correctionKept", {
+    what: proposalName(op, companyName(connection), languageOf(run)),
+  });
+  const question = askApproval(
+    run,
+    [],
+    [{ connection, op }],
+    turn.catalog,
+    said,
+    kept,
+  )!;
+  return {
+    reply: ownAnswer(turn, question.text, question.choices, {
+      spoken: question.spoken,
+    }),
+  };
+}
+
+/**
  * The proposals a turn that failed brought, asked about as any turn's
  * are: their terms are shown, with their cards and buttons, so none waits
  * that the User hasn't seen.

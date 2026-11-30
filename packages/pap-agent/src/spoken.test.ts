@@ -198,6 +198,42 @@ describe("amounts in every language's format", () => {
   });
 
   it.each([
+    // A sign before, and a code after.
+    [
+      "en",
+      "Together they hold $55,345.00 USD.",
+      "Together they hold 55,345 dollars.",
+    ],
+    ["es", "Juntas suman 55.345,00 $ USD.", "Juntas suman 55.345 dólares."],
+    ["ca", "En total, 1.250,50 € EUR.", "En total, 1.250 euros amb 50."],
+    ["fr", "Au total, £12.50 GBP.", "Au total, 12 livres 50."],
+    // A code before, and a sign after it.
+    ["en", "You have USD $1,204.50 left.", "You have 1,204 dollars 50 left."],
+    ["es", "Te quedan USD 88,00 $.", "Te quedan 88 dólares."],
+    ["ca", "Queden EUR 5 €.", "Queden 5 euros."],
+    // French groups thousands with a narrow no-break space.
+    ["fr", "Il reste EUR 12 345,67 €.", "Il reste 12 345 euros 67."],
+    // A currency's name after a sign or a code, in any of the languages.
+    ["en", "It's $88.00 dollars.", "It's 88 dollars."],
+    ["es", "Son 15,00 € euros y USD 5 dólares.", "Son 15 euros y 5 dólares."],
+    ["ca", "Són $3 dòlars.", "Són 3 dòlars."],
+    ["fr", "C'est 20 € euros.", "C'est 20 euros."],
+  ] as const)(
+    "says the currency once when the amount writes it twice (%s: %s)",
+    (language, written, said) => {
+      expect(spokenText(written, language)).toBe(said);
+    },
+  );
+
+  it("says a code that names another currency than the sign, and nothing twice", () => {
+    expect(spokenText("It costs $5 CAD.")).toBe("It costs 5 CAD.");
+    // Two amounts, side by side, each with its own currency.
+    expect(spokenText("From $5 to USD 10.")).toBe(
+      "From 5 dollars to 10 dollars.",
+    );
+  });
+
+  it.each([
     ["es", "Llega a las 12.30 del 12.05.2026.", "Pesa 3,5 kg."],
     ["en", "It leaves at 12.30 on 12.05.2026.", "It weighs 3.5 kg."],
     ["fr", "Il reste 12.164,22 au total.", "Soit 1 234,5 points."],

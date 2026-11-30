@@ -226,6 +226,22 @@ describe("the buttons under a question about a proposal", () => {
     // Other buttons stay.
     expect(liveChoices(signInQuestion.choices!, [])).toHaveLength(1);
   });
+
+  it("leave the one that keeps it waiting once it no longer waits", () => {
+    const keep = [
+      {
+        label: "Leave it waiting",
+        answer: {
+          wait: { company: lantern, proposal: "op_1", revision: "r1" },
+        },
+      },
+    ];
+    expect(liveChoices(keep, [company([op()])])).toHaveLength(1);
+    expect(
+      liveChoices(keep, [company([{ ...op(), state: "declined" }])]),
+    ).toEqual([]);
+    expect(liveChoices(keep, [company([op("r2")])])).toEqual([]);
+  });
 });
 
 describe("Iris's open question, however it reached the page", () => {

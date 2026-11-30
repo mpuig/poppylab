@@ -105,9 +105,11 @@ const plainSummary =
 let summary = plainSummary;
 /** The revision Lantern gives its terms: new terms for the same change. */
 let revision = "r1";
+/** The ID Lantern gives its terms: another one is another operation. */
+let operation = "op_1";
 /** Lantern's terms for one more matcha ice cream. */
 const terms = () => ({
-  operation_id: "op_1",
+  operation_id: operation,
   revision,
   summary,
   terms: {
@@ -154,6 +156,26 @@ const say = async (message: string) => {
       },
       body: JSON.stringify({
         message,
+        provider: "anthropic",
+        apiKey: "key",
+        companies: true,
+      }),
+    }),
+  );
+  return { status: response.status, answer: await response.json() };
+};
+/** One of the agent's buttons, pressed. */
+const press = async (answer: unknown) => {
+  const response = await POST(
+    new Request("http://localhost:3000/api/chat", {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost:3000",
+        "Content-Type": "application/json",
+        "X-Poppy-Conversation": id,
+      },
+      body: JSON.stringify({
+        answer,
         provider: "anthropic",
         apiKey: "key",
         companies: true,
@@ -214,6 +236,7 @@ beforeEach(() => {
   });
   summary = plainSummary;
   revision = "r1";
+  operation = "op_1";
 });
 
 describe("a change the User approved in words", () => {
@@ -1327,27 +1350,199 @@ describe("a proposal the User's words no longer match", () => {
     ).toBe("proposed");
   });
 
-  it("records that the agent declined it after the User's words, not the User with a control", async () => {
-    await contradicted();
+  it.each([
+    ["proposes first", "mejor una ración entera"],
+    ["declines first", "no, que sea una ración"],
+  ])(
+    "declines it in place of new terms for the same change the model proposed in the same turn, as the agent's (%s)",
+    async (order, words) => {
+      await contradicted();
+      // Lantern gives the new terms an ID of their own.
+      operation = "op_2";
+      let declined: unknown;
+      model.mockImplementationOnce(
+        async (_p, _t, tools: Record<string, ApiTool>) => {
+          const propose = () =>
+            tools.propose_order_change!.execute({ add: "pork-gyoza" });
+          const decline = async () => {
+            declined = await tools.decline_proposal!.execute({
+              operation_id: "op_1",
+            });
+          };
+          if (order === "proposes first") {
+            await propose();
+            await decline();
+          } else {
+            await decline();
+            await propose();
+          }
+          return "Te propongo una ración.";
+        },
+      );
+      const after = await say(words);
+      const byId = (op: string) =>
+        after.answer.operations.find(
+          (o: { operation_id: string }) => o.operation_id === op,
+        );
+      expect(byId("op_1")).toMatchObject({
+        state: "declined",
+        declinedBy: { decider: "agent" },
+      });
+      expect(byId("op_2").state).toBe("proposed");
+      // Declined at once when the new terms came first; otherwise once
+      // they came, before the turn ended.
+      expect(declined).toMatchObject({
+        declined: order === "proposes first",
+      });
+      // The new terms are asked about, and nothing else.
+      expect(after.answer.question.text).toMatch(/¿Lo apruebo\?$/);
+      expect(after.answer.question.choices).toContainEqual(
+        expect.objectContaining({
+          answer: {
+            approve: { company: food, proposal: "op_2", revision: "r1" },
+          },
+        }),
+      );
+      expect(JSON.stringify(after.answer.traces)).toContain(
+        "Declined by the agent after the User's words",
+      );
+      model.mockResolvedValueOnce("Vale.");
+      await say("¿qué cambió?");
+      expect(given().config.context).toContain(
+        "declined by the agent after the user's words; nothing was done",
+      );
+    },
+  );
+
+  it.each([
+    [
+      "es",
+      "¿qué te dije antes sobre mis vacaciones?",
+      /^No he retirado nada\. ¿Retiro /,
+    ],
+    [
+      "en",
+      "what did I tell you earlier about my holiday?",
+      /^I haven't withdrawn anything\. Shall I withdraw /,
+    ],
+    [
+      "ca",
+      "què et vaig dir abans de les meves vacances?",
+      /^No he retirat res\. Retiro /,
+    ],
+    [
+      "fr",
+      "qu'est-ce que je t'ai dit tout à l'heure sur mes vacances ?",
+      /^Je n'ai rien retiré\. Je retire /,
+    ],
+  ])(
+    "declines nothing when the model declines terms on a message about something else, and asks the User once (%s)",
+    async (language, words, asks) => {
+      const run = await conversation(bank);
+      run.connections[0]!.operations = {
+        op_bank: {
+          ...transfer(),
+          terms: { ...transfer().terms, amount_cents: 1500 },
+        },
+      };
+      await seedRun("c".repeat(43), id, run);
+      let declined: unknown;
+      model.mockImplementationOnce(
+        async (_p, _t, tools: Record<string, ApiTool>) => {
+          declined = await tools.decline_proposal!.execute({
+            operation_id: "op_bank",
+          });
+          return "Antes de responder, cancelé la transferencia de 15 dólares.";
+        },
+      );
+      const after = await say(words);
+      expect(declined).toMatchObject({ declined: false, reason: "ask_user" });
+      expect(after.answer.operations[0].state).toBe("proposed");
+      expect(after.answer.operations[0]).not.toHaveProperty("declinedBy");
+      // The agent asks, naming the terms, in the User's language, with a
+      // choice to decline and one to keep it.
+      const question = after.answer.question;
+      expect(question.text).toMatch(asks);
+      expect(question.text).toMatch(/15/);
+      expect(question.text).toMatch(/Harborline Bank/);
+      const ref = { company: bank, proposal: "op_bank", revision: "b1" };
+      expect(
+        question.choices.map((c: { answer: unknown }) => c.answer),
+      ).toEqual([{ decline: ref }, { wait: ref }]);
+      expect(after.answer.language).toBe(language);
+    },
+  );
+
+  /** A $15 transfer the model would have declined: the agent asked. */
+  async function askedToWithdraw() {
+    const run = await conversation(bank);
+    run.connections[0]!.operations = { op_bank: transfer() };
+    await seedRun("c".repeat(43), id, run);
     model.mockImplementationOnce(
       async (_p, _t, tools: Record<string, ApiTool>) => {
-        await tools.decline_proposal!.execute({ operation_id: "op_1" });
-        return "He descartado el cambio.";
+        await tools.decline_proposal!.execute({ operation_id: "op_bank" });
+        return "Me dijiste que te vas a Lisboa.";
       },
     );
-    const after = await say("en realidad no quiero gyozas");
-    expect(after.answer.operations[0]).toMatchObject({
-      state: "declined",
-      declinedBy: { decider: "agent" },
-    });
-    expect(JSON.stringify(after.answer.traces)).toContain(
-      "Declined by the agent after the User's words",
+    const asked = await say("¿qué te dije antes sobre mis vacaciones?");
+    expect(asked.answer.question.text).toMatch(/¿Retiro /);
+    return run;
+  }
+  const bankRef = { company: bank, proposal: "op_bank", revision: "b1" };
+
+  it.each(["sí", "vale", "yes"])(
+    'declines it on "%s" to that question, as the User\'s own decline',
+    async (yes) => {
+      await askedToWithdraw();
+      const calls = model.mock.calls.length;
+      const after = await say(yes);
+      expect(model.mock.calls.length).toBe(calls);
+      expect(after.answer.operations[0].state).toBe("declined");
+      expect(after.answer.operations[0]).not.toHaveProperty("declinedBy");
+    },
+  );
+
+  it("declines it with the question's decline choice, as the User's own decline", async () => {
+    await askedToWithdraw();
+    const after = await press({ decline: bankRef });
+    expect(after.answer.operations[0].state).toBe("declined");
+    expect(after.answer.operations[0]).not.toHaveProperty("declinedBy");
+  });
+
+  it.each([
+    ["no", () => say("no")],
+    ["the keep choice", () => press({ wait: bankRef })],
+  ])("keeps it waiting on %s, and says so", async (_how, answer) => {
+    await askedToWithdraw();
+    const calls = model.mock.calls.length;
+    const after = await answer();
+    expect(model.mock.calls.length).toBe(calls);
+    expect(after.answer.operations[0].state).toBe("proposed");
+    expect(after.answer.text).toMatch(/sigue esperando/);
+  });
+
+  it("leaves it waiting when the User answers with anything else", async () => {
+    await askedToWithdraw();
+    model.mockResolvedValueOnce("Tienes dos cuentas.");
+    const after = await say("¿y qué cuentas tengo?");
+    expect(after.answer.operations[0].state).toBe("proposed");
+    expect(after.answer.text).toBe("Tienes dos cuentas.");
+  });
+
+  it('declines at once on a typed "no" to the approval question, with no model, as the User\'s own decline', async () => {
+    await conversation(food);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "pork-gyoza" });
+        return "Cada ración incluye 6 gyozas.";
+      },
     );
-    model.mockResolvedValueOnce("Vale.");
-    await say("¿qué cambió?");
-    expect(given().config.context).toContain(
-      "declined by the agent after the user's words; nothing was done",
-    );
+    await say("añade dos gyozas de cerdo");
+    const calls = model.mock.calls.length;
+    const after = await say("no");
+    expect(model.mock.calls.length).toBe(calls);
+    expect(after.answer.operations[0].state).toBe("declined");
+    expect(after.answer.operations[0]).not.toHaveProperty("declinedBy");
   });
 
   it.each(["sí", "ok", "dale", "yes", "d'acord", "oui"])(
@@ -1402,7 +1597,70 @@ describe("a proposal the User's words no longer match", () => {
     expect(approved.answer.operations[0].state).toBe("succeeded");
   });
 
-  it("can be declined by the model, through the agent's own decline, when the User's words no longer want it", async () => {
+  it.each(["solo dos piezas", "just two pieces", "només dues peces"])(
+    'is only asked about when the model declines it on "%s" with no new terms in its place',
+    async (words) => {
+      await conversation(food);
+      model.mockImplementationOnce(
+        async (_p, _t, tools: Record<string, ApiTool>) => {
+          await tools.propose_order_change!.execute({ add: "pork-gyoza" });
+          return "Cada ración incluye 6 gyozas.";
+        },
+      );
+      await say("añade dos gyozas de cerdo");
+      // The tool is offered only for terms that waited before this message.
+      expect(given().tools).not.toHaveProperty("decline_proposal");
+      let declined: unknown;
+      model.mockImplementationOnce(
+        async (_p, _t, tools: Record<string, ApiTool>) => {
+          declined = await tools.decline_proposal!.execute({
+            operation_id: "op_1",
+          });
+          return "No puedo añadir piezas sueltas, así que he descartado el cambio.";
+        },
+      );
+      const after = await say(words);
+      expect(given().tools.decline_proposal!.description).toContain("op_1");
+      expect(declined).toMatchObject({ declined: false, operation_id: "op_1" });
+      expect(after.answer.operations[0].state).toBe("proposed");
+      const ref = { company: food, proposal: "op_1", revision: "r1" };
+      expect(
+        after.answer.question.choices.map((c: { answer: unknown }) => c.answer),
+      ).toEqual([{ decline: ref }, { wait: ref }]);
+      // Its card is shown with the question, so its terms are in view.
+      expect(after.answer.question.proposals).toEqual([ref]);
+    },
+  );
+
+  it("is never declined by the model in a turn about no Company, which offers it no decline", async () => {
+    const run = await conversation(food, bank);
+    run.connections[1]!.operations = { op_bank: transfer() };
+    await seedRun("c".repeat(43), id, run);
+    choose.mockResolvedValue('{"companies": [], "none": true}');
+    model.mockResolvedValueOnce("Me dijiste que te llamas Ana.");
+    const after = await say("¿te acuerdas de cómo te dije que me llamo?");
+    expect(after.answer.mode).toBe("own");
+    expect(given().tools).not.toHaveProperty("decline_proposal");
+    expect(run.connections[1]!.operations!.op_bank!.state).toBe("proposed");
+  });
+
+  it("is never declined by the model in a turn with several Companies, which offers it no decline", async () => {
+    const run = await conversation(food, bank);
+    run.connections[1]!.operations = { op_bank: transfer() };
+    await seedRun("c".repeat(43), id, run);
+    choose.mockResolvedValue(JSON.stringify({ companies: [food, bank] }));
+    model.mockResolvedValueOnce("Tienes 12.345,00 USD y un pedido.");
+    await say("¿qué pedido tengo en Lantern y cuánto tengo en Harborline?");
+    // Each Company's tools, under its own name: a turn with both.
+    expect(Object.keys(given().tools)).toContainEqual(
+      expect.stringMatching(/__/),
+    );
+    expect(Object.keys(given().tools)).not.toContainEqual(
+      expect.stringMatching(/decline_proposal/),
+    );
+  });
+
+  it("can be declined by the model, through the agent's own decline, in place of new terms", async () => {
     await conversation(food);
     model.mockImplementationOnce(
       async (_p, _t, tools: Record<string, ApiTool>) => {
@@ -1414,18 +1672,23 @@ describe("a proposal the User's words no longer match", () => {
     // The tool is offered only for terms that waited before this message.
     expect(given().tools).not.toHaveProperty("decline_proposal");
     let declined: unknown;
+    operation = "op_2";
     model.mockImplementationOnce(
       async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "pork-gyoza" });
         declined = await tools.decline_proposal!.execute({
           operation_id: "op_1",
         });
-        return "No puedo añadir piezas sueltas, así que he descartado el cambio.";
+        return "Te propongo una ración en su lugar.";
       },
     );
-    const after = await say("solo dos piezas");
+    const after = await say("vale, pues una ración");
     expect(given().tools.decline_proposal!.description).toContain("op_1");
     expect(declined).toMatchObject({ declined: true, operation_id: "op_1" });
     expect(after.answer.operations[0].state).toBe("declined");
+    // The new terms are asked about; a no to that question declines them.
+    expect(after.answer.operations[1].state).toBe("proposed");
+    await say("no");
     // Nothing waits, so a yes after it approves nothing.
     model.mockResolvedValueOnce("No hay nada pendiente.");
     const yes = await say("sí");

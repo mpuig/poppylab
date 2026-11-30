@@ -154,6 +154,13 @@ export type HeldTurn = {
   together?: string[];
   /** Where the model's answer goes as it is written, when it is streamed. */
   stream?: TurnStream | undefined;
+  /**
+   * Terms the model would have declined this turn with no new terms in
+   * their place (`decline-tool.ts`), at the revision that waited: declined
+   * once new terms for the same change come in the same turn, or else
+   * asked about after the answer (`afterDeclines`).
+   */
+  withdraw?: Array<{ connection: Connection; op: Operation; revision: string }>;
 };
 
 /**
