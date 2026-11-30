@@ -551,8 +551,11 @@ session.start()`)}
               can also decline terms the person&apos;s words no longer want
               (&quot;only two pieces&quot; to two portions of six), as a decline
               of yours would: <code>proposal.updated</code>, state{" "}
-              <code>declined</code>. {ref("decideProposal", "decideProposal")}{" "}
-              and an <code>approve</code> choice are unchanged.
+              <code>declined</code>, with <code>declinedBy</code>{" "}
+              <code>{'{ decider: "agent" }'}</code>, which a decline of the
+              person&apos;s own never has.{" "}
+              {ref("decideProposal", "decideProposal")} and an{" "}
+              <code>approve</code> choice are unchanged.
             </p>
             <p>
               30 November 2026: when a Company stops taking the sign-in during a

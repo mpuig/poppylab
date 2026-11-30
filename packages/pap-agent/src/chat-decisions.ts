@@ -214,8 +214,10 @@ function decisionTargets(
  * una ración?"): a reply to them is the model's to read, which asked it.
  */
 export function endedAsking(run: Run) {
-  const last = run.transcript?.at(-1);
-  return last?.role === "assistant" && /[?？¿]/.test(last.content);
+  const last = [...(run.transcript ?? [])]
+    .reverse()
+    .find((entry) => entry.role === "assistant");
+  return !!last && /[?？¿]/.test(last.content);
 }
 
 /**
@@ -288,11 +290,28 @@ export async function onDecision(
       }),
     };
   }
+  const listedOnes = targets.flatMap((a) =>
+    a.connection && a.op ? [{ connection: a.connection, op: a.op }] : [],
+  );
+  // An approval with no question open that doesn't say which: every one
+  // that waits is shown again, terms and card, and asked about, so the
+  // reference that picks one answers a question that showed its terms.
+  if (
+    unasked &&
+    "unclear" in read &&
+    read.unclear === "approve" &&
+    listedOnes.length
+  ) {
+    const question = askApproval(run, listedOnes, [], turn.catalog, said)!;
+    return {
+      reply: ownAnswer(turn, question.text, question.choices, {
+        spoken: question.spoken,
+        proposals: question.proposals,
+      }),
+    };
+  }
   if ("unclear" in read) {
     // An answer, but not which: asked again, naming each.
-    const listedOnes = targets.flatMap((a) =>
-      a.connection && a.op ? [{ connection: a.connection, op: a.op }] : [],
-    );
     const again = whichQuestion(
       listedOnes.map(({ connection, op }) => ({
         op,

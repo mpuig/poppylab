@@ -1016,6 +1016,28 @@ describe("a conversation stored before the core was a package", () => {
     });
   });
 
+  describe("a proposal the agent declined", () => {
+    it("says so, apart from a decline of the User's own", async () => {
+      vi.useFakeTimers({ now: two.capturedAt, toFake: ["Date"] });
+      const run = structuredClone(two.run) as unknown as Run;
+      const op = Object.values(run.connections[1]!.operations!)[0]!;
+      Object.assign(op, {
+        state: "declined",
+        declinedBy: { decider: "agent" },
+      });
+      await seedRun("t".repeat(43), two.id, run);
+      const answer = await call("GET", `/conversations/${two.id}`);
+      fits("getConversation", answer);
+      const proposals = (
+        answer.data as { proposals: Array<Record<string, unknown>> }
+      ).proposals;
+      expect(proposals.find((q) => q.id === op.operation_id)).toMatchObject({
+        state: "declined",
+        declinedBy: { decider: "agent" },
+      });
+    });
+  });
+
   describe("a decision on a proposal that no longer waits as it was", () => {
     /** Harborline's transfer, waiting, as the stored conversation has it. */
     const transfer = async () => {

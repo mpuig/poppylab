@@ -51,7 +51,7 @@ import {
 } from "@poppy-lab/pap-client";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
-import type { Run } from "@poppy-lab/pap-agent/runtime";
+import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
 
 // The lab's own, where they are for a playground on localhost.
@@ -537,8 +537,15 @@ describe("a proposal the User's words no longer match", () => {
    */
   async function contradicted(
     answer = "No puedo añadir solo dos piezas: Lantern las vende en raciones de seis.",
+    /** A transfer at Harborline waits too, from before. */
+    transferToo = false,
   ) {
-    await conversation(food);
+    const run = await conversation(...(transferToo ? [food, bank] : [food]));
+    if (transferToo) {
+      run.connections[1]!.operations = { op_bank: transfer() };
+      await seedRun("c".repeat(43), id, run);
+      choose.mockResolvedValue(food);
+    }
     model.mockImplementationOnce(
       async (_p, _t, tools: Record<string, ApiTool>) => {
         await tools.propose_order_change!.execute({ add: "pork-gyoza" });
@@ -546,7 +553,9 @@ describe("a proposal the User's words no longer match", () => {
       },
     );
     const proposed = await say("añade dos gyozas de cerdo");
-    expect(proposed.answer.question.text).toMatch(/¿Lo apruebo\?$/);
+    expect(proposed.answer.question.text).toMatch(
+      transferToo ? /\?$/ : /¿Lo apruebo\?$/,
+    );
     model.mockResolvedValueOnce(answer);
     const after = await say("solo dos piezas");
     expect(after.answer.operations[0].state).toBe("proposed");
@@ -554,6 +563,107 @@ describe("a proposal the User's words no longer match", () => {
   const approveButton = {
     answer: { approve: { company: food, proposal: "op_1", revision: "r1" } },
   };
+  /** Harborline's terms for a $500 transfer, waiting since earlier. */
+  const transfer = (): Operation => ({
+    operation_id: "op_bank",
+    revision: "b1",
+    state: "proposed",
+    changed: Date.now() - 1000,
+    expires_at: new Date(Date.now() + 600000).toISOString(),
+    terms: {
+      amount_cents: 50000,
+      source_name: "Checking",
+      destination_name: "Savings",
+      currency: "USD",
+    },
+    request: { url: `${bank}/api/transfers`, body: {} },
+  });
+  /** Lantern's own terms, stored as waiting before the turn. */
+  const waiting = (operation_id: string, more: Partial<Operation> = {}) => ({
+    ...terms(),
+    operation_id,
+    state: "proposed" as const,
+    changed: Date.now() - 1000,
+    account: "acct_noodles",
+    request: { url: `${food}/api/orders/change`, body: {} },
+    ...more,
+  });
+
+  it.each(["sí", "apruébalo"])(
+    "shows every waiting proposal's terms, with its card, when \"%s\" with none open doesn't say which",
+    async (yes) => {
+      await contradicted(undefined, true);
+      const asked = await say(yes);
+      expect(asked.answer.operations[0].state).toBe("proposed");
+      expect(asked.answer.proposals).toEqual(
+        expect.arrayContaining([
+          { company: food, proposal: "op_1", revision: "r1" },
+          { company: bank, proposal: "op_bank", revision: "b1" },
+        ]),
+      );
+      expect(asked.answer.text).toMatch(/\$500\.00/);
+      // Shown now, so a reference to one answers a question that showed it.
+      const picked = await say("la de Lantern");
+      expect(picked.answer.operations[0].state).toBe("succeeded");
+    },
+  );
+
+  it("never offers the model a Direct Conversation's proposal, and names only terms it may be told", async () => {
+    const run = await conversation(food);
+    run.connections[0]!.operations = {
+      op_1: waiting("op_1"),
+      // Proposed in the User's Direct Conversation (§8.10).
+      op_direct: waiting("op_direct", { direct: true }),
+      // Proposed with another account signed in there.
+      op_other: waiting("op_other", { account: "acct_other" }),
+    };
+    await seedRun("c".repeat(43), id, run);
+    let tried: unknown;
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        tried = await tools.decline_proposal!.execute({
+          operation_id: "op_direct",
+        });
+        return "Vale.";
+      },
+    );
+    await say("solo dos piezas");
+    const { description } = given().tools.decline_proposal!;
+    expect(description).not.toContain("op_direct");
+    expect(description).toMatch(/op_1: the \$55\.00 change/);
+    expect(description).toMatch(/op_other(;|\.)/);
+    expect(description).not.toMatch(/op_other: /);
+    expect(tried).toMatchObject({ declined: false });
+    model.mockResolvedValueOnce("Hay ramen.");
+    expect(
+      (await say("¿qué hay?")).answer.operations.find(
+        (o: { operation_id: string }) => o.operation_id === "op_direct",
+      ).state,
+    ).toBe("proposed");
+  });
+
+  it("records that the agent declined it after the User's words, not the User with a control", async () => {
+    await contradicted();
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.decline_proposal!.execute({ operation_id: "op_1" });
+        return "He descartado el cambio.";
+      },
+    );
+    const after = await say("en realidad no quiero gyozas");
+    expect(after.answer.operations[0]).toMatchObject({
+      state: "declined",
+      declinedBy: { decider: "agent" },
+    });
+    expect(JSON.stringify(after.answer.traces)).toContain(
+      "Declined by the agent after the User's words",
+    );
+    model.mockResolvedValueOnce("Vale.");
+    await say("¿qué cambió?");
+    expect(given().config.context).toContain(
+      "declined by the agent after the user's words; nothing was done",
+    );
+  });
 
   it.each(["sí", "ok", "dale", "yes", "d'acord", "oui"])(
     'asks once, naming the terms, before "%s" approves what was asked about before the User spoke of it',

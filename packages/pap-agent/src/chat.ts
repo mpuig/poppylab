@@ -843,27 +843,25 @@ async function modelReply(
 ): Promise<{ text: string; raw: unknown }> {
   const { scope, conversation: run } = turn;
   const companies = connects ? use : undefined;
-  // The User's word on an approval whose outcome is unknown, which only
-  // they can give: offered while one is, and no question is open.
-  const outcome = questionOpen
-    ? undefined
-    : outcomeTool(turn, caller, use.lines);
-  // Terms that waited when the User wrote, which their words may no
-  // longer want: offered even when the agent's question about them was
-  // open, since words that answered it never reach a model.
-  const decline = declineTool(turn, connection, caller, use.lines);
-  const companyName = connection.company!.document.organization.name;
-  scope.stage = "provider";
   // The model is sent the last turns of the whole conversation, so what
   // it read with any Company's account can be in this answer and in the
   // requests it makes: both are kept as holding those accounts.
   const context = (scope.context = run.history.slice(-10));
+  const accounts = accountsIn(run, connection, context);
+  // The User's word on an approval whose outcome is unknown, which only
+  // they can give: offered while one is, and no question is open.
+  const outcome = questionOpen
+    ? undefined
+    : outcomeTool(turn, caller, use.lines, accounts);
+  // Terms that waited when the User wrote, which their words may no
+  // longer want: offered even when the agent's question about them was
+  // open, since words that answered it never reach a model.
+  const decline = declineTool(turn, connection, caller, use.lines, accounts);
+  const companyName = connection.company!.document.organization.name;
+  scope.stage = "provider";
   // The Company's own words for the changes asked for here, as a tool's
   // result, marked as Company content: never in the system context.
-  const terms = operationTermsTool(
-    [connection],
-    accountsIn(run, connection, context),
-  );
+  const terms = operationTermsTool([connection], accounts);
   // Each tool's answer as the Company gave it, in the order the model
   // called them, for "Data" as demo mode keeps its one answer. The model
   // itself gets each one cut short.

@@ -47,7 +47,9 @@ function stateOf(op: Operation, now: number): string {
         ? "done: approved on the user's standing instruction, and the Company performed it"
         : "done: the user approved it, and the Company performed it";
     case "declined":
-      return "declined by the user; nothing was done";
+      return op.declinedBy?.decider === "agent"
+        ? "declined by the agent after the user's words; nothing was done"
+        : "declined by the user; nothing was done";
     case "refused":
       return "the Company declined the approval; nothing was done";
     case "expired":

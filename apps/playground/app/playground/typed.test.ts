@@ -170,6 +170,14 @@ describe("what needs no model, and so no browser check", () => {
     expect(typedWithoutModel("yes", known([answered], [op()]))).toBe(true);
     // A yes to the model's own question is the model's.
     expect(typedWithoutModel("yes", known([offered], [op()]))).toBe(false);
+    // A Company's words are never the agent's question, as on the server.
+    const theirs: Message = { role: "Company", text: "Anything else?" };
+    expect(typedWithoutModel("yes", known([theirs, answered], [op()]))).toBe(
+      true,
+    );
+    expect(typedWithoutModel("yes", known([answered, theirs], [op()]))).toBe(
+      true,
+    );
     // A no with no question open answers nothing here.
     expect(typedWithoutModel("no", known([answered], [op()]))).toBe(false);
   });

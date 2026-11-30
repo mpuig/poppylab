@@ -162,8 +162,11 @@ export function typedWithoutModel(
     // A decision in so many words on a proposal that waits, a bare yes
     // to one after words that asked nothing (asked about, never acted
     // on), or a thanks with nothing waiting and no question just asked.
-    const last = known.messages.at(-1);
-    const asking = !!last && "text" in last && /[?？¿]/.test(last.text ?? "");
+    // The agent's last words, as the server reads them (`endedAsking`).
+    const last = [...known.messages]
+      .reverse()
+      .find((m) => m.role === "Agent" || m.role === "Own" || m.role === "Demo");
+    const asking = !!last && /[?？¿]/.test(last.text ?? "");
     const waiting = waitingNamed(known.companies);
     if (waiting.length) {
       const which = waiting.length > 1;

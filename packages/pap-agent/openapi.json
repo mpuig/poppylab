@@ -3509,6 +3509,22 @@
             ],
             "description": "Who approved it. Present once it was performed (`succeeded`), including when the user settled an unknown outcome as done; absent while an approval waits or its outcome is unknown."
           },
+          "declinedBy": {
+            "type": "object",
+            "properties": {
+              "decider": {
+                "type": "string",
+                "enum": [
+                  "agent"
+                ],
+                "description": "`agent`: the agent declined it, after the user's own words in the chat no longer wanted these terms."
+              }
+            },
+            "required": [
+              "decider"
+            ],
+            "description": "Who declined it, when it wasn't the user. Present only on a `declined` proposal the agent declined; absent when the user declined it, with a choice, in words or with `decideProposal`."
+          },
           "userSaid": {
             "type": "object",
             "properties": {

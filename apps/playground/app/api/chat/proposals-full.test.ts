@@ -68,7 +68,10 @@ const api = {
 };
 type Tools = Record<
   string,
-  { execute: (input?: Record<string, unknown>) => Promise<unknown> }
+  {
+    description?: string;
+    execute: (input?: Record<string, unknown>) => Promise<unknown>;
+  }
 >;
 const expires = () => new Date(Date.now() + 600000).toISOString();
 /** An approval sent for each of twenty changes, with no word back. */
@@ -429,6 +432,28 @@ describe("the User's word on one of several unknown outcomes, through the model"
     expect(
       Object.values(await stored()).every((op) => op.state === "uncertain"),
     ).toBe(true);
+  });
+
+  it("never lists or settles a Direct Conversation's approval, and names only terms it may be told", async () => {
+    twoUnknown();
+    // Proposed in the User's Direct Conversation (§8.10).
+    seeded.connections[0]!.operations!.op_sent_1!.direct = true;
+    const seen: { description?: string | undefined; told?: unknown } = {};
+    model.mockReset().mockImplementation(async (_p, _m, tools: Tools) => {
+      seen.description = tools.record_outcome?.description;
+      seen.told = await tools.record_outcome?.execute({
+        operation_id: "op_sent_1",
+        outcome: "done",
+      });
+      return "Noted.";
+    });
+    await chat("the second one went through");
+    expect(seen.description).toContain("op_sent_0");
+    expect(seen.description).not.toContain("op_sent_1");
+    // No account signed in there now proposed it: no words from its terms.
+    expect(seen.description).not.toMatch(/op_sent_0 at Juniper Market: /);
+    expect(seen.told).toMatchObject({ recorded: false, reason: "not_found" });
+    expect((await stored()).op_sent_1).toMatchObject({ state: "uncertain" });
   });
 
   it("is never offered while a question of Iris's is open, or with no unknown outcome", async () => {

@@ -22,6 +22,7 @@ export type ShownOperation = Pick<
   | "notPerformed"
   | "changed"
   | "approvedBy"
+  | "declinedBy"
   | "agentDeclined"
   | "agentSuperseded"
   | "notApplied"
@@ -60,6 +61,9 @@ export function shownOperation(op: Operation): ShownOperation {
               : {}),
           },
         }
+      : {}),
+    ...(op.declinedBy
+      ? { declinedBy: { decider: op.declinedBy.decider } }
       : {}),
     ...(op.agentDeclined
       ? {
