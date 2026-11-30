@@ -13,9 +13,11 @@
  *
  * In English, and in Spanish, Catalan and French only their plainest
  * wordings with a Company's name ("quita Lantern de esta conversación",
- * "ajoute Harborline"): otherwise, or with a typo, the message goes on to
- * the model, which can ask for the same with a Company's name alone
- * (`namedCommand`). Two kinds of wording:
+ * "ajoute Harborline"): otherwise the message goes on to the model, which
+ * can ask for the same with a Company's name alone (`namedCommand`). A
+ * request to connect with a slip in it ("conectate cn fernwik") names its
+ * Company as a guess (`slipped`), for the caller to ask about. Two kinds
+ * of wording:
  *
  * - "connect with …", "connect to …" and "disconnect from …" are only
  *   ever meant for this (`sure`). After them a Company can be named by
@@ -39,6 +41,8 @@ import {
   namedHow,
   namedIn,
   nearlyNamed,
+  plain,
+  typoDistance,
   type Nameable,
 } from "./company-names";
 
@@ -423,8 +427,56 @@ export function connectCommand(
   // "Harborline too": a Company's name and nothing else.
   const too = /^(.+?)\s+(?:too|as well)[.!]?$/i.exec(text);
   const also = too ? distinct(namedBy(tidy(too[1]!), pool)) : [];
-  return also.length === 1
-    ? { verb: "connect", sure: false, companies: also, rest: "" }
+  if (also.length === 1)
+    return { verb: "connect", sure: false, companies: also, rest: "" };
+  return slipped(text, known);
+}
+
+/**
+ * The verbs a request to connect a Company begins with, in English,
+ * Spanish, Catalan and French, as `plain` leaves them: what a slip in the
+ * command word is measured against.
+ */
+const CONNECT_VERBS = `connect conecta conectate conectame conectar conectarte
+  connecta connectat connectam connectar connecte connecter afegeix afegir
+  ajoute ajouter anade anadir agrega agregar`
+  .split(/\s+/)
+  .filter(Boolean);
+/** The words that may come between such a verb and the name. */
+const CONNECT_LINKS = "with to con a amb avec me te moi toi".split(" ");
+
+/** A word within `most` slips of one of `list` (`typoDistance`). */
+const within = (word: string, list: readonly string[], most: number) =>
+  list.some(
+    (w) =>
+      Math.abs(word.length - w.length) <= most && typoDistance(word, w) <= most,
+  );
+
+/**
+ * "conectate cn fernwik": a request to connect one of the catalog's
+ * Companies, with a slip in the command word, the word after it or the
+ * name, which no wording above reads. The name is matched as a name
+ * typed with a typo is (`nearlyNamed`), or spelt right, against the
+ * catalog's Companies that aren't connected, by their names and words.
+ * It is a guess, so the caller asks and connects nothing until the User
+ * says yes. Nothing but a name may follow: "añade dos gyozas" is an order.
+ */
+function slipped(text: string, known: Known): ConnectCommand | undefined {
+  const [verb = "", ...after] = plain(tidy(text)).split(" ").filter(Boolean);
+  if (verb.length < 5 || !within(verb, CONNECT_VERBS, verb.length >= 8 ? 2 : 1))
+    return undefined;
+  let words = after;
+  while (words.length > 1 && within(words[0]!, CONNECT_LINKS, 1))
+    words = words.slice(1);
+  const said = words.join(" ");
+  if (!said || words.length > 3) return undefined;
+  const pool = known.catalog.filter(
+    (c) => !known.connected.some((own) => place(own.url) === place(c.url)),
+  );
+  const spelt = distinct(namedBy(said, pool));
+  const near = spelt.length === 1 ? spelt[0] : nearlyNamed(said, pool);
+  return near
+    ? { verb: "connect", sure: false, unknown: said, near }
     : undefined;
 }
 

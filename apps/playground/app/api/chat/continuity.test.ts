@@ -57,7 +57,7 @@ import { POST } from "./route";
 // The lab's own, where they are for a playground on localhost.
 const food = "http://noodles.localhost:4200";
 const bank = "http://harbor.localhost:4300";
-const power = "http://power.localhost:4500";
+const power = "http://fernwick.localhost:4500";
 const names: Record<string, string> = {
   [food]: "Lantern Noodle Bar",
   [bank]: "Harborline Bank",
@@ -299,6 +299,24 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
     model.mockResolvedValueOnce("Tienes 12.345,00 USD.");
     const other = await say("¿cuál es mi saldo de ahorros?");
     expect(other.answer.mode).not.toBe("own");
+  });
+});
+
+describe("a connect command typed with slips", () => {
+  it("asks whether to connect the Company it is a guess of, and a yes connects it", async () => {
+    const run = await conversation();
+    const asked = await say("conectate cn fernwik");
+    expect(asked.answer).toMatchObject({
+      mode: "own",
+      text: "¿Quieres que conecte Fernwick Power & Light?",
+      choices: [{ answer: { connect: power } }],
+    });
+    expect(run.connections).toEqual([]);
+    expect(discover).not.toHaveBeenCalled();
+    const yes = await say("sí");
+    expect(yes.answer.text).toMatch(/^He conectado Fernwick Power & Light\./);
+    expect(model).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
   });
 });
 

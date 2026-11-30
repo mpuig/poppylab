@@ -915,6 +915,13 @@ export const LINES = {
     ca: (p) => `Vols dir ${p.name}?`,
     fr: (p) => `Vous voulez dire ${p.name} ?`,
   }),
+  /** A request to connect with a slip in it: the Company it is a guess of. */
+  connectNear: line<Name>({
+    en: (p) => `Shall I connect ${p.name}?`,
+    es: (p) => `¿Quieres que conecte ${p.name}?`,
+    ca: (p) => `Vols que connecti ${p.name}?`,
+    fr: (p) => `Voulez-vous que je connecte ${p.name} ?`,
+  }),
   offerConnect: line<Name & { goOn: boolean }>({
     en: (p) =>
       `That looks like one for ${p.name}. Shall I connect it${p.goOn ? " and go on with your request" : ""}?`,

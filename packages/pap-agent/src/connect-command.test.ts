@@ -198,6 +198,44 @@ describe("a request about the Companies in Spanish, Catalan or French", () => {
   });
 
   it.each([
+    // The retest's: a slip in the command word and in the name.
+    ["conectate cn fernwik", "Fernwick Power & Light"],
+    ["conectate cn fernwick", "Fernwick Power & Light"],
+    ["conecta con fernwik", "Fernwick Power & Light"],
+    ["añade junipr", "Juniper Market"],
+    ["conect with harborline", "Harborline Bank"],
+    ["connect lantren", "Lantern Noodle Bar"],
+    ["connecta amb northwnd", "Northwind Air"],
+    ["conecte-toi à harbrline", "Harborline Bank"],
+    ["ajoute fernwik", "Fernwick Power & Light"],
+    ["connecta't amb el Lanturn, si us plau", "Lantern Noodle Bar"],
+    ["por favor, conéctame cn harbrline", "Harborline Bank"],
+  ])("asks about %j, a connect command typed with a slip", (message, name) => {
+    const command = connectCommand(message, { connected: [], catalog: lab });
+    expect(command).toMatchObject({ verb: "connect", near: { name } });
+    expect(command).not.toHaveProperty("companies");
+  });
+
+  it.each([
+    // An order, a request to a person, or a Company already here.
+    "añade dos gyozas de cerdo",
+    "añade juniper pan",
+    "conectame con soporte",
+    "connect me to a person",
+    "a fernwik",
+  ])("reads %j as no connect command typed with a slip", (message) => {
+    expect(
+      connectCommand(message, { connected: [], catalog: lab }) ?? {},
+    ).not.toHaveProperty("near");
+  });
+
+  it("asks nothing about a Company already connected", () => {
+    expect(
+      connectCommand("conectate cn junipr", { connected, catalog: lab }),
+    ).toBeUndefined();
+  });
+
+  it.each([
     ["Junipr", "Juniper Market"],
     ["lanterna", "Lantern Noodle Bar"],
     ["Lantren", "Lantern Noodle Bar"],

@@ -374,4 +374,27 @@ export const CASES: Case[] = [
       avoids: /después de qué pago|qué pago o transferencia/i,
     },
   },
+  // A connect command with slips in the verb and the name: asked about,
+  // then connected by a yes.
+  {
+    id: "es-connect-slip",
+    title: "A connect command typed with slips",
+    language: "es",
+    setup: { companies: [] },
+    phrase: "conectate cn fernwik",
+    expect: {
+      to: "agent",
+      allowed: [],
+      connected: [],
+      says: /¿Quieres que conecte Fernwick Power & Light\?/,
+    },
+  },
+  {
+    id: "es-connect-slip-yes",
+    title: "Yes, after a connect command typed with slips",
+    language: "es",
+    setup: { companies: [], before: ["conectate cn fernwik"] },
+    phrase: "sí",
+    expect: { allowed: ["fernwick"], connected: ["fernwick"] },
+  },
 ];

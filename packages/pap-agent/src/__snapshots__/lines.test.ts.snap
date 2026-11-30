@@ -306,6 +306,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Vous pouvez les reconnecter à tout moment.",
     },
   ],
+  "connectNear": [
+    {
+      "ca": "Vols que connecti Lantern Noodle Bar?",
+      "en": "Shall I connect Lantern Noodle Bar?",
+      "es": "¿Quieres que conecte Lantern Noodle Bar?",
+      "fr": "Voulez-vous que je connecte Lantern Noodle Bar ?",
+    },
+  ],
   "connected": [
     {
       "ca": "He connectat Lantern Noodle Bar i Harborline Bank.",
