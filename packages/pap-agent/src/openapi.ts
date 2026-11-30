@@ -622,11 +622,14 @@ function buildSchemas(): Record<string, Schema> {
         ),
         summary: object(
           {
-            text: str(
-              "The summary, in the model's words: what the user is trying to do, their constraints and preferences in their own words, open threads, and facts they gave.",
-            ),
+            text: {
+              ...str(
+                "The summary, in the model's words: what the user is trying to do, their constraints and preferences in their own words, open threads, and facts they gave.",
+              ),
+              maxLength: 3000,
+            },
             through: int(
-              "How many of the user's earlier requests it covers, counted from the start of the conversation.",
+              "How many of the user's requests it was written from. Fewer than came before when a summary failed and the turns had to go without one.",
             ),
             at: int("When it was last written, as a Unix timestamp (ms)."),
           },

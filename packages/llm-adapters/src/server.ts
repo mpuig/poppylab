@@ -287,8 +287,13 @@ function workersAiFetch(
       // account's daily free allocation used up, 3040 no capacity now.
       const message = error instanceof Error ? error.message : "";
       // Messages longer than the model's context: said in the provider's
-      // own code, so the agent can summarize and ask once more.
-      if (/context (?:window|length)|too many tokens|too long/i.test(message))
+      // own code, so the agent can summarize and ask once more. Never a
+      // request that took too long: that is a timeout.
+      if (
+        /context (?:window|length)|too many (?:input )?tokens|(?:prompt|input|messages?) (?:is |are )?too long|exceeds? (?:the )?(?:model'?s? )?(?:maximum )?context/i.test(
+          message,
+        )
+      )
         return Response.json(
           { error: { message: "context_length_exceeded" } },
           { status: 400 },
@@ -414,6 +419,27 @@ function selectedModel(
   };
 }
 
+/**
+ * The turns as every provider takes them: the roles alternate, the user's
+ * first. Turns of one role in a row are joined, such as the summary of the
+ * conversation's earlier part and the user's first turn after it, or two
+ * lines of the agent's: some chat templates (Workers AI's Gemma) refuse
+ * two in a row, or a first turn that isn't the user's.
+ */
+export function alternated(
+  messages: ReadonlyArray<{ role: "user" | "assistant"; content: string }>,
+) {
+  const out: Array<{ role: "user" | "assistant"; content: string }> = [];
+  for (const { role, content } of messages) {
+    const last = out.at(-1);
+    if (last?.role === role) last.content = `${last.content}\n\n${content}`;
+    else out.push({ role, content });
+  }
+  if (out[0]?.role === "assistant")
+    out.unshift({ role: "user", content: "(Earlier in this conversation:)" });
+  return out;
+}
+
 export async function runModel(
   provider: string,
   messages: Array<{ role: "user" | "assistant"; content: string }>,
@@ -482,7 +508,7 @@ export async function runModel(
     .join("\n\n");
   const options = {
     system,
-    messages,
+    messages: alternated(messages),
     tools,
     // The budget's last step is kept for the answer, when the steps
     // before it called tools and wrote none (`recovered`).
@@ -522,7 +548,7 @@ export async function runModel(
         ? await generateText({
             ...options,
             system: `${system}\n\n${stalled ? GO_ON : ANSWER_NOW}`,
-            messages: [...messages, ...(await made())],
+            messages: [...options.messages, ...(await made())],
             stopWhen: stepCountIs(left),
             ...(stalled ? {} : { toolChoice: "none" as const }),
             abortSignal: AbortSignal.timeout(30000),

@@ -153,6 +153,8 @@ beforeEach(async () => {
     busy: false,
     history: [{ role: "user", content: "Previous account data" }],
   });
+  delete (s.run as { summary?: unknown }).summary;
+  delete (s.connection as { companyAccount?: unknown }).companyAccount;
   Object.assign(s.connection, {
     accountToken: "old-refresh",
     token: undefined,
@@ -390,6 +392,36 @@ it("retains only pre-account turns on later consent, never another account's con
   s.request.mockResolvedValue(success());
   expect(await landed()).toBe(DONE);
   expect(JSON.stringify(s.run.history)).not.toContain("Private order");
+});
+
+describe("the conversation's summary across a sign-in (session memory)", () => {
+  const food = "https://food.papsandbox.com";
+  /** A summary of turns at Lantern, with these accounts in them. */
+  const summary = (accounts: string[]) => ({
+    text: '## The user\'s constraints and preferences, in their words\n- "no pagues nada"',
+    through: 6,
+    at: 1,
+    companies: [food],
+    accounts,
+    held: Object.fromEntries(accounts.map((a) => [a, "acct_earlier"])),
+  });
+  const kept = () => (s.run as { summary?: unknown }).summary;
+
+  it("goes at a later consent, which may be for another account: its model never gets the earlier account's summary", async () => {
+    Object.assign(s.connection, { companyAccount: "acct_earlier" });
+    Object.assign(s.run, { summary: summary([food]) });
+    s.request.mockResolvedValue(success());
+    expect(await landed()).toBe(DONE);
+    expect(kept()).toBeUndefined();
+  });
+
+  it("stays at a first sign-in, when no account is in it", async () => {
+    s.connection.accountToken = undefined;
+    Object.assign(s.run, { summary: summary([]) });
+    s.request.mockResolvedValue(success());
+    expect(await landed()).toBe(DONE);
+    expect(kept()).toEqual(summary([]));
+  });
 });
 
 /**

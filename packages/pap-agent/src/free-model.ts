@@ -39,6 +39,12 @@ const DEFAULT_DAILY_NEURONS = 7000;
  * and its routing call. A turn runs to its end once it has started.
  */
 const TURN_RESERVE = 200;
+/**
+ * Kept free besides on a turn that summarizes the conversation's earlier
+ * part first (`session-memory.ts`): a call that reads about 4,000 tokens
+ * of turns and writes at most 900.
+ */
+export const SUMMARY_RESERVE = 150;
 
 /**
  * Turns a visitor may ask of the free model, and the visitors at one
@@ -270,7 +276,10 @@ export async function admitFreeTurn(
   now = Date.now(),
   /** The conversation's language, for the line about demo mode. */
   language: Language = "en",
+  /** The turn summarizes first: its reserve counts that call too. */
+  summarizing = false,
 ): Promise<FreeTurn | { notice: string }> {
+  const reserve = TURN_RESERVE + (summarizing ? SUMMARY_RESERVE : 0);
   const status = freeModelStatus();
   const ai = binding();
   const secret = turnstileSecretKey();
@@ -281,7 +290,7 @@ export async function admitFreeTurn(
     return notice(!ai ? "notDeployed" : "off");
   const cap = dailyNeurons();
   const capNotice = notice("allowance");
-  if ((await neuronsToday(now)) + TURN_RESERVE > cap) return capNotice;
+  if ((await neuronsToday(now)) + reserve > cap) return capNotice;
   if (!token) return notice("unfinished");
   if (!(await verified(token, caller.origin, secret, caller.ip)))
     return notice("failed");
@@ -302,7 +311,7 @@ export async function admitFreeTurn(
     )
       return notice("network");
   }
-  if (!(await reserveNeurons(TURN_RESERVE, cap, now))) return capNotice;
+  if (!(await reserveNeurons(reserve, cap, now))) return capNotice;
   let used = 0;
   let settled = false;
   return {
@@ -315,7 +324,7 @@ export async function admitFreeTurn(
     settle: async () => {
       if (settled) return;
       settled = true;
-      await adjustNeurons(used - TURN_RESERVE, now);
+      await adjustNeurons(used - reserve, now);
     },
   };
 }

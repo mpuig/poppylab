@@ -286,7 +286,11 @@ export type Turn = {
  */
 export type SessionSummary = {
   text: string;
-  /** How many of the conversation's earlier requests it covers, from its start. */
+  /**
+   * How many of the User's requests it was written from: never a line
+   * about a Direct Conversation, nor the requests of turns that went
+   * without a summary.
+   */
   through: number;
   /** When it was last written, in milliseconds. */
   at: number;

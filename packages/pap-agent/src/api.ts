@@ -204,8 +204,9 @@ export type ConversationState = {
    * the conversation's model wrote from the User's words and the agent's
    * answers (`session-memory.ts`). Absent until there is one. It may be
    * incomplete and never says whether a change was made: `proposals` do.
-   * `through`: how many of the User's earlier requests it covers, from
-   * the start; `at`: when it was last written. "Forget what came before",
+   * `through`: how many of the User's requests it was written from (fewer
+   * than came before when turns had to go without a summary); `at`: when
+   * it was last written. "Forget what came before",
    * typed, clears it.
    */
   summary?: { text: string; through: number; at: number };

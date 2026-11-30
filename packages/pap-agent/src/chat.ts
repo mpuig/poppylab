@@ -85,6 +85,7 @@ import {
   summaryView,
   watched,
   withMemory,
+  wouldSummarize,
 } from "./session-memory";
 import { spokenText } from "./spoken";
 import {
@@ -470,6 +471,8 @@ async function reply(
         request.turnstile,
         Date.now(),
         languageOf(run),
+        // A turn that summarizes first makes two calls of the model.
+        wouldSummarize(run, message),
       );
       if ("notice" in admitted) {
         provider = "demo";
@@ -497,8 +500,6 @@ async function reply(
     // summary and its turns, whatever question was open. The page still
     // shows it, and what waits for the User still waits.
     if (forgets) {
-      delete run.waiting;
-      delete run.removing;
       forgetEarlier(run);
       trace.push(
         "Session memory: cleared at the user's request · the model starts again from the next message",

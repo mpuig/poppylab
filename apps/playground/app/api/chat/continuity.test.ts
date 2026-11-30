@@ -333,7 +333,7 @@ describe("a change the User approved in words", () => {
     // past the budget of the turns sent word for word.
     for (let i = 0; i < 6; i++) {
       model.mockResolvedValueOnce(
-        `Vale. ${"Hay ramen y gyozas. ".repeat(200)}`,
+        `Vale. ${"Hay ramen y gyozas. ".repeat(400)}`,
       );
       await say(`¿qué platos hay? ${i}`);
     }

@@ -3611,11 +3611,12 @@
             "properties": {
               "text": {
                 "type": "string",
-                "description": "The summary, in the model's words: what the user is trying to do, their constraints and preferences in their own words, open threads, and facts they gave."
+                "description": "The summary, in the model's words: what the user is trying to do, their constraints and preferences in their own words, open threads, and facts they gave.",
+                "maxLength": 3000
               },
               "through": {
                 "type": "integer",
-                "description": "How many of the user's earlier requests it covers, counted from the start of the conversation."
+                "description": "How many of the user's requests it was written from. Fewer than came before when a summary failed and the turns had to go without one."
               },
               "at": {
                 "type": "integer",

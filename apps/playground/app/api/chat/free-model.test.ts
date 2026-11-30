@@ -327,3 +327,85 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
     );
   });
 });
+
+describe("a free-model turn that summarizes the conversation's earlier part", () => {
+  /** Earlier turns at Juniper, signed out, past the budget together. */
+  const earlier = Array.from({ length: 20 }, (_, i) => [
+    {
+      role: "user" as const,
+      content: `pregunta ${i}`,
+      company: shop,
+      accounts: [],
+    },
+    {
+      role: "assistant" as const,
+      content: `${"Juniper vende manzanas, peras y uvas. ".repeat(50)}${i}`,
+      company: shop,
+      accounts: [],
+    },
+  ]).flat();
+  /** The summary's call has no tools; the turn's answers in one step. */
+  const answering = () =>
+    binding.run.mockImplementation(
+      async (model: string, input: Record<string, unknown>) => {
+        asked.push({ model, input });
+        const summary = !input.tools;
+        return {
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: summary
+                  ? "## What the user is trying to do\n- Buy fruit."
+                  : "Juniper sells apples.",
+              },
+              finish_reason: "stop",
+            },
+          ],
+          usage: {
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            neurons: summary ? 30 : 21.5,
+          },
+        };
+      },
+    );
+
+  it("summarizes with the same model and binding, and counts both calls", async () => {
+    answering();
+    await conversation({ history: structuredClone(earlier) });
+    const before = await neuronsToday();
+    const turn = await say("¿y fresas?", "good");
+    expect(turn.status).toBe(200);
+    expect(turn.answer.mode).toBe("free");
+    expect(turn.answer.summary.text).toContain("Buy fruit.");
+    const [summary, answer] = asked;
+    expect(summary!.model).toBe("@cf/google/gemma-4-26b-a4b-it");
+    expect(summary!.input.chat_template_kwargs).toEqual({
+      enable_thinking: false,
+    });
+    expect(await neuronsToday()).toBe(before + 30 + 21.5);
+    // The turn's messages alternate, the summary at the start of the
+    // first user message, as the model's chat template needs.
+    const roles = (
+      answer!.input.messages as Array<{ role: string; content: string }>
+    ).filter((m) => m.role !== "system");
+    expect(roles[0]).toMatchObject({ role: "user" });
+    expect(roles[0]!.content).toMatch(/^\(Session memory: /);
+    roles.forEach((m, i) => i && expect(m.role).not.toBe(roles[i - 1]!.role));
+  });
+
+  it("is let in only with room for the summary's call besides the turn's", async () => {
+    answering();
+    // Room for a turn (200) under the day's cap, not for its summary too.
+    await addNeurons(dailyNeurons() - (await neuronsToday()) - 300);
+    await conversation({ history: structuredClone(earlier) });
+    const summarizing = await say("¿y fresas?", "good");
+    expect(summarizing.answer.mode).not.toBe("free");
+    expect(summarizing.answer.before).toMatch(/ha agotado la cuota/);
+    // A turn that doesn't summarize still fits.
+    await conversation();
+    expect((await say("What do you sell?", "good")).answer.mode).toBe("free");
+  });
+});

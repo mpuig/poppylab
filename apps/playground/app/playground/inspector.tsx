@@ -245,12 +245,14 @@ export function Inspector({
           <h2>What Iris remembers</h2>
           <p className="log-note">
             The model no longer gets the earlier part of this conversation word
-            for word. It gets this summary of your first {summary.through}{" "}
-            {summary.through === 1 ? "request" : "requests"}, written by the
-            conversation&apos;s own model at {clock(summary.at)}, and the newest
-            messages as they are. A summary may be incomplete and never says
-            whether a change was made: the proposals below do. Type
-            &ldquo;forget everything before&rdquo; to clear it.
+            for word. It gets this summary, written by the conversation&apos;s
+            own model at {clock(summary.at)} from{" "}
+            {summary.through === 1
+              ? "one of your earlier requests"
+              : `${summary.through} of your earlier requests`}
+            , and the newest messages as they are. A summary may be incomplete
+            and never says whether a change was made: the proposals below do.
+            Type &ldquo;forget everything before&rdquo; to clear it.
           </p>
           <pre className="memory-summary">{summary.text}</pre>
         </>
