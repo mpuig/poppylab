@@ -236,6 +236,70 @@ describe("a message about no Company, with several connected", () => {
     },
   );
 
+  it("streams through the same checks as any model turn: amounts and quotes", async () => {
+    await conversation([bank, food]);
+    const written =
+      "Noted, you're off mushrooms. Lantern told you “we never close”. That leaves you $999 a month. Anything else?";
+    model.mockImplementationOnce(
+      async (
+        _p: string,
+        _t: unknown,
+        _tools: unknown,
+        config: { onText?: (piece: string) => void },
+      ) => {
+        for (const piece of written.match(/.{1,7}/gs)!) config.onText?.(piece);
+        return written;
+      },
+    );
+    const response = await POST(
+      new Request("http://localhost:3000/api/chat", {
+        method: "POST",
+        headers: {
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          "X-Poppy-Conversation": id,
+        },
+        body: JSON.stringify({
+          message: "just so you know, I've given up mushrooms",
+          provider: "anthropic",
+          apiKey: "key",
+          companies: true,
+        }),
+      }),
+    );
+    expect(response.headers.get("Content-Type")).toContain("text/event-stream");
+    const events = (await response.text())
+      .split("\n\n")
+      .map((block) => block.split("\n").find((l) => l.startsWith("data: ")))
+      .filter((line): line is string => !!line)
+      .map(
+        (line) =>
+          JSON.parse(line.slice(6)) as {
+            type: string;
+            text?: string;
+            body?: { text: string; mode: string };
+          },
+      );
+    const streamed = events
+      .filter((e) => e.type === "message.delta")
+      .map((e) => e.text)
+      .join("");
+    // A quotation no source holds goes without its marks, and the
+    // sentence with an amount no source holds is never sent.
+    expect(streamed).toContain("Lantern told you we never close.");
+    expect(streamed).not.toContain("“");
+    expect(streamed).not.toContain("999");
+    const answer = events.at(-1)!;
+    expect(answer.type).toBe("answer");
+    expect(answer.body).toMatchObject({ mode: "own" });
+    expect(answer.body!.text).not.toContain("999");
+    expect(answer.body!.text).not.toContain("“");
+    expect(answer.body!.text).toMatch(
+      /I couldn't work out one of the figures reliably/,
+    );
+  });
+
   it("still asks which Company when the routing model is unsure", async () => {
     await conversation([bank, food]);
     routed = '{"companies": []}';
