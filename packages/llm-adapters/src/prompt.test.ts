@@ -91,8 +91,8 @@ describe("the model's instructions", () => {
   });
 
   it("never give something else in place of what was asked for", () => {
-    // "el de 125 de q era?", with no $125 movement: never "the closest is
-    // a charge of $86.42". A wider search only where a tool does one.
+    // An amount, date or name with no match: said so, never the nearest
+    // one offered in its place. A wider search only where a tool does one.
     expect(TOOL_USE.join(" ")).toContain(
       "When nothing matches what the user named (an amount, a date, a name), say so plainly and offer nothing else in its place. Offer a wider search only if a tool can do it.",
     );
@@ -157,9 +157,9 @@ describe("the model's instructions", () => {
       // The agent's question about new terms follows the answer: the
       // answer asks nothing besides (the tool's result says so too).
       "or ask anything: the chat asks with the exact terms",
-      // "solo dos piezas" to terms for two portions of six: the terms
-      // don't wait for a yes that was never to them (`decline_proposal`,
-      // whose own checks hold the rest in code).
+      // A correction to waiting terms, in any wording: the terms don't
+      // wait for a yes that was never to them (`decline_proposal`, whose
+      // own checks hold the rest in code).
       "When the user's words no longer match a change waiting for their approval, decline it or ask; never leave it waiting as if they still wanted it.",
     ])
       expect(tools).toContain(words);
