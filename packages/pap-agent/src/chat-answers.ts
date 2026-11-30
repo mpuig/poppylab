@@ -28,7 +28,7 @@ import { accountCommand } from "./account-command";
 import { proposalName } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
-import { answeredWith, type Nameable } from "./company-names";
+import { answeredWith, pointsAt, type Nameable } from "./company-names";
 import { choice } from "./company-commands";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import { demoExamplesFor } from "./demo-examples";
@@ -452,7 +452,7 @@ function askTogetherAgain(
   const also = open.also.flatMap((origin) => connectionAt(run, origin) ?? []);
   const waiting = run.waiting;
   if (!at || !also.length || !waiting) return undefined;
-  if (!pointsBack(written)) return undefined;
+  if (!goesOnTogether(run, open, written, catalog)) return undefined;
   const words = say(languageOf(run), "lookThereTooFor", {
     names: also.map(companyName),
   });
@@ -466,6 +466,29 @@ function askTogetherAgain(
       choice(run, { company: open.at }, catalog),
     ]),
   };
+}
+
+/**
+ * Whether a reply to "Shall I look at Harborline Bank as well?" only goes
+ * on from the request that waits (`pointsBack`): a few words that point
+ * back at it, and name no Company but the ones the question offered. "¿y
+ * en Lantern?" names another, connected or the catalog's: a new request.
+ */
+function goesOnTogether(
+  run: Run,
+  open: Extract<Asking, { together: unknown }>["together"],
+  written: string,
+  catalog: readonly Nameable[],
+) {
+  if (!run.waiting || !pointsBack(written)) return false;
+  const offered = new Set(
+    [open.at, ...open.also].map((url) => originOf({ url })),
+  );
+  const others = [
+    ...run.connections.map((c) => nameable(c, catalog)),
+    ...catalog.filter((c) => !connectionAt(run, c.url)),
+  ].filter((c) => !offered.has(originOf(c)));
+  return !others.some((c) => pointsAt(written, c));
 }
 
 /**
@@ -519,9 +542,8 @@ export function withoutModel(
   if (
     open &&
     "together" in open &&
-    !!run.waiting &&
     !yesOrNo(written) &&
-    pointsBack(written)
+    goesOnTogether(run, open.together, written, catalog)
   )
     return true;
   // Whether to connect a Company that isn't connected: a no, or a yes with

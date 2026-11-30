@@ -340,8 +340,8 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
   const message =
     "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada";
   /** The model chose the bill's Company alone; the bank's words are in it. */
-  async function asked() {
-    const run = await conversation(power, bank);
+  async function asked(...more: string[]) {
+    const run = await conversation(power, bank, ...more);
     run.connections[0]!.company!.document.apis![0]!.description =
       "Electricity bills, usage and meter readings";
     run.connections[1]!.company!.document.apis![0]!.description =
@@ -391,6 +391,21 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
     const other = await say("¿cuál es mi saldo de ahorros?");
     expect(other.answer.mode).not.toBe("own");
   });
+
+  it.each([
+    ["in the catalog", []],
+    ["connected", [food]],
+  ])(
+    "leaves it for a reply that names another Company, %s",
+    async (_how, more) => {
+      await asked(...more);
+      choose.mockResolvedValue(food);
+      model.mockResolvedValue("Hay ramen.");
+      const other = await say("¿y en Lantern?");
+      expect(other.answer.text).not.toMatch(/^Para eso tengo que mirar/);
+      expect(other.answer.text).not.toBe("¿Miro también en Harborline Bank?");
+    },
+  );
 });
 
 describe("a connect command typed with slips", () => {
