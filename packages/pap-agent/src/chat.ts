@@ -62,7 +62,7 @@ import { languageOf, noteLanguage, type Language } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
-import { operationsNote } from "./operation-note";
+import { operationsNote, operationTermsTool } from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { offeredTools } from "./routing";
@@ -848,6 +848,12 @@ async function modelReply(
   // it read with any Company's account can be in this answer and in the
   // requests it makes: both are kept as holding those accounts.
   const context = (scope.context = run.history.slice(-10));
+  // The Company's own words for the changes asked for here, as a tool's
+  // result, marked as Company content: never in the system context.
+  const terms = operationTermsTool(
+    [connection],
+    accountsIn(run, connection, context),
+  );
   // Each tool's answer as the Company gave it, in the order the model
   // called them, for "Data" as demo mode keeps its one answer. The model
   // itself gets each one cut short.
@@ -889,6 +895,7 @@ async function modelReply(
       ...recorded,
       ...(companies ? { connect_company: companiesTool(turn, companies) } : {}),
       ...(outcome ? { record_outcome: outcome } : {}),
+      ...(terms ? { operation_terms: terms } : {}),
       // What only the User can give at this Company, asked by Iris.
       ...(signsIn(connection)
         ? { ask_user_for_access: needTool(connection) }
@@ -915,7 +922,7 @@ async function modelReply(
           granted: connection.scopes ?? "",
           profile: companyProfile(connection.company!),
         }),
-        operationsNote([connection], accountsIn(run, connection, context)),
+        operationsNote([connection], Date.now(), !!terms),
       ]
         .filter(Boolean)
         .join("\n\n"),

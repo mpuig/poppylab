@@ -103,6 +103,13 @@ export type Operation = {
    * how the operation ended in the Company's words.
    */
   direct?: true;
+  /**
+   * Iris's own name for the account signed in at the Company when these
+   * terms came (`Connection.companyAccount`). The model is told what the
+   * operation was in the Company's words only while that account is the
+   * one signed in there (`wordsAllowed`). Never sent to the page.
+   */
+  account?: string;
   /** An API request to resend, or the conversation the operation is in (§8). */
   request?:
     | { url: string; body: unknown; conversation?: undefined }

@@ -26,7 +26,10 @@ export const unchangedResult = () => ({
  * still `uncertain`: callers tell the model that with `outcomeUnknown`.
  */
 export function recordOperation(
-  connection: { operations?: Record<string, Operation> },
+  connection: {
+    operations?: Record<string, Operation>;
+    companyAccount?: string | undefined;
+  },
   raw: unknown,
   request: NonNullable<Operation["request"]>,
   /** The operation is the Company's answer to an approval, not to a request. */
@@ -57,6 +60,10 @@ export function recordOperation(
     state: "proposed",
     request,
     changed: Date.now(),
+    // Whose sign-in these terms came to, in Iris's own name for it.
+    ...(connection.companyAccount
+      ? { account: connection.companyAccount }
+      : {}),
     // When this revision first came: the same one again keeps it (one
     // stored before revisions were timed stays untimed).
     ...(!same
