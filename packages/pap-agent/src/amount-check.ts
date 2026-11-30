@@ -166,7 +166,7 @@ export function amountCheck(
       const pass = (sentences: readonly string[]) => {
         for (const sentence of sentences) {
           if (stopped) return;
-          if (unsourcedAmounts(sentence, sources).length) {
+          if (unsourcedAmounts(sentence, sources, words).length) {
             stopped = true;
             trace.push(
               "Checked the answer's amounts as it was written: one with no source · stopped streaming it",
@@ -199,7 +199,7 @@ export function amountCheck(
     recheck(answer: string) {
       // Once a turn: the answer after it stands, as `runModel` keeps it.
       if (again) return undefined;
-      const missing = unsourcedAmounts(answer, sources);
+      const missing = unsourcedAmounts(answer, sources, words);
       const substitutes = inPlace(answer);
       if (!missing.length && !substitutes) return undefined;
       // Whatever follows, this answer is no longer the one streamed.
@@ -237,7 +237,7 @@ export function amountCheck(
       };
     },
     final(answer: string, language: Language) {
-      const missing = unsourcedAmounts(answer, sources);
+      const missing = unsourcedAmounts(answer, sources, words);
       if (!missing.length) return answer;
       trace.push(
         `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,

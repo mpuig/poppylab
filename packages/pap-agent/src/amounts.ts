@@ -15,9 +15,14 @@
  * - Dates, times, percentages and plain counts are left alone: no
  *   currency and no two decimals, or a number run into another by a
  *   colon, a slash or a further separator ("12.05.2026", "18:30").
- * - A source is read leniently: every number in it, in each way it could
- *   be read (as written, as whole units, as cents). An amount wrongly
- *   taken as sourced is the cost of never calling a right one unsourced.
+ * - A source's amounts are its typed numbers (a tool result's JSON, read
+ *   as units or as cents), its strings that are a number, the amounts it
+ *   writes, and the User's bare numbers (`sourceValues`). Never digits
+ *   inside a date, a time, an ID, a revision or an address: read every
+ *   way, they held invented amounts ("$56.00" from an `expires_at`
+ *   minute of 56). A typed number may still be read as units or as
+ *   cents: that leniency is over what it means, never over which digits
+ *   are one.
  *
  * Plain data and no I/O.
  */
@@ -173,56 +178,144 @@ export function writtenAmounts(text: string) {
  * "$12.3k") its last nonzero place.
  */
 export const amountsIn = (text: string) =>
-  writtenAmounts(text).map(({ text, value, step }) => ({ text, value, step }));
+  writtenAmounts(text).map(({ text, value, step, currency }) => ({
+    text,
+    value,
+    step,
+    ...(currency ? { currency } : {}),
+  }));
+
+/** An amount as `heldBy` compares it: a bare one has no currency. */
+type Stated = { value: number; step: number; currency?: string };
 
 /**
- * Every value a source's numbers could be, in hundredths: as an amount
- * is written, as whole units and as cents, and a longer decimal rounded,
- * so `"balance_cents": 1234500`, "12,345.00" and "12345" all hold
- * 12,345.00.
+ * A JSON key whose number or digits name a thing or a moment, not an
+ * amount: an ID, a revision, a reference, a code, a time or a date.
+ */
+const NOT_AMOUNT_KEY =
+  /(?:^|_)(?:id|ids|revision|rev|reference|ref|code|key|token|number|version|at|time|timestamp|date|expires|created|updated|changed|offered|seq|index|port)$/i;
+/** A key whose number is in hundredths of its unit. */
+const CENTS_KEY = /(?:cents|minor)$/i;
+/** A time of day in text: what an answer may write as "18.30". */
+const TIME = /(?<![\d.,:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])/g;
+
+/**
+ * The amounts a turn's sources hold, in hundredths, read strictly:
+ *
+ * - A source that is JSON (a tool's result) gives its typed numbers, a
+ *   string that is a number and nothing else (`calculate`'s "12161.22"),
+ *   and the amounts its other strings write (`writtenAmounts`: "USD
+ *   55.00", "12.345,00 \u20ac"). A number is read as its unit, and a whole
+ *   one as hundredths too, or as hundredths alone under a key in cents
+ *   (`balance_cents`); a longer decimal rounded as an amount says it.
+ *   Never one under a key that names an ID, a revision, a code, a time
+ *   or a date (`order_id`, `revision`, `expires_at`).
+ * - Any other source (a note, the turns the model was sent) gives the
+ *   amounts it writes, a number with a currency's name among them ("100
+ *   dollars", `namedAmounts`).
+ * - Digits inside a date, a time, an ID, a revision or an address are
+ *   never an amount: "56" from an `expires_at` minute holds no "$56.00".
+ *   A time of day holds only a bare amount that writes it ("18.30", in
+ *   `times`), never one with a currency.
  */
 export function sourceValues(texts: readonly string[]) {
   const values = new Set<number>();
+  const times = new Set<number>();
   const add = (value: number) => {
     if (Number.isSafeInteger(value)) values.add(value);
   };
-  for (const text of texts)
-    for (const [token] of text.matchAll(/\d+(?:[.,:\u00a0\u202f ]\d+)*/gu)) {
-      // A time ("18:30") is read as an answer could write it ("18.30").
-      const as = hundredths(token.replace(/:/g, "."));
-      if (as !== undefined) add(as);
-      const digits = token.replace(/\D/g, "");
-      add(Number(digits) * 100);
-      add(Number(digits));
-      for (const run of token.split(/[.,:\u00a0\u202f ]/u)) {
-        add(Number(run) * 100);
-        add(Number(run));
-      }
-      // A result with more decimals than an amount has: rounded as said.
-      const dotted = /^\d+\.\d{3,}$/.test(token) ? Number(token) : undefined;
-      if (dotted !== undefined) add(Math.round(dotted * 100));
+  const number = (value: number, cents: boolean) => {
+    if (!Number.isFinite(value)) return;
+    const size = Math.abs(value);
+    if (cents) return add(Math.round(size));
+    add(Math.round(size * 100));
+    if (Number.isInteger(size)) add(size);
+  };
+  const text = (source: string) => {
+    // An address's digits are a path or a query, never an amount.
+    const written = source.replace(/\b(?:https?:\/\/|www\.)\S+/gi, " ");
+    for (const amount of namedAmounts(written)) add(amount.value);
+    for (const [, hour, minute] of written.matchAll(TIME))
+      times.add(Number(hour) * 100 + Number(minute));
+  };
+  const walk = (value: unknown, key: string, depth: number): void => {
+    if (depth > 32 || NOT_AMOUNT_KEY.test(key)) return;
+    if (typeof value === "number") number(value, CENTS_KEY.test(key));
+    else if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (/^-?\d+(?:\.\d+)?$/.test(trimmed))
+        number(Number(trimmed), CENTS_KEY.test(key));
+      else if (!json(trimmed, key, depth)) text(value);
+    } else if (Array.isArray(value))
+      for (const item of value) walk(item, key, depth + 1);
+    else if (value && typeof value === "object")
+      for (const [k, v] of Object.entries(value)) walk(v, k, depth + 1);
+  };
+  /** Text that is JSON, walked; false for any other. */
+  const json = (written: string, key: string, depth: number) => {
+    if (!/^[[{"]/.test(written)) return false;
+    try {
+      walk(JSON.parse(written), key, depth + 1);
+      return true;
+    } catch {
+      return false;
     }
+  };
+  for (const source of texts) {
+    const trimmed = source.trim();
+    if (!json(trimmed, "", 0)) text(source);
+  }
+  return { values, times };
+}
+
+/**
+ * The amounts the User's own words hold: those they write, and the
+ * numbers they say bare ("how much is left after 125?"), never digits
+ * run into a date, a time or another number.
+ */
+function saidValues(words: readonly string[]) {
+  const values = new Set<number>();
+  for (const said of words) {
+    for (const amount of namedAmounts(said)) values.add(amount.value);
+    for (const [token] of said.matchAll(
+      /(?<![\d.,:/\-\p{L}_])\d+(?:[.,]\d+)?(?![\d:/\-\p{L}_]|[.,]\d)/gu,
+    )) {
+      const value = hundredths(token);
+      if (value !== undefined) values.add(value);
+    }
+  }
   return values;
 }
 
 /**
- * Whether the sources hold an amount: its value, or a sourced amount
- * rounded to the precision it is stated in ("about $12,000" for
- * $11,987.34).
+ * Whether the sources, and the User's own words (`said`), hold an
+ * amount: its value, or a sourced amount rounded to the precision it is
+ * stated in ("about $12,000" for $11,987.34).
  */
-export function heldBy(sources: readonly string[]) {
-  const held = sourceValues(sources);
-  return ({ value, step }: { value: number; step: number }) =>
-    held.has(value) ||
-    (step > 1 && [...held].some((v) => Math.round(v / step) * step === value));
+export function heldBy(
+  sources: readonly string[],
+  said: readonly string[] = [],
+) {
+  const { values, times } = sourceValues(sources);
+  for (const value of saidValues(said)) values.add(value);
+  return ({ value, step, currency }: Stated) =>
+    values.has(value) ||
+    (!currency && times.has(value)) ||
+    (step > 1 &&
+      [...values].some((v) => Math.round(v / step) * step === value));
 }
 
 /**
  * The amounts an answer states that no source holds, as written, each
- * once. Zero is never one: "nothing to pay" needs no source.
+ * once. Zero is never one: "nothing to pay" needs no source. `said` are
+ * the User's own words, whose bare numbers count too.
  */
-export function unsourcedAmounts(answer: string, sources: readonly string[]) {
-  const held = heldBy(sources);
+export function unsourcedAmounts(
+  answer: string,
+  sources: readonly string[],
+  said: readonly string[] = [],
+) {
+  const held = heldBy(sources, said);
   return [
     ...new Set(
       amountsIn(answer)

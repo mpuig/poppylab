@@ -1016,8 +1016,7 @@ describe("a follow-up to a task across two Companies", () => {
         config: { recheck?: (answer: string) => unknown },
       ) => {
         await tools.propose_order_change!.execute({ add: "matcha-ice" });
-        // Cents no clock reading holds: an `expires_at` minute of 56 would.
-        const answer = "Ready: your new total would be $56.37.";
+        const answer = "Ready: your new total would be $56.00.";
         asked = config.recheck?.(answer);
         return answer;
       },
@@ -1027,7 +1026,7 @@ describe("a follow-up to a task across two Companies", () => {
     expect(proposed.answer.trace).toContain(
       "Checked the answer's amounts: 1 with no source in this turn · not asked again after a change",
     );
-    expect(proposed.answer.text).not.toContain("$56.37");
+    expect(proposed.answer.text).not.toContain("$56.00");
     expect(proposed.answer.operations[0]).toMatchObject({ state: "proposed" });
   });
 

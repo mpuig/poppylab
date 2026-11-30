@@ -68,6 +68,65 @@ describe("money amounts in an answer", () => {
       );
   });
 
+  it("take a source's amounts from its typed numbers and the amounts it writes, never from digits inside a date, time, ID, revision or address", () => {
+    const sources = [
+      JSON.stringify({
+        operation_id: "op_1001",
+        order_id: "ord_LNB1001",
+        account_number: 4321,
+        revision: "1795610120-n19JJxSZnvGF54sY",
+        expires_at: "2026-11-30T18:56:12.000Z",
+        changed: 1764528972000,
+        link: "https://bank.example/accounts/4500?page=7",
+        summary: "Change order ord_1. New total USD 55.00 (was USD 49.00).",
+        balance: 12345.0,
+      }),
+      "- Lantern Noodle Bar, operation op_1, last changed 2026-11-30 18:56 UTC: waiting.",
+    ];
+    // Invented amounts equal to a timestamp's minute, an ID's digits, a
+    // revision's, an address's: all unsourced.
+    for (const invented of [
+      "$56.00",
+      "$18.56",
+      "$30.00",
+      "$1,001.00",
+      "$10.01",
+      "$43.21",
+      "$19.00",
+      "$54.00",
+      "$45.00",
+      "$2,026.00",
+      "$7.00",
+    ])
+      expect(
+        unsourcedAmounts(`That comes to ${invented}.`, sources),
+        invented,
+      ).toEqual([invented]);
+    // What the sources do hold: a typed number, as units, to the cent and
+    // rounded to the precision stated, and the amounts a string writes.
+    for (const held of [
+      "$12,345.00",
+      "12.345,00 USD",
+      "about $12,000",
+      "$55.00",
+      "USD 49",
+    ])
+      expect(unsourcedAmounts(`You have ${held}.`, sources), held).toEqual([]);
+    // A time of day holds only a bare amount that writes it.
+    expect(unsourcedAmounts("Llega a las 18.56.", sources)).toEqual([]);
+    // A JSON 12345.0, a number in a string, and a field in cents.
+    for (const source of [
+      '{"balance":12345.0}',
+      '{"result":"12345.00"}',
+      '{"available_cents":1234500}',
+      '"{\\"balance\\": 12345.0}"',
+    ])
+      expect(
+        unsourcedAmounts("You have $12,345.00.", [source]),
+        source,
+      ).toEqual([]);
+  });
+
   it("are unsourced when no source holds them, read leniently", () => {
     const sources = [
       '{"accounts":[{"type":"checking","balance_cents":1234500}]}',

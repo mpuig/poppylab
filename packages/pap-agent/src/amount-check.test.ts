@@ -27,6 +27,15 @@ describe("an answer that still states an amount with no source", () => {
       "About $12,000 left.",
     );
   });
+
+  it("takes the User's bare numbers as theirs, never the digits of their dates or times", () => {
+    const said = "pay 125 to Lantern on 12.05 at 18:30";
+    const check = amountCheck(run, [], [said], said);
+    expect(check.recheck("I'll pay $125.00 on 12.05.")).toBeUndefined();
+    expect(check.recheck("I'll pay $18.30.")).toMatchObject({
+      tools: ["calculate"],
+    });
+  });
 });
 
 describe("an amount the User named that nothing holds", () => {
