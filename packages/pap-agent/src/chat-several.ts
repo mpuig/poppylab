@@ -236,6 +236,7 @@ export async function severalTurn(
     .then((answer) => {
       // The answer's last sentence, which nothing after it ended.
       checked?.end();
+      stream?.end?.();
       return check.final(answer, languageOf(conversation));
     })
     .catch((error: unknown) => {

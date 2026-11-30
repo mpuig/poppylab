@@ -468,7 +468,8 @@ export async function runModel(
     /**
      * The answer as the model writes it, piece by piece: the answer is
      * then streamed from every provider. What it is given, joined, is the
-     * text `runModel` answers, give or take the space around it.
+     * text `runModel` answers, exactly (`paragraphs`), unless the
+     * caller's check asked once more (`recheck`): that answer replaces it.
      */
     onText?: ((text: string) => void) | undefined;
     /**
@@ -648,7 +649,7 @@ export async function runModel(
     );
   };
   if (!config?.onText) return whole();
-  const onText = config.onText;
+  const onText = paragraphs(config.onText);
   // What the model wrote at each step: a line before it calls a tool
   // ("I'll look at your orders.") is part of the answer, as it was heard.
   const written: Array<{ text: string; called: boolean }> = [];
@@ -675,14 +676,13 @@ export async function runModel(
       }
       if (part.type === "text-delta" && part.text) {
         step += part.text;
-        onText(part.text);
+        onText.text(part.text);
       } else if (part.type === "tool-call") {
         called = true;
       } else if (part.type === "finish-step") {
         written.push({ text: step, called });
-        // The step's last sentence is whole now, and the next step's
-        // words are a paragraph of their own.
-        if (step.trim()) onText("\n\n");
+        // The next step's words are a paragraph of their own.
+        onText.step();
         step = "";
         called = false;
       }
@@ -704,10 +704,8 @@ export async function runModel(
       (used || called || written.some((s) => s.called))
     ) {
       const late = unanswered();
-      if (late) {
-        if (step.trim()) onText("\n\n");
-        onText(late);
-      }
+      onText.step();
+      onText.text(late);
       return said([...written.map((s) => s.text), step, late]);
     }
     // A stream that failed before anything was said or done is asked
@@ -729,7 +727,47 @@ export async function runModel(
   // A stream that ended with nothing in it, from a provider that answered
   // a stream with something else, is asked again the same way.
   if (nothing()) return whole();
-  return finish(written, made!, onText);
+  return finish(written, made!, (late) => {
+    onText.step();
+    onText.text(late);
+  });
+}
+
+/**
+ * The text of a streamed answer, passed on exactly as `said` joins its
+ * steps: each step's words without the space around them, a blank line
+ * between two steps that wrote any, and nothing for a step that wrote
+ * none. The space after a step's last words is held back until words
+ * follow it, so what `onText` is given, joined, is the answer's text.
+ */
+function paragraphs(onText: (text: string) => void) {
+  // Whether words were passed on, in the answer and in this step.
+  let any = false;
+  let inStep = false;
+  // Space after the step's last words, passed on before its next ones.
+  let held = "";
+  return {
+    text(piece: string) {
+      let lead = "";
+      if (!inStep) {
+        piece = piece.trimStart();
+        if (!piece) return;
+        lead = any ? "\n\n" : "";
+        inStep = any = true;
+      }
+      const words = piece.trimEnd();
+      if (!words) {
+        held += piece;
+        return;
+      }
+      onText(lead + held + words);
+      held = piece.slice(words.length);
+    },
+    step() {
+      inStep = false;
+      held = "";
+    },
+  };
 }
 
 /**

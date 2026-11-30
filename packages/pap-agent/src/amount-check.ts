@@ -18,6 +18,9 @@
  *   the answer said from its sources is kept. What is left is a sentence
  *   that draws on the dropped figure without stating it ("so you can
  *   afford it"), which the agent's line before it puts in doubt.
+ * - An answer asked again that no longer states the figure, with no
+ *   calculation made for it, left it out: the agent's same line comes
+ *   before it, so a figure the User asked for is never left out silently.
  * - The User's message names an amount that no source of this turn holds
  *   besides their own words, and the answer states other amounts: it may
  *   offer those in place of the one named ("none of 125; the nearest is
@@ -104,6 +107,10 @@ export function amountCheck(
   let stopped = false;
   // The model was asked once more this turn.
   let again = false;
+  // The calculations made this turn, and, once the model was asked again
+  // for amounts with no source, those amounts and the calculations then.
+  let calculated = 0;
+  let askedFor: { values: number[]; calculated: number } | undefined;
   const named = namedAmounts(asked).filter(({ value }) => value !== 0);
   // The User's bare numbers ("the one for 125"), in hundredths.
   const bare = new Set(
@@ -150,6 +157,12 @@ export function amountCheck(
               if (CHANGING.has(name)) changedBy = true;
               const output = await tool.execute(...args);
               sources.push(JSON.stringify(output) ?? "");
+              // A calculation that gave a result, not one it refused.
+              if (
+                name === "calculate" &&
+                !(output && typeof output === "object" && "error" in output)
+              )
+                calculated++;
               return output;
             },
           },
@@ -249,6 +262,13 @@ export function amountCheck(
         `Checked the answer's amounts: ${found} · asked the model once more ${asks.join(" and ")}`,
       );
       again = true;
+      if (missing.length)
+        askedFor = {
+          values: stated(answer)
+            .filter(({ text }) => missing.includes(text))
+            .map(({ value }) => value),
+          calculated,
+        };
       return {
         instruction: [
           ...(missing.length ? [RECHECK(missing)] : []),
@@ -264,7 +284,20 @@ export function amountCheck(
           `Checked the answer's quotations: ${unquoted} that no source holds as written · took off ${unquoted > 1 ? "their" : "its"} quotation marks`,
         );
       const missing = unsourcedAmounts(answer, sources, words);
-      if (!missing.length) return answer;
+      const line = (count: number) => say(language, "figureUnsure", { count });
+      if (!missing.length) {
+        // Asked again for a figure, the answer left it out and worked
+        // nothing out in its place: it says so.
+        const left =
+          askedFor &&
+          calculated === askedFor.calculated &&
+          !stated(answer).some(({ value }) => askedFor!.values.includes(value));
+        if (!left) return answer;
+        trace.push(
+          "Checked the answer's amounts: the answer asked again left the figure out, with no calculation · said so",
+        );
+        return `${line(askedFor!.values.length || 1)}\n\n${answer}`;
+      }
       trace.push(
         `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,
       );
@@ -289,8 +322,8 @@ export function amountCheck(
         .join("")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
-      const line = say(language, "figureUnsure", { count: missing.length });
-      return kept ? `${line}\n\n${kept}` : line;
+      const said = line(missing.length);
+      return kept ? `${said}\n\n${kept}` : said;
     },
   };
 }

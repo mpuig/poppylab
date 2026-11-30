@@ -248,6 +248,32 @@ for (const backend of backends)
       expect(sent(2)).toContain("Friday");
     });
 
+    it.runIf(streamed).each([
+      // Space and line ends around the words of one step.
+      [[{ text: "\n  Your order is on Friday.  It's paid.\n\n" }]],
+      // A step that says what it's about to do, asked to go on.
+      [
+        [
+          { text: "I'll check your orders now. " },
+          { call: "my_orders" },
+          { text: " \nYour order is on Friday.\n" },
+        ],
+      ],
+      // Tools that ran with no answer, asked for one.
+      [[{ call: "my_orders" }, { text: "  " }, { text: "On Friday.\n\n" }]],
+      // No answer even then: the caller's line.
+      [[{ call: "my_orders" }, { text: "" }, { text: "" }]],
+    ])("passes on, joined, exactly the text it answers: %j", async (steps) => {
+      script = [...steps];
+      const { text, heard } = await run(
+        [{ role: "user", content: "When is my order?" }],
+        { my_orders: tool({ orders: [{ slot: "Friday" }] }) },
+        { unanswered: () => "No answer came out of that." },
+      );
+      expect(text).toBeTruthy();
+      expect(heard).toBe(text);
+    });
+
     it("keeps the budget's last step for the answer", async () => {
       script = Array.from({ length: backend.budget - 1 }, () => ({
         call: "my_orders",

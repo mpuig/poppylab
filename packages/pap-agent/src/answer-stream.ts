@@ -22,7 +22,10 @@ export type MessageDelta = {
   message: string;
   /** Its place in the message: 0, 1, 2… */
   index: number;
-  /** The sentence as written, with the space around it: joined, the text. */
+  /**
+   * The sentence as written, with the space before it: joined, the
+   * message's text, exactly. Space after a sentence comes with the next.
+   */
   text: string;
   /** The sentence to say aloud (`spokenText`); empty when it holds nothing to say. */
   spoken: string;
@@ -41,11 +44,21 @@ export type TurnStream = {
    * sentence's spoken form says its amounts in.
    */
   language?(language: Language): void;
+  /**
+   * The model's answer is all written, and checked: its last sentence,
+   * which nothing after it ended, goes now.
+   */
+  end?(): void;
 };
 
 type Said = {
   id: string;
+  /** What the turn wrote to it. */
   text: string;
+  /** Its deltas' texts, joined. */
+  sent: string;
+  /** Space after the last sentence sent, held back until words follow. */
+  held: string;
   index: number;
   split: ReturnType<typeof sentenceSplitter>;
 };
@@ -56,6 +69,14 @@ type Said = {
  * each of the agent's messages in it the ID its sentences went under,
  * sending whole, in their place, those the turn didn't stream: demo
  * mode's answers and the agent's own lines, which are there at once.
+ *
+ * The texts of a message's deltas, joined, are its text, exactly: a
+ * message of the result carries an ID only when they are. A sentence's
+ * trailing space goes with the sentence after it, so a message never
+ * ends in space its text doesn't have, and one the result holds in other
+ * words (asked once more, cut by the amount check, the agent's line in
+ * its place) is sent again, whole, under an ID of its own: what the
+ * first ID named was taken back.
  */
 export function answerStream(send: (delta: MessageDelta) => void) {
   const said: Said[] = [];
@@ -65,22 +86,34 @@ export function answerStream(send: (delta: MessageDelta) => void) {
     const message: Said = {
       id: opaqueId(),
       text,
+      sent: "",
+      held: "",
       index: 0,
       split: sentenceSplitter(),
     };
     said.push(message);
     return message;
   };
-  const say = (message: Said, pieces: string[]) => {
-    for (const text of pieces)
-      if (text.trim())
-        send({
-          type: "message.delta",
-          message: message.id,
-          index: message.index++,
-          text,
-          spoken: spokenText(text, language),
-        });
+  /** `pieces` of `message`; with `whole`, the last of them, space and all. */
+  const say = (message: Said, pieces: string[], whole = false) => {
+    pieces.forEach((piece, i) => {
+      const pending = message.held + piece;
+      const text =
+        whole && i === pieces.length - 1 ? pending : pending.trimEnd();
+      if (!text.trim()) {
+        message.held = pending;
+        return;
+      }
+      message.held = pending.slice(text.length);
+      message.sent += text;
+      send({
+        type: "message.delta",
+        message: message.id,
+        index: message.index++,
+        text,
+        spoken: spokenText(text, language),
+      });
+    });
   };
   const close = () => {
     if (open) say(open, open.split.end());
@@ -94,11 +127,12 @@ export function answerStream(send: (delta: MessageDelta) => void) {
     },
     line(text) {
       close();
-      say(begin(text), sentencesOf(text));
+      say(begin(text), sentencesOf(text), true);
     },
     language(said) {
       language = said;
     },
+    end: close,
   };
   return {
     stream,
@@ -109,11 +143,14 @@ export function answerStream(send: (delta: MessageDelta) => void) {
     finish<M extends { from: string; text: string }>(
       messages: M[],
     ): Array<M & { id?: string }> {
+      // The last sentence of a message the result holds as it was written.
       if (
         open &&
         messages.some(
           (message) =>
-            message.from === "agent" && same(open!.text, message.text),
+            message.from === "agent" &&
+            !!message.text.trim() &&
+            open!.text.trim() === message.text.trim(),
         )
       )
         close();
@@ -122,26 +159,16 @@ export function answerStream(send: (delta: MessageDelta) => void) {
       return messages.map((message) => {
         if (message.from !== "agent" || !message.text.trim()) return message;
         const at = left.findIndex(
-          (s) => s.index > 0 && same(s.text, message.text),
+          (s) => s.index > 0 && s.sent === message.text,
         );
         if (at >= 0) return { ...message, id: left.splice(at, 1)[0]!.id };
         const whole = begin(message.text);
-        say(whole, sentencesOf(message.text));
+        say(whole, sentencesOf(message.text), true);
         return whole.index > 0 ? { ...message, id: whole.id } : message;
       });
     },
   };
 }
-
-/** A streamed message and the one kept, which may have been cut short. */
-const same = (streamed: string, kept: string) => {
-  const a = streamed.trim();
-  const b = kept.trim();
-  if (!a || !b) return false;
-  return (
-    a === b || (b.length > 1 && b.endsWith("…") && a.startsWith(b.slice(0, -1)))
-  );
-};
 
 /** Whether a request asked for its answer as it is written. */
 export const wantsEvents = (request: Request) =>

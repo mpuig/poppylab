@@ -34,7 +34,8 @@ describe("a turn's answer as it is written", () => {
         type: "message.delta",
         message: sent[0]!.message,
         index: 0,
-        text: "Your total is $88.00. ",
+        // Its space comes with the sentence after it.
+        text: "Your total is $88.00.",
         spoken: "Your total is 88 dollars.",
       },
     ]);
@@ -49,8 +50,8 @@ describe("a turn's answer as it is written", () => {
       ])
       .slice(1);
     expect(sent.map((d) => [d.index, d.text, d.spoken])).toEqual([
-      [0, "Your total is $88.00. ", "Your total is 88 dollars."],
-      [1, "It was `ord_LNB1001`, 15 more.", "It was, 15 more."],
+      [0, "Your total is $88.00.", "Your total is 88 dollars."],
+      [1, " It was `ord_LNB1001`, 15 more.", "It was, 15 more."],
     ]);
     // The result's message names the sentences it was sent as.
     expect(message!.id).toBe(sent[0]!.message);
@@ -74,10 +75,10 @@ describe("a turn's answer as it is written", () => {
     ]);
     expect(sent.map((d) => d.text)).toEqual([
       "Connected to Lantern Noodle Bar.",
-      "The menu has noodles. ",
-      "And dumplings.",
-      "Lantern wants to change your order. ",
-      "Approve it?",
+      "The menu has noodles.",
+      " And dumplings.",
+      "Lantern wants to change your order.",
+      " Approve it?",
     ]);
     expect(sent.some((d) => d.text.includes("free tea"))).toBe(false);
     expect(messages.map((m) => "id" in m)).toEqual([
@@ -114,6 +115,68 @@ describe("a turn's answer as it is written", () => {
       "¿Lo pago?",
     ]);
   });
+
+  it.each([
+    // The space after the last sentence, which the kept text doesn't have.
+    [
+      ["Debes 183,78 USD. ", "Tienes 12.345,00 USD.\n\n"],
+      "Debes 183,78 USD. Tienes 12.345,00 USD.",
+    ],
+    // Two steps, a paragraph each, and a list.
+    [
+      ["I'll look.", "\n\nYou have:\n- ", "Rice\n- Tea\n\nAnything else?"],
+      "I'll look.\n\nYou have:\n- Rice\n- Tea\n\nAnything else?",
+    ],
+    // Code, which is one piece, with the space after it.
+    [
+      ['Send this:\n```json\n{"request": ', '"help"}\n```\n', "Then wait.  "],
+      'Send this:\n```json\n{"request": "help"}\n```\nThen wait.',
+    ],
+    // A sentence too long to say at once, cut at a clause.
+    [
+      [`${"word ".repeat(40)}and, `, `${"more ".repeat(30)}done. `],
+      `${"word ".repeat(40)}and, ${"more ".repeat(30)}done.`,
+    ],
+  ])(
+    "sends deltas whose texts, joined, are the message's text exactly: %j",
+    (pieces, kept) => {
+      const sent: MessageDelta[] = [];
+      const said = answerStream((delta) => sent.push(delta));
+      for (const piece of pieces) said.stream.text(piece);
+      const [message] = said.finish([{ from: "agent", text: kept }]);
+      expect(sent.map((d) => d.text).join("")).toBe(kept);
+      expect(new Set(sent.map((d) => d.message))).toEqual(
+        new Set([message!.id]),
+      );
+      for (const delta of sent.slice(1))
+        expect(delta.text).not.toMatch(/^\s*$/);
+    },
+  );
+
+  it.each([
+    // Asked once more: other words.
+    ["Three pounds come to $7.80.", "Three pounds come to $7.50."],
+    // Cut by the amount check: the agent's line, then what had a source.
+    [
+      "Apples are $2.50. Three come to $7.80.",
+      "I couldn't work out one of the figures reliably.\n\nApples are $2.50.",
+    ],
+    // The same words with other space inside them.
+    ["Apples are $2.50.  Pears too.", "Apples are $2.50. Pears too."],
+  ])(
+    "sends again, whole and under an ID of its own, a message the result holds in other words: %j",
+    (streamed, kept) => {
+      const sent: MessageDelta[] = [];
+      const said = answerStream((delta) => sent.push(delta));
+      said.stream.text(`${streamed} `);
+      const [message] = said.finish([{ from: "agent", text: kept }]);
+      const own = sent.filter((d) => d.message === message!.id);
+      expect(own.map((d) => d.text).join("")).toBe(kept);
+      expect(own[0]!.index).toBe(0);
+      // What the first ID named was taken back.
+      expect(sent.some((d) => d.message !== message!.id)).toBe(true);
+    },
+  );
 
   it("gives no ID to a streamed answer the result doesn't hold", () => {
     const sent: MessageDelta[] = [];

@@ -235,6 +235,7 @@ export async function chat(request: Request, cookies: CookieStore) {
         stream: {
           text: stream.text,
           language: stream.language,
+          end: stream.end,
           // Iris's own line before the answer, whole, which the page shows
           // as its own words and not as an answer.
           line: (text) =>
@@ -1086,6 +1087,7 @@ async function modelReply(
   if (stop.full) throw stop.full;
   // The answer's last sentence, which nothing after it ended.
   checked?.end();
+  stream?.end?.();
   return {
     text: check.final(text, languageOf(run)),
     raw: answered.length ? answered : undefined,

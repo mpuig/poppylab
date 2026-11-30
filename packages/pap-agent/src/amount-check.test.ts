@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { amountCheck, NAMED_MISSING, RECHECK } from "./amount-check";
+import { say } from "./lines";
 import type { Run } from "./runtime";
 
 const run = { connections: [] } as unknown as Run;
@@ -26,6 +27,77 @@ describe("an answer that still states an amount with no source", () => {
     expect(check.final("About $12,000 left.", "en")).toBe(
       "About $12,000 left.",
     );
+  });
+
+  describe("asked again, and answered without the figure", () => {
+    /** The power bills at one Company and the checking account at another. */
+    const read = [
+      '{"bills":[{"total_cents":9995},{"total_cents":8383}],"due_cents":18378}',
+      '{"accounts":[{"name":"Checking","balance_cents":1234500}]}',
+    ];
+    const asked =
+      "how much do I owe for power and how much would I have left in checking";
+    const turn = () => {
+      const trace: string[] = [];
+      const check = amountCheck(run, trace, [asked], asked);
+      check.sources.push(...read);
+      const tools = check.tools({
+        calculate: { execute: async () => ({ result: "12161.22" }) },
+      });
+      return { check, trace, tools };
+    };
+    it.each([
+      [
+        "en",
+        "You owe $183.78 for power. Checking holds $12,345.00, so you'd have $12,161.22 left.",
+        "You owe $183.78 for power. Checking holds $12,345.00.",
+      ],
+      [
+        "es",
+        "Debes 183,78 USD de luz. En la cuenta corriente tienes 12.345,00 USD; te quedarían 12.161,22 USD.",
+        "Debes 183,78 USD de luz. En la cuenta corriente tienes 12.345,00 USD.",
+      ],
+      [
+        "fr",
+        "Vous devez 183,78 $. Il reste 12 161,22 $ sur le compte courant de 12 345,00 $.",
+        "Vous devez 183,78 $. Le compte courant a 12 345,00 $.",
+      ],
+    ] as const)(
+      "says it couldn't work out the figure, never leaves it out silently: %s",
+      (language, first, second) => {
+        const { check, trace } = turn();
+        expect(check.recheck(first)).toMatchObject({ tools: ["calculate"] });
+        // The answer asked again has no amount without a source, and no
+        // figure in place of the one it was asked to work out.
+        const answer = check.final(second, language);
+        expect(answer).toBe(
+          `${say(language, "figureUnsure", { count: 1 })}\n\n${second}`,
+        );
+        expect(trace.at(-1)).toMatch(/left the figure out.*said so$/);
+      },
+    );
+
+    it("stands when the figure was worked out, or is still there with a source", async () => {
+      const { check, tools } = turn();
+      check.recheck(
+        "You owe $183.78. Checking holds $12,345.00, so $12,164.22 is left.",
+      );
+      await tools.calculate!.execute();
+      const worked =
+        "You owe $183.78. Checking holds $12,345.00, so $12,161.22 is left.";
+      expect(check.final(worked, "en")).toBe(worked);
+      // A figure worked out, said in other words or another form.
+      const other = turn();
+      other.check.recheck("You owe $183.78, leaving $12,164.22.");
+      await other.tools.calculate!.execute();
+      expect(other.check.final("You owe $183.78.", "en")).toBe(
+        "You owe $183.78.",
+      );
+      // Never asked again: nothing to say.
+      expect(turn().check.final("You owe $183.78.", "en")).toBe(
+        "You owe $183.78.",
+      );
+    });
   });
 
   it("takes the User's bare numbers as theirs, never the digits of their dates or times", () => {
