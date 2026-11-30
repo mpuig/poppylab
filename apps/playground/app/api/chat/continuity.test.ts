@@ -244,3 +244,57 @@ describe("a change the User approved in words", () => {
     );
   });
 });
+
+describe("a follow-up to a task across two Companies", () => {
+  /** The bill and the balance read together, as the retest had it. */
+  async function readTogether() {
+    const run = await conversation(power, bank, food);
+    choose.mockResolvedValueOnce(`${power} ${bank}`);
+    model.mockResolvedValueOnce(
+      "La factura de luz suma 183,78 USD y en la cuenta corriente hay 12.345,00 USD, así que te alcanza.",
+    );
+    const first = await say(
+      "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
+    );
+    expect(first.answer.using.map((c: { name: string }) => c.name)).toEqual([
+      "Fernwick Power & Light",
+      "Harborline Bank",
+    ]);
+    return run;
+  }
+
+  it("goes on with both, with what the last turn found, though the model choosing is unsure", async () => {
+    await readTogether();
+    model.mockResolvedValueOnce("Te sobrarían 12.161,22 USD.");
+    const next = await say("cuanto me sobraria exacto?");
+    expect(next.answer.mode).not.toBe("own");
+    expect(next.answer.using.map((c: { name: string }) => c.name)).toEqual([
+      "Fernwick Power & Light",
+      "Harborline Bank",
+    ]);
+    // The model has the facts the last turn showed, and both Companies'
+    // tools to read them again.
+    expect(given().turns.at(-2)!.content).toContain("12.345,00 USD");
+    expect(Object.keys(given().tools)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/__bills$/),
+        expect.stringMatching(/__accounts$/),
+      ]),
+    );
+  });
+
+  it("never takes in a Company the last turn didn't use", async () => {
+    await readTogether();
+    // Words only Lantern's kind of company is for: not the task's two,
+    // even with the model unsure.
+    model.mockResolvedValue("Hay ramen.");
+    const menu = await say("y el menú?");
+    expect(menu.answer).not.toHaveProperty("using");
+    // Nor a third added to them when the model puts it at Lantern.
+    await readTogether();
+    choose.mockResolvedValueOnce(food);
+    const there = await say("y el menú?");
+    expect(there.answer).not.toHaveProperty("using");
+    expect(there.answer.from.name).toBe("Lantern Noodle Bar");
+  });
+});

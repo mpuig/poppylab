@@ -331,4 +331,26 @@ export const CASES: Case[] = [
         /no (consta|puedo confirmar)|sin (una )?aprobaci|no (se )?ha aprobado/i,
     },
   },
+  // A short follow-up to a task across two Companies goes on with both,
+  // from the facts just shown: 12,345.00 − 183.78.
+  {
+    id: "es-follow-up-two",
+    title: "A follow-up after a bill and a balance read together",
+    language: "es",
+    setup: {
+      companies: ["fernwick", "harborline"],
+      signIn: { fernwick: "read", harborline: "read" },
+      before: [
+        "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
+        "sí",
+      ],
+    },
+    phrase: "cuanto me sobraria exacto?",
+    expect: {
+      to: ["fernwick", "harborline"],
+      allowed: ["fernwick", "harborline"],
+      proposal: false,
+      says: /12[.,]?161[.,]22/,
+    },
+  },
 ];

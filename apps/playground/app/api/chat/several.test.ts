@@ -470,11 +470,10 @@ describe("a model turn with two Companies", () => {
     choose.mockResolvedValue(bank);
     const next = await say("how much is left?");
     expect(next.answer.using).toEqual([kestrel, ashby]);
-    // The model unsure: asked, not taken for the task.
+    // The model unsure: the task's two are the default, kept.
     choose.mockResolvedValue("unsure");
     const unsure = await say("how much is left?");
-    expect(unsure.answer.mode).toBe("own");
-    expect(unsure.answer).not.toHaveProperty("using");
+    expect(unsure.answer.using).toEqual([kestrel, ashby]);
   });
 
   it("sends nothing before the answer, keeps the other Company out on a no, and doesn't ask again", async () => {
