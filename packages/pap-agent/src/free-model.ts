@@ -40,6 +40,14 @@ const DEFAULT_DAILY_NEURONS = 7000;
  */
 const TURN_RESERVE = 200;
 /**
+ * Kept free besides on every turn for the agent's own checks that may ask
+ * the model once more: the short question which change a message is
+ * about (`outcome-question.ts`), and a recheck of an answer that states
+ * an amount with no source (`amount-check.ts`), which reads the turn's
+ * messages again.
+ */
+export const CHECKS_RESERVE = 50;
+/**
  * Kept free besides on a turn that summarizes the conversation's earlier
  * part first (`session-memory.ts`): a call that reads about 4,000 tokens
  * of turns and writes at most 900.
@@ -279,7 +287,8 @@ export async function admitFreeTurn(
   /** The turn summarizes first: its reserve counts that call too. */
   summarizing = false,
 ): Promise<FreeTurn | { notice: string }> {
-  const reserve = TURN_RESERVE + (summarizing ? SUMMARY_RESERVE : 0);
+  const reserve =
+    TURN_RESERVE + CHECKS_RESERVE + (summarizing ? SUMMARY_RESERVE : 0);
   const status = freeModelStatus();
   const ai = binding();
   const secret = turnstileSecretKey();
