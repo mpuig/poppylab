@@ -59,7 +59,12 @@ import {
   nameable,
   type CatalogCompany,
 } from "./company-catalog";
-import { languageOf, noteLanguage, type Language } from "./language";
+import {
+  languageNote,
+  languageOf,
+  noteLanguage,
+  type Language,
+} from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
@@ -995,7 +1000,8 @@ async function modelReply(
           // Whether the User is signed in here, and with what: Company
           // content may say what a request needs, never what the User has.
           // Then what became of the changes asked for here, as stored: the
-          // model is never left to work out whether one was done.
+          // model is never left to work out whether one was done. Last,
+          // the language the agent's own lines are in.
           context: [
             accountNote(companyName, {
               signedIn: !!connection.accountToken,
@@ -1004,6 +1010,7 @@ async function modelReply(
               profile: companyProfile(connection.company!),
             }),
             operationsNote([connection], Date.now(), !!terms),
+            languageNote(run),
           ]
             .filter(Boolean)
             .join("\n\n"),

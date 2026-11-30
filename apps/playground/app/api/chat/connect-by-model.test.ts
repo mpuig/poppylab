@@ -476,6 +476,69 @@ describe("the language of the agent's own lines", () => {
   });
 });
 
+describe("the language the model is told", () => {
+  /** The words, the turns and the context of the model's latest call. */
+  const lastCall = () => {
+    const [, turns, , config] = model.mock.calls.at(-1)! as [
+      string,
+      Array<{ role: string; content: string }>,
+      Tools,
+      { context?: string },
+    ];
+    return { latest: turns.at(-1)!.content, context: config.context ?? "" };
+  };
+  // What the Company and the model answer is English, whatever the User
+  // writes: neither says the language.
+  beforeEach(() => {
+    transport.mockImplementation(async (url) => {
+      const { origin, pathname } = new URL(url);
+      if (pathname === "/poppy/openapi.json") return api(origin);
+      if (pathname === "/poppy/tasks") return { excluded_tasks: [] };
+      return { bills: [{ note: "Your bill is ready. Please pay it." }] };
+    });
+    model.mockResolvedValue("Your bill is ready.");
+  });
+
+  it.each([
+    ["Hola, ¿cuánto debo este mes?", "Spanish"],
+    ["muéstrame la factura, porfa", "Spanish"],
+    ["Quant he de pagar aquest mes?", "Catalan"],
+    ["mostra'm la factura", "Catalan"],
+    ["Combien je dois ce mois-ci ?", "French"],
+    ["montre-moi ma facture", "French"],
+  ])(
+    "after %j, is %s for a message of no language, past English content and a command as the page spells it",
+    async (first, name) => {
+      await conversation([power]);
+      await say(first);
+      expect(lastCall().context).toContain(`read as ${name}`);
+      // A command as the page spells it, in English, says no language
+      // (Fernwick is already connected: the turn stays with it).
+      await say("connect with Fernwick");
+      for (const words of ["$88", "12:30", "NW 214"]) {
+        await say(words);
+        const { latest, context } = lastCall();
+        expect(latest).toBe(words);
+        expect(context).toContain(`read as ${name}`);
+        expect(context).toContain(
+          "Answer in the language of the user's latest message",
+        );
+      }
+    },
+  );
+
+  it("follows the User's own words when they switch, and says nothing for English alone", async () => {
+    const run = await conversation([power]);
+    await say("What do I owe this month?");
+    expect(lastCall().context).not.toContain("Language note");
+    await say("¿y el mes pasado?");
+    expect(lastCall().context).toContain("read as Spanish");
+    await say("and the month before?");
+    expect(lastCall().context).toContain("read as English");
+    expect(run.language).toBe("en");
+  });
+});
+
 describe("a Company only receives what was asked of it", () => {
   it("sends Fernwick nothing for a request about Lantern, a feedback report included", async () => {
     await conversation([power]);

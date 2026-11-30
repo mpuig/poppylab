@@ -165,6 +165,37 @@ export function noteLanguage(run: { language?: Language }, typed: string) {
   run.language = next;
 }
 
+/** Each language by its English name, for text the model reads. */
+const ENGLISH_NAMES: Record<Language, string> = {
+  en: "English",
+  es: "Spanish",
+  ca: "Catalan",
+  fr: "French",
+};
+
+/**
+ * What the model is told of the conversation's language, every turn,
+ * after its instructions: the language the agent's own lines are in,
+ * from the User's own words, as the answer's language when the User's
+ * latest message holds no words of any language ("ok", a Company's name,
+ * an amount, a button's label). Without it, such a message left the
+ * model nothing but the turns before it, and the Companies' content in
+ * them, mostly English, pulled the answer there while the agent's own
+ * lines in the same turn were in the User's language.
+ *
+ * Never the rule itself: the model answers in the language of the User's
+ * latest message, whatever it is, since it reads any language and the
+ * word lists here know four; a message in a fifth may read as one of
+ * them. Nothing until the User has written in a language other than
+ * English (`run.language` unset): then the model reads the language
+ * itself, which may be none of the four.
+ */
+export function languageNote(run: { language?: unknown }): string | undefined {
+  if (!isLanguage(run.language)) return undefined;
+  const name = ENGLISH_NAMES[run.language];
+  return `Language note: the user's own words in this conversation read as ${name}, the language of the agent's own lines. Answer in the language of the user's latest message; when it has no words of a language, such as a name, an amount or a time, answer in ${name}.`;
+}
+
 /** The language of a conversation, from the User's own messages in order. */
 export const languageFrom = (messages: readonly string[]) =>
   messages.reduce<Language>((now, text) => followLanguage(now, text), "en");

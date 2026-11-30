@@ -30,7 +30,7 @@ import {
   turnState,
   type HeldTurn,
 } from "./chat-turn";
-import { languageOf } from "./language";
+import { languageNote, languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { operationsNote, operationTermsTool } from "./operation-note";
@@ -186,6 +186,8 @@ export async function severalTurn(
               Date.now(),
               !!terms,
             ),
+            // The language the agent's own lines are in.
+            languageNote(conversation),
           ]
             .filter(Boolean)
             .join("\n\n"),

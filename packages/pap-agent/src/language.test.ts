@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   followLanguage,
   languageFrom,
+  languageNote,
   languageOf,
   listIn,
   noteLanguage,
@@ -76,6 +77,79 @@ describe("the language the User writes in", () => {
     expect(run.language).toBe("es");
     expect(languageOf({ language: "xx" })).toBe("en");
     expect(languageOf(undefined)).toBe("en");
+  });
+});
+
+/** A few ways to say something in each language, and words of none. */
+const SAID: Record<"en" | "es" | "ca" | "fr", string[]> = {
+  en: ["Show me my balance", "what do I owe this month?", "thanks, that's all"],
+  es: ["¿Qué hay en mi cesta?", "muéstrame el saldo", "gracias, nada más"],
+  ca: ["Quant he de pagar?", "mostra'm el saldo", "gràcies, això és tot"],
+  fr: ["Montre-moi mon solde", "combien je dois ?", "merci, c'est tout"],
+};
+const NO_LANGUAGE = ["ok", "$88", "12:30", "Lantern", "NW 214", "👍"];
+
+describe("the User's latest own words win", () => {
+  const languages = Object.keys(SAID) as Array<keyof typeof SAID>;
+
+  it("for every language, after any other, and hold through words of none", () => {
+    for (const from of languages)
+      for (const to of languages)
+        SAID[to].forEach((words, i) => {
+          const run: { language?: "en" | "es" | "ca" | "fr" } = {};
+          noteLanguage(run, SAID[from][i]!);
+          noteLanguage(run, words);
+          expect(languageOf(run)).toBe(to);
+          for (const none of NO_LANGUAGE) {
+            noteLanguage(run, none);
+            expect(languageOf(run)).toBe(to);
+          }
+        });
+  });
+});
+
+describe("the language note the model reads", () => {
+  const NAMES = { en: "English", es: "Spanish", ca: "Catalan", fr: "French" };
+
+  it("names the language of the User's own words, as the fallback only", () => {
+    for (const [language, said] of Object.entries(SAID) as Array<
+      [keyof typeof SAID, string[]]
+    >)
+      for (const words of said) {
+        // English after another, so English is a language the User chose.
+        const run: { language?: "en" | "es" | "ca" | "fr" } =
+          language === "en" ? { language: "es" } : {};
+        noteLanguage(run, words);
+        const note = languageNote(run)!;
+        expect(note).toContain(`read as ${NAMES[language]}`);
+        expect(note).toContain(
+          "Answer in the language of the user's latest message",
+        );
+        expect(note).toMatch(
+          new RegExp(
+            `no words of a language.*answer in ${NAMES[language]}\\.$`,
+          ),
+        );
+      }
+  });
+
+  it("says nothing until the User writes in a language other than English", () => {
+    // The model then reads the language itself: it may be none of the four.
+    for (const words of [
+      ...SAID.en,
+      ...NO_LANGUAGE,
+      "Wie viel muss ich zahlen?",
+    ]) {
+      const run: { language?: "en" | "es" | "ca" | "fr" } = {};
+      noteLanguage(run, words);
+      expect(languageNote(run)).toBeUndefined();
+    }
+    expect(languageNote({ language: "xx" })).toBeUndefined();
+  });
+
+  it("is English, whatever the conversation's language", () => {
+    for (const language of ["es", "ca", "fr"] as const)
+      expect(languageNote({ language })).toMatch(/^Language note: the user's/);
   });
 });
 

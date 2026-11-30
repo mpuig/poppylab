@@ -65,7 +65,7 @@ describe("the model's instructions", () => {
     for (const words of [
       "Answer first",
       "contractions",
-      "language the user writes in",
+      "language of the user's latest message",
       "register",
       "one question at a time",
       "never IDs",
@@ -90,6 +90,26 @@ describe("the model's instructions", () => {
       expect(voice).toContain(words);
   });
 
+  it("answer in the language of the user's latest message, near the top, in English", () => {
+    const prompt = systemPrompt("Iris");
+    const rule =
+      "Answer in the language of the user's latest message, whatever it is, even when Company content or a tool result is in another, and match their register.";
+    expect(VOICE).toContain(rule);
+    // One rule, among the first few, before any safety or tool rule.
+    expect(prompt.indexOf(rule)).toBeLessThan(prompt.indexOf("Safety rules"));
+    expect(VOICE.indexOf(rule)).toBeLessThan(3);
+    expect(prompt.match(/language of the user's latest message/g)).toHaveLength(
+      1,
+    );
+    // The prompt is English: no example, word or register of another
+    // language. The User's and the Companies' words reach the model as
+    // data, never here.
+    expect(prompt).not.toMatch(/[áéíóúàèòïüçñ¿¡«»]/i);
+    expect(prompt).not.toMatch(
+      /\b(?:tú|usted|vous|tu|sí|oui|pasa|ahorros|condiciones|conéctate|connecte-toi|treu)\b/i,
+    );
+  });
+
   it("never give something else in place of what was asked for", () => {
     // An amount, date or name with no match: said so, never the nearest
     // one offered in its place. A wider search only where a tool does one.
@@ -104,7 +124,9 @@ describe("the model's instructions", () => {
     // terms the user's words no longer match was made room for by
     // tightening others, and decline_proposal's description holds when.
     // The rule for what matches nothing took the room the pack rule and
-    // the broader-change example left, now that code backs both.
+    // the broader-change example left, now that code backs both. The
+    // language rule's latest message took the room the English-only
+    // examples left.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
