@@ -327,6 +327,18 @@ describe("a change the User approved in words", () => {
           state: "done: the user approved it, and the Company performed it",
           summary: plainSummary,
           result: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
+          // What changed, worked out by the agent: no model subtracts.
+          computed_by_agent: {
+            note: expect.stringContaining("never work them out again"),
+            changes: [
+              {
+                item: "Total",
+                before: "$49.00",
+                after: "$55.00",
+                difference: "+$6.00",
+              },
+            ],
+          },
         },
       ],
     });

@@ -144,6 +144,138 @@ export function itemChanges(op: ReviewOperation) {
     .slice(0, 8);
 }
 
+/** One thing terms change, counted or priced, before and after. */
+export type TermDifference = {
+  /** What changed: an item by the Company's name for it, or a field's label. */
+  item: string;
+  /** `item` is the Company's own words (an item's name), not a field's label. */
+  named: boolean;
+  before: number;
+  after: number;
+  /** `after - before`, worked out here: never left to a model. */
+  difference: number;
+  /** Money: the values are in the currency's minor units (cents). */
+  currency?: string;
+};
+
+/** How many differences one change gives. */
+export const DIFFERENCE_LIMIT = 8;
+
+const whole = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/**
+ * What a change changes in numbers, computed from its stored terms, so no
+ * model ever subtracts: each item of an order (`from_items`, `to_items`)
+ * or a basket's line (`from_quantity`, `quantity`), by the Company's name
+ * for it, and each field the terms give before and after as numbers (the
+ * pairs `termRows` reads, and an order's `before_total_cents` beside its
+ * `new_total_cents`), `*_cents` as money. Only what differs, at most
+ * `DIFFERENCE_LIMIT`. Nothing for terms that give no number twice.
+ */
+export function termDifferences(op: ReviewOperation): TermDifference[] {
+  const t = op.terms ?? {};
+  const currency =
+    typeof t.currency === "string" && /^[A-Z]{3}$/.test(t.currency)
+      ? t.currency
+      : undefined;
+  const found: TermDifference[] = [];
+  const add = (
+    item: string,
+    named: boolean,
+    before: number,
+    after: number,
+    money: boolean,
+  ) => {
+    // Cents in no known currency are no amount to say.
+    if (before === after || (money && !currency)) return;
+    found.push({
+      item,
+      named,
+      before,
+      after,
+      difference: after - before,
+      ...(money && currency ? { currency } : {}),
+    });
+  };
+  for (const item of itemChanges(op))
+    add(item.name, true, item.before, item.after, false);
+  if (
+    (t.kind === "basket" || t.kind === "delivery_items") &&
+    whole(t.from_quantity) &&
+    whole(t.quantity)
+  )
+    add(
+      String(t.product_name ?? t.product_id ?? "item").slice(0, 80),
+      true,
+      t.from_quantity,
+      t.quantity,
+      false,
+    );
+  if (whole(t.before_total_cents) && whole(t.new_total_cents))
+    add(
+      fieldLabel("total_cents"),
+      false,
+      t.before_total_cents,
+      t.new_total_cents,
+      true,
+    );
+  for (const key of Object.keys(t)) {
+    const side = sides(key);
+    if (
+      !side ||
+      key !== side.from ||
+      !(side.to in t) ||
+      HIDDEN.test(side.name) ||
+      ID_FIELD.test(side.name)
+    )
+      continue;
+    const before = t[side.from],
+      after = t[side.to];
+    if (side.name && whole(before) && whole(after))
+      add(
+        fieldLabel(side.name),
+        false,
+        before,
+        after,
+        side.name.endsWith("_cents") || side.to.endsWith("_cents"),
+      );
+    else if (!side.name && isObject(before) && isObject(after))
+      for (const field of Object.keys(before))
+        if (
+          !HIDDEN.test(field) &&
+          !ID_FIELD.test(field) &&
+          whole(before[field]) &&
+          whole(after[field])
+        )
+          add(
+            fieldLabel(field),
+            false,
+            before[field],
+            after[field],
+            field.endsWith("_cents"),
+          );
+  }
+  return found.slice(0, DIFFERENCE_LIMIT);
+}
+
+/** A difference's numbers as a person reads them: "5 → 6 (+1)", "$49.00 → $55.00 (+$6.00)". */
+export function differenceText(d: TermDifference) {
+  const { before, after, difference } = differenceParts(d);
+  return `${before} → ${after} (${difference})`;
+}
+
+/** A difference's numbers, each written out, the difference signed. */
+export function differenceParts(d: TermDifference) {
+  const value = (n: number) =>
+    d.currency ? money(n, d.currency) : String(Number(n.toFixed(6)));
+  return {
+    before: value(d.before),
+    after: value(d.after),
+    difference: `${d.difference > 0 ? "+" : "−"}${value(Math.abs(d.difference))}`,
+  };
+}
+
 /**
  * What the terms of the lab's own kinds change, each field before and
  * after, labelled in the language: English unless one is given, as the

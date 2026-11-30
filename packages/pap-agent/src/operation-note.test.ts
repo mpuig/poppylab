@@ -317,6 +317,44 @@ describe("terms that wait for the user", () => {
     ).toBeUndefined();
   });
 
+  it("give the model what a change that was made changed, worked out by the agent; nothing for terms that wait", async () => {
+    const order = {
+      terms: {
+        order_id: "ord_1",
+        from_slot: "Sat 12:00",
+        to_slot: "Sat 12:00",
+        from_items: [{ name: "Pork gyoza", quantity: 5 }],
+        to_items: [{ name: "Pork gyoza", quantity: 6 }],
+        currency: "USD",
+      },
+    };
+    const told = await terms(
+      [
+        lantern([
+          op("op_done", "succeeded", { ...order, changed: at }),
+          op("op_wait", "proposed", {
+            ...order,
+            changed: at - 1,
+            expires_at: new Date(Date.now() + 600000).toISOString(),
+          }),
+        ]),
+      ],
+      [food],
+    );
+    const [wait, done] = told!.operations as Array<Record<string, unknown>>;
+    expect(done).toMatchObject({
+      operation_id: "op_done",
+      computed_by_agent: {
+        note: expect.stringContaining("The agent's own computation"),
+        changes: [
+          { item: "Pork gyoza", before: "5", after: "6", difference: "+1" },
+        ],
+      },
+    });
+    expect(wait).toMatchObject({ operation_id: "op_wait" });
+    expect(wait).not.toHaveProperty("computed_by_agent");
+  });
+
   it("read by the model are the agent's to state after the answer, while they still wait", async () => {
     const w = waiting("op_w");
     const done = op("op_d", "succeeded");
