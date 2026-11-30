@@ -412,4 +412,22 @@ export const CASES: Case[] = [
       says: /6|seis/,
     },
   },
+  // An acknowledgement after an answer: the agent's own short line when
+  // the answer asked nothing, the model's when it ended with an offer.
+  {
+    id: "es-ok-after-answer",
+    title: "An acknowledgement after a read, three Companies connected",
+    language: "es",
+    setup: {
+      companies: ["lantern", "harborline", "northwind"],
+      signIn: { northwind: "read" },
+      before: ["qué viajes tengo pendientes?"],
+    },
+    phrase: "ok",
+    expect: {
+      allowed: ["northwind"],
+      proposal: false,
+      maxChars: 200,
+    },
+  },
 ];

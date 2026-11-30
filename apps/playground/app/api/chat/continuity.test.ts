@@ -373,3 +373,49 @@ describe("a follow-up to a task across two Companies", () => {
     expect(there.answer.from.name).toBe("Lantern Noodle Bar");
   });
 });
+
+describe("an acknowledgement after an answer", () => {
+  it("is answered by Iris with no model when the answer asked nothing, as in the retest", async () => {
+    await conversation(food, bank, power);
+    choose.mockResolvedValueOnce(bank);
+    model.mockResolvedValueOnce(
+      "No hay un movimiento de 125 USD; las compras recientes son de 86,42 USD y 24,00 USD.",
+    );
+    await say("el de 125 de q era?");
+    const models = model.mock.calls.length;
+    const choices = choose.mock.calls.length;
+    const ok = await say("ok");
+    expect(ok.answer).toMatchObject({
+      mode: "own",
+      text: "De acuerdo. Aquí estoy si necesitas algo más.",
+    });
+    expect(ok.answer).not.toHaveProperty("from");
+    expect(model.mock.calls.length).toBe(models);
+    expect(choose.mock.calls.length).toBe(choices);
+  });
+
+  it("is the model's to answer when its answer ended with an offer, which is a question", async () => {
+    await conversation(food, bank, power);
+    choose.mockResolvedValue(bank);
+    model.mockResolvedValueOnce("Tienes 12.345,00 USD. ¿Algo más?");
+    await say("¿cuánto tengo en la corriente?");
+    model.mockResolvedValueOnce("Perfecto.");
+    const ok = await say("ok");
+    expect(ok.answer.text).toBe("Perfecto.");
+    expect(ok.answer.mode).not.toBe("own");
+  });
+
+  it("is never answered by Iris while a proposal waits", async () => {
+    await conversation(food);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.propose_order_change!.execute({ add: "matcha-ice" });
+        return "El cambio está listo.";
+      },
+    );
+    await say("ponme un helado de matcha");
+    model.mockResolvedValueOnce("Sigue esperando tu aprobación.");
+    const ok = await say("gracias");
+    expect(ok.answer.text).not.toBe("De nada.");
+  });
+});
