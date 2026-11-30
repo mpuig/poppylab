@@ -551,6 +551,26 @@ export function readApproval(
   return undefined;
 }
 
+/**
+ * A yes with no question about the proposals open ("sí", "ok", "the
+ * Lantern one, yes"), read as an answer to "Approve it?" would be: never
+ * an approval to act on, only one to ask about once, naming the terms. A
+ * no is never read so: it may answer something else, and only a decline
+ * in so many words counts with no question open (`readApproval`).
+ */
+export function approvalUnasked(
+  text: string,
+  asked: readonly Named[],
+  which = false,
+): Decision | undefined {
+  const read = readApproval(text, asked, which);
+  if (read && "decision" in read)
+    return read.decision === "approve" && !read.rest ? read : undefined;
+  return read && "unclear" in read && read.unclear === "approve"
+    ? read
+    : undefined;
+}
+
 type Reading = {
   answer: "yes" | "no" | "wait" | undefined;
   /** The answer is a decision in so many words ("reject", "approve"). */

@@ -154,9 +154,32 @@ describe("what needs no model, and so no browser check", () => {
     expect(
       typedWithoutModel("reject the pending change", known([], [op()])),
     ).toBe(true);
-    expect(typedWithoutModel("yes", known([], [op()]))).toBe(false);
     expect(typedWithoutModel("thanks!", known())).toBe(true);
     expect(typedWithoutModel("thanks!", known([], [op()]))).toBe(false);
+  });
+
+  it("a bare yes to a proposal that waits, with no question open, needs none after words that asked nothing: Iris asks about it", () => {
+    const answered: Message = {
+      role: "Agent",
+      text: "Lantern sells them by the portion of six.",
+    };
+    const offered: Message = {
+      role: "Agent",
+      text: "Lantern sells them by the portion of six. Shall I add one?",
+    };
+    expect(typedWithoutModel("yes", known([answered], [op()]))).toBe(true);
+    // A yes to the model's own question is the model's.
+    expect(typedWithoutModel("yes", known([offered], [op()]))).toBe(false);
+    // A Company's words are never the agent's question, as on the server.
+    const theirs: Message = { role: "Company", text: "Anything else?" };
+    expect(typedWithoutModel("yes", known([theirs, answered], [op()]))).toBe(
+      true,
+    );
+    expect(typedWithoutModel("yes", known([answered, theirs], [op()]))).toBe(
+      true,
+    );
+    // A no with no question open answers nothing here.
+    expect(typedWithoutModel("no", known([answered], [op()]))).toBe(false);
   });
 });
 

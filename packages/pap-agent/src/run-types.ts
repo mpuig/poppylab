@@ -88,6 +88,12 @@ export type Operation = {
     reference?: string;
   };
   /**
+   * Who declined it, when it wasn't the User with a control: the agent,
+   * after the User's own words no longer wanted these terms
+   * (`decline-tool.ts`). Absent for the User's own decline.
+   */
+  declinedBy?: { decider: "agent" };
+  /**
    * The Company declined an agent approval (§6): the User decides now, with
    * a new approval of their own. Iris never resends the declined one.
    */

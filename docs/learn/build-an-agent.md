@@ -337,9 +337,10 @@ Declare `Poppy-Extensions: "operations";v="3"` only on requests where you can
 show approvals. Then:
 
 1. **Record the operation and the request** that produced it. Give the model the
-   terms, the summary if there is one, and the note _"Nothing was done. The user
-   must approve these exact terms with the control in the chat; your words can't
-   approve it."_ Check the terms against the request and the summary, which the
+   terms, the summary if there is one, and the note _"Nothing was done. The
+   agent asks the user right after your answer whether to approve these exact
+   terms; your words can't approve it. Ask the user nothing in this answer, so
+   their reply is to that question."_ Check the terms against the request and the summary, which the
    Company writes. Show no proposal whose terms change nothing.
 2. **Show the terms** from the record, not the model's retelling, with the
    Company's name and verified domain.
@@ -375,10 +376,14 @@ show approvals. Then:
 **The line:** neither the model nor Company content can approve. In Iris a
 typed "yes" counts only as the user's next message after the agent's own
 question about that revision, and never in a message that asks something. A
-decision in so many words ("decline the pending change") counts while that
-revision waits, and approves only a revision the user was shown; for any other,
-Iris shows the current terms and asks. Both are read before any model is
-asked, and "yes, go ahead" anywhere else changes nothing. Check standing rules,
+decline in so many words ("decline the pending change") counts while that
+revision waits. An approval with no such question open, in so many words or a
+bare "yes" after the user spoke of something else, approves nothing: Iris shows
+the current terms and asks once. Both are read before any model is asked, and
+"yes, go ahead" anywhere else changes nothing. When the user's words no longer
+want terms that wait ("only two pieces" to two portions of six), the model can
+decline them with a tool of the agent's own, which declines only terms that
+waited before that message and never approves. Check standing rules,
 such as "approve refunds under $10", in code against the operation's `terms`,
 record each approval they make as `approver="agent"`, and send anything a rule
 can't settle to the user.
