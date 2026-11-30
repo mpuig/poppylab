@@ -149,8 +149,10 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   offeredCompanies: [two, { names: [] }],
   whichOneMeant: [two],
   lookThereToo: [two],
+  lookThereTooFor: [two],
   togetherButton: [two],
   didYouMean: [lantern],
+  connectNear: [lantern],
   offerConnect: [
     { ...lantern, goOn: true },
     { ...lantern, goOn: false },

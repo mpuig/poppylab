@@ -20,7 +20,7 @@ import {
   type Call,
   type Part,
 } from "./several";
-import { recordTurn } from "./transcript";
+import { recordTurn, turnAccounts } from "./transcript";
 import { withoutTerms } from "./approval-question";
 import { askAfter } from "./chat-answers";
 import { before, freshProposals } from "./chat-decisions";
@@ -33,6 +33,7 @@ import {
 import { languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
+import { operationsNote, operationTermsTool } from "./operation-note";
 import { ProposalsFull } from "./operation-store";
 import { spokenText } from "./spoken";
 import { json } from "./web";
@@ -112,6 +113,16 @@ export async function severalTurn(
   scope.stage = "provider";
   scope.context = conversation.history.slice(-10);
   const offered = modelTools(parts, tools);
+  // The Companies' own words for the changes asked for at them, as a
+  // tool's result marked as Company content, never in the system context.
+  const terms = operationTermsTool(
+    parts.map((part) => part.connection),
+    turnAccounts(
+      conversation,
+      parts.map((part) => part.connection),
+      scope.context,
+    ),
+  );
   for (const { part, count } of offered.left)
     part.trace.push(
       `Offered the model ${Object.keys(part.tools).length - count} of ${part.ref.name}'s ${Object.keys(part.tools).length} tools · at most ${SEVERAL_LIMITS.tools} in a turn with several Companies`,
@@ -123,7 +134,7 @@ export async function severalTurn(
       ...scope.context.map(({ role, content }) => ({ role, content })),
       { role: "user", content: turn.asked },
     ],
-    offered.tools,
+    { ...offered.tools, ...(terms ? { operation_terms: terms } : {}) },
     {
       ...turn.modelConfig,
       name: agentName(),
@@ -147,7 +158,15 @@ export async function severalTurn(
             profile: companyProfile(c.company!),
           }),
         ),
-      ].join("\n\n"),
+        // What became of the changes asked for at them, as stored.
+        operationsNote(
+          parts.map((part) => part.connection),
+          Date.now(),
+          !!terms,
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     },
   ).catch((error: unknown) => {
     throw stop.full?.error ?? error;

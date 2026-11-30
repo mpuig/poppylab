@@ -144,6 +144,10 @@ describe("the model's instructions", () => {
       "If the only change is broader than asked",
       "ask before any permission or proposal",
       "A declined proposal is settled",
+      // What the user counted may not be what the Company sells by: a
+      // pack, a portion or a box, as an item's name can say ("(6)").
+      "so too for a count that may not be the unit the Company sells (a pack, portion or box)",
+      '"2 packs of 6, or 2 pieces?"',
     ])
       expect(tools).toContain(words);
   });

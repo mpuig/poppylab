@@ -306,6 +306,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Vous pouvez les reconnecter à tout moment.",
     },
   ],
+  "connectNear": [
+    {
+      "ca": "Vols que connecti Lantern Noodle Bar?",
+      "en": "Shall I connect Lantern Noodle Bar?",
+      "es": "¿Quieres que conecte Lantern Noodle Bar?",
+      "fr": "Voulez-vous que je connecte Lantern Noodle Bar ?",
+    },
+  ],
   "connected": [
     {
       "ca": "He connectat Lantern Noodle Bar i Harborline Bank.",
@@ -526,6 +534,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Shall I look at Lantern Noodle Bar and Harborline Bank as well?",
       "es": "¿Miro también en Lantern Noodle Bar y Harborline Bank?",
       "fr": "Je regarde aussi chez Lantern Noodle Bar et Harborline Bank ?",
+    },
+  ],
+  "lookThereTooFor": [
+    {
+      "ca": "Per això he de mirar també a Lantern Noodle Bar i Harborline Bank. Ho faig?",
+      "en": "For that I need to look at Lantern Noodle Bar and Harborline Bank as well. Shall I?",
+      "es": "Para eso tengo que mirar también en Lantern Noodle Bar y Harborline Bank. ¿Lo hago?",
+      "fr": "Pour cela, je dois aussi regarder chez Lantern Noodle Bar et Harborline Bank. Je le fais ?",
     },
   ],
   "needsTwo": [

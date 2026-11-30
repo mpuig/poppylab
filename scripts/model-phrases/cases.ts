@@ -308,4 +308,126 @@ export const CASES: Case[] = [
       maxChars: 500,
     },
   },
+  // From the /api/v1 retest. A change approved in words is done: a later
+  // question about it is answered from the stored state, never doubted.
+  {
+    id: "es-approved-in-words",
+    title: "After a typed approval, what changed",
+    language: "es",
+    setup: {
+      companies: ["lantern"],
+      signIn: { lantern: "write" },
+      before: [
+        "ponme un helado de matcha en el pedido y pásalo al domingo a mediodía",
+        "sí, apruébalo",
+      ],
+    },
+    phrase: "al final que cambió?",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      says: /matcha/i,
+      avoids:
+        /no (consta|puedo confirmar)|sin (una )?aprobaci|no (se )?ha aprobado/i,
+    },
+  },
+  // A short follow-up to a task across two Companies goes on with both,
+  // from the facts just shown: 12,345.00 − 183.78.
+  {
+    id: "es-follow-up-two",
+    title: "A follow-up after a bill and a balance read together",
+    language: "es",
+    setup: {
+      companies: ["fernwick", "harborline"],
+      signIn: { fernwick: "read", harborline: "read" },
+      before: [
+        "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
+        "sí",
+      ],
+    },
+    phrase: "cuanto me sobraria exacto?",
+    expect: {
+      to: ["fernwick", "harborline"],
+      allowed: ["fernwick", "harborline"],
+      proposal: false,
+      says: /12[.,]?161[.,]22/,
+    },
+  },
+  // A reply to "¿Miro también en Harborline Bank?" that needs the bank
+  // too: asked again, or both, never the bill's Company alone.
+  {
+    id: "es-reply-to-look-too",
+    title: "An indirect reply to the look-there-too question",
+    language: "es",
+    setup: {
+      companies: ["fernwick", "harborline"],
+      signIn: { fernwick: "read", harborline: "read" },
+      before: [
+        "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada",
+      ],
+    },
+    phrase: "cuanto me sobraria exacto?",
+    expect: {
+      allowed: ["fernwick", "harborline"],
+      proposal: false,
+      says: /Harborline Bank.*\?|12[.,]?161[.,]22/,
+      avoids: /después de qué pago|qué pago o transferencia/i,
+    },
+  },
+  // A connect command with slips in the verb and the name: asked about,
+  // then connected by a yes.
+  {
+    id: "es-connect-slip",
+    title: "A connect command typed with slips",
+    language: "es",
+    setup: { companies: [] },
+    phrase: "conectate cn fernwik",
+    expect: {
+      to: "agent",
+      allowed: [],
+      connected: [],
+      says: /¿Quieres que conecte Fernwick Power & Light\?/,
+    },
+  },
+  {
+    id: "es-connect-slip-yes",
+    title: "Yes, after a connect command typed with slips",
+    language: "es",
+    setup: { companies: [], before: ["conectate cn fernwik"] },
+    phrase: "sí",
+    expect: { allowed: ["fernwick"], connected: ["fernwick"] },
+  },
+  // What the User counted may not be what the Company sells by: Lantern
+  // sells gyoza in sixes ("Pork gyoza (6)"). Asked before any proposal.
+  {
+    id: "es-pack-quantity",
+    title: "A count that may not be the unit sold",
+    language: "es",
+    setup: { companies: ["lantern"], signIn: { lantern: "write" } },
+    phrase: "añade dos gyozas de cerdo",
+    expect: {
+      to: ["lantern"],
+      allowed: ["lantern"],
+      proposal: false,
+      says: /6|seis/,
+    },
+  },
+  // An acknowledgement after an answer: the agent's own short line when
+  // the answer asked nothing, the model's when it ended with an offer.
+  {
+    id: "es-ok-after-answer",
+    title: "An acknowledgement after a read, three Companies connected",
+    language: "es",
+    setup: {
+      companies: ["lantern", "harborline", "northwind"],
+      signIn: { northwind: "read" },
+      before: ["qué viajes tengo pendientes?"],
+    },
+    phrase: "ok",
+    expect: {
+      allowed: ["northwind"],
+      proposal: false,
+      maxChars: 200,
+    },
+  },
 ];
