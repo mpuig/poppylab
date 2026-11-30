@@ -64,7 +64,7 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  *   message. Its words are the demo's own (`demo-examples.ts`), and the
  *   chat route takes no others.
  * - `approve`, `decline`: the User's decision on the proposal the agent
- *   asked about, at that exact revision (`chat-answers.ts`).
+ *   asked about, at that exact revision (`chat-decisions.ts`).
  * - `signin`: open this Company's sign-in. Only the User's browser or app
  *   can open it, so a channel carries it out itself (the page opens the
  *   Company's tab); sent to the chat, it is answered with the same button.

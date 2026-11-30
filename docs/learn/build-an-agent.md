@@ -420,15 +420,15 @@ any model behind an OpenAI-compatible, Anthropic, Google Gemini or Ollama API,
 a free Workers AI model, or no model in demo mode, with the same deterministic
 code.
 
-| Piece          | Where in Iris                                                                                                                                                                                                                                |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identity       | [`/agent/client.json`](../../apps/playground/app/agent/client.json/route.ts), `/agent/jwks.json`                                                                                                                                             |
-| Session layer  | [`session.ts`](../../packages/pap-agent/src/session.ts) `ensureSession`, `sessionHeaders`                                                                                                                                                    |
-| Transport      | [`pap-client`](../../packages/pap-client/src/index.ts) `protocolRequest`                                                                                                                                                                     |
-| Interfaces     | [`openapi.ts`](../../packages/pap-client/src/openapi.ts), [`conversations.ts`](../../packages/pap-agent/src/conversations.ts)                                                                                                                |
-| Account access | [`account-sign-in.ts`](../../packages/pap-agent/src/account-sign-in.ts), [`sealed.ts`](../../packages/pap-agent/src/sealed.ts)                                                                                                               |
-| Approvals      | [`operation-review.tsx`](../../apps/playground/app/operation-review.tsx), [`chat-answers.ts`](../../packages/pap-agent/src/chat-answers.ts), `approvalFor` and `sendApproval` in [`transport.ts`](../../packages/pap-agent/src/transport.ts) |
-| The model      | Any model through [`llm-adapters`](../../packages/llm-adapters)                                                                                                                                                                              |
+| Piece          | Where in Iris                                                                                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Identity       | [`/agent/client.json`](../../apps/playground/app/agent/client.json/route.ts), `/agent/jwks.json`                                                                                                                                                 |
+| Session layer  | [`session.ts`](../../packages/pap-agent/src/session.ts) `ensureSession`, `sessionHeaders`                                                                                                                                                        |
+| Transport      | [`pap-client`](../../packages/pap-client/src/index.ts) `protocolRequest`                                                                                                                                                                         |
+| Interfaces     | [`openapi.ts`](../../packages/pap-client/src/openapi.ts), [`conversations.ts`](../../packages/pap-agent/src/conversations.ts)                                                                                                                    |
+| Account access | [`account-sign-in.ts`](../../packages/pap-agent/src/account-sign-in.ts), [`sealed.ts`](../../packages/pap-agent/src/sealed.ts)                                                                                                                   |
+| Approvals      | [`operation-review.tsx`](../../apps/playground/app/operation-review.tsx), [`chat-decisions.ts`](../../packages/pap-agent/src/chat-decisions.ts), `approvalFor` and `sendApproval` in [`transport.ts`](../../packages/pap-agent/src/transport.ts) |
+| The model      | Any model through [`llm-adapters`](../../packages/llm-adapters)                                                                                                                                                                                  |
 
 ## Check your work
 

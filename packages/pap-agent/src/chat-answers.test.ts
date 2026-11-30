@@ -12,14 +12,13 @@ vi.mock("./deployment", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./deployment")>()),
   isAccountCompany: () => true,
 }));
+import { answerQuestion, withoutModel } from "./chat-answers";
 import {
-  answerQuestion,
   askNeed,
   askToResume,
   keepRequest,
-  withoutModel,
   type Asking,
-} from "./chat-answers";
+} from "./chat-questions";
 import type { ChatRequest } from "./chat-body";
 import type { HeldTurn } from "./chat-turn";
 import type { Answer } from "./company-commands";

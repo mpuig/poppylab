@@ -2,7 +2,7 @@
  * What waits for the User in their stored conversations (`pending.ts`),
  * for `GET /api/v1/pending`: the running ones only, the newest first.
  */
-import { RESUME_MS } from "./chat-answers";
+import { RESUME_MS } from "./chat-questions";
 import { companyRef, originOf } from "./connections";
 import { languageOf } from "./language";
 import { pendingItems, type OpenAsk, type PendingItem } from "./pending";
