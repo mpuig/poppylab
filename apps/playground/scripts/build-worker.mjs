@@ -49,6 +49,8 @@ const built = spawnSync("pnpm", ["exec", "opennextjs-cloudflare", "build"], {
     NEXT_PUBLIC_FERNWICK_URL: "https://energy-demo.poppylab.dev",
     CF_WEB_ANALYTICS_TOKEN: analytics,
     TURNSTILE_SITE_KEY: turnstile,
+    // next.config.ts: undici, which only Node uses, stays out of the Worker.
+    POPPY_WORKER_BUILD: "true",
   },
 });
 if (built.status !== 0) process.exit(built.status ?? 1);

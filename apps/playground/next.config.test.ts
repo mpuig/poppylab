@@ -112,3 +112,22 @@ describe("Cloudflare Turnstile", () => {
     ]);
   });
 });
+
+describe("undici, which only Node uses", () => {
+  it("stays out of the Worker build", async () => {
+    vi.resetModules();
+    vi.stubEnv("POPPY_WORKER_BUILD", "true");
+    const config = (await import("./next.config")).default;
+    expect(config.turbopack?.resolveAlias).toEqual({
+      undici: "./worker/undici.ts",
+    });
+    const stub = await import("./worker/undici");
+    expect(() => new stub.Agent()).toThrow(/isn't in the Worker/);
+    expect(() => stub.fetch()).toThrow(/isn't in the Worker/);
+  });
+
+  it("is the real one in the Node build", async () => {
+    const config = await configWith();
+    expect(config.turbopack).toBeUndefined();
+  });
+});

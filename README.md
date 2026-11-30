@@ -142,7 +142,7 @@ done
 
 # Build and deploy Poppy Lab (playground + /api/v1)
 pnpm --filter @poppy-lab/playground build:worker
-pnpm --filter @poppy-lab/playground check:worker-size   # CI's budget: 2,450 KiB compressed
+pnpm --filter @poppy-lab/playground check:worker-size   # CI's budget: 2,230 KiB compressed
 pnpm --filter @poppy-lab/playground deploy:worker
 ```
 
