@@ -816,6 +816,20 @@ export const LINES = {
     fr: (p) =>
       `${capital(list("fr", p.names))} vous attendent encore. Laquelle dois-je approuver : ${list("fr", p.names, "or")} ?`,
   }),
+  /**
+   * After a model's answer that read the terms of changes still waiting
+   * for the User: the agent's own word on their state, from its record.
+   */
+  notDoneYet: line<Names>({
+    en: (p) =>
+      `${capital(list("en", p.names))} ${p.names.length > 1 ? "still wait" : "still waits"} for your approval: nothing has been done yet.`,
+    es: (p) =>
+      `${capital(list("es", p.names))} ${p.names.length > 1 ? "aún esperan" : "aún espera"} tu aprobación: no se ha hecho nada.`,
+    ca: (p) =>
+      `${capital(list("ca", p.names))} ${p.names.length > 1 ? "encara esperen" : "encara espera"} la teva aprovació: no s'ha fet res.`,
+    fr: (p) =>
+      `${capital(list("fr", p.names))} ${p.names.length > 1 ? "attendent" : "attend"} encore votre approbation : rien n'a été fait.`,
+  }),
   alreadyApproved: line<Name & { what: string; byAgent: boolean }>({
     en: (p) =>
       p.byAgent

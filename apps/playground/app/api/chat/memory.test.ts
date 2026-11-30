@@ -595,7 +595,11 @@ describe("forgetting what came before", () => {
       expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
       model.mockResolvedValueOnce("Hay ramen.");
       await say("¿qué hay en el menú?");
+      // No earlier turn: only the agent's own record of what still waits.
       expect(given().turns.map((t) => t.content)).toEqual([
+        expect.stringMatching(
+          /^\(The agent's own record as this message arrives, not the user's words: Lantern Noodle Bar's operation op_1 waits /,
+        ),
         "¿qué hay en el menú?",
       ]);
     },

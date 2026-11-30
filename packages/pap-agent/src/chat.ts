@@ -18,7 +18,12 @@ import {
 } from "./answer-stream";
 import { withoutTerms } from "./approval-question";
 import { answerQuestion, askAfter, withoutModel } from "./chat-answers";
-import { askAboutBrought, before, freshProposals } from "./chat-decisions";
+import {
+  answerWithState,
+  askAboutBrought,
+  before,
+  freshProposals,
+} from "./chat-decisions";
 import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
@@ -63,10 +68,15 @@ import { languageOf, noteLanguage, type Language } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
-import { operationsNote, operationTermsTool } from "./operation-note";
+import {
+  operationsNote,
+  operationTermsTool,
+  waitingReminder,
+} from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { declineTool } from "./decline-tool";
+import { calculateTool } from "./calculate-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -74,6 +84,7 @@ import {
   connect,
   directConversation,
   type Connection,
+  type Operation,
   type Run,
 } from "./runtime";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -557,21 +568,24 @@ async function reply(
     const from = companyRef(run, originOf(connection));
     if (direct) return await directReply(turn, connection, direct, shown);
     // A model's answer keeps what each tool it called answered.
-    const { text: modelText, raw } =
-      turn.provider === "demo"
-        ? await demoReply(turn, connection, tools)
-        : await modelReply(
-            turn,
-            connection,
-            tools,
-            caller,
-            use,
-            // Only a page that shows several Companies can show another.
-            body.companies === true,
-            // A question of Iris's was open when the message came, though
-            // the message went on past it: its words were for it first.
-            !!open,
-          );
+    const {
+      text: modelText,
+      raw,
+      read,
+    }: { text: string; raw: unknown; read?: Read } = turn.provider === "demo"
+      ? await demoReply(turn, connection, tools)
+      : await modelReply(
+          turn,
+          connection,
+          tools,
+          caller,
+          use,
+          // Only a page that shows several Companies can show another.
+          body.companies === true,
+          // A question of Iris's was open when the message came, though
+          // the message went on past it: its words were for it first.
+          !!open,
+        );
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
     // The agent's question about the proposals this turn brought says
@@ -581,10 +595,17 @@ async function reply(
       turn.provider === "demo" || use.question
         ? []
         : freshProposals(run, scope.before!);
-    const text = brought.length
-      ? withoutTerms(modelText, brought, languageOf(run)) ||
-        say(languageOf(run), "changeReady")
-      : modelText;
+    // The state of what waits, from the agent's record, after an answer
+    // that read its terms; and the model's copy of a turn that proposed.
+    const { text, told } = answerWithState(
+      brought.length
+        ? withoutTerms(modelText, brought, languageOf(run)) ||
+            say(languageOf(run), "changeReady")
+        : modelText,
+      read ?? [],
+      brought,
+      languageOf(run),
+    );
     // An answer about the conversation's Companies and nothing else: the
     // model connected or removed one with Iris's tool and asked this
     // Company nothing. It is Iris's own, as the typed request's is, and
@@ -605,6 +626,7 @@ async function reply(
         data: exact,
         context: scope.context,
         typed: turn.typed,
+        told,
       });
     boundHistory(run);
     // What waits for the User now, asked in the agent's own words: the
@@ -882,7 +904,7 @@ async function modelReply(
   connects: boolean,
   /** A question of Iris's was open when the message came. */
   questionOpen: boolean,
-): Promise<{ text: string; raw: unknown }> {
+): Promise<{ text: string; raw: unknown; read: Read }> {
   const { scope, conversation: run } = turn;
   const companies = connects ? use : undefined;
   const companyName = connection.company!.document.organization.name;
@@ -915,6 +937,8 @@ async function modelReply(
   );
   // Iris's own line from before the model, said before its answer.
   if (scope.did.before) turn.stream?.line(scope.did.before);
+  // The changes whose terms the model read with `operation_terms`.
+  const read: Read = [];
   // Whether the model said or did anything: a turn that did is never
   // asked again (`withMemory`).
   const ran = { any: false };
@@ -955,12 +979,17 @@ async function modelReply(
       // The Company's own words for the changes asked for here, as a
       // tool's result, marked as Company content: never in the system
       // context.
-      const terms = operationTermsTool([connection], accounts);
+      const terms = operationTermsTool([connection], accounts, (told) =>
+        read.push(...told),
+      );
+      // What waits for the User, said again next to their message.
+      const waiting = waitingReminder([connection]);
       return runModel(
         modelProvider(turn.provider),
         // The roles and the words, without the Company each turn was with.
         [
           ...context.map(({ role, content }) => ({ role, content })),
+          ...(waiting ? [{ role: "user" as const, content: waiting }] : []),
           { role: "user", content: turn.asked },
         ],
         // Iris's own tools, last, so no Company's tool takes their names.
@@ -975,6 +1004,8 @@ async function modelReply(
             ...(outcome ? { record_outcome: outcome } : {}),
             ...(decline ? { decline_proposal: decline } : {}),
             ...(terms ? { operation_terms: terms } : {}),
+            // Arithmetic on amounts, exact: never the model's own.
+            calculate: calculateTool(),
             // What only the User can give at this Company, asked by Iris.
             ...(signsIn(connection)
               ? { ask_user_for_access: needTool(connection) }
@@ -1015,5 +1046,8 @@ async function modelReply(
     throw stop.full ?? error;
   });
   if (stop.full) throw stop.full;
-  return { text, raw: answered.length ? answered : undefined };
+  return { text, raw: answered.length ? answered : undefined, read };
 }
+
+/** The changes whose terms a model read this turn (`operationTermsTool`). */
+type Read = Array<{ connection: Connection; op: Operation }>;

@@ -144,6 +144,12 @@ export type Shown = {
    * a message it already shows ("connect with Lantern and show the menu").
    */
   typed?: string | null | undefined;
+  /**
+   * The answer as the model's context keeps it, when that isn't the
+   * answer the page shows: with the agent's own line that the turn's
+   * terms were then put to the User (`PROPOSED_THEN`).
+   */
+  told?: string | undefined;
 };
 
 /**
@@ -832,7 +838,7 @@ export function recordTurn(
   );
   tell(run, connection, accounts, user, {
     role: "assistant",
-    content: answer,
+    content: shown.told ?? answer,
   });
 }
 
