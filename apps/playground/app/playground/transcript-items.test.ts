@@ -3,6 +3,7 @@ import { discovered } from "@poppy-lab/pap-agent/testing";
 import { lanternUrl, type Message } from "./companies";
 import { companyFromView, type CompanyState } from "./company-state";
 import {
+  askedIn,
   endedWords,
   nextAsks,
   waitsForPerson,
@@ -11,7 +12,7 @@ import {
 } from "./asks";
 import { focusGoesBack, type Focused } from "./focus-return";
 import { inboxItems } from "./pending-inbox";
-import { askOfChoices } from "./conversation";
+import { askOfChoices } from "@poppy-lab/pap-agent/pending";
 import {
   cardId,
   placeRows,
@@ -168,6 +169,48 @@ describe("asks about an account", () => {
     expect(lost.every(waitsForPerson)).toBe(true);
     const suggested = nextAsks(state(company()), new Map(), new Map());
     expect(suggested.some(waitsForPerson)).toBe(false);
+  });
+
+  it("leaves a lost sign-in to Iris's question when it asks to sign in again there", () => {
+    // The turn in which the Company stopped taking the sign-in ended with
+    // Iris's ask, with its button, as the server gives it: no block of the
+    // page's beside it.
+    const lost = company({ recovery: "access_denied" });
+    const question = [
+      {
+        label: "Sign in to Lantern Noodle Bar again",
+        answer: { signin: { company: lantern, access: "read" } },
+      },
+    ];
+    expect(
+      nextAsks(
+        { ...state(lost), askedAt: askedIn(question) },
+        new Map(),
+        new Map(),
+      ),
+    ).toEqual([]);
+    // Another question, or one about another Company, leaves the block.
+    for (const other of [
+      [{ label: "Yes, go on", answer: { resume: lantern } }],
+      [
+        {
+          label: "Sign in to Harborline Bank",
+          answer: {
+            signin: { company: "https://bank.example", access: "read" },
+          },
+        },
+      ],
+      undefined,
+    ])
+      expect(
+        phases(
+          nextAsks(
+            { ...state(lost), askedAt: askedIn(other) },
+            new Map(),
+            new Map(),
+          ),
+        ),
+      ).toEqual(["lost:open"]);
   });
 
   it("asks nothing where Iris's question asks it already, or once the conversation ended", () => {

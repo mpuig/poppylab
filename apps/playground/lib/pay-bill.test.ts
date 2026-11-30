@@ -307,7 +307,7 @@ describe("Pay my Fernwick bill from checking, in demo mode", () => {
     );
     // And asks, in its own question, with its button.
     expect(turn.data.question.choices[0].answer).toEqual({
-      signin: { company: bank, access: "write" },
+      signin: { company: bank, access: "write", scopes: ["payments:request"] },
     });
     expect(turn.data.steps).toContainEqual(
       expect.objectContaining({

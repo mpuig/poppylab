@@ -75,6 +75,12 @@ export type Operation = {
    * when they said it; never inferred, and never the Company's.
    */
   userSaid?: { outcome: "done" | "not_done"; at: number };
+  /**
+   * The Company's own names for its terms' fields, from its description
+   * of the endpoint that answered with the operation (`term-labels.ts`).
+   * Company content, shown as text.
+   */
+  labels?: Record<string, string>;
   /** Who approved a performed operation, and the rule it was approved under. */
   approvedBy?: {
     approver: "user" | "agent";

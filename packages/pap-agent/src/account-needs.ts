@@ -42,6 +42,16 @@ export type Need = (
   read?: true;
 };
 
+/**
+ * The most permissions one consent asks for by name, as a sign-in's answer
+ * carries them (`Answer.signin.scopes`, which the API bounds the same).
+ */
+export const MAX_NAMED_SCOPES = 16;
+
+/** Permissions as one consent names them: each once, at most 16. */
+export const boundedScopes = (scopes: readonly string[]) =>
+  [...new Set(scopes)].slice(0, MAX_NAMED_SCOPES);
+
 /** The needs a turn learned of, by connection, until it asks about them. */
 const noted = new WeakMap<object, Need>();
 
@@ -60,9 +70,10 @@ export function noteNeed(connection: Connection, need: Need) {
       : was.kind === "scopes" && need.kind === "scopes"
         ? {
             kind: "scopes",
-            scopes: [...new Set([...was.scopes, ...need.scopes])],
+            scopes: boundedScopes([...was.scopes, ...need.scopes]),
           }
         : { ...was };
+  if (next.kind === "scopes") next.scopes = boundedScopes(next.scopes);
   // A read only while every request that needed it here was one.
   if (need.read && (!was || was.read)) next.read = true;
   else delete next.read;
@@ -166,17 +177,19 @@ export function consentFor(
   };
 }
 
-/** The named scopes the Company lists and the grant lacks. */
+/** The named scopes the Company lists and the grant lacks, each once, at most 16. */
 function named(
   scopes: readonly string[],
   granted: readonly string[],
   profile: ReturnType<typeof companyProfile>,
 ) {
-  const wanted = scopes.filter(
-    (s) =>
-      s !== BROWSER_SIGN_IN &&
-      profile.scopes.includes(s) &&
-      !granted.includes(s),
+  const wanted = boundedScopes(
+    scopes.filter(
+      (s) =>
+        s !== BROWSER_SIGN_IN &&
+        profile.scopes.includes(s) &&
+        !granted.includes(s),
+    ),
   );
   return wanted.length ? { scopes: wanted } : {};
 }

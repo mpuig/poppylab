@@ -227,6 +227,32 @@ describe("A standing instruction at Harborline, end to end", () => {
       destination_balance_after_cents: expect.any(Number),
       currency: "USD",
     });
+    // The card labels the terms as the bank names them in its OpenAPI
+    // description, and shows which accounts the money moves between.
+    expect(op.labels).toMatchObject({
+      source_name: "From account",
+      destination_name: "To account",
+      source_account_id: "From account ID",
+    });
+    const card = renderToStaticMarkup(
+      createElement(OperationReview, {
+        op,
+        company: "Harborline Bank",
+        busy: false,
+        signedIn: true,
+        onAction: vi.fn(),
+      }),
+    );
+    for (const label of [
+      "Balance of the account it leaves",
+      "Balance of the account it goes to",
+      "From account",
+      "To account",
+    ])
+      expect(card).toContain(`>${label}<`);
+    expect(card).not.toMatch(/>(Source|Destination) (name|balance)</);
+    // The accounts are named in words: their IDs stay in the exact terms.
+    expect(card).not.toMatch(/>(From|To) account ID</);
     // What the page decides: nothing for a smaller limit, with the reason;
     // an approval for a limit the transfer is within.
     const page = { operations, signedIn: true, busy: false };
@@ -399,5 +425,56 @@ describe("A category change at Harborline, which moves no money", () => {
     // it would have performed this one on Iris's approval.
     const byAgent = await ask(path, change, { ...op, approver: "agent" });
     expect(byAgent.statusCode).toBe(200);
+  });
+});
+
+describe("A payment at Harborline, on its card", () => {
+  it("says which account pays and to whom in words, and keeps the bank's internal IDs in the exact terms", async () => {
+    const { sign, call } = await setup();
+    const token = (
+      await sign("elena", [
+        "accounts:read",
+        "recipients:read",
+        "payments:request",
+      ])
+    ).access_token;
+    const held = (
+      await call(token, "POST", "/api/account/payments", {
+        source_account_id: "acc_HLB_A100",
+        recipient_id: "rcp_HLB_A501",
+        amount_cents: 12500,
+        memo: "the quarterly report",
+        idempotency_key: "card-labels-payment-001",
+      })
+    ).json().operation as Pick<
+      ReviewOperation,
+      "operation_id" | "revision" | "terms" | "summary" | "expires_at"
+    >;
+    // The bank's own terms name the paying account in words.
+    expect(held.terms).toMatchObject({
+      source_account_id: "acc_HLB_A100",
+      source_name: "Operating checking",
+      recipient_id: "rcp_HLB_A501",
+      recipient_name: "Beacon Studio LLC",
+    });
+    const card = renderToStaticMarkup(
+      createElement(OperationReview, {
+        op: { ...held, state: "proposed" },
+        company: "Harborline Bank",
+        busy: false,
+        signedIn: true,
+        onAction: vi.fn(),
+      }),
+    );
+    const rows = card.slice(0, card.indexOf("operation-terms"));
+    expect(rows).toContain("<dd>Operating checking</dd>");
+    expect(rows).toContain("<dd>Beacon Studio LLC</dd>");
+    // An internal code is no way of saying which account to a person: it
+    // is in "All exact terms" only.
+    expect(rows).not.toMatch(/acc_HLB_A100|rcp_HLB_A501/);
+    expect(rows).not.toMatch(/<dt>[^<]* ID<\/dt>/);
+    expect(card.slice(card.indexOf("operation-terms"))).toContain(
+      "acc_HLB_A100",
+    );
   });
 });

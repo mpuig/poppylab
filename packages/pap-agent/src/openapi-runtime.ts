@@ -18,6 +18,7 @@ import {
   unchangedResult,
 } from "./operation-store";
 import { refusedLine } from "./protocol-log";
+import { termLabelRoutes, termLabelsAt } from "./term-labels";
 import type { Connection } from "./run-types";
 import { outgoingProtocolRequest, papRequest } from "./transport";
 import { UserFacingError } from "./user-error";
@@ -41,6 +42,16 @@ export async function openApiConnect(
   const server = Array.isArray(servers)
     ? (servers[0] as { url?: unknown } | undefined)?.url
     : undefined;
+  // What the Company calls its operations' terms, endpoint by endpoint.
+  let labelRoutes: ReturnType<typeof termLabelRoutes> = [];
+  try {
+    labelRoutes = termLabelRoutes(
+      spec,
+      typeof server === "string" ? new URL(server, api.url).pathname : "",
+    );
+  } catch {
+    labelRoutes = [];
+  }
   const tools = openApiTools(spec, api.url, {
     // Proposals need an allowlisted account Company listing Operations v3.
     allowProposals:
@@ -130,10 +141,14 @@ export async function openApiConnect(
         }
         let op;
         try {
-          op = recordOperation(connection, error.operation, {
-            url: target,
-            body,
-          });
+          op = recordOperation(
+            connection,
+            error.operation,
+            { url: target, body },
+            false,
+            // The Company's names for these terms' fields, as it describes them.
+            termLabelsAt(labelRoutes, target, method),
+          );
         } catch (refused) {
           // Terms whose before is their after: no card, and the model is
           // told why, so it doesn't ask for the same again.

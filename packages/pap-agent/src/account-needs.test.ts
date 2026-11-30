@@ -23,9 +23,12 @@ import {
   takeNeed,
   type Need,
 } from "./account-needs";
+import { answerInputSchema } from "./api-contract/conversations";
 import { askNeed, askToResume } from "./chat-questions";
 import { connected } from "./company-fixture";
 import type { Language } from "./language";
+import { askOfChoices, pendingItems } from "./pending";
+import { pendingOf } from "./pending-runs";
 import type { Connection, Run } from "./runtime";
 import { SAYS_YES, yesOrNo } from "./typed-answers";
 
@@ -153,6 +156,42 @@ const WORDS: Record<
 };
 
 /**
+ * The inbox's line for each question, in each language, exactly: never a
+ * permission's own name, which is the Company's identifier.
+ */
+const INBOX: Record<
+  Language,
+  Record<"write" | "signIn" | "again" | "access", string>
+> = {
+  en: {
+    write: "Give change permission, if you want the change",
+    signIn: "Sign in, read only, to go on",
+    again: "Sign in again: the company no longer takes your sign-in",
+    access: "Give the access your request needs, read only, to go on",
+  },
+  es: {
+    write: "Da permiso de cambios, si quieres el cambio",
+    signIn: "Inicia sesión, solo lectura, para seguir",
+    again: "Vuelve a iniciar sesión: la empresa ya no acepta tu sesión",
+    access: "Da el acceso que necesita tu petición, solo lectura, para seguir",
+  },
+  ca: {
+    write: "Dona permís de canvis, si vols el canvi",
+    signIn: "Inicia sessió, només lectura, per continuar",
+    again: "Torna a iniciar sessió: l'empresa ja no accepta la teva sessió",
+    access:
+      "Dona l'accés que necessita la teva petició, només lectura, per continuar",
+  },
+  fr: {
+    write: "Donnez l'autorisation de modifier, si vous voulez la modification",
+    signIn: "Connectez-vous, en lecture seule, pour continuer",
+    again: "Reconnectez-vous : l'entreprise n'accepte plus votre connexion",
+    access:
+      "Donnez l'accès dont votre demande a besoin, en lecture seule, pour continuer",
+  },
+};
+
+/**
  * Each signal: the Company, what the User has there, where the signal
  * came from (the tool kind), the need it is, the consent that meets it,
  * and which question the agent asks.
@@ -264,9 +303,40 @@ describe("what only the User can do at a Company, as one need", () => {
         )!;
         expect(question.text).toMatch(WORDS[language][row.asks]);
         expect(question.choices).toHaveLength(1);
+        // The button says what it asks for: the access, and the exact
+        // permissions the Company named, which the sign-in asks for.
         expect(question.choices[0]!.answer).toEqual({
-          signin: { company: row.company.origin, access: row.consent.access },
+          signin: {
+            company: row.company.origin,
+            access: row.consent.access,
+            ...(row.consent.scopes ? { scopes: row.consent.scopes } : {}),
+          },
         });
+        // What waits for the User says what is asked, from the ask's own
+        // fields: once, the same on the agent's API (`GET /api/v1/pending`)
+        // as the page reads it from the question's button.
+        expect(pendingOf("c1", run).map((item) => item.text)).toEqual([
+          INBOX[language][row.asks],
+        ]);
+        const page = pendingItems(
+          "c1",
+          [
+            {
+              company: { origin: row.company.origin, name: row.company.name },
+              operations: [],
+              signedIn: !!c.accountToken && !c.accountUnavailable,
+              ...(c.accountToken && c.accountUnavailable
+                ? { accessLost: true }
+                : {}),
+            },
+          ],
+          askOfChoices(question.choices),
+          Date.now(),
+          language,
+        );
+        expect(page.map((item) => item.text)).toEqual([
+          INBOX[language][row.asks],
+        ]);
         // The waiting request, with exactly what it waits for.
         expect(run.asking).toEqual({
           signin: { company: row.company.origin, access: row.consent.access },
@@ -343,6 +413,41 @@ describe("what only the User can do at a Company, as one need", () => {
     expect(consentFor(all, { kind: "scopes", scopes: [] })).toBeUndefined();
     // Signed in already, a sign-in is not what is missing.
     expect(consentFor(all, { kind: "signin" })).toBeUndefined();
+  });
+
+  it("asks for at most 16 permissions, each once and each one the Company lists", () => {
+    // A bank that lists 20 read-only data clusters, signed in with none.
+    const many = Array.from({ length: 20 }, (_, i) => `fdx:CLUSTER_${i}`);
+    const bank: Lab = { ...LAB.harborline!, read: many, write: [] };
+    const c = at(bank, "accounts:read");
+    const run = runOf(c, "en");
+    // Tools named them over several requests, some twice, and one the bank
+    // doesn't list at all.
+    noteNeed(c, { kind: "scopes", scopes: many.slice(0, 12) });
+    noteNeed(c, {
+      kind: "scopes",
+      scopes: [...many.slice(6), "fdx:NOT_LISTED", many[0]!],
+    });
+    expect((takeNeed(c) as { scopes: string[] }).scopes.length).toBeLessThan(
+      17,
+    );
+    const question = askNeed(
+      run,
+      c,
+      { kind: "scopes", scopes: [...many, ...many, "fdx:NOT_LISTED"] },
+      [],
+      "my transactions",
+    )!;
+    const answer = question.choices[0]!.answer as {
+      signin: { scopes: string[] };
+    };
+    const asked = answer.signin.scopes;
+    expect(asked).toHaveLength(16);
+    expect(new Set(asked).size).toBe(16);
+    expect(asked.every((s) => many.includes(s))).toBe(true);
+    expect(c.resume?.scopes).toEqual(asked);
+    // Sent back as it came, it is a valid answer.
+    expect(answerInputSchema.safeParse(answer).success).toBe(true);
   });
 
   it("tells the model the agent asks, and never names a control", () => {

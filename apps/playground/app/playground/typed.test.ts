@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pendingItems } from "@poppy-lab/pap-agent/pending";
+import { askOfChoices, pendingItems } from "@poppy-lab/pap-agent/pending";
 import { turnMessages } from "./answers";
-import { askOfChoices } from "./conversation";
 import {
   harborlineUrl,
   historyToMessages,

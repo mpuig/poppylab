@@ -16,7 +16,7 @@ import {
 } from "@poppy-lab/pap-agent/operation-presentation";
 import type { Language } from "@poppy-lab/pap-agent/language";
 import { say } from "@poppy-lab/pap-agent/lines";
-import { valueIn } from "@poppy-lab/pap-agent/words";
+import { dateIn, valueIn } from "@poppy-lab/pap-agent/words";
 import {
   dateTimeIn,
   MONEY_KEYS,
@@ -172,13 +172,16 @@ export function OperationReview({
     state = op.state === "proposed" && !pending ? "expired" : op.state;
   // Terms the card has no layout for are read from their shape.
   const own = ownLayout(op),
-    read = own ? undefined : termRows(op);
-  // A slot's code or a day is said as a person says it ("Sunday at
-  // 13:00"); the exact terms below keep the Company's own values.
+    read = own ? undefined : termRows(op, { titles: true });
+  // A slot's code, a day or a date is said as a person says it ("Sunday
+  // at 13:00", "1 December"); the exact terms below keep the Company's
+  // own values.
+  const said = (value: string) =>
+    dateIn(language, value) ?? valueIn(language, value);
   const diff = (read ? read.changes : changes(op, language)).map((row) => ({
       ...row,
-      before: valueIn(language, row.before),
-      after: valueIn(language, row.after),
+      before: said(row.before),
+      after: said(row.after),
     })),
     t = op.terms ?? {};
   const active = pending || state === "uncertain";
@@ -304,7 +307,7 @@ export function OperationReview({
             {read.rows.map((row) => (
               <div key={row.key}>
                 <dt>{row.label}</dt>
-                <dd>{row.value}</dd>
+                <dd>{said(row.value)}</dd>
               </div>
             ))}
           </dl>

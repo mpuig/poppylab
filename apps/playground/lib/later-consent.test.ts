@@ -254,7 +254,7 @@ describe("a change permission given after the sign-in, in Spanish", () => {
       "¿Pido a Lantern Noodle Bar permiso para hacer cambios y seguir con «quiero añadir un helado de matcha a mi pedido y pasarlo al domingo a mediodía»? Se vuelve a abrir la página de Lantern Noodle Bar, y nada cambia hasta que apruebes el cambio en sí.",
     );
     expect(turn.data.question.choices[0].answer).toEqual({
-      signin: { company: food, access: "write" },
+      signin: { company: food, access: "write", scopes: ["orders:write"] },
     });
     // Asked for in words, in Spanish: the page reads it as yes.
     expect(yesOrNo("vale, pide el permiso", SAYS_YES.signin)).toBe("yes");

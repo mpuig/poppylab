@@ -52,6 +52,11 @@ export const answerInputSchema = z.union([
     signin: z.strictObject({
       company: companyInputSchema,
       access: z.enum(["read", "write"]),
+      scopes: z
+        .array(z.string().regex(/^[!-~]{1,128}$/))
+        .min(1)
+        .max(16)
+        .optional(),
     }),
   }),
   z.strictObject({ signout: companyInputSchema }),

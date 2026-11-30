@@ -34,6 +34,11 @@ export function recordOperation(
   request: NonNullable<Operation["request"]>,
   /** The operation is the Company's answer to an approval, not to a request. */
   answersApproval = false,
+  /**
+   * The Company's names for its terms' fields (`term-labels.ts`); without
+   * them, new terms for the same action keep the ones it had.
+   */
+  labels?: Record<string, string>,
 ) {
   const previous =
     connection.operations?.[
@@ -60,6 +65,11 @@ export function recordOperation(
     state: "proposed",
     request,
     changed: Date.now(),
+    ...(labels && Object.keys(labels).length
+      ? { labels }
+      : previous?.labels
+        ? { labels: previous.labels }
+        : {}),
     // Whose sign-in these terms came to, in Iris's own name for it.
     ...(connection.companyAccount
       ? { account: connection.companyAccount }

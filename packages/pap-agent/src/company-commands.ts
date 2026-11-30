@@ -27,7 +27,11 @@ import {
   type ProposalRef,
 } from "./approval-question";
 import { money } from "./operation-presentation";
+import { consentKind } from "./pending";
 import type { Nameable } from "./company-names";
+
+/** A permission's name, as a Company names it: visible ASCII, no spaces. */
+const SCOPE = /^[!-~]{1,128}$/;
 import { topicsOf } from "./company-topics";
 import type { ConnectCommand } from "./connect-command";
 import { connectCompany } from "./connecting";
@@ -68,6 +72,10 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  * - `signin`: open this Company's sign-in. Only the User's browser or app
  *   can open it, so a channel carries it out itself (the page opens the
  *   Company's tab); sent to the chat, it is answered with the same button.
+ *   `scopes` are the exact permissions it asks for besides `access`, the
+ *   ones the request that waits there needs: what to say it asks for. The
+ *   sign-in asks for what the agent keeps with that request, whatever an
+ *   answer sent back says.
  * - `signout`: sign out at this Company.
  * - `resume`: go on with the request that waited for the sign-in there.
  * - `invitation`: accept or decline the Company's invitation to a Direct
@@ -83,7 +91,13 @@ export type Answer =
   | { message: string }
   | { approve: ProposalRef }
   | { decline: ProposalRef }
-  | { signin: { company: string; access: "read" | "write" } }
+  | {
+      signin: {
+        company: string;
+        access: "read" | "write";
+        scopes?: string[] | undefined;
+      };
+    }
   | { signout: string }
   | { resume: string }
   | { invitation: { company: string; accept: boolean } };
@@ -190,11 +204,25 @@ export function readAnswer(value: unknown): Answer | undefined {
   }
   if (kind === "signin") {
     const asked = fields(named);
+    const scopes = asked?.scopes;
+    const named16 =
+      scopes === undefined ||
+      (Array.isArray(scopes) &&
+        scopes.length >= 1 &&
+        scopes.length <= 16 &&
+        scopes.every((s) => typeof s === "string" && SCOPE.test(s)));
     return asked &&
-      Object.keys(asked).length === 2 &&
+      Object.keys(asked).length === (scopes === undefined ? 2 : 3) &&
+      named16 &&
       origin(asked.company) &&
       (asked.access === "read" || asked.access === "write")
-      ? { signin: { company: asked.company, access: asked.access } }
+      ? {
+          signin: {
+            company: asked.company,
+            access: asked.access,
+            ...(scopes ? { scopes: [...(scopes as string[])] } : {}),
+          },
+        }
       : undefined;
   }
   if (kind === "invitation") {
@@ -315,13 +343,17 @@ export function answerLabel(
     // What the consent is for, by what the User has there now: a sign-in,
     // a sign-in again, change permission, or more access.
     const at = connectionAt(run, answer.signin.company);
+    const kind = consentKind(
+      { account: !!at?.accountToken, lost: !!at?.accountUnavailable },
+      answer.signin.access,
+    );
     return say(
       language,
-      at?.accountToken && at.accountUnavailable
+      kind === "again"
         ? "signInAgainButton"
-        : answer.signin.access === "write"
+        : kind === "write"
           ? "writeButton"
-          : at?.accountToken
+          : kind === "access"
             ? "accessButton"
             : "signInButton",
       { name: buttonName(run, answer.signin.company) },

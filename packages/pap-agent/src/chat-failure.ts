@@ -1,8 +1,15 @@
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
+import { consentFor, needOfError } from "./account-needs";
 import { accountRecovery } from "./account-recovery";
-import type { TurnScope } from "./chat-turn";
+import { askNeed } from "./chat-questions";
+import {
+  ownAnswer,
+  turnState,
+  type HeldTurn,
+  type TurnScope,
+} from "./chat-turn";
 import { companyRef, originOf } from "./connections";
 import { companiesView, lostAccess } from "./conversation-view";
 import { languageOf } from "./language";
@@ -14,27 +21,70 @@ import { UserFacingError } from "./user-error";
 import { json, type Reply } from "./web";
 
 /**
- * The answer to a turn that failed: what went wrong in words safe to
- * show, with every line the turn wrote and what it had done to the
- * conversation's Companies before it failed.
+ * A turn the Company stopped because it no longer takes the sign-in
+ * (§5.5: revoked, expired, or a sign-in asked for again): not an error,
+ * but the agent's ask, as for anything else only the User can do at a
+ * Company (`account-needs.ts`). What the page showed with the account
+ * goes, as at any lost access; then the agent asks, in the conversation
+ * and in its language, to sign in again, with its button, and the request
+ * waits for it (`askNeed`), to go on with once it is done. The question
+ * and the User's words are kept as said signed out, so they stay. Nothing
+ * when the access isn't what went, or no sign-in would help: the turn
+ * fails as before (`failedTurn`).
  */
-export function failedTurn(error: unknown, scope: TurnScope): Reply {
-  const { run, connection, parts, trace, did, stage } = scope;
-  const language = languageOf(run);
-  const recovery = accountRecovery(error);
-  // In a turn with several Companies, the one this failed at: the answer
-  // is about that one, and what it knew of its sign-in.
+export function askAfterLostAccess(
+  turn: HeldTurn,
+  error: unknown,
+): Reply | undefined {
+  const { scope, conversation: run } = turn;
+  const { at, knew, lines, facts } = failureOf(error, scope);
+  if (!at?.accountToken || !scope.retry) return undefined;
+  const need = needOfError(at, error);
+  if (need?.kind !== "again") return undefined;
+  at.accountUnavailable = true;
+  if (!consentFor(at, need)) return undefined;
+  const lost = lostAccess(run, at, knew);
+  const said = turn.typed === null ? undefined : (turn.typed ?? turn.asked);
+  const question = askNeed(
+    run,
+    at,
+    need,
+    turn.catalog,
+    scope.retry.asked,
+    said,
+  );
+  if (!question) return undefined;
+  return ownAnswer(turn, question.text, question.choices, {
+    spoken: question.spoken,
+    trace: lines,
+    // What a failed turn carries: the Company it was with, each one's
+    // lines, and what the User's words did to the Companies before it
+    // (a removal's line, what the conversation shows after it, and its
+    // lines), with that Company's state, no longer signed in.
+    ...facts,
+    ...turnState(at),
+    ...companiesView(run),
+    ...lost,
+  });
+}
+
+/**
+ * The Company a turn failed at (in a turn with several, the one whose
+ * call failed with this error), what the turn knew of its sign-in, every
+ * line the turn wrote, each Company's too, and what any answer about the
+ * failure carries: that Company, each one's lines, and what the User's
+ * words had done to the Companies before it.
+ */
+function failureOf(error: unknown, scope: TurnScope) {
+  const { run, connection, parts, trace, did } = scope;
   const at =
     scope.failure && scope.failure.error === error
       ? scope.failure.connection
       : connection;
   const knew =
     parts.find((part) => part.connection === at)?.knewLost ?? scope.knewLost;
-  // Every line the turn wrote, each Company's too.
   const lines = [...trace, ...parts.flatMap((part) => part.trace)];
-  // The Company the turn that failed was with, when it had got to one,
-  // and what the User's words had done to the Companies before it.
-  const turn = {
+  const facts = {
     ...(run && at ? { from: companyRef(run, originOf(at)) } : {}),
     ...(run && at && parts.length
       ? {
@@ -50,6 +100,21 @@ export function failedTurn(error: unknown, scope: TurnScope): Reply {
     ...(run && did.changed ? companiesView(run) : {}),
     ...did.left,
   };
+  return { at, knew, lines, facts };
+}
+
+/**
+ * The answer to a turn that failed: what went wrong in words safe to
+ * show, with every line the turn wrote and what it had done to the
+ * conversation's Companies before it failed.
+ */
+export function failedTurn(error: unknown, scope: TurnScope): Reply {
+  const { run, stage } = scope;
+  const language = languageOf(run);
+  const recovery = accountRecovery(error);
+  // In a turn with several Companies, the one this failed at: the answer
+  // is about that one, and what it knew of its sign-in.
+  const { at, knew, lines, facts: turn } = failureOf(error, scope);
   // Signed out, a token error means the Company refused the Session
   // itself: there is no account access to renew (often a different draft).
   if (
