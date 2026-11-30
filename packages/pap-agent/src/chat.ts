@@ -81,7 +81,7 @@ import {
 } from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
-import { declineTool } from "./decline-tool";
+import { afterDeclines, declineTool } from "./decline-tool";
 import {
   FORGOT_LINE,
   forgetTool,
@@ -618,6 +618,9 @@ async function reply(
           // the message went on past it: its words were for it first.
           !!open,
         );
+    // What the model would have declined: declined only in place of new
+    // terms this turn brought for the same change, else asked about.
+    const withdraw = await afterDeclines(turn, caller, use.lines);
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
     // The agent's question about the proposals this turn brought says
@@ -668,7 +671,8 @@ async function reply(
     // removal the model asked for comes first, as the typed one would.
     const asked = use.question;
     if (asked) recordAsked(run, undefined, [], asked);
-    const question = asked ?? askAfter(turn, scope.before!, [{ connection }]);
+    const question =
+      asked ?? askAfter(turn, scope.before!, [{ connection }], withdraw);
     // The turn ended with an answer though the access went during it: what
     // the page showed with the account goes all the same, this turn too.
     const lost = lostAccess(run, connection, scope.knewLost);

@@ -87,9 +87,9 @@ export function autoGoOn(history: unknown): Choice["answer"] | undefined {
 }
 
 /**
- * The buttons still worth pressing: one that decides a proposal goes once
- * the proposal no longer waits at that revision (its card or a standing
- * instruction decided it, or it ran out).
+ * The buttons still worth pressing: one that decides a proposal, or
+ * leaves it waiting, goes once the proposal no longer waits at that
+ * revision (its card or a standing instruction decided it, or it ran out).
  */
 export function liveChoices(
   choices: readonly Choice[],
@@ -97,7 +97,9 @@ export function liveChoices(
   now = Date.now(),
 ) {
   return choices.filter((choice) => {
-    const ref = (choice.answer.approve ?? choice.answer.decline) as
+    const ref = (choice.answer.approve ??
+      choice.answer.decline ??
+      choice.answer.wait) as
       { company?: string; proposal?: string; revision?: string } | undefined;
     if (!ref) return true;
     const op = companies

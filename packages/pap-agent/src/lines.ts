@@ -457,6 +457,22 @@ export const LINES = {
     fr: (p) =>
       `Je n'ai pas encore demandé ${q("fr", p.request)} : redites-le-moi une fois ceci réglé.`,
   }),
+  withdrawAsk: line<{ what: string }>({
+    en: (p) =>
+      `I haven't withdrawn anything. Shall I withdraw ${p.what}, which is still waiting for your approval?`,
+    es: (p) =>
+      `No he retirado nada. ¿Retiro ${p.what}, que sigue esperando tu aprobación?`,
+    ca: (p) =>
+      `No he retirat res. Retiro ${p.what}, que encara espera la teva aprovació?`,
+    fr: (p) =>
+      `Je n'ai rien retiré. Je retire ${p.what}, qui attend toujours votre approbation ?`,
+  }),
+  waitButton: line({
+    en: () => "Leave it waiting",
+    es: () => "Dejar en espera",
+    ca: () => "Deixar en espera",
+    fr: () => "Laisser en attente",
+  }),
   correctionKept: line<{ what: string }>({
     en: (p) => `All right, I declined nothing: ${p.what} is still waiting.`,
     es: (p) => `De acuerdo, no he rechazado nada: ${p.what} sigue esperando.`,

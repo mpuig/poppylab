@@ -52,12 +52,14 @@ import type { Reply } from "./web";
  *   looked like it was for or whose name was typed with a typo, and go on
  *   with the request that waited (`asked`, "" for none). Asked once; any
  *   other message drops it.
- * - `correction`: whether the User's words declined this proposal, and
- *   asked for `rest` instead; a yes declines it and goes on with `rest`.
+ * - `correction`: whether to decline this proposal, which the User's
+ *   words may no longer want: they ran a no into a request (`rest`), or
+ *   the model would have declined it with no new terms in its place
+ *   (none). A yes declines it, and goes on with `rest`; a no keeps it.
  */
 export type Asking =
   | { approve: ProposalRef[]; which?: true }
-  | { correction: { approve: ProposalRef; rest: string } }
+  | { correction: { approve: ProposalRef; rest?: string } }
   | { signin: { company: string; access: "read" | "write" } }
   | { signout: string[] }
   | { resume: string }

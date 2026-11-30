@@ -317,7 +317,7 @@ function buildSchemas(): Record<string, Schema> {
       answerInputSchema,
       {
         description:
-          "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
+          "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
         oneOfByKey: {
           company: "Selects an already-connected Company by origin.",
           together:
@@ -336,6 +336,7 @@ function buildSchemas(): Record<string, Schema> {
           message: "Sends a scripted prompt text as the user's turn.",
           approve: "Approves the referenced proposal.",
           decline: "Declines the referenced proposal.",
+          wait: "Leaves the referenced proposal waiting, at that revision: the answer to the agent asking whether to withdraw it. Nothing is decided or sent.",
           signin: {
             description:
               "Starts a sign-in at that Company: the turn's `TurnResult.signIn` carries what to open.",

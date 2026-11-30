@@ -25,7 +25,6 @@
  */
 import { takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
-import { proposalName } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
 import { answeredWith, pointsAt, type Nameable } from "./company-names";
@@ -36,7 +35,7 @@ import { directState } from "./direct-state";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import type { Connection, Run } from "./runtime";
+import type { Connection, Operation, Run } from "./runtime";
 import { pointsBack } from "./routing";
 import { recordAsked, recordOwn } from "./transcript";
 import {
@@ -50,10 +49,11 @@ import {
 import type { Caller } from "./web";
 import {
   askApproval,
+  askWithdrawal,
   decide,
   endedAsking,
+  keepWaiting,
   keyOf,
-  live,
   onDecision,
   typedDecision,
   waitingProposals,
@@ -89,6 +89,11 @@ export function askAfter(
   turn: HeldTurn,
   was: Before,
   at: ReadonlyArray<{ connection: Connection }>,
+  /**
+   * Terms the model would have declined with no new terms in their place
+   * (`afterDeclines`): the first is asked about, after any new terms.
+   */
+  withdraw: ReadonlyArray<{ connection: Connection; op: Operation }> = [],
 ): Question | undefined {
   const { conversation: run, catalog } = turn;
   const waiting = waitingProposals(run);
@@ -102,6 +107,7 @@ export function askAfter(
       waiting.filter((w) => !fresh.includes(w)),
       catalog,
     );
+  if (withdraw[0]) return askWithdrawal(run, withdraw[0], catalog);
   // What only the User can do at a Company, whichever tool learned of it
   // (`account-needs.ts`): the last Company the turn was at first.
   const needs = at.map(({ connection }) => ({
@@ -171,6 +177,7 @@ export async function answerQuestion(
       return decide(turn, caller, pressed.approve, "approve", said);
     if ("decline" in pressed)
       return decide(turn, caller, pressed.decline, "decline", said);
+    if ("wait" in pressed) return keepWaiting(turn, caller, pressed.wait, said);
     if ("signin" in pressed)
       return openSignIn(turn, caller, pressed.signin, said);
     if ("signout" in pressed)
@@ -300,26 +307,7 @@ async function answerOpen(
     if (answer === "yes")
       return decide(turn, caller, ref, "decline", said, true, rest);
     if (answer !== "no") return undefined;
-    const connection = connectionAt(run, ref.company);
-    const op = connection?.operations?.[ref.proposal];
-    if (!connection || !op || !live(op) || op.revision !== ref.revision)
-      return decide(turn, caller, ref, "decline", said, true);
-    const kept = say(languageOf(run), "correctionKept", {
-      what: proposalName(op, companyName(connection), languageOf(run)),
-    });
-    const question = askApproval(
-      run,
-      [],
-      [{ connection, op }],
-      turn.catalog,
-      said,
-      kept,
-    )!;
-    return {
-      reply: ownAnswer(turn, question.text, question.choices, {
-        spoken: question.spoken,
-      }),
-    };
+    return keepWaiting(turn, caller, ref, said);
   }
   if (open && "signin" in open) {
     const answer = yesOrNo(written, SAYS_YES.signin, [], PERSONA);

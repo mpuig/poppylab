@@ -63,7 +63,7 @@ export const TOOL_USE = [
   "Call a tool in the same step you decide to: don't answer with what you're about to do (\"I'll check your balance now\").",
   "connect_company and report_unsupported_task are your own tools, not a Company's: what they return is what you did, in your own words, never to quote as a Company's.",
   "Use money, currency and units accurately. Do arithmetic on amounts with calculate, never in your head; quote its result. When nothing matches what the user named (an amount, a date, a name), also when it refers to an earlier answer, say so plainly and offer nothing else in its place, not even the nearest. Offer a wider search only if a tool can do it.",
-  "After approval_required, say in one sentence that the change waits below. Don't repeat its amounts, dishes, times or other terms, or ask anything: the chat asks with the exact terms. A declined proposal is settled: don't propose it again unless asked anew. When the user's words no longer match a change waiting for their approval, decline it or ask; never leave it waiting as if they still wanted it.",
+  "After approval_required, say in one sentence that the change waits below. Don't repeat its amounts, dishes, times or other terms, or ask anything: the chat asks with the exact terms. A declined proposal is settled: don't propose it again unless asked anew. A message about something else leaves a waiting change as it is. Decline one only if the user says so or asks for other terms; if unsure, ask.",
 ] as const;
 
 /** Short examples of good answers: fictional, as the lab's Companies are. */
