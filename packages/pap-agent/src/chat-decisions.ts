@@ -92,7 +92,11 @@ export const freshProposals = (run: Run, was: Before) =>
  * - Terms the model read this turn (`operation_terms`) that still wait
  *   for the User get the agent's own line after the answer, that nothing
  *   of them is done. Whatever the answer said of them, the User reads the
- *   state from the agent.
+ *   state from the agent. A model is asked only on a turn that isn't
+ *   about how a change ended: that one is the code's alone
+ *   (`outcomeTurn`), so the line never follows a model's answer to that
+ *   question, and on any other turn it is the agent's word on terms the
+ *   model saw along the way.
  * - A turn that brought terms is kept for the model with the agent's line
  *   that they were then put to the User (`PROPOSED_THEN`): the question
  *   is no turn of the model's, and the answer alone ("here it is", after

@@ -608,6 +608,58 @@ describe("a question about how a change ended", () => {
     ]);
   });
 
+  it("never puts the agent's word next to a model's that a change was made, on a question about it", async () => {
+    await holding("en", { operation_id: "op_1" });
+    classifies(true);
+    // The model would read the terms and tell them as done.
+    model.mockImplementation(async (_p, _t, tools: Record<string, ApiTool>) => {
+      await tools.operation_terms!.execute({});
+      return "Yes, it's done: you have 6 gyoza now.";
+    });
+    const answer = await say("did my change go through?");
+    expect(model).not.toHaveBeenCalled();
+    expect(answer.answer.text).toBe(
+      "Nothing has changed yet: the $55.00 change at Lantern Noodle Bar waits for your approval.",
+    );
+    expect(answer.answer.text).not.toContain("done");
+  });
+
+  it("leaves any other message to the model, with the agent's word after it when it read terms that wait", async () => {
+    await holding("en", { operation_id: "op_1" });
+    classifies(false);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.operation_terms!.execute({});
+        return "Your order has 6 gyoza now.";
+      },
+    );
+    const answer = await say("and add a beer, did that go through too?");
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(answer.answer.text).toBe(
+      "Your order has 6 gyoza now.\n\nThe $55.00 change at Lantern Noodle Bar still waits for your approval: nothing has been done yet.",
+    );
+  });
+
+  it.each([
+    ["the model gave no word", "nothing" as const],
+    ["the model could not be asked", "down" as const],
+  ])("goes to the model, with its guard, when %s", async (_why, how) => {
+    await holding("en", { operation_id: "op_1" });
+    if (how === "down") choose.mockRejectedValue(new Error("down"));
+    else classifies(how);
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.operation_terms!.execute({});
+        return "It's done.";
+      },
+    );
+    const answer = await say("is it done?");
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(answer.answer.text).toMatch(
+      /still waits for your approval: nothing has been done yet\.$/,
+    );
+  });
+
   it("asks nothing more of the model when nothing was asked for in the conversation", async () => {
     await conversation(food);
     classifies(true);
