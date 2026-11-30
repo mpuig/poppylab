@@ -91,10 +91,12 @@ describe("the model's instructions", () => {
   });
 
   it("never give something else in place of what was asked for", () => {
-    // "el de 125 de q era?", with no $125 movement: never "the closest is
-    // a charge of $86.42". A wider search only where a tool does one.
+    // An amount with nothing of that amount: never "the closest is …". A
+    // value that points back at a list just given reads as a pointer into
+    // it, and its nearest item as the one meant: the rule holds there
+    // too. A wider search only where a tool does one.
     expect(TOOL_USE.join(" ")).toContain(
-      "When nothing matches what the user named (an amount, a date, a name), say so plainly and offer nothing else in its place. Offer a wider search only if a tool can do it.",
+      "When nothing matches what the user named (an amount, a date, a name), also when it refers to an earlier answer, say so plainly and offer nothing else in its place, not even the nearest. Offer a wider search only if a tool can do it.",
     );
   });
 
@@ -117,7 +119,9 @@ describe("the model's instructions", () => {
     // two restatements left: the answer after new terms is cut to what
     // doesn't repeat them (`withoutTerms`), a step that only says what
     // it will do is asked to go on (`promises`), and a Company's own
-    // agent is offered only where it has one.
+    // agent is offered only where it has one. What matches nothing, also
+    // in a follow-up, took what "is ready", the read example's flight
+    // number and the rest of that room left.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
