@@ -316,7 +316,7 @@ export function conversationSession(connection: Connection, options: Options) {
         });
         result.user_requested = {
           reason,
-          note: `The Company asked to talk with the user directly. ${agentName()} shows the user a card to accept or decline; you can't start that conversation. Tell the user what the Company asked, briefly.`,
+          note: `The Company asked to talk with the user directly. ${agentName()} shows the user a card to accept or decline; you can't start that conversation. Tell the user briefly what the Company asked, in your own words without quotation marks, or quoted exactly as it wrote it.`,
         };
       } else if (e.type === "direct_opened" || e.type === "direct_closed") {
         options.trace(

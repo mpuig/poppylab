@@ -407,7 +407,7 @@ function buildSchemas(): Record<string, Schema> {
           type: "string",
           enum: ["user", "agent", "company"],
           description:
-            "Speaker role. `agent` without `company` is the agent's own system voice; `company` is untrusted Company content.",
+            "Speaker role. `agent` without `company` is the agent's own system voice; `company` is untrusted Company content, always with words in `text` or `data`: what a Company did without any (it asked to talk with the user, or for a sign-in) is told in the agent's own message.",
         },
         text: str("Message body in plain text or light Markdown."),
         spoken: str(

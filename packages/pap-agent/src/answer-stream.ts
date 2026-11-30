@@ -7,8 +7,8 @@
  *
  * Only the agent's own words are streamed. A Company's content keeps its
  * own message (§10.1), which comes whole with the result; a model that
- * quotes it does so in the form the agent's answer always has ("Lantern
- * says: “…”").
+ * quotes it quotes it exactly ("Lantern says: “…”"), and a quotation no
+ * source holds as written comes without its marks (`quotes.ts`).
  */
 import { opaqueId } from "./account-store";
 import { sentenceSplitter, sentencesOf } from "./sentences";

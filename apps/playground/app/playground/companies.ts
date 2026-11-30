@@ -255,6 +255,9 @@ export const historyToMessages = (
       const direct = { ...(m.direct ? { direct: true } : {}), ...signIn };
       const data = m.data ? { data: m.data } : {};
       const from = m.from ? { from: m.from } : {};
+      // A Company's entry with nothing to show is no message of its own.
+      if (m.role === "company" && !m.content.trim() && !m.data && !m.note)
+        return [];
       if (m.role === "company")
         return [
           {

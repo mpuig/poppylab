@@ -30,6 +30,10 @@
  *   dólares", `namedAmounts`), or a bare number of theirs ("125") that
  *   the answer states as an amount ("125,00 €").
  *
+ * - A quotation in the answer that no source holds as written loses its
+ *   quotation marks, in the stream and in the answer alike (`quotes.ts`):
+ *   a Company's words are quoted exactly or told without quotes.
+ *
  * The sources are what the turn holds: the User's words, every tool's
  * result this turn (`calculate`'s and the agent's own tools' among
  * them), the turns and the context the model was sent.
@@ -44,6 +48,7 @@ import {
 import { keyOf } from "./chat-decisions";
 import type { Language } from "./language";
 import { say } from "./lines";
+import { quoteCheck, quotationsIn } from "./quotes";
 import type { Run } from "./runtime";
 import { sentenceSplitter, sentencesOf } from "./sentences";
 
@@ -92,6 +97,7 @@ export function amountCheck(
   asked = "",
 ) {
   const sources = [...words];
+  const quotes = quoteCheck(sources);
   const before = operationsNow(run);
   let changedBy = false;
   // The answer's stream stopped at an amount with no source.
@@ -159,10 +165,22 @@ export function amountCheck(
      * holds, since the answer may be asked again. The answer then goes on
      * as one that isn't streamed (asked once more, or the agent's line),
      * and the client gets it whole at the end.
+     *
+     * A sentence that opens a quotation waits for the one that closes it,
+     * and they go together, with the marks taken off if no source holds
+     * the words (`quotes.ts`), as `final` takes them off the answer.
      */
     streamed(send: (sentence: string) => void) {
       const splitter = sentenceSplitter();
       let sent = "";
+      // Sentences inside a quotation not closed yet.
+      let waiting = "";
+      const out = (sentence: string) => {
+        waiting += sentence;
+        if (quotationsIn(waiting).open) return;
+        send(quotes(waiting).text);
+        waiting = "";
+      };
       const pass = (sentences: readonly string[]) => {
         for (const sentence of sentences) {
           if (stopped) return;
@@ -184,7 +202,7 @@ export function amountCheck(
             return;
           }
           sent += sentence;
-          send(sentence);
+          out(sentence);
         }
       };
       return {
@@ -193,6 +211,9 @@ export function amountCheck(
         },
         end: () => {
           if (!stopped) pass(splitter.end());
+          // A quotation nothing closed: its mark stays, as in `final`.
+          if (!stopped && waiting) send(quotes(waiting).text);
+          waiting = "";
         },
       };
     },
@@ -236,7 +257,12 @@ export function amountCheck(
         tools: missing.length ? ["calculate"] : [],
       };
     },
-    final(answer: string, language: Language) {
+    final(written: string, language: Language) {
+      const { text: answer, unquoted } = quotes(written);
+      if (unquoted)
+        trace.push(
+          `Checked the answer's quotations: ${unquoted} that no source holds as written · took off ${unquoted > 1 ? "their" : "its"} quotation marks`,
+        );
       const missing = unsourcedAmounts(answer, sources, words);
       if (!missing.length) return answer;
       trace.push(
