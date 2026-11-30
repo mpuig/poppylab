@@ -405,14 +405,23 @@ describe("never connecting a Company the User didn't ask for", () => {
       "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
     ],
   ])(
-    "stops the model connecting one for a request, offers it, and a yes goes on with no second offer (%s)",
+    "stops the model connecting one for a request, offers it once in Iris's words, and a yes goes on with no second offer (%s)",
     async (_language, message, offer) => {
       const run = await conversation([bank]);
       routing(true);
-      calls([
-        "connect_company",
-        { action: "connect", company: "Lantern Noodle Bar" },
-      ]);
+      // A model that tries to connect it, and offers it in its own words
+      // as well.
+      model.mockImplementationOnce(
+        async (_provider: string, _turns: unknown, tools: Tools) => {
+          results.push(
+            await tools.connect_company!.execute({
+              action: "connect",
+              company: "Lantern Noodle Bar",
+            }),
+          );
+          return "I didn't connect Lantern Noodle Bar because your message doesn't ask for it. Do you want me to connect it?";
+        },
+      );
       const turn = await say(message);
       expect(turn.status).toBe(200);
       expect(results[0]).toMatchObject({ done: "not_connected" });
@@ -423,18 +432,24 @@ describe("never connecting a Company the User didn't ask for", () => {
         { prompt: string },
       ];
       expect(JSON.parse(question.prompt).message).toBe(message);
-      // Iris offers it, in the User's language, with its button.
-      expect(turn.answer.question).toMatchObject({
+      // Iris's offer is the answer, in the User's language, with its
+      // button: the model's own offer goes, and no second one follows.
+      expect(turn.answer).toMatchObject({
         text: offer,
+        mode: "own",
         choices: [{ label: "Lantern Noodle Bar", answer: { connect: food } }],
+      });
+      expect(turn.answer.question).toBeUndefined();
+      expect(run.transcript!.at(-1)).toMatchObject({
+        role: "assistant",
+        content: offer,
+        choices: [{ answer: { connect: food } }],
       });
       expect(run.asking).toEqual({
         connect: { company: food, name: "Lantern Noodle Bar", asked: message },
       });
       results = [];
-      const yes = await post({
-        answer: turn.answer.question.choices[0].answer,
-      });
+      const yes = await post({ answer: turn.answer.choices[0].answer });
       expect(yes.status).toBe(200);
       expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
       const [, turns] = model.mock.calls.at(-1)! as [
@@ -446,6 +461,47 @@ describe("never connecting a Company the User didn't ask for", () => {
       expect(yes.answer.choices).toBeUndefined();
     },
   );
+
+  it("keeps the model's answer when other tools ran, and carries the offer as its choice, asked once", async () => {
+    const run = await conversation([bank]);
+    routing(true);
+    const written =
+      "You have no bills due. Shall I connect Lantern Noodle Bar for the ramen?";
+    model.mockImplementationOnce(
+      async (_provider: string, _turns: unknown, tools: Tools) => {
+        const bills = Object.entries(tools).find(([name]) =>
+          /bills/.test(name),
+        )![1];
+        await bills.execute({});
+        results.push(
+          await tools.connect_company!.execute({
+            action: "connect",
+            company: "Lantern Noodle Bar",
+          }),
+        );
+        return written;
+      },
+    );
+    const turn = await say("anything due? I would like ramen tonight");
+    expect(turn.status).toBe(200);
+    expect(results[0]).toMatchObject({ done: "not_connected" });
+    // The model's words stay, with the offer's button and no second offer.
+    expect(turn.answer.text).toBe(written);
+    expect(turn.answer.question).toBeUndefined();
+    expect(turn.answer.choices).toEqual([
+      { label: "Lantern Noodle Bar", answer: { connect: food } },
+    ]);
+    expect(run.transcript!.at(-1)).toMatchObject({
+      content: written,
+      choices: [{ answer: { connect: food } }],
+    });
+    expect(run.asking).toMatchObject({ connect: { company: food } });
+    // The model was told to ask it once, itself.
+    expect((results[0] as { note: string }).note).toContain(
+      "ask once, in one sentence, whether to connect it",
+    );
+    expect(run.connections.map((c) => c.url)).toEqual([bank]);
+  });
 
   it("connects one the User asks for in their own words", async () => {
     const run = await conversation([bank]);

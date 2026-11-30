@@ -50,6 +50,14 @@ export type CompaniesUse = {
   used: boolean;
   /** Iris's question, with its buttons, to show after the model's answer. */
   question?: { text: string; spoken: string; choices: Choice[] };
+  /**
+   * The question is Iris's offer of a Company the model would have
+   * connected (`offerInstead`): the one offer of the turn, never a second
+   * one after the model's own (`chat.ts`).
+   */
+  offered?: boolean;
+  /** A call connected, removed or asked about a Company besides an offer. */
+  acted?: boolean;
   /** The Inspector's lines, by the Company each was for, kept already. */
   lines: Array<{ company: string; line: string }>;
 };
@@ -209,10 +217,11 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
       spoken: spokenText(words, language),
       choices: [choice(run, { connect: originOf(company) }, catalog)],
     };
+    use.offered = true;
     return {
       done: "not_connected",
       companies_now: run.connections.map((c) => ({ name: companyName(c) })),
-      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. ${agentName()} is asking the user itself, right after your answer, whether to connect it and go on with their request. Don't offer it or ask about it yourself, never say it is connected, and never name a button or control.`,
+      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. When you answer anything else too, ask once, in one sentence, whether to connect it and go on with their request; ${agentName()} adds the choice. Never say it is connected, and never name a button or control.`,
     };
   }
   async function carryOutCommand(
@@ -226,6 +235,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
       [...allowedLocalOrigins()],
       false,
     );
+    use.acted = true;
     // The same bookkeeping as the typed request's (`chooseCompany`).
     if (done.ask) run.removing = done.ask;
     if (done.offer) run.asking = { connect: done.offer };
@@ -277,7 +287,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     };
   }
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too, and ${agentName()} asks the user itself whether to connect it, so never offer one in your own words. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too: nothing is connected, and its result says whether and how to offer it. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {

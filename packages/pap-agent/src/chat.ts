@@ -120,6 +120,7 @@ import {
   recordAsked,
   recordDirect,
   recordOwn,
+  offerChoices,
   recordOwnTurn,
   recordTurn,
   shownTranscript,
@@ -594,15 +595,17 @@ async function reply(
     if (direct) return await directReply(turn, connection, direct, shown);
     // A model's answer keeps what each tool it called answered.
     const {
-      text: modelText,
+      text: written,
       raw,
       read,
       forgot,
+      called,
     }: {
       text: string;
       raw: unknown;
       read?: Read;
       forgot?: Forgot;
+      called?: ReadonlySet<string>;
     } = turn.provider === "demo"
       ? await demoReply(turn, connection, tools)
       : await modelReply(
@@ -620,6 +623,17 @@ async function reply(
     // What the model would have declined: declined only in place of new
     // terms this turn brought for the same change, else asked about.
     const withdraw = await afterDeclines(turn, caller, use.lines);
+    // Iris's offer of a Company the model would have connected is the one
+    // offer of the turn. When that attempt was all the model did, the offer
+    // is the answer, in place of the model's words; when other tools ran,
+    // the model's words stay, and the offer is their choice, not a second
+    // question after them.
+    const offer = use.offered ? use.question : undefined;
+    const offerOnly =
+      !!offer &&
+      !use.acted &&
+      [...(called ?? [])].every((name) => name === "connect_company");
+    const modelText = offerOnly ? offer.text : written;
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
     // The agent's question about the proposals this turn brought says
@@ -668,10 +682,14 @@ async function reply(
     if (forgot) keepForgotten(turn, forgot);
     // What waits for the User now, asked in the agent's own words: the
     // removal the model asked for comes first, as the typed one would.
-    const asked = use.question;
+    if (offer) offerChoices(run, text, offer.choices);
+    const asked = offer ? undefined : use.question;
     if (asked) recordAsked(run, undefined, [], asked);
     const question =
-      asked ?? askAfter(turn, scope.before!, [{ connection }], withdraw);
+      asked ??
+      (offerOnly
+        ? undefined
+        : askAfter(turn, scope.before!, [{ connection }], withdraw));
     // The turn ended with an answer though the access went during it: what
     // the page showed with the account goes all the same, this turn too.
     const lost = lostAccess(run, connection, scope.knewLost);
@@ -682,6 +700,7 @@ async function reply(
         // The conversation's language, for the page's own lines in it.
         language: languageOf(run),
         ...(question ? { question } : {}),
+        ...(offer ? { choices: offer.choices } : {}),
         ...(exact !== undefined ? { data: exact } : {}),
         trace,
         // A Company the model connected has its own lines, under its name.
@@ -942,8 +961,16 @@ async function modelReply(
   connects: boolean,
   /** A question of Iris's was open when the message came. */
   questionOpen: boolean,
-): Promise<{ text: string; raw: unknown; read: Read; forgot: Forgot }> {
+): Promise<{
+  text: string;
+  raw: unknown;
+  read: Read;
+  forgot: Forgot;
+  /** The tools the model called, by name. */
+  called: ReadonlySet<string>;
+}> {
   const { scope, conversation: run } = turn;
+  const called = new Set<string>();
   const companies = connects ? use : undefined;
   const companyName = connection.company!.document.organization.name;
   scope.stage = "provider";
@@ -1071,7 +1098,7 @@ async function modelReply(
         // "Data".
         check.tools(
           watched(
-            {
+            named(called, {
               ...recorded,
               ...(companies
                 ? { connect_company: companiesTool(turn, companies) }
@@ -1086,7 +1113,7 @@ async function modelReply(
               ...(signsIn(connection)
                 ? { ask_user_for_access: needTool(connection) }
                 : {}),
-            },
+            }),
             ran,
           ),
         ),
@@ -1118,7 +1145,27 @@ async function modelReply(
     raw: answered.length ? answered : undefined,
     read,
     forgot,
+    called,
   };
+}
+
+/** The tools, each noting its name in `called` when the model calls it. */
+function named<T extends { execute: (...args: never[]) => unknown }>(
+  called: Set<string>,
+  tools: Record<string, T>,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(tools).map(([name, tool]) => [
+      name,
+      {
+        ...tool,
+        execute: (...args: never[]) => {
+          called.add(name);
+          return tool.execute(...args);
+        },
+      },
+    ]),
+  );
 }
 
 /** The changes whose terms a model read this turn (`operationTermsTool`). */
