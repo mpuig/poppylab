@@ -26,6 +26,7 @@ export type ShownOperation = Pick<
   | "agentSuperseded"
   | "notApplied"
   | "userSaid"
+  | "labels"
 > & {
   /** When the approval was sent, in seconds: the card's "Approved at". */
   approval?: { approved_at: number };
@@ -73,6 +74,7 @@ export function shownOperation(op: Operation): ShownOperation {
     ...(op.userSaid
       ? { userSaid: { outcome: op.userSaid.outcome, at: op.userSaid.at } }
       : {}),
+    ...(op.labels ? { labels: { ...op.labels } } : {}),
   };
 }
 

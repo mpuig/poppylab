@@ -199,6 +199,11 @@ it("says in a few words why a proposal waits again", () => {
 });
 
 import { ownLayout, termRows } from "./operation-presentation";
+import {
+  approvalQuestion,
+  firstChange,
+  spokenProposal,
+} from "./approval-question";
 
 // The Companies' terms, as their own code writes them.
 const usd = { currency: "USD" };
@@ -530,7 +535,113 @@ it("reads an airline's terms as rows without knowing the airline", () => {
   ]);
 });
 
-it("reads a bank's terms as rows: balances before and after, no request keys", () => {
+it("labels each term as the Company names it, on the card only", () => {
+  // Harborline's titles for its payment's terms, from its OpenAPI
+  // description of the answer that carries the operation.
+  const labels = {
+    source_name: "Paying from account",
+    recipient_name: "Recipient",
+    recipient_account_last4: "Recipient account ending in",
+    source_balance_before_cents: "Balance of the paying account",
+  };
+  const op = {
+    ...pending({ ...harborline.payment, source_name: "Operating checking" }),
+    labels,
+  };
+  const payment = termRows(op, { titles: true });
+  expect(payment.changes).toEqual([
+    {
+      label: "Balance of the paying account",
+      before: "$11,720.00",
+      after: "$11,595.00",
+    },
+  ]);
+  expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
+    "Amount: $125.00",
+    "Memo: June rent share",
+    "Recipient: Maple Court Rentals",
+    "Recipient account ending in: 4471",
+    "Fee: $0.00",
+    "Execution: Immediate fictional payment after approval",
+    // Which account pays, in the bank's words: never its internal code.
+    "Paying from account: Operating checking",
+  ]);
+  // Anywhere else, the agent's own labels: a Company's words are never
+  // said in the agent's voice.
+  expect(termRows(op).changes[0]!.label).toBe("Source balance");
+  expect(termRows(op).rows.map((r) => r.label)).toContain("Source name");
+  // A label of the Company's is text, one short line: anything else is
+  // left for the field's own name.
+  const odd = termRows(
+    { ...pending({ memo: "x" }), labels: { memo: "Line one\nLine two" } },
+    { titles: true },
+  );
+  expect(odd.rows[0]!.label).toBe("Memo");
+});
+
+it("never says a Company's label in the agent's own sentences", () => {
+  // Harborline names `from_name` "Budget name": the card's label. The
+  // agent's question says the change in its own words, in its language.
+  const op = {
+    ...pending(harborline.budget),
+    labels: { from_name: "Budget name", from_limit_cents: "Monthly limit" },
+  };
+  const at = [{ op, company: "Harborline Bank" }];
+  const es = approvalQuestion(at, [], Date.now(), "es")!;
+  expect(es.text).toContain("cambiar tu nombre de Dining a Eating out");
+  expect(`${es.text} ${es.spoken}`).not.toMatch(/budget name|monthly limit/i);
+  expect(spokenProposal(op, "Harborline Bank", "fr")).not.toMatch(
+    /budget name|monthly limit/i,
+  );
+  expect(firstChange(op)).toBe("name from Dining to Eating out");
+});
+
+it("never shows a Company's internal ID as a row: it says which thing in words", () => {
+  // The card says which it is in words, its last four digits, and its ID
+  // stays in the exact terms.
+  const card = termRows(
+    pending({
+      card_id: "card_1",
+      card_last4: "1842",
+      from_status: "active",
+      to_status: "frozen",
+      card_version: 3,
+    }),
+  );
+  expect(card.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
+    "Card last 4: 1842",
+  ]);
+  // A code is no way of saying which flight to a person, even when the
+  // terms have nothing else: the summary and the exact terms say it.
+  expect(
+    termRows(pending(northwind.seat)).rows.map((r) => r.key),
+  ).not.toContain("flight_id");
+  // A flight change names both flights by number, in `from` and `to`.
+  const change = termRows(pending(northwind.flightChange(11300, 0)));
+  expect(change.rows.map((r) => r.key)).not.toContain("old_flight_id");
+  expect(change.rows.map((r) => r.key)).not.toContain("new_flight_id");
+  // A thing the Company's label names ("Meter" for its meter ID) is said
+  // by that field.
+  const plan = termRows(
+    {
+      ...pending({
+        usage_point_id: "UP-E1",
+        meter: "Home",
+        effective_date: "2026-12-01",
+      }),
+      labels: { usage_point_id: "Meter ID" },
+    },
+    { titles: true },
+  );
+  expect(plan.rows.map((r) => r.key)).toEqual(["meter", "effective_date"]);
+  // An ID that changes is never a change, and never a row: the question
+  // names no ID.
+  const moved = pending({ from_meter_id: "m1", to_meter_id: "m2" });
+  expect(termRows(moved)).toEqual({ changes: [], rows: [] });
+  expect(firstChange(moved)).toBeUndefined();
+});
+
+it("reads a bank's terms as rows: balances before and after, and the accounts by name", () => {
   const transfer = termRows(pending(harborline.transfer));
   expect(transfer.changes).toEqual([
     { label: "Source balance", before: "$11,720.00", after: "$11,695.00" },
@@ -551,7 +662,7 @@ it("reads a bank's terms as rows: balances before and after, no request keys", (
     "Amount: $125.00",
     "Memo: June rent share",
     "Recipient name: Maple Court Rentals",
-    "Recipient account last4: 4471",
+    "Recipient account last 4: 4471",
     "Fee: $0.00",
     "Execution: Immediate fictional payment after approval",
   ]);

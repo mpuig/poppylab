@@ -64,6 +64,20 @@ export type AskState = {
 
 const keyOf = (kind: AskKind, origin: string) => `ask ${kind} ${origin}`;
 
+/**
+ * Whether Iris's open question asks for a sign-in or an answer at this
+ * Company already, by the buttons under it (`AskState.askedAt`): a
+ * `signin` or an `invitation` answer there.
+ */
+export const askedIn =
+  (choices: readonly { answer: Record<string, unknown> }[] | undefined) =>
+  (origin: string) =>
+    !!choices?.some((choice) => {
+      const at = (choice.answer.signin ?? choice.answer.invitation) as
+        { company?: unknown } | undefined;
+      return at?.company === origin;
+    });
+
 /** Whether an ask is wanted now, by the state alone. */
 function wanted(kind: AskKind, c: CompanyState, s: AskState) {
   if (s.readOnly) return false;
@@ -91,7 +105,14 @@ function wanted(kind: AskKind, c: CompanyState, s: AskState) {
         s.moreAccess(c)
       );
     case "lost":
-      return !c.signedIn && !c.signingIn && !!(c.recovery || c.grantRevoked);
+      // Iris's own question asks to sign in again there, with its button:
+      // that is the ask, in the conversation, as an app gets it too.
+      return (
+        !c.signedIn &&
+        !c.signingIn &&
+        !!(c.recovery || c.grantRevoked) &&
+        !s.askedAt(c.origin)
+      );
     case "extension":
       return !c.signingIn && s.extensionSignIn(c);
     case "invitation":

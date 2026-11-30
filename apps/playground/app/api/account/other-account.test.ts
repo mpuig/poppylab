@@ -120,7 +120,7 @@ const refused = (operation: object) => () => {
 let count = 0;
 let id = "";
 /** Signed in at both: Lantern to read, Harborline to read and change. */
-async function conversation() {
+async function conversation(bankName = names[bank]!) {
   const run: Run = {
     protocol: "1.0",
     visitor: "",
@@ -130,7 +130,7 @@ async function conversation() {
     history: [],
     connections: [
       connected(food, names[food]!, "poppy:read"),
-      connected(bank, names[bank]!, "poppy:read poppy:write"),
+      connected(bank, bankName, "poppy:read poppy:write"),
     ],
   };
   for (const c of run.connections) c.dpop = (await createIdentity()).privateKey;
@@ -343,12 +343,15 @@ describe("a proposal at one Company, prepared with another Company's account", (
       return { ok: true };
     });
     const turn = await say("my orders", food, "demo");
-    expect(turn.status).toBe(401);
+    // Iris asks to sign in again at Lantern, with its button.
+    expect(turn.status).toBe(200);
     expect(turn.answer).toMatchObject({
-      code: "account_unavailable",
-      from: { origin: food, name: "Lantern Noodle Bar" },
-      // Lantern's own proposals, as before; none here.
-      operations: [],
+      text: expect.stringMatching(
+        /^Lantern Noodle Bar no longer takes your sign-in/,
+      ),
+      choices: [
+        { answer: { signin: expect.objectContaining({ company: food }) } },
+      ],
     });
     expect(run.connections[1]!.operations).toEqual({});
     expect(
@@ -360,6 +363,52 @@ describe("a proposal at one Company, prepared with another Company's account", (
       /^A proposal from Harborline Bank that waited for your approval no longer shows: /,
     );
     expect(JSON.stringify([run, turn.answer])).not.toMatch(/LNB-881|23\.40/);
+  });
+
+  it("asks to sign in again after a removal in the same message, and the answer keeps both", async () => {
+    // A bank of a name no Company of the lab's has, so the words name it.
+    // Signed out there, so it is removed without asking first.
+    const run = await conversation("Pine Street Bank");
+    for (const key of ["token", "tokenType", "accountToken", "scopes"] as const)
+      delete run.connections[1]![key];
+    transport.mockImplementation(async (url) => {
+      if (url.endsWith("/poppy/openapi.json")) return api(new URL(url).origin);
+      if (url === `${food}/api/account/orders`)
+        throw new ProtocolError(401, "invalid_token");
+      return { ok: true };
+    });
+    // The bank goes first; then Lantern no longer takes the sign-in.
+    const turn = await say(
+      "disconnect from Pine Street Bank and show my orders",
+      food,
+      "demo",
+    );
+    expect(turn.status).toBe(200);
+    const answer = turn.answer as Record<string, unknown> & {
+      connections: Array<{ origin: string }>;
+      trace: string[];
+    };
+    expect(answer.text).toMatch(
+      /^Lantern Noodle Bar no longer takes your sign-in/,
+    );
+    expect(answer.choices).toEqual([
+      expect.objectContaining({
+        answer: { signin: { company: food, access: "read" } },
+      }),
+    ]);
+    // The Company the turn was with, as a failed turn names it: the page
+    // takes it as the last one, and the state members are that Company's.
+    expect(answer.from).toEqual({ origin: food, name: "Lantern Noodle Bar" });
+    expect(answer.signedIn).toBe(false);
+    expect(answer.recovery).toMatchObject({ code: "account_unavailable" });
+    expect(answer.company).toEqual([]);
+    // Iris's line about the removal, every Company as it is now, and what
+    // the conversation shows after it, with its lines.
+    expect(answer.before).toContain("Pine Street Bank");
+    expect(answer.connections.map((c) => c.origin)).toEqual([food]);
+    expect(Array.isArray(answer.history)).toBe(true);
+    expect(Array.isArray(answer.log)).toBe(true);
+    expect(answer.trace).toContain("GET /api/account/orders · Poppy Session");
   });
 
   it("follows the terms the bank answers an approval with, under another operation ID too", async () => {

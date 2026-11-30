@@ -543,7 +543,7 @@ session.start()`)}
 
             <h2 id="changes">Changes</h2>
             <p>
-              30 November 2026: a typed approval with no question of the
+              30 November 2026, later: a typed approval with no question of the
               agent&apos;s open, such as &quot;approve it&quot; or a
               &quot;yes&quot; after the person spoke of something else, no
               longer approves terms shown earlier: the agent shows them and asks
@@ -553,6 +553,23 @@ session.start()`)}
               of yours would: <code>proposal.updated</code>, state{" "}
               <code>declined</code>. {ref("decideProposal", "decideProposal")}{" "}
               and an <code>approve</code> choice are unchanged.
+            </p>
+            <p>
+              30 November 2026: when a Company stops taking the sign-in during a
+              turn (revoked, expired, or asked for again), the message is
+              answered 200, no longer 401 <code>account_unavailable</code>: the
+              agent&apos;s last message asks to sign in again, with a{" "}
+              <code>signin</code> choice, and the request waits to go on once
+              the User has. The result has <code>replaced</code>, the
+              Company&apos;s <code>accessLost</code>, and the inbox lists that
+              ask once. A <code>signin</code> answer can carry{" "}
+              <code>scopes</code>, the exact permissions the sign-in asks for
+              (at most 16); send it back as it came. The inbox says what kind of
+              consent a sign-in ask is for: more access to read, change
+              permission, a sign-in, or a sign-in again. A proposal can carry{" "}
+              <code>labels</code>, the Company&apos;s own names for fields of
+              its <code>terms</code>, to label them with where you show the
+              terms as the Company&apos;s.
             </p>
             <p>
               29 November 2026, later still:{" "}

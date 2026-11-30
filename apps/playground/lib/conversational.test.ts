@@ -317,7 +317,7 @@ describe("Iris asks, and the User answers in words", () => {
       "Ask Lantern Noodle Bar for change permission to go on with “Add a matcha ice cream and move it to Sunday lunchtime”? Lantern Noodle Bar's page opens again, and nothing changes until you approve the change itself.",
     );
     expect(asked.data.question.choices[0].answer).toEqual({
-      signin: { company: food, access: "write" },
+      signin: { company: food, access: "write", scopes: ["orders:write"] },
     });
     // The question's button, pressed on the page.
     const started = await post(act, "/api/account", {

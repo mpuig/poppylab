@@ -296,6 +296,11 @@ type Pending = {
   finishSignIn: string;
   signInAgain: string;
   giveWrite: string;
+  /**
+   * More access to read. Never the permissions' own names: those are the
+   * Company's identifiers, not words the User reads.
+   */
+  giveAccess: string;
   signIn: string;
   goOn: string;
   invitation: string;
@@ -320,6 +325,7 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     finishSignIn: "Finish signing in on the company’s own page",
     signInAgain: "Sign in again: the company no longer takes your sign-in",
     giveWrite: "Give change permission, if you want the change",
+    giveAccess: "Give the access your request needs, read only, to go on",
     signIn: "Sign in, read only, to go on",
     goOn: "Say whether to go on with your request",
     invitation: "Answer the invitation to talk with it directly",
@@ -341,6 +347,8 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     finishSignIn: "Termina de iniciar sesión en la propia página de la empresa",
     signInAgain: "Vuelve a iniciar sesión: la empresa ya no acepta tu sesión",
     giveWrite: "Da permiso de cambios, si quieres el cambio",
+    giveAccess:
+      "Da el acceso que necesita tu petición, solo lectura, para seguir",
     signIn: "Inicia sesión, solo lectura, para seguir",
     goOn: "Di si sigo con tu petición",
     invitation: "Responde a la invitación a hablar directamente",
@@ -367,6 +375,8 @@ export const PENDING_WORDS: Record<Language, Pending> = {
     signInAgain:
       "Torna a iniciar sessió: l'empresa ja no accepta la teva sessió",
     giveWrite: "Dona permís de canvis, si vols el canvi",
+    giveAccess:
+      "Dona l'accés que necessita la teva petició, només lectura, per continuar",
     signIn: "Inicia sessió, només lectura, per continuar",
     goOn: "Digues si continuo amb la teva petició",
     invitation: "Respon la invitació a parlar-hi directament",
@@ -394,6 +404,8 @@ export const PENDING_WORDS: Record<Language, Pending> = {
       "Reconnectez-vous : l'entreprise n'accepte plus votre connexion",
     giveWrite:
       "Donnez l'autorisation de modifier, si vous voulez la modification",
+    giveAccess:
+      "Donnez l'accès dont votre demande a besoin, en lecture seule, pour continuer",
     signIn: "Connectez-vous, en lecture seule, pour continuer",
     goOn: "Dites s'il faut poursuivre votre demande",
     invitation: "Répondez à l'invitation à lui parler directement",

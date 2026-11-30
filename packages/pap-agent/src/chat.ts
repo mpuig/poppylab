@@ -23,7 +23,7 @@ import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
 import { demoReply } from "./chat-demo";
-import { failedTurn } from "./chat-failure";
+import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
 import {
   companiesNow,
@@ -636,6 +636,11 @@ async function reply(
       heldTurn && scope.before
         ? askAboutBrought(heldTurn, scope.before)
         : undefined;
+    // A sign-in the Company no longer takes: the agent asks to sign in
+    // again, as it asks for any other need, and the request waits.
+    const asked =
+      heldTurn && !brought ? askAfterLostAccess(heldTurn, error) : undefined;
+    if (asked) return asked;
     const failed = failedTurn(error, scope);
     return brought && failed.body && typeof failed.body === "object"
       ? {

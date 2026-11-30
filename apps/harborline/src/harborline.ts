@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import {
+  approvalRequiredResponse,
   GRANT_MS,
   MCP_PATH,
   mcpToolRowsHtml,
@@ -220,6 +221,64 @@ const operationResponses = {
   ),
 };
 
+/**
+ * What each operation's terms are called, field by field, for an agent
+ * to label them with when it shows them to the customer (Operations v3
+ * §4: published on the 403 approval_required). An ID is named too, for
+ * an agent that lists the exact terms; the terms also name each account
+ * and card in words, which is what the customer reads.
+ */
+const TERM_TITLES = {
+  create_budget: {
+    budget_id: "Budget ID",
+    name: "Budget name",
+    limit_cents: "Monthly limit",
+    spent_cents: "Spent so far",
+  },
+  update_budget: {
+    budget_id: "Budget ID",
+    from_name: "Budget name",
+    from_limit_cents: "Monthly limit",
+    spent_cents: "Spent so far",
+  },
+  request_payment: {
+    source_name: "Paying from account",
+    recipient_id: "Recipient ID",
+    recipient_name: "Recipient",
+    recipient_account_last4: "Recipient account ending in",
+    reference: "Bill reference",
+    source_balance_before_cents: "Balance of the paying account",
+    execution: "When it is sent",
+  },
+  transfer_between_accounts: {
+    source_account_id: "From account ID",
+    destination_account_id: "To account ID",
+    source_name: "From account",
+    destination_name: "To account",
+    source_balance_before_cents: "Balance of the account it leaves",
+    destination_balance_before_cents: "Balance of the account it goes to",
+  },
+  set_card_status: {
+    card_id: "Card ID",
+    card_last4: "Card ending in",
+    card_label: "Card",
+    from_status: "Card status",
+  },
+  edit_transaction_category: {
+    transaction_id: "Transaction ID",
+    description: "Transaction",
+    from_category: "Category",
+  },
+} satisfies Record<string, Record<string, string>>;
+/** An operation's answers, its 403 naming the fields of its terms. */
+const withTitles = (titles: Record<string, string>) => ({
+  ...operationResponses,
+  "403": approvalRequiredResponse(
+    operationResponses["403"].description,
+    titles,
+  ),
+});
+
 export const bankPaths: Record<string, unknown> = {
   "/api/account/accounts": {
     get: {
@@ -299,7 +358,7 @@ export const bankPaths: Record<string, unknown> = {
           },
         },
       },
-      responses: operationResponses,
+      responses: withTitles(TERM_TITLES.create_budget),
     },
   },
   "/api/account/budgets/{budget_id}": {
@@ -327,7 +386,7 @@ export const bankPaths: Record<string, unknown> = {
           },
         },
       },
-      responses: operationResponses,
+      responses: withTitles(TERM_TITLES.update_budget),
     },
   },
   "/api/account/payments": {
@@ -370,7 +429,7 @@ export const bankPaths: Record<string, unknown> = {
         },
       },
       responses: {
-        ...operationResponses,
+        ...withTitles(TERM_TITLES.request_payment),
         "422": response(
           `${operationResponses["422"].description}, or invalid_reference: a reference missing, not in the recipient's reference_format, or given for a recipient that takes none`,
         ),
@@ -406,7 +465,7 @@ export const bankPaths: Record<string, unknown> = {
           },
         },
       },
-      responses: operationResponses,
+      responses: withTitles(TERM_TITLES.transfer_between_accounts),
     },
   },
   "/api/account/cards/{card_id}/status": {
@@ -433,7 +492,7 @@ export const bankPaths: Record<string, unknown> = {
           },
         },
       },
-      responses: operationResponses,
+      responses: withTitles(TERM_TITLES.set_card_status),
     },
   },
   "/api/account/transactions/{transaction_id}/category": {
@@ -462,7 +521,7 @@ export const bankPaths: Record<string, unknown> = {
           },
         },
       },
-      responses: operationResponses,
+      responses: withTitles(TERM_TITLES.edit_transaction_category),
     },
   },
 };
@@ -768,6 +827,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     const terms = {
       ...request,
       idempotency_key: key,
+      // Which account pays, in words: its ID is the bank's own code.
+      source_name: source.name,
       source_account_version: source.version,
       source_balance_before_cents: source.balance_cents,
       source_balance_after_cents: source.balance_cents - amount,

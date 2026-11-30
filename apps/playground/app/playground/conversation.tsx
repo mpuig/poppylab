@@ -3,7 +3,7 @@ import { inlineText } from "./inline-text";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUp, LoaderCircle } from "lucide-react";
 import { waitsAgain } from "@poppy-lab/pap-agent/operation-presentation";
-import { pendingItems, type OpenAsk } from "@poppy-lab/pap-agent/pending";
+import { askOfChoices, pendingItems } from "@poppy-lab/pap-agent/pending";
 import { demoChangeReplyNow } from "@poppy-lab/pap-agent/demo-changes";
 import { hideLinkSecrets } from "@poppy-lab/pap-agent/link-display";
 import { say } from "@poppy-lab/pap-agent/lines";
@@ -12,7 +12,7 @@ import { pageSay, stepDetailIn, stepIn } from "@/lib/page-lines";
 import { OperationReview } from "../operation-review";
 import { leftOutAt } from "./account-row";
 import { AskBlock, askId } from "./ask-block";
-import { nextAsks, waitsForPerson, type Ask } from "./asks";
+import { askedIn, nextAsks, waitsForPerson, type Ask } from "./asks";
 import { CompanyMark, FromCompany } from "./company-mark";
 import { shownCompanies } from "./answers";
 import {
@@ -109,36 +109,6 @@ type Item = { key: string } & (
   { held: Held; ask?: undefined } | { ask: Ask; held?: undefined }
 );
 
-/** Iris's open question, as `pendingItems` reads it from its buttons. */
-export function askOfChoices(choices: readonly Choice[] | undefined) {
-  const answers = (choices ?? []).map((c) => c.answer);
-  const signin = choices?.map(signInOf).find(Boolean);
-  if (signin) return { signin } satisfies OpenAsk;
-  const resume = answers.find((a) => typeof a.resume === "string");
-  if (resume) return { resume: resume.resume as string } satisfies OpenAsk;
-  const invited = answers.find(
-    (a) => a.invitation && typeof a.invitation === "object",
-  )?.invitation as { company?: string } | undefined;
-  if (typeof invited?.company === "string")
-    return { invitation: invited.company } satisfies OpenAsk;
-  const signout = answers.flatMap((a) =>
-    typeof a.signout === "string" ? [a.signout] : [],
-  );
-  if (signout.length) return { signout } satisfies OpenAsk;
-  // Whether to remove a Company to make room for another.
-  const swapping = answers.flatMap((a) => {
-    const swap = a.swap as { remove?: unknown } | undefined;
-    return typeof swap?.remove === "string" ? [swap.remove] : [];
-  });
-  if (swapping.length) return { swapping } satisfies OpenAsk;
-  const removing = answers.find((a) => Array.isArray(a.remove))?.remove;
-  if (Array.isArray(removing))
-    return { removing: removing as string[] } satisfies OpenAsk;
-  if (answers.some((a) => typeof a.company === "string"))
-    return { which: true } satisfies OpenAsk;
-  return undefined;
-}
-
 /** A button that decides a proposal: the proposal's card has it. */
 const decides = (choice: Choice) =>
   "approve" in choice.answer || "decline" in choice.answer;
@@ -187,13 +157,7 @@ export function Conversation({
       extensionSignIn: p.extensionSignIn,
       offersSignIn,
       // Iris's question there has the button under it already.
-      askedAt: (origin) =>
-        !!question?.some(
-          (choice) =>
-            signInOf(choice)?.company === origin ||
-            (choice.answer.invitation as { company?: string } | undefined)
-              ?.company === origin,
-        ),
+      askedAt: askedIn(question),
       readOnly: p.readOnly,
       language,
     },
@@ -218,6 +182,7 @@ export function Conversation({
       company: { origin: c.origin, name: c.name },
       operations: c.operations,
       ...(c.signingIn ? { signingIn: true as const } : {}),
+      signedIn: c.signedIn,
       ...(!c.signedIn && (c.recovery || c.grantRevoked)
         ? { accessLost: true }
         : {}),

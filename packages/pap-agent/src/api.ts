@@ -78,6 +78,12 @@ export type Proposal = {
   /** The Company's own words: show them as the Company's, never as the agent's. */
   summary?: string;
   terms: Record<string, unknown>;
+  /**
+   * The Company's own names for fields of `terms`, by key, as it
+   * publishes them (`term-labels.ts`): what to label each with. Company
+   * content, shown as text. A field without one is labelled from its key.
+   */
+  labels?: Record<string, string>;
   state: Operation["state"];
   expiresAt: string;
   /** How it ended, in the Company's words or the agent's. */
@@ -293,6 +299,7 @@ const proposalOf = (
   revision: op.revision,
   ...(op.summary ? { summary: op.summary } : {}),
   terms: op.terms ?? {},
+  ...(op.labels ? { labels: op.labels } : {}),
   state: op.state,
   expiresAt: op.expires_at,
   ...(op.result?.summary ? { result: op.result.summary } : {}),

@@ -13,6 +13,7 @@
  */
 import { firstChange, proposalNoun, questionCents } from "./approval-question";
 import { PENDING_WORDS } from "./card-words";
+import type { Choice } from "./company-commands";
 import type { Language } from "./language";
 import {
   money,
@@ -43,9 +44,19 @@ export type PendingItem = {
   proposal?: { id: string; revision: string };
 };
 
+/**
+ * A consent the agent asks for at a Company: the access, and the exact
+ * permissions the Company named that the sign-in asks for besides.
+ */
+export type SignInAsk = {
+  company: string;
+  access: "read" | "write";
+  scopes?: readonly string[];
+};
+
 /** The agent's question, as a page reads it from its buttons or a run holds it. */
 export type OpenAsk =
-  | { signin: { company: string; access: "read" | "write" } }
+  | { signin: SignInAsk }
   | { resume: string; until?: number }
   | { invitation: string }
   | { signout: string[] }
@@ -63,9 +74,103 @@ export type PendingCompany = {
   operations: readonly ReviewOperation[];
   /** A sign-in under way there, until this time (ms). */
   signingIn?: number | true;
+  /** Signed in there, and the Company takes the sign-in. */
+  signedIn?: boolean;
   /** The Company no longer takes the sign-in: sign in again. */
   accessLost?: boolean;
 };
+
+/**
+ * What a consent at a Company is, by where the User stands there and the
+ * access it asks for: a sign-in, a sign-in again once the Company stopped
+ * taking the one there was, change permission, or more access to read.
+ * The agent's question, its button and the inbox's line all read it here,
+ * so none of them says one thing while another asks for something else.
+ */
+export type ConsentKind = "signIn" | "again" | "write" | "access";
+export function consentKind(
+  at: { account: boolean; lost?: boolean },
+  access: "read" | "write",
+): ConsentKind {
+  if (at.account && at.lost) return "again";
+  if (access === "write") return "write";
+  return at.account ? "access" : "signIn";
+}
+
+/** What a consent asks for, as the inbox says it. */
+function signInText(
+  ask: SignInAsk,
+  at: PendingCompany | undefined,
+  language: Language,
+) {
+  const words = PENDING_WORDS[language];
+  const kind = consentKind(
+    { account: !!(at?.signedIn || at?.accessLost), lost: !!at?.accessLost },
+    ask.access,
+  );
+  return kind === "again"
+    ? words.signInAgain
+    : kind === "write"
+      ? words.giveWrite
+      : kind === "access"
+        ? words.giveAccess
+        : words.signIn;
+}
+
+/**
+ * The agent's open question as a page reads it from the buttons under it:
+ * what `pendingItems` lists for it, as a run that holds the question gives
+ * it (`openAsk` in `pending-runs.ts`).
+ */
+export function askOfChoices(
+  choices:
+    | readonly { label?: string; answer: Choice["answer"] | object }[]
+    | undefined,
+): OpenAsk | undefined {
+  const answers = (choices ?? []).map(
+    (c) => c.answer as Record<string, unknown>,
+  );
+  const signin = answers
+    .map((a) => a.signin as Partial<SignInAsk> | undefined)
+    .find(
+      (s) =>
+        typeof s?.company === "string" &&
+        (s.access === "read" || s.access === "write"),
+    );
+  if (signin)
+    return {
+      signin: {
+        company: signin.company!,
+        access: signin.access!,
+        ...(Array.isArray(signin.scopes) &&
+        signin.scopes.every((s) => typeof s === "string")
+          ? { scopes: signin.scopes }
+          : {}),
+      },
+    };
+  const resume = answers.find((a) => typeof a.resume === "string");
+  if (resume) return { resume: resume.resume as string };
+  const invited = answers.find(
+    (a) => a.invitation && typeof a.invitation === "object",
+  )?.invitation as { company?: string } | undefined;
+  if (typeof invited?.company === "string")
+    return { invitation: invited.company };
+  const signout = answers.flatMap((a) =>
+    typeof a.signout === "string" ? [a.signout] : [],
+  );
+  if (signout.length) return { signout };
+  // Whether to remove a Company to make room for another.
+  const swapping = answers.flatMap((a) => {
+    const swap = a.swap as { remove?: unknown } | undefined;
+    return typeof swap?.remove === "string" ? [swap.remove] : [];
+  });
+  if (swapping.length) return { swapping };
+  const removing = answers.find((a) => Array.isArray(a.remove))?.remove;
+  if (Array.isArray(removing)) return { removing: removing as string[] };
+  if (answers.some((a) => typeof a.company === "string"))
+    return { which: true };
+  return undefined;
+}
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -100,8 +205,10 @@ export function proposalText(op: ReviewOperation, language: Language = "en") {
 /**
  * Everything that waits in one conversation: its proposals in the order
  * they came, then sign-ins, then the open question. An ask about a sign-in
- * already under way at that Company is listed once, as the sign-in. Each
- * says what it is in the conversation's language.
+ * already under way at that Company is listed once, as the sign-in; one
+ * about signing in again where the Company no longer takes the sign-in,
+ * once, as the ask. Each says what it is in the conversation's language,
+ * and an ask for a consent what it asks for.
  */
 export function pendingItems(
   conversation: string,
@@ -135,7 +242,10 @@ export function pendingItems(
         text: words.finishSignIn,
         ...(signingIn !== true ? { expiresAt: iso(signingIn) } : {}),
       });
-    } else if (accessLost)
+    } else if (
+      accessLost &&
+      !(ask && "signin" in ask && ask.signin.company === company.origin)
+    )
       items.push({
         conversation,
         kind: "signin",
@@ -152,7 +262,11 @@ export function pendingItems(
         conversation,
         kind: "signin",
         company,
-        text: ask.signin.access === "write" ? words.giveWrite : words.signIn,
+        text: signInText(
+          ask.signin,
+          companies.find((c) => c.company.origin === company.origin),
+          language,
+        ),
       });
   }
   if (ask && "resume" in ask && (ask.until === undefined || ask.until > now)) {

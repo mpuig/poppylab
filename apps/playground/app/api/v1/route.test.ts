@@ -834,6 +834,64 @@ describe("a conversation stored before the core was a package", () => {
     ).toEqual(["Lantern Noodle Bar"]);
   });
 
+  it("asks to sign in again when a Company stops taking the sign-in mid-turn, and lists that ask", async () => {
+    await seed();
+    const lantern = two.run.connections[0]!.url.replace(/\/$/, "");
+    // The User disconnected the agent at Lantern: every request is refused.
+    papMocks.protocolRequest = async () => {
+      const { ProtocolError } = await import("@poppy-lab/pap-client");
+      throw new ProtocolError(401, "invalid_token");
+    };
+    // Lantern's discovery, as the conversation stored it: the turn reads
+    // it again, and nothing here may depend on a Lantern running locally.
+    papMocks.discoverCompany = async () =>
+      structuredClone(two.run.connections[0]!.company);
+    const said = await call("POST", `/conversations/${two.id}/messages`, {
+      text: "Show my orders",
+      company: lantern,
+    });
+    // Not an error: an ask like the others, with its choice.
+    expect(said.status).toBe(200);
+    fits("sendMessage", said);
+    const messages = said.data.messages as Array<{
+      from: string;
+      text: string;
+      choices?: Array<{ answer: unknown }>;
+    }>;
+    expect(messages.map((m) => m.from)).toEqual(["user", "agent"]);
+    expect(messages[1]!.text).toMatch(
+      /^Lantern Noodle Bar no longer takes your sign-in\. Sign in again on Lantern Noodle Bar's own page to go on with “Show my orders”\?/,
+    );
+    expect(messages[1]!.choices).toEqual([
+      expect.objectContaining({
+        answer: { signin: { company: lantern, access: "write" } },
+      }),
+    ]);
+    expect(said.data.replaced).toBe(true);
+    const state = said.data.state as {
+      companies: Array<{ origin: string; accessLost: boolean }>;
+    };
+    expect(state.companies.find((c) => c.origin === lantern)).toMatchObject({
+      accessLost: true,
+    });
+    // The inbox lists it once, as the sign-in to do again.
+    const listed = await call("GET", "/pending");
+    fits("listPending", listed);
+    const items = listed.data.items as Array<{
+      kind: string;
+      company?: { origin: string };
+      text: string;
+    }>;
+    expect(
+      items
+        .filter((item) => item.company?.origin === lantern)
+        .filter((item) => item.kind !== "proposal")
+        .map((item) => [item.kind, item.text]),
+    ).toEqual([
+      ["signin", "Sign in again: the company no longer takes your sign-in"],
+    ]);
+  });
+
   it("lists nothing for a visitor with no conversation", async () => {
     const listed = await call("GET", "/pending");
     expect(listed).toEqual({ status: 200, data: { items: [] } });

@@ -19,6 +19,53 @@ import {
 } from "@poppy-lab/pap-client/core";
 export type { Approval } from "@poppy-lab/pap-client/core";
 
+/**
+ * The OpenAPI description of the `403 approval_required` an operation's
+ * endpoint answers (§4), with a name for each field of its terms: the
+ * field's `title`, which a Personal Agent can label the terms with when it
+ * shows them to the User. An object in the terms (a flight `from` and
+ * `to`) names its own fields. Only the names are described: the terms
+ * stay the Company's to define (§3).
+ */
+export function approvalRequiredResponse(
+  description: string,
+  titles: Record<string, string | Record<string, string>>,
+) {
+  const named = (names: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(names).map(([key, title]) => [key, { title }]),
+    );
+  return {
+    description,
+    content: {
+      "application/json": {
+        schema: {
+          type: "object",
+          properties: {
+            error: { type: "string", enum: ["approval_required"] },
+            operation: {
+              type: "object",
+              properties: {
+                terms: {
+                  type: "object",
+                  properties: Object.fromEntries(
+                    Object.entries(titles).map(([key, title]) => [
+                      key,
+                      typeof title === "string"
+                        ? { title }
+                        : { type: "object", properties: named(title) },
+                    ]),
+                  ),
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
 export type Revision = {
   revision: string;
   summary: string;

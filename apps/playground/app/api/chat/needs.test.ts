@@ -224,7 +224,9 @@ describe("the Juniper basket, signed in read only", () => {
       choices: [
         {
           label: "Pedir permiso de cambios en Juniper Market",
-          answer: { signin: { company: shop, access: "write" } },
+          answer: {
+            signin: { company: shop, access: "write", scopes: ["poppy:write"] },
+          },
         },
       ],
     });
@@ -248,7 +250,9 @@ describe("the Juniper basket, signed in read only", () => {
     expect((yes.answer as { choices?: unknown }).choices).toEqual([
       {
         label: "Pedir permiso de cambios en Juniper Market",
-        answer: { signin: { company: shop, access: "write" } },
+        answer: {
+          signin: { company: shop, access: "write", scopes: ["poppy:write"] },
+        },
       },
     ]);
 

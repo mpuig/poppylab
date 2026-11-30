@@ -171,3 +171,15 @@ it("documents every request parameter and property in the generated OpenAPI docu
     "components.schemas.RegistrationCredential.type",
   ]);
 });
+
+it("bounds a proposal's labels as the agent keeps them: 64 at most, one short line each", () => {
+  const schemas = openApiDocument().components.schemas as Record<
+    string,
+    { properties: Record<string, unknown> }
+  >;
+  expect(schemas.Proposal!.properties.labels).toMatchObject({
+    type: "object",
+    maxProperties: 64,
+    additionalProperties: { type: "string", minLength: 1, maxLength: 60 },
+  });
+});

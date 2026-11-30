@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import {
+  approvalRequiredResponse,
   GRANT_MS,
   MCP_PATH,
   mcpToolRowsHtml,
@@ -196,8 +197,17 @@ export const accountPaths: Record<string, unknown> = {
       responses: {
         "200": response("Scheduled once after exact Operations v3 approval"),
         "400": response("Invalid request body"),
-        "403": response(
+        // What the terms' fields are called, for an agent to label them.
+        "403": approvalRequiredResponse(
           "approval_required with exact terms, or insufficient_scope/extension_required",
+          {
+            usage_point_id: "Meter ID",
+            effective_date: "Starts on",
+            estimate_basis_month: "Estimate from the bill for",
+            estimate_basis_kwh: "Energy used that month (kWh)",
+            billed_cents: "That bill",
+            on_new_plan_cents: "That bill on the new plan",
+          },
         ),
         "404": response("meter_not_found: not a meter of this grant"),
         "409": response(
