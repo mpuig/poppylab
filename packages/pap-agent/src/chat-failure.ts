@@ -4,7 +4,12 @@ import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { consentFor, needOfError } from "./account-needs";
 import { accountRecovery } from "./account-recovery";
 import { askNeed } from "./chat-questions";
-import { ownAnswer, type HeldTurn, type TurnScope } from "./chat-turn";
+import {
+  ownAnswer,
+  turnState,
+  type HeldTurn,
+  type TurnScope,
+} from "./chat-turn";
 import { companyRef, originOf } from "./connections";
 import { companiesView, lostAccess } from "./conversation-view";
 import { languageOf } from "./language";
@@ -32,13 +37,10 @@ export function askAfterLostAccess(
   error: unknown,
 ): Reply | undefined {
   const { scope, conversation: run } = turn;
-  const at = scope.failure?.connection ?? scope.connection;
+  const { at, knew, lines, facts } = failureOf(error, scope);
   if (!at?.accountToken || !scope.retry) return undefined;
   const need = needOfError(at, error);
   if (need?.kind !== "again") return undefined;
-  const knew =
-    scope.parts.find((part) => part.connection === at)?.knewLost ??
-    scope.knewLost;
   at.accountUnavailable = true;
   if (!consentFor(at, need)) return undefined;
   const lost = lostAccess(run, at, knew);
@@ -54,36 +56,35 @@ export function askAfterLostAccess(
   if (!question) return undefined;
   return ownAnswer(turn, question.text, question.choices, {
     spoken: question.spoken,
-    // Every line the turn wrote, each Company's too.
-    trace: [...scope.trace, ...scope.parts.flatMap((part) => part.trace)],
-    // Every Company as it is now: this one no longer signed in.
+    trace: lines,
+    // What a failed turn carries: the Company it was with, each one's
+    // lines, and what the User's words did to the Companies before it
+    // (a removal's line, what the conversation shows after it, and its
+    // lines), with that Company's state, no longer signed in.
+    ...facts,
+    ...turnState(at),
     ...companiesView(run),
     ...lost,
   });
 }
 
 /**
- * The answer to a turn that failed: what went wrong in words safe to
- * show, with every line the turn wrote and what it had done to the
- * conversation's Companies before it failed.
+ * The Company a turn failed at (in a turn with several, the one whose
+ * call failed with this error), what the turn knew of its sign-in, every
+ * line the turn wrote, each Company's too, and what any answer about the
+ * failure carries: that Company, each one's lines, and what the User's
+ * words had done to the Companies before it.
  */
-export function failedTurn(error: unknown, scope: TurnScope): Reply {
-  const { run, connection, parts, trace, did, stage } = scope;
-  const language = languageOf(run);
-  const recovery = accountRecovery(error);
-  // In a turn with several Companies, the one this failed at: the answer
-  // is about that one, and what it knew of its sign-in.
+function failureOf(error: unknown, scope: TurnScope) {
+  const { run, connection, parts, trace, did } = scope;
   const at =
     scope.failure && scope.failure.error === error
       ? scope.failure.connection
       : connection;
   const knew =
     parts.find((part) => part.connection === at)?.knewLost ?? scope.knewLost;
-  // Every line the turn wrote, each Company's too.
   const lines = [...trace, ...parts.flatMap((part) => part.trace)];
-  // The Company the turn that failed was with, when it had got to one,
-  // and what the User's words had done to the Companies before it.
-  const turn = {
+  const facts = {
     ...(run && at ? { from: companyRef(run, originOf(at)) } : {}),
     ...(run && at && parts.length
       ? {
@@ -99,6 +100,21 @@ export function failedTurn(error: unknown, scope: TurnScope): Reply {
     ...(run && did.changed ? companiesView(run) : {}),
     ...did.left,
   };
+  return { at, knew, lines, facts };
+}
+
+/**
+ * The answer to a turn that failed: what went wrong in words safe to
+ * show, with every line the turn wrote and what it had done to the
+ * conversation's Companies before it failed.
+ */
+export function failedTurn(error: unknown, scope: TurnScope): Reply {
+  const { run, stage } = scope;
+  const language = languageOf(run);
+  const recovery = accountRecovery(error);
+  // In a turn with several Companies, the one this failed at: the answer
+  // is about that one, and what it knew of its sign-in.
+  const { at, knew, lines, facts: turn } = failureOf(error, scope);
   // Signed out, a token error means the Company refused the Session
   // itself: there is no account access to renew (often a different draft).
   if (

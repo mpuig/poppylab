@@ -7,6 +7,7 @@
  * `api-http.ts`, and the tests hold every route and real answer to it.
  */
 import { z, type ZodType } from "zod";
+import { MAX_LABEL_LENGTH, MAX_LABELS } from "./term-labels";
 import {
   accountOperations,
   answerInputSchema,
@@ -520,9 +521,14 @@ function buildSchemas(): Record<string, Schema> {
         },
         labels: {
           type: "object",
-          additionalProperties: { type: "string" },
+          maxProperties: MAX_LABELS,
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+            maxLength: MAX_LABEL_LENGTH,
+          },
           description:
-            "The Company's own names for fields of `terms`, by key, from the `title` of each field in its OpenAPI description of the operation (the `403 approval_required` answer's `operation.terms`), one short line each; a field of an object in `terms` is named by its own key. Company content: show it as text, as the label of that field. A field without one is labelled from its key. The playground's card labels the terms the same way.",
+            "The Company's own names for fields of `terms`, by key, from the `title` of each field in its OpenAPI description of the operation (the `403 approval_required` answer's `operation.terms`), one short line each; a field of an object in `terms` is named by its own key, unless a field of `terms` itself has that key. Company content: show it as the label of that field, where the terms are shown as the Company's, and never in words of the agent's own. A field without one is labelled from its key. The playground's card labels the terms the same way.",
         },
         state: {
           type: "string",

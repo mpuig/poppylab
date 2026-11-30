@@ -549,12 +549,13 @@ session.start()`)}
               the User has. The result has <code>replaced</code>, the
               Company&apos;s <code>accessLost</code>, and the inbox lists that
               ask once. A <code>signin</code> answer can carry{" "}
-              <code>scopes</code>, the exact permissions the sign-in asks for;
-              send it back as it came. The inbox says what a sign-in ask is for:
-              access to those permissions, change permission, a sign-in, or a
-              sign-in again. A proposal can carry <code>labels</code>, the
-              Company&apos;s own names for fields of its <code>terms</code>, to
-              label them with.
+              <code>scopes</code>, the exact permissions the sign-in asks for
+              (at most 16); send it back as it came. The inbox says what kind of
+              consent a sign-in ask is for: more access to read, change
+              permission, a sign-in, or a sign-in again. A proposal can carry{" "}
+              <code>labels</code>, the Company&apos;s own names for fields of
+              its <code>terms</code>, to label them with where you show the
+              terms as the Company&apos;s.
             </p>
             <p>
               29 November 2026, later still:{" "}

@@ -246,13 +246,13 @@ describe("A standing instruction at Harborline, end to end", () => {
     for (const label of [
       "Balance of the account it leaves",
       "Balance of the account it goes to",
-      "From account ID",
-      "To account ID",
       "From account",
       "To account",
     ])
       expect(card).toContain(`>${label}<`);
     expect(card).not.toMatch(/>(Source|Destination) (name|balance)</);
+    // The accounts are named in words: their IDs stay in the exact terms.
+    expect(card).not.toMatch(/>(From|To) account ID</);
     // What the page decides: nothing for a smaller limit, with the reason;
     // an approval for a limit the transfer is within.
     const page = { operations, signedIn: true, busy: false };

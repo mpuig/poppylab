@@ -214,10 +214,14 @@ in the page; the server's approval endpoint is the one it always was.
     and otherwise with a readable form of its name ("Card last 4", "Flight
     ID"). `*_cents` is money, `from_x` and `to_x` (or `x_before` and
     `x_after`) are one change shown before and after, named by the first
-    half's label, and a date reads as one ("1 December"). An ID is shown,
-    since which account pays or which flight changes is part of what is
-    approved; versions, links, request keys and the currency stay under
-    "All exact terms".
+    half's label, and a date reads as one ("1 December"). An ID is shown
+    only when it is the only way the terms say which thing (a flight ID
+    with no flight number): one the terms also say in words ("Card last 4",
+    a source account's name, a flight's number) stays under "All exact
+    terms", with versions, links, request keys and the currency, and an ID
+    is never a change. The Company's titles label the card only: Iris's
+    question, its spoken words and the inbox say the terms in Iris's own
+    labels, in the conversation's language.
 - **A standing instruction.** One rule per Company, set in the Company's account
   row once change permission is granted: approve exchanges up to an amount without
   asking. It is kept on the server with the agent user (the visitor, or the

@@ -113,7 +113,7 @@ function signInText(
     : kind === "write"
       ? words.giveWrite
       : kind === "access"
-        ? words.giveAccess(ask.scopes ?? [])
+        ? words.giveAccess
         : words.signIn;
 }
 

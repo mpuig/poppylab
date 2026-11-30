@@ -18,8 +18,13 @@ export type TermLabels = Record<string, string>;
 const obj = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const LINE = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,60}$/u;
-const MAX_LABELS = 64;
+/** At most this many labels an operation, each at most this long. */
+export const MAX_LABELS = 64,
+  MAX_LABEL_LENGTH = 60;
+const LINE = new RegExp(
+  `^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]{1,${MAX_LABEL_LENGTH}}$`,
+  "u",
+);
 
 /** A schema, or the one a local `#/components/schemas/…` reference names. */
 function schemaAt(spec: Record<string, unknown>, value: unknown) {
@@ -37,23 +42,32 @@ function schemaAt(spec: Record<string, unknown>, value: unknown) {
 /** The titled fields of one terms schema, and of its objects' fields. */
 function labelsOf(spec: Record<string, unknown>, terms: unknown) {
   const labels: TermLabels = Object.create(null) as TermLabels;
-  const take = (properties: unknown, nested: boolean) => {
-    if (!obj(properties)) return;
-    for (const [key, raw] of Object.entries(properties).slice(0, MAX_LABELS)) {
-      if (!FIELD.test(key) || Object.keys(labels).length >= MAX_LABELS)
-        continue;
-      const field = schemaAt(spec, raw);
-      if (!obj(field)) continue;
-      const title =
-        typeof field.title === "string" ? field.title.trim() : undefined;
-      // The terms' own fields first: a nested one doesn't replace them.
-      if (title && LINE.test(title) && !(nested && key in labels))
-        labels[key] = title;
-      if (!nested && field.type === "object") take(field.properties, true);
-    }
-  };
   const schema = schemaAt(spec, terms);
-  if (obj(schema)) take(schema.properties, false);
+  const own = obj(schema) && obj(schema.properties) ? schema.properties : {};
+  const fields = (properties: unknown) =>
+    obj(properties)
+      ? Object.entries(properties)
+          .slice(0, MAX_LABELS)
+          .flatMap(([key, raw]) => {
+            const field = schemaAt(spec, raw);
+            return FIELD.test(key) && obj(field) ? [[key, field] as const] : [];
+          })
+      : [];
+  const take = (key: string, field: Record<string, unknown>) => {
+    const title =
+      typeof field.title === "string" ? field.title.trim() : undefined;
+    if (title && LINE.test(title) && Object.keys(labels).length < MAX_LABELS)
+      labels[key] = title;
+  };
+  // The terms' own fields first. A field of an object among them is named
+  // only when no field of the terms has its key, titled or not: a nested
+  // title never labels a field of the terms' own.
+  const top = fields(own);
+  for (const [key, field] of top) take(key, field);
+  for (const [, field] of top)
+    if (field.type === "object")
+      for (const [key, inner] of fields(field.properties))
+        if (!Object.hasOwn(own, key) && !(key in labels)) take(key, inner);
   return labels;
 }
 

@@ -369,14 +369,63 @@ export function ownLayout(op: ReviewOperation) {
 }
 /**
  * Bookkeeping a reader doesn't need: versions, links, request keys and
- * the currency, which each amount says. Never what the action is done to:
- * an ID that says which account pays or which flight changes is part of
- * what is approved (Operations v3 §3), so it is shown.
+ * the currency, which each amount says. "All exact terms" lists them.
  */
 const HIDDEN =
   /^(note|currency|image|images|version|revision|operation_id|expires_at|terms_url)$|_version$|_url$|(^|_)key$/;
+/** A field that names a thing by its ID: `card_id`, `old_flight_id`. */
+const ID_FIELD = /(^|_)id$/i;
+/** What a field says of a thing that names it in words: `card_last4`. */
+const IN_WORDS = /^(name|label|last_?4|number|reference|description)$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+/** A label as the words of a field's name: "Budget name" is `budget_name`. */
+const asName = (label: string | undefined) =>
+  label?.trim().toLowerCase().replace(/\s+/g, "_");
+/**
+ * Whether the terms say in words what this ID names, so the ID adds
+ * nothing a person reads: a field named after the thing (`meter`), one
+ * that names it (`card_last4`, `source_name`, a flight's `flight_number`
+ * in `from` and `to`), or one the Company labels as that thing. An ID that
+ * is the only way to say which thing is part of what is approved
+ * (Operations v3 §3), and is shown. "All exact terms" lists every one.
+ */
+function saidInWords(op: ReviewOperation, key: string) {
+  const t = op.terms ?? {};
+  const stem = key.replace(/_?id$/i, "");
+  const words = stem.split("_").filter(Boolean);
+  const things = new Set(
+    [
+      stem,
+      words[0],
+      words.at(-1),
+      asName(op.labels?.[key]?.replace(/\s+ID$/i, "")),
+    ].filter(
+      (thing): thing is string => !!thing && !/^(old|new|from|to)$/.test(thing),
+    ),
+  );
+  const fields = [
+    ...Object.entries(t),
+    ...["from", "to"].flatMap((side) =>
+      isObject(t[side]) ? Object.entries(t[side]) : [],
+    ),
+  ];
+  return fields.some(([field, value]) => {
+    if (field === key || ID_FIELD.test(field) || HIDDEN.test(field))
+      return false;
+    if (value === null || value === undefined || value === "") return false;
+    const name = field.replace(/^(from|to)_/, "");
+    const label = asName(op.labels?.[field]);
+    return [...things].some(
+      (thing) =>
+        name === thing ||
+        (name.startsWith(`${thing}_`) &&
+          IN_WORDS.test(name.slice(thing.length + 1))) ||
+        label === thing ||
+        label === `${thing}_name`,
+    );
+  });
+}
 const BEFORE = /_before(?=_|$)/,
   AFTER = /_after(?=_|$)/;
 /** The two fields of a change, when a field's name says it is one of them. */
@@ -405,18 +454,32 @@ export function sides(key: string) {
  * Any Company's terms as rows, read from their shape alone. A field's name
  * is its label and `*_cents` is money. Two fields named as a pair (`from_x`
  * and `to_x`, `x_before` and `x_after`, or `from` and `to` holding the same
- * fields) are one change, before and after. Bookkeeping is left to the
- * exact terms. Lists and nested fields are put into lines by the reader the
- * protocol demo uses for a Company's answers. Nothing here says what a field
- * means beyond its name.
+ * fields) are one change, before and after; an ID is never one, only a
+ * row. Bookkeeping is left to the exact terms, and so is an ID the terms
+ * say in words (`saidInWords`). Lists and nested fields are put into lines
+ * by the reader the protocol demo uses for a Company's answers. Nothing
+ * here says what a field means beyond its name.
+ *
+ * `titles`: label the fields with the Company's own names for them
+ * (`termLabel`), as the card does, where they are shown as the Company's.
+ * Anywhere the agent says the terms in its own words, in the
+ * conversation's language (its question, its spoken words, the inbox),
+ * they are labelled from their names, never in a Company's words.
  */
-export function termRows(op: ReviewOperation) {
+export function termRows(op: ReviewOperation, { titles = false } = {}) {
   const t = op.terms ?? {};
+  const named: Pick<ReviewOperation, "labels"> = titles ? op : {};
   const changes: { label: string; before: string; after: string }[] = [];
   const rows: { key: string; label: string; value: string }[] = [];
   for (const [key, value] of Object.entries(t)) {
     const side = sides(key);
-    if (side && side.from in t && side.to in t && !HIDDEN.test(side.name)) {
+    if (
+      side &&
+      side.from in t &&
+      side.to in t &&
+      !HIDDEN.test(side.name) &&
+      !ID_FIELD.test(side.name)
+    ) {
       const before = t[side.from],
         after = t[side.to];
       if (side.name) {
@@ -424,7 +487,7 @@ export function termRows(op: ReviewOperation) {
         if (key === side.from)
           changes.push({
             // A change is named by its first half's label.
-            label: termLabel(op, side.from, side.name),
+            label: termLabel(named, side.from, side.name),
             before: termValue(side.from, before, t),
             after: termValue(side.to, after, t),
           });
@@ -437,9 +500,9 @@ export function termRows(op: ReviewOperation) {
             ...Object.keys(before),
             ...Object.keys(after),
           ]))
-            if (!HIDDEN.test(field))
+            if (!HIDDEN.test(field) && !ID_FIELD.test(field))
               changes.push({
-                label: termLabel(op, field),
+                label: termLabel(named, field),
                 before: termValue(field, before[field], t),
                 after: termValue(field, after[field], t),
               });
@@ -447,10 +510,11 @@ export function termRows(op: ReviewOperation) {
       }
     }
     if (HIDDEN.test(key) || value === null || value === "") continue;
+    if (ID_FIELD.test(key) && saidInWords(op, key)) continue;
     if (typeof value !== "object") {
       rows.push({
         key,
-        label: termLabel(op, key),
+        label: termLabel(named, key),
         value: termValue(key, value, t),
       });
       continue;
@@ -463,7 +527,7 @@ export function termRows(op: ReviewOperation) {
         : "";
     const text = readable({ [key]: value, currency });
     const lines = text.slice(text.indexOf(":") + 1).trim();
-    if (lines) rows.push({ key, label: termLabel(op, key), value: lines });
+    if (lines) rows.push({ key, label: termLabel(named, key), value: lines });
   }
   return { changes: inWords(changes), rows };
 }

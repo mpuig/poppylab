@@ -172,7 +172,7 @@ export function OperationReview({
     state = op.state === "proposed" && !pending ? "expired" : op.state;
   // Terms the card has no layout for are read from their shape.
   const own = ownLayout(op),
-    read = own ? undefined : termRows(op);
+    read = own ? undefined : termRows(op, { titles: true });
   // A slot's code, a day or a date is said as a person says it ("Sunday
   // at 13:00", "1 December"); the exact terms below keep the Company's
   // own values.

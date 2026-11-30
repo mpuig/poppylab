@@ -96,7 +96,12 @@ it("keeps the Company's names for a proposal's terms, as its description of the 
               note: { type: "string", description: "What the shop says." },
               to: {
                 type: "object",
-                properties: { cabin: { type: "string", title: "Cabin class" } },
+                properties: {
+                  cabin: { type: "string", title: "Cabin class" },
+                  // A field of the terms' own is named by them or not at all.
+                  slot_code: { type: "string", title: "Other slot" },
+                  total_cents: { type: "integer", title: "Other total" },
+                },
               },
             },
           },

@@ -199,6 +199,11 @@ it("says in a few words why a proposal waits again", () => {
 });
 
 import { ownLayout, termRows } from "./operation-presentation";
+import {
+  approvalQuestion,
+  firstChange,
+  spokenProposal,
+} from "./approval-question";
 
 // The Companies' terms, as their own code writes them.
 const usd = { currency: "USD" };
@@ -525,8 +530,6 @@ it("reads an airline's terms as rows without knowing the airline", () => {
   ]);
   expect(change.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
     "Booking reference: NW7K2P",
-    "Old flight ID: flt_na118_20270518",
-    "New flight ID: flt_na120_20270518",
     "Change fee: $75.00",
     "Fare difference: $38.00",
     "Amount due: $113.00",
@@ -535,7 +538,7 @@ it("reads an airline's terms as rows without knowing the airline", () => {
   ]);
 });
 
-it("labels each term as the Company names it, and hides none that affects the action", () => {
+it("labels each term as the Company names it, on the card only", () => {
   // Harborline's titles for its payment's terms, from its OpenAPI
   // description of the answer that carries the operation.
   const labels = {
@@ -544,7 +547,8 @@ it("labels each term as the Company names it, and hides none that affects the ac
     recipient_account_last4: "Recipient account ending in",
     source_balance_before_cents: "Balance of the paying account",
   };
-  const payment = termRows({ ...pending(harborline.payment), labels });
+  const op = { ...pending(harborline.payment), labels };
+  const payment = termRows(op, { titles: true });
   expect(payment.changes).toEqual([
     {
       label: "Balance of the paying account",
@@ -553,9 +557,8 @@ it("labels each term as the Company names it, and hides none that affects the ac
     },
   ]);
   expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
-    // Which account pays is part of the action: shown, by the bank's name.
+    // Which account pays: the terms name it no other way.
     "Paying from account: acct_checking",
-    "Recipient ID: rcp_landlord",
     "Amount: $125.00",
     "Memo: June rent share",
     "Recipient: Maple Court Rentals",
@@ -563,10 +566,39 @@ it("labels each term as the Company names it, and hides none that affects the ac
     "Fee: $0.00",
     "Execution: Immediate fictional payment after approval",
   ]);
-  // Without a name of the Company's, a readable form of the field's own:
-  // no raw names, and still nothing hidden that the action depends on.
-  const seat = termRows(pending(northwind.seat));
-  expect(seat.rows.map((r) => r.label)).toContain("Flight ID");
+  // Anywhere else, the agent's own labels: a Company's words are never
+  // said in the agent's voice.
+  expect(termRows(op).changes[0]!.label).toBe("Source balance");
+  expect(termRows(op).rows[0]!.label).toBe("Source account ID");
+  // A label of the Company's is text, one short line: anything else is
+  // left for the field's own name.
+  const odd = termRows(
+    { ...pending({ memo: "x" }), labels: { memo: "Line one\nLine two" } },
+    { titles: true },
+  );
+  expect(odd.rows[0]!.label).toBe("Memo");
+});
+
+it("never says a Company's label in the agent's own sentences", () => {
+  // Harborline names `from_name` "Budget name": the card's label. The
+  // agent's question says the change in its own words, in its language.
+  const op = {
+    ...pending(harborline.budget),
+    labels: { from_name: "Budget name", from_limit_cents: "Monthly limit" },
+  };
+  const at = [{ op, company: "Harborline Bank" }];
+  const es = approvalQuestion(at, [], Date.now(), "es")!;
+  expect(es.text).toContain("cambiar tu nombre de Dining a Eating out");
+  expect(`${es.text} ${es.spoken}`).not.toMatch(/budget name|monthly limit/i);
+  expect(spokenProposal(op, "Harborline Bank", "fr")).not.toMatch(
+    /budget name|monthly limit/i,
+  );
+  expect(firstChange(op)).toBe("name from Dining to Eating out");
+});
+
+it("shows an ID only when the terms say which thing no other way", () => {
+  // The card says which it is in words: its last four digits, and its
+  // name, so its ID stays in the exact terms.
   const card = termRows(
     pending({
       card_id: "card_1",
@@ -577,19 +609,44 @@ it("labels each term as the Company names it, and hides none that affects the ac
     }),
   );
   expect(card.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
-    "Card ID: card_1",
     "Card last 4: 1842",
   ]);
-  // A label of the Company's is text, one short line: anything else is
-  // left for the field's own name.
-  const odd = termRows({
-    ...pending({ memo: "x" }),
-    labels: { memo: "Line one\nLine two" },
+  // A seat on a flight the terms name only by its ID: shown.
+  expect(termRows(pending(northwind.seat)).rows).toContainEqual({
+    key: "flight_id",
+    label: "Flight ID",
+    value: "flt_na118_20270518",
   });
-  expect(odd.rows[0]!.label).toBe("Memo");
+  // A flight change names both flights by number, in `from` and `to`.
+  const change = termRows(pending(northwind.flightChange(11300, 0)));
+  expect(change.rows.map((r) => r.key)).not.toContain("old_flight_id");
+  expect(change.rows.map((r) => r.key)).not.toContain("new_flight_id");
+  // A thing the Company's label names ("Meter" for its meter ID) is said
+  // by that field.
+  const plan = termRows(
+    {
+      ...pending({
+        usage_point_id: "UP-E1",
+        meter: "Home",
+        effective_date: "2026-12-01",
+      }),
+      labels: { usage_point_id: "Meter ID" },
+    },
+    { titles: true },
+  );
+  expect(plan.rows.map((r) => r.key)).toEqual(["meter", "effective_date"]);
+  // An ID that changes is never a change the agent says: it is a row,
+  // and the question names no ID.
+  const moved = pending({ from_meter_id: "m1", to_meter_id: "m2" });
+  expect(termRows(moved).changes).toEqual([]);
+  expect(termRows(moved).rows.map((r) => r.label)).toEqual([
+    "From meter ID",
+    "To meter ID",
+  ]);
+  expect(firstChange(moved)).toBeUndefined();
 });
 
-it("reads a bank's terms as rows: balances before and after, and the accounts it moves money between", () => {
+it("reads a bank's terms as rows: balances before and after, and the accounts by name", () => {
   const transfer = termRows(pending(harborline.transfer));
   expect(transfer.changes).toEqual([
     { label: "Source balance", before: "$11,720.00", after: "$11,695.00" },
@@ -600,8 +657,6 @@ it("reads a bank's terms as rows: balances before and after, and the accounts it
     },
   ]);
   expect(transfer.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
-    "Source account ID: acct_checking",
-    "Destination account ID: acct_savings",
     "Amount: $25.00",
     "Source name: Operating checking",
     "Destination name: Reserve savings",
@@ -610,7 +665,6 @@ it("reads a bank's terms as rows: balances before and after, and the accounts it
   const payment = termRows(pending(harborline.payment));
   expect(payment.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
     "Source account ID: acct_checking",
-    "Recipient ID: rcp_landlord",
     "Amount: $125.00",
     "Memo: June rent share",
     "Recipient name: Maple Court Rentals",

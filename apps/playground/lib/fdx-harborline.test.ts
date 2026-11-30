@@ -626,13 +626,60 @@ describe("Use FDX against Harborline, end to end", () => {
       provider: "demo",
     });
     expect(reply.status).toBe(200);
-    expect(await reply.json()).toMatchObject({
+    const asked = (await reply.json()) as {
+      text: string;
+      choices: Array<{ label: string; answer: unknown }>;
+    };
+    expect(asked).toMatchObject({
       text: expect.stringMatching(
-        /no longer takes your sign-in\. Sign in again/,
+        /no longer takes your sign-in\. Sign in again .+ to go on with “my recent transactions”/,
       ),
       choices: [
         { answer: { signin: expect.objectContaining({ company: origin }) } },
       ],
     });
+    // The User answers with its button: the sign-in starts, and the
+    // request still waits for it.
+    const pressed = await post(chat, "/api/chat", {
+      url: origin,
+      answer: asked.choices[0]!.answer,
+      provider: "demo",
+    });
+    expect(pressed.status).toBe(200);
+    const started = (await pressed.json()) as { signIn: { url: string } };
+    await withRun(async (run) =>
+      expect(run.resume).toMatchObject({ asked: "my recent transactions" }),
+    );
+    // Signed in again on the bank's page, sharing an account over FDX.
+    const back = await consent(started.signIn.url, ["acc_HLB_A100"]);
+    expect((await callback(new Request(back))).headers.get("Location")).toBe(
+      "/playground/sign-in/done",
+    );
+    // The agent asks to go on with the request that waited, a read it goes
+    // on with by itself, and going on reads the transactions.
+    const asking = await withRun(async (run) => {
+      expect(run.accountUnavailable).toBeUndefined();
+      return run.resume;
+    });
+    expect(asking).toMatchObject({ asked: "my recent transactions" });
+    const resumed = await post(chat, "/api/chat", {
+      url: origin,
+      answer: { resume: origin },
+      provider: "demo",
+    });
+    expect(resumed.status).toBe(200);
+    const answer = (await resumed.json()) as {
+      text: string;
+      signedIn: boolean;
+      choices?: unknown[];
+    };
+    expect(answer.signedIn).toBe(true);
+    expect(answer.text).not.toMatch(/no longer takes your sign-in/);
+    expect(answer.choices ?? []).not.toContainEqual(
+      expect.objectContaining({
+        answer: { signin: expect.anything() },
+      }),
+    );
+    await withRun(async (run) => expect(run.resume).toBeUndefined());
   });
 });

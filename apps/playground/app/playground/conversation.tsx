@@ -12,7 +12,7 @@ import { pageSay, stepDetailIn, stepIn } from "@/lib/page-lines";
 import { OperationReview } from "../operation-review";
 import { leftOutAt } from "./account-row";
 import { AskBlock, askId } from "./ask-block";
-import { nextAsks, waitsForPerson, type Ask } from "./asks";
+import { askedIn, nextAsks, waitsForPerson, type Ask } from "./asks";
 import { CompanyMark, FromCompany } from "./company-mark";
 import { shownCompanies } from "./answers";
 import {
@@ -157,13 +157,7 @@ export function Conversation({
       extensionSignIn: p.extensionSignIn,
       offersSignIn,
       // Iris's question there has the button under it already.
-      askedAt: (origin) =>
-        !!question?.some(
-          (choice) =>
-            signInOf(choice)?.company === origin ||
-            (choice.answer.invitation as { company?: string } | undefined)
-              ?.company === origin,
-        ),
+      askedAt: askedIn(question),
       readOnly: p.readOnly,
       language,
     },

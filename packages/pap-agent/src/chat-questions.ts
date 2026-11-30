@@ -7,7 +7,7 @@
 import { companyProfile } from "@poppy-lab/pap-core";
 import { accountCommand } from "./account-command";
 import { connectCommand } from "./connect-command";
-import { consentFor, type Need } from "./account-needs";
+import { boundedScopes, consentFor, type Need } from "./account-needs";
 import { canChange } from "./account-permissions";
 import type { ProposalRef } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
@@ -151,7 +151,8 @@ export function keepRequest(
     asked: request.slice(0, 2000),
     access: consent.access,
     at: Date.now(),
-    ...(consent.scopes ? { scopes: consent.scopes } : {}),
+    // Each once and at most 16, as a sign-in's answer can carry them.
+    ...(consent.scopes ? { scopes: boundedScopes(consent.scopes) } : {}),
     ...(read ? { read: true as const } : {}),
   };
   return request;
@@ -218,7 +219,7 @@ export const askedScopes = (
   access: "read" | "write",
 ): string[] | undefined =>
   connection.resume?.access === access && connection.resume.scopes?.length
-    ? [...connection.resume.scopes]
+    ? boundedScopes(connection.resume.scopes)
     : undefined;
 
 /**
