@@ -317,6 +317,15 @@ describe("the native-client guide", () => {
       };
       expect(delta.spoken).toBe(spokenText(delta.text));
     }
+    // Joined, the message's text: a sentence's space comes with the next,
+    // and the last ends where the text does.
+    const texts = text
+      .split("\n")
+      .filter((l) => l.startsWith('data: {"type":"message.delta"'))
+      .map((l) => (JSON.parse(l.slice(6)) as { text: string }).text);
+    expect(texts.at(-1)).toBe(texts.at(-1)!.trimEnd());
+    for (const piece of texts) expect(piece).not.toMatch(/\S\s+$/);
+    expect(texts.join("")).toBe(texts.join("").trim());
   });
 
   it("writes each request with the method and path the document gives", () => {

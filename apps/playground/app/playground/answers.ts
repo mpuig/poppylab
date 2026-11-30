@@ -100,6 +100,13 @@ export type ChatAnswer = {
 const OLD_OWN_MODE = "iris";
 
 /**
+ * Whether a Company's entry has anything to show: its words, its data, or
+ * the page's note of what it did (it asked to talk with the User).
+ */
+const shows = (entry: { text?: string; data?: string; note?: string }) =>
+  !!entry.text?.trim() || !!entry.data || !!entry.note;
+
+/**
  * What a turn adds to the conversation after the User's line: Iris's own
  * line from before it asked a Company (`before`), what the Company's own
  * agent said, and the answer. Iris's own words come from no Company and
@@ -114,7 +121,8 @@ export function turnMessages(data: ChatAnswer): Message[] {
   // folded after it (`answerFirst`).
   return answerFirst([
     ...(data.before ? [{ role: "Own" as const, text: data.before }] : []),
-    ...(data.company ?? []).map((entry): Message => ({
+    // An entry with nothing to show is no message of the Company's.
+    ...(data.company ?? []).filter(shows).map((entry): Message => ({
       role: "Company",
       author: entry.author,
       text: entry.text ?? "",

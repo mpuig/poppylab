@@ -788,6 +788,28 @@ describe("a conversation stored before the core was a package", () => {
     expect(state.proposals[1]!.terms).toMatchObject({ amount_cents: 2500 });
   });
 
+  it("shows no empty message of a Company's: the invitation it stands for is the agent's own", async () => {
+    await seed();
+    // The stored transcript keeps the page's note of Lantern's invitation
+    // as a Company entry with no words.
+    expect(
+      (two.run.transcript as Array<{ role: string; content: string }>).filter(
+        (e) => e.role === "company" && !e.content.trim(),
+      ),
+    ).toHaveLength(1);
+    const read = await call("GET", `/conversations/${two.id}`);
+    const messages = read.data.messages as Array<{
+      from: string;
+      text: string;
+      data?: string;
+    }>;
+    expect(messages.filter((m) => m.from === "company").length).toBeGreaterThan(
+      0,
+    );
+    for (const m of messages.filter((m) => m.from === "company"))
+      expect(m.text.trim() || m.data).toBeTruthy();
+  });
+
   it("lists what waits for the user, and drops a proposal once it is decided", async () => {
     await seed();
     type Item = {

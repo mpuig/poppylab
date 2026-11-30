@@ -238,6 +238,65 @@ describe("Harborline Bank", () => {
     expect(accounts.json().accounts[0].balance_cents).toBe(1272000);
   });
 
+  it("gives a customer stored before a saved recipient was seeded that recipient, and keeps what is stored", async () => {
+    const store = memoryStore();
+    const first = await setup({ store });
+    for (const customer of ["elena", "robin"] as const) {
+      const token = await first.sign(customer, all);
+      await first.call(token.access_token, "GET", "/api/account/recipients");
+    }
+    // As kept before Fernwick was a saved recipient at Harborline, with
+    // a balance the customer's payments changed since.
+    type Kept = {
+      recipients: Array<{ id: string; name: string }>;
+      accounts: Array<{ id: string; balance_cents: number }>;
+    };
+    const kept = (
+      store.value.tenants[SHARED_TENANT]!.business as {
+        customers: Record<string, Kept>;
+      }
+    ).customers;
+    for (const customer of Object.values(kept))
+      customer.recipients = customer.recipients.filter(
+        (r) => r.name !== "Fernwick Power & Light",
+      );
+    kept.elena!.accounts[0]!.balance_cents = 1200000;
+    // The Company starts again from the store.
+    const { sign, call } = await setup({ store });
+    for (const [customer, id, others] of [
+      ["elena", "rcp_HLB_A503", ["rcp_HLB_A501", "rcp_HLB_A502"]],
+      ["robin", "rcp_HLB_J502", ["rcp_HLB_J501"]],
+    ] as const) {
+      const token = await sign(customer, all);
+      const listed = (
+        await call(token.access_token, "GET", "/api/account/recipients")
+      ).json().recipients as Array<{ id: string; status: string }>;
+      expect(listed.map((r) => r.id)).toEqual([...others, id]);
+      expect(listed.at(-1)).toMatchObject({ id, status: "active" });
+    }
+    const token = await sign("elena", all);
+    const accounts = (
+      await call(token.access_token, "GET", "/api/account/accounts")
+    ).json().accounts;
+    expect(accounts[0].balance_cents).toBe(1200000);
+    // And the bill can be paid to it.
+    const proposed = await call(
+      token.access_token,
+      "POST",
+      "/api/account/payments",
+      {
+        source_account_id: "acc_HLB_A100",
+        recipient_id: "rcp_HLB_A503",
+        amount_cents: 18378,
+        memo: "Fernwick bill for October 2026",
+        reference: "FPL-2041-7731-202610",
+        idempotency_key: "payment-fernwick-seeded",
+      },
+    );
+    expect(proposed.statusCode).toBe(403);
+    expect(proposed.json().error).toBe("approval_required");
+  });
+
   it("pays Fernwick, a saved biller, only with a bill reference in its format and within its limit", async () => {
     const { sign, call } = await setup();
     for (const [customer, id] of [

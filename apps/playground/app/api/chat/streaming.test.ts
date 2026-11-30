@@ -39,7 +39,11 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
-import { seedRun } from "@poppy-lab/pap-agent/runs";
+import {
+  configureBackend,
+  memoryBackend,
+  seedRun,
+} from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
 import { POST as V1 } from "../v1/[...path]/route";
@@ -92,9 +96,48 @@ const words = (text: string) =>
   text.match(/.{1,6}/gs)!.map((content) => ({ content }));
 let streams = true;
 const asked: Array<Record<string, unknown>> = [];
+/** Steps a test scripts in place of the products and `written`, one a call. */
+type Step = { text?: string; call?: string; args?: Record<string, unknown> };
+let script: Step[] = [];
+/** One scripted step, streamed or whole, with its words and its tool call. */
+function scripted(step: Step, stream: boolean): unknown {
+  const call = step.call
+    ? [
+        {
+          id: `call_${asked.length}`,
+          type: "function",
+          function: {
+            name: step.call,
+            arguments: JSON.stringify(step.args ?? {}),
+          },
+        },
+      ]
+    : undefined;
+  if (stream)
+    return streamed([
+      ...(step.text ? words(step.text) : []),
+      ...(call ? [{ tool_calls: [{ index: 0, ...call[0]! }] }] : []),
+    ]);
+  return {
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: step.text ?? null,
+          ...(call ? { tool_calls: call } : {}),
+        },
+        finish_reason: call ? "tool_calls" : "stop",
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, neurons: 4 },
+  };
+}
 const binding = {
   run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
     asked.push(input);
+    const step = script.shift();
+    if (step) return scripted(step, !!input.stream && streams);
     // The products are read first, and the answer, which quotes their
     // price, is written from them.
     const first = !JSON.stringify(input.messages ?? []).includes(
@@ -158,7 +201,10 @@ beforeEach(async () => {
     };
   });
   streams = true;
+  script = [];
   asked.length = 0;
+  // A store of its own for each test: the free model's hourly turns too.
+  configureBackend(memoryBackend({ seeds: true }));
   transport.mockReset().mockImplementation(async (url) => {
     const path = new URL(url).pathname;
     if (path === "/poppy/openapi.json") return api;
@@ -238,10 +284,12 @@ describe("the page's chat, streamed", () => {
     const events = await read(response, since);
     const deltas = events.filter((e) => e.type === "message.delta");
     expect(deltas.map((d) => d.text)).toEqual([
-      "Juniper Market sells apples at $2.50 a pound. ",
-      "They are picked this week. ",
-      // The step's end comes with its last sentence.
-      "Anything else?\n\n",
+      "Juniper Market sells apples at $2.50 a pound.",
+      // A sentence's space comes with the one after it, so the last ends
+      // where the answer does.
+      " They are picked this week.",
+      // The last sentence waits for the turn's result, which the page
+      // shows in place of what was streamed.
     ]);
     const answer = events.at(-1)!;
     expect(answer).toMatchObject({
@@ -267,16 +315,16 @@ describe("the page's chat, streamed", () => {
     const events = await read(response, performance.now());
     const deltas = events.filter((e) => e.type === "message.delta");
     expect(deltas.map((d) => d.text)).toEqual([
-      "Juniper Market sells apples at $2.50 a pound. ",
+      "Juniper Market sells apples at $2.50 a pound.",
     ]);
     for (const delta of deltas) expect(delta.text).not.toContain("7.80");
-    // Asked once more, it said the same: the agent's line and what had a
-    // source, whole, in the answer.
+    // Asked once more, it said the same: what had a source and the
+    // agent's line after it, whole, in the answer.
     const answer = events.at(-1)!;
     expect(answer).toMatchObject({
       type: "answer",
       body: {
-        text: "I couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.\n\nJuniper Market sells apples at $2.50 a pound. Anything else?",
+        text: "Juniper Market sells apples at $2.50 a pound. Anything else?\n\nI couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
       },
     });
     expect((answer.body as { trace: string[] }).trace).toContain(
@@ -368,15 +416,15 @@ describe("/api/v1, streamed", () => {
     ).toEqual([
       {
         index: 0,
-        text: "Juniper Market sells apples at $2.50 a pound. ",
+        text: "Juniper Market sells apples at $2.50 a pound.",
         spoken: "Juniper Market sells apples at 2 dollars 50 a pound.",
       },
       {
         index: 1,
-        text: "They are picked this week. ",
+        text: " They are picked this week.",
         spoken: "They are picked this week.",
       },
-      { index: 2, text: "Anything else?\n\n", spoken: "Anything else?" },
+      { index: 2, text: " Anything else?", spoken: "Anything else?" },
     ]);
     const turn = events.at(-1) as Event & {
       result: {
@@ -395,4 +443,144 @@ describe("/api/v1, streamed", () => {
     expect(turn.result.messages[0]).not.toHaveProperty("id");
     expect(deltas[0]!.at).toBeLessThan(turn.at - 10 * EVERY);
   });
+});
+
+describe("the stream's text contract", () => {
+  const send = (text: string) =>
+    V1(
+      new Request(`http://localhost:3000/api/v1/conversations/${id}/messages`, {
+        method: "POST",
+        headers: {
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({
+          text,
+          model: { provider: "free", turnstile: "good" },
+        }),
+      }),
+    );
+  const products = { call: "list_products" };
+
+  it.each([
+    {
+      name: "an answer that ends with a blank line",
+      steps: [products, { text: `${ANSWER}\n\n` }],
+      text: ANSWER,
+    },
+    {
+      name: "words before a tool call, and after it",
+      steps: [
+        { text: "I'll look at what Juniper sells. ", call: "list_products" },
+        { text: "  Apples, at $2.50 a pound.\n" },
+      ],
+      text: "I'll look at what Juniper sells.\n\nApples, at $2.50 a pound.",
+    },
+    {
+      name: "a list and a code block",
+      steps: [
+        products,
+        {
+          text: 'Juniper sells:\n- Apples, $2.50 a pound\n\nAsk it with:\n```json\n{"request": "help"}\n```\nAnything else?  ',
+        },
+      ],
+      text: 'Juniper sells:\n- Apples, $2.50 a pound\n\nAsk it with:\n```json\n{"request": "help"}\n```\nAnything else?',
+    },
+    {
+      name: "an answer in Spanish, with its numbers",
+      steps: [
+        products,
+        {
+          text: "Juniper vende manzanas a 2,50 USD la libra. Las recogieron esta semana. ¿Algo más?\n\n",
+        },
+      ],
+      text: "Juniper vende manzanas a 2,50 USD la libra. Las recogieron esta semana. ¿Algo más?",
+    },
+    {
+      name: "an answer the amount check asked again, whose answer replaced it",
+      steps: [
+        products,
+        {
+          text: "Apples are $2.50 a pound. Three pounds come to $7.80. Anything else?",
+        },
+        // Asked once more, it works the sum out and quotes it.
+        {
+          call: "calculate",
+          args: { expression: "3 * 2.50", currency: "USD" },
+        },
+        { text: "Apples are $2.50 a pound, so three pounds are $7.50." },
+      ],
+      text: "Apples are $2.50 a pound, so three pounds are $7.50.",
+    },
+    {
+      name: "an answer the amount check cut, with the agent's line after it",
+      steps: [
+        products,
+        { text: "Apples are $2.50 a pound. Three pounds come to $7.80." },
+        // Asked once more, it says the same.
+        { text: "Apples are $2.50 a pound. Three pounds come to $7.80." },
+      ],
+      text: "Apples are $2.50 a pound.\n\nI couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+    },
+    {
+      // A remainder worked out in its head stopped the stream; asked
+      // again, the model left it out, and marked it.
+      name: "an answer asked again that left out a figure the user asked for",
+      steps: [
+        products,
+        { text: "Apples are $2.50 a pound.\n\nThree pounds come to $7.50." },
+        // The mark the question asks for (`LEFT_OUT` in amount-check.ts).
+        { text: "Apples are $2.50 a pound.\n[[FIGURE_LEFT_OUT]]" },
+      ],
+      text: "Apples are $2.50 a pound.\n\nI couldn't work out one of the figures reliably, so I've left it out. Ask me again and I'll calculate it.",
+    },
+    {
+      // Asked again, it dropped an aside nobody asked for.
+      name: "an answer asked again that dropped an aside",
+      steps: [
+        products,
+        { text: "Apples are $2.50 a pound, about $0.16 an ounce." },
+        { text: "Apples are $2.50 a pound." },
+      ],
+      text: "Apples are $2.50 a pound.",
+    },
+    {
+      name: "a quotation no source holds, its marks taken off",
+      steps: [
+        products,
+        {
+          text: "Juniper says: “Our apples are the best in town. Picked today.” Anything else?",
+        },
+      ],
+      text: "Juniper says: Our apples are the best in town. Picked today. Anything else?",
+    },
+  ])(
+    "joins the deltas of each message into its text, exactly: $name",
+    async ({ steps, text }) => {
+      script = steps.map((step) => ({ ...step }));
+      const events = await read(await send("What do you sell?"), 0);
+      const turn = events.at(-1) as Event & {
+        result: {
+          messages: Array<{ from: string; text: string; id?: string }>;
+        };
+      };
+      expect(turn.type).toBe("turn");
+      const agent = turn.result.messages.filter((m) => m.from === "agent");
+      expect(agent.map((m) => m.text)).toEqual([text]);
+      const deltas = events.filter((e) => e.type === "message.delta") as Array<
+        Event & { message: string; index: number; text: string; spoken: string }
+      >;
+      for (const message of agent) {
+        const own = deltas.filter((d) => d.message === message.id);
+        expect(own.map((d) => d.index)).toEqual(own.map((_, i) => i));
+        expect(own.map((d) => d.text).join("")).toBe(message.text);
+      }
+      // No delta is only space: a sentence's space comes with the next.
+      for (const delta of deltas) expect(delta.text).not.toMatch(/^\s*$/);
+      // A voice client never hears a sentence twice.
+      const spoken = deltas.map((d) => d.spoken).filter(Boolean);
+      expect(new Set(spoken).size).toBe(spoken.length);
+    },
+  );
 });

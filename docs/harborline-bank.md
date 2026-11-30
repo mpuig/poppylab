@@ -97,6 +97,8 @@ Both customers have one biller saved: **Fernwick Power & Light**, the lab's fict
 
 A month's Fernwick bills come to a few hundred dollars at most (Elena's two meters were about USD 184 for October 2026), well inside the recipient's limit and the bank's USD 10,000.00 for one request. A payment over USD 1,000.00 is `recipient_limit_exceeded`, which is more likely a mistake than a bill. Fernwick takes no payment itself: its tasks list paying a bill as excluded, and a bill is paid at the bank. In the playground, "Pay my Fernwick bill from checking." is the demo's example across two Companies ([chat workspace](chat-workspace.md#several-companies-in-one-turn)).
 
+A customer kept from before Fernwick was saved as a recipient (in a local vault, or in a visitor's copy in use since then) gets the seed's saved recipients it lacks when it is next read, as a customer seeded now has them. No one can add, edit or remove a saved recipient, so one the seed has and a kept customer lacks was never there; everything else kept, such as balances and payments, stays as it is.
+
 ## FDX-shaped API
 
 Harborline also serves a read-only API shaped after FDX 6.4 over the same fictional state. It is **FDX-shaped, not FDX-conformant or certified**: paths and field names follow the shape that public implementers use, and every rule, description and error text is Harborline's own. No FDX specification text or schema is in this repository, and Harborline uses no FDX branding. It exists to show a domain standard used through a Poppy extension, the way `ucp` does for commerce. The extension itself is described in [`poppylab.dev/fdx` v1](extensions/fdx.md).

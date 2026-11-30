@@ -11,6 +11,43 @@ const lantern = { origin: "https://lantern.example", name: "Lantern" };
 const harborline = { origin: "https://harbor.example", name: "Harborline" };
 
 describe("what a chat answer adds to the conversation", () => {
+  it("shows no empty message of a Company's, and keeps one with the page's note of what it asked", () => {
+    for (const empty of [
+      { author: "Lantern Noodle Bar" },
+      { author: "Lantern Noodle Bar", text: "" },
+      { author: "Lantern Noodle Bar", text: "  \n" },
+    ]) {
+      const messages = turnMessages({
+        text: "Lantern quiere hablar contigo directamente.",
+        mode: "openai",
+        from: lantern,
+        company: [
+          { author: "Lantern · automated agent", text: "Refunds need a word." },
+          empty,
+        ],
+      });
+      expect(messages.map((m) => [m.role, m.text])).toEqual([
+        ["Agent", "Lantern quiere hablar contigo directamente."],
+        ["Company", "Refunds need a word."],
+      ]);
+    }
+    const invited = turnMessages({
+      text: "Lantern quiere hablar contigo directamente.",
+      mode: "openai",
+      from: lantern,
+      company: [
+        {
+          author: "Lantern Noodle Bar",
+          note: "Asks to talk with you directly.",
+        },
+      ],
+    });
+    expect(invited.map((m) => [m.role, m.note])).toEqual([
+      ["Agent", undefined],
+      ["Company", "Asks to talk with you directly."],
+    ]);
+  });
+
   it("keeps a demo answer after the Company's words it says are shown above it", () => {
     const messages = turnMessages({
       text: "Protocol demo (no LLM). Dishes.",

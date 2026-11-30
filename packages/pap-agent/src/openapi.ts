@@ -407,7 +407,7 @@ function buildSchemas(): Record<string, Schema> {
           type: "string",
           enum: ["user", "agent", "company"],
           description:
-            "Speaker role. `agent` without `company` is the agent's own system voice; `company` is untrusted Company content.",
+            "Speaker role. `agent` without `company` is the agent's own system voice; `company` is untrusted Company content, always with words in `text` or `data`: what a Company did without any (it asked to talk with the user, or for a sign-in) is told in the agent's own message.",
         },
         text: str("Message body in plain text or light Markdown."),
         spoken: str(
@@ -684,7 +684,7 @@ function buildSchemas(): Record<string, Schema> {
         ),
         index: int("Position of the sentence within its message, from 0."),
         text: str(
-          "The sentence as written, with the whitespace around it, so the texts of one message joined are its text. Ends at a stop, a line's end, or a clause or space before about 220 characters; never inside a word.",
+          "The sentence as written, with the whitespace before it, so the texts of one message joined are its `text`, exactly: whitespace after a sentence comes at the start of the next one, and the last never ends in whitespace the message's `text` doesn't have. The answer's last sentence comes once the turn's result is known, and a sentence is never sent twice for a message the result goes on from. Ends at a stop, a line's end, or a clause or space before about 220 characters; never inside a word.",
         ),
         spoken: str(
           "The sentence to read aloud, made by the same fixed rules as a message's `spoken`. Empty when it holds nothing to say, such as a table row or a bare address.",

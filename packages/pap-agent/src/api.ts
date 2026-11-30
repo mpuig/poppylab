@@ -265,6 +265,20 @@ type PageEntry = {
   goOn?: { auto?: true };
 };
 const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
+/**
+ * The kept entries a channel shows as messages. A Company's entry with no
+ * words and no data is only the page's note of an event of the Company's
+ * (it asked to talk with the User, it asked for a sign-in): what that
+ * means is the agent's own message, its question and `companies`, never
+ * an empty message of the Company's.
+ */
+const messagesOf = (entries: PageEntry[], language: Language) =>
+  entries
+    .filter(
+      (entry) =>
+        entry.role !== "company" || !!entry.content.trim() || !!entry.data,
+    )
+    .map((entry) => messageOf(entry, language));
 /** A kept entry of the page's, as a message any channel can show. */
 export function messageOf(
   entry: PageEntry,
@@ -366,7 +380,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
     ...(view.keptUntil ? { keptUntil: view.keptUntil } : {}),
     companies: view.connections.map((c) => companyOf(c, run)),
     removed: view.former.map(({ origin, name }) => ({ origin, name })),
-    messages: view.history.map((entry) => messageOf(entry, language)),
+    messages: messagesOf(view.history, language),
     proposals: [
       ...view.connections.flatMap((c) =>
         c.operations.map((op) =>
@@ -537,7 +551,7 @@ async function turn(
   const language = done.language ?? "en";
   const messages =
     done.entries !== undefined
-      ? done.entries.map((entry) => messageOf(entry, language))
+      ? messagesOf(done.entries, language)
       : state.value.messages;
   return {
     ok: true,
