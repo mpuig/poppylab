@@ -399,10 +399,6 @@ async function reply(
       ? answerLabel(run, pressed, catalog)
       : request.written;
     if (!pressed) run.title ??= message.trim().slice(0, 80);
-    if (run.calls >= 20)
-      throw new UserFacingError(
-        "This run reached its 20-turn limit. Connect again to start another run.",
-      );
     // The agent's own question, open until this message, which may answer
     // it; and what the conversation held before, for the question after.
     const open = run.asking;
