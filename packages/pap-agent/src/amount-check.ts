@@ -43,6 +43,9 @@
  * - A quotation in the answer that no source holds as written loses its
  *   quotation marks, in the stream and in the answer alike (`quotes.ts`):
  *   a Company's words are quoted exactly or told without quotes.
+ * - A scope identifier a Company of the conversation lists, set apart in
+ *   backticks or parentheses by itself, is taken out, in the stream and
+ *   in the answer alike (`scope-names.ts`).
  *
  * The sources are what the turn holds: the User's words, every tool's
  * result this turn (`calculate`'s and the agent's own tools' among
@@ -60,6 +63,7 @@ import type { Language } from "./language";
 import { say } from "./lines";
 import { quoteCheck } from "./quotes";
 import type { Run } from "./runtime";
+import { listedScopes, scopeStream, withoutScopes } from "./scope-names";
 import { sentenceSplitter, sentencesOf } from "./sentences";
 
 /** The agent's own tools that change something when they run. */
@@ -114,6 +118,7 @@ export function amountCheck(
 ) {
   const sources = [...words];
   const quotes = quoteCheck(sources);
+  const scopes = listedScopes(run);
   const before = operationsNow(run);
   let changedBy = false;
   // The answer's stream stopped at an amount with no source.
@@ -189,7 +194,9 @@ export function amountCheck(
      * the marks taken off a quotation no source holds (`quotes.ts`),
      * exactly as `final` takes them off the answer.
      */
-    streamed(send: (sentence: string) => void) {
+    streamed(sendOut: (sentence: string) => void) {
+      const scrubbed = scopeStream(sendOut, scopes);
+      const send = scrubbed.push;
       const splitter = sentenceSplitter();
       let sent = "";
       // The sentences passed, and how much of them went out.
@@ -228,12 +235,16 @@ export function amountCheck(
       };
       return {
         push: (piece: string) => {
-          if (!stopped) pass(splitter.push(piece));
+          if (stopped) return;
+          pass(splitter.push(piece));
+          // What passed before a stop goes out as it was checked.
+          if (stopped) scrubbed.end();
         },
         end: () => {
           if (!stopped) pass(splitter.end());
           // Marks nothing closed stay, as in `final`.
           if (!stopped) settle(true);
+          scrubbed.end();
         },
       };
     },
@@ -284,12 +295,15 @@ export function amountCheck(
       const marked = written.includes(LEFT_OUT);
       const left = askedToWork && marked;
       const { text: answer, unquoted } = quotes(
-        marked
-          ? written
-              .replaceAll(LEFT_OUT, "\n")
-              .replace(/[^\S\n]*\n[^\S\n]*\n\s*/g, "\n\n")
-              .trim()
-          : written,
+        withoutScopes(
+          marked
+            ? written
+                .replaceAll(LEFT_OUT, "\n")
+                .replace(/[^\S\n]*\n[^\S\n]*\n\s*/g, "\n\n")
+                .trim()
+            : written,
+          scopes,
+        ),
       );
       if (unquoted)
         trace.push(

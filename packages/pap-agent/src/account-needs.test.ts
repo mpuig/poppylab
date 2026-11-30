@@ -108,7 +108,7 @@ const WORDS: Record<
     write: /^Ask .+ for change permission to go on with “.+”\?/,
     signIn: /^Sign in on .+'s own page to go on with “.+”\?/,
     again: /^.+ no longer takes your sign-in\. Sign in again/,
-    access: /^Ask .+ for access to .+ to go on with “.+”\?/,
+    access: /^Ask .+ for the access your request needs to go on with “.+”\?/,
     yes: ["yes", "ok, go ahead", "request permission"],
     asks: [
       "request change permission",
@@ -120,7 +120,8 @@ const WORDS: Record<
     write: /^¿Pido a .+ permiso para hacer cambios y seguir con «.+»\?/,
     signIn: /^¿Inicias sesión en la página de .+ para seguir con «.+»\?/,
     again: /^.+ ya no acepta tu sesión\. ¿Vuelves a iniciar sesión/,
-    access: /^¿Pido a .+ acceso a .+ para seguir con «.+»\?/,
+    access:
+      /^¿Pido a .+ el acceso que necesita tu petición para seguir con «.+»\?/,
     yes: ["sí", "vale", "pide el permiso"],
     asks: [
       "pide permiso para hacer cambios",
@@ -132,7 +133,8 @@ const WORDS: Record<
     write: /^Demano a .+ permís per fer canvis i continuar amb «.+»\?/,
     signIn: /^Inicies sessió a la pàgina de .+ per continuar amb «.+»\?/,
     again: /^.+ ja no accepta la teva sessió\. Tornes a iniciar sessió/,
-    access: /^Demano a .+ accés a .+ per continuar amb «.+»\?/,
+    access:
+      /^Demano a .+ l'accés que necessita la teva petició per continuar amb «.+»\?/,
     yes: ["sí", "d'acord", "demana permís"],
     asks: [
       "demana permís per fer canvis",
@@ -145,7 +147,8 @@ const WORDS: Record<
       /^Demander à .+ l'autorisation de faire des modifications pour continuer « .+ » \?/,
     signIn: /^Vous connecter sur la page de .+ pour continuer « .+ » \?/,
     again: /^.+ n'accepte plus votre connexion\. Vous reconnecter/,
-    access: /^Demander à .+ l'accès à .+ pour continuer « .+ » \?/,
+    access:
+      /^Demander à .+ l'accès dont votre demande a besoin pour continuer « .+ » \?/,
     yes: ["oui", "d'accord", "demande la permission"],
     asks: [
       "demande la permission de faire des modifications",
