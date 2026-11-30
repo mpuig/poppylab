@@ -348,8 +348,10 @@ describe("what a message is about, against what each Company publishes", () => {
       "Sí: después de pagar los 183,78 $ te quedarían 12.661,22 $.",
       { turn: [power, bank] },
     );
+    // The set the task used is the default: the model unsure keeps it.
     for (const ask of [
       undefined,
+      async () => "unsure",
       async () => harborline.url,
       async () => fernwick.url,
       async () => `${fernwick.url} ${harborline.url}`,
@@ -360,15 +362,31 @@ describe("what a message is about, against what each Company publishes", () => {
           ...(ask ? { ask } : {}),
         }),
       ).toEqual({ connection: bank, also: [power] });
-    // The model unsure: asked, not taken for the task.
-    expect(
-      said(
-        await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
+    // The model choosing is told which Companies the last turn used.
+    const questions: string[] = [];
+    await turnConnection(run, "cuanto me sobraria exacto?", undefined, {
+      catalog: lab,
+      ask: async ({ system, prompt }) => {
+        questions.push(system, prompt);
+        return "unsure";
+      },
+    });
+    expect(JSON.parse(questions[1]!).last_turn_companies).toEqual([
+      fernwick.url,
+      harborline.url,
+    ]);
+    expect(questions[0]).toContain(
+      "When the last turn used several Companies together (last_turn_companies), such a follow-up is for all of them",
+    );
+    // It never takes in a Company the last turn didn't use: words only
+    // Lantern publishes leave the task, the model unsure or not.
+    for (const ask of [undefined, async () => "unsure"])
+      expect(
+        await turnConnection(run, "y el menú?", undefined, {
           catalog: lab,
-          ask: async () => "unsure",
+          ...(ask ? { ask } : {}),
         }),
-      ),
-    ).toMatch(/^ask/);
+      ).not.toHaveProperty("also");
     // A new request is no follow-up of it, whatever the model says.
     for (const message of [
       "qué tengo pendiente?",

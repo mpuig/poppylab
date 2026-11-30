@@ -477,9 +477,10 @@ export async function performCommand(
     };
   }
   if ("unknown" in command && connecting && command.near) {
-    // "connect with Junipr": a typo of one Company's name. Iris asks once,
-    // and connects it only on the User's yes.
-    const words = say(language, "didYouMean", { name: command.near.name });
+    // "connect with Junipr", "conectate cn fernwik": a typo of one
+    // Company's name, or a slip in the command. Iris asks once whether to
+    // connect it, and connects it only on the User's yes.
+    const words = say(language, "connectNear", { name: command.near.name });
     return {
       say: words,
       told: words,
@@ -527,7 +528,7 @@ export async function performCommand(
       allowedPrivateOrigins,
       catalog,
     );
-    const asked = say(language, "didYouMean", { name: command.near.name });
+    const asked = say(language, "connectNear", { name: command.near.name });
     return {
       ...done,
       say: `${done.say} ${asked}`,

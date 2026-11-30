@@ -62,6 +62,7 @@ import { languageOf, noteLanguage, type Language } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
+import { operationsNote, operationTermsTool } from "./operation-note";
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { offeredTools } from "./routing";
@@ -467,7 +468,9 @@ async function reply(
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
     if (answered && "reply" in answered) {
-      delete run.waiting;
+      // Iris asking again whether to look at another Company too keeps
+      // the request that waits for the answer.
+      if (!(run.asking && "together" in run.asking)) delete run.waiting;
       delete run.removing;
       return answered.reply;
     }
@@ -845,6 +848,12 @@ async function modelReply(
   // it read with any Company's account can be in this answer and in the
   // requests it makes: both are kept as holding those accounts.
   const context = (scope.context = run.history.slice(-10));
+  // The Company's own words for the changes asked for here, as a tool's
+  // result, marked as Company content: never in the system context.
+  const terms = operationTermsTool(
+    [connection],
+    accountsIn(run, connection, context),
+  );
   // Each tool's answer as the Company gave it, in the order the model
   // called them, for "Data" as demo mode keeps its one answer. The model
   // itself gets each one cut short.
@@ -886,6 +895,7 @@ async function modelReply(
       ...recorded,
       ...(companies ? { connect_company: companiesTool(turn, companies) } : {}),
       ...(outcome ? { record_outcome: outcome } : {}),
+      ...(terms ? { operation_terms: terms } : {}),
       // What only the User can give at this Company, asked by Iris.
       ...(signsIn(connection)
         ? { ask_user_for_access: needTool(connection) }
@@ -903,12 +913,19 @@ async function modelReply(
         ),
       // Whether the User is signed in here, and with what: Company
       // content may say what a request needs, never what the User has.
-      context: accountNote(companyName, {
-        signedIn: !!connection.accountToken,
-        lost: !!connection.accountUnavailable,
-        granted: connection.scopes ?? "",
-        profile: companyProfile(connection.company!),
-      }),
+      // Then what became of the changes asked for here, as stored: the
+      // model is never left to work out whether one was done.
+      context: [
+        accountNote(companyName, {
+          signedIn: !!connection.accountToken,
+          lost: !!connection.accountUnavailable,
+          granted: connection.scopes ?? "",
+          profile: companyProfile(connection.company!),
+        }),
+        operationsNote([connection], Date.now(), !!terms),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     },
   ).catch((error: unknown) => {
     throw stop.full ?? error;

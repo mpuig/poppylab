@@ -171,30 +171,36 @@ beforeEach(() => {
 });
 
 describe("connecting a Company in the User's own language", () => {
-  // The messages reach the model: none is "connect with" in English, and
-  // the name is misspelt, so no rule of Iris's reads it as one of the
-  // lab's (a name said right connects that Company before any turn).
+  // The messages reach the model: none begins with a command, and the
+  // name is misspelt, so no rule of Iris's reads it as one of the lab's
+  // (a name said right connects that Company before any turn, and a
+  // command with a slip in it is asked about first).
   // What happened is said in the User's language, as the agent's own
   // lines are, and the model answers from it.
   // What Iris can do there is said in its own words, in the language.
   const spanish =
     "He conectado Lantern Noodle Bar. Puedo ayudarte con la carta, los pedidos y las entregas. Ya puedes preguntarle algo. Si alguna petición necesita tu cuenta allí, te ofreceré iniciar sesión.";
   const said: Array<[string, string, string, string]> = [
-    ["Spanish", "conéctate con Lanturn", "Lantern Noodle Bar", spanish],
+    [
+      "Spanish",
+      "oye, ¿me conectas con Lanturn?",
+      "Lantern Noodle Bar",
+      spanish,
+    ],
     [
       "Catalan",
-      "connecta't amb el Lanturn, si us plau",
+      "em connectes amb el Lanturn, si us plau?",
       "Lantern",
       "He connectat Lantern Noodle Bar. T'hi puc ajudar amb la carta, les comandes i els lliuraments. Ja li pots preguntar alguna cosa. Si alguna petició necessita el teu compte allà, t'oferiré iniciar sessió.",
     ],
     [
       "French",
-      "connecte-toi à Lanturn",
+      "tu peux me connecter à Lanturn ?",
       "lantern noodle bar",
       "J'ai connecté Lantern Noodle Bar. Je peux vous aider pour la carte, les commandes et les livraisons. Vous pouvez lui demander quelque chose maintenant. Si une demande a besoin de votre compte là-bas, je vous proposerai de vous connecter.",
     ],
     // The User's typo, in the words and the name: the model gives the name.
-    ["a typo", "connectate con lantren nodle", "Lantern Noodle Bar", spanish],
+    ["a typo", "me conectas con lantren nodle", "Lantern Noodle Bar", spanish],
   ];
   it.each(said)(
     "connects it in %s, as “connect with” it does, and the model is told what happened there",

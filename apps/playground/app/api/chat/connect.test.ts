@@ -1578,14 +1578,15 @@ describe("what the playground reports showed, typed without buttons", () => {
     expect(yes.answer.text).toMatch(/^I've connected Juniper Market\./);
     expect(run.connections.map((c) => c.url)).toEqual([shop]);
     expect(model).not.toHaveBeenCalled();
-    // "connect with" a typo asks the same, and the button answers it.
+    // "connect with" a typo asks whether to connect it, and the button
+    // answers it.
     const again = await say("connect with Harbrline", modelled);
-    expect(again.answer.text).toBe("Do you mean Harborline Bank?");
+    expect(again.answer.text).toBe("Shall I connect Harborline Bank?");
     const pressed = await press(again.answer.choices[0]);
     expect(pressed.answer.text).toMatch(/^I've connected Harborline Bank\./);
     // A no connects nothing.
     const third = await say("connect with Northwnd", modelled);
-    expect(third.answer.text).toBe("Do you mean Northwind Air?");
+    expect(third.answer.text).toBe("Shall I connect Northwind Air?");
     const no = await say("no", modelled);
     expect(no.answer.text).toBe("I haven't connected Northwind Air.");
     expect(run.connections.map((c) => c.url)).toEqual([shop, bank]);
