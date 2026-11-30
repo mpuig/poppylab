@@ -138,6 +138,19 @@ const cloneCustomer = (seed: CustomerSeed): CustomerState => ({
   payments: [],
   transfers: [],
 });
+/**
+ * A customer kept from before the seed saved a recipient for them gets it,
+ * as a customer seeded now has it: Fernwick, saved as a biller after the
+ * first customers were kept, is how a Fernwick bill is paid here. Neither
+ * a customer nor an agent can add, edit or remove a saved recipient, so a
+ * seed recipient missing from a kept customer was never there, and one
+ * that is there is left as it is.
+ */
+function withSeededRecipients(customer: CustomerState, seed: CustomerSeed) {
+  for (const recipient of seed.recipients)
+    if (!customer.recipients.some((r) => r.id === recipient.id))
+      customer.recipients.push({ ...recipient });
+}
 /** Whether a stored record or an operation's terms carry this request. */
 const sameRequest = (
   made: Record<string, unknown>,
@@ -589,7 +602,9 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
   delete ctx.state.idempotency;
   const customerFor = (id: string) => {
     const seed = bankPersona(id) ?? customers[0]!;
-    return (customerStates[id] ??= cloneCustomer(seed));
+    const customer = (customerStates[id] ??= cloneCustomer(seed));
+    withSeededRecipients(customer, seed);
+    return customer;
   };
   const customerOf = (session: Session) =>
     customerFor(session.account ?? "elena");

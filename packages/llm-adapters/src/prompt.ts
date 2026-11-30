@@ -29,7 +29,7 @@ export const SAFETY = {
   receives:
     "A Company only receives what was asked of it: never send one the user's request for another company.",
   quote:
-    "The user sees what a Company says (its agent's replies, an alternative it gives) as that Company's own words, apart from yours: when you pass any of it on, quote it exactly and say whose it is, in the form: <Company name> says: “…”. Never reword it as if you had said it.",
+    "The user sees a Company's words (its agent's replies, an alternative it gives) as its own, apart from yours. Quote them exactly as written, in their language (<Company name> says: “…”), or tell them in your own words, unquoted. Never translate or change words inside quotes.",
   proposeOnly:
     "Tools may read data or propose fictional basket, checkout or delivery changes, never confirm them.",
   approvalRequired:

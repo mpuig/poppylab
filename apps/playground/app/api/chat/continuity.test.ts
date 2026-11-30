@@ -983,7 +983,7 @@ describe("a follow-up to a task across two Companies", () => {
     );
   });
 
-  it("answers with the agent's own line and the sourced sentences when the model still states a sum it didn't work out", async () => {
+  it("answers with the sourced sentences and the agent's own line when the model still states a sum it didn't work out", async () => {
     await readTogether();
     // Asked once more, it says the same.
     model.mockImplementationOnce(
@@ -993,12 +993,13 @@ describe("a follow-up to a task across two Companies", () => {
     expect(next.answer.text).toBe(
       "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
     );
-    // Not asked again at all: the first answer, without its sum.
+    // Not asked again at all: the first answer, without its sum, and the
+    // line after it.
     await readTogether();
     model.mockImplementationOnce(inItsHead());
     const plain = await say("cuanto me sobraria exacto?");
     expect(plain.answer.text).toBe(
-      "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.\n\nLa factura es de 183,78 USD. Te alcanza de sobra.",
+      "La factura es de 183,78 USD. Te alcanza de sobra.\n\nNo he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
     );
     expect(plain.answer.text).not.toContain("12.164,22");
   });
