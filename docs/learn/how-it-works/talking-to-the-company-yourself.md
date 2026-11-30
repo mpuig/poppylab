@@ -10,7 +10,7 @@ answers for her.
 This page follows that conversation screen by screen: Lantern's invitation,
 Elena's answer, the refund Lantern proposes, her approval, and her return to
 Iris. Every screenshot is from the live lab at
-[poppylab.dev](https://poppylab.dev), taken on 28 November 2026. Before
+[poppylab.dev](https://poppylab.dev) or from a local copy of it, taken on 28 and 30 November 2026. Before
 it starts, Elena has signed in at Lantern and allowed Iris to propose changes,
 the two consents shown in [Changing an order](changing-an-order.md). The lab
 ran in demo mode, which answers its guided examples without an AI model, so
