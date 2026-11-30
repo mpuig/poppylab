@@ -1006,6 +1006,70 @@ describe("a follow-up to a task across two Companies", () => {
   });
 });
 
+describe("an amount the User named that nothing holds", () => {
+  type Asked = { instruction: string; tools?: string[] } | undefined;
+  /**
+   * A model as `runModel` runs it, which reads the accounts and answers
+   * `first`; asked once more, it answers `again`. It asks the check of
+   * each answer, so a check that asked twice would show.
+   */
+  const reading =
+    (first: string, again: string, asked: Asked[]) =>
+    async (
+      _p: string,
+      _t: unknown,
+      tools: Record<string, ApiTool>,
+      config: { recheck?: (answer: string) => Asked },
+    ) => {
+      for (const [name, tool] of Object.entries(tools))
+        if (/accounts$/.test(name)) await tool.execute({});
+      asked.push(config.recheck?.(first));
+      if (!asked[0]) return first;
+      asked.push(config.recheck?.(again));
+      return again;
+    };
+
+  it("asks a model that offers another amount in its place once more, to say it isn't there", async () => {
+    await conversation(bank);
+    const asked: Asked[] = [];
+    model.mockImplementationOnce(
+      reading(
+        "No hay ningún movimiento de 125 dólares. Lo más parecido es tu saldo de 12.345,00 USD.",
+        "No hay ningún movimiento de 125 dólares en tu cuenta.",
+        asked,
+      ),
+    );
+    const turn = await say("¿y el movimiento de 125 dólares?");
+    expect(asked).toEqual([
+      {
+        instruction: expect.stringContaining(
+          "The user named an amount that nothing here holds. Say it isn't there; don't offer other amounts in its place unless the user asked for them.",
+        ),
+        tools: [],
+      },
+      undefined,
+    ]);
+    expect(turn.answer.text).toBe(
+      "No hay ningún movimiento de 125 dólares en tu cuenta.",
+    );
+    expect(turn.answer.trace).toContain(
+      "Checked the answer's amounts: the user named one no source holds, and it states others · asked the model once more to say the one named isn't there",
+    );
+  });
+
+  it("keeps a comparison the model gives again, asked once and never dropped", async () => {
+    await conversation(bank);
+    const asked: Asked[] = [];
+    const answer = "Sí: tienes 12.345,00 USD, de sobra para los 125 dólares.";
+    model.mockImplementationOnce(reading(answer, answer, asked));
+    const turn = await say("¿me llega para pagar 125 dólares?");
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toBeUndefined();
+    expect(turn.answer.text).toBe(answer);
+  });
+});
+
 describe("arithmetic on amounts", () => {
   /** A model that works its sums out with the agent's tool, as told. */
   const summing =

@@ -956,12 +956,13 @@ async function modelReply(
   // The changes whose terms the model read with `operation_terms`.
   const read: Read = [];
   // Every amount the answer states has to come from what the turn holds.
-  const check = amountCheck(run, scope.trace, [
-    turn.message,
+  const check = amountCheck(
+    run,
+    scope.trace,
+    [turn.message, turn.asked, turn.typed ?? ""],
     turn.asked,
-    turn.typed ?? "",
-    scope.did.before ?? "",
-  ]);
+  );
+  check.sources.push(scope.did.before ?? "");
   // Whether the model said or did anything: a turn that did is never
   // asked again (`withMemory`).
   const ran = { any: false };

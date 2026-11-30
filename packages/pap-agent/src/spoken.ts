@@ -13,7 +13,7 @@
  *
  * Plain data and no I/O.
  */
-import { writtenAmounts } from "./amounts";
+import { CURRENCY_NAMES, writtenAmounts } from "./amounts";
 import type { Language } from "./language";
 import { lastSpace } from "./sentences";
 
@@ -22,31 +22,7 @@ const SENTENCES = 2;
 const LONGEST = 280;
 
 /** Each currency's names: one, many, and its hundredth. */
-const UNITS: Record<
-  Language,
-  Record<string, [one: string, many: string, cent: string]>
-> = {
-  en: {
-    USD: ["dollar", "dollars", "cents"],
-    EUR: ["euro", "euros", "cents"],
-    GBP: ["pound", "pounds", "pence"],
-  },
-  es: {
-    USD: ["dólar", "dólares", "centavos"],
-    EUR: ["euro", "euros", "céntimos"],
-    GBP: ["libra", "libras", "peniques"],
-  },
-  ca: {
-    USD: ["dòlar", "dòlars", "cèntims"],
-    EUR: ["euro", "euros", "cèntims"],
-    GBP: ["lliura", "lliures", "penics"],
-  },
-  fr: {
-    USD: ["dollar", "dollars", "cents"],
-    EUR: ["euro", "euros", "centimes"],
-    GBP: ["livre", "livres", "pence"],
-  },
-};
+const UNITS = CURRENCY_NAMES;
 const MINUS: Record<Language, string> = {
   en: "minus",
   es: "menos",

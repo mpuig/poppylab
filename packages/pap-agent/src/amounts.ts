@@ -21,6 +21,7 @@
  *
  * Plain data and no I/O.
  */
+import type { Language } from "./language";
 
 /** Currency signs, and three capital letters a currency code could be. */
 const SIGN = String.raw`[$€£¥₹]`;
@@ -205,21 +206,93 @@ export function sourceValues(texts: readonly string[]) {
 }
 
 /**
+ * Whether the sources hold an amount: its value, or a sourced amount
+ * rounded to the precision it is stated in ("about $12,000" for
+ * $11,987.34).
+ */
+export function heldBy(sources: readonly string[]) {
+  const held = sourceValues(sources);
+  return ({ value, step }: { value: number; step: number }) =>
+    held.has(value) ||
+    (step > 1 && [...held].some((v) => Math.round(v / step) * step === value));
+}
+
+/**
  * The amounts an answer states that no source holds, as written, each
  * once. Zero is never one: "nothing to pay" needs no source.
  */
 export function unsourcedAmounts(answer: string, sources: readonly string[]) {
-  const held = sourceValues(sources);
-  // A sourced amount rounded to the precision the answer states it in
-  // ("about $12,000" for $11,987.34) is that amount.
-  const rounded = (value: number, step: number) =>
-    held.has(value) ||
-    (step > 1 && [...held].some((v) => Math.round(v / step) * step === value));
+  const held = heldBy(sources);
   return [
     ...new Set(
       amountsIn(answer)
-        .filter(({ value, step }) => value !== 0 && !rounded(value, step))
+        .filter((amount) => amount.value !== 0 && !held(amount))
         .map(({ text }) => text),
     ),
   ];
+}
+
+/** A currency's names in a language: one, many, and its hundredth. */
+export type CurrencyNames = [one: string, many: string, cent: string];
+
+/** The currencies a voice names, in each language. */
+export const CURRENCY_NAMES: Record<Language, Record<string, CurrencyNames>> = {
+  en: {
+    USD: ["dollar", "dollars", "cents"],
+    EUR: ["euro", "euros", "cents"],
+    GBP: ["pound", "pounds", "pence"],
+  },
+  es: {
+    USD: ["dólar", "dólares", "centavos"],
+    EUR: ["euro", "euros", "céntimos"],
+    GBP: ["libra", "libras", "peniques"],
+  },
+  ca: {
+    USD: ["dòlar", "dòlars", "cèntims"],
+    EUR: ["euro", "euros", "cèntims"],
+    GBP: ["lliura", "lliures", "penics"],
+  },
+  fr: {
+    USD: ["dollar", "dollars", "cents"],
+    EUR: ["euro", "euros", "centimes"],
+    GBP: ["livre", "livres", "pence"],
+  },
+};
+
+const plain = (text: string) =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** A number followed by a currency's name, as a person says one. */
+const NAMED = new RegExp(
+  `${BEFORE}(${NUMBER})\\s?(?:${[
+    ...new Set(
+      Object.values(CURRENCY_NAMES).flatMap((names) =>
+        Object.values(names).flatMap(([one, many]) => [
+          plain(one),
+          plain(many),
+        ]),
+      ),
+    ),
+  ].join("|")})\\b`,
+  "gu",
+);
+
+/**
+ * The money amounts a User's message names: every one an answer's would
+ * be (`amountsIn`), and a number with a currency's name after it, as a
+ * person writes it or a voice transcript does ("125 dólares", "125
+ * euros"), in any of the four languages, with or without its accents.
+ */
+export function namedAmounts(text: string) {
+  const found = amountsIn(text);
+  for (const match of plain(text).matchAll(NAMED)) {
+    const read = parsed(match[1]!);
+    if (read)
+      found.push({
+        text: match[0],
+        value: read.value,
+        step: read.decimals === 2 ? 1 : read.decimals === 1 ? 10 : 100,
+      });
+  }
+  return found;
 }
