@@ -12,7 +12,7 @@ import { createServer as createNetServer } from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import type { Site } from "./cases.ts";
+import type { Site } from "./scenarios.ts";
 
 export const root = fileURLToPath(new URL("../../", import.meta.url));
 export const AGENT = "http://localhost:3000";
@@ -93,7 +93,7 @@ async function until(
 }
 
 /**
- * Each Company the cases use, on its local port: started with its own
+ * Each Company the scenarios use, on its local port: started with its own
  * Node entry (`src/node.ts`) when nothing answers there yet.
  */
 export async function ensureCompanies(

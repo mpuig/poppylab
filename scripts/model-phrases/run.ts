@@ -1,5 +1,6 @@
 /**
- * `pnpm phrases`: about fifteen real phrases, asked of a real model
+ * `pnpm phrases`: about fifteen generic scenarios, each in several
+ * languages and other words every run, asked of a real model
  * through the agent's own code, by hand before a promotion and never in
  * CI. See docs/model-phrases.md.
  *

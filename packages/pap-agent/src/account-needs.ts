@@ -203,7 +203,7 @@ function named(
  */
 export function needTool(connection: Connection): ApiTool {
   return {
-    description: `Use when the user's request at this Company needs something only the user can give there: signing in, signing in again, or a permission their sign-in lacks (such as the permission to propose changes, or access to more data). Also when the user asks for that in any language ("request change permission", "dame acceso a mis transacciones"). ${agentName()} then asks the user itself, with its own button, right after your answer. Give the scopes if a tool named them.`,
+    description: `Use when the user's request at this Company needs something only the user can give there: signing in, signing in again, or a permission their sign-in lacks (such as the permission to propose changes, or access to more data). Also when the user asks for that themselves, in any language and however they word it. ${agentName()} then asks the user itself, with its own button, right after your answer. Give the scopes if a tool named them.`,
     schema: {
       type: "object",
       properties: {

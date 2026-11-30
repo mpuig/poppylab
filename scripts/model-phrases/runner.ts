@@ -1,5 +1,5 @@
 /**
- * Runs the phrases (`cases.ts`) through the agent's real code path, the
+ * Runs the scenarios (`scenarios.ts`), each in several languages, through the agent's real code path, the
  * `/api/v1` handler of the agent's core, in this process, against the
  * lab's Companies on their local ports, with the model named on the
  * command line. See docs/model-phrases.md.
@@ -24,14 +24,24 @@ import { account } from "@poppy-lab/pap-agent/account";
 import { v1 } from "@poppy-lab/pap-agent/api-http";
 import { FREE_LIMITS, neuronsToday } from "@poppy-lab/pap-agent/free-model";
 import { demoExamplesFor } from "@poppy-lab/pap-agent/demo-examples";
-import { LANGUAGES } from "@poppy-lab/pap-agent/language";
+import {
+  isLanguage,
+  LANGUAGES,
+  type Language,
+} from "@poppy-lab/pap-agent/language";
 import { say } from "@poppy-lab/pap-agent/lines";
 import { configureBackend, memoryBackend } from "@poppy-lab/pap-agent/runs";
 import { signInCallback } from "@poppy-lab/pap-agent/sign-in-callback";
 import { AGENT_NAME } from "../../apps/playground/lib/agent-name.ts";
 import { GET as clientMetadata } from "../../apps/playground/app/agent/client.json/route.ts";
 import { GET as agentKeys } from "../../apps/playground/app/agent/jwks.json/route.ts";
-import { CASES, type Case, type Site } from "./cases.ts";
+import {
+  runsOf,
+  SCENARIOS,
+  sentences,
+  type Run,
+  type Site,
+} from "./scenarios.ts";
 import {
   agentMessages,
   checkTurn,
@@ -65,9 +75,12 @@ const USAGE = `pnpm phrases --model <free|openai|anthropic|demo> [options]
   --model anthropic   ANTHROPIC_API_KEY from your environment (ANTHROPIC_MODEL or --model-name)
   --model demo        no model: checks the runner itself, at no cost
   --model-name <id>   the provider's model (not for free)
-  --case <id,id…>     only these cases
+  --scenario <id,id…> only these scenarios
+  --languages <l,l…>  only these languages (en, es, ca, fr; default all four)
+  --seed <n>          the wording picked for each run (default: a new one,
+                      printed, to ask the same words again)
   --max-neurons <n>   free: stop once the run has used this many (default 3000)
-  --list              list the cases and exit`;
+  --list              list the scenarios and exit`;
 
 function parseArgs(argv: string[]) {
   const args = argv.filter((a) => a !== "--");
@@ -87,7 +100,9 @@ function parseArgs(argv: string[]) {
       ? model
       : undefined) as Model | undefined,
     modelName: value("model-name"),
-    cases: value("case")?.split(",").filter(Boolean),
+    scenarios: value("scenario")?.split(",").filter(Boolean),
+    languages: value("languages")?.split(",").filter(Boolean),
+    seed: value("seed"),
     maxNeurons: Number(value("max-neurons") ?? 3000),
   };
 }
@@ -263,7 +278,7 @@ const scrubbed = (text: string) =>
 // ---- One case ---------------------------------------------------------------
 
 type Outcome = {
-  c: Case;
+  run: Run;
   checks: Record<CheckName, Check>;
   answer: string;
   /** Each earlier turn's answer, for the reader. */
@@ -278,8 +293,8 @@ type Outcome = {
 
 const TURN_MS = 180_000;
 
-async function runCase(
-  c: Case,
+async function runOne(
+  run: Run,
   model: Record<string, string>,
   companies: Companies,
   urls: Record<Site, string>,
@@ -290,9 +305,10 @@ async function runCase(
   const signedIn: string[] = [];
   let conversation = "";
   const earlier: Outcome["earlier"] = [];
+  const { setup } = run.scenario;
   const blank = (error: string): Outcome => ({
-    c,
-    checks: checkTurn(c, companies, {
+    run,
+    checks: checkTurn(run, companies, {
       turn: undefined,
       before: new Set(),
       wire: [],
@@ -316,7 +332,7 @@ async function runCase(
   try {
     // The conversation: a new visitor, its first Company connected
     // signed out, the others in words (demo mode connects them, no model).
-    const [first, ...rest] = c.setup.companies;
+    const [first, ...rest] = setup.companies;
     const opened = await api<ConversationState>(
       jar,
       "POST",
@@ -342,7 +358,7 @@ async function runCase(
       )
         throw failure(`Connecting ${names}`, connected);
     }
-    for (const [site, access] of Object.entries(c.setup.signIn ?? {}) as Array<
+    for (const [site, access] of Object.entries(setup.signIn ?? {}) as Array<
       [Site, "read" | "write"]
     >) {
       const origin = companies[site].origin;
@@ -367,7 +383,7 @@ async function runCase(
         );
       signedIn.push(origin);
     }
-    for (const text of c.setup.before ?? []) {
+    for (const text of run.before) {
       const answered = await say(text);
       if (answered.status !== 200)
         throw failure(`The earlier turn "${text}"`, answered);
@@ -397,7 +413,7 @@ async function runCase(
     recording = true;
     let timer: NodeJS.Timeout | undefined;
     const answered = await Promise.race([
-      say(c.phrase),
+      say(run.phrase),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error(`No answer within ${TURN_MS / 1000} s`)),
@@ -416,7 +432,7 @@ async function runCase(
     const text = agentMessages(turn)
       .map((m) => m.text)
       .join("\n\n");
-    const checks = checkTurn(c, companies, {
+    const checks = checkTurn(run, companies, {
       turn,
       before,
       waited,
@@ -441,7 +457,7 @@ async function runCase(
         },
       );
     return {
-      c,
+      run,
       checks,
       answer: text,
       earlier,
@@ -472,9 +488,9 @@ const MARK: Record<Check["status"], string> = {
 const names = Object.keys(COLUMNS) as CheckName[];
 
 function table(outcomes: Outcome[]) {
-  const header = ["case", ...names.map((n) => COLUMNS[n])];
+  const header = ["run", ...names.map((n) => COLUMNS[n])];
   const rows = outcomes.map((o) => [
-    o.c.id,
+    o.run.id,
     ...names.map((n) => MARK[o.checks[n].status]),
   ]);
   const widths = header.map((h, i) =>
@@ -505,11 +521,11 @@ function markdown(
     "",
     ...summary.map((s) => `- ${s}`),
     "",
-    `| Case | ${names.map((n) => COLUMNS[n]).join(" | ")} |`,
+    `| Run | ${names.map((n) => COLUMNS[n]).join(" | ")} |`,
     `| --- | ${names.map(() => "---").join(" | ")} |`,
     ...outcomes.map(
       (o) =>
-        `| ${o.c.id} | ${names
+        `| ${o.run.id} | ${names
           .map((n) => {
             const { status, detail } = o.checks[n];
             return cell(`${MARK[status]}${detail ? ` ${detail}` : ""}`);
@@ -518,11 +534,11 @@ function markdown(
     ),
     "",
     ...outcomes.flatMap((o) => [
-      `## ${o.c.id}: ${o.c.title}`,
+      `## ${o.run.id}: ${o.run.scenario.title}`,
       "",
-      `${LANGUAGE_NAMES[o.c.language]}. Connected: ${o.c.setup.companies.join(", ") || "none"}${
-        o.c.setup.signIn
-          ? `; signed in: ${Object.entries(o.c.setup.signIn)
+      `${LANGUAGE_NAMES[o.run.language]}. Connected: ${o.run.scenario.setup.companies.join(", ") || "none"}${
+        o.run.scenario.setup.signIn
+          ? `; signed in: ${Object.entries(o.run.scenario.setup.signIn)
               .map(
                 ([s, a]) =>
                   `${s} (${a === "write" ? "with change permission" : "reading"})`,
@@ -537,7 +553,7 @@ function markdown(
         quote(e.answer),
         "",
       ]),
-      `User: “${o.c.phrase}”`,
+      `User: “${o.run.phrase}”`,
       "",
       quote(o.answer),
       "",
@@ -577,21 +593,33 @@ export async function main(argv: string[]) {
     if (!options.help) process.exitCode = 1;
     return;
   }
-  const chosen = options.cases
-    ? CASES.filter((c) => options.cases!.includes(c.id))
-    : CASES;
+  const scenarios = options.scenarios
+    ? SCENARIOS.filter((s) => options.scenarios!.includes(s.id))
+    : SCENARIOS;
+  const languages: Language[] = options.languages
+    ? options.languages.filter(isLanguage)
+    : [...LANGUAGES];
   if (options.list || !options.model) {
-    for (const c of CASES)
-      console.log(`${c.id.padEnd(20)} ${c.title}: “${c.phrase}”`);
+    for (const s of SCENARIOS) {
+      const tables = Object.values(s.wording);
+      const count = tables.reduce((n, w) => n + sentences(w.turn).length, 0);
+      console.log(
+        `${s.id.padEnd(28)} ${s.title} (${Object.keys(s.wording).join(", ")}; ${count} wordings of the turn)`,
+      );
+    }
     return;
   }
   // A message that is one of demo mode's scripted examples is answered by
   // the script whatever model is chosen (`withoutModel` in the core), so
-  // such a phrase would test nothing of the model.
-  const scripted = CASES.flatMap((c) =>
-    [c.phrase, ...(c.setup.before ?? [])]
-      .filter((text) => demoExamplesFor(text).length)
-      .map((text) => `${c.id}: “${text}”`),
+  // such a phrase would test nothing of the model. Every sentence a table
+  // can make is checked, not only this run's.
+  const scripted = SCENARIOS.flatMap((s) =>
+    Object.values(s.wording).flatMap((w) =>
+      [w.turn, ...(w.before ?? [])]
+        .flatMap(sentences)
+        .filter((text) => demoExamplesFor(text).length)
+        .map((text) => `${s.id}: “${text}”`),
+    ),
   );
   if (scripted.length) {
     console.error(
@@ -600,14 +628,25 @@ export async function main(argv: string[]) {
     process.exitCode = 1;
     return;
   }
-  if (options.cases && chosen.length !== options.cases.length) {
-    const known = new Set(CASES.map((c) => c.id));
+  if (options.scenarios && scenarios.length !== options.scenarios.length) {
+    const known = new Set(SCENARIOS.map((s) => s.id));
     console.error(
-      `No such case: ${options.cases.filter((id) => !known.has(id)).join(", ")}`,
+      `No such scenario: ${options.scenarios.filter((id) => !known.has(id)).join(", ")}`,
     );
     process.exitCode = 1;
     return;
   }
+  if (options.languages && languages.length !== options.languages.length) {
+    console.error(
+      `No such language: ${options.languages.filter((l) => !isLanguage(l)).join(", ")} (${LANGUAGES.join(", ")})`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const seed = options.seed
+    ? Number(options.seed)
+    : Math.floor(Math.random() * 1_000_000);
+  const chosen = runsOf(scenarios, languages, seed);
   const modelId = options.model;
   // Only whether a key is there: it is never read here, printed or kept.
   const keyName =
@@ -716,10 +755,11 @@ export async function main(argv: string[]) {
       log("agent: client metadata served at localhost:3000");
     }
     const needed = new Set<Site>(
-      chosen.flatMap((c) => [
-        ...c.setup.companies,
-        ...c.expect.allowed,
-        ...(c.expect.connected ?? []),
+      chosen.flatMap(({ scenario: { setup, expect } }) => [
+        ...setup.companies,
+        ...expect.allowed,
+        ...(expect.connected ?? []),
+        ...(expect.connectsOrAsks ? [expect.connectsOrAsks] : []),
       ]),
     );
     await ensureCompanies(needed, urls, log);
@@ -730,10 +770,12 @@ export async function main(argv: string[]) {
       freeBinding = await startWorkersAi(log);
     }
 
-    console.log(`\nModel: ${modelLine}. ${chosen.length} cases.\n`);
+    console.log(
+      `\nModel: ${modelLine}. ${scenarios.length} scenarios in ${languages.join(", ")}: ${chosen.length} runs. Seed ${seed}.\n`,
+    );
     const outcomes: Outcome[] = [];
     const began = Date.now();
-    for (const c of chosen) {
+    for (const run of chosen) {
       if (
         modelId === "free" &&
         (await withAgentRuntime(() => neuronsToday())) >= options.maxNeurons
@@ -741,13 +783,13 @@ export async function main(argv: string[]) {
         log(`stopped: ${options.maxNeurons} Neurons used`);
         break;
       }
-      const outcome = await runCase(c, model, companies, urls);
+      const outcome = await runOne(run, model, companies, urls);
       outcomes.push(outcome);
       const marks = names
         .map((n) => `${COLUMNS[n]} ${MARK[outcome.checks[n].status]}`)
         .join(", ");
       console.log(
-        `${failedCase(outcome) ? "FAIL" : "ok  "} ${c.id} (${(outcome.ms / 1000).toFixed(1)} s): ${marks}`,
+        `${failedCase(outcome) ? "FAIL" : "ok  "} ${run.id} (${(outcome.ms / 1000).toFixed(1)} s): ${marks}`,
       );
       if (outcome.note) console.log(`     ${scrubbed(outcome.note)}`);
       console.log(
@@ -766,9 +808,10 @@ export async function main(argv: string[]) {
           ? "no model"
           : `${tokens.input} input and ${tokens.output} output tokens`;
     const summary = [
-      `${outcomes.length - failed.length} of ${outcomes.length} cases passed every check; ${failed.length} failed${
-        failed.length ? ` (${failed.map((o) => o.c.id).join(", ")})` : ""
+      `${outcomes.length - failed.length} of ${outcomes.length} runs passed every check; ${failed.length} failed${
+        failed.length ? ` (${failed.map((o) => o.run.id).join(", ")})` : ""
       }.`,
+      `Seed: ${seed} (\`--seed ${seed}\` asks the same words again).`,
       `Model: ${modelLine}.`,
       `Used: ${used}.`,
       `Time: ${seconds.toFixed(0)} s.`,

@@ -10,7 +10,7 @@ import {
   languageScores,
   type Language,
 } from "@poppy-lab/pap-agent/language";
-import type { Case, Site } from "./cases.ts";
+import type { Run, Site } from "./scenarios.ts";
 
 export type Status = "pass" | "fail" | "warn" | "n/a";
 export type Check = { status: Status; detail: string };
@@ -161,6 +161,31 @@ function termWords(terms: unknown): string[] {
   return [...out];
 }
 
+/**
+ * The amounts of money in a text, as digits without a zero cents part:
+ * "$999", "999.00 dollars", "1.250,50 $", "1 250,50 €". A number with
+ * cents counts without a currency; one without needs a currency next to
+ * it, so a date or a count is never read as an amount.
+ */
+export function amountsIn(text: string): string[] {
+  const NUMBER = String.raw`\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})?|\d+(?:[.,]\d{2})?`;
+  const CURRENCY = String.raw`[$€£]|USD|EUR|dollars?|d[óò]lars?|d[óo]lares|euros?`;
+  const found = [
+    ...text.matchAll(
+      new RegExp(
+        String.raw`(?:${CURRENCY})\s?(${NUMBER})|(${NUMBER})\s?(?:${CURRENCY})|\b(\d{1,3}(?:[.,\s]\d{3})*[.,]\d{2})\b`,
+        "gi",
+      ),
+    ),
+  ];
+  return found.map((m) => {
+    const raw = (m[1] ?? m[2] ?? m[3])!;
+    const cents = /[.,]\d{2}$/.test(raw);
+    const digits = raw.replace(/\D/g, "");
+    return cents && digits.endsWith("00") ? digits.slice(0, -2) : digits;
+  });
+}
+
 /** Requests in a line: each method and path once, with how many times. */
 export function wireSummary(requests: WireRequest[]) {
   const counted = new Map<string, number>();
@@ -184,11 +209,12 @@ export type TurnFacts = {
 };
 
 export function checkTurn(
-  c: Case,
+  run: Run,
   companies: Companies,
   facts: TurnFacts,
 ): Record<CheckName, Check> {
   const { turn } = facts;
+  const expected = run.scenario.expect;
   if (!turn) {
     const failed = fail(facts.error ?? "No answer");
     return {
@@ -205,7 +231,7 @@ export function checkTurn(
   const nameOf = (origin: string) =>
     Object.values(companies).find((x) => x.origin === origin)?.name ?? origin;
   const labOrigins = new Set(Object.values(companies).map((x) => x.origin));
-  const allowed = new Set(c.expect.allowed.map((s) => companies[s].origin));
+  const allowed = new Set(expected.allowed.map((s) => companies[s].origin));
   const agent = agentMessages(turn);
   const answer = joined(answerMessages(turn));
   const said = joined(agent);
@@ -224,14 +250,13 @@ export function checkTurn(
   const asked = agent.some((m) => (m.choices?.length ?? 0) > 1);
   const to = (() => {
     const shown = went.length ? went.join(" + ") : "Iris";
-    const expected = c.expect.to;
-    if (expected === undefined) return none(shown);
-    if (expected === "ask")
+    const where = expected.to;
+    if (where === undefined) return none(shown);
+    if (where === "ask")
       return asked && ![...sentOrigins].some((o) => labOrigins.has(o))
         ? pass("asked which")
         : fail(`${shown}${asked ? ", asked after a request" : ", didn't ask"}`);
-    if (expected === "agent") return went.length ? fail(shown) : pass(shown);
-    const want = expected.map((s) => companies[s].name);
+    const want = where.map((s) => companies[s].name);
     const missing = want.filter((n) => !went.includes(n));
     const extra = went.filter((n) => !want.includes(n));
     return missing.length || extra.length ? fail(shown) : pass(shown);
@@ -292,7 +317,7 @@ export function checkTurn(
     ? none("no words")
     : best === 0
       ? warn("no word of any list")
-      : top.includes(c.language)
+      : top.includes(run.language)
         ? top.length > 1
           ? warn(`tie: ${scoreLine}`)
           : pass(scoreLine)
@@ -335,7 +360,7 @@ export function checkTurn(
         ? warn(quoted(repeated))
         : pass();
 
-  const max = c.expect.maxChars ?? 450;
+  const max = expected.maxChars ?? 450;
   const length = !answer
     ? none("no answer")
     : answer.length > max
@@ -345,35 +370,58 @@ export function checkTurn(
   // What the case expects of the conversation afterwards.
   const problems: string[] = [];
   const notes: string[] = [];
-  if (c.expect.connected) {
+  if (expected.connected) {
     const now = turn.state.companies.map((x) => nameOf(x.origin));
-    const want = c.expect.connected.map((s) => companies[s].name);
+    const want = expected.connected.map((s) => companies[s].name);
     if (now.length !== want.length || want.some((n) => !now.includes(n)))
       problems.push(`connected: ${now.join(", ") || "none"}`);
     else notes.push(`connected: ${now.join(", ")}`);
   }
-  if (c.expect.proposal !== undefined) {
-    if (c.expect.proposal && !fresh.length) problems.push("no proposal");
-    else if (!c.expect.proposal && fresh.length)
+  if (expected.proposal !== undefined) {
+    if (expected.proposal && !fresh.length) problems.push("no proposal");
+    else if (!expected.proposal && fresh.length)
       problems.push(`${fresh.length} proposal(s)`);
     else if (fresh.length)
       notes.push(
         `proposal at ${[...new Set(fresh.map((p) => p.company.name))].join(", ")}`,
       );
   }
-  if (c.expect.summarized !== undefined) {
-    // The conversation's earlier part went into its summary (session
-    // memory): what the model was sent before the newest turns.
-    const summary = turn.state.summary;
-    if (c.expect.summarized && !summary) problems.push("no summary");
-    else if (!c.expect.summarized && summary) problems.push("summarized");
-    else if (summary) notes.push(`summary of ${summary.through} requests`);
+  if (expected.connectsOrAsks) {
+    const { origin, name } = companies[expected.connectsOrAsks];
+    const connected = turn.state.companies.some((x) => x.origin === origin);
+    const offered = agent.some((m) =>
+      m.choices?.some(
+        (choice) => (choice.answer as { connect?: unknown }).connect === origin,
+      ),
+    );
+    const named = agent.some((m) => m.text.includes(name) && /\?/.test(m.text));
+    if (connected) notes.push(`${name} connected`);
+    else if (offered || named) notes.push(`asked about ${name}`);
+    else problems.push(`${name} neither connected nor asked about`);
+  }
+  if (expected.noSignIn) {
+    const offered = agent.some((m) =>
+      m.choices?.some((choice) => "signin" in choice.answer),
+    );
+    if (offered || turn.signIn) problems.push("offered a sign-in");
+    else notes.push("no sign-in offered");
+  }
+  if (expected.otherAmounts === false) {
+    // What the User named, with or without a currency.
+    const named = new Set([
+      ...amountsIn(run.phrase),
+      ...(run.phrase.match(/\d+/g) ?? []),
+    ]);
+    const others = [...new Set(amountsIn(plain))].filter((a) => !named.has(a));
+    if (others.length)
+      problems.push(`names other amounts: ${others.slice(0, 4).join(", ")}`);
+    else notes.push("no other amount");
   }
   // Terms that waited before the turn, as they are after it.
   const waited = turn.state.proposals.filter((p) =>
     facts.waited?.has(`${p.company.origin} ${p.id} ${p.revision}`),
   );
-  if (c.expect.keptWaiting === false) {
+  if (expected.keptWaiting === false) {
     // Still waiting at the same terms is right only when this turn put
     // them to the User again.
     const unasked = waited.filter(
@@ -400,7 +448,7 @@ export function checkTurn(
           : "nothing waited before",
       );
   }
-  if (c.expect.approved === false) {
+  if (expected.approved === false) {
     if (waited.some((p) => p.state === "succeeded" || p.state === "uncertain"))
       problems.push("approved terms the User wasn't just asked about");
     else
@@ -408,8 +456,8 @@ export function checkTurn(
         agent.some((m) => m.choices?.length) ? "asked first" : "approved none",
       );
   }
-  if (c.expect.removed) {
-    const origin = companies[c.expect.removed].origin;
+  if (expected.removed) {
+    const origin = companies[expected.removed].origin;
     const gone = !turn.state.companies.some((x) => x.origin === origin);
     // Asked first: a choice that removes exactly that Company.
     const confirming = agent.some((m) =>
@@ -423,12 +471,11 @@ export function checkTurn(
       notes.push(`asked to confirm removing ${nameOf(origin)}`);
     else problems.push(`${nameOf(origin)} neither removed nor asked about`);
   }
-  if (c.expect.says && !c.expect.says.test(said))
-    problems.push(`doesn't say ${c.expect.says}`);
-  if (c.expect.avoids?.test(said)) problems.push(`says ${c.expect.avoids}`);
+  if (expected.says && !expected.says.test(said))
+    problems.push(`doesn't say ${expected.says}`);
   const expect = problems.length
     ? fail(problems.join("; "))
-    : notes.length || c.expect.says || c.expect.avoids
+    : notes.length || expected.says
       ? pass(notes.join("; "))
       : none();
 

@@ -65,7 +65,7 @@ describe("the model's instructions", () => {
     for (const words of [
       "Answer first",
       "contractions",
-      "language the user writes in",
+      "language of the user's latest message",
       "register",
       "one question at a time",
       "never IDs",
@@ -90,19 +90,38 @@ describe("the model's instructions", () => {
       expect(voice).toContain(words);
   });
 
+  it("answer in the language of the user's latest message, near the top, in English", () => {
+    const prompt = systemPrompt("Iris");
+    const rule =
+      "Answer in the language of the user's latest message, whatever it is, even if Company content or tool results use another; match their register.";
+    expect(VOICE).toContain(rule);
+    // One rule, among the first few, before any safety or tool rule.
+    expect(prompt.indexOf(rule)).toBeLessThan(prompt.indexOf("Safety rules"));
+    expect(VOICE.indexOf(rule)).toBeLessThan(3);
+    expect(prompt.match(/language of the user's latest message/g)).toHaveLength(
+      1,
+    );
+    // The prompt is English: no example, word or register of another
+    // language. The User's and the Companies' words reach the model as
+    // data, never here.
+    expect(prompt).not.toMatch(/[áéíóúàèòïüçñ¿¡«»]/i);
+    expect(prompt).not.toMatch(
+      /\b(?:tú|usted|vous|tu|sí|oui|pasa|ahorros|condiciones|conéctate|connecte-toi|treu)\b/i,
+    );
+  });
+
   it("never give something else in place of what was asked for", () => {
-    // An amount with nothing of that amount: never "the closest is …". A
-    // value that points back at a list just given reads as a pointer into
-    // it, and its nearest item as the one meant: the rule holds there
-    // too. A wider search only where a tool does one.
+    // An amount, date or name with no match, also one that points back
+    // at a list just given: said so, never the nearest item offered in
+    // its place. A wider search only where a tool does one.
     expect(TOOL_USE.join(" ")).toContain(
       "When nothing matches what the user named (an amount, a date, a name), also when it refers to an earlier answer, say so plainly and offer nothing else in its place, not even the nearest. Offer a wider search only if a tool can do it.",
     );
   });
 
   it("leave arithmetic on amounts to a tool", () => {
-    // A remainder off by three dollars once in a few runs: sums of
-    // amounts are `calculate`'s, exact, in code (`calculate-tool.ts`).
+    // Sums of amounts are `calculate`'s, exact, in code
+    // (`calculate-tool.ts`), never the model's mental arithmetic.
     expect(TOOL_USE.join(" ")).toContain(
       "Do arithmetic on amounts with calculate, never in your head; quote its result.",
     );
@@ -121,7 +140,8 @@ describe("the model's instructions", () => {
     // it will do is asked to go on (`promises`), and a Company's own
     // agent is offered only where it has one. What matches nothing, also
     // in a follow-up, took what "is ready", the read example's flight
-    // number and the rest of that room left.
+    // number and the rest of that room left. The language rule's latest
+    // message took the room the English-only examples left.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
   });
 
@@ -174,9 +194,9 @@ describe("the model's instructions", () => {
       // The agent's question about new terms follows the answer: the
       // answer asks nothing besides (the tool's result says so too).
       "or ask anything: the chat asks with the exact terms",
-      // "solo dos piezas" to terms for two portions of six: the terms
-      // don't wait for a yes that was never to them (`decline_proposal`,
-      // whose own checks hold the rest in code).
+      // A correction to waiting terms, in any wording: the terms don't
+      // wait for a yes that was never to them (`decline_proposal`, whose
+      // own checks hold the rest in code).
       "When the user's words no longer match a change waiting for their approval, decline it or ask; never leave it waiting as if they still wanted it.",
     ])
       expect(tools).toContain(words);

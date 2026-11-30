@@ -70,7 +70,7 @@ it("executes a Company tool through an OpenAI-compatible model loop", async () =
     // In the User's language; a Company named in any language is
     // connected with the agent's tool, and is never sent another's request.
     expect(system.content).toContain(
-      "Answer in the language the user writes in",
+      "Answer in the language of the user's latest message",
     );
     expect(system.content).toContain(
       "to connect, add or remove a company in this conversation, call connect_company",
