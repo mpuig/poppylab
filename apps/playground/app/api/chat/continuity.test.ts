@@ -517,7 +517,7 @@ describe("a question about how a change ended", () => {
     currency: "USD",
   };
   async function holding(
-    language: string,
+    language: NonNullable<Run["language"]>,
     ...ops: Array<Partial<Operation> & Pick<Operation, "operation_id">>
   ) {
     const run = await conversation(food);
