@@ -1,5 +1,11 @@
 import { it, expect, vi } from "vitest";
-import { demoFdxAnswer, demoFdxReply, fdxReads, formatFdx } from "./demo-fdx";
+import {
+  demoFdxAnswer,
+  demoFdxReply,
+  fdxReads,
+  fdxStatementsByAccount,
+  formatFdx,
+} from "./demo-fdx";
 
 const fdx = (accounts: unknown) => ({
   fdx_list_accounts: { execute: vi.fn(async () => accounts) },
@@ -15,8 +21,6 @@ it("reads balances and transactions through the FDX tools only when they exist (
   const tools = fdx({ accounts: [] });
   expect(fdxReads("balances", tools)).toBe(true);
   expect(fdxReads("transactions", tools)).toBe(true);
-  // Without the statements tool, statements aren't a demo read.
-  expect(fdxReads("statements", tools)).toBe(false);
   // Use FDX off: no FDX tools, and the example's own call runs instead.
   expect(fdxReads("balances", {})).toBe(false);
 });
@@ -117,7 +121,7 @@ it("words FDX-shaped balances and transactions for the User, with the account's 
   expect(formatFdx({ something: 1 })).toBeUndefined();
 });
 
-it("lists each shared account's statements, words them, and offers the download in the account row", async () => {
+it("lists each shared account's statements for the account row, with the account's name", async () => {
   const tools = {
     ...fdx({
       accounts: [
@@ -132,41 +136,24 @@ it("lists each shared account's statements, words them, and offers the download 
     fdx_list_statements: {
       execute: vi.fn(async (input?: Record<string, unknown>) => ({
         accountId: input?.accountId,
-        statements: [
-          {
-            statementId: "stmt_acc_HLB_A100_20261120",
-            statementDate: "2026-11-20",
-            description: "Monthly statement, 2026-10-21 to 2026-11-20",
-            status: "AVAILABLE",
-          },
-        ],
+        statements: [{ statementId: "stmt_1", statementDate: "2026-11-20" }],
         truncated: false,
       })),
     },
   };
-  expect(fdxReads("statements", tools)).toBe(true);
-  const answer = await demoFdxAnswer("statements", tools);
+  expect(await fdxStatementsByAccount(tools)).toEqual({
+    accounts: [
+      {
+        accountId: "acc_HLB_A100",
+        statements: [{ statementId: "stmt_1", statementDate: "2026-11-20" }],
+        truncated: false,
+        productName: "Operating checking",
+        accountNumberDisplay: "0479",
+        currency: { currencyCode: "USD" },
+      },
+    ],
+  });
   expect(tools.fdx_list_statements.execute).toHaveBeenCalledWith({
     accountId: "acc_HLB_A100",
   });
-  expect(formatFdx(answer)).toBe(
-    [
-      "Operating checking ···0479:",
-      "  - 2026-11-20 · Monthly statement, 2026-10-21 to 2026-11-20 · available",
-    ].join("\n"),
-  );
-  const reply = demoFdxReply(answer, () => "raw");
-  expect(reply).toContain("Download a statement as a PDF");
-  expect(reply).toContain("account row");
-  expect(
-    formatFdx({
-      accounts: [{ accountId: "acc_1", statements: [], truncated: true }],
-    }),
-  ).toBe(
-    "acc_1:\n  No statements.\n  More statements exist: ask for a shorter period.",
-  );
-  // An error answer offers no download.
-  expect(
-    demoFdxReply({ error: "sign_in_required" }, () => "raw"),
-  ).not.toContain("Download a statement");
 });

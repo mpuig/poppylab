@@ -340,6 +340,9 @@ it("never says a change is held for approval when it wasn't sent", () => {
   expect(unknown).toContain("asked to transfer $500.00");
   expect(unknown).toContain("its outcome is unknown");
   expect(unknown).toContain("Retry that same approval");
+  // Demo mode reads no words: the outcome is settled on the proposal itself.
+  expect(unknown).not.toMatch(/It was done|It wasn't done|say what you found/);
+  expect(unknown).toContain("the proposal itself");
   expect(unknown).not.toContain("until you");
   expect(unknown).not.toContain("click Approve");
 });
