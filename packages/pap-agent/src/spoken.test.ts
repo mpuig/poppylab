@@ -233,6 +233,33 @@ describe("amounts in every language's format", () => {
     },
   );
 
+  it.each(["en", "es", "ca", "fr"] as const)(
+    "says the US dollar once however a dollar sign with US writes it, before or after the amount (%s)",
+    (language) => {
+      const once = spokenAmount(1234550, "USD", language);
+      for (const amount of [
+        "12 345,50 $ US",
+        "12.345,50 $US",
+        "12,345.50 US$",
+        "$ US 12 345,50",
+        "$US 12.345,50",
+        "$US12.345,50",
+        "US$ 12,345.50",
+        "US$12,345.50",
+      ])
+        expect(spokenText(`Total ${amount}. Fin.`, language), amount).toBe(
+          `Total ${once}. Fin.`,
+        );
+      // A minus wherever it is written.
+      expect(spokenText("Total -6,00 $ US.", language)).toBe(
+        `Total ${spokenAmount(-600, "USD", language)}.`,
+      );
+      expect(spokenText("Total US$-6.00.", language)).toBe(
+        `Total ${spokenAmount(-600, "USD", language)}.`,
+      );
+    },
+  );
+
   it("says a code that names another currency than the sign, and nothing twice", () => {
     expect(spokenText("It costs $5 CAD.", "en")).toBe("It costs 5 CAD.");
     // Two amounts, side by side, each with its own currency.

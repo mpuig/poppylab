@@ -7,7 +7,7 @@
  * prompt and `calculate` offer it the exact sum; this checks the answer.
  *
  * - An amount is a number with a currency sign or code beside it
- *   ("$12.50", "12,50 €", "USD 1,234"), or a number with two decimals
+ *   ("$12.50", "12,50 €", "USD 1,234", "12,50 $ US"), or a number with two decimals
  *   ("12.164,22"), in the formats the four languages write: 1,234.56,
  *   1.234,56 and 1 234,56. A separator followed by one or two digits at
  *   the end is the decimal one; one followed by three is a thousands one.
@@ -28,8 +28,15 @@
  */
 import type { Language } from "./language";
 
-/** Currency signs, and three capital letters a currency code could be. */
-const SIGN = String.raw`[$€£¥₹]`;
+/**
+ * Currency signs, and three capital letters a currency code could be. The
+ * dollar sign with "US" beside it, as French and other languages write the
+ * US dollar ("12,50 $ US", "US$ 12.50", "$US12.50"), is one sign: a
+ * format, like a code, so it is read whole and stands for USD. Structural
+ * only: "US" written right beside a dollar sign is read as part of it even
+ * where it names the country, a trade-off kept for a rule with no words.
+ */
+const SIGN = String.raw`(?:(?<!\p{L})US\$|\$\s?US(?!\p{L})|[$€£¥₹])`;
 const CODE = String.raw`\b[A-Z]{3}\b`;
 /** Digits with thousands separators, or without, and up to two decimals. */
 const GROUPED = String.raw`\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?:[.,]\d{1,2})?`;
@@ -160,7 +167,7 @@ export function writtenAmounts(text: string) {
     // A minus inside ("$-6.00"), or right before, after no word or digit
     // ("-$6.00", not the dash of "$10-$12").
     const before = /(?<![\p{L}\p{N}])[-−]$/u.test(text.slice(0, match.index!));
-    const inside = /^(?:[$€£¥₹]|[A-Z]{3})\s?[-−]/u.test(written);
+    const inside = /^(?:US\$|\$\s?US|[$€£¥₹]|[A-Z]{3})\s?[-−]/u.test(written);
     found.push({
       index: match.index! - (before ? 1 : 0),
       end: match.index! + match[0].length,

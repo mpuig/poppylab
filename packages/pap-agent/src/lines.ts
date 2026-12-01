@@ -435,16 +435,6 @@ export const LINES = {
     fr: () =>
       "C'est fait. J'ai oublié ce qui précède, et ce que j'attendais pour continuer. Cela reste sur la page, et vos propositions et instructions permanentes restent telles quelles.",
   }),
-  correctionAsk: line<{ what: string; request: string }>({
-    en: (p) =>
-      `I take it you're declining ${p.what} and asking for something else: ${q("en", p.request)}. Is that right?`,
-    es: (p) =>
-      `Entiendo que rechazas ${p.what} y que quieres otra cosa: ${q("es", p.request)}. ¿Es así?`,
-    ca: (p) =>
-      `Entenc que rebutges ${p.what} i que vols una altra cosa: ${q("ca", p.request)}. És així?`,
-    fr: (p) =>
-      `Je comprends que vous refusez ${p.what} et que vous demandez autre chose : ${q("fr", p.request)}. C'est bien ça ?`,
-  }),
   restNotAsked: line<{ request: string }>({
     en: (p) =>
       `I haven't asked about ${q("en", p.request)}: say it again once this is settled.`,

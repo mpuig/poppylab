@@ -29,7 +29,10 @@
  * the agent asks again rather than act. When the reading is unsure, the
  * agent does less: it approves, declines, forgets and records nothing. No
  * answer in time, or a model that can't be asked, is no reading at all
- * (`null`).
+ * (`null`); an answer that comes a little later still gives its language,
+ * which decides nothing, for the agent's own lines (`startReading`). A
+ * message whose words show no one language (a short word several share,
+ * a name, a number) is read as `null`, and the conversation keeps its own.
  *
  * Plain data and no I/O: the model is asked through a function the caller
  * gives, bounded in time (`READING_ASK`).
@@ -45,12 +48,19 @@ import type { Removing } from "./company-commands";
 import type { Nameable } from "./company-names";
 import { originOf } from "./connections";
 import { isLanguage, type Language } from "./language";
-import { bounded, jsonAnswer, type AskModel } from "./routing";
+import { jsonAnswer, type AskModel } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
 
-/** The reading's bounds: a short object, quickly. */
+/**
+ * The reading's bounds: a short object, quickly. Nothing is decided on an
+ * answer that comes after `timeout`. While a conversation has no language
+ * of its own yet, its language alone is waited for longer, `languageWait`
+ * from the start (`chat.ts`): the agent's own lines are said in it, and a
+ * language decides nothing.
+ */
 export const READING_ASK = {
   timeout: 3000,
+  languageWait: 8000,
   maxOutputTokens: 200,
   reasoning: 1024,
 };
@@ -336,6 +346,11 @@ export type ReadingInput = {
    */
   question: {
     kind: string;
+    /**
+     * What a sign-in question asks for: a read-only sign-in, or the
+     * permission to make changes. Only for kind `signin`.
+     */
+    access?: "read" | "change";
     options: Array<{
       id: string;
       means: Means;
@@ -423,6 +438,14 @@ export function readingInput(
       question: question
         ? {
             kind: questionKind(question),
+            ...("asking" in question && "signin" in question.asking
+              ? {
+                  access:
+                    question.asking.signin.access === "write"
+                      ? ("change" as const)
+                      : ("read" as const),
+                }
+              : {}),
             options: [...options].map(([id, option]) => ({
               id,
               means: option.means,
@@ -465,11 +488,11 @@ export const READING_INTRO = "You read one message a user typed to";
 export function readingQuestion(input: ReadingInput, message: string) {
   return {
     system: [
-      `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the connected companies, the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
+      `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind, for a sign-in the access it asks for, and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the connected companies, the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
       'Answer with one JSON object and nothing else: {"language": ..., "answer": ..., "besides": ..., "command": ..., "outcome": ..., "only_acknowledges": ..., "because": ...}.',
-      'language: the language the user writes the message in, "en", "es", "ca" or "fr", or "other" for any other; for a message with no words of a language of its own, such as a name, an amount or one of the agent\'s commands as its page spells them, language_so_far.',
+      'language: the language the user writes the message in, "en", "es", "ca" or "fr", or "other" for any other; null when its words don\'t show one language: short words several languages share, names, numbers and amounts, or one of the agent\'s commands as its page spells them.',
       'answer: {"option": "<id>"} when the message answers the question with one of its options, {"unclear": true} when it answers it without saying which option, otherwise null. With question kind none, nothing was asked about the proposals: choose one of their options only when the message decides that proposal in so many words; yes and no answer the agent\'s own last words.',
-      "besides: what else the message asks for, beyond its answer, copied exactly from the message; otherwise null.",
+      "besides: another request the message makes beyond its answer, copied exactly from the message; never words that restate, soften or give a reason for that same answer. Otherwise null.",
       'command: "forget" only when the user asks the agent to forget the earlier conversation itself, what was said before this message, or to start it again; dropping the thing just offered or asked about, a no to the open question, or forgetting one detail is not. Otherwise null.',
       'outcome: {"about": "<id>", "kind": "asks" or "reports", "found": ...} when the message is about the outcome of one change on the list: whether it was made, went through or still waits, or what it did, in any state. kind asks, found null: the user asks the agent that, and nothing else. kind reports: the user tells what they found out about it at the company, found "done" or "not_done". Otherwise null: a new request, a question about an account, order, balance, payment or refund at the company, or more than one change. When the message only says which company waiting_request is for, read the outcome from waiting_request.',
       'only_acknowledges: "thanks" or "ok" when the message only thanks or acknowledges what was said, with nothing to answer or do; otherwise null.',
@@ -693,7 +716,7 @@ function outcomeOf(
  * The reading of the User's message, or `null`: the model gave no answer
  * in time, couldn't be asked, or answered something else than an object.
  */
-export async function readMessage(
+export function readMessage(
   ask: AskModel,
   message: string,
   input: ReadingInput,
@@ -701,8 +724,59 @@ export async function readMessage(
   timeout = READING_ASK.timeout,
   options: ReadonlyMap<string, Option> = new Map(),
 ): Promise<Reading | null> {
-  const answer = await bounded(ask, readingQuestion(input, message), timeout);
-  return parseReading(answer, message, input, ids, options);
+  return startReading(ask, message, input, ids, options, {
+    timeout,
+    languageWait: timeout,
+  }).reading;
+}
+
+/**
+ * The reading, asked once and read twice: `reading`, the answer that came
+ * within `timeout`, or `null`; and `language`, the language of the answer
+ * that came within `languageWait`, from the start, for the agent's own
+ * lines when the reading came too late to decide anything. A model that
+ * fails, or answers something else than an object, gives neither, at once.
+ */
+export function startReading(
+  ask: AskModel,
+  message: string,
+  input: ReadingInput,
+  ids: ReadonlyMap<string, Candidate>,
+  options: ReadonlyMap<string, Option> = new Map(),
+  bounds: { timeout: number; languageWait: number } = READING_ASK,
+): {
+  reading: Promise<Reading | null>;
+  language: Promise<Reading["language"]>;
+} {
+  // Asked once, and each bound counted from now.
+  const question = readingQuestion(input, message);
+  const answer = Promise.resolve()
+    .then(() => ask(question))
+    .then(
+      (text) => (typeof text === "string" ? text : undefined),
+      () => undefined,
+    );
+  const read = (text: string | undefined) =>
+    parseReading(text, message, input, ids, options);
+  const reading = within(answer, bounds.timeout).then(read);
+  const late = within(answer, bounds.languageWait).then(
+    (text) => read(text)?.language ?? null,
+  );
+  return {
+    reading,
+    language: reading.then((early) => (early ? early.language : late)),
+  };
+}
+
+/** What a promise gives within `ms`, or nothing once they have passed. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /**

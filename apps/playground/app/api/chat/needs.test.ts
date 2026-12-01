@@ -481,25 +481,22 @@ describe("the User's words about a proposal that waits", () => {
     expect(run.connections[0]!.operations!.op_oranges!.state).toBe("declined");
   });
 
-  it("asks once on a no that asks for something else, then declines and asks the model only the rest", async () => {
+  it("declines at once on a no with another request besides, and asks the model only the rest", async () => {
     await conversation("poppy:read poppy:write");
     readsAs("es");
     addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
     await say("añade una bolsa de naranjas");
-    // A decline with words besides: Iris asks whether it declines.
+    // A decline with words besides: declined, since declining moves
+    // nothing, and the rest is the turn's request.
     answers("decline", "no", {
       besides: "solo esta semana, no cambies la cesta fija",
     });
-    const unsure = await say("no, solo esta semana, no cambies la cesta fija");
-    expect(model).toHaveBeenCalledTimes(1);
-    expect(unsure.answer.text).toBe(
-      "Entiendo que rechazas el cambio de $4.50 en Juniper Market y que quieres otra cosa: «solo esta semana, no cambies la cesta fija». ¿Es así?",
-    );
     model.mockImplementationOnce(
       async () => "Vale, no toco la cesta. ¿Qué quieres para esta semana?",
     );
-    answers("decline", "sí");
-    const corrected = await say("sí");
+    const corrected = await say(
+      "no, solo esta semana, no cambies la cesta fija",
+    );
     expect(model).toHaveBeenCalledTimes(2);
     expect(lastAsked()).toContain("solo esta semana, no cambies la cesta fija");
     expect(lastAsked()).not.toContain("no, solo");

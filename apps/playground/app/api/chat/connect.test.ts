@@ -46,7 +46,7 @@ vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
     ...rest: unknown[]
   ) =>
     question.system.startsWith(READING_INTRO)
-      ? read(provider, question)
+      ? (read as (...args: unknown[]) => unknown)(provider, question, ...rest)
       : (choose as (...args: unknown[]) => unknown)(
           provider,
           question,
@@ -79,6 +79,7 @@ import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { labCompanies as cards } from "@/app/playground/companies";
 import {
   answering,
+  READING_ASK,
   READING_INTRO,
   readingAnswer,
 } from "@poppy-lab/pap-agent/testing";
@@ -1649,9 +1650,100 @@ describe("what the playground reports showed, typed without buttons", () => {
     expect(turns.at(-1)!.content).toBe("dime mi saldo");
   });
 
+  it.each(["en", "es", "ca", "fr"] as const)(
+    "(%s) keeps the conversation's language when the reading finds none in the words",
+    async (language) => {
+      const run = await conversation([shop]);
+      // The first reading that names a language sets the conversation's.
+      nextReadsAs(language);
+      await say("placeholder words", modelled);
+      expect(run.language).toBe(language);
+      // Words that show no one language: the reading says none.
+      read.mockResolvedValueOnce(readingAnswer({ language: null }));
+      const turn = await say("connect with Fernwick", modelled);
+      expect(turn.answer.text).toMatch(
+        new RegExp(
+          `^${line(language, "connected", { names: ["Fernwick Power & Light"] }).replace(/[.&]/g, "\\$&")}`,
+        ),
+      );
+      expect(run.language).toBe(language);
+      expect(turn.answer.language).toBe(language);
+    },
+  );
+
+  describe("with a reading that comes after its time", () => {
+    const bounds = { ...READING_ASK };
+    beforeEach(() => {
+      READING_ASK.timeout = 20;
+      READING_ASK.languageWait = 2000;
+    });
+    afterEach(() => {
+      Object.assign(READING_ASK, bounds);
+    });
+
+    it.each(["en", "es", "ca", "fr"] as const)(
+      "(%s) says Iris's line in the language it finds, in a conversation with none yet",
+      async (language) => {
+        const run = await conversation([shop]);
+        // The page sends a hint in another language.
+        const hint = language === "en" ? "fr" : "en";
+        read.mockImplementationOnce(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve(readingAnswer({ language })), 100),
+            ),
+        );
+        const turn = await say("connect with Fernwick", {
+          ...modelled,
+          language: hint,
+        });
+        expect(turn.answer.text).toMatch(
+          new RegExp(
+            `^${line(language, "connected", { names: ["Fernwick Power & Light"] }).replace(/[.&]/g, "\\$&")}`,
+          ),
+        );
+        expect(run.language).toBe(language);
+        expect(turn.answer.language).toBe(language);
+      },
+    );
+
+    it("waits for a slow reading's language only while the conversation has none: later, the model is asked once the reading's own time is up", async () => {
+      READING_ASK.languageWait = 400;
+      /** When the turn's model is asked, from the start of the message. */
+      const modelAsked = async (message: string) => {
+        let at = Number.NaN;
+        model.mockImplementationOnce(async () => {
+          at = performance.now();
+          return "The model's answer.";
+        });
+        // A reading that never answers.
+        read.mockImplementationOnce(() => new Promise<string>(() => {}));
+        const from = performance.now();
+        await say(message, modelled);
+        return at - from;
+      };
+      /** The bounds the last reading's call was given. */
+      const limits = () => (read.mock.calls.at(-1) as unknown[])[3];
+      const run = await conversation([shop]);
+      // The conversation's first language: waited for, up to its bound,
+      // and the reading's call is given that long.
+      expect(await modelAsked("placeholder words")).toBeGreaterThanOrEqual(380);
+      expect(limits()).toMatchObject({ timeout: 400 });
+      expect(run.language).toBeUndefined();
+      // Once the conversation has a language: no longer than the reading's
+      // own time, and its call is bounded by that time too, a retry's
+      // included.
+      run.language = "es";
+      expect(await modelAsked("placeholder words")).toBeLessThan(300);
+      expect(limits()).toMatchObject({ timeout: 20 });
+      expect(run.language).toBe("es");
+    });
+  });
+
   it("keeps Iris's lines in the language the reading finds, a command's too", async () => {
-    // The reading reads a command as the page spells it as the language
-    // of the earlier messages (`language_so_far`), and a request besides
+    // A command as the page spells it shows no language of its own: the
+    // reading names none, or the earlier messages' (`language_so_far`),
+    // and the conversation keeps its language. A request besides is read
     // as its own: the agent's lines follow it.
     const run = await conversation([shop]);
     nextReadsAs("es");

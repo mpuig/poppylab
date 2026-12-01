@@ -15,8 +15,10 @@
  * the question that is open, which only the next message can answer; a
  * proposal only at the revision the question named; a decisive option
  * only with the User's own words for it (`because`), never from a message
- * that asks ("?"), and never with anything else to do besides: the rest
- * is asked, and the question again after it. A proposal that is one of
+ * that asks ("?"), and, but for a decline, never with anything else to do
+ * besides: the rest is asked, and the question again after it. A decline
+ * goes ahead with words besides, since declining moves nothing, and the
+ * rest is asked after it. A proposal that is one of
  * several the question named is asked about alone before words decide
  * it. When the reading can't be taken, nothing is decided: a question
  * about an approval, a sign-out or a removal is asked again, with its
@@ -36,6 +38,7 @@
  */
 import { hasNeed, takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
+import type { ProposalRef } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
 import {
   askedKind,
@@ -73,6 +76,7 @@ import {
   askedReply,
   askWithdrawal,
   decide,
+  declineAgain,
   endedAsking,
   keepWaiting,
   keyOf,
@@ -99,6 +103,7 @@ import { accountWords, openSignIn, signOut } from "./chat-sign-in";
  * What the agent asks once a turn has answered, if anything waits for the
  * User: a proposal the turn brought (with any that waited already), else
  * terms the User approved while asking for more (`HeldTurn.reask`), else
+ * whether to decline terms they declined so (`HeldTurn.redecline`), else
  * a sign-in or the change permission the turn stopped for, else a
  * Company's invitation to talk directly. `at` are the turn's Companies,
  * with the lines each wrote, the one it ended at last. The question is
@@ -132,6 +137,10 @@ export function askAfter(
     const again = approvalAgain(turn, turn.reask, undefined, (what) =>
       say(language, "notApprovedYet", { what }),
     );
+    if (again) return again;
+  }
+  if (turn.redecline) {
+    const again = declineAgain(turn, turn.redecline);
     if (again) return again;
   }
   const later = askedLater(turn);
@@ -204,7 +213,7 @@ export function asksAfter(
     ({ connection, op }) => !was.proposals.has(keyOf(connection, op)),
   );
   const again = waiting.some(({ connection, op }) =>
-    turn.reask?.some(
+    [...(turn.reask ?? []), ...(turn.redecline ? [turn.redecline] : [])].some(
       (ref) =>
         originOf({ url: ref.company }) === originOf(connection) &&
         ref.proposal === op.operation_id &&
@@ -596,9 +605,15 @@ async function answerOpen(
     return undefined;
   }
   // An answer that doesn't say which: asked again, naming each option.
+  // A question with one button has no "which": it is asked again as it
+  // was, its own words and button.
   if ("unclear" in answer) {
-    const again = askAgain(turn, asked, said, (options) =>
-      options.length ? say(language, "whichOption", { options }) : undefined,
+    const again = askAgain(turn, asked, said, (options, question) =>
+      options.length > 1
+        ? say(language, "whichOption", { options })
+        : options.length
+          ? question
+          : undefined,
     );
     return again ? { answered: again } : undefined;
   }
@@ -608,6 +623,9 @@ async function answerOpen(
   // approval asked so is asked about again once the message is answered,
   // so nothing can pass for it meanwhile.
   if (DECISIVE.has(option.means) && asks(written)) {
+    // A message that waited for this answer goes on with this one.
+    const held = heldFor(run, open);
+    if (held) goOnWith(turn, held, written, said);
     if (option.means === "approve" && option.proposal) {
       turn.reask = [option.proposal];
       return { answered: undefined };
@@ -649,16 +667,18 @@ async function answerWith(
   if ("approve" in open && proposal) {
     if (means === "approve" && besides) {
       // Approved while asking for more: nothing is approved, the rest is
-      // asked, and the terms are asked about again after its answer.
+      // asked, after any message that waited for this answer, and the
+      // terms are asked about again after its answer.
       turn.reask = [proposal];
-      turn.asked = besides;
-      turn.typed = said;
+      goOnWith(turn, held, besides, said);
       return done(undefined);
     }
     // One of several the question named: never decided on words alone.
     // It is asked about once more, alone, its terms shown, and a message
     // that waited goes on waiting.
     const several = open.approve.length > 1;
+    if (several && besides && means === "decline")
+      return done(declineLater(turn, proposal, besides, said, held));
     if (several && held) turn.askedAgain = true;
     if (means === "approve") {
       if (several) {
@@ -669,10 +689,13 @@ async function answerWith(
         await decide(turn, caller, proposal, "approve", said, true, held),
       );
     }
-    if (besides || several)
-      return done(askDecline(turn, proposal, said, besides));
+    if (several) return done(askDecline(turn, proposal, said));
+    // A decline goes ahead, with words besides or not: declining moves
+    // nothing. What else the words ask for is the turn's request after
+    // it, after any message that waited for this answer.
+    const then = [held, besides].filter(Boolean).join("\n") || undefined;
     return done(
-      await decide(turn, caller, proposal, "decline", said, true, held),
+      await decide(turn, caller, proposal, "decline", said, true, then),
     );
   }
   if ("correction" in open && proposal) {
@@ -784,7 +807,8 @@ async function answerWith(
  * on a proposal that waits: never acted on, only asked about once. An
  * approval shows the terms, with their card, and asks (`approvalAgain`);
  * one that asks for more besides, or asks whether to, asks that, then
- * about the terms; a decline asks whether to decline them (`askDecline`);
+ * about the terms; a decline asks whether to decline them (`askDecline`),
+ * and one that asks for more besides asks that, then whether to decline;
  * an approval that doesn't say which shows every one that waits. A yes or
  * a no to the model's own last words is the model's to read.
  */
@@ -815,7 +839,11 @@ function unasked(
   }
   if (asks(written)) return undefined;
   if (means === "decline")
-    return { answered: askDecline(turn, proposal, said, besides) };
+    return {
+      answered: besides
+        ? declineLater(turn, proposal, besides, said)
+        : askDecline(turn, proposal, said),
+    };
   if (means !== "approve") return undefined;
   if (besides) {
     turn.reask = [proposal];
@@ -825,6 +853,40 @@ function unasked(
   }
   const question = approvalAgain(turn, [proposal], said);
   return question ? { answered: askedReply(turn, question) } : undefined;
+}
+
+/**
+ * A decline the words can't carry out alone (no question asked about it,
+ * or one of several), with another request besides: nothing is declined,
+ * the request is the turn's, after any message that waited for the answer
+ * (`held`), and Iris asks once whether to decline after its answer
+ * (`HeldTurn.redecline`), as an approval asked so is.
+ */
+function declineLater(
+  turn: HeldTurn,
+  proposal: ProposalRef,
+  besides: string,
+  said: string,
+  held?: string,
+): Answered {
+  turn.redecline = proposal;
+  goOnWith(turn, held, besides, said);
+  return undefined;
+}
+
+/**
+ * The turn goes on with what else the User's words ask for (`rest`),
+ * after the message of theirs that waited for this answer (`heldFor`),
+ * if one did: Iris said she would go on with it, and none is dropped.
+ */
+function goOnWith(
+  turn: HeldTurn,
+  held: string | undefined,
+  rest: string,
+  said: string,
+) {
+  turn.asked = held ? `${held}\n${rest}` : rest;
+  turn.typed = said;
 }
 
 /**

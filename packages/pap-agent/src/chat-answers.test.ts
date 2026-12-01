@@ -681,45 +681,183 @@ describe("a decline typed while a proposal waits", () => {
     );
   });
 
-  it("asks once on a decline that asks for more besides, and declines first, then asks the rest, on a yes", async () => {
+  it.each([
+    [
+      "en",
+      "Declined. I sent no approval to Juniper Market, and nothing was done.",
+    ],
+    [
+      "es",
+      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+    ],
+    [
+      "ca",
+      "Rebutjat. No he enviat cap aprovació a Juniper Market i no s'ha fet res.",
+    ],
+    [
+      "fr",
+      "Refusé. Je n'ai envoyé aucune approbation à Juniper Market, et rien n'a été fait.",
+    ],
+  ] as const)(
+    "(%s) declines at once on a decline with words besides, and asks the rest after it: declining moves nothing",
+    async (language, declined) => {
+      const op = weekly();
+      const run = { ...conversation([shop, "Juniper Market", op]), language };
+      asked(run);
+      const was = before(run);
+      const { turn, answered } = await answer(
+        run,
+        "alpha, beta gamma",
+        picks("decline", "alpha", { besides: "beta gamma" }),
+      );
+      // No question whether it declines: declined, as its button does.
+      expect(answered).toBeUndefined();
+      expect(acted).toHaveBeenCalledTimes(1);
+      expect(acted.mock.calls[0]![2]).toEqual({
+        action: "decline",
+        company: shop,
+        id: "op_day",
+        revision: "d1",
+        input: "typed",
+      });
+      expect(op.state).toBe("declined");
+      // The rest is the turn's request, after the line about the decline.
+      expect(turn.asked).toBe("beta gamma");
+      expect(turn.typed).toBeNull();
+      expect(turn.scope.did.before).toBe(declined);
+      // Nothing waits, so nothing is asked after the answer.
+      expect(
+        askAfter(turn, was, [{ connection: run.connections[0]! }]),
+      ).toBeUndefined();
+    },
+  );
+
+  it("declines at once with words besides after the question was asked again, and goes on with every message that waited", async () => {
+    const op = weekly();
+    const run = conversation([shop, "Juniper Market", op]);
+    asked(run);
+    await answer(run, "alpha", null);
+    expect(run.waiting).toBe("alpha");
+    const { turn } = await answer(
+      run,
+      "beta, gamma delta",
+      picks("decline", "beta", { besides: "gamma delta" }),
+    );
+    expect(op.state).toBe("declined");
+    expect(turn.asked).toBe("alpha\ngamma delta");
+  });
+
+  it.each<[string, () => Run, Script]>([
+    [
+      "an approval with words besides",
+      () => conversation([food, "Lantern Noodle Bar", order()]),
+      picks("approve", "beta", { besides: "gamma delta" }),
+    ],
+    [
+      "a decline of one of several with words besides",
+      () =>
+        conversation(
+          [food, "Lantern Noodle Bar", order()],
+          [bank, "Harborline Bank", transfer()],
+        ),
+      picks("decline", "beta", { about: "$500.00", besides: "gamma delta" }),
+    ],
+  ])(
+    "goes on with every message that waited for the question on %s, then asks about the terms again",
+    async (_, make, script) => {
+      const run = make();
+      asked(run);
+      // Iris couldn't read the first message, and promised to go on with it.
+      await answer(run, "alpha", null);
+      expect(run.waiting).toBe("alpha");
+      const was = before(run);
+      const { turn, answered } = await answer(run, "beta, gamma delta", script);
+      expect(acted).not.toHaveBeenCalled();
+      expect(answered).toBeUndefined();
+      // Nothing dropped: the message that waited, then the rest.
+      expect(turn.asked).toBe("alpha\ngamma delta");
+      expect(turn.typed).toBe("beta, gamma delta");
+      // The terms are asked about again after the answer.
+      expect(
+        askAfter(turn, was, [{ connection: run.connections.at(-1)! }]),
+      ).toBeDefined();
+    },
+  );
+
+  it("goes on with a message that waited for the question when the answer asks", async () => {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    asked(run);
+    await answer(run, "alpha", null);
+    const { turn, answered } = await answer(
+      run,
+      "beta?",
+      picks("approve", "beta"),
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(answered).toBeUndefined();
+    expect(turn.asked).toBe("alpha\nbeta?");
+    expect(turn.reask).toEqual([ref(food, order())]);
+  });
+
+  it("with no question open, asks the rest first, then whether to decline, once", async () => {
     const op = weekly();
     const run = spanish(conversation([shop, "Juniper Market", op]));
-    asked(run);
-    const words = "alpha, beta gamma";
-    const first = await answer(
+    const was = before(run);
+    const { turn, answered } = await answer(
       run,
-      words,
+      "alpha, beta gamma",
       picks("decline", "alpha", { besides: "beta gamma" }),
     );
     expect(acted).not.toHaveBeenCalled();
-    expect(textOf(first.answered)).toBe(
-      "Entiendo que rechazas el cambio en Juniper Market y que quieres otra cosa: «beta gamma». ¿Es así?",
+    expect(answered).toBeUndefined();
+    expect(turn.asked).toBe("beta gamma");
+    expect(turn.typed).toBe("alpha, beta gamma");
+    // After its answer: whether to decline it, in plain words, with a
+    // decline and a wait button. Nothing restates the rest.
+    const again = askAfter(turn, was, [{ connection: run.connections[0]! }]);
+    expect(again?.text).toBe(
+      "Aún no he rechazado nada. ¿Rechazo el cambio en Juniper Market, que sigue esperando tu aprobación?",
     );
-    // Declined, then the request goes on.
+    expect(again?.choices.map((c) => c.answer)).toEqual([
+      { decline: ref(shop, op) },
+      { wait: ref(shop, op) },
+    ]);
+    expect(run.asking).toEqual({ correction: { approve: ref(shop, op) } });
+    // A yes to that declines it.
+    await answer(run, "delta", picks("decline", "delta"));
+    expect(acted.mock.calls[0]![2]).toMatchObject({
+      action: "decline",
+      id: "op_day",
+    });
+  });
+
+  it("asks the rest first, then whether to decline, for one of several the question named", async () => {
+    const run = conversation(
+      [food, "Lantern Noodle Bar", order()],
+      [bank, "Harborline Bank", transfer()],
+    );
+    asked(run);
+    const was = before(run);
     const { turn, answered } = await answer(
       run,
-      "delta",
-      picks("decline", "delta"),
+      "alpha, beta gamma",
+      picks("decline", "alpha", { about: "$500.00", besides: "beta gamma" }),
     );
+    expect(acted).not.toHaveBeenCalled();
     expect(answered).toBeUndefined();
-    expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
-    expect(op.state).toBe("declined");
     expect(turn.asked).toBe("beta gamma");
-    expect(turn.typed).toBeNull();
-    expect(turn.scope.did.before).toBe(
-      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
-    );
+    const again = askAfter(turn, was, [{ connection: run.connections[1]! }]);
+    expect(again?.text).toMatch(/^I haven't declined anything yet\./);
+    expect(run.asking).toEqual({
+      correction: { approve: ref(bank, transfer()) },
+    });
   });
 
   it("keeps it on the wait option, and asks about it again", async () => {
     const op = weekly();
     const run = spanish(conversation([shop, "Juniper Market", op]));
-    asked(run);
-    await answer(
-      run,
-      "alpha, beta",
-      picks("decline", "alpha", { besides: "beta" }),
-    );
+    // A decline with no question open: asked once.
+    await answer(run, "alpha", picks("decline", "alpha"));
     const { answered } = await answer(run, "gamma", picks("wait", "gamma"));
     expect(acted).not.toHaveBeenCalled();
     expect(op.state).toBe("proposed");
@@ -733,13 +871,12 @@ describe("a decline typed while a proposal waits", () => {
     const op = weekly();
     const run = conversation([shop, "Juniper Market", op]);
     asked(run);
-    await answer(
+    op.revision = "d2";
+    const { answered } = await answer(
       run,
       "alpha, beta gamma",
       picks("decline", "alpha", { besides: "beta gamma" }),
     );
-    op.revision = "d2";
-    const { answered } = await answer(run, "delta", picks("decline", "delta"));
     expect(acted).not.toHaveBeenCalled();
     expect(op.state).toBe("proposed");
     expect(textOf(answered)).toContain("I haven't asked about “beta gamma”");
@@ -876,13 +1013,13 @@ describe("what a decisive answer that does two things does", () => {
   it("declines with the words said now, not the ones the correction question quoted", async () => {
     const op = weekly();
     const run = conversation([shop, "Juniper Market", op]);
-    asked(run);
-    await answer(
-      run,
-      "alpha, beta gamma",
-      picks("decline", "alpha", { besides: "beta gamma" }),
-    );
-    expect(run.asking).toMatchObject({ correction: { rest: "beta gamma" } });
+    // A correction question that quoted words, as an earlier version of
+    // the agent asked it and kept it.
+    run.asking = { correction: { approve: ref(shop, op), rest: "beta gamma" } };
+    recordAsked(run, run.connections[0], [], {
+      text: "placeholder question",
+      choices: [],
+    });
     const { turn } = await answer(
       run,
       "delta, epsilon zeta",
@@ -1002,6 +1139,67 @@ describe("Iris's other questions, answered by their options", () => {
       expect(JSON.stringify(body)).not.toMatch(/button|botón|botó|bouton/i);
     },
   );
+
+  it.each(["en", "es", "ca", "fr"] as const)(
+    "(%s) asks a question with one button again as it was when the answer doesn't say which: never “which one” of one",
+    async (language) => {
+      const run: Run = {
+        ...conversation(),
+        connections: [connected(bank, "Harborline Bank", "poppy:read")],
+        language,
+      };
+      run.connections[0]!.accountToken = "refresh";
+      // The change permission, asked for a request that waits: one button.
+      const question = signInQuestion(
+        run,
+        run.connections[0]!,
+        "write",
+        [],
+        "placeholder request",
+      );
+      const open: Asking = { signin: { company: bank, access: "write" } };
+      run.asking = open;
+      recordAsked(run, run.connections[0], [bank], question);
+      expect(question.choices).toHaveLength(1);
+      const { answered } = await answer(
+        run,
+        "alpha",
+        () => readingAnswer({ answer: { unclear: true } }),
+        open,
+      );
+      expect(acted).not.toHaveBeenCalled();
+      expect(textOf(answered)).toBe(question.text);
+      expect(bodyOf(answered).choices).toEqual(question.choices);
+      expect(run.asking).toEqual(open);
+      // Its option picked: the permission is asked for, as the button does.
+      await answer(run, "beta", picks("sign_in", "beta"));
+      expect(acted.mock.calls[0]![2]).toEqual({
+        action: "signin",
+        company: bank,
+        access: "write",
+      });
+    },
+  );
+
+  it("tells the reading what a sign-in question asks for: a read-only sign-in or the permission to make changes", () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank", "poppy:read")],
+    };
+    const sent = (access: "read" | "write") =>
+      readingInput(run, { signin: { company: bank, access } }, []).input
+        .question;
+    expect(sent("write")).toMatchObject({
+      kind: "signin",
+      access: "change",
+      options: [{ means: "sign_in" }, { means: "not_now" }],
+    });
+    expect(sent("read")).toMatchObject({ kind: "signin", access: "read" });
+    // Only a sign-in's question says it.
+    expect(
+      readingInput(run, { retry: { asked: "placeholder" } }, []).input.question,
+    ).not.toHaveProperty("access");
+  });
 
   it("signs out only through the sign-out question's option, and asks again when it can't tell", async () => {
     const run: Run = {

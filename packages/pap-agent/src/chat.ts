@@ -74,6 +74,7 @@ import { keepLines } from "./inspector-log";
 import { companyCatalog, type CatalogCompany } from "./company-catalog";
 import {
   hintFor,
+  isLanguage,
   languageHint,
   languageNote,
   languageOf,
@@ -82,7 +83,7 @@ import {
 import {
   READING_ASK,
   readingInput,
-  readMessage,
+  startReading,
   type Reading,
 } from "./message-reading";
 import { noAnswer } from "./no-answer";
@@ -567,12 +568,16 @@ async function reply(
     if (reading) {
       let taken: Promise<Reading | null> | undefined;
       turn.read = () =>
-        (taken ??= reading.answer.then((read) => {
+        (taken ??= reading.answer.then(async (read) => {
           // The conversation's language, for the agent's own lines, once
           // the reading names one of the four; any other, or none, keeps
-          // the one before.
-          if (read?.language && read.language !== "other")
-            run.language = read.language;
+          // the one before. In a conversation with no language yet, a
+          // reading that came too late to decide anything is waited for
+          // a little longer for its language alone
+          // (`READING_ASK.languageWait`, `readTyped`): every line of the
+          // agent's is said after this. Once it has one, never longer.
+          const language = read ? read.language : await reading.language;
+          if (language && language !== "other") run.language = language;
           turn.reading = read;
           noteKind(run, messageKind(turn));
           languages();
@@ -953,23 +958,27 @@ function readTyped(
   model: Pick<HeldTurn, "provider" | "modelConfig">,
 ) {
   const { input, ids, options } = readingInput(run, open, catalog);
-  return {
-    answer: readMessage(
-      (question) =>
-        askModel(
-          modelProvider(model.provider),
-          question,
-          model.modelConfig,
-          READING_ASK,
-        ),
-      written,
-      input,
-      ids,
-      READING_ASK.timeout,
-      options,
-    ),
-    listed: ids.size > 0,
-  };
+  // A late reading's language is waited for only while the conversation
+  // has none of its own: once it has one, a reading that doesn't come in
+  // its time leaves it as it is, and the turn waits no longer than that.
+  const languageWait = isLanguage(run.language)
+    ? READING_ASK.timeout
+    : READING_ASK.languageWait;
+  const { reading, language } = startReading(
+    (question) =>
+      askModel(modelProvider(model.provider), question, model.modelConfig, {
+        ...READING_ASK,
+        // The call, a retry of it included, lasts as long as it is
+        // waited for.
+        timeout: languageWait,
+      }),
+    written,
+    input,
+    ids,
+    options,
+    { timeout: READING_ASK.timeout, languageWait },
+  );
+  return { answer: reading, language, listed: ids.size > 0 };
 }
 
 /**
