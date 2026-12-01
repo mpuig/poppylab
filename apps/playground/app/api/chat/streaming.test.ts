@@ -97,7 +97,13 @@ const words = (text: string) =>
 let streams = true;
 const asked: Array<Record<string, unknown>> = [];
 /** Steps a test scripts in place of the products and `written`, one a call. */
-type Step = { text?: string; call?: string; args?: Record<string, unknown> };
+type Step = {
+  text?: string;
+  call?: string;
+  args?: Record<string, unknown>;
+  /** The routing question, answered with the Company that isn't connected. */
+  route?: true;
+};
 let script: Step[] = [];
 /** One scripted step, streamed or whole, with its words and its tool call. */
 function scripted(step: Step, stream: boolean): unknown {
@@ -137,6 +143,14 @@ const binding = {
   run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
     asked.push(input);
     const step = script.shift();
+    if (step?.route) {
+      const messages = input.messages as Array<{ content: string }>;
+      const { companies } = JSON.parse(messages.at(-1)!.content) as {
+        companies: Array<{ origin: string; connected: boolean }>;
+      };
+      const origin = companies.find((c) => !c.connected)!.origin;
+      return scripted({ text: `{"companies": ["${origin}"]}` }, false);
+    }
     if (step) return scripted(step, !!input.stream && streams);
     // The products are read first, and the answer, which quotes their
     // price, is written from them.
@@ -443,6 +457,107 @@ describe("/api/v1, streamed", () => {
     expect(turn.result.messages[0]).not.toHaveProperty("id");
     expect(deltas[0]!.at).toBeLessThan(turn.at - 10 * EVERY);
   });
+});
+
+describe("an offer of a Company the model would have connected, streamed", () => {
+  const send = (text: string) =>
+    V1(
+      new Request(`http://localhost:3000/api/v1/conversations/${id}/messages`, {
+        method: "POST",
+        headers: {
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({
+          text,
+          model: { provider: "free", turnstile: "good" },
+        }),
+      }),
+    );
+  const connect = {
+    call: "connect_company",
+    args: { action: "connect", company: "Lantern Noodle Bar" },
+  };
+  type Message = {
+    from: string;
+    text: string;
+    id?: string;
+    choices?: Array<{ answer: Record<string, unknown> }>;
+  };
+  /** The turn's agent messages, and its deltas, which name only those. */
+  const turnOf = async (message: string) => {
+    const events = await read(await send(message), 0);
+    const turn = events.at(-1) as Event & { result: { messages: Message[] } };
+    expect(turn.type).toBe("turn");
+    const agent = turn.result.messages.filter((m) => m.from === "agent");
+    const deltas = events.filter((e) => e.type === "message.delta") as Array<
+      Event & { message: string; text: string }
+    >;
+    // Nothing streamed is taken back: each delta is an answer's.
+    for (const delta of deltas)
+      expect(agent.map((m) => m.id)).toContain(delta.message);
+    for (const m of agent)
+      expect(
+        deltas
+          .filter((d) => d.message === m.id)
+          .map((d) => d.text)
+          .join(""),
+      ).toBe(m.text);
+    return agent;
+  };
+
+  it.each([
+    [
+      "en",
+      "I would like some ramen for dinner tonight, please",
+      "I didn't connect Lantern Noodle Bar because you didn't ask for it. Shall I connect Lantern Noodle Bar?",
+      "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
+    ],
+    [
+      "es",
+      "quiero ramen esta noche",
+      "No he conectado Lantern Noodle Bar porque no lo pediste. ¿Conecto Lantern Noodle Bar?",
+      "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
+    ],
+  ])(
+    "streams only the offer that takes the place of the model's own (%s)",
+    async (_language, message, prose, offer) => {
+      script = [connect, { route: true }, { text: prose }];
+      const agent = await turnOf(message);
+      expect(agent.map((m) => m.text)).toEqual([offer]);
+      expect(agent[0]!.choices?.map((c) => c.answer)).toEqual([
+        { connect: expect.any(String) },
+      ]);
+    },
+  );
+
+  it.each([
+    [
+      "ca",
+      "vull ramen aquesta nit",
+      "Ara ho miro. ",
+      "Vols que connecti Lantern Noodle Bar?",
+    ],
+    [
+      "fr",
+      "je veux des ramen ce soir",
+      "Je regarde. ",
+      "Je connecte Lantern Noodle Bar ?",
+    ],
+  ])(
+    "keeps words streamed before the offer, and the stream joins to the answer (%s)",
+    async (_language, message, before, after) => {
+      script = [{ text: before, ...connect }, { route: true }, { text: after }];
+      const agent = await turnOf(message);
+      expect(agent).toHaveLength(1);
+      expect(agent[0]!.text.startsWith(before.trim())).toBe(true);
+      expect(agent[0]!.text).toContain(after);
+      expect(agent[0]!.choices?.map((c) => c.answer)).toEqual([
+        { connect: expect.any(String) },
+      ]);
+    },
+  );
 });
 
 describe("the stream's text contract", () => {

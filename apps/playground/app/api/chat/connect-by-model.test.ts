@@ -336,65 +336,120 @@ describe("connecting a Company in the User's own language", () => {
 });
 
 describe("never connecting a Company the User didn't ask for", () => {
+  /** The routing question's answer: Lantern for a request, none otherwise. */
+  const routing = (request: boolean) =>
+    choose.mockImplementation((async (_p: string, q: { prompt: string }) =>
+      request && q.prompt.includes(food)
+        ? `{"companies": ["${food}"]}`
+        : '{"companies": [], "none": true}') as never);
+  /** What Harborline publishes, budgets among it, as the lab's does. */
+  const budgets = (run: Run) => {
+    run.connections[0]!.company!.document.auth = {
+      scopes: {
+        "budgets:read":
+          "See fictional monthly budgets, category limits and simulated spending. Read only; includes personal financial data.",
+      },
+    } as never;
+  };
+
   it.each([
-    [
-      "es",
-      "apunta que este mes quiero gastar como mucho 300 en cenas fuera",
-      "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
-    ],
-    [
-      "en",
-      "keep in mind I'm trying to eat out less this month",
-      "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
-    ],
-    [
-      "ca",
-      "recorda que aquest mes vull gastar menys en sopars fora",
-      "Sembla una gestió de Lantern Noodle Bar. La connecto i continuo amb la teva petició?",
-    ],
-    [
-      "fr",
-      "retiens que je veux dépenser moins en dîners ce mois-ci",
-      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
-    ],
+    ["es", "apunta que este mes quiero gastar como mucho 300 en cenas fuera"],
+    ["en", "keep in mind I'm trying to eat out less this month"],
+    ["ca", "recorda que aquest mes vull gastar menys en sopars fora"],
+    ["fr", "retiens que je veux dépenser moins en dîners ce mois-ci"],
   ])(
-    "stops the model connecting one on a personal note, offers it with the request, and a yes goes on with no second offer (%s)",
-    async (_language, message, offer) => {
+    "stops the model connecting one on a personal note, and offers nothing (%s)",
+    async (_language, message) => {
       const run = await conversation([bank]);
+      routing(false);
       calls([
         "connect_company",
         { action: "connect", company: "Lantern Noodle Bar" },
       ]);
       const turn = await say(message);
       expect(turn.status).toBe(200);
-      // Nothing connected, nothing read there: the model is told so.
+      // Nothing connected, nothing read there, nothing offered.
       expect(results[0]).toMatchObject({ done: "not_connected" });
-      expect((results[0] as { note: string }).note).toMatch(
-        /^Nothing was connected: the user's message doesn't ask for Lantern Noodle Bar\./,
+      expect((results[0] as { note: string }).note).toBe(
+        "Nothing was connected: the user's message doesn't ask for Lantern Noodle Bar. Don't offer it or ask about it; answer what the user said, and never say it is connected.",
       );
       expect(run.connections.map((c) => c.url)).toEqual([bank]);
       expect(
         discover.mock.calls.filter(([url]) => new URL(url).origin === food),
       ).toEqual([]);
-      // Iris offers it, in the User's language, with its button.
-      expect(turn.answer.question).toMatchObject({
+      expect(turn.answer.question).toBeUndefined();
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.asking).toBeUndefined();
+    },
+  );
+
+  it.each([
+    [
+      "es",
+      "quiero pedir ramen para cenar esta noche",
+      "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
+    ],
+    [
+      "en",
+      "I'd like to order ramen for dinner tonight",
+      "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
+    ],
+    [
+      "ca",
+      "vull demanar ramen per sopar aquesta nit",
+      "Sembla una gestió de Lantern Noodle Bar. La connecto i continuo amb la teva petició?",
+    ],
+    [
+      "fr",
+      "je voudrais commander des ramen pour ce soir",
+      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
+    ],
+  ])(
+    "stops the model connecting one for a request, offers it once in Iris's words, and a yes goes on with no second offer (%s)",
+    async (_language, message, offer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      // A model that tries to connect it, and offers it in its own words
+      // as well.
+      model.mockImplementationOnce(
+        async (_provider: string, _turns: unknown, tools: Tools) => {
+          results.push(
+            await tools.connect_company!.execute({
+              action: "connect",
+              company: "Lantern Noodle Bar",
+            }),
+          );
+          return "I didn't connect Lantern Noodle Bar because your message doesn't ask for it. Do you want me to connect Lantern Noodle Bar?";
+        },
+      );
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      // The routing question was asked of the User's words, with Lantern.
+      const [, question] = choose.mock.calls.at(-1)! as unknown as [
+        string,
+        { prompt: string },
+      ];
+      expect(JSON.parse(question.prompt).message).toBe(message);
+      // Iris's offer is the answer, in the User's language, with its
+      // button: the model's own offer goes, and no second one follows.
+      expect(turn.answer).toMatchObject({
         text: offer,
+        mode: "own",
         choices: [{ label: "Lantern Noodle Bar", answer: { connect: food } }],
       });
-      // The model is told the agent is asking, so it offers nothing more.
-      expect((results[0] as { note: string }).note).toContain(
-        "is asking the user itself, right after your answer, whether to connect it and go on with their request. Don't offer it or ask about it yourself",
-      );
-      // The User's request waits with the question.
+      expect(turn.answer.question).toBeUndefined();
+      expect(run.transcript!.at(-1)).toMatchObject({
+        role: "assistant",
+        content: offer,
+        choices: [{ answer: { connect: food } }],
+      });
       expect(run.asking).toEqual({
         connect: { company: food, name: "Lantern Noodle Bar", asked: message },
       });
-      // The User's yes connects it and goes on with the request there,
-      // with no second offer.
       results = [];
-      const yes = await post({
-        answer: turn.answer.question.choices[0].answer,
-      });
+      const yes = await post({ answer: turn.answer.choices[0].answer });
       expect(yes.status).toBe(200);
       expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
       const [, turns] = model.mock.calls.at(-1)! as [
@@ -407,6 +462,256 @@ describe("never connecting a Company the User didn't ask for", () => {
     },
   );
 
+  it("keeps the model's answer when other tools ran, and carries the offer as its choice, asked once", async () => {
+    const run = await conversation([bank]);
+    routing(true);
+    const written =
+      "You have no bills due. Shall I connect Lantern Noodle Bar for the ramen?";
+    model.mockImplementationOnce(
+      async (_provider: string, _turns: unknown, tools: Tools) => {
+        const bills = Object.entries(tools).find(([name]) =>
+          /bills/.test(name),
+        )![1];
+        await bills.execute({});
+        results.push(
+          await tools.connect_company!.execute({
+            action: "connect",
+            company: "Lantern Noodle Bar",
+          }),
+        );
+        return written;
+      },
+    );
+    const turn = await say("anything due? I would like ramen tonight");
+    expect(turn.status).toBe(200);
+    expect(results[0]).toMatchObject({ done: "not_connected" });
+    // The model's words stay, with the offer's button and no second offer.
+    expect(turn.answer.text).toBe(written);
+    expect(turn.answer.question).toBeUndefined();
+    expect(turn.answer.choices).toEqual([
+      { label: "Lantern Noodle Bar", answer: { connect: food } },
+    ]);
+    expect(run.transcript!.at(-1)).toMatchObject({
+      content: written,
+      choices: [{ answer: { connect: food } }],
+    });
+    expect(run.asking).toMatchObject({ connect: { company: food } });
+    // The model was told to ask it once, itself.
+    expect((results[0] as { note: string }).note).toContain(
+      "ask once, in one sentence, whether to connect it",
+    );
+    expect(run.connections.map((c) => c.url)).toEqual([bank]);
+  });
+
+  /** A model that makes these calls, keeps their results, and writes `text`. */
+  const writes = (
+    text: string,
+    ...made: Array<[string, Record<string, unknown>]>
+  ) =>
+    model.mockImplementationOnce(
+      async (_provider: string, _turns: unknown, tools: Tools) => {
+        for (const [name, input] of made)
+          results.push(await tools[name]!.execute(input));
+        return text;
+      },
+    );
+  const lanternCall: [string, Record<string, unknown>] = [
+    "connect_company",
+    { action: "connect", company: "Lantern Noodle Bar" },
+  ];
+
+  it.each([
+    [
+      "en",
+      "I'd like ramen tonight. Also, what did I say about short answers?",
+      "You told me you prefer short answers, so I'll keep them brief.",
+    ],
+    [
+      "es",
+      "quiero ramen esta noche, ¿y qué te dije de las respuestas cortas?",
+      "Me dijiste que prefieres respuestas cortas.",
+    ],
+    [
+      "ca",
+      "vull ramen aquesta nit; què et vaig dir de les respostes curtes?",
+      "Em vas dir que prefereixes respostes curtes.",
+    ],
+    [
+      "fr",
+      "je veux des ramen ce soir ; et les réponses courtes, je t'ai dit quoi ?",
+      "Tu m'as dit que tu préfères des réponses courtes.",
+    ],
+  ])(
+    "keeps a model's answer that says more than the offer, its only tool the refused connection, and carries the offer as its choice (%s)",
+    async (_language, message, answer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes(answer, lanternCall);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(turn.answer.text).toBe(answer);
+      expect(turn.answer.question).toBeUndefined();
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.transcript!.at(-1)).toMatchObject({
+        content: answer,
+        choices: [{ answer: { connect: food } }],
+      });
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+    },
+  );
+
+  it.each([
+    [
+      "en",
+      "I'd like ramen tonight",
+      "Lantern Noodle Bar isn't connected here. Do you also want your balance?",
+    ],
+    [
+      "es",
+      "quiero ramen esta noche",
+      "Lantern Noodle Bar no está conectada aquí. ¿Quieres también tu saldo?",
+    ],
+    [
+      "ca",
+      "vull ramen aquesta nit",
+      "Lantern Noodle Bar no hi és connectada. Vols també el teu saldo?",
+    ],
+    [
+      "fr",
+      "je veux des ramen ce soir",
+      "Lantern Noodle Bar n'est pas connectée ici. Tu veux aussi ton solde ?",
+    ],
+  ])(
+    "keeps a model's answer whose question isn't about the Company offered (%s)",
+    async (_language, message, answer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes(answer, lanternCall);
+      const turn = await say(message);
+      expect(turn.answer.text).toBe(answer);
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+    },
+  );
+
+  it.each([
+    [
+      "en",
+      "what did I tell you about eating out?",
+      "You told me you keep a restaurant budget each month.",
+    ],
+    [
+      "es",
+      "¿qué te dije de comer fuera?",
+      "Me dijiste que tienes un presupuesto para restaurantes cada mes.",
+    ],
+    [
+      "ca",
+      "què et vaig dir de menjar fora?",
+      "Em vas dir que el teu restaurant preferit fa noodles.",
+    ],
+    [
+      "fr",
+      "je t'ai dit quoi sur mes sorties du soir ?",
+      "Tu m'as dit que tu as un budget restaurant chaque mois.",
+    ],
+  ])(
+    "keeps a model's answer that only uses a word for the offered Company's kind, with the offer as its button (%s)",
+    async (_language, message, answer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      // The refused connection is the model's only tool call.
+      writes(answer, lanternCall);
+      const turn = await say(message);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(turn.answer.text).toBe(answer);
+      expect(turn.answer.question).toBeUndefined();
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.transcript!.at(-1)).toMatchObject({
+        content: answer,
+        choices: [{ answer: { connect: food } }],
+      });
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+    },
+  );
+
+  it.each([
+    ["en", "I'd like ramen tonight, and how much is in checking?"],
+    ["es", "quiero ramen esta noche, ¿y cuánto hay en la corriente?"],
+    ["ca", "vull ramen aquesta nit, i quant tinc al compte corrent?"],
+    ["fr", "je veux des ramen ce soir, et combien sur le compte courant ?"],
+  ])(
+    "asks one question per answer: a sign-in the turn needs comes first and the offer is dropped, the same for the page, the transcript and a reload (%s)",
+    async (_language, message) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes(
+        "Shall I connect Lantern Noodle Bar for the ramen? A restaurant can wait. You need to sign in at the bank first.",
+        lanternCall,
+        ["ask_user_for_access", { need: "sign_in" }],
+      );
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results).toHaveLength(2);
+      // The model's own offer goes with Iris's: what else it said stays.
+      expect(turn.answer.text).toBe(
+        "A restaurant can wait. You need to sign in at the bank first.",
+      );
+      // The sign-in is the question; no offer's button anywhere.
+      expect(turn.answer.question).toBeDefined();
+      expect(JSON.stringify(turn.answer.question)).not.toContain(food);
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.asking).toMatchObject({ signin: { company: bank } });
+      expect(JSON.stringify(run.transcript)).not.toContain(
+        `"connect":"${food}"`,
+      );
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    },
+  );
+
+  it.each([
+    ["en", "I'd like ramen tonight; I'm done with the bank in here"],
+    ["es", "quiero ramen esta noche; ya no necesito el banco aquí"],
+    ["ca", "vull ramen aquesta nit; ja no em cal el banc aquí"],
+    ["fr", "je veux des ramen ce soir ; je n'ai plus besoin de la banque ici"],
+  ])(
+    "shows the removal the model asked for as the one question after an offer, with its words and buttons (%s)",
+    async (_language, message) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes("Okay.", lanternCall, [
+        "connect_company",
+        { action: "remove", company: "Harborline Bank" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results).toHaveLength(2);
+      expect(results[1]).toMatchObject({ done: "removal_waits_for_the_user" });
+      // The removal's question, shown and recorded, with its buttons.
+      expect(turn.answer.question.text).toMatch(/Harborline Bank/);
+      expect(
+        turn.answer.question.choices.map(
+          (c: { answer: Record<string, unknown> }) => Object.keys(c.answer)[0],
+        ),
+      ).toEqual(["remove", "keep"]);
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.transcript!.at(-1)).toMatchObject({
+        content: turn.answer.question.text,
+        choices: turn.answer.question.choices,
+      });
+      expect(run.removing).toBeDefined();
+      expect(run.asking).toBeUndefined();
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    },
+  );
+
   it("connects one the User asks for in their own words", async () => {
     const run = await conversation([bank]);
     calls(["connect_company", { action: "connect", company: "Lantern" }]);
@@ -415,21 +720,113 @@ describe("never connecting a Company the User didn't ask for", () => {
     expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
   });
 
-  it("offers, before any model, one that only a word for its kind points at", async () => {
-    // The User's note names a restaurant budget, not a restaurant.
-    const run = await conversation([bank]);
-    const turn = await say(
+  it.each([
+    [
+      "es",
       "apunta que mi presupuesto mensual para restaurantes es de 300 dólares",
-    );
-    expect(turn.answer).toMatchObject({
-      text: "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
-      mode: "own",
-      choices: [{ answer: { connect: food } }],
-    });
-    expect(model).not.toHaveBeenCalled();
-    expect(run.connections.map((c) => c.url)).toEqual([bank]);
-    expect(discover).not.toHaveBeenCalled();
-  });
+    ],
+    [
+      "es",
+      "¿cuál era mi presupuesto de restaurantes que te dije al principio?",
+    ],
+    ["en", "note that my restaurant budget is 250 a month"],
+    ["ca", "quin era el meu pressupost per a restaurants?"],
+    ["fr", "c'était combien, mon budget restaurant, déjà ?"],
+  ])(
+    "offers nothing for a note or a question about what was said, with a bank that publishes budgets (%s: %j)",
+    async (_language, message) => {
+      const run = await conversation([bank]);
+      budgets(run);
+      // The routing question, asked of the User's words with the bank and
+      // Lantern, says it is the bank's; the turn's model would connect
+      // Lantern all the same.
+      choose.mockResolvedValue(`{"companies": ["${bank}"]}`);
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      const prompts = (
+        choose.mock.calls as unknown as Array<[string, { prompt: string }]>
+      ).map(([, q]) => JSON.parse(q.prompt));
+      expect(prompts.length).toBeGreaterThan(0);
+      for (const prompt of prompts) {
+        expect(prompt.message).toBe(message);
+        expect(
+          prompt.companies.map((c: { origin: string }) => c.origin),
+        ).toEqual([bank, food]);
+      }
+      expect(model).toHaveBeenCalled();
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(turn.answer.question).toBeUndefined();
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.asking).toBeUndefined();
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(
+        discover.mock.calls.filter(([url]) => new URL(url).origin === food),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["en", "pay for a ramen dinner order tonight"],
+    ["es", "paga un pedido de ramen para cenar esta noche"],
+    ["ca", "paga una comanda de ramen per sopar aquesta nit"],
+    ["fr", "paie une commande de ramen pour ce soir"],
+  ])(
+    "offers one for a request whose everyday words a connected Company shares, on the routing question's word (%s)",
+    async (_language, message) => {
+      // The bank publishes payments and orders' words; the request is for
+      // a restaurant all the same.
+      const run = await conversation([bank]);
+      budgets(run);
+      run.connections[0]!.company!.document.apis![0]!.description =
+        "Balances, payments to existing recipients, transfers and order history of card payments.";
+      routing(true);
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+      expect(
+        JSON.stringify(turn.answer.choices ?? turn.answer.question?.choices),
+      ).toContain(food);
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    },
+  );
+
+  it.each([
+    ["es", "pídeme algo de cenar en un restaurante esta noche"],
+    ["en", "get me dinner from a restaurant tonight"],
+    ["ca", "demana'm el sopar d'un restaurant per aquesta nit"],
+    ["fr", "commande-moi à dîner dans un restaurant ce soir"],
+  ])(
+    "offers, before any model, one a word for its kind points at, for a request nothing connected fits (%s)",
+    async (_language, message) => {
+      const run = await conversation([bank]);
+      budgets(run);
+      routing(true);
+      const turn = await say(message);
+      expect(turn.answer).toMatchObject({
+        mode: "own",
+        choices: [{ answer: { connect: food } }],
+      });
+      expect(turn.answer.text).toMatch(/Lantern Noodle Bar/);
+      expect(model).not.toHaveBeenCalled();
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(discover).not.toHaveBeenCalled();
+      // No answer from the routing question: nothing offered, the bank's
+      // turn answers it.
+      choose.mockReset().mockRejectedValue(new Error("down"));
+      const again = await say(message);
+      expect(again.answer.choices).toBeUndefined();
+      expect(model).toHaveBeenCalled();
+    },
+  );
 });
 
 describe("connecting one more Company than a conversation holds, in any language", () => {

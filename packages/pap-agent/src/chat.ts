@@ -17,7 +17,12 @@ import {
   type TurnStream,
 } from "./answer-stream";
 import { withoutTerms } from "./approval-question";
-import { answerQuestion, askAfter, withoutModel } from "./chat-answers";
+import {
+  answerQuestion,
+  askAfter,
+  asksAfter,
+  withoutModel,
+} from "./chat-answers";
 import {
   answerWithState,
   askAboutBrought,
@@ -112,6 +117,8 @@ import {
   wouldSummarize,
 } from "./session-memory";
 import { spokenText } from "./spoken";
+import { sentencesOf } from "./sentences";
+import { pointsAt, type Nameable } from "./company-names";
 import {
   accountsIn,
   beginTurn,
@@ -120,6 +127,7 @@ import {
   recordAsked,
   recordDirect,
   recordOwn,
+  offerChoices,
   recordOwnTurn,
   recordTurn,
   shownTranscript,
@@ -517,7 +525,6 @@ async function reply(
       message,
       // The User's own words, typed: never a button's label.
       ...(pressed || direct ? {} : { written: request.written }),
-      ...(open ? { questionOpen: true } : {}),
       ...(latest ? { latest } : {}),
       asked: message,
       typed: undefined,
@@ -595,15 +602,17 @@ async function reply(
     if (direct) return await directReply(turn, connection, direct, shown);
     // A model's answer keeps what each tool it called answered.
     const {
-      text: modelText,
+      text: written,
       raw,
       read,
       forgot,
+      called,
     }: {
       text: string;
       raw: unknown;
       read?: Read;
       forgot?: Forgot;
+      called?: ReadonlySet<string>;
     } = turn.provider === "demo"
       ? await demoReply(turn, connection, tools)
       : await modelReply(
@@ -621,6 +630,27 @@ async function reply(
     // What the model would have declined: declined only in place of new
     // terms this turn brought for the same change, else asked about.
     const withdraw = await afterDeclines(turn, caller, use.lines);
+    // Iris's offer of a Company the model would have connected is asked
+    // only when nothing else is: a question about the Companies, new
+    // terms, terms to withdraw, a sign-in or an invitation comes first,
+    // and the offer can come in a later turn. Asked, it is the turn's one
+    // offer: in place of the model's words when they add nothing to it
+    // (`offerAlone`), else as those words' choice, never a second
+    // question after them.
+    const asksFirst =
+      !!use.question ||
+      asksAfter(turn, scope.before!, [{ connection }], withdraw);
+    const replaced =
+      !!use.offer &&
+      !asksFirst &&
+      offerAlone(use, called ?? new Set(), written);
+    // When another question comes first, the model's own words about the
+    // offer go with it: the button that answers them isn't there.
+    const modelText = replaced
+      ? use.offer!.text
+      : use.offer && asksFirst && !use.streamed
+        ? withoutOffer(written, use.offer.company)
+        : written;
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
     // The agent's question about the proposals this turn brought says
@@ -673,6 +703,13 @@ async function reply(
     if (asked) recordAsked(run, undefined, [], asked);
     const question =
       asked ?? askAfter(turn, scope.before!, [{ connection }], withdraw);
+    // The offer, when nothing else asks: its open question, and its button
+    // with the answer, for a reload and `/api/v1` as for the page.
+    const offer = !question ? use.offer : undefined;
+    if (offer) {
+      run.asking = { connect: offer.asking };
+      offerChoices(run, text, offer.choices);
+    }
     // The turn ended with an answer though the access went during it: what
     // the page showed with the account goes all the same, this turn too.
     const lost = lostAccess(run, connection, scope.knewLost);
@@ -683,6 +720,7 @@ async function reply(
         // The conversation's language, for the page's own lines in it.
         language: languageOf(run),
         ...(question ? { question } : {}),
+        ...(offer ? { choices: offer.choices } : {}),
         ...(exact !== undefined ? { data: exact } : {}),
         trace,
         // A Company the model connected has its own lines, under its name.
@@ -943,8 +981,16 @@ async function modelReply(
   connects: boolean,
   /** A question of Iris's was open when the message came. */
   questionOpen: boolean,
-): Promise<{ text: string; raw: unknown; read: Read; forgot: Forgot }> {
+): Promise<{
+  text: string;
+  raw: unknown;
+  read: Read;
+  forgot: Forgot;
+  /** The tools the model called, by name. */
+  called: ReadonlySet<string>;
+}> {
   const { scope, conversation: run } = turn;
+  const called = new Set<string>();
   const companies = connects ? use : undefined;
   const companyName = connection.company!.document.organization.name;
   scope.stage = "provider";
@@ -992,7 +1038,16 @@ async function modelReply(
   let wrote = false;
   const stream = turn.stream;
   // Each sentence checked for an amount with no source before it is sent.
-  const checked = stream ? check.streamed((s) => stream.text(s)) : undefined;
+  // Once Iris offers a Company the model would have connected, the rest
+  // of its words wait for the answer: the offer may take their place, and
+  // a stream never says what the answer won't (`offerAlone`).
+  const checked = stream
+    ? check.streamed((s) => {
+        if (use.offer) return;
+        use.streamed = true;
+        stream.text(s);
+      })
+    : undefined;
   const onText = checked
     ? (piece: string) => {
         wrote = true;
@@ -1072,7 +1127,7 @@ async function modelReply(
         // "Data".
         check.tools(
           watched(
-            {
+            named(called, {
               ...recorded,
               ...(companies
                 ? { connect_company: companiesTool(turn, companies) }
@@ -1087,7 +1142,7 @@ async function modelReply(
               ...(signsIn(connection)
                 ? { ask_user_for_access: needTool(connection) }
                 : {}),
-            },
+            }),
             ran,
           ),
         ),
@@ -1119,7 +1174,74 @@ async function modelReply(
     raw: answered.length ? answered : undefined,
     read,
     forgot,
+    called,
   };
+}
+
+/**
+ * The sentences of the model's words that are about the Company offered:
+ * those that say its name, as the catalog gives it (in full, or by the
+ * words it begins with). A word for its kind ("restaurant") or one word of
+ * its name ("noodle") is no mention: an answer about a restaurant budget
+ * isn't about Lantern Noodle Bar.
+ */
+const aboutOffer = (sentence: string, company: Nameable) =>
+  pointsAt(sentence, company) === "name";
+
+/** The model's sentences, each with its space, and the words in it. */
+const sentencesIn = (written: string) =>
+  sentencesOf(written).filter((s) => s.trim());
+
+/**
+ * Whether the model's words add nothing to Iris's offer, so the offer can
+ * take their place: the refused connection was all the model did (no
+ * other tool, no other change to the Companies), none of its words were
+ * streamed before the offer, and each of its sentences is about the
+ * Company offered (`aboutOffer`). An answer from memory, a question about
+ * something else, or anything more keeps its words, and the offer is
+ * their choice.
+ */
+function offerAlone(
+  use: CompaniesUse,
+  called: ReadonlySet<string>,
+  written: string,
+) {
+  const offer = use.offer;
+  if (!offer || use.acted || use.streamed) return false;
+  if ([...called].some((name) => name !== "connect_company")) return false;
+  const sentences = sentencesIn(written);
+  return sentences.every((sentence) => aboutOffer(sentence, offer.company));
+}
+
+/**
+ * The model's words without its sentences about the Company offered, by
+ * the same reading as `offerAlone`; all of them when nothing else is left.
+ */
+function withoutOffer(written: string, company: Nameable) {
+  const kept = sentencesIn(written)
+    .filter((sentence) => !aboutOffer(sentence, company))
+    .join("")
+    .trim();
+  return kept || written;
+}
+
+/** The tools, each noting its name in `called` when the model calls it. */
+function named<T extends { execute: (...args: never[]) => unknown }>(
+  called: Set<string>,
+  tools: Record<string, T>,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(tools).map(([name, tool]) => [
+      name,
+      {
+        ...tool,
+        execute: (...args: never[]) => {
+          called.add(name);
+          return tool.execute(...args);
+        },
+      },
+    ]),
+  );
 }
 
 /** The changes whose terms a model read this turn (`operationTermsTool`). */

@@ -1614,6 +1614,8 @@ describe("what the playground reports showed, typed without buttons", () => {
     const run = await conversation([]);
     const message =
       "mañna no estare en casa, puedes mover la compra al sabado?";
+    // The routing question says the request is for it.
+    choose.mockResolvedValueOnce(shop);
     const offer = await say(message, modelled);
     expect(offer.answer.text).toBe(
       "Parece una gestión de Juniper Market. ¿La conecto y sigo con tu petición?",

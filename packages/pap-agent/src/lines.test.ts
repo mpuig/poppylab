@@ -47,10 +47,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { ...lantern, goOn: false },
     { ...lantern, goOn: true },
   ],
-  accessAsk: [
-    { ...lantern, scopes: ["fdx:TRANSACTIONS"] },
-    { ...lantern, scopes: ["orders:read", "menu:read"], request: "my orders" },
-  ],
+  accessAsk: [lantern, { ...lantern, request: "my orders" }],
   accessAskSpoken: [
     { ...lantern, goOn: false },
     { ...lantern, goOn: true },

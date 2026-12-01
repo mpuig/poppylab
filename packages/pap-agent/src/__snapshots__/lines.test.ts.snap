@@ -4,16 +4,16 @@ exports[`the agent's own lines > are all in every language, as the table shows t
 {
   "accessAsk": [
     {
-      "ca": "Demano a Lantern Noodle Bar accés a fdx:TRANSACTIONS? Es torna a obrir la pàgina de Lantern Noodle Bar, i és només de lectura.",
-      "en": "Ask Lantern Noodle Bar for access to fdx:TRANSACTIONS? Lantern Noodle Bar's page opens again, and it's read only.",
-      "es": "¿Pido a Lantern Noodle Bar acceso a fdx:TRANSACTIONS? Se vuelve a abrir la página de Lantern Noodle Bar, y es solo lectura.",
-      "fr": "Demander à Lantern Noodle Bar l'accès à fdx:TRANSACTIONS ? La page de Lantern Noodle Bar s'ouvre à nouveau, en lecture seule.",
+      "ca": "Demano a Lantern Noodle Bar l'accés que necessita la teva petició? Es torna a obrir la pàgina de Lantern Noodle Bar, i és només de lectura.",
+      "en": "Ask Lantern Noodle Bar for the access your request needs? Lantern Noodle Bar's page opens again, and it's read only.",
+      "es": "¿Pido a Lantern Noodle Bar el acceso que necesita tu petición? Se vuelve a abrir la página de Lantern Noodle Bar, y es solo lectura.",
+      "fr": "Demander à Lantern Noodle Bar l'accès dont votre demande a besoin ? La page de Lantern Noodle Bar s'ouvre à nouveau, en lecture seule.",
     },
     {
-      "ca": "Demano a Lantern Noodle Bar accés a orders:read i menu:read per continuar amb «my orders»? Es torna a obrir la pàgina de Lantern Noodle Bar, i és només de lectura.",
-      "en": "Ask Lantern Noodle Bar for access to orders:read and menu:read to go on with “my orders”? Lantern Noodle Bar's page opens again, and it's read only.",
-      "es": "¿Pido a Lantern Noodle Bar acceso a orders:read y menu:read para seguir con «my orders»? Se vuelve a abrir la página de Lantern Noodle Bar, y es solo lectura.",
-      "fr": "Demander à Lantern Noodle Bar l'accès à orders:read et menu:read pour continuer « my orders » ? La page de Lantern Noodle Bar s'ouvre à nouveau, en lecture seule.",
+      "ca": "Demano a Lantern Noodle Bar l'accés que necessita la teva petició per continuar amb «my orders»? Es torna a obrir la pàgina de Lantern Noodle Bar, i és només de lectura.",
+      "en": "Ask Lantern Noodle Bar for the access your request needs to go on with “my orders”? Lantern Noodle Bar's page opens again, and it's read only.",
+      "es": "¿Pido a Lantern Noodle Bar el acceso que necesita tu petición para seguir con «my orders»? Se vuelve a abrir la página de Lantern Noodle Bar, y es solo lectura.",
+      "fr": "Demander à Lantern Noodle Bar l'accès dont votre demande a besoin pour continuer « my orders » ? La page de Lantern Noodle Bar s'ouvre à nouveau, en lecture seule.",
     },
   ],
   "accessAskSpoken": [

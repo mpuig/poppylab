@@ -469,7 +469,7 @@ describe("what a message is about, against what each Company publishes", () => {
       ).toBe("Northwind Air");
   });
 
-  it("offers the one lab Company a request is about when none is connected", async () => {
+  it("offers the one lab Company a request is about when none is connected, on the routing model's word", async () => {
     const none = conversation([]);
     for (const [message, expected] of [
       [
@@ -479,10 +479,39 @@ describe("what a message is about, against what each Company publishes", () => {
       ["is my flight on time?", "Northwind Air"],
       ["combien coûte la carte de nouilles ?", "Lantern Noodle Bar"],
       ["quant val la factura de la llum?", "Fernwick Power & Light"],
-    ] as const)
+    ] as const) {
+      // Asked with that one alone, and it says the request is for it.
+      const questions: string[] = [];
+      const company = lab.find((c) => c.name === expected)!;
+      expect(
+        said(
+          await turnConnection(none, message, undefined, {
+            catalog: lab,
+            ask: async (q) => {
+              questions.push(q.prompt);
+              return company.url;
+            },
+          }),
+        ),
+      ).toBe(`offer ${expected}`);
+      expect(
+        questions.map((q) =>
+          JSON.parse(q).companies.map((c: { name: string }) => c.name),
+        ),
+      ).toEqual([[expected]]);
+      // A note, or no answer: nothing offered.
+      expect(
+        said(
+          await turnConnection(none, message, undefined, {
+            catalog: lab,
+            ask: async () => '{"companies": [], "none": true}',
+          }),
+        ),
+      ).toBe("none");
       expect(
         said(await turnConnection(none, message, undefined, { catalog: lab })),
-      ).toBe(`offer ${expected}`);
+      ).toBe("ask none: ");
+    }
     // Words several could have, or none's: the User is asked as before.
     for (const message of [
       "when is my next delivery?",
@@ -673,8 +702,9 @@ describe("a lab Company the message names, with one connected", () => {
   it.each([
     ["my balance at Harborline", "connect Harborline Bank"],
     ["ajoute la banque", "connect Harborline Bank"],
-    // Only a word for its kind: offered, and connected on a yes.
-    ["¿Qué tiene el banco para mí?", "offer Harborline Bank"],
+    // Only a word for its kind, and no model's word that it is a request
+    // for it: the connected one's turn.
+    ["¿Qué tiene el banco para mí?", "Lantern Noodle Bar"],
     // The connected one, or both, or none named: the turn is the connected one's.
     ["What's on the menu at Lantern?", "Lantern Noodle Bar"],
     ["pay my Lantern order from Harborline", "Lantern Noodle Bar"],
