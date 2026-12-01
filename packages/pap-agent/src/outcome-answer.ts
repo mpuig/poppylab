@@ -6,7 +6,7 @@
  * waited as done; the state is what was done.
  *
  * Which change a message asks about is the model's word, from the agent's
- * own list (`outcome-question.ts`). The answer is one line, the same for
+ * own list (`message-reading.ts`). The answer is one line, the same for
  * every Company: the change's state, who decided, and, for one that was
  * made, what the approved terms changed (`termDifferences`). An item's
  * name is the Company's, quoted as theirs.

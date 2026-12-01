@@ -150,6 +150,13 @@ export type Shown = {
    * terms were then put to the User (`PROPOSED_THEN`).
    */
   told?: string | undefined;
+  /**
+   * A model's answer said aloud, in the language the reading of the
+   * User's message found for it (`answerLanguage`): kept, since the
+   * conversation's language later says nothing of the language this
+   * answer was in.
+   */
+  spoken?: string | undefined;
 };
 
 /**
@@ -779,6 +786,7 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
       : {}),
   ...(shown.data ? { data: shown.data } : {}),
   ...(shown.turn?.length ? { using: shown.turn.map(originOf) } : {}),
+  ...(shown.spoken !== undefined ? { spoken: shown.spoken } : {}),
 });
 
 /**
@@ -897,7 +905,7 @@ export function recordOwnTurn(
   connection: Connection | undefined,
   said: string,
   answer: string,
-  shown: Pick<Shown, "context" | "typed"> = {},
+  shown: Pick<Shown, "context" | "typed" | "spoken"> = {},
 ) {
   const user = { role: "user" as const, content: said };
   const accounts = turnAccounts(
@@ -912,7 +920,11 @@ export function recordOwnTurn(
     ...(shown.typed === null
       ? []
       : [shown.typed === undefined ? user : { ...user, content: shown.typed }]),
-    { role: "assistant", content: answer },
+    {
+      role: "assistant",
+      content: answer,
+      ...(shown.spoken !== undefined ? { spoken: shown.spoken } : {}),
+    },
   );
   tell(run, undefined, accounts, user, { role: "assistant", content: answer });
 }

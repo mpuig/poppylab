@@ -25,6 +25,7 @@ import { withoutTerms } from "./approval-question";
 import { askAfter } from "./chat-answers";
 import { answerWithState, before, freshProposals } from "./chat-decisions";
 import {
+  answerLanguage,
   companiesNow,
   turnAddressed,
   turnState,
@@ -187,7 +188,7 @@ export async function severalTurn(
           !!terms,
         ),
         // The language the agent's own lines are in.
-        languageNote(conversation, turn.latest),
+        languageNote(turn.reading?.language),
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -290,7 +291,10 @@ function severalAnswer(
   const content = parts.flatMap((part) =>
     part.shown.map((entry) => ({ ...entry, company: part.ref.origin })),
   );
+  // Said in the language the answer is in, and kept with it.
+  const spoken = spokenText(text, answerLanguage(turn));
   recordTurn(conversation, at, turn.asked, text, {
+    spoken,
     company: content,
     steps,
     turn: parts.map((part) => part.connection),
@@ -327,7 +331,7 @@ function severalAnswer(
   return json(
     {
       text,
-      spoken: spokenText(text, languageOf(conversation)),
+      spoken,
       language: languageOf(conversation),
       ...(question ? { question } : {}),
       ...(exact !== undefined ? { data: exact } : {}),

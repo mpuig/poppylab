@@ -2,12 +2,9 @@ import { describe, expect, it } from "vitest";
 import { typedAnswer } from "./company-commands";
 import { DEMO_EXAMPLES } from "./demo-examples";
 import {
-  acknowledgement,
   approvalUnasked,
   readApproval,
   SAYS_YES,
-  saysOutcome,
-  tryAgain,
   yesOrNo,
   type Named,
 } from "./typed-answers";
@@ -176,21 +173,6 @@ describe("readApproval", () => {
   });
 });
 
-describe("tryAgain", () => {
-  it.each([
-    "try again",
-    "Try again.",
-    "please try again",
-    "retry",
-    "again",
-    "try that again",
-  ])("reads %j", (text) => expect(tryAgain(text)).toBe(true));
-  it.each(["try again with the bank", "again, but for Lantern", "yes"])(
-    "leaves %j",
-    (text) => expect(tryAgain(text)).toBe(false),
-  );
-});
-
 describe("answers in Spanish, Catalan and French", () => {
   it.each([
     // Spanish
@@ -307,47 +289,6 @@ describe("answers in Spanish, Catalan and French", () => {
     // Removal's verbs answer that question alone.
     expect(yesOrNo("quítala", Object.values(SAYS_YES).flat())).toBeUndefined();
   });
-
-  it.each([
-    "inténtalo de nuevo",
-    "otra vez",
-    "torna-ho a provar",
-    "un altre cop",
-    "réessaie",
-    "encore une fois",
-  ])("reads %j as try again", (text) => expect(tryAgain(text)).toBe(true));
-});
-
-describe("saysOutcome", () => {
-  it.each([
-    ["It was done", "done"],
-    ["Yes, it was done.", "done"],
-    ["I checked, it went through", "done"],
-    ["it wasn't done", "not_done"],
-    ["No, it didn't happen", "not_done"],
-    ["Sí, se hizo", "done"],
-    ["Ya está hecho", "done"],
-    ["No, no se hizo", "not_done"],
-    ["Es va fer", "done"],
-    ["Sí, s'ha fet", "done"],
-    ["No es va fer", "not_done"],
-    ["C'est fait", "done"],
-    ["Non, ça n'a pas été fait", "not_done"],
-    ["Ce n'est pas fait", "not_done"],
-  ])("reads %j as %s", (text, outcome) => {
-    expect(saysOutcome(text)).toBe(outcome);
-  });
-
-  it.each([
-    "yes",
-    "no",
-    "done with my orders, what else is there?",
-    "was it done?",
-    "make sure it was done before Friday",
-    "it was done".repeat(20),
-  ])("reads nothing in %j", (text) => {
-    expect(saysOutcome(text)).toBeUndefined();
-  });
 });
 
 describe("a yes or no with words around it", () => {
@@ -378,30 +319,6 @@ describe("a yes or no with words around it", () => {
     "yes as soon as you check the fee",
   ])("leaves %j as a message", (text) => {
     expect(yesOrNo(text, SAYS_YES.signin)).toBeUndefined();
-  });
-});
-
-describe("acknowledgement", () => {
-  it.each([
-    ["ok", "ok"],
-    ["vale", "ok"],
-    ["Perfecto.", "ok"],
-    ["got it, thanks", "thanks"],
-    ["gracias", "thanks"],
-    ["moltes gràcies!", "thanks"],
-    ["merci beaucoup", "thanks"],
-    ["d'accord, merci", "thanks"],
-    ["genial", "ok"],
-  ] as const)("reads %j", (text, kind) => {
-    expect(acknowledgement(text)).toBe(kind);
-  });
-  it.each([
-    "ok, show me my orders",
-    "gracias, ¿y mi saldo?",
-    "no",
-    "perfecto, cámbialo al sábado",
-  ])("leaves %j as a message", (text) => {
-    expect(acknowledgement(text)).toBeUndefined();
   });
 });
 
@@ -651,9 +568,8 @@ describe("what a typed decision never is (security review of #37)", () => {
   });
 
   it.each(["ok?", "vale?", "bien?", "gracias?", "perfect?"])(
-    "never acknowledges, or says yes, with a question: %j",
+    "never says yes with a question: %j",
     (text) => {
-      expect(acknowledgement(text)).toBeUndefined();
       expect(yesOrNo(text)).toBeUndefined();
     },
   );

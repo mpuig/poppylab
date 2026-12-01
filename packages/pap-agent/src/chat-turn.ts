@@ -10,6 +10,7 @@ import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
 import { languageOf, type Language } from "./language";
+import { readLanguage, type Reading } from "./message-reading";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -118,10 +119,12 @@ export type HeldTurn = {
    */
   written?: string;
   /**
-   * The language the User's message this turn reads clearly as, when it
-   * does (`noteLanguage`): what the model is told to answer in.
+   * The reading of what the User typed this turn (`message-reading.ts`):
+   * `null` when it was asked and gave no answer, and none when it wasn't
+   * asked (a button, a Direct Conversation, demo mode, or a message the
+   * agent's code answers with no model).
    */
-  latest?: Language;
+  reading?: Reading | null;
   /**
    * The request this turn answers, and what the User typed when that is
    * something else: a Company's name in answer to Iris's question, or
@@ -156,6 +159,22 @@ export type HeldTurn = {
    */
   withdraw?: Array<{ connection: Connection; op: Operation; revision: string }>;
 };
+
+/**
+ * The language the turn's answer is said in (`spokenText`), when it is
+ * known: the conversation's for the demo's rules, which write in it, and
+ * for a turn no reading was asked for (a button's, whose label is in it);
+ * for a model's answer to the User's typed words, the one the reading
+ * found. None when the reading found another, or gave no answer: the
+ * answer's amounts are then left as written.
+ */
+export function answerLanguage(
+  turn: Pick<HeldTurn, "provider" | "reading" | "conversation">,
+): Language | undefined {
+  if (turn.provider === "demo" || turn.reading === undefined)
+    return languageOf(turn.conversation);
+  return readLanguage(turn.reading);
+}
 
 /**
  * What the turn was asked, and of whom, for the tools of each Company it

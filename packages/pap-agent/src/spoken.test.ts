@@ -48,6 +48,7 @@ describe("spokenText", () => {
     expect(
       spokenText(
         "Your order ord_LNB1001 now comes to $88.00, $15.00 more than before.",
+        "en",
       ),
     ).toBe("Your order now comes to 88 dollars, 15 dollars more than before.");
   });
@@ -70,6 +71,7 @@ describe("spokenText", () => {
         "| Checking | $1,204.50 |",
         "- Savings: $300",
       ].join("\n"),
+      "en",
     );
     expect(said).toBe("Balances. Checking holds 1,204 dollars 50.");
     expect(said).not.toMatch(/[|*#`]/);
@@ -126,22 +128,28 @@ describe("amounts in every language's format", () => {
     },
   );
 
-  it("says an answer's amounts in the language the answer is written in", () => {
-    // A Catalan answer in an English conversation, and the other way
-    // round: each language's words for its own numbers, never another's.
+  it("says an answer's amounts in the language it is known to be in, and leaves them as written with none", () => {
+    // The language the text is in, as its caller knows it: each
+    // language's words for its own numbers.
     expect(
-      spokenText("En total, tens 55.345,00 $ entre tots dos comptes.", "en"),
+      spokenText("En total, tens 55.345,00 $ entre tots dos comptes.", "ca"),
     ).toBe("En total, tens 55.345 dòlars entre tots dos comptes.");
     expect(
-      spokenText("You still have $12,345.50 in your checking account.", "es"),
+      spokenText("You still have $12,345.50 in your checking account.", "en"),
     ).toBe("You still have 12,345 dollars 50 in your checking account.");
     expect(
-      spokenText("Il vous reste 1 250,00 € sur votre compte courant.", "ca"),
+      spokenText("Il vous reste 1 250,00 € sur votre compte courant.", "fr"),
     ).toBe(
       `Il vous reste ${spokenAmount(125000, "EUR", "fr")} sur votre compte courant.`,
     );
-    // Words of no language: the conversation's.
-    expect(spokenText("Total: 1.250,00 €.", "es")).toBe("Total: 1.250 euros.");
+    // None known (a language not one of the four, or no reading): the
+    // amounts as written, never another language's words for them.
+    for (const text of [
+      "En total, tens 55.345,00 $ entre tots dos comptes.",
+      "Sie haben noch 12.345,50 $ auf Ihrem Konto.",
+      "Total: 1.250,00 €.",
+    ])
+      expect(spokenText(text)).toBe(text);
   });
 
   it.each([
@@ -186,7 +194,7 @@ describe("amounts in every language's format", () => {
   });
 
   it("says a sign before or after, and a minus wherever it is written", () => {
-    expect(spokenText("Refund: -$6.00, or $-6.00.")).toBe(
+    expect(spokenText("Refund: -$6.00, or $-6.00.", "en")).toBe(
       "Refund: minus 6 dollars, or minus 6 dollars.",
     );
     expect(spokenText("Un cargo de −6,00 € y otro de -1.250,50 €.", "es")).toBe(
@@ -226,9 +234,9 @@ describe("amounts in every language's format", () => {
   );
 
   it("says a code that names another currency than the sign, and nothing twice", () => {
-    expect(spokenText("It costs $5 CAD.")).toBe("It costs 5 CAD.");
+    expect(spokenText("It costs $5 CAD.", "en")).toBe("It costs 5 CAD.");
     // Two amounts, side by side, each with its own currency.
-    expect(spokenText("From $5 to USD 10.")).toBe(
+    expect(spokenText("From $5 to USD 10.", "en")).toBe(
       "From 5 dollars to 10 dollars.",
     );
   });

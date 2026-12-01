@@ -1,6 +1,6 @@
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
-import { runModel } from "@poppy-lab/llm-adapters/server";
+import { askModel, runModel } from "@poppy-lab/llm-adapters/server";
 import { agentName } from "./agent";
 import {
   consentFor,
@@ -37,6 +37,7 @@ import { demoReply } from "./chat-demo";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
 import {
+  answerLanguage,
   companiesNow,
   turnAddressed,
   turnState,
@@ -71,11 +72,17 @@ import {
   type CatalogCompany,
 } from "./company-catalog";
 import {
+  languageHint,
   languageNote,
   languageOf,
-  noteLanguage,
   type Language,
 } from "./language";
+import {
+  READING_ASK,
+  readingInput,
+  readMessage,
+  type Reading,
+} from "./message-reading";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
@@ -108,7 +115,6 @@ import {
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import {
-  asksToForget,
   boundHistory,
   forgetEarlier,
   summaryView,
@@ -421,15 +427,14 @@ async function reply(
     const run = (scope.run = held.run);
     started.summarized = !!summaryView(run);
     turnTag = beginTurn(run);
+    // A conversation with no language of its own yet takes the request's
+    // hint (the page's language or the device's locale) until the
+    // reading of the User's words names one.
+    const hint = languageHint(body.language);
+    if (hint && run.language === undefined) run.language = hint;
     // What the User said: their words, or the label of the button they
     // pressed, which the page showed as their line. The label is worked
     // out again here: nothing a button sends is ever taken as words.
-    // What the User typed, and nothing else, says the language the agent's
-    // own lines are in: never a button's label, a Company's words or a
-    // model's answer. Before the label, which is in that language.
-    const latest = pressed
-      ? undefined
-      : noteLanguage(run, ownWords(run, request.written, catalog));
     const message = pressed
       ? answerLabel(run, pressed, catalog)
       : request.written;
@@ -442,20 +447,18 @@ async function reply(
     // A message that needs no model: an answer to the agent's question,
     // one of its commands or a scripted example (`withoutModel`). It runs
     // as the demo does, and never waits for or mentions the browser check.
-    const forgets = !direct && !pressed && asksToForget(request.written);
     const typedOnly =
       !direct &&
       !pressed &&
-      (forgets ||
-        withoutModel(run, request, open, catalog, (words) => {
-          if (run.removing && typedAnswer(words, run.removing)) return true;
-          if (body.companies !== true) return false;
-          const command = connectCommand(words, {
-            connected: run.connections.map((c) => nameable(c, catalog)),
-            catalog,
-          });
-          return !!command && (!("rest" in command) || !command.rest);
-        }));
+      withoutModel(run, request, open, catalog, (words) => {
+        if (run.removing && typedAnswer(words, run.removing)) return true;
+        if (body.companies !== true) return false;
+        const command = connectCommand(words, {
+          connected: run.connections.map((c) => nameable(c, catalog)),
+          catalog,
+        });
+        return !!command && (!("rest" in command) || !command.rest);
+      });
     // The free model past its checks and limits, or demo mode with Iris's
     // line about why, shown before the answer. Checked only after the
     // conversation's cheap pre-flight guards and only when the request
@@ -513,8 +516,24 @@ async function reply(
         modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
       }
     }
-    // What the turn's streamed sentences are said in.
-    input.stream?.language?.(languageOf(run));
+    // The User's typed words, read once by the selected model, past the
+    // free model's checks: their language, a command, an outcome, a thanks
+    // (`message-reading.ts`). Never for a button, a Direct Conversation or
+    // demo mode, nor on the free model for a message the agent's code
+    // answers with no model (`typedOnly`), which waits for no browser
+    // check.
+    const reading: Reading | null | undefined =
+      !direct && !pressed && provider !== "demo"
+        ? await readTyped(request.written, run, open, catalog, {
+            provider,
+            modelConfig,
+          })
+        : undefined;
+    // The conversation's language, for the agent's own lines, once the
+    // reading names one of the four; any other, or none, keeps the one
+    // before.
+    if (reading?.language && reading.language !== "other")
+      run.language = reading.language;
     const turn: HeldTurn = {
       scope,
       conversation: run,
@@ -525,17 +544,22 @@ async function reply(
       message,
       // The User's own words, typed: never a button's label.
       ...(pressed || direct ? {} : { written: request.written }),
-      ...(latest ? { latest } : {}),
+      ...(reading !== undefined ? { reading } : {}),
       asked: message,
       typed: undefined,
       also: [],
       stream: input.stream,
     };
     heldTurn = turn;
-    // "Olvida lo anterior": the model forgets the conversation so far, its
-    // summary and its turns, whatever question was open. The page still
-    // shows it, and what waits for the User still waits.
-    if (forgets) {
+    // What the turn's sentences are said in: the agent's own lines in the
+    // conversation's language, the answer in its own. After the reading,
+    // before any of them.
+    input.stream?.language?.(languageOf(run), answerLanguage(turn));
+    // The User asks to forget the conversation so far, and no question of
+    // Iris's is open, whose answer the message would be first: the model
+    // forgets its summary and its turns at once. The page still shows
+    // them, and what waits for the User still waits.
+    if (!open && reading?.command === "forget") {
       forgetEarlier(run);
       trace.push(FORGOT_LINE);
       const words = say(languageOf(run), "forgotEarlier");
@@ -575,7 +599,7 @@ async function reply(
     // A question about how one change of the conversation ended: answered
     // from the agent's record, by its code, with no model or Company asked.
     if (!direct) {
-      const told = await outcomeTurn(turn, run.connections);
+      const told = outcomeTurn(turn);
       if (told) return told;
     }
     if (turn.also.length && !direct)
@@ -677,12 +701,15 @@ async function reply(
     // typed request's is, and carries no Company's label.
     const own =
       (!!use.used || !!forgot?.done) && raw === undefined && !shown.length;
+    // Said in the language the answer is in, and kept with it.
+    const spoken = spokenText(text, answerLanguage(turn));
     // The model's context gets the two turns. The page's transcript also
     // keeps what this turn shows, to show it again after a reload.
     if (own)
       recordOwnTurn(run, connection, turn.asked, text, {
         context: scope.context,
         typed: turn.typed,
+        spoken,
       });
     else
       recordTurn(run, connection, turn.asked, text, {
@@ -693,6 +720,7 @@ async function reply(
         context: scope.context,
         typed: turn.typed,
         told,
+        spoken,
       });
     boundHistory(run);
     // The model forgot what came before at the User's word: this turn too.
@@ -716,7 +744,7 @@ async function reply(
     return json(
       {
         text,
-        spoken: spokenText(text, languageOf(run)),
+        spoken,
         // The conversation's language, for the page's own lines in it.
         language: languageOf(run),
         ...(question ? { question } : {}),
@@ -859,38 +887,30 @@ async function reply(
 }
 
 /**
- * The agent's commands as the page spells them out, in English ("connect
- * with Lantern", "sign out of Harborline"): words a person types as the
- * page shows them, whatever language they write in.
+ * The reading of the User's typed message by the turn's model, with the
+ * agent's own data about the conversation and nothing else
+ * (`message-reading.ts`): `null` when no answer came in time.
  */
-const SHOWN_COMMANDS =
-  /\b(?:(?:also\s+)?connect(?:\s+(?:with|to))?|disconnect\s+from|sign\s+(?:in\s+to|out\s+of))\b/gi;
-
-/**
- * The words of the User's message that say which language they write in:
- * all of it but the Companies' names, which are no language's, and the
- * commands as the page spells them. "connect with Fernwick" in a Spanish
- * conversation keeps Iris's lines in Spanish; "conecta Lantern" in an
- * English one is Spanish.
- */
-function ownWords(
-  run: Run,
+function readTyped(
   written: string,
+  run: Run,
+  open: Run["asking"],
   catalog: readonly CatalogCompany[],
+  model: Pick<HeldTurn, "provider" | "modelConfig">,
 ) {
-  const names = [
-    ...catalog.flatMap((c) => [c.name, c.alias ?? ""]),
-    ...run.connections.map((c) => nameable(c, catalog).name),
-  ]
-    // Each word of a name stands for it too ("connect with Fernwick").
-    .flatMap((name) => name.split(/[^\p{L}\p{N}]+/u))
-    .filter((word) => word.length > 2)
-    .sort((x, y) => y.length - x.length)
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const without = names.length
-    ? written.replace(new RegExp(`\\b(?:${names.join("|")})\\b`, "gi"), " ")
-    : written;
-  return without.replace(SHOWN_COMMANDS, " ");
+  const { input, ids } = readingInput(run, open, catalog);
+  return readMessage(
+    (question) =>
+      askModel(
+        modelProvider(model.provider),
+        question,
+        model.modelConfig,
+        READING_ASK,
+      ),
+    written,
+    input,
+    ids,
+  );
 }
 
 /**
@@ -1105,7 +1125,7 @@ async function modelReply(
           profile: companyProfile(connection.company!),
         }),
         operationsNote([connection], Date.now(), !!terms),
-        languageNote(run, turn.latest),
+        languageNote(turn.reading?.language),
       ]
         .filter(Boolean)
         .join("\n\n");

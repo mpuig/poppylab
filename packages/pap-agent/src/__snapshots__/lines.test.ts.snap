@@ -918,22 +918,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Rien n'a changé : Lantern Noodle Bar a refusé l'approbation que je lui ai envoyée pour the $88.00 change at Lantern Noodle Bar.",
     },
   ],
-  "outcomeSaidDone": [
-    {
-      "ca": "Anotat: ho has comprovat i the $88.00 change es va fer. Lantern Noodle Bar no m'ho ha confirmat, així que ho guardo com a paraula teva, i no tornaré a enviar aquesta aprovació.",
-      "en": "Noted: you checked and the $88.00 change was done. Lantern Noodle Bar didn't confirm it to me, so I've kept it as your word, and I won't send that approval again.",
-      "es": "Anotado: lo has comprobado y the $88.00 change se hizo. Lantern Noodle Bar no me lo ha confirmado, así que lo guardo como tu palabra, y no volveré a enviar esa aprobación.",
-      "fr": "C'est noté : vous avez vérifié et the $88.00 change a été fait. Lantern Noodle Bar ne me l'a pas confirmé, je le garde donc comme votre parole, et je ne renverrai pas cette approbation.",
-    },
-  ],
-  "outcomeSaidNotDone": [
-    {
-      "ca": "Anotat: ho has comprovat i the $88.00 change no es va fer. No tornaré a enviar aquesta aprovació; torna a demanar el canvi a Lantern Noodle Bar si encara el vols.",
-      "en": "Noted: you checked and the $88.00 change wasn't done. I won't send that approval again; ask Lantern Noodle Bar for the change again if you still want it.",
-      "es": "Anotado: lo has comprobado y the $88.00 change no se hizo. No volveré a enviar esa aprobación; vuelve a pedir el cambio a Lantern Noodle Bar si todavía lo quieres.",
-      "fr": "C'est noté : vous avez vérifié et the $88.00 change n'a pas été fait. Je ne renverrai pas cette approbation ; redemandez la modification à Lantern Noodle Bar si vous la voulez toujours.",
-    },
-  ],
   "outcomeUncertain": [
     {
       "ca": "No sé si the $88.00 change at Lantern Noodle Bar s'ha fet: la teva aprovació es va enviar i no va arribar cap resposta. Comprova-ho amb Lantern Noodle Bar i digues-me si s'ha fet.",
@@ -1490,20 +1474,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Which one do you mean: Lantern Noodle Bar or Harborline Bank?",
       "es": "¿Cuál quieres decir: Lantern Noodle Bar o Harborline Bank?",
       "fr": "Laquelle voulez-vous dire : Lantern Noodle Bar ou Harborline Bank ?",
-    },
-  ],
-  "whichOutcome": [
-    {
-      "ca": "Hi ha 2 aprovacions sense resultat conegut: the $88.00 change i the $25.00 transfer. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
-      "en": "2 approvals have no known outcome yet: the $88.00 change and the $25.00 transfer. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
-      "es": "Hay 2 aprobaciones sin resultado conocido: the $88.00 change y the $25.00 transfer. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
-      "fr": "2 approbations n'ont pas encore de résultat connu : the $88.00 change et the $25.00 transfer. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
-    },
-    {
-      "ca": "Hi ha 5 aprovacions sense resultat conegut: the $88.00 change, the $25.00 transfer, x i 2 més. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?",
-      "en": "5 approvals have no known outcome yet: the $88.00 change, the $25.00 transfer, x and 2 more. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?",
-      "es": "Hay 5 aprobaciones sin resultado conocido: the $88.00 change, the $25.00 transfer, x y 2 más. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?",
-      "fr": "5 approbations n'ont pas encore de résultat connu : the $88.00 change, the $25.00 transfer, x et 2 autres. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?",
     },
   ],
   "whichSignIn": [

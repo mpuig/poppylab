@@ -26,6 +26,7 @@ describe("a turn's answer as it is written", () => {
   it("sends the model's sentences as they end, each with its spoken form", () => {
     const sent: MessageDelta[] = [];
     const said = answerStream((delta) => sent.push(delta));
+    said.stream.language("en", "en");
     said.stream.text("Your total is $88");
     expect(sent).toEqual([]);
     said.stream.text(".00. It was ");
@@ -93,10 +94,29 @@ describe("a turn's answer as it is written", () => {
     expect(sent.map((d) => ids.indexOf(d.message))).toEqual([0, 1, 1, 2, 2]);
   });
 
-  it("says each sentence's amounts in the conversation's language, and never ends one inside a number", () => {
+  it("says the agent's own lines in the conversation's language, and an answer in another as written", () => {
+    // The reading found a language not one of the four: the model's words
+    // keep their amounts as written, and the agent's line is in the
+    // conversation's language. No sentence mixes them.
     const sent: MessageDelta[] = [];
     const said = answerStream((delta) => sent.push(delta));
     said.stream.language("es");
+    said.stream.line("Te quedan 12,50 €.");
+    said.stream.text("Sie haben noch 12,50 €. ");
+    said.finish([
+      { from: "agent", text: "Te quedan 12,50 €." },
+      { from: "agent", text: "Sie haben noch 12,50 €." },
+    ]);
+    expect(sent.map((d) => d.spoken)).toEqual([
+      "Te quedan 12 euros con 50.",
+      "Sie haben noch 12,50 €.",
+    ]);
+  });
+
+  it("says each sentence's amounts in the conversation's language, and never ends one inside a number", () => {
+    const sent: MessageDelta[] = [];
+    const said = answerStream((delta) => sent.push(delta));
+    said.stream.language("es", "es");
     for (const piece of [
       "Tienes un saldo disponible de 12.",
       "345,00 USD. Te quedarían 12.161,22",

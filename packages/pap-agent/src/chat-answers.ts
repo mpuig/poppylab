@@ -38,14 +38,7 @@ import { say } from "./lines";
 import type { Connection, Operation, Run } from "./runtime";
 import { pointsBack } from "./routing";
 import { recordAsked, recordOwn } from "./transcript";
-import {
-  acknowledgement,
-  SAYS_CONNECT,
-  SAYS_YES,
-  saysOutcome,
-  tryAgain,
-  yesOrNo,
-} from "./typed-answers";
+import { SAYS_CONNECT, SAYS_YES, yesOrNo } from "./typed-answers";
 import type { Caller } from "./web";
 import {
   askApproval,
@@ -59,7 +52,6 @@ import {
   waitingProposals,
   type Before,
 } from "./chat-decisions";
-import { settleInWords, unknownOutcomes } from "./chat-outcomes";
 import {
   askNeed,
   dropResume,
@@ -271,23 +263,16 @@ export async function answerQuestion(
   }
   const answered = await answerOpen(turn, request, open, caller, said);
   if (answered || turn.asked !== message) return answered;
-  // "It was done", "it wasn't done": what the User found out about an
-  // approval whose outcome is unknown (Operations v3 §7). Only with no
-  // question of the agent's open: a reply is its question's first ("done"
-  // to a sign-in is about the sign-in), and settling an outcome can't be
-  // taken back. The card's buttons say it with no question about which.
-  const outcome = open ? undefined : saysOutcome(written);
-  if (outcome && unknownOutcomes(run).length)
-    return settleInWords(turn, caller, outcome, said);
   // A decision in so many words on a proposal that waits, with no
   // question about it open, or a bare yes after words that asked
   // nothing: read the same way, before any model. An approval read so is
   // only asked about, once, naming the terms (`onDecision`).
   const read = typedDecision(run, undefined, written, turn.catalog);
   if (read) return onDecision(turn, caller, read, said);
-  // "ok", "gracias": with nothing waiting and no question just asked,
-  // nothing for a model to do.
-  const thanks = acknowledged(run, open, written);
+  // A message that only acknowledges or thanks, as the reading found it,
+  // with nothing waiting and no question just asked: nothing for a model
+  // to do. With no reading (no model), it goes on as any message.
+  const thanks = acknowledged(run, open, turn.reading?.only_acknowledges);
   if (thanks)
     return says(
       turn,
@@ -299,17 +284,21 @@ export async function answerQuestion(
 }
 
 /**
- * "ok", "thanks", with no question open, nothing waiting for the User
- * and no question in the agent's last words: the kind of
- * acknowledgement, or nothing.
+ * An acknowledgement the reading found (`only_acknowledges`), with no
+ * question open, nothing waiting for the User and no question in the
+ * agent's last words: its kind, or nothing.
  */
-function acknowledged(run: Run, open: Asking | undefined, written: string) {
-  if (open || waitingProposals(run).length) return undefined;
+function acknowledged(
+  run: Run,
+  open: Asking | undefined,
+  read: "ok" | "thanks" | null | undefined,
+) {
+  if (!read || open || waitingProposals(run).length) return undefined;
   if (run.connections.some((c) => c.resume)) return undefined;
-  // A question anywhere in the agent's last words ("¿Lo miro? Dime cuál.")
-  // is answered by the model, which asked it.
+  // A question anywhere in the agent's last words is answered by the
+  // model, which asked it.
   if (endedAsking(run)) return undefined;
-  return acknowledgement(written);
+  return read;
 }
 
 /** The User's words as an answer to the agent's open question, if they are one. */
@@ -436,7 +425,9 @@ async function answerOpen(
     return undefined;
   }
   if (open && "retry" in open) {
-    if (!tryAgain(written)) return undefined;
+    // "Try again", as the reading of the User's words found it: the
+    // request that failed is asked again.
+    if (turn.reading?.command !== "try_again") return undefined;
     turn.asked = open.retry.asked;
     turn.typed = said;
     const company = open.retry.company;
@@ -569,6 +560,5 @@ export function withoutModel(
       return true;
   }
   if (decided(typedDecision(run, undefined, written, catalog))) return true;
-  if (acknowledged(run, open, written)) return true;
   return commands(written);
 }
