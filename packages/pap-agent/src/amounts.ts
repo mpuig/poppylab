@@ -31,10 +31,12 @@ import type { Language } from "./language";
 /**
  * Currency signs, and three capital letters a currency code could be. The
  * dollar sign with "US" beside it, as French and other languages write the
- * US dollar ("12,50 $ US", "US$ 12.50", "12 $US"), is one sign: a format,
- * like a code, so it is read whole and stands for USD.
+ * US dollar ("12,50 $ US", "US$ 12.50", "$US12.50"), is one sign: a
+ * format, like a code, so it is read whole and stands for USD. Structural
+ * only: "US" written right beside a dollar sign is read as part of it even
+ * where it names the country, a trade-off kept for a rule with no words.
  */
-const SIGN = String.raw`(?:(?<!\p{L})US\$|\$\s?US(?![\p{L}\p{N}])|[$€£¥₹])`;
+const SIGN = String.raw`(?:(?<!\p{L})US\$|\$\s?US(?!\p{L})|[$€£¥₹])`;
 const CODE = String.raw`\b[A-Z]{3}\b`;
 /** Digits with thousands separators, or without, and up to two decimals. */
 const GROUPED = String.raw`\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?:[.,]\d{1,2})?`;

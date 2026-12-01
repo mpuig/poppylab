@@ -41,7 +41,7 @@ describe("money amounts in an answer", () => {
 
   it("read a dollar sign with US beside it whole, as the US dollar, before or after the number", () => {
     const text =
-      "Il reste 12 345,00 $ US, 5,00 $US et US$ 7.25; $ US 8 or US$-1.50, not $5 USA.";
+      "Il reste 12 345,00 $ US, 5,00 $US et US$ 7.25; $ US 8, $US12.50 or US$-1.50, not $5 USA.";
     expect(
       writtenAmounts(text).map(({ index, end, currency, minus, value }) => [
         text.slice(index, end),
@@ -54,6 +54,7 @@ describe("money amounts in an answer", () => {
       ["5,00 $US", "USD", false, 500],
       ["US$ 7.25", "USD", false, 725],
       ["$ US 8", "USD", false, 800],
+      ["$US12.50", "USD", false, 1250],
       ["US$-1.50", "USD", true, 150],
       // Letters after "US" make another word: the sign alone.
       ["$5", "USD", false, 500],

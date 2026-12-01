@@ -243,6 +243,7 @@ describe("amounts in every language's format", () => {
         "12,345.50 US$",
         "$ US 12 345,50",
         "$US 12.345,50",
+        "$US12.345,50",
         "US$ 12,345.50",
         "US$12,345.50",
       ])
