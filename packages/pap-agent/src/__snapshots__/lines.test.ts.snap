@@ -338,14 +338,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Vous avez 5 conversations en cours ou en train de commencer, et aucune ne peut encore se terminer, je n'en ai donc pas commencé de nouvelle. Réessayez dans un instant.",
     },
   ],
-  "correctionAsk": [
-    {
-      "ca": "Entenc que rebutges the $88.00 change at Lantern Noodle Bar i que vols una altra cosa: «only this week». És així?",
-      "en": "I take it you're declining the $88.00 change at Lantern Noodle Bar and asking for something else: “only this week”. Is that right?",
-      "es": "Entiendo que rechazas the $88.00 change at Lantern Noodle Bar y que quieres otra cosa: «only this week». ¿Es así?",
-      "fr": "Je comprends que vous refusez the $88.00 change at Lantern Noodle Bar et que vous demandez autre chose : « only this week ». C'est bien ça ?",
-    },
-  ],
   "correctionKept": [
     {
       "ca": "D'acord, no he rebutjat res: the $88.00 change at Lantern Noodle Bar encara espera.",

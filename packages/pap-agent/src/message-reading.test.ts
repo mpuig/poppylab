@@ -351,6 +351,16 @@ describe("what the reading is sent", () => {
     );
     expect(system).toMatch(/^[\x20-\x7e]+$/);
   });
+
+  it("says, in English, that words besides are only another request, never ones about the same answer", () => {
+    const { system } = readingQuestion(
+      readingInput(conversation([]), undefined, [], now).input,
+      "x",
+    );
+    expect(system).toContain(
+      "besides: another request the message makes beyond its answer, copied exactly from the message; never words that restate, soften or give a reason for that same answer.",
+    );
+  });
 });
 
 describe("the reading's answer, read strictly", () => {

@@ -327,18 +327,16 @@ export function approvalAgain(
 }
 
 /**
- * Asks once whether to decline a proposal the User's words decline when
- * Iris didn't ask about it, or decline while asking for something else
- * (`rest`): a choice to decline it and one to leave it waiting. A yes
- * declines it, as the User's own decline, and goes on with `rest`.
+ * The question whether to decline a proposal: its words, a choice to
+ * decline it and one to leave it waiting. Recorded, and kept open (`Asking`'s
+ * `correction`). A yes declines it, as the User's own decline.
  */
-export function askDecline(
-  turn: HeldTurn,
+function declineQuestion(
+  run: Run,
   ref: ProposalRef,
-  said: string,
-  rest?: string,
-): Answered {
-  const run = turn.conversation;
+  catalog: readonly Nameable[],
+  said?: string,
+): Question {
   const connection = connectionAt(run, ref.company);
   const op = connection?.operations?.[ref.proposal];
   const name = connection
@@ -348,21 +346,46 @@ export function askDecline(
   const what = op
     ? proposalName(op, name, language)
     : say(language, "proposalAt", { name });
-  const text = rest
-    ? say(language, "correctionAsk", { what, request: rest })
-    : say(language, "declineAsk", { what });
+  const text = say(language, "declineAsk", { what });
   const choices = [
-    choice(run, { decline: ref }, turn.catalog),
-    choice(run, { wait: ref }, turn.catalog),
+    choice(run, { decline: ref }, catalog),
+    choice(run, { wait: ref }, catalog),
   ];
-  run.asking = { correction: { approve: ref, ...(rest ? { rest } : {}) } };
+  run.asking = { correction: { approve: ref } };
   recordAsked(
     run,
     connection,
     connection && op ? accountsOf(connection, op) : [],
-    { said, text, choices },
+    { ...(said !== undefined ? { said } : {}), text, choices },
   );
-  return { reply: ownAnswer(turn, text, choices) };
+  return { text, spoken: spokenText(text, language), choices };
+}
+
+/**
+ * Asks once whether to decline a proposal the User's words decline when
+ * the words alone can't: Iris didn't ask about it, or it was one of
+ * several her question named.
+ */
+export function askDecline(
+  turn: HeldTurn,
+  ref: ProposalRef,
+  said: string,
+): Answered {
+  const question = declineQuestion(turn.conversation, ref, turn.catalog, said);
+  return { reply: ownAnswer(turn, question.text, question.choices) };
+}
+
+/**
+ * Asks whether to decline a proposal the User's words declined while
+ * asking for more (`HeldTurn.redecline`), once that is answered: only
+ * while it still waits at the revision they declined.
+ */
+export function declineAgain(
+  turn: HeldTurn,
+  ref: ProposalRef,
+): Question | undefined {
+  if (!waitingAtRef(turn.conversation, ref)) return undefined;
+  return declineQuestion(turn.conversation, ref, turn.catalog);
 }
 
 /** A question asked as a turn's own answer, with its cards. */

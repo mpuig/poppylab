@@ -190,6 +190,14 @@ export type HeldTurn = {
    */
   reask?: ProposalRef[];
   /**
+   * A proposal the User's words declined while asking for more besides,
+   * when the words alone can't decline it (no question of Iris's asked
+   * about it, or it was one of several): nothing is declined, the rest is
+   * asked, and Iris asks once whether to decline it after its answer
+   * (`askAfter`).
+   */
+  redecline?: ProposalRef;
+  /**
    * Iris asked its open question again: it stays open, and the request
    * or removal it waits on stays with it.
    */
