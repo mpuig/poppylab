@@ -140,6 +140,29 @@ export function askNeed(
   /** What `asked` is: the User's request, or an answer or a command. */
   kind: ReadKind = "request",
 ): Question | undefined {
+  const made = needQuestion(run, connection, need, catalog, asked, named, kind);
+  if (!made) return undefined;
+  recordAsked(run, connection, made.accounts, {
+    ...(said ? { said } : {}),
+    ...made.question,
+  });
+  return made.question;
+}
+
+/**
+ * The same, kept and asked but not yet recorded: the question, and the
+ * accounts it goes with, for a caller that records it after the turn's
+ * answer (`ask_account`, `chat-sign-in.ts`).
+ */
+export function needQuestion(
+  run: Run,
+  connection: Connection,
+  need: Need,
+  catalog: readonly Nameable[],
+  asked: string | undefined,
+  named?: { access: "read" | "write"; scopes?: string[] },
+  kind: ReadKind = "request",
+): { question: Question; accounts: string[] } | undefined {
   const consent = named ?? consentFor(connection, need);
   if (!consent) return undefined;
   // The request waits with this Company, to go on with once it's done.
@@ -163,15 +186,13 @@ export function askNeed(
   };
   // Asked with the account, it goes with the account; asked once the
   // Company no longer takes it, it is said signed out, and stays.
-  recordAsked(
-    run,
-    connection,
-    connection.accountToken && !connection.accountUnavailable
-      ? [originOf(connection)]
-      : [],
-    { ...(said ? { said } : {}), ...question },
-  );
-  return question;
+  return {
+    question,
+    accounts:
+      connection.accountToken && !connection.accountUnavailable
+        ? [originOf(connection)]
+        : [],
+  };
 }
 
 /**

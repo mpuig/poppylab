@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { agentName, DEFAULT_AGENT_NAME } from "./agent";
-import { connectCommand } from "./connect-command";
 import { notSentReply } from "./demo-text";
 import { labCatalogFixture } from "./catalog-fixture";
+import { readingInput, readingQuestion } from "./message-reading";
 import { outcome } from "./operation-presentation";
 import { clearAgentRuntime, runWithAgentRuntime } from "./runtime-config";
 
@@ -23,15 +23,14 @@ it("says what the channel calls its agent, in the agent's own sentences", () => 
     ).toBe(
       "This needs your account at Lantern, and you are not signed in. Mira didn't send this request to the Company, and asks you next to sign in; it can then go on with it.",
     );
-    // Its name before a request changes nothing about it, and another
-    // agent's name is no part of a command.
+    // The reading of the User's message, which finds the agent's commands,
+    // and the routing question are told the agent by its configured name,
+    // never another's.
     const lab = labCatalogFixture("http://localhost:3000");
-    const known = { connected: [], catalog: lab };
-    expect(connectCommand("Mira, connect with Lantern", known)).toMatchObject({
-      verb: "connect",
-      companies: [{ name: "Lantern Noodle Bar" }],
-    });
-    expect(connectCommand("Iris, connect with Lantern", known)).toBeUndefined();
+    const { input } = readingInput({ connections: [] }, undefined, lab);
+    const reading = readingQuestion(input, "placeholder words").system;
+    expect(reading).toContain("to Mira, their personal agent");
+    expect(reading).not.toContain("Iris");
   });
 });
 

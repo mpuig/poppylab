@@ -1,17 +1,18 @@
 /**
  * Sign-in and account words: a sign-in or a sign-out the User asked for,
  * by a button, a yes or the agent's own commands ("sign out of
- * Harborline", "request change permission"), started through the account
- * route's own handler (`actOn`).
+ * Harborline", "request change permission", as the reading of their
+ * message finds them, or as the model asks with `ask_account`), started
+ * through the account route's own handler (`actOn`). A command only ever
+ * asks: the User's answer to the question, or its button, does it.
  */
 import { companyProfile } from "@poppy-lab/pap-core";
 import { actOn } from "./account";
 import { createSignInLink } from "./sign-in-links";
-import type { accountCommand } from "./account-command";
 import { consentFor, signsIn, type Need } from "./account-needs";
 import { canChange, canRequestChanges } from "./account-permissions";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
-import { choice } from "./company-commands";
+import { choice, type Choice } from "./company-commands";
 import {
   companyName,
   companyRef,
@@ -24,16 +25,15 @@ import { languageOf } from "./language";
 import { say } from "./lines";
 import type { Connection } from "./runtime";
 import { recordAsked } from "./transcript";
-import type { Caller } from "./web";
+import type { Caller, Reply } from "./web";
 import {
-  askNeed,
+  needQuestion,
   quoted,
   RESUME_MS,
   says,
   signInAnswer,
   signInQuestion,
   type Answered,
-  type Question,
 } from "./chat-questions";
 
 /**
@@ -230,62 +230,85 @@ export async function signOut(
   });
 }
 
-/** "sign out of Harborline", "sign in to Lantern": the agent asks first. */
-export function accountWords(
+/**
+ * What the User asks of their sign-ins: `signin`, `signout`; `write`,
+ * change permission; `access`, the access a request needs (a sign-in, or
+ * more of it).
+ */
+export type AccountVerb = "signin" | "signout" | "write" | "access";
+
+/**
+ * The agent's words to one of those: a question with its buttons, which
+ * only the User's answer carries out, or a line that says why there is
+ * nothing to ask. `about` is the Company the words are about, and
+ * `accounts` the accounts they are kept with.
+ */
+export type AccountAsk = {
+  text: string;
+  spoken?: string;
+  choices: Choice[];
+  about?: Connection;
+  accounts: string[];
+};
+
+/**
+ * "sign out of Harborline", "sign in to Lantern", "request change
+ * permission", whether typed, as the reading found it, or asked by the
+ * model (`ask_account`): the agent asks first, and never acts on the
+ * words. A sign-out is asked about, with a button for each Company signed
+ * in; a sign-in, change permission or access opens the same question a
+ * tool's need would (`askNeed`). `named` are the connected Companies the
+ * words are about; none for the one there is. The open question is kept
+ * (`Run.asking`); the words are not recorded here.
+ */
+export function accountAsk(
   turn: HeldTurn,
-  command: NonNullable<ReturnType<typeof accountCommand>>,
-  said: string,
-): Answered {
+  verb: AccountVerb,
+  named: readonly Connection[],
+): AccountAsk {
   const run = turn.conversation;
   const catalog = turn.catalog;
   const language = languageOf(run);
-  const named = command.named.flatMap((n) => {
-    const c = connectionAt(run, n.url);
-    return c ? [c] : [];
+  const line = (text: string, about?: Connection): AccountAsk => ({
+    text,
+    choices: [],
+    ...(about ? { about } : {}),
+    accounts: about?.accountToken ? [originOf(about)] : [],
   });
-  if (command.verb === "write" || command.verb === "access")
-    return accessWords(turn, command.verb, named, said);
-  if (command.verb === "signout") {
+  if (verb === "write" || verb === "access")
+    return accessAsk(turn, verb, named);
+  if (verb === "signout") {
     const signedIn = (named.length ? named : run.connections).filter(
       (c) => c.accountToken,
     );
     if (!signedIn.length)
-      return says(
-        turn,
-        undefined,
+      return line(
         named.length
           ? say(language, "notSignedIn", { names: named.map(companyName) })
           : say(language, "notSignedInAnywhere"),
-        said,
       );
     if (signedIn.length > 1) {
-      const question = {
-        text: say(language, "whichSignOut", {
-          names: signedIn.map(companyName),
-        }),
-        spoken: "",
+      const text = say(language, "whichSignOut", {
+        names: signedIn.map(companyName),
+      });
+      run.asking = { signout: signedIn.map(originOf) };
+      return {
+        text,
+        spoken: text,
         choices: signedIn.map((c) =>
           choice(run, { signout: originOf(c) }, catalog),
         ),
+        accounts: [],
       };
-      question.spoken = question.text;
-      run.asking = { signout: signedIn.map(originOf) };
-      recordAsked(run, undefined, [], { said, ...question });
-      return { reply: ownAnswer(turn, question.text, question.choices) };
     }
     const connection = signedIn[0]!;
     const name = companyName(connection);
-    const question = {
+    run.asking = { signout: [originOf(connection)] };
+    return {
       text: say(language, "signOutAsk", { name }),
       spoken: say(language, "signOutAskSpoken", { name }),
       choices: [choice(run, { signout: originOf(connection) }, catalog)],
-    };
-    run.asking = { signout: [originOf(connection)] };
-    recordAsked(run, undefined, [], { said, ...question });
-    return {
-      reply: ownAnswer(turn, question.text, question.choices, {
-        spoken: question.spoken,
-      }),
+      accounts: [],
     };
   }
   // A sign-in: at the Company named, or the one there is to sign in to.
@@ -296,18 +319,15 @@ export function accountWords(
       ? offered.filter((c) => !c.accountToken)
       : offered;
   if (!targets.length)
-    return says(
-      turn,
-      undefined,
+    return line(
       named.length
         ? say(language, "noSignInOffered", { names: named.map(companyName) })
         : run.connections.length
           ? say(language, "nothingToSignIn")
           : say(language, "noCompanyYet"),
-      said,
     );
-  if (targets.length > 1) {
-    const question = {
+  if (targets.length > 1)
+    return {
       text: say(language, "whichSignIn", { names: targets.map(companyName) }),
       choices: targets.map((c) =>
         choice(
@@ -316,10 +336,8 @@ export function accountWords(
           catalog,
         ),
       ),
+      accounts: [],
     };
-    recordAsked(run, undefined, [], { said, ...question });
-    return { reply: ownAnswer(turn, question.text, question.choices) };
-  }
   const connection = targets[0]!;
   const signedIn = !!connection.accountToken && !connection.accountUnavailable;
   const more =
@@ -329,58 +347,81 @@ export function accountWords(
       connection.scopes ?? "",
     );
   if (signedIn && !more)
-    return says(
-      turn,
-      connection,
+    return line(
       say(language, "alreadySignedIn", { name: companyName(connection) }),
-      said,
+      connection,
     );
   const access = more ? "write" : "read";
   const question = signInQuestion(run, connection, access, catalog);
   run.asking = { signin: { company: originOf(connection), access } };
-  recordAsked(run, connection, signedIn ? [originOf(connection)] : [], {
-    said,
-    ...question,
-  });
   return {
-    reply: ownAnswer(turn, question.text, question.choices, {
-      spoken: question.spoken,
-    }),
+    ...question,
+    about: connection,
+    accounts: signedIn ? [originOf(connection)] : [],
   };
 }
 
 /**
- * "request change permission", "pide permiso para hacer cambios", "dame
- * acceso a mis transacciones": the same ask as a tool's need would give
- * (`askNeed`), for the Company the words name or the one there is. A
- * request that waits at a Company for something only the User can do is
- * asked about again, with what it waited for.
+ * The User's own words for one of the agent's account commands, as the
+ * reading found them: Iris's answer to them (`accountAsk`), kept with the
+ * words, as the reply to the turn.
  */
-function accessWords(
+export function accountWords(
+  turn: HeldTurn,
+  verb: AccountVerb,
+  named: readonly Connection[],
+  said: string,
+): { reply: Reply } {
+  const asked = accountAsk(turn, verb, named);
+  recordAsked(turn.conversation, asked.about, asked.accounts, {
+    said,
+    text: asked.text,
+    ...(asked.spoken ? { spoken: asked.spoken } : {}),
+    ...(asked.choices.length ? { choices: asked.choices } : {}),
+  });
+  return {
+    reply: ownAnswer(
+      turn,
+      asked.text,
+      asked.choices,
+      asked.spoken ? { spoken: asked.spoken } : {},
+    ),
+  };
+}
+
+/**
+ * Change permission, or the access a request needs: the same ask as a
+ * tool's need would give (`needQuestion`), for the Company the words name
+ * or the one there is. A request that waits at a Company for something
+ * only the User can do is asked about again, with what it waited for.
+ */
+function accessAsk(
   turn: HeldTurn,
   verb: "write" | "access",
-  named: Connection[],
-  said: string,
-): Answered {
+  named: readonly Connection[],
+): AccountAsk {
   const run = turn.conversation;
   const { catalog } = turn;
   const language = languageOf(run);
-  const reply = (question: Question) => ({
-    reply: ownAnswer(turn, question.text, question.choices, {
-      spoken: question.spoken,
-    }),
+  const asked = (
+    made: ReturnType<typeof needQuestion>,
+    c: Connection,
+  ): AccountAsk | undefined =>
+    made && { ...made.question, about: c, accounts: made.accounts };
+  const line = (text: string, about?: Connection): AccountAsk => ({
+    text,
+    choices: [],
+    ...(about ? { about } : {}),
+    accounts: about?.accountToken ? [originOf(about)] : [],
   });
   const pool = (named.length ? named : run.connections).filter(signsIn);
   if (!pool.length)
-    return says(
-      turn,
-      undefined,
+    return line(
       named.length
         ? say(language, "noSignInOffered", { names: named.map(companyName) })
         : run.connections.length
           ? say(language, "nothingToSignIn")
           : say(language, "noCompanyYet"),
-      said,
     );
   const now = Date.now();
   const waiting = pool.filter(
@@ -398,11 +439,14 @@ function accessWords(
         ? { kind: "again" }
         : { kind: "scopes", scopes: waited.scopes ?? [] };
     if (waited.read) need.read = true;
-    const question = askNeed(run, c, need, catalog, waited.asked, said, {
-      access: waited.access,
-      ...(waited.scopes ? { scopes: waited.scopes } : {}),
-    });
-    if (question) return reply(question);
+    const question = asked(
+      needQuestion(run, c, need, catalog, waited.asked, {
+        access: waited.access,
+        ...(waited.scopes ? { scopes: waited.scopes } : {}),
+      }),
+      c,
+    );
+    if (question) return question;
   }
   const profileOf = (c: Connection) => companyProfile(c.company!);
   const lost = (c: Connection) => !!c.accountToken && !!c.accountUnavailable;
@@ -424,19 +468,17 @@ function accessWords(
   if (!targets.length) {
     const c = pool[0]!;
     const name = companyName(c);
-    return says(
-      turn,
-      c,
+    return line(
       verb === "access"
         ? say(language, "alreadySignedIn", { name })
         : canChange(profileOf(c), c.scopes ?? "")
           ? say(language, "canChangeAlready", { name })
           : say(language, "noChangePermission", { name }),
-      said,
+      c,
     );
   }
-  if (targets.length > 1) {
-    const question = {
+  if (targets.length > 1)
+    return {
       text: say(
         language,
         verb === "write" ? "whichChangePermission" : "whichSignIn",
@@ -449,19 +491,18 @@ function accessWords(
           catalog,
         ),
       ),
+      accounts: [],
     };
-    recordAsked(run, undefined, [], { said, ...question });
-    return { reply: ownAnswer(turn, question.text, question.choices) };
-  }
   const { c, consent } = targets[0]!;
-  const question = askNeed(
-    run,
+  return asked(
+    needQuestion(
+      run,
+      c,
+      lost(c) ? { kind: "again" } : { kind: "scopes", scopes: [] },
+      catalog,
+      undefined,
+      consent,
+    ),
     c,
-    lost(c) ? { kind: "again" } : { kind: "scopes", scopes: [] },
-    catalog,
-    undefined,
-    said,
-    consent,
   )!;
-  return reply(question);
 }

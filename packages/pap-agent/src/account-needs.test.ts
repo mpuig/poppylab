@@ -12,7 +12,6 @@ vi.mock("./deployment", async (actual) => ({
   isAccountCompany: () => true,
 }));
 import { ProtocolError } from "@poppy-lab/pap-client";
-import { accountCommand } from "./account-command";
 import {
   consentFor,
   forgetNeed,
@@ -92,7 +91,7 @@ const runOf = (c: Connection, language: Language): Run => ({
   language,
 });
 
-/** The words for each language: the question, and a request. */
+/** The words of each question, in each language. */
 const WORDS: Record<
   Language,
   {
@@ -100,7 +99,6 @@ const WORDS: Record<
     signIn: RegExp;
     again: RegExp;
     access: RegExp;
-    asks: string[];
   }
 > = {
   en: {
@@ -108,11 +106,6 @@ const WORDS: Record<
     signIn: /^Sign in on .+'s own page to go on with “.+”\?/,
     again: /^.+ no longer takes your sign-in\. Sign in again/,
     access: /^Ask .+ for the access your request needs to go on with “.+”\?/,
-    asks: [
-      "request change permission",
-      "request change permissions please",
-      "give me access to my transactions",
-    ],
   },
   es: {
     write: /^¿Pido a .+ permiso para hacer cambios y seguir con «.+»\?/,
@@ -120,11 +113,6 @@ const WORDS: Record<
     again: /^.+ ya no acepta tu sesión\. ¿Vuelves a iniciar sesión/,
     access:
       /^¿Pido a .+ el acceso que necesita tu petición para seguir con «.+»\?/,
-    asks: [
-      "pide permiso para hacer cambios",
-      "solicita permiso de cambios",
-      "dame acceso a mis transacciones",
-    ],
   },
   ca: {
     write: /^Demano a .+ permís per fer canvis i continuar amb «.+»\?/,
@@ -132,11 +120,6 @@ const WORDS: Record<
     again: /^.+ ja no accepta la teva sessió\. Tornes a iniciar sessió/,
     access:
       /^Demano a .+ l'accés que necessita la teva petició per continuar amb «.+»\?/,
-    asks: [
-      "demana permís per fer canvis",
-      "demanar el permís de canvis",
-      "dona'm accés a les transaccions",
-    ],
   },
   fr: {
     write:
@@ -145,11 +128,6 @@ const WORDS: Record<
     again: /^.+ n'accepte plus votre connexion\. Vous reconnecter/,
     access:
       /^Demander à .+ l'accès dont votre demande a besoin pour continuer « .+ » \?/,
-    asks: [
-      "demande la permission de faire des modifications",
-      "demander l'autorisation de modifier",
-      "donne-moi l'accès à mes transactions",
-    ],
   },
 };
 
@@ -355,8 +333,6 @@ describe("what only the User can do at a Company, as one need", () => {
           { means: "sign_in", companies: [row.company.origin] },
           { means: "not_now", companies: [row.company.origin] },
         ]);
-        for (const words of WORDS[language].asks)
-          expect(accountCommand(words, [])?.verb).toMatch(/^(write|access)$/);
         // Once the consent gives what was missing, the agent asks to go on.
         c.accountToken = "refresh-new";
         delete c.accountUnavailable;
