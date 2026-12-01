@@ -465,7 +465,7 @@ describe("forgetting what came before, on the reading of the User's words", () =
       expect(status).toBe(200);
       // The question was open: the message was its first, and the model's
       // tool forgot, on the reading's word, with no second question.
-      expect(readingSent(readings()[0]!).question).toEqual({ kind });
+      expect(readingSent(readings()[0]!).question?.kind).toBe(kind);
       expect(seen.offered).toBe(true);
       expect(readings()).toHaveLength(1);
       expect(run.summary).toBeUndefined();

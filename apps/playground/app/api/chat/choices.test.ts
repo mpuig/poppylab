@@ -13,6 +13,11 @@ const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
 // The selected model's choice of Company, before the turn: unsure here.
 const choose = vi.hoisted(() => vi.fn());
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it reads nothing.
+ */
+const read = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
   protocolRequest: transport,
@@ -21,7 +26,15 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; the routing question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(question)
+      : choose(provider, question, ...rest),
 }));
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
@@ -45,7 +58,13 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity } from "@poppy-lab/pap-client";
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  answering,
+  connected,
+  discovered,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
@@ -70,9 +89,10 @@ type Choice = { label: string; answer: Record<string, unknown> };
 let count = 0;
 let id = "";
 /** The Company from elsewhere under this name, and Harborline signed in. */
-async function conversation(name: string) {
+async function conversation(name: string, language?: Run["language"]) {
   names[other] = name;
   const run: Run = {
+    ...(language ? { language } : {}),
     protocol: "1.0",
     visitor: "",
     expires: Date.now() + 3600000,
@@ -138,7 +158,13 @@ beforeEach(() => {
     );
   model.mockReset().mockResolvedValue("The products, from the Company.");
   choose.mockReset().mockResolvedValue("unsure");
+  read.mockReset().mockResolvedValue(readingAnswer());
 });
+/** The reading of the next message picks the Company `about` names. */
+const picks = (about: string, because: string) =>
+  read.mockImplementationOnce(async (question: { prompt: string }) =>
+    answering(question, "this_company", because, { about }),
+  );
 
 describe("a button that picks a Company", () => {
   it("carries the Company's origin: a name that reads as a command removes nothing", async () => {
@@ -192,15 +218,18 @@ describe("a button that picks a Company", () => {
     expect(run.history.at(-2)).toMatchObject({
       content: "What are your products?",
     });
-    // Typed in full, each name is its own Company's.
+    // Typed, the Company the reading finds the words pick: the one whose
+    // name another's begins with, or the other.
     await conversation("Harborline");
     await request("What are your products?");
+    picks("other.example", "Harborline");
     expect((await request("Harborline")).answer.from).toEqual({
       origin: other,
       name: "Harborline",
     });
     await conversation("Harborline");
     await request("What are your products?");
+    picks("Harborline Bank", "Harborline Bank");
     expect((await request("Harborline Bank")).answer.from).toEqual(harborline);
   });
 
@@ -219,12 +248,13 @@ describe("a button that picks a Company", () => {
     ]);
   });
 
-  it("asks again when a typed name fits two, and the request still waits", async () => {
+  it("asks again, naming each, when the words don't say which, and the request still waits", async () => {
     const run = await conversation("Harborline Trust");
     await request("What are your products?");
+    read.mockResolvedValueOnce(readingAnswer({ answer: { unclear: true } }));
     const again = await request("Harborline");
     expect(again.answer).toMatchObject({
-      text: "Which one is this for: Harborline Trust or Harborline Bank?",
+      text: "Which one do you mean: “Harborline Trust” or “Harborline Bank”?",
       mode: "own",
       choices: [
         { label: "Harborline Trust", answer: { company: other } },
@@ -233,7 +263,8 @@ describe("a button that picks a Company", () => {
     });
     expect(transport).not.toHaveBeenCalled();
     expect(run.waiting).toBe("What are your products?");
-    // The answer, by button or in full, asks what waited.
+    expect(run.asking).toEqual({ which_company: [other, bank] });
+    // The answer, by button, asks what waited.
     const turn = await pick(again.answer.choices[1]);
     expect(turn.answer.from).toEqual(harborline);
     expect(run.history.at(-2)).toMatchObject({
@@ -243,11 +274,50 @@ describe("a button that picks a Company", () => {
       "What are your products?",
       "Is this for Harborline Trust or Harborline Bank? Nothing in your message says which.",
       "Harborline",
-      "Which one is this for: Harborline Trust or Harborline Bank?",
+      "Which one do you mean: “Harborline Trust” or “Harborline Bank”?",
       "Harborline Bank",
       turn.answer.text,
     ]);
   });
+
+  it.each([
+    ["en", "Is this for Acme Travel or Harborline Bank? "],
+    ["es", "¿Es para Acme Travel o Harborline Bank? "],
+    ["ca", "És per a Acme Travel o Harborline Bank? "],
+    ["fr", "C'est pour Acme Travel ou Harborline Bank ? "],
+  ] as const)(
+    "(%s) is answered by its button, or by the option the reading finds",
+    async (language, asks) => {
+      // By the button.
+      const run = await conversation("Acme Travel", language);
+      const asked = await request("placeholder request");
+      expect(asked.answer.text.startsWith(asks)).toBe(true);
+      expect(run.asking).toEqual({ which_company: [other, bank] });
+      const byButton = await pick(asked.answer.choices[1]);
+      expect(byButton.answer.from).toEqual(harborline);
+      expect(run.history.at(-2)).toMatchObject({
+        content: "placeholder request",
+      });
+      // By the reading's option, the User's words for it typed.
+      const typed = await conversation("Acme Travel", language);
+      await request("placeholder request");
+      picks("Harborline Bank", "alpha");
+      const byWords = await request("alpha");
+      expect(byWords.answer.from).toEqual(harborline);
+      expect(typed.history.at(-2)).toMatchObject({
+        content: "placeholder request",
+      });
+      // The reading was told the question, by the catalog's names or hosts.
+      const sent = JSON.parse(read.mock.calls.at(-1)![0].prompt);
+      expect(sent.question).toEqual({
+        kind: "which_company",
+        options: [
+          { id: "o1", means: "this_company", companies: ["other.example"] },
+          { id: "o2", means: "this_company", companies: ["Harborline Bank"] },
+        ],
+      });
+    },
+  );
 
   it("says so when nothing waits for it, and is refused for a Company that isn't connected", async () => {
     const run = await conversation("Acme Travel");

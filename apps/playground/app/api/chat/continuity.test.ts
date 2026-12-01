@@ -76,8 +76,10 @@ import {
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import {
+  answering,
   connected,
   discovered,
+  optionId,
   READING_INTRO,
   readingAnswer,
   readingSent,
@@ -105,6 +107,18 @@ const about = (
         : {}),
     });
   });
+/**
+ * The reading of the next message: it answers the open question with the
+ * option that means `means`, the whole message being the User's words
+ * for it.
+ */
+const answers = (
+  means: Parameters<typeof answering>[1],
+  more: Parameters<typeof answering>[3] = {},
+) =>
+  read.mockImplementationOnce(async (_p: string, q: { prompt: string }) =>
+    answering(q, means, readingSent(q).message, more),
+  );
 /** What the reading was asked the last time, if it was. */
 const lastReading = () =>
   read.mock.calls.at(-1)?.[1] as { system: string; prompt: string } | undefined;
@@ -304,6 +318,7 @@ describe("a change the User approved in words", () => {
       },
     );
     await say("ponme un helado de matcha en el pedido");
+    answers("approve");
     const approved = await say("sí, apruébalo");
     expect(approved.answer.operations[0]).toMatchObject({
       state: "succeeded",
@@ -376,8 +391,10 @@ describe("a change the User approved in words", () => {
       "ponme un helado de matcha en el pedido y pásalo al domingo a mediodía",
     );
     expect(proposed.answer.question.text).toMatch(/¿Lo apruebo\?$/);
-    // "sí, apruébalo": Iris's code approves it; no model is asked.
+    // "sí, apruébalo", read as the question's approve option: Iris's
+    // code approves it; no model turn is asked.
     const calls = model.mock.calls.length;
+    answers("approve");
     const approved = await say("sí, apruébalo");
     expect(model.mock.calls.length).toBe(calls);
     expect(approved.answer.text).toMatch(/^Hecho\./);
@@ -584,6 +601,7 @@ describe("a change that waits for the User", () => {
       expect(other.answer.text).toBe("There's ramen.");
       // Approved: nothing waits, so nothing is said again or added.
       await proposedAfterWords(c);
+      answers("approve");
       const approved = await say(c.yes);
       expect(approved.answer.operations[0]).toMatchObject({
         state: "succeeded",
@@ -652,7 +670,22 @@ describe("a question about how a change ended", () => {
     // The message and the agent's own list: nothing of the Company's.
     const question = lastReading()!;
     expect(readingSent(question)).toEqual({
-      question: null,
+      // No question open: what the message could decide on what waits.
+      question: {
+        kind: "none",
+        options: [
+          { id: "o1", means: "approve", proposal: "proposal_1" },
+          { id: "o2", means: "decline", proposal: "proposal_1" },
+        ],
+      },
+      proposals: [
+        {
+          id: "proposal_1",
+          kind: "change",
+          amount: "$55.00",
+          company: "Lantern Noodle Bar",
+        },
+      ],
       companies: [{ name: "Lantern Noodle Bar" }],
       outcomes: [
         {
@@ -920,8 +953,14 @@ describe("a question about how a change ended", () => {
     read.mockImplementation(async (_p: string, q: { prompt: string }) => {
       const sent = readingSent(q);
       const from = sent.waiting_request ?? sent.message;
+      // The Company's name answers Iris's question by its option.
+      const picked =
+        sent.question?.kind === "which_company"
+          ? optionId(sent, "this_company", "Lantern")
+          : undefined;
       return readingAnswer({
         language: "es",
+        ...(picked ? { answer: { option: picked } } : {}),
         ...(from.startsWith("placeholder")
           ? {
               outcome: { about: "change_1", kind: "asks", found: null },
@@ -1012,8 +1051,10 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
     expect(model).not.toHaveBeenCalled();
     expect(sentTo(bank)).toEqual([]);
     expect(sentTo(power)).toEqual([]);
-    // "sí": the request that waited, with the reply, at both.
+    // "sí", read as the option to look there too: the request that
+    // waited, with the reply, at both.
     model.mockResolvedValueOnce("Te sobrarían 12.161,22 USD.");
+    answers("look_there_too");
     const yes = await say("sí");
     expect(yes.answer.using.map((c: { name: string }) => c.name)).toEqual([
       "Harborline Bank",
@@ -1059,6 +1100,7 @@ describe("a connect command typed with slips", () => {
     });
     expect(run.connections).toEqual([]);
     expect(discover).not.toHaveBeenCalled();
+    answers("connect");
     const yes = await say("sí");
     expect(yes.answer.text).toMatch(/^He conectado Fernwick Power & Light\./);
     expect(model).not.toHaveBeenCalled();
@@ -1399,8 +1441,10 @@ describe("how many calls of the model a turn makes, and when", () => {
       turn: "answered by the agent's code, no question open",
       origins: [food],
       setUp: waits,
-      // A decision in so many words, still read by the code (PR 2 moves it).
-      message: "reject the pending change",
+      // A decision on the change that waits, as the reading finds it:
+      // asked about by the agent's code, once.
+      message: "placeholder decision",
+      answer: "decline" as const,
       before: { asks: 0, routes: 0, turns: 0 },
       after: { reads: 1, routes: 0, turns: 0 },
     },
@@ -1410,17 +1454,28 @@ describe("how many calls of the model a turn makes, and when", () => {
       setUp: (run: Run) => {
         run.asking = { signout: [food] };
       },
-      message: "no",
+      // The sign-out question's option to stay signed in, as read.
+      message: "placeholder answer",
+      answer: "keep" as const,
       before: { asks: 0, routes: 0, turns: 0 },
       after: { reads: 1, routes: 0, turns: 0 },
     },
-  ])(
+  ] as Array<{
+    turn: string;
+    origins: string[];
+    setUp: (run: Run) => void;
+    message: string;
+    answer?: Parameters<typeof answering>[1];
+    before: object;
+    after: object;
+  }>)(
     "$turn: $after.reads reading, $after.routes routing, $after.turns turn",
-    async ({ origins, setUp, message, after }) => {
+    async ({ origins, setUp, message, answer, after }) => {
       const run = await conversation(...origins);
       setUp(run);
       await seedRun("c".repeat(43), id, run);
       model.mockResolvedValue("The model's answer.");
+      if (answer) answers(answer);
       const { status } = await say(message);
       expect(status).toBe(200);
       expect(counted()).toEqual(after);
@@ -1606,6 +1661,13 @@ describe("a proposal the User's words no longer match", () => {
     "shows every waiting proposal's terms, with its card, when \"%s\" with none open doesn't say which",
     async (yes) => {
       await contradicted(undefined, true);
+      // An approval that doesn't say which, as the reading finds it.
+      read.mockImplementationOnce(async (_p: string, q: { prompt: string }) =>
+        readingAnswer({
+          language: readingSent(q).language_so_far,
+          answer: { unclear: true },
+        }),
+      );
       const asked = await say(yes);
       expect(asked.answer.operations[0].state).toBe("proposed");
       expect(asked.answer.proposals).toEqual(
@@ -1616,6 +1678,7 @@ describe("a proposal the User's words no longer match", () => {
       );
       expect(asked.answer.text).toMatch(/\$500\.00/);
       // Shown now, so a reference to one answers a question that showed it.
+      answers("approve", { about: "Lantern" });
       const picked = await say("la de Lantern");
       expect(picked.answer.operations[0].state).toBe("succeeded");
     },
@@ -1803,6 +1866,8 @@ describe("a proposal the User's words no longer match", () => {
     async (yes) => {
       await askedToWithdraw();
       const calls = model.mock.calls.length;
+      // Read as the question's option to decline them.
+      answers("decline");
       const after = await say(yes);
       expect(model.mock.calls.length).toBe(calls);
       expect(after.answer.operations[0].state).toBe("declined");
@@ -1818,7 +1883,14 @@ describe("a proposal the User's words no longer match", () => {
   });
 
   it.each([
-    ["no", () => say("no")],
+    [
+      "no",
+      () => {
+        // Read as the question's option to leave them waiting.
+        answers("wait");
+        return say("no");
+      },
+    ],
     ["the keep choice", () => press({ wait: bankRef })],
   ])("keeps it waiting on %s, and says so", async (_how, answer) => {
     await askedToWithdraw();
@@ -1847,6 +1919,8 @@ describe("a proposal the User's words no longer match", () => {
     );
     await say("añade dos gyozas de cerdo");
     const calls = model.mock.calls.length;
+    // Read as the approval question's decline option.
+    answers("decline");
     const after = await say("no");
     expect(model.mock.calls.length).toBe(calls);
     expect(after.answer.operations[0].state).toBe("declined");
@@ -1858,6 +1932,8 @@ describe("a proposal the User's words no longer match", () => {
     async (yes) => {
       await contradicted();
       const calls = model.mock.calls.length;
+      // Read as an approval, with no question of Iris's open.
+      answers("approve");
       const asked = await say(yes);
       expect(model.mock.calls.length).toBe(calls);
       expect(asked.answer.mode).toBe("own");
@@ -1866,6 +1942,7 @@ describe("a proposal the User's words no longer match", () => {
         expect.objectContaining(approveButton),
       );
       // A yes to that question is a yes to these terms.
+      answers("approve");
       const approved = await say(yes);
       expect(approved.answer.operations[0].state).toBe("succeeded");
     },
@@ -1873,6 +1950,7 @@ describe("a proposal the User's words no longer match", () => {
 
   it("asks too for an approval in so many words, though the terms were shown before", async () => {
     await contradicted();
+    answers("approve");
     const asked = await say("apruébalo");
     expect(asked.answer.operations[0].state).toBe("proposed");
     expect(asked.answer.text).toMatch(/¿Lo apruebo\?$/);
@@ -1901,6 +1979,7 @@ describe("a proposal the User's words no longer match", () => {
       },
     );
     await say("añade dos gyozas de cerdo");
+    answers("approve");
     const approved = await say("sí");
     expect(approved.answer.operations[0].state).toBe("succeeded");
   });

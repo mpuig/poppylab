@@ -280,15 +280,18 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
     expect(binding.run).not.toHaveBeenCalled();
   });
 
-  it("a command or a scripted example without a token: no browser check, and no word of one", async () => {
-    // Iris's own command needs no model: it is never held for the check.
+  it("a typed command waits for the check like any typed words; a scripted example's button needs none, and says nothing of it", async () => {
+    // Typed words are the model's to read first, a command too: without
+    // a token, the turn runs in demo mode, which still carries it out.
     discover.mockResolvedValueOnce(
       discovered("http://noodles.localhost:4200", "Lantern Noodle Bar"),
     );
     const command = await say("connect with Lantern");
     expect(command.status).toBe(200);
-    expect(command.answer.before).toBeUndefined();
-    expect(command.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
+    expect(command.answer.before).toBe(
+      `The browser check for the free model hadn't finished, ${demo}. Send it again in a moment.`,
+    );
+    expect(command.answer.text).toMatch(/I've connected Lantern Noodle Bar\./);
     // A scripted example's button runs it as the demo runs it, saying
     // nothing of it.
     const example = await say("What are your products?", undefined, true);

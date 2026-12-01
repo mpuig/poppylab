@@ -125,8 +125,11 @@ import { GET as account, POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
 import { PUT as instruct } from "../app/api/v1/[...path]/route";
-import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
-import { yesOrNo, SAYS_YES } from "@poppy-lab/pap-agent/typed-answers";
+import {
+  answering,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 
 const agent = "http://localhost:3000";
@@ -245,6 +248,13 @@ describe("a change permission given after the sign-in, in Spanish", () => {
 
   /** Every line the page showed, up to the change permission. */
   const shownBefore: string[] = [];
+  /** The Company's page for the change permission, as a typed yes opened it. */
+  let writeUrl = "";
+  /** The reading of the next message picks the option meaning `means`. */
+  const answers = (means: Parameters<typeof answering>[1], because: string) =>
+    read.mockImplementationOnce(async (_provider, question) =>
+      answering(question, means, because, { language: "es" }),
+    );
 
   it("reads, then asks to sign in for the change", async () => {
     const found = await post(discover, "/api/discover", { url: food });
@@ -281,7 +291,9 @@ describe("a change permission given after the sign-in, in Spanish", () => {
     expect((await reload()).history.at(-1)!.content).toBe(
       "Ya has iniciado sesión en Lantern Noodle Bar. ¿Sigo con «quiero añadir un helado de matcha a mi pedido y pasarlo al domingo a mediodía»?",
     );
-    // "sí, sigue" sends the request that waited to the model.
+    // "sí, sigue", read as going on, sends the request that waited to the
+    // model.
+    answers("resume", "sigue");
     const turn = await say("sí, sigue", async (tools) => {
       await change(tools);
       return "Te falta el permiso para hacer cambios en Lantern Noodle Bar; puedes elegir «Request change permission».";
@@ -294,21 +306,23 @@ describe("a change permission given after the sign-in, in Spanish", () => {
     expect(turn.data.question.choices[0].answer).toEqual({
       signin: { company: food, access: "write", scopes: ["orders:write"] },
     });
-    // Asked for in words, in Spanish: the page reads it as yes.
-    expect(yesOrNo("vale, pide el permiso", SAYS_YES.signin)).toBe("yes");
+    // Asked for in words, in Spanish: read as the question's option, it
+    // opens the consent as the button does, with Lantern's page to open.
+    answers("sign_in", "pide el permiso");
+    const yes = await say("vale, pide el permiso");
+    expect(yes.status).toBe(200);
+    expect(yes.data.signIn).toMatchObject({
+      company: food,
+      access: "write",
+      url: expect.stringContaining(`${food}/oauth/authorize?`),
+    });
+    writeUrl = yes.data.signIn.url;
     shownBefore.push(...(await reload()).history.map((e) => e.content));
   });
 
   it("keeps the whole conversation once the change permission is given for the same customer, after a reload too", async () => {
     model.next.length = 0;
-    const started = await post(act, "/api/account", {
-      action: "signin",
-      company: food,
-      access: "write",
-      said: "vale, pide el permiso",
-    });
-    expect(started.status).toBe(200);
-    await consent(started.data.url, { write: "yes" });
+    await consent(writeUrl, { write: "yes" });
     const { history, language } = await reload();
     expect(language).toBe("es");
     const shown = history.map((e) => e.content);
@@ -361,7 +375,9 @@ describe("a change permission given after the sign-in, in Spanish", () => {
     expect(turn.data.question.text).toMatch(
       /^Lantern Noodle Bar quiere cambiar tu pedido: añadir 1 × Matcha ice cream, y la franja de entrega del viernes a las 18:30 al domingo a las 13:00\. El total nuevo es de \$\d+\.\d\d, \$\d+\.\d\d más que antes\. Caduca en 10 minutos\. ¿Lo apruebo\?$/,
     );
-    // A typed yes approves it, and Iris names Lantern once.
+    // A typed yes, read as the approve option, approves it, and Iris names
+    // Lantern once.
+    answers("approve", "sí");
     const approved = await post(chat, "/api/chat", {
       message: "sí",
       provider: "ollama",

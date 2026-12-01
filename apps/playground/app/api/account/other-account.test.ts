@@ -19,10 +19,28 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   protocolRequest: transport,
   discoverCompany: discover,
 }));
-vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
-  runModel: model,
-}));
+vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>();
+  return {
+    ...actual,
+    // The reading of the User's message (`message-reading.ts`), scripted:
+    // it reads nothing in these words, which ask for something new.
+    askModel: async (
+      provider: string,
+      question: { system: string; prompt: string },
+      ...rest: unknown[]
+    ) =>
+      isReading(question)
+        ? readingAnswer()
+        : (actual.askModel as (...args: unknown[]) => unknown)(
+            provider,
+            question,
+            ...rest,
+          ),
+    runModel: model,
+  };
+});
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
   writeFile: vi.fn(async () => {}),
@@ -49,7 +67,12 @@ import {
   ProtocolError,
   type ApiTool,
 } from "@poppy-lab/pap-client";
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  connected,
+  discovered,
+  isReading,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { backToPublic } from "@poppy-lab/pap-agent/transcript";
