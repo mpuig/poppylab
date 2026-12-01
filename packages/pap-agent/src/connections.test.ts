@@ -20,9 +20,12 @@ import type { Connection, Operation, Run } from "./runtime";
 import {
   accountsIn,
   backToPublic,
+  beginTurn,
+  endTurn,
   forgetCompany,
   forgetLostAccount,
   keepPublicHistory,
+  noteKind,
   recordOwn,
   recordTurn,
   removeConnection,
@@ -318,9 +321,18 @@ describe("a turn Iris answered by itself", () => {
 
   it("is the conversation's own when it is about no Company: it stays through every sign-in and sign-out", () => {
     const { run, a, b } = conversation();
+    const tag = beginTurn(run);
+    noteKind(run, "request");
     recordOwn(run, undefined, question[0]!, question[1]!, false);
+    endTurn(run, tag);
     expect(run.transcript!.slice(-2)).toEqual([
-      { role: "user", content: question[0], signedOut: true, accounts: [] },
+      {
+        role: "user",
+        content: question[0],
+        signedOut: true,
+        accounts: [],
+        kind: "request",
+      },
       {
         role: "assistant",
         content: question[1],

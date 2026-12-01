@@ -331,18 +331,23 @@ export function noteKind(run: Run, kind: ReadKind) {
 /**
  * The User's message before this turn's, when it was a request
  * (`ReadKind`): what an answer or a command this turn refers to. None
- * when it was anything else, or wasn't read as anything.
+ * when it was anything else. A line kept before lines said what they were
+ * read as has no `kind`, and counts as a request, as it did then; so does
+ * a turn of a conversation kept before it had a transcript.
  */
-export function earlierRequest(run: Pick<Run, "transcript">) {
+export function earlierRequest(run: Pick<Run, "transcript" | "history">) {
   const tag = activeTurns.get(run as Run);
-  const before = (run.transcript ?? []).filter(
+  const before = (run.transcript ?? run.history).filter(
     (entry) =>
       entry.role === "user" &&
       !entry.direct &&
-      (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag,
+      // Not one of this turn's own.
+      (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
   );
   const last = before.at(-1);
-  return last?.kind === "request" ? last.content : undefined;
+  return last && (("kind" in last && last.kind) || "request") === "request"
+    ? last.content
+    : undefined;
 }
 
 /**
@@ -411,9 +416,10 @@ function show(
       ...(entry.role === "assistant" && entry.spokenIn === undefined
         ? { spokenIn: languageOf(run) }
         : {}),
-      // What the User's words were read as, while the turn knows it.
-      ...(entry.role === "user" && !entry.direct && kind && !entry.kind
-        ? { kind }
+      // What the User's words were read as: the chat turn's reading, or,
+      // outside one, a button's answer (an account action's line).
+      ...(entry.role === "user" && !entry.direct && !entry.kind
+        ? { kind: kind ?? "answer" }
         : {}),
       ...signedOut,
       // A turn Iris answered by itself may be about no Company. In a turn
