@@ -39,6 +39,7 @@ export function openAsk(run: Run, now = Date.now()): OpenAsk | undefined {
       },
     };
   if (asking && "together" in asking) return { together: asking.together.also };
+  if (asking && "which_company" in asking) return { which: true };
   if (run.removing)
     return run.removing.connect
       ? { swapping: run.removing.remove }

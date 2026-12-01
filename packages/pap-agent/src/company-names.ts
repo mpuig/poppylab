@@ -413,21 +413,3 @@ export function slipIn<T extends Nameable>(
   );
   return typed.length ? slipOf(typed, companies) : undefined;
 }
-
-/**
- * The Companies a person names in answer to "Which company is this for?":
- * a name alone, or said as an answer ("for Lantern", "it's Harborline,
- * please"). Only a name counts (`namedBy`). One Company is the answer;
- * several mean the name fits more than one, and the caller asks again;
- * none means the message is no answer.
- */
-export function answeredWith<T extends Nameable>(
-  text: string,
-  companies: readonly T[],
-): T[] {
-  const words = plain(text)
-    .replace(/^(?:it is|its|that is|thats|this is|this one is) /, "")
-    .replace(/^(?:for|at|to|with|use|ask) /, "")
-    .replace(/ (?:please|thanks|thank you)$/, "");
-  return namedBy(words, companies);
-}

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  answeredWith,
   namedBy,
   namedIn,
   namedPlainly,
@@ -197,48 +196,6 @@ describe("the words a person uses for a Company, where only a Company is meant",
     expect(pointsAt("pay with Yes Please Pay", yes, true)).toBe("name");
     expect(pointsAt("two noodles please", lantern)).toBeUndefined();
     expect(pointsAt("more power", fernwick)).toBeUndefined();
-  });
-});
-
-describe("an answer to “Which company is this for?”", () => {
-  it.each([
-    ["Lantern", "Lantern Noodle Bar"],
-    ["Lantern Noodle Bar", "Lantern Noodle Bar"],
-    ["for Lantern", "Lantern Noodle Bar"],
-    ["It's for Harborline, please", "Harborline Bank"],
-    ["Harborline Bank.", "Harborline Bank"],
-    ["ask Harborline", "Harborline Bank"],
-    ["that's Fernwick", "Fernwick Power & Light"],
-  ])("takes “%s” for %s", (said, name) => {
-    expect(names(answeredWith(said, all))).toEqual([name]);
-  });
-
-  it.each([
-    "What's on the menu?",
-    "Lantern or Harborline",
-    "both",
-    "the first one",
-    "Lantern, and show me the menu",
-    // Only a name answers: these are also said about an order.
-    "the bank",
-    "It's for the bank, please",
-    "the restaurant",
-    "that's the utility",
-  ])("takes “%s” for no answer", (said) => {
-    expect(answeredWith(said, all)).toEqual([]);
-  });
-
-  it("gives both when the name fits two, for the caller to ask again", () => {
-    const twin = { url: "https://trust.example", name: "Harborline Trust" };
-    expect(names(answeredWith("Harborline", [...all, twin]))).toEqual([
-      "Harborline Bank",
-      "Harborline Trust",
-    ]);
-    // A name said in full is one Company's, though another's begins so.
-    const short = { url: "https://h.example", name: "Harborline" };
-    expect(names(answeredWith("for Harborline", [...all, short]))).toEqual([
-      "Harborline",
-    ]);
   });
 });
 
