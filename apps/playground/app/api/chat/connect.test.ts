@@ -10,6 +10,18 @@ const transport = vi.hoisted(() =>
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
 // The selected model's choice of Company, before the turn.
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 const choose = vi.hoisted(() =>
   vi.fn<
     (
@@ -27,7 +39,19 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; every other question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (choose as (...args: unknown[]) => unknown)(
+          provider,
+          question,
+          ...rest,
+        ),
 }));
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
@@ -53,6 +77,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 import { createIdentity } from "@poppy-lab/pap-client";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { labCompanies as cards } from "@/app/playground/companies";
+import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { demoGuidedReply } from "@poppy-lab/pap-agent/demo-examples";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
@@ -151,6 +176,12 @@ const press = (choice: { answer: unknown }) => post({ answer: choice.answer });
  * turn whose Company Iris works out is a model's.
  */
 const modelled = { provider: "anthropic", apiKey: "key" };
+/** The reading of each message after this says it is in `language`. */
+const readsAs = (language: string) =>
+  read.mockResolvedValue(readingAnswer({ language }));
+/** The reading of the next message says it is in `language`. */
+const nextReadsAs = (language: string) =>
+  read.mockResolvedValueOnce(readingAnswer({ language }));
 const sent = () =>
   transport.mock.calls.map(([url, init]) => ({
     url,
@@ -165,6 +196,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 beforeEach(() => {
+  read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport
     .mockReset()
@@ -1524,6 +1556,7 @@ describe("which Company a message is for", () => {
 describe("what the playground reports showed, typed without buttons", () => {
   it("connects several Companies named with “y” and manners, and asks nothing else", async () => {
     const run = await conversation([shop]);
+    readsAs("es");
     await say("hola, ¿qué tal?", modelled);
     model.mockClear();
     const turn = await say(
@@ -1542,6 +1575,7 @@ describe("what the playground reports showed, typed without buttons", () => {
 
   it("connects only once, and asks a model only the rest of the message", async () => {
     const run = await conversation([power]);
+    readsAs("es");
     await say("hola", modelled);
     model.mockClear();
     choose.mockResolvedValue(bank);
@@ -1562,22 +1596,29 @@ describe("what the playground reports showed, typed without buttons", () => {
     expect(turns.at(-1)!.content).toBe("dime mi saldo");
   });
 
-  it("keeps Iris's lines in the conversation's language after a command in English", async () => {
+  it("keeps Iris's lines in the language the reading finds, a command's too", async () => {
+    // The reading reads a command as the page spells it as the language
+    // of the earlier messages (`language_so_far`), and a request besides
+    // as its own: the agent's lines follow it.
     const run = await conversation([shop]);
+    nextReadsAs("es");
     await say("¿qué productos tenéis hoy?", modelled);
     const turn = await say("connect with Fernwick", modelled);
+    expect(read.mock.calls.at(-1)![1].prompt).toContain(
+      '"language_so_far":"es"',
+    );
     expect(turn.answer.text).toMatch(/^He conectado Fernwick Power & Light\./);
     expect(run.language).toBe("es");
-    // What else the message asks still says the language.
+    nextReadsAs("en");
     const english = await say(
       "connect with Lantern and show me the menu please",
       modelled,
     );
     expect(english.answer.before).toMatch(/^I've connected Lantern/);
-    // A command in the User's own words is their language: "conecta
-    // Northwind" in an English conversation is Spanish.
     const english2 = await conversation([shop]);
+    nextReadsAs("en");
     await say("What do you have today?", modelled);
+    nextReadsAs("es");
     const spanish = await say("conecta Northwind", modelled);
     expect(spanish.answer.text).toMatch(/^He conectado Northwind Air\./);
     expect(english2.language).toBe("es");
@@ -1616,6 +1657,7 @@ describe("what the playground reports showed, typed without buttons", () => {
       "mañna no estare en casa, puedes mover la compra al sabado?";
     // The routing question says the request is for it.
     choose.mockResolvedValueOnce(shop);
+    readsAs("es");
     const offer = await say(message, modelled);
     expect(offer.answer.text).toBe(
       "Parece una gestión de Juniper Market. ¿La conecto y sigo con tu petición?",
@@ -1644,26 +1686,31 @@ describe("what the playground reports showed, typed without buttons", () => {
       "qué platos tienes hoy en lanturn, porfa?",
       "¿Te refieres a Lantern Noodle Bar? ¿La conecto y sigo con tu petición?",
       food,
+      "es",
     ],
     [
       "which flights does Nortwind have to Lisbon tomorrow?",
       "Do you mean Northwind Air? Shall I connect it and go on with your request?",
       air,
+      "en",
     ],
     [
       "quant tinc al compte de Harbrline?",
       "Vols dir Harborline Bank? La connecto i continuo amb la teva petició?",
       bank,
+      "ca",
     ],
     [
       "combien je dois chez Fernwik ce mois-ci ?",
       "Vous voulez dire Fernwick Power & Light ? Je la connecte et je poursuis votre demande ?",
       power,
+      "fr",
     ],
   ])(
     "offers the Company a sentence names with a slip, and connects it only on a yes: %j",
-    async (message, offered, origin) => {
+    async (message, offered, origin, language) => {
       const run = await conversation([]);
+      readsAs(language);
       const offer = await say(message, modelled);
       expect(offer.answer.text).toBe(offered);
       expect(offer.answer.choices).toEqual([
@@ -1702,6 +1749,7 @@ describe("what the playground reports showed, typed without buttons", () => {
     recordTurn(run, run.connections[2]!, "my flight", "It leaves at 9.");
     await seedRun("v".repeat(43), id, run);
     choose.mockResolvedValue(air);
+    readsAs("es");
     const turn = await say("qué tengo pendiente?", modelled);
     expect(turn.answer.text).toBe("¿Te refieres a pedidos, banco o viajes?");
     expect(turn.answer.choices.map((c: { label: string }) => c.label)).toEqual([

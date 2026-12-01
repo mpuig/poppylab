@@ -10,6 +10,18 @@ const transport = vi.hoisted(() =>
 );
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 const choose = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
@@ -19,7 +31,19 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; every other question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (choose as (...args: unknown[]) => unknown)(
+          provider,
+          question,
+          ...rest,
+        ),
 }));
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
@@ -43,6 +67,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
+import { READING_INTRO } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -175,6 +200,7 @@ const claims = (jwt: string) =>
 
 let now = Date.now();
 beforeEach(() => {
+  read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url) => {
     const { origin, pathname } = new URL(url);

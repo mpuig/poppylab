@@ -36,7 +36,12 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   isAccountCompany: () => true,
   proposalsAllowed: () => true,
 }));
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  connected,
+  discovered,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
 import {
@@ -139,8 +144,14 @@ function scripted(step: Step, stream: boolean): unknown {
     usage: { prompt_tokens: 10, completion_tokens: 5, neurons: 4 },
   };
 }
+/** The language the reading of each message finds: the one a test sets. */
+let readsAs = "en";
 const binding = {
   run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
+    // The reading of the User's message: a short answer of its own, never
+    // one of the turn's scripted steps.
+    if (JSON.stringify(input.messages ?? []).includes(READING_INTRO))
+      return scripted({ text: readingAnswer({ language: readsAs }) }, false);
     asked.push(input);
     const step = script.shift();
     if (step?.route) {
@@ -203,6 +214,7 @@ const siteverify = vi.fn(async () =>
 let count = 0;
 let id = "";
 beforeEach(async () => {
+  readsAs = "en";
   written = ANSWER;
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
@@ -522,7 +534,8 @@ describe("an offer of a Company the model would have connected, streamed", () =>
     ],
   ])(
     "streams only the offer that takes the place of the model's own (%s)",
-    async (_language, message, prose, offer) => {
+    async (language, message, prose, offer) => {
+      readsAs = language;
       script = [connect, { route: true }, { text: prose }];
       const agent = await turnOf(message);
       expect(agent.map((m) => m.text)).toEqual([offer]);
@@ -547,7 +560,8 @@ describe("an offer of a Company the model would have connected, streamed", () =>
     ],
   ])(
     "keeps words streamed before the offer, and the stream joins to the answer (%s)",
-    async (_language, message, before, after) => {
+    async (language, message, before, after) => {
+      readsAs = language;
       script = [{ text: before, ...connect }, { route: true }, { text: after }];
       const agent = await turnOf(message);
       expect(agent).toHaveLength(1);

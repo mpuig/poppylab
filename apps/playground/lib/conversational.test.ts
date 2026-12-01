@@ -32,6 +32,8 @@ const net = vi.hoisted(() => {
 // A model that must never be asked: an approval is never the model's.
 const model = vi.hoisted(() => ({
   asked: 0,
+  /** The reading of a typed message: asked, but it can't approve anything. */
+  read: 0,
 }));
 vi.mock("@poppy-lab/llm-adapters/server", async (actual) => ({
   ...(await actual<typeof import("@poppy-lab/llm-adapters/server")>()),
@@ -39,8 +41,9 @@ vi.mock("@poppy-lab/llm-adapters/server", async (actual) => ({
     model.asked++;
     throw new Error("The model was asked");
   },
-  askModel: async () => {
-    model.asked++;
+  askModel: async (_provider: string, question: { system: string }) => {
+    if (question.system.startsWith(READING_INTRO)) model.read++;
+    else model.asked++;
     throw new Error("The model was asked");
   },
 }));
@@ -93,6 +96,7 @@ import { POST as discover } from "../app/api/discover/route";
 import { GET as account, POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
+import { READING_INTRO } from "@poppy-lab/pap-agent/testing";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 import { readConversation } from "@poppy-lab/pap-agent/runs";
 import { createHash } from "node:crypto";
@@ -489,7 +493,10 @@ describe("Iris asks, and the User answers in words", () => {
     expect(approved.data.text).toBe(
       "Done. You approved the $25.00 transfer at Harborline Bank, and it has been carried out.",
     );
+    // No model answered or chose anything: the message's reading was
+    // asked once, failed here, and could never approve in any case.
     expect(model.asked).toBe(before);
+    expect(model.read).toBe(1);
     expect(at(from, bank).some((r) => r.headers["poppy-approval"])).toBe(true);
     // Any other message is an ordinary turn, and the model gets it (here
     // the short call that chooses the Company, before Iris asks which).

@@ -36,7 +36,12 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   isAccountCompany: () => true,
   proposalsAllowed: () => true,
 }));
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  connected,
+  discovered,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import {
   addNeurons,
@@ -55,10 +60,38 @@ const api = {
   paths: { "/api/products": { get: { operationId: "list_products" } } },
 };
 
+/** What the reading of the User's message costs, in Neurons. */
+const READING_NEURONS = 2.5;
+/** The binding's call for the reading of the User's message, if this is one. */
+const reading = (model: string, input: Record<string, unknown>) => {
+  if (!JSON.stringify(input.messages ?? []).includes(READING_INTRO))
+    return undefined;
+  readings.push({ model, input });
+  return {
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: readingAnswer({ language: "en" }),
+        },
+        finish_reason: "stop",
+      },
+    ],
+    usage: {
+      prompt_tokens: 10,
+      completion_tokens: 5,
+      neurons: READING_NEURONS,
+    },
+  };
+};
+const readings: Array<{ model: string; input: Record<string, unknown> }> = [];
 /** What the binding was asked, and what it answers: a tool call, then words. */
 const asked: Array<{ model: string; input: Record<string, unknown> }> = [];
 const binding = {
   run: vi.fn(async (model: string, input: Record<string, unknown>) => {
+    const read = reading(model, input);
+    if (read) return read;
     asked.push({ model, input });
     const first = asked.length % 2 === 1;
     return {
@@ -157,6 +190,7 @@ beforeEach(async () => {
     };
   });
   asked.length = 0;
+  readings.length = 0;
   binding.run.mockClear();
   siteverify.mockClear();
   transport.mockReset().mockImplementation(async (url) => {
@@ -199,7 +233,12 @@ describe("a free-model turn", () => {
     expect(
       transport.mock.calls.map(([url]) => new URL(url).pathname),
     ).toContain("/api/products");
-    expect(await neuronsToday()).toBe(before + 43);
+    // The reading of the message, by the same model after the check, is
+    // counted as part of the turn.
+    expect(readings.map((a) => a.model)).toEqual([
+      "@cf/google/gemma-4-26b-a4b-it",
+    ]);
+    expect(await neuronsToday()).toBe(before + 43 + READING_NEURONS);
     expect(siteverify).toHaveBeenCalledTimes(1);
     expect(String(siteverify.mock.calls[0]![1]!.body)).toContain(
       "secret=secret-key",
@@ -344,6 +383,8 @@ describe("a free-model turn that summarizes the conversation's earlier part", ()
   const answering = () =>
     binding.run.mockImplementation(
       async (model: string, input: Record<string, unknown>) => {
+        const read = reading(model, input);
+        if (read) return read;
         asked.push({ model, input });
         const summary = !input.tools;
         return {
@@ -381,7 +422,7 @@ describe("a free-model turn that summarizes the conversation's earlier part", ()
     expect(summary!.input.chat_template_kwargs).toEqual({
       enable_thinking: false,
     });
-    expect(await neuronsToday()).toBe(before + 30 + 21.5);
+    expect(await neuronsToday()).toBe(before + 30 + 21.5 + READING_NEURONS);
     // The turn's messages alternate, the summary at the start of the
     // first user message, as the model's chat template needs.
     const roles = (
@@ -396,7 +437,9 @@ describe("a free-model turn that summarizes the conversation's earlier part", ()
     answering();
     // Room for a turn (200) under the day's cap, not for its summary too.
     await addNeurons(dailyNeurons() - (await neuronsToday()) - 300);
-    await conversation({ history: structuredClone(earlier) });
+    // A Spanish conversation: the line comes before any reading, in the
+    // language the conversation has.
+    await conversation({ history: structuredClone(earlier), language: "es" });
     const summarizing = await say("¿y fresas?", "good");
     expect(summarizing.answer.mode).not.toBe("free");
     expect(summarizing.answer.before).toMatch(/ha agotado la cuota/);

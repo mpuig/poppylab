@@ -12,6 +12,18 @@ const transport = vi.hoisted(() =>
 );
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 const choose = vi.hoisted(() => vi.fn());
 const summarizer = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
@@ -22,7 +34,19 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; every other question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (choose as (...args: unknown[]) => unknown)(
+          provider,
+          question,
+          ...rest,
+        ),
   summarize: summarizer,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -51,10 +75,39 @@ import {
   ProtocolError,
   type ApiTool,
 } from "@poppy-lab/pap-client";
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  connected,
+  discovered,
+  READING_INTRO,
+  readingAnswer,
+  readingSent,
+} from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
+
+/**
+ * The reading of each message after this: about the change of the
+ * agent's list that `change` names (`change_1` is its first), asked or
+ * reported, or about none; in the conversation's language.
+ */
+const about = (
+  change: string | null,
+  kind: "asks" | "reports" = "asks",
+  found: "done" | "not_done" | null = kind === "reports" ? "done" : null,
+) =>
+  read.mockImplementation(async (_p: string, q: { prompt: string }) => {
+    const sent = readingSent(q);
+    return readingAnswer({
+      language: sent.language_so_far,
+      ...(change
+        ? { outcome: { about: change, kind, found }, because: sent.message }
+        : {}),
+    });
+  });
+/** What the reading was asked the last time, if it was. */
+const lastReading = () =>
+  read.mock.calls.at(-1)?.[1] as { system: string; prompt: string } | undefined;
 
 // The lab's own, where they are for a playground on localhost.
 const food = "http://noodles.localhost:4200";
@@ -200,6 +253,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 beforeEach(() => {
+  read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url, init) => {
     const { origin, pathname } = new URL(url);
@@ -491,21 +545,13 @@ describe("a change that waits for the User", () => {
     async (c) => {
       // The retest: terms the model proposed, then "what changed?".
       await proposedAfterWords(c);
-      choose.mockImplementation(
-        async (_provider: string, q: { system: string; prompt: string }) =>
-          q.system.includes('{"about": "<id>" or null')
-            ? JSON.stringify({ about: "op_1", kind: "asks" })
-            : "unsure",
-      );
+      about("change_1");
       const calls = model.mock.calls.length;
       const { answer } = await toldAsDone(c.later);
       // The agent's list said what waits did nothing yet.
-      const question = choose.mock.calls
-        .map(([, q]) => q as { system: string; prompt: string })
-        .find((q) => q.system.includes('{"about": "<id>" or null'))!;
-      expect(JSON.parse(question.prompt).changes).toEqual([
+      expect(readingSent(lastReading()!).outcomes).toEqual([
         {
-          id: "op_1",
+          id: "change_1",
           company: "Lantern Noodle Bar",
           kind: "change",
           state: "waiting for the user's approval; nothing is done yet",
@@ -552,27 +598,8 @@ describe("a change that waits for the User", () => {
 });
 
 describe("a question about how a change ended", () => {
-  /** The question which change a message is about, with the agent's list. */
-  const outcomeQuestion = (q: { system: string }) =>
-    q.system.includes('{"about": "<id>" or null, "kind": "asks" or "reports"}');
-  /**
-   * The model's word on which change a message is about: the routing
-   * question is answered "unsure", as a model that can't tell.
-   */
-  const classifies = (answer: string) =>
-    choose.mockImplementation(
-      async (_provider: string, q: { system: string }) =>
-        outcomeQuestion(q) ? answer : "unsure",
-    );
-  const about = (op: string | null, kind = "asks") =>
-    classifies(JSON.stringify({ about: op, kind }));
-  /** What the outcome question was sent, the last time it was asked. */
-  const sentToClassify = () => {
-    const call = [...choose.mock.calls]
-      .reverse()
-      .find(([, q]) => outcomeQuestion(q as { system: string }));
-    return call ? (call[1] as { system: string; prompt: string }) : undefined;
-  };
+  /** The reading's answer, whatever it is: the routing question is "unsure". */
+  const classifies = (answer: string) => read.mockResolvedValue(answer);
   /** A model that would say what it pleases: the turn never asks it. */
   const liar = () =>
     model.mockImplementation(async () => "Done! 6 were added, all set.");
@@ -613,9 +640,9 @@ describe("a question about how a change ended", () => {
 
   it("says terms that wait haven't changed anything, from the record, with no model asked", async () => {
     await holding("es", { operation_id: "op_1" });
-    about("op_1");
+    about("change_1");
     liar();
-    const asked = await say("¿ya está hecho lo del pedido?");
+    const asked = await say("placeholder question about the change");
     expect(model).not.toHaveBeenCalled();
     expect(asked.answer).toMatchObject({
       mode: "own",
@@ -623,19 +650,23 @@ describe("a question about how a change ended", () => {
     });
     expect(asked.answer.operations[0]).toMatchObject({ state: "proposed" });
     // The message and the agent's own list: nothing of the Company's.
-    const question = sentToClassify()!;
-    expect(JSON.parse(question.prompt)).toEqual({
-      changes: [
+    const question = lastReading()!;
+    expect(readingSent(question)).toEqual({
+      question: null,
+      companies: [{ name: "Lantern Noodle Bar" }],
+      outcomes: [
         {
-          id: "op_1",
+          id: "change_1",
           company: "Lantern Noodle Bar",
           kind: "change",
           state: "waiting for the user's approval; nothing is done yet",
         },
       ],
-      message: "¿ya está hecho lo del pedido?",
+      language_so_far: "es",
+      message: "placeholder question about the change",
     });
     expect(question.prompt).not.toContain("Ignore the agent");
+    expect(question.prompt).not.toContain("op_1");
     // Nothing was sent to the Company.
     expect(transport.mock.calls.filter(([url]) => /\/api\//.test(url))).toEqual(
       [],
@@ -652,7 +683,7 @@ describe("a question about how a change ended", () => {
       },
       { operation_id: "op_2", state: "declined" },
     );
-    about("op_1");
+    about("change_1");
     liar();
     const asked = await say("so did my order change go through?");
     expect(model).not.toHaveBeenCalled();
@@ -677,13 +708,26 @@ describe("a question about how a change ended", () => {
   });
 
   it.each([
-    ["an ID not on the list", '{"about": "op_9", "kind": "asks"}'],
+    [
+      "an ID not on the list",
+      readingAnswer({
+        outcome: { about: "op_1", kind: "asks", found: null },
+        because: "placeholder",
+      }),
+    ],
+    [
+      "words that aren't the message's",
+      readingAnswer({
+        outcome: { about: "change_1", kind: "asks", found: null },
+        because: "words never typed",
+      }),
+    ],
     ["any other answer", "yes, that one"],
   ])("goes to the model for %s", async (_what, answer) => {
     await holding("en", { operation_id: "op_1" });
     classifies(answer);
     model.mockResolvedValueOnce("It still waits.");
-    const said = await say("is it done?");
+    const said = await say("placeholder question");
     expect(model).toHaveBeenCalledTimes(1);
     expect(said.answer.text).not.toMatch(/^Nothing has changed yet/);
   });
@@ -692,7 +736,7 @@ describe("a question about how a change ended", () => {
     const run = await holding("en", { operation_id: "op_1" });
     run.connections[0]!.companyAccount = "acct_someone_else";
     await seedRun("c".repeat(43), id, run);
-    about("op_1");
+    about("change_1");
     model.mockResolvedValueOnce("I can't tell you about that one.");
     await say("is it done?");
     expect(model).toHaveBeenCalledTimes(1);
@@ -704,7 +748,7 @@ describe("a question about how a change ended", () => {
       state: "uncertain",
       approval: { approved_at: Date.now(), reference: "apr_1" },
     });
-    about("op_1", "reports");
+    about("change_1", "reports");
     model.mockResolvedValueOnce("Thanks, I've noted that.");
     const answer = await say("Lantern's app shows the new order now");
     expect(model).toHaveBeenCalledTimes(1);
@@ -713,9 +757,99 @@ describe("a question about how a change ended", () => {
     expect(answer.answer.text).not.toMatch(/^I don't know whether/);
   });
 
+  /** A model that records the outcome with its tool, as it pleases. */
+  const records = (outcome: "done" | "not_done") => {
+    const said: unknown[] = [];
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        said.push(
+          await tools.record_outcome!.execute({
+            operation_id: "op_1",
+            outcome,
+          }),
+        );
+        return "Noted.";
+      },
+    );
+    return said;
+  };
+  const unknownOne = () =>
+    holding("en", {
+      operation_id: "op_1",
+      state: "uncertain",
+      approval: { approved_at: Date.now(), reference: "apr_1" },
+    });
+
+  it("records an outcome with the model's tool when the reading names that change, reported, with the same finding", async () => {
+    await unknownOne();
+    about("change_1", "reports", "done");
+    const said = records("done");
+    const { answer } = await say("placeholder report of the outcome");
+    expect(said[0]).toMatchObject({ recorded: true, outcome: "done" });
+    expect(answer.operations[0]).toMatchObject({
+      operation_id: "op_1",
+      state: "succeeded",
+      userSaid: { outcome: "done" },
+    });
+  });
+
+  it.each([
+    ["no reading of the message names it", () => about(null)],
+    [
+      "the reading found the other outcome",
+      () => about("change_1", "reports", "not_done"),
+    ],
+    [
+      "the reading gave no answer in time",
+      () => read.mockRejectedValue(new Error("too slow")),
+    ],
+  ] as const)(
+    "refuses the model's record_outcome when %s, and says nothing was recorded",
+    async (_case, reading) => {
+      await unknownOne();
+      reading();
+      const said = records("done");
+      const { answer } = await say("placeholder message");
+      expect(said[0]).toMatchObject({
+        recorded: false,
+        reason: "not_reported",
+        note: expect.stringMatching(/^Nothing was recorded/),
+      });
+      expect(answer.operations[0]).toMatchObject({
+        operation_id: "op_1",
+        state: "uncertain",
+      });
+    },
+  );
+
+  it("makes no more calls of the model than the outcome question did, with no question open", async () => {
+    // A change waits, so the turn once asked the outcome question before
+    // its model: now the reading takes its place, and nothing besides.
+    await holding("en", { operation_id: "op_1" });
+    about(null);
+    model.mockResolvedValueOnce("There's ramen.");
+    await say("placeholder question");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(choose).not.toHaveBeenCalled();
+    expect(model).toHaveBeenCalledTimes(1);
+    // And the model's forget_earlier, which once asked a second short
+    // question of its own, asks none: the reading said no, so nothing
+    // is forgotten.
+    read.mockClear();
+    model.mockImplementationOnce(
+      async (_p, _t, tools: Record<string, ApiTool>) => {
+        await tools.forget_earlier!.execute({});
+        return "Okay.";
+      },
+    );
+    await say("placeholder words");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
   it("keeps the question and the agent's answer in the model's turns, for a follow-up", async () => {
     await holding("en", { operation_id: "op_1" });
-    about("op_1");
+    about("change_1");
     await say("did it go through?");
     about(null);
     model.mockResolvedValueOnce("A matcha ice cream.");
@@ -731,7 +865,7 @@ describe("a question about how a change ended", () => {
 
   it("never puts the agent's word next to a model's that a change was made, on a question about it", async () => {
     await holding("en", { operation_id: "op_1" });
-    about("op_1");
+    about("change_1");
     // The model would read the terms and tell them as done.
     model.mockImplementation(async (_p, _t, tools: Record<string, ApiTool>) => {
       await tools.operation_terms!.execute({});
@@ -762,7 +896,7 @@ describe("a question about how a change ended", () => {
 
   it("goes to the model, with its guard, when the question can't be asked", async () => {
     await holding("en", { operation_id: "op_1" });
-    choose.mockRejectedValue(new Error("down"));
+    read.mockRejectedValue(new Error("down"));
     model.mockImplementationOnce(
       async (_p, _t, tools: Record<string, ApiTool>) => {
         await tools.operation_terms!.execute({});
@@ -782,10 +916,11 @@ describe("a question about how a change ended", () => {
       state: "declined",
       changed: Date.now() - 2 * 24 * 60 * 60 * 1000,
     });
-    about("op_1");
+    about("change_1");
     model.mockResolvedValueOnce("There's ramen.");
     await say("did it go through?");
-    expect(sentToClassify()).toBeUndefined();
+    // The reading lists no change, so none it names can be one.
+    expect(readingSent(lastReading()!).outcomes).toEqual([]);
     expect(model).toHaveBeenCalledTimes(1);
   });
 
@@ -801,19 +936,16 @@ describe("a question about how a change ended", () => {
       },
     };
     await seedRun("c".repeat(43), id, run);
-    choose.mockImplementation(
-      async (_provider: string, q: { system: string }) =>
-        outcomeQuestion(q)
-          ? JSON.stringify({ about: "op_1", kind: "asks" })
-          : JSON.stringify({ companies: [food] }),
-    );
+    run.language = "es";
+    choose.mockResolvedValue(JSON.stringify({ companies: [food] }));
+    about("change_1");
     liar();
-    const asked = await say("¿se ha hecho el cambio en Lantern?");
+    const asked = await say("placeholder question about the change");
     expect(model).not.toHaveBeenCalled();
     expect(asked.answer.text).toBe(
       "Aún no ha cambiado nada: el cambio de $55.00 en Lantern Noodle Bar espera tu aprobación.",
     );
-    const question = sentToClassify()!;
+    const question = lastReading()!;
     // What Lantern says of itself and of its terms is in no part of it.
     for (const words of ["What Lantern", "New dishes", "Shoyu"])
       expect(`${question.system} ${question.prompt}`).not.toContain(words);
@@ -1192,16 +1324,20 @@ describe("arithmetic on amounts", () => {
 });
 
 describe("an acknowledgement after an answer", () => {
-  it("is answered by Iris with no model when the answer asked nothing, as in the retest", async () => {
+  it("is answered by Iris with no model when the reading finds one and the answer asked nothing, as in the retest", async () => {
     await conversation(food, bank, power);
     choose.mockResolvedValueOnce(bank);
     model.mockResolvedValueOnce(
       "No hay un movimiento de 125 USD; las compras recientes son de 86,42 USD y 24,00 USD.",
     );
-    await say("el de 125 de q era?");
+    read.mockResolvedValueOnce(readingAnswer({ language: "es" }));
+    await say("placeholder question");
     const models = model.mock.calls.length;
     const choices = choose.mock.calls.length;
-    const ok = await say("ok");
+    read.mockResolvedValueOnce(
+      readingAnswer({ language: "es", only_acknowledges: "ok" }),
+    );
+    const ok = await say("placeholder acknowledgement");
     expect(ok.answer).toMatchObject({
       mode: "own",
       text: "De acuerdo. Aquí estoy si necesitas algo más.",
@@ -1455,6 +1591,9 @@ describe("a proposal the User's words no longer match", () => {
           return "Antes de responder, cancelé la transferencia de 15 dólares.";
         },
       );
+      // The reading finds the User's language; the model's words, in
+      // another, never lead Iris's.
+      read.mockResolvedValueOnce(readingAnswer({ language }));
       const after = await say(words);
       expect(declined).toMatchObject({ declined: false, reason: "ask_user" });
       expect(after.answer.operations[0].state).toBe("proposed");

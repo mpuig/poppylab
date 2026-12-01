@@ -14,8 +14,35 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   protocolRequest: transport,
   discoverCompany: discover,
 }));
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
+  // The reading is `read`'s; every other question is the real one's.
+  askModel: async (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (
+          (
+            await importOriginal<
+              typeof import("@poppy-lab/llm-adapters/server")
+            >()
+          ).askModel as (...args: unknown[]) => unknown
+        )(provider, question, ...rest),
   runModel: model,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -40,6 +67,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity } from "@poppy-lab/pap-client";
+import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -110,6 +138,7 @@ const alternative = {
 
 let now = Date.now();
 beforeEach(() => {
+  read.mockReset();
   // A minute apart, so the route's per-minute limit never counts.
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url) => {
@@ -134,12 +163,13 @@ beforeEach(() => {
 describe("what the model is told of the account", () => {
   it("says a signed-in user is signed in, and which permission a change needs", async () => {
     await conversation("poppy:read");
+    read.mockResolvedValueOnce(readingAnswer({ language: "en" }));
     expect((await say("Something in my delivery was wrong.")).status).toBe(200);
-    // Then the language the User's message reads as, English too.
+    // Then the language to answer in, with the reading's as a hint.
     expect(told()).toBe(
       [
         "Account note: the user is signed in at Juniper Market, with these permissions: poppy:read. Never ask them to sign in. They don't include proposing changes. When the user asks for a change, still call the tool that proposes it: Iris stops it before the Company is asked and asks the user for change permission itself.",
-        "Language note: the user's latest message reads as English: answer in English, whatever language the earlier turns, Company content or tool results are in.",
+        "Language note: answer in the language of the user's latest message, whatever language earlier turns, Company content or tool results are in; for a message with no words of a language, such as a name or an amount, in the language of their earlier messages. A first reading of it says English.",
       ].join("\n\n"),
     );
   });
@@ -257,6 +287,7 @@ describe("a turn the model wrote no answer to", () => {
         return config.unanswered();
       },
     );
+    read.mockResolvedValueOnce(readingAnswer({ language: "es" }));
     const turn = await say("¿Qué productos tenéis hoy?");
     expect(turn.answer.text).toBe(
       "Lo he consultado en Juniper Market, pero no he podido darte una respuesta con eso. Pregúntamelo otra vez, o dime con otras palabras qué quieres hacer.",

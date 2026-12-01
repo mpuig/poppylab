@@ -11,6 +11,18 @@ const transport = vi.hoisted(() =>
 );
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 const choose = vi.hoisted(() => vi.fn());
 const summarizer = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
@@ -21,7 +33,19 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; every other question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (choose as (...args: unknown[]) => unknown)(
+          provider,
+          question,
+          ...rest,
+        ),
   summarize: summarizer,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -51,6 +75,7 @@ import {
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
+import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run, Turn } from "@poppy-lab/pap-agent/runtime";
@@ -207,6 +232,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 beforeEach(() => {
+  read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url, init) => {
     const { origin, pathname } = new URL(url);
@@ -558,14 +584,10 @@ describe("demo mode", () => {
 });
 
 describe("forgetting what came before", () => {
-  it.each([
-    ["es", "olvida lo anterior"],
-    ["en", "Forget everything before, please"],
-    ["ca", "Oblida-ho tot"],
-    ["fr", "Oublie tout ça"],
-  ])(
-    "clears the summary and the turns, typed in words (%s), and the page still shows them",
-    async (_language, words) => {
+  it.each(["es", "en", "ca", "fr"])(
+    "clears the summary and the turns, on the reading of the User's words (%s), and the page still shows them",
+    async (language) => {
+      const words = `placeholder words of a reset, ${language}`;
       const run = await conversation([food], earlier(8));
       // A proposal waits, and a request waits for a sign-in.
       model.mockImplementationOnce(
@@ -581,9 +603,15 @@ describe("forgetting what came before", () => {
         access: "read",
         at: Date.now(),
       };
+      // The User has moved on from Iris's question about the proposal: no
+      // question of Iris's is open, so the agent forgets at once.
+      delete run.asking;
       await seedRun("m".repeat(43), id, run);
       const shown = run.transcript?.length ?? 0;
       const models = model.mock.calls.length;
+      read.mockResolvedValueOnce(
+        readingAnswer({ language, command: "forget", because: words }),
+      );
       const forgot = await say(words);
       expect(forgot.answer).toMatchObject({ mode: "own", summary: null });
       expect(model.mock.calls.length).toBe(models);

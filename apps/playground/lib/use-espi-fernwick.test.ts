@@ -304,6 +304,9 @@ describe("Use ESPI against Fernwick, end to end", () => {
       url: origin,
       message: "¿Cuánto fue mi última factura?",
       provider: "demo",
+      // The page's device is in Spanish: demo mode reads no words, and
+      // the conversation takes the hint as its language.
+      language: "es-ES",
     });
     const billed = (await bills.json()) as { text: string; data: string };
     expect(billed.text).toMatch(

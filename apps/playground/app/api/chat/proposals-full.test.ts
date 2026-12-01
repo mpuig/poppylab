@@ -16,8 +16,35 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   protocolRequest: transport,
   discoverCompany: discover,
 }));
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
+  // The reading is `read`'s; every other question is the real one's.
+  askModel: async (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (
+          (
+            await importOriginal<
+              typeof import("@poppy-lab/llm-adapters/server")
+            >()
+          ).askModel as (...args: unknown[]) => unknown
+        )(provider, question, ...rest),
   runModel: model,
 }));
 vi.mock("next/headers", () => ({
@@ -35,6 +62,11 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
+import {
+  READING_INTRO,
+  readingAnswer,
+  readingSent,
+} from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { readConversation, seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
@@ -95,7 +127,29 @@ const id = "run_proposals_full_0001";
 let visitor = "";
 /** The conversation as stored (`seedRun`): what a test sets is stored. */
 let seeded: Run;
+/**
+ * The reading of each message after this: in `language`, reporting what
+ * the User found of the change of the agent's list that `change` names
+ * (`change_1` is its first), or reporting none.
+ */
+const reads = (
+  language: string,
+  change?: string,
+  found: "done" | "not_done" = "done",
+) =>
+  read.mockImplementation(async (_p: string, q: { prompt: string }) =>
+    readingAnswer({
+      language,
+      ...(change
+        ? {
+            outcome: { about: change, kind: "reports", found },
+            because: readingSent(q).message,
+          }
+        : {}),
+    }),
+  );
 beforeEach(async () => {
+  read.mockReset();
   const run: Run = (seeded = {
     protocol: "1.0",
     visitor: "",
@@ -188,6 +242,7 @@ const FULL =
   "Juniper Market ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con Juniper Market. Para algo nuevo, puedes empezar otra conversación.";
 
 it("refuses the new proposal in the User's language, and forgets none of the approvals out", async () => {
+  reads("es");
   const { status, answer } = await chat(
     "añade una bolsa de naranjas a la cesta, por favor",
   );
@@ -250,45 +305,43 @@ it("records that one was done, as the User's word, and refuses to settle it twic
   });
 });
 
-it("takes it in words when one approval's outcome is unknown, and names them when several are", async () => {
+it("takes it in words through the model, on the reading's report, once no question is open", async () => {
   // The conversation is in Spanish. The turn that failed leaves Iris's
   // question whether to try it again open.
+  reads("es");
   await chat("añade una bolsa de naranjas a la cesta, por favor");
   expect(seeded.asking).toHaveProperty("retry");
   // With a question open, words go to it first, and then on as a message:
-  // never an outcome, which can't be taken back.
-  model.mockReset().mockResolvedValue("Juniper Market says hello.");
-  expect((await chat("No, no se hizo")).answer.text).toBe(
-    "Juniper Market says hello.",
-  );
+  // never an outcome, which can't be taken back, whatever the reading.
+  reads("es", "change_1", "done");
+  const offered: string[][] = [];
+  model.mockReset().mockImplementation(async (_p, _m, tools: Tools) => {
+    offered.push(Object.keys(tools));
+    if (tools.record_outcome)
+      await tools.record_outcome.execute({
+        operation_id: "op_sent_0",
+        outcome: "done",
+      });
+    return "Anotado.";
+  });
+  await chat("placeholder report");
+  expect(offered[0]).not.toContain("record_outcome");
   expect(
     Object.values(await stored()).every((op) => op.state === "uncertain"),
   ).toBe(true);
-  model.mockClear();
-  // Several: the words don't say which, so nothing is recorded. The
-  // answer names them, and points to no card: an app has none.
-  const which = await chat("No, no se hizo");
-  expect(which.status).toBe(200);
-  expect(which.answer.text).toMatch(
-    /^Hay 20 aprobaciones sin resultado conocido: el cambio de .* en Juniper Market, .* y 17 más\. /,
-  );
-  expect(which.answer.text).not.toMatch(/tarjeta|botón/);
-  expect(
-    Object.values(await stored()).every((op) => op.state === "uncertain"),
-  ).toBe(true);
-  // One: its outcome, in the User's words.
-  for (let i = 1; i < 20; i++) await card(`op_sent_${i}`, "not_done");
-  const said = await chat("Sí, se hizo");
-  expect(said.status).toBe(200);
-  expect(said.answer.text).toMatch(
-    /^Anotado: lo has comprobado y .* se hizo\./,
-  );
+  // No question open: the reading names the change, and the model's tool
+  // records the User's word on it.
+  await chat("placeholder report");
+  expect(offered[1]).toContain("record_outcome");
   expect((await stored()).op_sent_0).toMatchObject({
     state: "succeeded",
     userSaid: { outcome: "done" },
   });
-  // No model was asked about any of it.
-  expect(model).not.toHaveBeenCalled();
+  expect(
+    Object.entries(await stored())
+      .filter(([id]) => id !== "op_sent_0")
+      .every(([, op]) => op.state === "uncertain"),
+  ).toBe(true);
 });
 
 describe("words for an outcome while another question of Iris's is open", () => {
@@ -298,17 +351,25 @@ describe("words for an outcome while another question of Iris's is open", () => 
       op_sent_0: unknownOutcomes().op_sent_0!,
     };
   };
-  // Whatever the model makes of the words, it proposes nothing here.
+  // A model that would record the outcome whenever it can, on any words.
   const answersInWords = () =>
-    model.mockReset().mockResolvedValue("Juniper Market says hello.");
+    model.mockReset().mockImplementation(async (_p, _m, tools: Tools) => {
+      if (tools.record_outcome)
+        await tools.record_outcome.execute({
+          operation_id: "op_sent_0",
+          outcome: "done",
+        });
+      return "Juniper Market says hello.";
+    });
 
-  it.each(["done", "ya está hecho", "c'est fait"])(
-    "takes %j as a reply to the sign-in question, never as the outcome",
-    async (words) => {
+  it.each(["en", "es", "fr"])(
+    "takes a report as a reply to the sign-in question, never as the outcome (%s)",
+    async (language) => {
       oneUnknown();
       answersInWords();
+      reads(language, "change_1", "done");
       seeded.asking = { signin: { company: shop, access: "write" } };
-      const reply = await chat(words);
+      const reply = await chat(`placeholder report, ${language}`);
       expect(reply.status).toBe(200);
       expect(reply.answer.text ?? "").not.toMatch(
         /Noted|Anotado|C'est noté|Anotat/,
@@ -331,23 +392,24 @@ describe("words for an outcome while another question of Iris's is open", () => 
       at: Date.now(),
     } as NonNullable<Run["connections"][0]["resume"]>;
     seeded.asking = { resume: shop };
-    const reply = await chat("done");
+    reads("en", "change_1", "done");
+    const reply = await chat("placeholder report");
     expect(reply.status).toBe(200);
     expect(reply.answer.text ?? "").not.toMatch(/Noted/);
     expect((await stored()).op_sent_0).toMatchObject({ state: "uncertain" });
     expect((await stored()).op_sent_0).not.toHaveProperty("userSaid");
   });
 
-  it("takes the same words as the outcome once no question is open", async () => {
+  it("takes the same report as the outcome once no question is open, through the model's tool", async () => {
     oneUnknown();
     answersInWords();
-    const reply = await chat("done");
-    expect(reply.answer.text).toMatch(/^Noted: you checked and .* was done\./);
+    reads("en", "change_1", "done");
+    await chat("placeholder report");
     expect((await stored()).op_sent_0).toMatchObject({
       state: "succeeded",
       userSaid: { outcome: "done" },
     });
-    expect(model).not.toHaveBeenCalled();
+    expect(model).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -372,17 +434,27 @@ describe("the User's word on one of several unknown outcomes, through the model"
     return seen;
   };
 
-  it("names the changes and asks which one, then records the one the User names", async () => {
+  it("records nothing while the words don't say which, then records the one the User names", async () => {
     twoUnknown();
-    // A bare "it wasn't done": the words don't say which, so nothing yet.
-    const which = await chat("it wasn't done");
-    expect(which.answer.text).toMatch(
-      /^2 approvals have no known outcome yet: the .* at Juniper Market and the .* at Juniper Market\. .* Which change did you check, and was it done\?$/,
-    );
-    expect(which.answer.text).not.toMatch(/card|button|shown|below/i);
-    // "The second one": the model names it, and the code records it.
+    // Words that don't say which: the reading names none, and whatever the
+    // model records is refused.
+    reads("en");
+    const unsure = recording({
+      operation_id: "op_sent_0",
+      outcome: "not_done",
+    });
+    await chat("placeholder report of no change in particular");
+    expect(unsure.told).toMatchObject({
+      recorded: false,
+      reason: "not_reported",
+    });
+    expect(
+      Object.values(await stored()).every((op) => op.state === "uncertain"),
+    ).toBe(true);
+    // The second one: the reading names it, and the model's tool records it.
+    reads("en", "change_2", "not_done");
     const seen = recording({ operation_id: "op_sent_1", outcome: "not_done" });
-    const said = await chat("the $1.01 one");
+    const said = await chat("placeholder report of the second change");
     expect(said.status).toBe(200);
     expect(seen.tools).toContain("record_outcome");
     expect(seen.told).toMatchObject({ recorded: true, outcome: "not_done" });
@@ -401,8 +473,13 @@ describe("the User's word on one of several unknown outcomes, through the model"
       state: "succeeded",
       result: { summary: "Done." },
     });
+    // The reading names it, as what the User reports: the record itself
+    // still refuses an outcome that is known.
+    // Known, it comes after the one still to act on: the second.
+    reads("en", "change_2", "not_done");
+    seeded.connections[0]!.operations!.op_sent_0!.changed = Date.now();
     const seen = recording({ operation_id: "op_sent_0", outcome: "not_done" });
-    await chat("the first one wasn't done after all");
+    await chat("placeholder report of the first change");
     expect(seen.told).toMatchObject({
       recorded: false,
       reason: "outcome_known",

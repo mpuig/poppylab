@@ -14,7 +14,15 @@
  * the person saw stays on the page, marked as the earlier sign-in's, and
  * the model is sent only what was said before any account access.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 type App = {
   request: (url: string, init?: RequestInit) => Response | Promise<Response>;
 };
@@ -39,8 +47,32 @@ const model = vi.hoisted(() => ({
   next: [] as Script[],
   sent: [] as Array<Array<{ role: string; content: string }>>,
 }));
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 vi.mock("@poppy-lab/llm-adapters/server", async (actual) => ({
   ...(await actual<typeof import("@poppy-lab/llm-adapters/server")>()),
+  // The reading is `read`'s; every other question is the real one's.
+  askModel: async (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (
+          (await actual<typeof import("@poppy-lab/llm-adapters/server")>())
+            .askModel as (...args: unknown[]) => unknown
+        )(provider, question, ...rest),
   runModel: async (
     _provider: string,
     messages: Array<{ role: string; content: string }>,
@@ -93,6 +125,7 @@ import { GET as account, POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
 import { PUT as instruct } from "../app/api/v1/[...path]/route";
+import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { yesOrNo, SAYS_YES } from "@poppy-lab/pap-agent/typed-answers";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 
@@ -189,6 +222,10 @@ const change = async (tools: Tools) => {
 };
 
 describe("a change permission given after the sign-in, in Spanish", () => {
+  // The User writes in Spanish, as the reading of each message finds.
+  beforeEach(() => {
+    read.mockResolvedValue(readingAnswer({ language: "es" }));
+  });
   beforeAll(async () => {
     const keys = await createIdentity();
     vi.stubEnv("POPPY_IDENTITY", JSON.stringify(keys));

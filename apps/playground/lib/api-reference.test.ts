@@ -315,7 +315,8 @@ describe("the native-client guide", () => {
         text: string;
         spoken: string;
       };
-      expect(delta.spoken).toBe(spokenText(delta.text));
+      // The example conversation is in English.
+      expect(delta.spoken).toBe(spokenText(delta.text, "en"));
     }
     // Joined, the message's text: a sentence's space comes with the next,
     // and the last ends where the text does.
