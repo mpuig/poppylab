@@ -1,25 +1,18 @@
 /**
- * What a message is about, matched against what each connected Company
- * publishes about what it does: how it describes its APIs and its agent
- * (§3.1, §8.1), what each of its permissions covers, the skills it lists
- * (§9.4), and the tools its last turn loaded, with the values they take
- * ("pork-gyoza"). "What is the menu today?" is about Lantern Noodle Bar's
- * menu, "¿cuál es mi saldo?" about Harborline Bank's balances.
+ * What Iris says it can help with at a Company, and how it asks between
+ * several: output only. Nothing here reads what the User means; which
+ * Company a message is for is the routing question's (`routing.ts`).
  *
- * A word counts for a Company only when no other Company of the
- * conversation uses it too: words they all use ("account", "read") say
- * nothing about which one is meant. The User's words in Spanish, Catalan
- * and French are read in English too, by a short fixed list of the words
- * people use for the lab's kinds of tasks, since the Companies describe
- * themselves in English.
- *
- * Only ever a choice among the connected Companies given: nothing here
- * turns words into an address. What a Company says about itself is Company
- * content, read here as words to compare and nothing else (§10.1).
+ * `topicsOf` reads what a connected Company publishes about what it does
+ * (how it describes its APIs and its agent, §3.1, §8.1, what each of its
+ * permissions covers, the skills it lists, §9.4, and the tools its last
+ * turn loaded) only to see whether it names one of Iris's own kinds of
+ * task, and says those in Iris's words: never the Company's sentences
+ * (§10.1). `areasOf` says the catalog's kind of task for each Company,
+ * which is the deployment's configuration.
  *
  * Plain data and no I/O.
  */
-import { singular } from "./company-names";
 import type { Language } from "./language";
 import type { Connection } from "./runtime";
 
@@ -33,123 +26,17 @@ function words(text: string): string[] {
     .filter((word) => word.length > 2 && !/\d/.test(word));
 }
 
-/** "dishes" and "dish", "deliveries" and "delivery", read as one word. */
-const stem = singular;
-
-const list = (text: string) => text.trim().split(/\s+/);
-
 /**
- * Words that say nothing about which Company a request is for: the
- * common words of English, what any request asks (read, change, send)
- * and the words of the protocol itself.
+ * A word of a Company's English as the noun Iris names a kind of task by:
+ * "menus" is "menu", "deliveries" is "delivery". Only for what a Company
+ * publishes, never for the User's words.
  */
-const GENERIC = new Set(
-  list(`
-    the and for with from that this these those what whats which who whom
-    how when where why there here your you yours our ours their them they
-    its into onto over under about after before also just only than
-    then too very can could would should will shall may might must does did
-    done doing have has had having are was were been being not nor any all
-    some each every one two other another same more most less least much
-    many such own today tomorrow yesterday now please thanks thank hello
-    yes yeah okay sure want need like let get got give show tell see look
-    read list find know check help ask make made set put take send sent
-    use used using add adding remove removing move moving change changes
-    changing update updating cancel keep open close start stop try again
-    first last next new old current latest public private fictional
-    simulated real exact only data api apis tool tools mcp operation
-    operations request requests structured agent agents automated personal
-    customer customers user users company companies account accounts sign
-    signed approve approval approves approved propose proposal proposes
-    include includes doesn cant won undone cost costs price prices total
-    totals item items thing things way part parts kind status detail
-    details info information summary view shape support supported
-    supports handle handles answer answers ids permission permissions
-    scope scopes browser website site page web own nothing anything
-    something everything url uri http https json cent cents usd
-  `).map(stem),
-);
-
-/**
- * The words people use with the lab's Companies in Spanish, Catalan and
- * French, each with the English word a Company describes the same thing
- * by. A word that means two things is read as both ("carte").
- */
-const ENGLISH: Record<string, readonly string[]> = Object.fromEntries(
-  (
-    [
-      ["menu", "carta carte menus"],
-      ["dish", "plato platos plat plats platillo platillos"],
-      ["noodle", "fideo fideos fideu fideus nouille nouilles"],
-      [
-        "delivery",
-        "entrega entregas reparto envio lliurament lliuraments livraison livraisons domicilio",
-      ],
-      ["slot", "franja franjas creneau creneaux"],
-      ["hour", "horario horarios horari horaris horaire horaires"],
-      ["opening", "apertura obertura ouverture"],
-      ["order", "pedido pedidos comanda comandes commande commandes encargo"],
-      [
-        "refund",
-        "reembolso reembolsar devolucion reemborsament reemborsar devolucio remboursement rembourser",
-      ],
-      ["missing", "falta faltaba faltan faltava faltaven manque manquait"],
-      ["balance", "saldo saldos solde soldes"],
-      [
-        "transfer",
-        "transferencia transferencias transferir transfiere transfereix traspaso traspas traspassar virement virements virer",
-      ],
-      ["checking", "corriente corrent"],
-      ["saving", "ahorro ahorros estalvi estalvis epargne"],
-      ["card", "tarjeta tarjetas targeta targetes carte cartes"],
-      [
-        "transaction",
-        "movimiento movimientos moviment moviments transaccion transacciones transaccio transaccions",
-      ],
-      ["spending", "gasto gastos despesa despeses depense depenses"],
-      ["budget", "presupuesto presupuestos pressupost pressupostos"],
-      [
-        "payment",
-        "pago pagos pagar pague pagues pagament pagaments paiement paiements payer",
-      ],
-      [
-        "recipient",
-        "destinatario destinatarios destinatari destinataris beneficiario beneficiari beneficiaire",
-      ],
-      ["bill", "factura facturas factures facture"],
-      ["flight", "vuelo vuelos vol vols"],
-      ["baggage", "equipaje equipatge bagage bagages maleta maletas"],
-      ["trip", "viaje viajes viatge viatges voyage voyages"],
-      ["seat", "asiento asientos seient seients siege sieges"],
-      ["usage", "consumo consum consommation"],
-      ["meter", "contador comptador compteur"],
-      ["electricity", "electricidad electricitat electricite luz llum"],
-      ["outage", "apagon apagada panne coupure"],
-      ["basket", "cesta carrito cistella panier"],
-      ["product", "producto productos producte productes produit produits"],
-      ["grocery", "compra compras courses epicerie"],
-      // English verbs, said of what a Company names by a noun.
-      ["delivery", "deliver delivered delivering"],
-      ["payment", "pay paid paying"],
-      ["spending", "spend spent"],
-      ["flight", "fly flying flew"],
-    ] as const
-  ).flatMap(([english, said]) =>
-    list(said).map((word) => [word, [english]] as const),
-  ),
-);
-// "carte" is both a menu and a card.
-ENGLISH.carte = ["menu", "card"];
-ENGLISH.cartes = ["menu", "card"];
-
-/** The words of a message, each as a Company would say it in English. */
-function said(message: string): Set<string> {
-  const out = new Set<string>();
-  for (const word of words(message)) {
-    for (const english of ENGLISH[word] ?? ENGLISH[stem(word)] ?? [stem(word)])
-      if (!GENERIC.has(english)) out.add(english);
-  }
-  return out;
+function stem(word: string): string {
+  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  if (/(?:sses|shes|ches|xes)$/.test(word)) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss"))
+    return word.slice(0, -1);
+  return word;
 }
 
 /**
@@ -157,7 +44,7 @@ function said(message: string): Set<string> {
  * tasks it says it doesn't offer are left out: they say what it doesn't
  * do.
  */
-export function publishedWords(connection: Connection): Set<string> {
+function publishedWords(connection: Connection): Set<string> {
   const document = connection.company?.document;
   const tasks =
     connection.tasks?.sid === connection.sessionId
@@ -175,106 +62,13 @@ export function publishedWords(connection: Connection): Set<string> {
     ]),
   ];
   const out = new Set<string>();
-  for (const text of texts)
-    for (const word of words(text)) {
-      const stemmed = stem(word);
-      if (!GENERIC.has(stemmed)) out.add(stemmed);
-    }
+  for (const text of texts) for (const word of words(text)) out.add(stem(word));
   return out;
 }
 
 /**
- * For each Company, in the order given, how many of the message's words
- * it publishes (`any`), and how many of those it alone of them does
- * (`alone`). "When can you deliver?" fits a shop and a restaurant that
- * both deliver, and neither alone.
- */
-export function topicFit(
-  message: string,
-  connections: readonly Connection[],
-): { any: number[]; alone: number[] } {
-  const asked = [...said(message)];
-  const published = connections.map(publishedWords);
-  return {
-    any: published.map((own) => asked.filter((word) => own.has(word)).length),
-    alone: published.map(
-      (own, i) =>
-        asked.filter(
-          (word) =>
-            own.has(word) &&
-            published.every((other, j) => j === i || !other.has(word)),
-        ).length,
-    ),
-  };
-}
-
-/** Iris's own words for kinds of task: what a person's words are read as. */
-const VOCABULARY = new Set(Object.values(ENGLISH).flat());
-
-/**
- * The connected Companies other than `at`, the one chosen, that only they
- * publish a kind of task the message names, in Iris's own vocabulary
- * (`vocabulary`, the catalog's topics, and the words above): "and is my
- * balance enough?" is the bank's. A word with several senses counts for
- * the chosen Company's sense when it has one ("la carte" at a restaurant
- * is its menu, not a bank card). A Company's description is read only to
- * see whether it publishes a word, never for words of its own: listing
- * "specials, dinner, table" makes no request about it. For Iris to ask
- * about, never to add a Company to a turn (§10.1).
- */
-export function alsoFit(
-  message: string,
-  connections: readonly Connection[],
-  at: Connection,
-  vocabulary: Iterable<string> = [],
-): Connection[] {
-  const known = new Set([...VOCABULARY, ...vocabulary]);
-  const published = connections.map(publishedWords);
-  const chosen = connections.indexOf(at);
-  const hits = new Set<number>();
-  for (const word of words(message)) {
-    const senses = (
-      ENGLISH[word] ??
-      ENGLISH[stem(word)] ?? [stem(word)]
-    ).filter((sense) => known.has(sense) && !GENERIC.has(sense));
-    if (senses.some((sense) => published[chosen]?.has(sense))) continue;
-    for (const sense of senses) {
-      const owners = published.flatMap((own, j) => (own.has(sense) ? [j] : []));
-      if (owners.length === 1 && owners[0] !== chosen) hits.add(owners[0]!);
-    }
-  }
-  return connections.filter((_, j) => hits.has(j));
-}
-
-/**
- * The one catalog Company a message is about, of those given, by the kinds of
- * task only it publishes (`topics`, in the catalog): "mueve la
- * compra al sábado" is Juniper Market's. None when no word fits, or when
- * two fit as well as each other. Only the catalog's: no other Company is ever
- * guessed, and the caller only asks before connecting it.
- */
-export function catalogTopicFit<T extends { topics: readonly string[] }>(
-  message: string,
-  catalog: readonly T[],
-): T | undefined {
-  const asked = [...said(message)];
-  const topics = catalog.map((c) => new Set(c.topics));
-  const alone = topics.map(
-    (own, i) =>
-      asked.filter(
-        (word) =>
-          own.has(word) &&
-          topics.every((other, j) => j === i || !other.has(word)),
-      ).length,
-  );
-  const best = Math.max(0, ...alone);
-  const fitting = catalog.filter((_, i) => alone[i] === best);
-  return best > 0 && fitting.length === 1 ? fitting[0] : undefined;
-}
-
-/**
- * Each kind of task of the list above, as Iris names it in each language:
- * the words it says what it can do at a Company with, never the Company's.
+ * Each kind of task Iris names, in each language: the words it says what
+ * it can do at a Company with, never the Company's.
  */
 const TOPIC_NAMES: Record<string, Record<Language, string>> = {
   menu: { en: "the menu", es: "la carta", ca: "la carta", fr: "la carte" },
