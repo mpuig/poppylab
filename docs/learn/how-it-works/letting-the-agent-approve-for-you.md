@@ -268,9 +268,9 @@ is final for that approval, and the agent does not send it again.
 
 ### 10. Elena approves it herself
 
-![Elena answers yes. The card for the transfer of 25 dollars reads Approved by you, and Iris says: Done. You approved the 25 dollar transfer at Harborline Bank, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/letting-the-agent-approve-for-you/10-elena-approves-herself.webp "The same terms, approved by Elena this time, and Harborline made the transfer.")
+![Elena presses Approve. The card for the transfer of 25 dollars reads Approved by you, and Iris says: Done. You approved the 25 dollar transfer at Harborline Bank, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/letting-the-agent-approve-for-you/10-elena-approves-herself.webp "The same terms, approved by Elena this time, and Harborline made the transfer.")
 
-Elena presses Approve $25.00. With a model connected she could answer "yes"
+Elena presses Approve $25.00. With a model selected she could answer "yes"
 to Iris's question instead. Iris sends
 the same request once more, this time with her approval, and Harborline makes
 the transfer. The card reads "Approved by you", and Iris says: "Done. You

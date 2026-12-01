@@ -235,7 +235,7 @@ deliveries, her orders and the request Iris had not sent each carry the label
 
 ### 8. Go on with the request
 
-![Elena answers yes. The answer says Juniper is holding the change, Iris asks whether to approve it, and below a card from Juniper Market reads Waiting for you: Change delivery day, from Thursday to Saturday, a change fee of 0 dollars, and the buttons Approve this change and Decline](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/08-ask-again.webp "With the second permission Iris may ask. Juniper still waits for Elena.")
+![Elena answers yes with Iris's button. The answer says Juniper is holding the change, Iris asks whether to approve it, and below a card from Juniper Market reads Waiting for you: Change delivery day, from Thursday to Saturday, a change fee of 0 dollars, and the buttons Approve this change and Decline](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/08-ask-again.webp "With the second permission Iris may ask. Juniper still waits for Elena.")
 
 Elena answers yes with Iris's button, and Iris sends the request. Juniper does not make the
 change. It answers that the change needs the customer's approval and sends
@@ -285,7 +285,7 @@ Juniper's answer to the request, as Iris received it:
 
 ![The card Change delivery day now reads Approved by you, with Juniper's confirmation that the delivery repeats weekly on Saturday. Below it Elena's answer approve, and Iris: Done. You approved the change at Juniper Market, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/09-approved.webp "Juniper made the change when the approval arrived, and said so.")
 
-Elena answers "approve". With a model connected, the model reads that as
+Elena answers "approve". With a model selected, the model reads that as
 the question's approve answer; in demo mode, which reads no typed answers, she
 presses Approve this change on the card, which does the same. Iris sends Juniper the same request again, this time with her approval
 attached, and Juniper confirms: the delivery now repeats weekly on Saturday.

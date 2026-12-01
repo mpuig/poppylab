@@ -184,7 +184,7 @@ page and what travels when Elena allows it.
 
 ### 6. The order, from Lantern's agent
 
-![After signing in, Iris asks whether to go on with My last order never arrived, and Elena answers yes. Lantern's agent answers with her scheduled orders and her last delivery, its Data opened at order ord_LNB0907, then says she hasn't allowed this agent to propose changes, and Lantern's event names the permissions orders:read and orders:write. Iris then asks whether to ask Lantern Noodle Bar for change permission, with a button for it](../../../apps/playground/public/learn-media/how-it-works/getting-help-from-the-company/06-order-status-from-the-agent.webp "Lantern's agent answers the first request and asks for one more permission before the second.")
+![After signing in, Iris asks whether to go on with My last order never arrived, and Elena answers yes with Iris's button. Lantern's agent answers with her scheduled orders and her last delivery, its Data opened at order ord_LNB0907, then says she hasn't allowed this agent to propose changes, and Lantern's event names the permissions orders:read and orders:write. Iris then asks whether to ask Lantern Noodle Bar for change permission, with a button for it](../../../apps/playground/public/learn-media/how-it-works/getting-help-from-the-company/06-order-status-from-the-agent.webp "Lantern's agent answers the first request and asks for one more permission before the second.")
 
 Back in the conversation, Iris says: "You're signed in at Lantern Noodle Bar.
 Shall I go on with 'My last order never arrived'?" Elena answers yes with Iris's button, and

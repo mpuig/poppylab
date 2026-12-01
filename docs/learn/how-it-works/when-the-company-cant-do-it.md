@@ -33,7 +33,7 @@ and Lantern gives no suggestion for it.
 Iris reads this list at the start of every session with Lantern, so it knows
 the answer to these two requests without trying them. The lab runs here in
 demo mode, which answers its guided examples without an AI model, which is
-why Elena has to name the list to see it. With a model connected, Iris checks the list itself before it looks for a
+why Elena has to name the list to see it. With a model selected, Iris checks the list itself before it looks for a
 way to do an unusual task.
 
 <details>
@@ -95,7 +95,7 @@ as Lantern's words, in a block marked Company content: something the company
 wrote, which Iris passes on and does not take as an instruction.
 
 In demo mode the report is a fixed one, sent for the guided example "Pay for
-my order with a gift card.". With a model connected, Iris reports a task only after it has tried
+my order with a gift card.". With a model selected, Iris reports a task only after it has tried
 the tools Lantern offers.
 
 ### 3. Read what Iris told Lantern

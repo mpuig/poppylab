@@ -290,7 +290,7 @@ request.userVerificationPreference = .required`)}
               asked about. With no such question open, a decline or an approval
               in words decides nothing: the agent shows the terms and asks once.
               When the agent can&apos;t tell, it asks again with the same
-              choices, and does nothing. With no model, typed words answer
+              choices, and does nothing yet. With no model, typed words answer
               nothing: show the choices. A voice client sends a spoken answer
               the same way, as text. A yes to a sign-in, in words or with its{" "}
               <code>signin</code> choice, starts it at once: the turn&apos;s
@@ -566,15 +566,19 @@ session.start()`)}
               is open: an approval at the revision the question named, never
               from a message with a question mark, and never with a request
               besides, which keeps the terms waiting, asks the request, and then
-              asks about the terms again. When the reading gives no answer in
-              time, or one the agent can&apos;t take, nothing is approved,
-              declined or signed out: the agent asks its question again, with
-              the same <code>choices</code>. With no model, typed words answer
-              no question: the agent shows its choices again. A decline typed
-              with no question open is asked about once, with a{" "}
-              <code>decline</code> and a <code>wait</code> choice. A typed yes
-              to a sign-in still returns <code>signIn</code>. The shapes are
-              unchanged.
+              asks about the terms again. One of several proposals the question
+              named is never decided on words at once: the agent asks about it
+              alone first. A sign-out or a removal that asks for more is not
+              done: the rest is asked, then the question again. When the reading
+              gives no answer in time, or one the agent can&apos;t take, nothing
+              is approved, declined, signed out or removed: the agent asks an
+              approval, a sign-out or a removal again, with the same{" "}
+              <code>choices</code>, and goes on with the message once it is
+              answered. With no model, typed words answer no question: the agent
+              shows its choices again. A decline typed with no question open is
+              asked about once, with a <code>decline</code> and a{" "}
+              <code>wait</code> choice. A typed yes to a sign-in still returns{" "}
+              <code>signIn</code>. The shapes are unchanged.
             </p>
             <p>
               1 December 2026: demo mode reads no words. A message runs only
