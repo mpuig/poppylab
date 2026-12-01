@@ -283,17 +283,15 @@ export const LINES = {
     fr: (p) =>
       `${p.name} n'accepte plus votre connexion. Vous reconnecter${p.goOn ? " pour continuer" : ""} ?`,
   }),
-  accessAsk: line<
-    Name & { request?: string | undefined; scopes: readonly string[] }
-  >({
+  accessAsk: line<Name & { request?: string | undefined }>({
     en: (p) =>
-      `Ask ${p.name} for access to ${list("en", p.scopes)}${p.request ? ` to go on with ${q("en", p.request)}` : ""}? ${p.name}'s page opens again, and it's read only.`,
+      `Ask ${p.name} for the access your request needs${p.request ? ` to go on with ${q("en", p.request)}` : ""}? ${p.name}'s page opens again, and it's read only.`,
     es: (p) =>
-      `¿Pido a ${p.name} acceso a ${list("es", p.scopes)}${p.request ? ` para seguir con ${q("es", p.request)}` : ""}? Se vuelve a abrir la página de ${p.name}, y es solo lectura.`,
+      `¿Pido a ${p.name} el acceso que necesita tu petición${p.request ? ` para seguir con ${q("es", p.request)}` : ""}? Se vuelve a abrir la página de ${p.name}, y es solo lectura.`,
     ca: (p) =>
-      `Demano a ${p.name} accés a ${list("ca", p.scopes)}${p.request ? ` per continuar amb ${q("ca", p.request)}` : ""}? Es torna a obrir la pàgina de ${p.name}, i és només de lectura.`,
+      `Demano a ${p.name} l'accés que necessita la teva petició${p.request ? ` per continuar amb ${q("ca", p.request)}` : ""}? Es torna a obrir la pàgina de ${p.name}, i és només de lectura.`,
     fr: (p) =>
-      `Demander à ${p.name} l'accès à ${list("fr", p.scopes)}${p.request ? ` pour continuer ${q("fr", p.request)}` : ""} ? La page de ${p.name} s'ouvre à nouveau, en lecture seule.`,
+      `Demander à ${p.name} l'accès dont votre demande a besoin${p.request ? ` pour continuer ${q("fr", p.request)}` : ""} ? La page de ${p.name} s'ouvre à nouveau, en lecture seule.`,
   }),
   accessAskSpoken: line<Name & { goOn: boolean }>({
     en: (p) =>

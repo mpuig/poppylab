@@ -23,7 +23,7 @@
  * (`chat-questions.ts`) and sign-in and account words (`chat-sign-in.ts`).
  * It also says which messages need no model (`withoutModel`).
  */
-import { takeNeed } from "./account-needs";
+import { hasNeed, takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
 import type { ChatRequest } from "./chat-body";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
@@ -149,6 +149,32 @@ export function askAfter(
     return question;
   }
   return undefined;
+}
+
+/**
+ * Whether `askAfter` would find something to ask, without asking it: new
+ * terms, terms to withdraw, a need at one of the Companies, or a fresh
+ * invitation. The question it asks is one of these.
+ */
+export function asksAfter(
+  turn: HeldTurn,
+  was: Before,
+  at: ReadonlyArray<{ connection: Connection }>,
+  withdraw: ReadonlyArray<unknown> = [],
+) {
+  const fresh = waitingProposals(turn.conversation).some(
+    ({ connection, op }) => !was.proposals.has(keyOf(connection, op)),
+  );
+  return (
+    fresh ||
+    withdraw.length > 0 ||
+    at.some(({ connection }) => hasNeed(connection)) ||
+    at.some(
+      ({ connection }) =>
+        directState(connection).invitation !== null &&
+        !was.invited.has(originOf(connection)),
+    )
+  );
 }
 
 /**

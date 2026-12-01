@@ -169,8 +169,10 @@ describe("an app's own catalog of two Companies", () => {
     expect(run.connections.map((c) => c.url)).toEqual([vet]);
   });
 
-  it("offers the one a request is about, with nothing connected", async () => {
+  it("offers the one a request is about, with nothing connected, on the routing model's word", async () => {
     await conversation();
+    // The routing question says the request is for it.
+    choose.mockResolvedValueOnce(vet);
     const turn = await say("When is my pet's vaccine appointment?", modelled);
     expect(turn.answer.text).toBe(
       "That looks like one for Pawpaw Vet Clinic. Shall I connect it and go on with your request?",

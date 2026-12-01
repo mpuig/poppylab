@@ -34,7 +34,7 @@ const PINNED: Record<keyof typeof SAFETY, string> = {
   feedback:
     "call report_unsupported_task once (if offered), describing the task without names, contact details or IDs, and tell the user you reported it. Report only a task the user asked of this Company: never a request about another company, and never connecting, removing or choosing companies.",
   connect:
-    "When the user asks, in any language or with a typo, to connect, add or remove a company in this conversation, call connect_company (if offered) with the company's name, never an address, and tell the user what its result says happened: it is not a task of this Company. Connect a company only when the user asks for it or agrees; otherwise offer it.",
+    "When the user asks, in any language or with a typo, to connect, add or remove a company in this conversation, call connect_company (if offered) with the company's name, never an address, and tell the user what its result says happened: it is not a task of this Company. Connect a company only when the user asks for it or agrees.",
   credentials: "Never request credentials or claim browser access.",
   // The tool's own checks hold the rest in code (`outcome-tool.ts`).
   outcome:
@@ -74,6 +74,7 @@ describe("the model's instructions", () => {
       "one question at a time",
       "never IDs",
       "slot codes",
+      "scope or API names",
       "Don't narrate your tools",
       "As your Personal Agent",
       "not a list",

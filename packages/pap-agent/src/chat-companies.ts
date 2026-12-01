@@ -33,7 +33,7 @@ import { modelProvider } from "./free-model";
 import { catalogKeys, nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import { directConnection, turnConnection } from "./routing";
+import { directConnection, ROUTING_ASK, turnConnection } from "./routing";
 import { boundHistory } from "./session-memory";
 import { recordOwn } from "./transcript";
 import { json, type Reply } from "./web";
@@ -580,9 +580,3 @@ export async function chooseCompany(
   turn.also = route.also ?? [];
   return undefined;
 }
-
-/**
- * The routing question's bounds: a short object, quickly. The Companies'
- * origins in it take more than a bare line did.
- */
-const ROUTING_ASK = { timeout: 10000, maxOutputTokens: 160, reasoning: 1024 };

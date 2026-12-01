@@ -87,6 +87,9 @@ export function takeNeed(connection: Connection) {
   return need;
 }
 
+/** Whether a need is noted at this Company, without taking it. */
+export const hasNeed = (connection: Connection) => noted.has(connection);
+
 /** A new request here: what an earlier one needed no longer counts. */
 export const forgetNeed = (connection: Connection) =>
   void noted.delete(connection);

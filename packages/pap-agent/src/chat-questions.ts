@@ -193,7 +193,6 @@ export function askNeed(
     consent.access,
     catalog,
     request,
-    consent.scopes,
   );
   run.asking = {
     signin: { company: originOf(connection), access: consent.access },
@@ -254,8 +253,9 @@ export const consentAt = (connection: Connection, access: "read" | "write") =>
 
 /**
  * The question before a consent at a Company, for a request or for none:
- * a sign-in, a sign-in again, change permission, or access to the exact
- * scopes named, by what the User has there now.
+ * a sign-in, a sign-in again, change permission, or the access the
+ * request needs, by what the User has there now. The scopes asked for are
+ * the consent's, never named to the User: they are protocol words.
  */
 export function signInQuestion(
   run: Run,
@@ -263,7 +263,6 @@ export function signInQuestion(
   access: "read" | "write",
   catalog: readonly Nameable[],
   request?: string,
-  scopes?: readonly string[],
 ): Question {
   const name = companyName(connection);
   const language = languageOf(run);
@@ -277,7 +276,7 @@ export function signInQuestion(
         ? say(language, "againAsk", words)
         : kind === "write"
           ? say(language, "writeAsk", words)
-          : say(language, "accessAsk", { ...words, scopes: scopes ?? [] });
+          : say(language, "accessAsk", words);
   const spoken =
     kind === "signIn"
       ? say(language, "signInAskSpoken", spokenWords)

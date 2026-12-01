@@ -11,15 +11,18 @@
  * signs in on the Company's own page when a request needs it. It goes
  * ahead only for a Company the User asked for this turn (`askedFor`): by
  * its name in their words, the typed command's reading of them, or their
- * yes to Iris's offer of it. Any other the model would connect, as for a
- * note about a restaurant budget, is offered instead, with the button
- * and the open question a yes answers, and nothing is connected. Removing is
+ * yes to Iris's offer of it. Any other the model would connect is never
+ * connected. It is offered instead, with the button and the open question
+ * a yes answers, only when the routing question says the User's message is
+ * a request for it (`topicChoice`): a note about a restaurant budget, or a question about what the User said,
+ * gets no offer. Removing is
  * never done on the model's word: Iris asks, with the buttons the typed
  * "remove …" gives, and only the User's answer removes anything.
  *
  * The connected Company's tools are no part of the turn that connects it:
  * the model is told that the next message can ask it.
  */
+import { askModel } from "@poppy-lab/llm-adapters/server";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
@@ -33,17 +36,41 @@ import {
   originOf,
 } from "./connections";
 import { allowedLocalOrigins } from "./deployment";
+import { modelProvider } from "./free-model";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
+import { ROUTING_ASK, topicChoice } from "./routing";
 import { spokenText } from "./spoken";
 
 /** What the tool did in a turn, for the answer after it. */
 export type CompaniesUse = {
   /** The model called it: the turn is about the conversation's Companies. */
   used: boolean;
-  /** Iris's question, with its buttons, to show after the model's answer. */
+  /**
+   * Iris's question about the conversation's Companies (a removal, a swap,
+   * which one), with its buttons, to show after the model's answer.
+   */
   question?: { text: string; spoken: string; choices: Choice[] };
+  /**
+   * Iris's offer of a Company the model would have connected
+   * (`offerInstead`), and the open question a yes answers: asked only when
+   * nothing else is (`chat.ts`), as the turn's one question.
+   */
+  offer?: {
+    text: string;
+    spoken: string;
+    choices: Choice[];
+    company: Nameable;
+    asking: { company: string; name: string; asked: string };
+  };
+  /** A call connected, removed or asked about a Company besides an offer. */
+  acted?: boolean;
+  /**
+   * Some of the model's words were streamed before the offer: they are
+   * the answer's, and the offer can't take their place.
+   */
+  streamed?: boolean;
   /** The Inspector's lines, by the Company each was for, kept already. */
   lines: Array<{ company: string; line: string }>;
 };
@@ -141,11 +168,45 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
           )
         : undefined;
     const result = unasked
-      ? offerInstead(unasked)
+      ? (await requested(unasked))
+        ? offerInstead(unasked)
+        : notOffered(unasked)
       : await carryOutCommand(action, command);
     results.set(key, result);
     return result;
   };
+  /**
+   * Whether the User's message is a request for this Company, which their
+   * words don't ask for: one of the catalog's, that the routing question,
+   * asked of the User's words, says it is for (`topicChoice`).
+   */
+  async function requested(company: Nameable) {
+    const listed = catalog.find((c) => originOf(c) === originOf(company));
+    if (!listed || turn.provider === "demo") return false;
+    const answer = await topicChoice(
+      run,
+      turn.asked,
+      listed,
+      catalog,
+      (question) =>
+        askModel(
+          modelProvider(turn.provider),
+          question,
+          turn.modelConfig,
+          ROUTING_ASK,
+        ),
+      ROUTING_ASK.timeout,
+    );
+    return answer === "offer";
+  }
+  /** What the model is told when the message is no request for the Company. */
+  function notOffered(company: Nameable): Record<string, unknown> {
+    return {
+      done: "not_connected",
+      companies_now: run.connections.map((c) => ({ name: companyName(c) })),
+      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. Don't offer it or ask about it; answer what the user said, and never say it is connected.`,
+    };
+  }
   /**
    * The agent's offer of a Company the model would have connected, with
    * its button: the open question a yes answers (`Asking.connect`), as
@@ -160,18 +221,17 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
       name: company.name,
       goOn: !!asked,
     });
-    run.asking = {
-      connect: { company: company.url, name: company.name, asked },
-    };
-    use.question = {
+    use.offer = {
       text: words,
       spoken: spokenText(words, language),
       choices: [choice(run, { connect: originOf(company) }, catalog)],
+      company,
+      asking: { company: company.url, name: company.name, asked },
     };
     return {
       done: "not_connected",
       companies_now: run.connections.map((c) => ({ name: companyName(c) })),
-      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. ${agentName()} is asking the user itself, right after your answer, whether to connect it and go on with their request. Don't offer it or ask about it yourself, never say it is connected, and never name a button or control.`,
+      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. When you answer anything else too, ask once, in one sentence, whether to connect it and go on with their request; ${agentName()} adds the choice. Never say it is connected, and never name a button or control.`,
     };
   }
   async function carryOutCommand(
@@ -185,6 +245,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
       [...allowedLocalOrigins()],
       false,
     );
+    use.acted = true;
     // The same bookkeeping as the typed request's (`chooseCompany`).
     if (done.ask) run.removing = done.ask;
     if (done.offer) run.asking = { connect: done.offer };
@@ -236,7 +297,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     };
   }
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too, and ${agentName()} asks the user itself whether to connect it, so never offer one in your own words. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too: nothing is connected, and its result says whether and how to offer it. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {
