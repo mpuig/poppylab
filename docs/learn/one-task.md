@@ -376,9 +376,10 @@ replaces it and the old approval no longer applies.
 
 The agent shows the terms and asks the user. The model can read and explain
 them but can't approve them. In Iris the user approves with the card's button,
-or in words in the chat ("approve"), which fixed rules read from the user's own
-message and apply only to terms the user was shown; nothing the model or
-Lantern writes counts as an approval.
+or, with a model connected, in words in the chat ("approve"): the model
+reads the answer from the user's own message, and Iris's code applies it only
+to terms the user was shown, in answer to the question it asked; nothing the
+model or Lantern writes counts as an approval.
 
 The agent resends the identical request with the approval:
 

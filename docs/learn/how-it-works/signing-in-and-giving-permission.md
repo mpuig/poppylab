@@ -237,7 +237,7 @@ deliveries, her orders and the request Iris had not sent each carry the label
 
 ![Elena answers yes. The answer says Juniper is holding the change, Iris asks whether to approve it, and below a card from Juniper Market reads Waiting for you: Change delivery day, from Thursday to Saturday, a change fee of 0 dollars, and the buttons Approve this change and Decline](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/08-ask-again.webp "With the second permission Iris may ask. Juniper still waits for Elena.")
 
-Elena answers "yes", and Iris sends the request. Juniper does not make the
+Elena answers yes with Iris's button, and Iris sends the request. Juniper does not make the
 change. It answers that the change needs the customer's approval and sends
 back the terms it would apply: the delivery moves from Thursday to Saturday,
 at no charge. Iris shows them as a card in the conversation, where the
@@ -285,16 +285,17 @@ Juniper's answer to the request, as Iris received it:
 
 ![The card Change delivery day now reads Approved by you, with Juniper's confirmation that the delivery repeats weekly on Saturday. Below it Elena's answer approve, and Iris: Done. You approved the change at Juniper Market, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/signing-in-and-giving-permission/09-approved.webp "Juniper made the change when the approval arrived, and said so.")
 
-Elena answers "approve". Pressing Approve this change on the card does the
-same. Iris sends Juniper the same request again, this time with her approval
+Elena answers "approve". With a model connected, the model reads that as
+the question's approve answer; in demo mode, which reads no typed answers, she
+presses Approve this change on the card, which does the same. Iris sends Juniper the same request again, this time with her approval
 attached, and Juniper confirms: the delivery now repeats weekly on Saturday.
 Iris says: "Done. You approved the change at Juniper Market, and it has been carried out." The card stays where it arrived and reads
 Approved by you.
 
 The permission from step 6 allowed Iris to ask for the change. Elena's
 approval is what allowed Juniper to make it. Iris takes that approval only
-from Elena's own answer to its question, read by fixed words, and never from
-what a model or the company writes.
+from Elena's own answer to its question, and never from what a model or the
+company writes.
 [Changing an order](changing-an-order.md) follows an approval in detail:
 what the terms contain, what the approval covers and when it expires.
 

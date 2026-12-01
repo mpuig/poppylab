@@ -177,7 +177,8 @@ expired without change.
 
 ![The entry for the transfer now reads Completed, with Harborline's confirmation that 1,000 dollars was transferred and the line Approved by you](../../../apps/playground/public/learn-media/how-it-works/moving-money/06-transfer-approved.webp "Harborline made the transfer when the approval arrived, and said so.")
 
-Elena presses Approve $1,000.00, or answers "yes" to Iris's question. Iris
+Elena presses Approve $1,000.00. With a model connected she could answer
+"yes" to Iris's question instead. Iris
 sends Harborline the same request again, this time with her approval
 attached. Harborline checks that the
 approval matches the terms it offered, moves the money and confirms it. The

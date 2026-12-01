@@ -242,7 +242,8 @@ in step 7, and they stay on Elena's screen until she decides.
 
 ![The card now reads Approved by you, with Lantern's confirmation that the order was changed. Below it Elena's answer yes, and Iris: Done. You approved the 43 dollar change at Lantern Noodle Bar, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/changing-an-order/09-approved.webp "Lantern made the change when the approval arrived, and said so.")
 
-Elena presses Approve, or answers "yes" to Iris's question. Iris sends
+Elena presses Approve. With a model connected she could answer "yes" to
+Iris's question instead. Iris sends
 Lantern the same request again, this time with her approval attached. Lantern checks that the approval matches the
 terms it offered, makes the change and confirms it: the order is now for
 Sunday and costs 43 dollars. The card stays where the proposal arrived,

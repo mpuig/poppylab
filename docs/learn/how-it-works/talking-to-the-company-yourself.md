@@ -89,7 +89,8 @@ Bar would like to talk with you directly. I won't read or answer there, and
 you can leave at any time. Talk with Lantern Noodle Bar?"
 
 Lantern can ask for this conversation and cannot open it. The conversation
-opens when Elena presses the button or answers "yes", and Iris does not open
+opens when Elena presses the button, or, with a model connected, answers
+"yes", and Iris does not open
 one without her. If she chooses Not
 now, Iris tells Lantern that she is not available, and Lantern's agent answers
 with its phone number and the option of reporting the missing dishes one by
@@ -99,7 +100,8 @@ one.
 
 ![Elena answers yes. Lantern's first message in the direct conversation asks whether none of order ord_LNB0907 arrived, marked Direct, without Iris. Iris says: You're talking with Lantern Noodle Bar directly now. I don't read or answer here: what you type goes to Lantern Noodle Bar as your own words](../../../apps/playground/public/learn-media/how-it-works/talking-to-the-company-yourself/03-accepted.webp "Lantern speaks first. The message box now writes to Lantern.")
 
-Elena answers "yes" to Iris's question. Lantern speaks first, with one
+Elena accepts with Talk to Lantern Noodle Bar; with a model connected, a
+"yes" to Iris's question would do the same. Lantern speaks first, with one
 question: did none of the order arrive?
 
 The screen changes to show who Elena is writing to. Iris says once: "You're

@@ -167,9 +167,10 @@ approves. Lantern sends operations only to requests that declare the extension i
 
 ## The approval as a message
 
-The user approves in Iris, with the card's button or in words ("approve the
-refund"). Iris's own code reads those words, never the model, and records
-`input_type` as `tap` or `typed`. Iris sends the approval in a message:
+The user approves in Iris, with the card's button or, with a model
+connected, in words ("approve the refund"). The model reads which answer the
+words give; Iris's own code takes only an answer to the question it asked, and
+records `input_type` as `tap` or `typed`. Iris sends the approval in a message:
 
 ```json
 {

@@ -280,21 +280,21 @@ request.userVerificationPreference = .required`)}
             </p>
             {example("answerChoice")}
             <p>
-              The person can also answer the agent&apos;s question in words.
-              Send them as a message: &quot;yes&quot;, &quot;no&quot;,
-              &quot;approve the Lantern one&quot;, in English, Spanish, Catalan
-              or French. The agent&apos;s code, never the model, reads a short
-              answer to the question just asked; any other message drops the
-              question and goes on as a message, and a message with a question
-              mark is never an answer. A yes approves only terms the
-              agent&apos;s last message asked about. With no such question open,
-              a decline in so many words still counts, but an approval, in so
-              many words or a bare &quot;yes&quot;, approves nothing: the agent
-              shows the terms and asks once, and a yes to that approves them. A
-              voice client sends a spoken &quot;yes&quot; the same way, as text.
-              A yes to a sign-in, in words or with its <code>signin</code>{" "}
-              choice, starts it at once: the turn&apos;s result carries{" "}
-              <code>signIn</code>, the same <code>url</code>,{" "}
+              With a model selected, the person can also answer the agent&apos;s
+              question in words, in any language: send them as a message. The
+              conversation&apos;s model reads which of the question&apos;s
+              choices they mean, and the agent&apos;s code acts only on a choice
+              of the question just asked; any other message drops the question
+              and goes on as a message, and a message with a question mark never
+              approves. A yes approves only terms the agent&apos;s last message
+              asked about. With no such question open, a decline or an approval
+              in words decides nothing: the agent shows the terms and asks once.
+              When the agent can&apos;t tell, it asks again with the same
+              choices, and does nothing. With no model, typed words answer
+              nothing: show the choices. A voice client sends a spoken answer
+              the same way, as text. A yes to a sign-in, in words or with its{" "}
+              <code>signin</code> choice, starts it at once: the turn&apos;s
+              result carries <code>signIn</code>, the same <code>url</code>,{" "}
               <code>expiresAt</code> and <code>endUrl</code> a sign-in link has,
               to open as below.
             </p>
@@ -514,9 +514,8 @@ session.start()`)}
               its own words from the terms: a message with an approve and a
               decline among its <code>choices</code>, whose <code>spoken</code>{" "}
               says what the change is and asks &quot;Approve it?&quot;. Pressing
-              one, or answering &quot;yes&quot; or &quot;decline the
-              transfer&quot;, decides it through the same check as the decision
-              request.
+              one, or, with a model selected, answering in words, decides it
+              through the same check as the decision request.
             </p>
             <p>
               The agent&apos;s message about new terms names them in its{" "}
@@ -559,6 +558,24 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              1 December 2026, later: an answer typed to the agent&apos;s
+              question is read by the conversation&apos;s model, in the one
+              reading of the message each turn already makes, and no longer by
+              fixed words. The agent acts only on an option of the question that
+              is open: an approval at the revision the question named, never
+              from a message with a question mark, and never with a request
+              besides, which keeps the terms waiting, asks the request, and then
+              asks about the terms again. When the reading gives no answer in
+              time, or one the agent can&apos;t take, nothing is approved,
+              declined or signed out: the agent asks its question again, with
+              the same <code>choices</code>. With no model, typed words answer
+              no question: the agent shows its choices again. A decline typed
+              with no question open is asked about once, with a{" "}
+              <code>decline</code> and a <code>wait</code> choice. A typed yes
+              to a sign-in still returns <code>signIn</code>. The shapes are
+              unchanged.
+            </p>
             <p>
               1 December 2026: demo mode reads no words. A message runs only
               when it has the exact words of one of its scripted examples, and
