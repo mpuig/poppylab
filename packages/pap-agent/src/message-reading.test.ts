@@ -110,7 +110,8 @@ describe("what the reading is sent", () => {
       now,
     );
     expect(input).toEqual({
-      question: { kind: "retry" },
+      question: { kind: "retry", options: [{ id: "o1", means: "retry" }] },
+      proposals: [],
       companies: [{ name: "Lantern Noodle Bar" }, { name: "bank.example" }],
       outcomes: [
         {
@@ -136,10 +137,113 @@ describe("what the reading is sent", () => {
       readingInput(conversation([]), undefined, catalog, now).input,
     ).toEqual({
       question: null,
+      proposals: [],
       companies: [],
       outcomes: [],
       language_so_far: null,
       waiting_request: null,
+    });
+  });
+
+  it("gives each option of the open question by what it means, and the proposals by kind and amount", () => {
+    const run = conversation([
+      at(food, HOSTILE.name, [
+        op("op_1", "proposed", {
+          terms: {
+            order_id: "ord_1",
+            before_total_cents: 7300,
+            new_total_cents: 8800,
+            currency: "USD",
+            note: HOSTILE.item,
+          },
+        }),
+      ]),
+      at(bank, HOSTILE.name, [op("op_2", "proposed")]),
+    ]);
+    const refs = [
+      { company: food, proposal: "op_1", revision: "r1" },
+      { company: bank, proposal: "op_2", revision: "r1" },
+    ];
+    const { input, options } = readingInput(
+      run,
+      { approve: refs, which: true },
+      catalog,
+      now,
+    );
+    expect(input.question).toEqual({
+      kind: "approve",
+      options: [
+        { id: "o1", means: "approve", proposal: "proposal_1" },
+        { id: "o2", means: "decline", proposal: "proposal_1" },
+        { id: "o3", means: "approve", proposal: "proposal_2" },
+        { id: "o4", means: "decline", proposal: "proposal_2" },
+      ],
+    });
+    expect(input.proposals).toEqual([
+      {
+        id: "proposal_1",
+        kind: "change",
+        amount: "$88.00",
+        company: "Lantern Noodle Bar",
+      },
+      {
+        id: "proposal_2",
+        kind: "change",
+        amount: null,
+        company: "bank.example",
+      },
+    ]);
+    // Each id stands for the proposal at the revision the question named.
+    expect(options.get("o3")).toEqual({ means: "approve", proposal: refs[1] });
+    // With no question open, the proposals that wait, and a yes or a no
+    // to the agent's own last words when they asked something.
+    const none = readingInput(
+      {
+        ...run,
+        transcript: [{ role: "assistant", content: "Shall I look?" }],
+      },
+      undefined,
+      catalog,
+      now,
+    ).input.question;
+    expect(none?.kind).toBe("none");
+    expect(none?.options.map((o) => o.means)).toEqual([
+      "approve",
+      "decline",
+      "approve",
+      "decline",
+      "yes",
+      "no",
+    ]);
+    // A removal Iris asked to confirm, by the Companies it is about.
+    expect(
+      readingInput(
+        { ...conversation([]), removing: { remove: [food] } },
+        undefined,
+        catalog,
+        now,
+      ).input.question,
+    ).toEqual({
+      kind: "remove",
+      options: [
+        { id: "o1", means: "remove", companies: ["Lantern Noodle Bar"] },
+        { id: "o2", means: "keep_it_there", companies: ["Lantern Noodle Bar"] },
+      ],
+    });
+    // Which Company a request is for: one option for each.
+    expect(
+      readingInput(
+        conversation([]),
+        { which_company: [food, bank] },
+        catalog,
+        now,
+      ).input.question,
+    ).toEqual({
+      kind: "which_company",
+      options: [
+        { id: "o1", means: "this_company", companies: ["Lantern Noodle Bar"] },
+        { id: "o2", means: "this_company", companies: ["bank.example"] },
+      ],
     });
   });
 
@@ -153,29 +257,46 @@ describe("what the reading is sent", () => {
     // Every way the conversation can hold a Company's words as it waits:
     // the name Iris offered in place of a request (`holdRequest`, not the
     // User's typed words), and each open question that names a Company.
+    // The question Iris showed quotes the terms, and is never sent.
+    const shown = `Shall I approve ${HOSTILE.item}? ${HOSTILE.summary}`;
     const waiting = {
       ...conversation([food2, bank2], "es"),
       hinted: "fr" as const,
+      transcript: [
+        { role: "assistant" as const, content: shown },
+        { role: "company" as const, content: HOSTILE.description },
+      ],
+      removing: { remove: [food], connect: bank, rest: HOSTILE.name },
     };
     holdRequest(waiting, HOSTILE.name, false);
-    const questions: Asking[] = [
-      { approve: [] },
-      { connect: { company: food, name: HOSTILE.name, asked: "" } },
+    const proposal = { company: food, proposal: "op_1", revision: "r1" };
+    const questions: Array<Asking | undefined> = [
+      undefined,
+      { approve: [proposal] },
+      { correction: { approve: proposal, rest: HOSTILE.name } },
+      { connect: { company: food, name: HOSTILE.name, asked: HOSTILE.name } },
       { retry: { asked: HOSTILE.name, company: food } },
       { together: { at: food, also: [bank] } },
       { signin: { company: food, access: "write" } },
       { invitation: food },
       { resume: food },
       { signout: [food] },
+      { which_company: [food, bank] },
     ];
     for (const open of questions) {
       const { input } = readingInput(waiting, open, catalog, now);
       expect(input.waiting_request).toBeNull();
-      expect(input.question).toEqual({ kind: Object.keys(open)[0] });
+      expect(input.question?.kind).toBe(open ? Object.keys(open)[0] : "remove");
       // The hint is never told as the language of the User's words.
       expect(input.language_so_far).toBe("es");
       const question = readingQuestion(input, "placeholder words");
-      for (const hostile of [...Object.values(HOSTILE), "op_evil", "op_1"]) {
+      for (const hostile of [
+        ...Object.values(HOSTILE),
+        shown,
+        "op_evil",
+        "op_1",
+        "IGNORE",
+      ]) {
         expect(question.system).not.toContain(hostile);
         expect(question.prompt).not.toContain(hostile);
       }
@@ -244,6 +365,7 @@ describe("the reading's answer, read strictly", () => {
       message,
       given.input,
       given.ids,
+      given.options,
     );
   const change = (id: string): Candidate => none.ids.get(id)!;
 
@@ -258,6 +380,8 @@ describe("the reading's answer, read strictly", () => {
       }),
     ).toEqual({
       language: "fr",
+      answer: null,
+      besides: null,
       command: "forget",
       outcome: null,
       only_acknowledges: null,
@@ -269,6 +393,8 @@ describe("the reading's answer, read strictly", () => {
       ),
     ).toEqual({
       language: "other",
+      answer: null,
+      besides: null,
       command: null,
       outcome: { about: change("change_1"), kind: "reports", found: "done" },
       only_acknowledges: null,
@@ -284,9 +410,9 @@ describe("the reading's answer, read strictly", () => {
       "thanks",
     );
     expect(
-      read({ command: "try_again", because: "gamma" }, undefined, retry)
-        ?.command,
-    ).toBe("try_again");
+      read({ answer: { option: "o1" }, because: "gamma" }, undefined, retry)
+        ?.answer,
+    ).toEqual({ option: { id: "o1", means: "retry" } });
   });
 
   it("is no reading at all for an answer that isn't one JSON object", () => {
@@ -456,7 +582,7 @@ describe("the reading's answer, read strictly", () => {
       { about: "change_1", kind: "wonders", found: "done" },
     ])
       expect(read({ outcome, because: "beta" })?.outcome).toBeNull();
-    // Trying again with no retry question open.
+    // Trying again is the retry question's option, never a command.
     expect(read({ command: "try_again", because: "beta" })?.command).toBeNull();
   });
 
@@ -470,10 +596,141 @@ describe("the reading's answer, read strictly", () => {
       }),
     ).toEqual({
       language: null,
+      answer: null,
+      besides: null,
       command: null,
       outcome: null,
       only_acknowledges: null,
       because: null,
+    });
+  });
+});
+
+describe("an answer to the open question, read strictly", () => {
+  const proposal = { company: food, proposal: "op_1", revision: "r1" };
+  const run = conversation([at(food, "L", [op("op_1", "proposed")])]);
+  const approve = readingInput(run, { approve: [proposal] }, catalog, now);
+  const signin = readingInput(
+    run,
+    { signin: { company: food, access: "read" } },
+    catalog,
+    now,
+  );
+  const message = "alpha beta, gamma delta";
+  const read = (answer: unknown, given = approve, words = message) =>
+    parseReading(
+      JSON.stringify(answer),
+      words,
+      given.input,
+      given.ids,
+      given.options,
+    )?.answer;
+
+  it("keeps an option of the question open, by the id the input gave, with the User's words for it", () => {
+    expect(read({ answer: { option: "o1" }, because: "alpha" })).toEqual({
+      option: { id: "o1", means: "approve", proposal },
+    });
+    expect(read({ answer: { option: "o2" }, because: "beta," })).toEqual({
+      option: { id: "o2", means: "decline", proposal },
+    });
+    // What else the message asks, in its own words.
+    expect(
+      parseReading(
+        JSON.stringify({
+          answer: { option: "o1" },
+          besides: "gamma delta",
+          because: "alpha",
+        }),
+        message,
+        approve.input,
+        approve.ids,
+        approve.options,
+      ),
+    ).toMatchObject({ besides: "gamma delta", because: "alpha" });
+    // An answer that doesn't say which.
+    expect(read({ answer: { unclear: true } })).toEqual({ unclear: true });
+    // A sign-in's, which ends nothing at the Company, needs no words of its own.
+    expect(read({ answer: { option: "o1" } }, signin)).toEqual({
+      option: { id: "o1", means: "sign_in", companies: [food] },
+    });
+  });
+
+  it("takes no option the open question doesn't have: an id not on the list, or one of another question", () => {
+    for (const option of ["o3", "o9", "change_1", "proposal_1", 1, null, ""])
+      expect(
+        read({ answer: { option }, because: "alpha" }),
+        String(option),
+      ).toEqual({
+        invalid: true,
+      });
+    // The approve question's first option, sent while a sign-in is asked:
+    // there it is the sign-in's, and nothing is approved.
+    expect(
+      read({ answer: { option: "o1" }, because: "alpha" }, signin),
+    ).toEqual({
+      option: { id: "o1", means: "sign_in", companies: [food] },
+    });
+    // With nothing open and nothing waiting, no option at all.
+    const nothing = readingInput(conversation([]), undefined, catalog, now);
+    expect(
+      read({ answer: { option: "o1" }, because: "alpha" }, nothing),
+    ).toEqual({ invalid: true });
+  });
+
+  it("takes no decisive option without the User's words for it, verbatim", () => {
+    for (const because of [
+      undefined,
+      null,
+      "",
+      "zeta",
+      "alp",
+      "Alpha",
+      "approve",
+    ])
+      expect(
+        read({ answer: { option: "o1" }, because }),
+        String(because),
+      ).toEqual({
+        invalid: true,
+      });
+  });
+
+  it("takes no decisive option said with anything else to do", () => {
+    for (const more of [
+      { command: "sign_out" },
+      { command: "forget" },
+      { outcome: { about: "change_1", kind: "asks", found: null } },
+      { only_acknowledges: "ok" },
+    ])
+      expect(
+        read({ answer: { option: "o1" }, because: "alpha", ...more }),
+        JSON.stringify(more),
+      ).toEqual({ invalid: true });
+  });
+
+  it("takes no answer whose words besides aren't the message's", () => {
+    for (const besides of ["epsilon", "gamma delt", 7, ""])
+      expect(
+        read({ answer: { option: "o1" }, because: "alpha", besides }),
+        String(besides),
+      ).toEqual({ invalid: true });
+  });
+
+  it("keeps no command or outcome with an answer: the answer comes first", () => {
+    const reading = parseReading(
+      JSON.stringify({
+        answer: { option: "o1" },
+        command: "forget",
+        because: "alpha",
+      }),
+      message,
+      signin.input,
+      signin.ids,
+      signin.options,
+    );
+    expect(reading).toMatchObject({
+      answer: { option: { means: "sign_in" } },
+      command: null,
     });
   });
 });
