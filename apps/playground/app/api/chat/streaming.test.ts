@@ -511,13 +511,13 @@ describe("an offer of a Company the model would have connected, streamed", () =>
     [
       "en",
       "I would like some ramen for dinner tonight, please",
-      "I didn't connect Lantern Noodle Bar because you didn't ask for it. Shall I connect it?",
+      "I didn't connect Lantern Noodle Bar because you didn't ask for it. Shall I connect Lantern Noodle Bar?",
       "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
     ],
     [
       "es",
       "quiero ramen esta noche",
-      "No he conectado Lantern Noodle Bar porque no lo pediste. ¿La conecto?",
+      "No he conectado Lantern Noodle Bar porque no lo pediste. ¿Conecto Lantern Noodle Bar?",
       "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
     ],
   ])(

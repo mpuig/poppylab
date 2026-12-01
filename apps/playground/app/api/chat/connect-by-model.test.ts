@@ -419,7 +419,7 @@ describe("never connecting a Company the User didn't ask for", () => {
               company: "Lantern Noodle Bar",
             }),
           );
-          return "I didn't connect Lantern Noodle Bar because your message doesn't ask for it. Do you want me to connect it?";
+          return "I didn't connect Lantern Noodle Bar because your message doesn't ask for it. Do you want me to connect Lantern Noodle Bar?";
         },
       );
       const turn = await say(message);
@@ -564,6 +564,42 @@ describe("never connecting a Company the User didn't ask for", () => {
   );
 
   it.each([
+    [
+      "en",
+      "I'd like ramen tonight",
+      "Lantern Noodle Bar isn't connected here. Do you also want your balance?",
+    ],
+    [
+      "es",
+      "quiero ramen esta noche",
+      "Lantern Noodle Bar no está conectada aquí. ¿Quieres también tu saldo?",
+    ],
+    [
+      "ca",
+      "vull ramen aquesta nit",
+      "Lantern Noodle Bar no hi és connectada. Vols també el teu saldo?",
+    ],
+    [
+      "fr",
+      "je veux des ramen ce soir",
+      "Lantern Noodle Bar n'est pas connectée ici. Tu veux aussi ton solde ?",
+    ],
+  ])(
+    "keeps a model's answer whose question isn't about the Company offered (%s)",
+    async (_language, message, answer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes(answer, lanternCall);
+      const turn = await say(message);
+      expect(turn.answer.text).toBe(answer);
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+    },
+  );
+
+  it.each([
     ["en", "I'd like ramen tonight, and how much is in checking?"],
     ["es", "quiero ramen esta noche, ¿y cuánto hay en la corriente?"],
     ["ca", "vull ramen aquesta nit, i quant tinc al compte corrent?"],
@@ -581,6 +617,8 @@ describe("never connecting a Company the User didn't ask for", () => {
       const turn = await say(message);
       expect(turn.status).toBe(200);
       expect(results).toHaveLength(2);
+      // The model's own offer goes with Iris's: what else it said stays.
+      expect(turn.answer.text).toBe("You need to sign in at the bank first.");
       // The sign-in is the question; no offer's button anywhere.
       expect(turn.answer.question).toBeDefined();
       expect(JSON.stringify(turn.answer.question)).not.toContain(food);

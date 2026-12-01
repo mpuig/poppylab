@@ -118,8 +118,7 @@ import {
 } from "./session-memory";
 import { spokenText } from "./spoken";
 import { sentencesOf } from "./sentences";
-import { mentions } from "./company-names";
-import { asks } from "./typed-answers";
+import { mentions, type Nameable } from "./company-names";
 import {
   accountsIn,
   beginTurn,
@@ -645,7 +644,13 @@ async function reply(
       !!use.offer &&
       !asksFirst &&
       offerAlone(use, called ?? new Set(), written);
-    const modelText = replaced ? use.offer!.text : written;
+    // When another question comes first, the model's own words about the
+    // offer go with it: the button that answers them isn't there.
+    const modelText = replaced
+      ? use.offer!.text
+      : use.offer && asksFirst && !use.streamed
+        ? withoutOffer(written, use.offer.company)
+        : written;
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
     // The agent's question about the proposals this turn brought says
@@ -1174,13 +1179,25 @@ async function modelReply(
 }
 
 /**
+ * The sentences of the model's words that are about the Company offered:
+ * those that name it. A sentence that names no Company, a question about
+ * anything else among them, isn't the offer's.
+ */
+const aboutOffer = (sentence: string, company: Nameable) =>
+  mentions(sentence, company);
+
+/** The model's sentences, each with its space, and the words in it. */
+const sentencesIn = (written: string) =>
+  sentencesOf(written).filter((s) => s.trim());
+
+/**
  * Whether the model's words add nothing to Iris's offer, so the offer can
  * take their place: the refused connection was all the model did (no
  * other tool, no other change to the Companies), none of its words were
  * streamed before the offer, and each of its sentences is about the
- * Company offered (names it) or asks the User something. An answer from
- * memory, or about anything else, keeps its words, and the offer is their
- * choice.
+ * Company offered (`aboutOffer`). An answer from memory, a question about
+ * something else, or anything more keeps its words, and the offer is
+ * their choice.
  */
 function offerAlone(
   use: CompaniesUse,
@@ -1190,15 +1207,20 @@ function offerAlone(
   const offer = use.offer;
   if (!offer || use.acted || use.streamed) return false;
   if ([...called].some((name) => name !== "connect_company")) return false;
-  const sentences = sentencesOf(written)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return (
-    sentences.length <= 2 &&
-    sentences.every(
-      (sentence) => mentions(sentence, offer.company) || asks(sentence),
-    )
-  );
+  const sentences = sentencesIn(written);
+  return sentences.every((sentence) => aboutOffer(sentence, offer.company));
+}
+
+/**
+ * The model's words without its sentences about the Company offered, by
+ * the same reading as `offerAlone`; all of them when nothing else is left.
+ */
+function withoutOffer(written: string, company: Nameable) {
+  const kept = sentencesIn(written)
+    .filter((sentence) => !aboutOffer(sentence, company))
+    .join("")
+    .trim();
+  return kept || written;
 }
 
 /** The tools, each noting its name in `called` when the model calls it. */
