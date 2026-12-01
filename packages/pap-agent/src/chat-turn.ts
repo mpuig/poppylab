@@ -179,6 +179,33 @@ export type HeldTurn = {
 };
 
 /**
+ * Keeps a request waiting for the User to say which Company it is for
+ * (`Run.waiting`), and whether it is their own typed words (`typed`):
+ * only then is it sent to the reading of their next message. Every writer
+ * of `Run.waiting` goes through here, so a label or a Company's name never
+ * passes for the User's words.
+ */
+export function holdRequest(
+  run: Pick<Run, "waiting" | "waitingTyped">,
+  request: string,
+  typed: boolean,
+) {
+  run.waiting = request;
+  if (typed) run.waitingTyped = true;
+  else delete run.waitingTyped;
+}
+
+/** Lets go of the request that waited, and of what was known of it. */
+export function dropRequest(run: Pick<Run, "waiting" | "waitingTyped">) {
+  delete run.waiting;
+  delete run.waitingTyped;
+}
+
+/** Whether these words are the User's own, typed this turn. */
+export const typedBy = (turn: Pick<HeldTurn, "written">, words: string) =>
+  turn.written !== undefined && !!words && turn.written.includes(words);
+
+/**
  * The reading of the User's typed message, once it has come: at once
  * when it came already or none was asked.
  */

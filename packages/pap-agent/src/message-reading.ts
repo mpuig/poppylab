@@ -150,7 +150,7 @@ export type ReadingInput = {
 
 /** The reading's input, and the change each of its ids stands for. */
 export function readingInput(
-  run: Pick<Run, "connections" | "language" | "waiting">,
+  run: Pick<Run, "connections" | "language" | "waiting" | "waitingTyped">,
   open: Asking | undefined,
   catalog: readonly Nameable[],
   now = Date.now(),
@@ -170,7 +170,10 @@ export function readingInput(
         state: stateWords(op, now),
       })),
       language_so_far: isLanguage(run.language) ? run.language : null,
-      waiting_request: run.waiting?.slice(0, 2000) ?? null,
+      // Only the User's own typed words (`holdRequest`): never a label or
+      // a Company's name that waits in its place.
+      waiting_request:
+        run.waitingTyped && run.waiting ? run.waiting.slice(0, 2000) : null,
     },
     ids,
   };

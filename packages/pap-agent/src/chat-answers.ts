@@ -26,7 +26,7 @@
 import { hasNeed, takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
 import type { ChatRequest } from "./chat-body";
-import { ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
+import { holdRequest, ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
 import { answeredWith, pointsAt, type Nameable } from "./company-names";
 import { choice } from "./company-commands";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
@@ -493,7 +493,7 @@ function askTogetherAgain(
     names: also.map(companyName),
   });
   // The request as the model will be asked it, once the User says.
-  run.waiting = `${waiting}\n${written}`.slice(0, 4000);
+  holdRequest(run, `${waiting}\n${written}`.slice(0, 4000), !!run.waitingTyped);
   run.asking = { together: open };
   recordOwn(run, undefined, said, words, false);
   return {

@@ -5,6 +5,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { reportedIn } from "./chat-outcomes";
+import type { Asking } from "./chat-questions";
+import { holdRequest, typedBy } from "./chat-turn";
 import { connected, discovered } from "./company-fixture";
 import type { Nameable } from "./company-names";
 import {
@@ -58,7 +60,10 @@ const catalog: Nameable[] = [{ url: food, name: "Lantern Noodle Bar" }];
 const conversation = (
   connections: Connection[],
   language?: Run["language"],
-): Pick<Run, "connections" | "language" | "waiting"> => ({
+): Pick<
+  Run,
+  "connections" | "language" | "waiting" | "waitingTyped" | "hinted"
+> => ({
   connections,
   ...(language ? { language } : {}),
 });
@@ -145,18 +150,62 @@ describe("what the reading is sent", () => {
       c.company = discovered(c.url, HOSTILE.name);
       c.company.document.apis![0]!.description = HOSTILE.description;
     }
-    const { input } = readingInput(
-      conversation([food2, bank2], "es"),
+    // Every way the conversation can hold a Company's words as it waits:
+    // the name Iris offered in place of a request (`holdRequest`, not the
+    // User's typed words), and each open question that names a Company.
+    const waiting = {
+      ...conversation([food2, bank2], "es"),
+      hinted: "fr" as const,
+    };
+    holdRequest(waiting, HOSTILE.name, false);
+    const questions: Asking[] = [
       { approve: [] },
+      { connect: { company: food, name: HOSTILE.name, asked: "" } },
+      { retry: { asked: HOSTILE.name, company: food } },
+      { together: { at: food, also: [bank] } },
+      { signin: { company: food, access: "write" } },
+      { invitation: food },
+      { resume: food },
+      { signout: [food] },
+    ];
+    for (const open of questions) {
+      const { input } = readingInput(waiting, open, catalog, now);
+      expect(input.waiting_request).toBeNull();
+      expect(input.question).toEqual({ kind: Object.keys(open)[0] });
+      // The hint is never told as the language of the User's words.
+      expect(input.language_so_far).toBe("es");
+      const question = readingQuestion(input, "placeholder words");
+      for (const hostile of [...Object.values(HOSTILE), "op_evil", "op_1"]) {
+        expect(question.system).not.toContain(hostile);
+        expect(question.prompt).not.toContain(hostile);
+      }
+      expect(JSON.parse(question.prompt).message).toBe("placeholder words");
+    }
+    const hinted = readingInput(
+      { connections: [], hinted: "fr" } as Pick<Run, "connections" | "hinted">,
+      undefined,
       catalog,
       now,
     );
-    const question = readingQuestion(input, "placeholder words");
-    for (const hostile of [...Object.values(HOSTILE), "op_evil", "op_1"]) {
-      expect(question.system).not.toContain(hostile);
-      expect(question.prompt).not.toContain(hostile);
-    }
-    expect(JSON.parse(question.prompt).message).toBe("placeholder words");
+    expect(hinted.input.language_so_far).toBeNull();
+  });
+
+  it("sends a waiting request only when it is the User's own typed words", () => {
+    const run = conversation([]);
+    const typed = "placeholder request the User typed";
+    holdRequest(run, typed, typedBy({ written: typed }, typed));
+    expect(
+      readingInput(run, undefined, catalog, now).input.waiting_request,
+    ).toBe(typed);
+    // A label, or words the User didn't type this turn: not sent.
+    holdRequest(run, "Lantern Noodle Bar", typedBy({}, "Lantern Noodle Bar"));
+    expect(
+      readingInput(run, undefined, catalog, now).input.waiting_request,
+    ).toBeNull();
+    holdRequest(run, typed, typedBy({ written: "other words" }, typed));
+    expect(
+      readingInput(run, undefined, catalog, now).input.waiting_request,
+    ).toBeNull();
   });
 
   it("names a Company by the catalog's name, or else by its host", () => {
@@ -330,7 +379,11 @@ describe("the reading's answer, read strictly", () => {
 
   it("reads an outcome from the request that waited, never a command", () => {
     const waited = readingInput(
-      { ...run, waiting: "placeholder question about the change" },
+      {
+        ...run,
+        waiting: "placeholder question about the change",
+        waitingTyped: true,
+      },
       undefined,
       catalog,
       now,

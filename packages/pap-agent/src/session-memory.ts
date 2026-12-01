@@ -182,6 +182,7 @@ export function forgetEarlier(run: Run) {
   run.history = [];
   delete run.asking;
   delete run.waiting;
+  delete run.waitingTyped;
   delete run.removing;
   for (const c of run.connections) {
     delete c.publicHistory;
