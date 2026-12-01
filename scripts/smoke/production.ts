@@ -494,14 +494,8 @@ async function checkPlayground() {
     },
   );
   if (!connected) return;
-  for (const [company, text] of [
-    [lantern, lantern.open[0]],
-    [harborline, harborline.account[0]],
-  ] as const)
-    if (text)
-      await check(`Two Companies: “${text}”`, async (t) => {
-        demoAnswerFrom(await two.chat(t, text), company);
-      });
+  // Before the examples: one of them can leave a question of Iris's open,
+  // and demo mode answers typed words with that question's buttons.
   await check("Two Companies: a message that is no example", async (t) => {
     const { status, body } = await two.chat(t, "Hello, what can you do?");
     if (status !== 200 || body.error)
@@ -515,6 +509,14 @@ async function checkPlayground() {
     if (!body.choices?.some((c) => typeof c.answer.message === "string"))
       throw new Error("The guided answer offers no examples");
   });
+  for (const [company, text] of [
+    [lantern, lantern.open[0]],
+    [harborline, harborline.account[0]],
+  ] as const)
+    if (text)
+      await check(`Two Companies: “${text}”`, async (t) => {
+        demoAnswerFrom(await two.chat(t, text), company);
+      });
 }
 
 // ---- Signed in at one Company -----------------------------------------------
