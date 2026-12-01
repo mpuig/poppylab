@@ -600,6 +600,49 @@ describe("never connecting a Company the User didn't ask for", () => {
   );
 
   it.each([
+    [
+      "en",
+      "what did I tell you about eating out?",
+      "You told me you keep a restaurant budget each month.",
+    ],
+    [
+      "es",
+      "¿qué te dije de comer fuera?",
+      "Me dijiste que tienes un presupuesto para restaurantes cada mes.",
+    ],
+    [
+      "ca",
+      "què et vaig dir de menjar fora?",
+      "Em vas dir que el teu restaurant preferit fa noodles.",
+    ],
+    [
+      "fr",
+      "je t'ai dit quoi sur mes sorties du soir ?",
+      "Tu m'as dit que tu as un budget restaurant chaque mois.",
+    ],
+  ])(
+    "keeps a model's answer that only uses a word for the offered Company's kind, with the offer as its button (%s)",
+    async (_language, message, answer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      // The refused connection is the model's only tool call.
+      writes(answer, lanternCall);
+      const turn = await say(message);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(turn.answer.text).toBe(answer);
+      expect(turn.answer.question).toBeUndefined();
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.transcript!.at(-1)).toMatchObject({
+        content: answer,
+        choices: [{ answer: { connect: food } }],
+      });
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+    },
+  );
+
+  it.each([
     ["en", "I'd like ramen tonight, and how much is in checking?"],
     ["es", "quiero ramen esta noche, ¿y cuánto hay en la corriente?"],
     ["ca", "vull ramen aquesta nit, i quant tinc al compte corrent?"],
@@ -610,7 +653,7 @@ describe("never connecting a Company the User didn't ask for", () => {
       const run = await conversation([bank]);
       routing(true);
       writes(
-        "Shall I connect Lantern Noodle Bar for the ramen? You need to sign in at the bank first.",
+        "Shall I connect Lantern Noodle Bar for the ramen? A restaurant can wait. You need to sign in at the bank first.",
         lanternCall,
         ["ask_user_for_access", { need: "sign_in" }],
       );
@@ -618,7 +661,9 @@ describe("never connecting a Company the User didn't ask for", () => {
       expect(turn.status).toBe(200);
       expect(results).toHaveLength(2);
       // The model's own offer goes with Iris's: what else it said stays.
-      expect(turn.answer.text).toBe("You need to sign in at the bank first.");
+      expect(turn.answer.text).toBe(
+        "A restaurant can wait. You need to sign in at the bank first.",
+      );
       // The sign-in is the question; no offer's button anywhere.
       expect(turn.answer.question).toBeDefined();
       expect(JSON.stringify(turn.answer.question)).not.toContain(food);

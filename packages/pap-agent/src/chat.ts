@@ -118,7 +118,7 @@ import {
 } from "./session-memory";
 import { spokenText } from "./spoken";
 import { sentencesOf } from "./sentences";
-import { mentions, type Nameable } from "./company-names";
+import { pointsAt, type Nameable } from "./company-names";
 import {
   accountsIn,
   beginTurn,
@@ -1180,11 +1180,13 @@ async function modelReply(
 
 /**
  * The sentences of the model's words that are about the Company offered:
- * those that name it. A sentence that names no Company, a question about
- * anything else among them, isn't the offer's.
+ * those that say its name, as the catalog gives it (in full, or by the
+ * words it begins with). A word for its kind ("restaurant") or one word of
+ * its name ("noodle") is no mention: an answer about a restaurant budget
+ * isn't about Lantern Noodle Bar.
  */
 const aboutOffer = (sentence: string, company: Nameable) =>
-  mentions(sentence, company);
+  pointsAt(sentence, company) === "name";
 
 /** The model's sentences, each with its space, and the words in it. */
 const sentencesIn = (written: string) =>
