@@ -27,6 +27,7 @@ import { recordAsked } from "./transcript";
 import type { Caller } from "./web";
 import {
   askNeed,
+  quoted,
   RESUME_MS,
   says,
   signInAnswer,
@@ -161,11 +162,16 @@ export async function signOut(
     ? companyName(connection)
     : nameFor(run, originOf({ url: company }));
   const language = languageOf(run);
+  // The message that waited, when it can't go on now: said, never
+  // dropped without a word.
+  const notAsked = then
+    ? ` ${say(language, "restNotAsked", { request: quoted(then) })}`
+    : "";
   if (!connection?.accountToken)
     return says(
       turn,
       undefined,
-      say(language, "notSignedIn", { names: [name] }),
+      say(language, "notSignedIn", { names: [name] }) + notAsked,
       said,
     );
   const answer = await actOn(
@@ -190,7 +196,7 @@ export async function signOut(
         : say(language, "signOutFailed", { name });
   // A message that waited for the answer goes on, after this line, with
   // what the conversation shows after the sign-out.
-  if (then && answer.status === 200) {
+  if (then && answer.status === 200 && turn.provider !== "demo") {
     const { scope } = turn;
     recordAsked(run, undefined, [], { said, text });
     scope.trace.push(...trace);
@@ -213,8 +219,9 @@ export async function signOut(
     turn.typed = null;
     return undefined;
   }
-  // What the conversation shows after the sign-out comes first, then this.
-  return says(turn, undefined, text, said, {
+  // What the conversation shows after the sign-out comes first, then
+  // this, and the message that waited, unasked, said so.
+  return says(turn, undefined, text + notAsked, said, {
     trace,
     traces: [{ from, trace }],
     ...companiesView(run),

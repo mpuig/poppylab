@@ -440,7 +440,7 @@ function lastQuestion(run: Run) {
  * (`askAgain`, `holdRequest`). Only an approval's or a sign-out's: a
  * removal's waits as its `rest`.
  */
-function heldFor(run: Run, open: Asking | undefined) {
+export function heldFor(run: Run, open: Asking | undefined) {
   return open &&
     ("approve" in open || "correction" in open || "signout" in open) &&
     run.waitingTyped &&
@@ -468,7 +468,7 @@ function askAgain(
   const text = last
     ? words(
         choices.map((c) => c.label),
-        last.content,
+        last.again ?? last.content,
       )
     : undefined;
   if (!last || !text) return undefined;
@@ -479,7 +479,7 @@ function askAgain(
     run,
     last.company ? { url: last.company } : undefined,
     last.accounts ?? [],
-    { said, text, choices },
+    { said, text, choices, again: last.again ?? last.content },
   );
   return { reply: ownAnswer(turn, text, choices) };
 }
@@ -531,8 +531,10 @@ function askedLater(turn: HeldTurn): Question | undefined {
   if ("asking" in question) run.asking = question.asking;
   else run.removing = question.removing;
   const asked = {
-    text: entry.content,
-    spoken: entry.spoken ?? spokenText(entry.content, languageOf(run)),
+    text: entry.again ?? entry.content,
+    spoken:
+      (!entry.again && entry.spoken) ||
+      spokenText(entry.again ?? entry.content, languageOf(run)),
     choices: entry.choices ?? [],
   };
   recordAsked(
@@ -574,11 +576,15 @@ async function answerOpen(
         )
       : undefined;
     if (again) {
-      if (open) holdRequest(run, written, true);
+      // Every message that waits, the earlier first: none is dropped, so
+      // Iris can keep her word to go on with them.
+      const kept = (earlier: string | undefined) =>
+        (earlier ? `${earlier}\n${written}` : written).slice(0, 4000);
+      if (open) holdRequest(run, kept(heldFor(run, open)), true);
       else
         run.removing = {
           ...run.removing!,
-          rest: run.removing!.rest ?? written,
+          rest: kept(run.removing!.rest),
         };
       return { answered: again };
     }

@@ -423,21 +423,25 @@ export async function decide(
     turn.typed = null;
     return undefined;
   };
-  const record = (text: string, extra: Record<string, unknown> = {}) => {
-    if (then && decision === "decline") return goOn(text);
-    recordAsked(run, connection, accounts, { said, text });
-    return { reply: ownAnswer(turn, text, [], extra) };
-  };
-  if (!connection || !op)
-    return record(say(language, "proposalGone", { what, ...done }));
+  // The rest goes on only with a model to ask it: with none this turn
+  // (demo mode, or the free model's check or limits not passed), it is
+  // said not to have been asked.
+  const goes = !!then && turn.provider !== "demo";
   // What the User asked for besides, when it can't go on now: said, so
   // it is never dropped without a word.
   const notAsked = then
     ? ` ${say(language, "restNotAsked", { request: quoted(then) })}`
     : "";
+  const record = (text: string, extra: Record<string, unknown> = {}) => {
+    if (goes && decision === "decline") return goOn(text);
+    recordAsked(run, connection, accounts, { said, text: text + notAsked });
+    return { reply: ownAnswer(turn, text + notAsked, [], extra) };
+  };
+  if (!connection || !op)
+    return record(say(language, "proposalGone", { what, ...done }));
   // Terms other than the ones asked about: never approved for the User.
   if (op.revision !== ref.revision) {
-    const changed = `${say(language, "termsChanged", { name, ...done })}${notAsked}`;
+    const changed = say(language, "termsChanged", { name, ...done });
     if (live(op)) {
       const question = askApproval(
         run,
@@ -445,7 +449,7 @@ export async function decide(
         waitingProposals(run).filter((w) => w.op !== op),
         turn.catalog,
         said,
-        changed,
+        changed + notAsked,
       )!;
       return {
         reply: ownAnswer(turn, question.text, question.choices, {
@@ -512,7 +516,7 @@ export async function decide(
       waitingProposals(run).filter((w) => w.op !== next),
       turn.catalog,
       said,
-      text,
+      text + notAsked,
     )!;
     return {
       reply: ownAnswer(turn, question.text, question.choices, {
@@ -528,9 +532,19 @@ export async function decide(
     recordAsked(run, connection, accounts, { said, text: text + notAsked });
     return { reply: ownAnswer(turn, text + notAsked, [], extra) };
   }
-  if (then && (now.state === "declined" || now.state === "succeeded"))
+  if (goes && (now.state === "declined" || now.state === "succeeded"))
     return goOn(text, trace);
-  return remaining(turn, connection, accounts, said, text, extra, op);
+  // Its outcome unknown, the approval refused, or no model to ask it: the
+  // message that waited is said not to have been asked.
+  return remaining(
+    turn,
+    connection,
+    accounts,
+    said,
+    text + notAsked,
+    extra,
+    op,
+  );
 }
 
 /** After one decision: what else the question named and still waits. */

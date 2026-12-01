@@ -187,6 +187,8 @@ function typed(
   const answer = script ? script(readingQuestion(input, words)) : undefined;
   return {
     ...turnOf(run, words),
+    // A model of the User's own reads the words.
+    provider: "anthropic",
     written: words,
     open,
     reading:
@@ -888,6 +890,72 @@ describe("what a decisive answer that does two things does", () => {
     );
     expect(op.state).toBe("declined");
     expect(turn.asked).toBe("epsilon zeta");
+  });
+});
+
+describe("a message held while Iris asks her question again", () => {
+  it("keeps every message a reading couldn't take, in order, to go on with", async () => {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    const question = asked(run);
+    await answer(run, "alpha", null);
+    const again = await answer(run, "beta gamma", null);
+    expect(textOf(again.answered)).toBe(
+      `I couldn't read that just now, so I've done nothing yet. I'll go on with your message once this is answered. ${question.text}`,
+    );
+    expect(run.waiting).toBe("alpha\nbeta gamma");
+    expect(run.waitingTyped).toBe(true);
+  });
+
+  it("keeps the removal's rest and the newest words, in order", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(food, "Lantern Noodle Bar")],
+      removing: { remove: [food], rest: "alpha" },
+    };
+    recordAsked(run, undefined, [], {
+      text: "Remove Lantern Noodle Bar?",
+      choices: [
+        { label: "Remove Lantern Noodle Bar", answer: { remove: [food] } },
+      ],
+    });
+    await answer(run, "beta", null, undefined);
+    expect(run.removing).toEqual({ remove: [food], rest: "alpha\nbeta" });
+  });
+
+  it.each([
+    ["the outcome is unknown", { state: "uncertain" }],
+    ["the Company declines the approval", { code: "approval_declined" }],
+  ] as const)("says the message wasn't asked when %s", async (_, outcome) => {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    asked(run);
+    await answer(run, "alpha", null);
+    acted.mockImplementationOnce(
+      async (_run: Run, connection: Run["connections"][number]) => {
+        const op = connection.operations!.op_food!;
+        if ("state" in outcome) op.state = outcome.state;
+        return {
+          status: 200,
+          body: {
+            operation: op,
+            trace: [],
+            ...("code" in outcome ? { code: outcome.code } : {}),
+          },
+          headers: {},
+        };
+      },
+    );
+    const ref = { company: food, proposal: "op_food", revision: "r1" };
+    const turn = turnOf(run, "Approve");
+    const answered = await answerQuestion(
+      turn,
+      requestOf("", { pressed: { approve: ref } }),
+      taken(run),
+      caller,
+    );
+    expect(textOf(answered)).toMatch(
+      /I haven't asked about “alpha”: say it again once this is settled\.$/,
+    );
+    expect(turn.asked).toBe("Approve");
   });
 });
 

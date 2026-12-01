@@ -21,6 +21,7 @@ import {
   answerQuestion,
   askAfter,
   asksAfter,
+  heldFor,
   readFirst,
   withoutModel,
 } from "./chat-answers";
@@ -458,6 +459,14 @@ async function reply(
       (pressed
         ? ("company" in pressed && !!run.waiting) ||
           ("together" in pressed && !!run.waiting) ||
+          // A decision that goes on with a typed message the question
+          // held (`heldFor`): the message is the model's to answer, past
+          // the free model's checks. Without them it waits unasked, and
+          // the decision itself is still made.
+          (("approve" in pressed ||
+            "decline" in pressed ||
+            "signout" in pressed) &&
+            !!heldFor(run, open)) ||
           // The request that waited for a sign-in, asked now.
           "resume" in pressed ||
           // The request that waited for Iris to connect its Company.

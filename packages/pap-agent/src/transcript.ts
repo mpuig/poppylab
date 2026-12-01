@@ -127,6 +127,11 @@ export type TranscriptEntry = {
    * request, to go on with after a sign-in (`keepRequest`).
    */
   kind?: ReadKind;
+  /**
+   * A question of Iris's asked again (`askAgain`): the question's own
+   * words, as first asked, to ask it with again. Never shown.
+   */
+  again?: string;
 };
 
 /**
@@ -468,8 +473,9 @@ const shownEntries = (
         goesOn(run, entry, now) ? entry : noLongerAsked(run, entry),
       ),
     ),
-  ).map(({ using, kind, ...entry }) => {
+  ).map(({ using, kind, again, ...entry }) => {
     void kind;
+    void again;
     return using
       ? { ...entry, using: using.map((o) => companyRef(run, o)) }
       : entry;
@@ -1050,6 +1056,8 @@ export function recordAsked(
     proposals?: ProposalRef[] | undefined;
     /** A question to go on: the request it quotes, and until when. */
     goOn?: TranscriptEntry["goOn"];
+    /** The question this asks again, in its own words (`again`). */
+    again?: string;
   },
 ) {
   show(
@@ -1066,6 +1074,7 @@ export function recordAsked(
       ...(asked.choices?.length ? { choices: asked.choices } : {}),
       ...(asked.proposals?.length ? { proposals: asked.proposals } : {}),
       ...(asked.goOn ? { goOn: asked.goOn } : {}),
+      ...(asked.again ? { again: asked.again } : {}),
     },
   );
 }

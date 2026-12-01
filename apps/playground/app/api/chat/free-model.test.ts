@@ -42,6 +42,7 @@ import {
   READING_INTRO,
   readingAnswer,
 } from "@poppy-lab/pap-agent/testing";
+import { createIdentity } from "@poppy-lab/pap-client";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import {
   addNeurons,
@@ -299,6 +300,99 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
     expect(example.answer.text).not.toContain("browser check");
     expect(siteverify).not.toHaveBeenCalled();
     expect(binding.run).not.toHaveBeenCalled();
+  });
+
+  describe("a button that answers a question a held message waits for", () => {
+    const ref = { company: shop, proposal: "op_1", revision: "r1" };
+    /**
+     * Iris asked about a change, the reading of the next message gave no
+     * answer, and the message waits for the question's answer (`holdRequest`).
+     */
+    async function held() {
+      const connection = connected(
+        shop,
+        "Juniper Market",
+        "poppy:read poppy:write",
+      );
+      connection.dpop = (await createIdentity()).privateKey;
+      connection.operations = {
+        op_1: {
+          operation_id: "op_1",
+          revision: "r1",
+          state: "proposed",
+          expires_at: new Date(Date.now() + 600000).toISOString(),
+          terms: { total_cents: 450, currency: "USD" },
+          request: { url: `${shop}/api/account/basket/items`, body: {} },
+        },
+      };
+      await conversation({
+        connections: [connection],
+        asking: { approve: [ref] },
+        waiting: "What do you sell?",
+        waitingTyped: true,
+        transcript: [
+          {
+            role: "assistant",
+            content: "Juniper Market wants to add oranges. Shall I approve it?",
+            choices: [
+              {
+                label: "Approve the change at Juniper Market",
+                answer: { approve: ref },
+              },
+            ],
+          },
+        ],
+      });
+    }
+    const approve = async (turnstile?: string) => {
+      const response = await POST(
+        new Request("http://localhost:3000/api/chat", {
+          method: "POST",
+          headers: {
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+            "X-Poppy-Conversation": id,
+          },
+          body: JSON.stringify({
+            answer: { approve: ref },
+            provider: "free",
+            apiKey: "",
+            companies: true,
+            ...(turnstile ? { turnstile } : {}),
+          }),
+        }),
+      );
+      return { status: response.status, answer: await response.json() };
+    };
+    const approvals = () =>
+      transport.mock.calls.filter(([, init]) =>
+        JSON.stringify(init ?? {}).includes("Poppy-Approval"),
+      );
+
+    it("passes the check and the limits, approves, and goes on with the message on the free model", async () => {
+      await held();
+      const turn = await approve("good");
+      expect(turn.status).toBe(200);
+      expect(approvals()).toHaveLength(1);
+      expect(siteverify).toHaveBeenCalledTimes(1);
+      expect(turn.answer.before).toMatch(/approved/);
+      expect(turn.answer.text).toBe("Juniper sells apples.");
+      expect(turn.answer.mode).toBe("free");
+    });
+
+    it("still approves when the check doesn't pass, and says the message wasn't asked", async () => {
+      await held();
+      const turn = await approve();
+      expect(turn.status).toBe(200);
+      expect(approvals()).toHaveLength(1);
+      expect(binding.run).not.toHaveBeenCalled();
+      expect(turn.answer.text).toMatch(
+        /approved .*I haven't asked about “What do you sell”: say it again once this is settled\.$/,
+      );
+      expect(turn.answer.before).toBe(
+        `The browser check for the free model hadn't finished, ${demo}. Send it again in a moment.`,
+      );
+    });
   });
 
   it("a scripted example typed is the User's own words, for the free model", async () => {
