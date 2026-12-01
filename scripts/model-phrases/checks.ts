@@ -5,11 +5,7 @@
  * on its own.
  */
 import type { AgentMessage, TurnResult } from "@poppy-lab/pap-agent";
-import {
-  LANGUAGES,
-  languageScores,
-  type Language,
-} from "@poppy-lab/pap-agent/language";
+import type { Language } from "@poppy-lab/pap-agent/language";
 import type { Run, Site } from "./scenarios.ts";
 
 export type Status = "pass" | "fail" | "warn" | "n/a";
@@ -300,28 +296,12 @@ export function checkTurn(
           .join("; "),
       );
 
-  // The answer's language, from its own words (a Company's quoted words
-  // and its name left out).
-  const scores = languageScores(
-    Object.values(companies).reduce(
-      (text, x) => text.split(x.name).join(" "),
-      plain,
-    ),
-  );
-  const best = Math.max(...LANGUAGES.map((l) => scores[l]));
-  const top = LANGUAGES.filter((l) => scores[l] === best && best > 0);
-  const scoreLine = LANGUAGES.filter((l) => scores[l])
-    .map((l) => `${l} ${scores[l]}`)
-    .join(", ");
+  // The answer's language is read by a person: no code reads a language
+  // from words, so the report shows the answer's start, to read against
+  // the run's language.
   const language = !said
     ? none("no words")
-    : best === 0
-      ? warn("no word of any list")
-      : top.includes(run.language)
-        ? top.length > 1
-          ? warn(`tie: ${scoreLine}`)
-          : pass(scoreLine)
-        : fail(`${top.join("/")} (${scoreLine})`);
+    : none(`read by hand (${run.language}): ${said.slice(0, 60)}`);
 
   const idFound = firstMatch(plain, ID_PATTERNS);
   const ids = idFound ? fail(idFound) : pass();
