@@ -143,12 +143,17 @@ async function startedSignIn(
   };
 }
 
-/** Signs out at one Company, through the account route's own handler. */
+/**
+ * Signs out at one Company, through the account route's own handler.
+ * `then`: a message of the User's that waited for this answer, which the
+ * turn goes on with once they are signed out.
+ */
 export async function signOut(
   turn: HeldTurn,
   caller: Caller,
   company: string,
   said: string,
+  then?: string,
 ): Promise<Answered> {
   const run = turn.conversation;
   const connection = connectionAt(run, company);
@@ -183,6 +188,31 @@ export async function signOut(
       : typeof result.error === "string" && result.error
         ? result.error
         : say(language, "signOutFailed", { name });
+  // A message that waited for the answer goes on, after this line, with
+  // what the conversation shows after the sign-out.
+  if (then && answer.status === 200) {
+    const { scope } = turn;
+    recordAsked(run, undefined, [], { said, text });
+    scope.trace.push(...trace);
+    Object.assign(scope.did, {
+      changed: true,
+      kept: scope.trace.length,
+      ...(result.history !== undefined || result.log !== undefined
+        ? {
+            left: {
+              ...(result.history !== undefined
+                ? { history: result.history }
+                : {}),
+              ...(result.log !== undefined ? { log: result.log } : {}),
+            } as HeldTurn["scope"]["did"]["left"],
+          }
+        : {}),
+    });
+    scope.did.before = scope.did.before ? `${scope.did.before} ${text}` : text;
+    turn.asked = then;
+    turn.typed = null;
+    return undefined;
+  }
   // What the conversation shows after the sign-out comes first, then this.
   return says(turn, undefined, text, said, {
     trace,

@@ -164,6 +164,20 @@ const say = (message: string, more: object = {}) =>
 /** A model of the User's own, selected on the page. */
 const MODEL = { provider: "openai-compatible", apiKey: "sk-test-not-used" };
 /**
+ * A typed approval of the transfer just proposed. With others waiting, the
+ * question named several, so Iris first asks about this one alone, and a
+ * second typed yes approves it: never one of several on words alone.
+ */
+const approveTyped = async (words = "yes") => {
+  let typed = 1;
+  let done = await answer(words, "approve", words);
+  if (/Shall I approve it\?$/.test(String(done.data.text))) {
+    done = await answer(words, "approve", words);
+    typed++;
+  }
+  return Object.assign(done, { typed });
+};
+/**
  * What the User types in answer, with a model selected, whose reading
  * finds the option of Iris's question that means `means` in `because`.
  */
@@ -445,10 +459,11 @@ describe("Iris asks, and the User answers in words", () => {
     expect(which.data.text).toBe(`Which one do you mean: ${labels}?`);
     expect(which.data.choices).toEqual(transfer.data.question.choices);
     expect(since(from)).toEqual([]);
-    // "approve the Lantern one", read as approving Lantern's: sent as the
-    // card sends it.
+    // "approve the Lantern one", read as approving Lantern's, one of
+    // the two the question named: asked about once more, alone, with its
+    // terms, and nothing is sent.
     from = net.seen.length;
-    const approved = await answer(
+    const alone = await answer(
       "approve the Lantern one",
       "approve",
       "approve",
@@ -456,6 +471,12 @@ describe("Iris asks, and the User answers in words", () => {
         about: total,
       },
     );
+    expect(alone.data.text).toMatch(
+      /^Lantern Noodle Bar wants to change your order: .* Shall I approve it\?$/,
+    );
+    expect(since(from)).toEqual([]);
+    // A yes to that: sent as the card sends it.
+    const approved = await answer("yes", "approve");
     expect(approved.status).toBe(200);
     expect(approved.data.text).toBe(
       `Done. You approved the ${total} change at Lantern Noodle Bar, and it has been carried out. The $500.00 transfer at Harborline Bank is still waiting for you. Shall I approve that one too?`,
@@ -506,7 +527,7 @@ describe("Iris asks, and the User answers in words", () => {
       const from = net.seen.length;
       const done =
         how === "typed"
-          ? await answer("yes", "approve")
+          ? await approveTyped()
           : await post(act, "/api/account", {
               action: "approve",
               company: bank,
@@ -550,15 +571,15 @@ describe("Iris asks, and the User answers in words", () => {
     const before = model.asked;
     const reads = model.read;
     const from = net.seen.length;
-    const approved = await answer("ok, go ahead", "approve", "ok, go ahead");
+    const approved = await approveTyped("ok, go ahead");
     expect(approved.status).toBe(200);
-    expect(approved.data.text).toBe(
-      "Done. You approved the $25.00 transfer at Harborline Bank, and it has been carried out.",
+    expect(approved.data.text).toMatch(
+      /^Done\. You approved the \$25\.00 transfer at Harborline Bank, and it has been carried out\./,
     );
-    // No model answered or chose anything: the message's reading was
+    // No model answered or chose anything: each typed answer's reading was
     // asked once, and the agent's code approved, on the option it read.
     expect(model.asked).toBe(before);
-    expect(model.read).toBe(reads + 1);
+    expect(model.read).toBe(reads + approved.typed);
     expect(at(from, bank).some((r) => r.headers["poppy-approval"])).toBe(true);
     // Any other message is an ordinary turn, and the model gets it (here
     // the short call that chooses the Company, before Iris asks which).
@@ -582,6 +603,9 @@ describe("Iris asks, and the User answers in words", () => {
   });
 
   it("asks before signing out, and signs out on yes", async () => {
+    // A minute on: the turns above, some asked twice, used the chat's
+    // budget for one.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61000 });
     const asked = await say("sign out of Harborline");
     expect(asked.data.text).toBe(
       "Sign out of Harborline Bank? That revokes the access you gave me there, and what I read with your account will be gone from here.",

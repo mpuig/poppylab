@@ -15,9 +15,12 @@
  * the question that is open, which only the next message can answer; a
  * proposal only at the revision the question named; a decisive option
  * only with the User's own words for it (`because`), never from a message
- * that asks ("?"), and never with anything else to do besides. When the
- * reading can't be taken, nothing is decided: a question about an
- * approval, a sign-out or a removal is asked again, with its buttons.
+ * that asks ("?"), and never with anything else to do besides: the rest
+ * is asked, and the question again after it. A proposal that is one of
+ * several the question named is asked about alone before words decide
+ * it. When the reading can't be taken, nothing is decided: a question
+ * about an approval, a sign-out or a removal is asked again, with its
+ * buttons, and the message waits to go on once it is answered.
  * With no model (demo mode), nothing typed is read: a question is
  * answered by its buttons.
  *
@@ -60,6 +63,7 @@ import {
 } from "./message-reading";
 import type { Connection, Operation, Run } from "./runtime";
 import { pointsBack } from "./routing";
+import { spokenText } from "./spoken";
 import { recordAsked, recordOwn } from "./transcript";
 import type { Caller, Reply } from "./web";
 import {
@@ -130,6 +134,8 @@ export function askAfter(
     );
     if (again) return again;
   }
+  const later = askedLater(turn);
+  if (later) return later;
   // What only the User can do at a Company, whichever tool learned of it
   // (`account-needs.ts`): the last Company the turn was at first.
   const needs = at.map(({ connection }) => ({
@@ -208,6 +214,7 @@ export function asksAfter(
   return (
     fresh ||
     again ||
+    (!!turn.askLater && stillAsks(turn.conversation, turn.askLater.question)) ||
     withdraw.length > 0 ||
     at.some(({ connection }) => hasNeed(connection)) ||
     at.some(
@@ -239,16 +246,35 @@ export async function answerQuestion(
   }
   // What the User said: their words, or the label of the button.
   const said = message;
+  // A message of theirs that waited for this answer (`heldFor`): the turn
+  // goes on with it once the answer is carried out.
+  const held = heldFor(run, open);
   if (pressed) {
     if ("approve" in pressed)
-      return decide(turn, caller, pressed.approve, "approve", said);
+      return decide(
+        turn,
+        caller,
+        pressed.approve,
+        "approve",
+        said,
+        false,
+        held,
+      );
     if ("decline" in pressed)
-      return decide(turn, caller, pressed.decline, "decline", said);
+      return decide(
+        turn,
+        caller,
+        pressed.decline,
+        "decline",
+        said,
+        false,
+        held,
+      );
     if ("wait" in pressed) return keepWaiting(turn, caller, pressed.wait, said);
     if ("signin" in pressed)
       return openSignIn(turn, caller, pressed.signin, said);
     if ("signout" in pressed)
-      return signOut(turn, caller, pressed.signout, said);
+      return signOut(turn, caller, pressed.signout, said, held);
     if ("resume" in pressed) return resume(turn, request, pressed.resume);
     if ("invitation" in pressed)
       return invitation(
@@ -396,7 +422,6 @@ function acknowledged(
   if (endedAsking(run)) return undefined;
   return read;
 }
-
 /**
  * The last thing Iris said, when it is a question with buttons: the open
  * question's own words and buttons, with the Company and accounts it was
@@ -410,21 +435,42 @@ function lastQuestion(run: Run) {
 }
 
 /**
+ * The User's typed message that waits for the answer to this question: a
+ * reading of it that couldn't be taken asked the question again first
+ * (`askAgain`, `holdRequest`). Only an approval's or a sign-out's: a
+ * removal's waits as its `rest`.
+ */
+function heldFor(run: Run, open: Asking | undefined) {
+  return open &&
+    ("approve" in open || "correction" in open || "signout" in open) &&
+    run.waitingTyped &&
+    run.waiting
+    ? run.waiting
+    : undefined;
+}
+
+/**
  * Iris asks its open question again, with the same buttons: the question
  * stays open, and what it waits on stays with it (`HeldTurn.askedAgain`).
- * Nothing is decided. `words` says why, from the buttons; nothing when
- * the question has no buttons, or `words` gives none.
+ * Nothing is decided. `words` says why, from the buttons and the
+ * question's words; nothing when the question has no buttons, or `words`
+ * gives none.
  */
 function askAgain(
   turn: HeldTurn,
   asked: Exclude<OpenQuestion, { none: true }>,
   said: string,
-  words: (labels: string[]) => string | undefined,
+  words: (labels: string[], question: string) => string | undefined,
 ): Answered {
   const run = turn.conversation;
   const last = lastQuestion(run);
   const choices = last?.choices ?? [];
-  const text = choices.length ? words(choices.map((c) => c.label)) : undefined;
+  const text = last
+    ? words(
+        choices.map((c) => c.label),
+        last.content,
+      )
+    : undefined;
   if (!last || !text) return undefined;
   if ("asking" in asked) run.asking = asked.asking;
   else run.removing = asked.removing;
@@ -436,6 +482,66 @@ function askAgain(
     { said, text, choices },
   );
   return { reply: ownAnswer(turn, text, choices) };
+}
+
+/**
+ * Whether a question kept to ask again after the turn (`askLater`) still
+ * asks about something: each Company it names is still connected, and
+ * signed in for a sign-out.
+ */
+function stillAsks(run: Run, question: Exclude<OpenQuestion, { none: true }>) {
+  const origins =
+    "removing" in question
+      ? question.removing.remove
+      : "signout" in question.asking
+        ? question.asking.signout
+        : [];
+  return origins.every((origin) => {
+    const connection = connectionAt(run, origin);
+    return (
+      !!connection && ("removing" in question || !!connection.accountToken)
+    );
+  });
+}
+
+/**
+ * Keeps the open question to ask again once the turn has answered the
+ * rest of the message (`HeldTurn.askLater`): a sign-out or a removal the
+ * words picked while asking for more. Nothing is done meanwhile.
+ */
+function askLater(
+  turn: HeldTurn,
+  question: Exclude<OpenQuestion, { none: true }>,
+  besides: string,
+  said: string,
+) {
+  const entry = lastQuestion(turn.conversation);
+  if (entry) turn.askLater = { question, entry };
+  turn.asked = besides;
+  turn.typed = said;
+  return { answered: undefined };
+}
+
+/** The question kept to ask again after the turn, asked: its words and buttons. */
+function askedLater(turn: HeldTurn): Question | undefined {
+  const later = turn.askLater;
+  const run = turn.conversation;
+  if (!later || !stillAsks(run, later.question)) return undefined;
+  const { question, entry } = later;
+  if ("asking" in question) run.asking = question.asking;
+  else run.removing = question.removing;
+  const asked = {
+    text: entry.content,
+    spoken: entry.spoken ?? spokenText(entry.content, languageOf(run)),
+    choices: entry.choices ?? [],
+  };
+  recordAsked(
+    run,
+    entry.company ? { url: entry.company } : undefined,
+    entry.accounts ?? [],
+    asked,
+  );
+  return asked;
 }
 
 /**
@@ -458,13 +564,24 @@ async function answerOpen(
   const language = languageOf(run);
   // Asked again, with the same buttons, when the words can't be read as
   // an answer to what can't be undone: an approval, a sign-out or a
-  // removal. Any other question gives way to the message.
+  // removal. The message waits for the answer, and goes on after it. Any
+  // other question gives way to the message.
   if (!reading || (answer && "invalid" in answer)) {
     const decisive = !open || "approve" in open || "signout" in open;
     const again = decisive
-      ? askAgain(turn, asked, said, () => say(language, "didntCatch"))
+      ? askAgain(turn, asked, said, (_, question) =>
+          say(language, "couldntRead", { question }),
+        )
       : undefined;
-    if (again) return { answered: again };
+    if (again) {
+      if (open) holdRequest(run, written, true);
+      else
+        run.removing = {
+          ...run.removing!,
+          rest: run.removing!.rest ?? written,
+        };
+      return { answered: again };
+    }
     if (open && "together" in open) return together(turn, open, written, said);
     return undefined;
   }
@@ -475,13 +592,26 @@ async function answerOpen(
   // An answer that doesn't say which: asked again, naming each option.
   if ("unclear" in answer) {
     const again = askAgain(turn, asked, said, (options) =>
-      say(language, "whichOption", { options }),
+      options.length ? say(language, "whichOption", { options }) : undefined,
     );
     return again ? { answered: again } : undefined;
   }
   const option = answer.option;
-  // A question never decides ("approve it?"): the User is asking.
-  if (DECISIVE.has(option.means) && asks(written)) return undefined;
+  const besides = reading.besides ?? undefined;
+  // A question never decides ("approve it?"): the User is asking. An
+  // approval asked so is asked about again once the message is answered,
+  // so nothing can pass for it meanwhile.
+  if (DECISIVE.has(option.means) && asks(written)) {
+    if (option.means === "approve" && option.proposal) {
+      turn.reask = [option.proposal];
+      return { answered: undefined };
+    }
+    return undefined;
+  }
+  // A sign-out or a removal that asks for more besides is not done: the
+  // rest is asked, and the question again after it.
+  if (besides && (option.means === "sign_out" || option.means === "remove"))
+    return askLater(turn, asked, besides, said);
   if (!open) return { answered: removal(turn, option) };
   return answerWith(turn, request, open, option, caller, said);
 }
@@ -506,6 +636,7 @@ async function answerWith(
   const run = turn.conversation;
   const language = languageOf(run);
   const besides = turn.reading?.besides ?? undefined;
+  const held = heldFor(run, open);
   const { means, proposal } = option;
   const company = option.companies?.[0];
   const done = (answered: Answered) => ({ answered });
@@ -518,14 +649,30 @@ async function answerWith(
       turn.typed = said;
       return done(undefined);
     }
-    if (means === "approve")
-      return done(await decide(turn, caller, proposal, "approve", said, true));
-    if (besides) return done(askDecline(turn, proposal, said, besides));
-    return done(await decide(turn, caller, proposal, "decline", said, true));
+    // One of several the question named: never decided on words alone.
+    // It is asked about once more, alone, its terms shown, and a message
+    // that waited goes on waiting.
+    const several = open.approve.length > 1;
+    if (several && held) turn.askedAgain = true;
+    if (means === "approve") {
+      if (several) {
+        const question = approvalAgain(turn, [proposal], said);
+        return done(question ? askedReply(turn, question) : undefined);
+      }
+      return done(
+        await decide(turn, caller, proposal, "approve", said, true, held),
+      );
+    }
+    if (besides || several)
+      return done(askDecline(turn, proposal, said, besides));
+    return done(
+      await decide(turn, caller, proposal, "decline", said, true, held),
+    );
   }
   if ("correction" in open && proposal) {
     if (means === "decline") {
-      const { rest } = open.correction;
+      // The words said now, else those the question was asked for.
+      const rest = besides ?? open.correction.rest ?? held;
       return done(
         await decide(turn, caller, proposal, "decline", said, true, rest),
       );
@@ -553,7 +700,7 @@ async function answerWith(
   }
   if ("signout" in open) {
     if (means === "sign_out" && company)
-      return done(await signOut(turn, caller, company, said));
+      return done(await signOut(turn, caller, company, said, held));
     const names = open.signout.flatMap((origin) => {
       const c = connectionAt(run, origin);
       return c ? [companyName(c)] : [];
@@ -630,10 +777,10 @@ async function answerWith(
  * With no question open, what the reading finds the User's words decide
  * on a proposal that waits: never acted on, only asked about once. An
  * approval shows the terms, with their card, and asks (`approvalAgain`);
- * one that asks for more besides asks that, then about the terms; a
- * decline asks whether to decline them (`askDecline`); an approval that
- * doesn't say which shows every one that waits. A yes or a no to the
- * model's own last words is the model's to read.
+ * one that asks for more besides, or asks whether to, asks that, then
+ * about the terms; a decline asks whether to decline them (`askDecline`);
+ * an approval that doesn't say which shows every one that waits. A yes or
+ * a no to the model's own last words is the model's to read.
  */
 function unasked(
   turn: HeldTurn,
@@ -654,8 +801,13 @@ function unasked(
     return question ? { answered: askedReply(turn, question) } : undefined;
   }
   const { means, proposal } = answer.option;
-  if (!proposal || asks(written)) return undefined;
+  if (!proposal) return undefined;
   const besides = turn.reading?.besides ?? undefined;
+  if (means === "approve" && asks(written)) {
+    turn.reask = [proposal];
+    return { answered: undefined };
+  }
+  if (asks(written)) return undefined;
   if (means === "decline")
     return { answered: askDecline(turn, proposal, said, besides) };
   if (means !== "approve") return undefined;

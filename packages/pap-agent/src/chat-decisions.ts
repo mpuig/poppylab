@@ -295,9 +295,10 @@ function waitingAtRef(run: Run, ref: ProposalRef) {
 }
 
 /**
- * The User approved a proposal with no question about it open, or while
- * asking for more besides: nothing is approved. Its terms are shown, with
- * its card, and asked about once (`lead` before them); only a yes to that
+ * The User approved a proposal with no question about it open, while
+ * asking for more besides, or as one of several a question named: nothing
+ * is approved. Its terms are shown, with its card, and asked about once,
+ * alone (`lead` before them); only a yes to that
  * question approves (Operations v3 §5: an approval is of the terms
  * shown). Nothing when it no longer waits at that revision.
  */
@@ -311,10 +312,12 @@ export function approvalAgain(
   const asked = refs.flatMap((ref) => waitingAtRef(run, ref) ?? []);
   if (!asked.length) return undefined;
   const first = asked[0]!;
+  // Only these: a yes to the question approves the one it names, once
+  // its terms are shown, and never one of several.
   return askApproval(
     run,
     asked,
-    waitingProposals(run).filter((w) => !asked.some((a) => a.op === w.op)),
+    [],
     turn.catalog,
     said,
     lead?.(
@@ -383,8 +386,9 @@ export async function decide(
   typed = false,
   /**
    * What the User asked for besides, after declining ("no, only this
-   * week"): once the proposal no longer waits, the turn goes on with it,
-   * as a new request, after the agent's line about the decline.
+   * week"), or a message of theirs that waited for this answer: once the
+   * proposal is declined or done, the turn goes on with it, as a new
+   * request, after the agent's line about the decision.
    */
   then?: string,
 ): Promise<Answered> {
@@ -524,7 +528,8 @@ export async function decide(
     recordAsked(run, connection, accounts, { said, text: text + notAsked });
     return { reply: ownAnswer(turn, text + notAsked, [], extra) };
   }
-  if (then && now.state === "declined") return goOn(text, trace);
+  if (then && (now.state === "declined" || now.state === "succeeded"))
+    return goOn(text, trace);
   return remaining(turn, connection, accounts, said, text, extra, op);
 }
 

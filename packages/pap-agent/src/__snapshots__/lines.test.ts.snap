@@ -362,6 +362,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je n'ai pas pu connecter Lantern Noodle Bar. Elle ne répond pas.",
     },
   ],
+  "couldntRead": [
+    {
+      "ca": "No ho he pogut llegir ara mateix, així que encara no he fet res. Continuaré amb el teu missatge quan responguis això. Shall I approve it?",
+      "en": "I couldn't read that just now, so I've done nothing yet. I'll go on with your message once this is answered. Shall I approve it?",
+      "es": "No he podido leerlo ahora mismo, así que aún no he hecho nada. Seguiré con tu mensaje cuando respondas a esto. Shall I approve it?",
+      "fr": "Je n'ai pas pu le lire tout de suite, donc je n'ai encore rien fait. Je reprendrai votre message une fois ceci répondu. Shall I approve it?",
+    },
+  ],
   "declineAsk": [
     {
       "ca": "Encara no he rebutjat res. Rebutjo the $88.00 change at Lantern Noodle Bar, que encara espera la teva aprovació?",
@@ -414,14 +422,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Do you mean Lantern Noodle Bar? Shall I connect it and go on with your request?",
       "es": "¿Te refieres a Lantern Noodle Bar? ¿La conecto y sigo con tu petición?",
       "fr": "Vous voulez dire Lantern Noodle Bar ? Je la connecte et je poursuis votre demande ?",
-    },
-  ],
-  "didntCatch": [
-    {
-      "ca": "No t'he entès, així que encara no he fet res. M'ho dius d'una altra manera?",
-      "en": "I didn't catch that, so I've done nothing yet. Could you say it another way?",
-      "es": "No te he entendido, así que aún no he hecho nada. ¿Me lo dices de otra forma?",
-      "fr": "Je n'ai pas compris, donc je n'ai encore rien fait. Pouvez-vous le dire autrement ?",
     },
   ],
   "didntResume": [

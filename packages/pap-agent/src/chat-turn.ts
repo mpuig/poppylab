@@ -4,7 +4,7 @@ import type { ProposalRef } from "./approval-question";
 import type { TurnStream } from "./answer-stream";
 import type { Before } from "./chat-decisions";
 import type { Asking } from "./chat-questions";
-import type { Choice, Performed } from "./company-commands";
+import type { Choice, Performed, Removing } from "./company-commands";
 import { namePool } from "./connect-command";
 import { originOf } from "./connections";
 import { companiesView } from "./conversation-view";
@@ -18,7 +18,11 @@ import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
-import { offerChoices, type ReadKind } from "./transcript";
+import {
+  offerChoices,
+  type ReadKind,
+  type TranscriptEntry,
+} from "./transcript";
 import { json, type Reply } from "./web";
 
 /**
@@ -190,6 +194,15 @@ export type HeldTurn = {
    * or removal it waits on stays with it.
    */
   askedAgain?: true;
+  /**
+   * A sign-out or a removal the User's words picked while asking for more
+   * besides: nothing was done, the rest is asked, and this question, as it
+   * was shown (`entry`), is asked again after the answer (`askAfter`).
+   */
+  askLater?: {
+    question: { asking: Asking } | { removing: Removing };
+    entry: TranscriptEntry;
+  };
   /** Where the model's answer goes as it is written, when it is streamed. */
   stream?: TurnStream | undefined;
   /**

@@ -481,16 +481,20 @@ export const LINES = {
     ca: (p) => `Encara no he aprovat ${p.what}.`,
     fr: (p) => `Je n'ai pas encore approuvé ${p.what}.`,
   }),
-  /** No answer could be read from the User's words: nothing was done. */
-  didntCatch: line({
-    en: () =>
-      "I didn't catch that, so I've done nothing yet. Could you say it another way?",
-    es: () =>
-      "No te he entendido, así que aún no he hecho nada. ¿Me lo dices de otra forma?",
-    ca: () =>
-      "No t'he entès, així que encara no he fet res. M'ho dius d'una altra manera?",
-    fr: () =>
-      "Je n'ai pas compris, donc je n'ai encore rien fait. Pouvez-vous le dire autrement ?",
+  /**
+   * The reading of the User's words gave no answer that could be taken:
+   * nothing was done, the message waits for the question's answer, and
+   * the question is asked again.
+   */
+  couldntRead: line<{ question: string }>({
+    en: (p) =>
+      `I couldn't read that just now, so I've done nothing yet. I'll go on with your message once this is answered. ${p.question}`,
+    es: (p) =>
+      `No he podido leerlo ahora mismo, así que aún no he hecho nada. Seguiré con tu mensaje cuando respondas a esto. ${p.question}`,
+    ca: (p) =>
+      `No ho he pogut llegir ara mateix, així que encara no he fet res. Continuaré amb el teu missatge quan responguis això. ${p.question}`,
+    fr: (p) =>
+      `Je n'ai pas pu le lire tout de suite, donc je n'ai encore rien fait. Je reprendrai votre message une fois ceci répondu. ${p.question}`,
   }),
   /** Demo mode reads no words: a question is answered by its choices. */
   typedInDemo: line({

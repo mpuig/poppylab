@@ -77,7 +77,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   withdrawAsk: [what],
   declineAsk: [what],
   notApprovedYet: [what],
-  didntCatch: [{}],
+  couldntRead: [{ question: "Shall I approve it?" }],
   typedInDemo: [{}],
   whichOption: [
     {

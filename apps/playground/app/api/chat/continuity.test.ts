@@ -1677,10 +1677,16 @@ describe("a proposal the User's words no longer match", () => {
         ]),
       );
       expect(asked.answer.text).toMatch(/\$500\.00/);
-      // Shown now, so a reference to one answers a question that showed it.
+      // Shown now, so a reference to one answers a question that showed
+      // it: one of several, asked about once more alone, and a yes to that
+      // approves it.
       answers("approve", { about: "Lantern" });
       const picked = await say("la de Lantern");
-      expect(picked.answer.operations[0].state).toBe("succeeded");
+      expect(picked.answer.operations[0].state).toBe("proposed");
+      expect(picked.answer.text).not.toMatch(/\$500\.00/);
+      answers("approve");
+      const approved = await say("sí");
+      expect(approved.answer.operations[0].state).toBe("succeeded");
     },
   );
 
