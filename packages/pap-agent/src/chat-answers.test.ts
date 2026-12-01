@@ -747,6 +747,58 @@ describe("a decline typed while a proposal waits", () => {
     expect(turn.asked).toBe("alpha\ngamma delta");
   });
 
+  it.each<[string, () => Run, Script]>([
+    [
+      "an approval with words besides",
+      () => conversation([food, "Lantern Noodle Bar", order()]),
+      picks("approve", "beta", { besides: "gamma delta" }),
+    ],
+    [
+      "a decline of one of several with words besides",
+      () =>
+        conversation(
+          [food, "Lantern Noodle Bar", order()],
+          [bank, "Harborline Bank", transfer()],
+        ),
+      picks("decline", "beta", { about: "$500.00", besides: "gamma delta" }),
+    ],
+  ])(
+    "goes on with every message that waited for the question on %s, then asks about the terms again",
+    async (_, make, script) => {
+      const run = make();
+      asked(run);
+      // Iris couldn't read the first message, and promised to go on with it.
+      await answer(run, "alpha", null);
+      expect(run.waiting).toBe("alpha");
+      const was = before(run);
+      const { turn, answered } = await answer(run, "beta, gamma delta", script);
+      expect(acted).not.toHaveBeenCalled();
+      expect(answered).toBeUndefined();
+      // Nothing dropped: the message that waited, then the rest.
+      expect(turn.asked).toBe("alpha\ngamma delta");
+      expect(turn.typed).toBe("beta, gamma delta");
+      // The terms are asked about again after the answer.
+      expect(
+        askAfter(turn, was, [{ connection: run.connections.at(-1)! }]),
+      ).toBeDefined();
+    },
+  );
+
+  it("goes on with a message that waited for the question when the answer asks", async () => {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    asked(run);
+    await answer(run, "alpha", null);
+    const { turn, answered } = await answer(
+      run,
+      "beta?",
+      picks("approve", "beta"),
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(answered).toBeUndefined();
+    expect(turn.asked).toBe("alpha\nbeta?");
+    expect(turn.reask).toEqual([ref(food, order())]);
+  });
+
   it("with no question open, asks the rest first, then whether to decline, once", async () => {
     const op = weekly();
     const run = spanish(conversation([shop, "Juniper Market", op]));

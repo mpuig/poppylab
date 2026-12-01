@@ -623,6 +623,9 @@ async function answerOpen(
   // approval asked so is asked about again once the message is answered,
   // so nothing can pass for it meanwhile.
   if (DECISIVE.has(option.means) && asks(written)) {
+    // A message that waited for this answer goes on with this one.
+    const held = heldFor(run, open);
+    if (held) goOnWith(turn, held, written, said);
     if (option.means === "approve" && option.proposal) {
       turn.reask = [option.proposal];
       return { answered: undefined };
@@ -664,10 +667,10 @@ async function answerWith(
   if ("approve" in open && proposal) {
     if (means === "approve" && besides) {
       // Approved while asking for more: nothing is approved, the rest is
-      // asked, and the terms are asked about again after its answer.
+      // asked, after any message that waited for this answer, and the
+      // terms are asked about again after its answer.
       turn.reask = [proposal];
-      turn.asked = besides;
-      turn.typed = said;
+      goOnWith(turn, held, besides, said);
       return done(undefined);
     }
     // One of several the question named: never decided on words alone.
@@ -675,7 +678,7 @@ async function answerWith(
     // that waited goes on waiting.
     const several = open.approve.length > 1;
     if (several && besides && means === "decline")
-      return done(declineLater(turn, proposal, besides, said));
+      return done(declineLater(turn, proposal, besides, said, held));
     if (several && held) turn.askedAgain = true;
     if (means === "approve") {
       if (several) {
@@ -855,19 +858,35 @@ function unasked(
 /**
  * A decline the words can't carry out alone (no question asked about it,
  * or one of several), with another request besides: nothing is declined,
- * the request is the turn's, and Iris asks once whether to decline after
- * its answer (`HeldTurn.redecline`), as an approval asked so is.
+ * the request is the turn's, after any message that waited for the answer
+ * (`held`), and Iris asks once whether to decline after its answer
+ * (`HeldTurn.redecline`), as an approval asked so is.
  */
 function declineLater(
   turn: HeldTurn,
   proposal: ProposalRef,
   besides: string,
   said: string,
+  held?: string,
 ): Answered {
   turn.redecline = proposal;
-  turn.asked = besides;
-  turn.typed = said;
+  goOnWith(turn, held, besides, said);
   return undefined;
+}
+
+/**
+ * The turn goes on with what else the User's words ask for (`rest`),
+ * after the message of theirs that waited for this answer (`heldFor`),
+ * if one did: Iris said she would go on with it, and none is dropped.
+ */
+function goOnWith(
+  turn: HeldTurn,
+  held: string | undefined,
+  rest: string,
+  said: string,
+) {
+  turn.asked = held ? `${held}\n${rest}` : rest;
+  turn.typed = said;
 }
 
 /**
