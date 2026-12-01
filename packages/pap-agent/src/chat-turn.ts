@@ -1,5 +1,6 @@
 import { accountUnavailableNotice } from "./account-recovery";
 import type { Addressed } from "./addressed";
+import type { ProposalRef } from "./approval-question";
 import type { TurnStream } from "./answer-stream";
 import type { Before } from "./chat-decisions";
 import type { Asking } from "./chat-questions";
@@ -17,7 +18,7 @@ import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
-import { offerChoices } from "./transcript";
+import { offerChoices, type ReadKind } from "./transcript";
 import { json, type Reply } from "./web";
 
 /**
@@ -167,6 +168,28 @@ export type HeldTurn = {
    * at another one too (`Asking`'s `together`), the turn's own last.
    */
   together?: string[];
+  /**
+   * The Company the User chose in their words, as the reading found it,
+   * in answer to Iris asking which one the request that waits is for
+   * (`Asking`'s `which_company`): as that Company's button does.
+   */
+  picked?: string;
+  /**
+   * The User's answer in their words, as the reading found it, to Iris
+   * asking whether to remove Companies (`Run.removing`): as the button.
+   */
+  removal?: { remove: string[] } | { keep: string[] };
+  /**
+   * Proposals the User's words approved while asking for more besides:
+   * nothing is approved, the rest is asked, and they are asked about
+   * again after its answer (`askAfter`).
+   */
+  reask?: ProposalRef[];
+  /**
+   * Iris asked its open question again: it stays open, and the request
+   * or removal it waits on stays with it.
+   */
+  askedAgain?: true;
   /** Where the model's answer goes as it is written, when it is streamed. */
   stream?: TurnStream | undefined;
   /**
@@ -200,6 +223,29 @@ export function dropRequest(run: Pick<Run, "waiting" | "waitingTyped">) {
   delete run.waiting;
   delete run.waitingTyped;
 }
+
+/**
+ * What the User's message is, by the button they pressed or as the
+ * reading found it: an answer to a question, a command, or a request.
+ */
+export function messageKind(
+  turn: Pick<HeldTurn, "written" | "reading">,
+): ReadKind {
+  if (turn.written === undefined) return "answer";
+  const reading = turn.reading;
+  if (reading?.answer && "option" in reading.answer) return "answer";
+  if (reading?.only_acknowledges) return "answer";
+  if (reading?.command) return "command";
+  return "request";
+}
+
+/**
+ * What the turn's request is: the User's message, as `messageKind` reads
+ * it, or a request of theirs that waited for it, or the rest of it.
+ */
+export const askedKind = (
+  turn: Pick<HeldTurn, "written" | "reading" | "asked" | "message">,
+): ReadKind => (turn.asked === turn.message ? messageKind(turn) : "request");
 
 /** Whether these words are the User's own, typed this turn. */
 export const typedBy = (turn: Pick<HeldTurn, "written">, words: string) =>

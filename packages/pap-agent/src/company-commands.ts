@@ -46,7 +46,6 @@ import {
 import { keepLines } from "./inspector-log";
 import { removalRefusal, removeCompany, type Removal } from "./removing";
 import type { Connection, Run } from "./runtime";
-import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
 
 /**
  * What a button of Iris's answers when it is pressed. It names Companies
@@ -438,22 +437,6 @@ export const answers = (asked: Removing, origins: readonly string[]) => {
     asked.remove.every((origin) => named.has(origin))
   );
 };
-
-/**
- * "yes" or "no", typed in answer to the agent asking whether to remove a
- * Company, in any language the agent speaks (`typed-answers.ts`): "yes,
- * remove it", "sí, quítala", "non, garde-la". Only these few: any other
- * message is a message, and the question is dropped.
- */
-export function typedAnswer(
-  message: string,
-  asked: Removing,
-): { remove: string[] } | { keep: string[] } | undefined {
-  const answer = yesOrNo(message, SAYS_REMOVE.yes, SAYS_REMOVE.no);
-  if (answer === "yes" && !asked.which) return { remove: asked.remove };
-  if (answer === "no") return { keep: asked.remove };
-  return undefined;
-}
 
 /**
  * The User chose to keep the Companies Iris asked about, and so not to

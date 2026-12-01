@@ -7,7 +7,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./account": "./src/account.ts",
-    "./account-command": "./src/account-command.ts",
     "./account-permissions": "./src/account-permissions.ts",
     "./account-store": "./src/account-store.ts",
     "./agent": "./src/agent.ts",
@@ -19,9 +18,7 @@
     "./auto-approval": "./src/auto-approval.ts",
     "./chat": "./src/chat.ts",
     "./company-catalog": "./src/company-catalog.ts",
-    "./company-names": "./src/company-names.ts",
     "./company-policy": "./src/company-policy.ts",
-    "./connect-command": "./src/connect-command.ts",
     "./connections": "./src/connections.ts",
     "./conversation-list": "./src/conversation-list.ts",
     "./conversation-view": "./src/conversation-view.ts",
@@ -55,7 +52,6 @@
     "./standing-instructions": "./src/standing-instructions.ts",
     "./testing": "./src/testing.ts",
     "./transcript": "./src/transcript.ts",
-    "./typed-answers": "./src/typed-answers.ts",
     "./words": "./src/words.ts"
   },
   "scripts": {

@@ -362,6 +362,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je n'ai pas pu connecter Lantern Noodle Bar. Elle ne répond pas.",
     },
   ],
+  "declineAsk": [
+    {
+      "ca": "Encara no he rebutjat res. Rebutjo the $88.00 change at Lantern Noodle Bar, que encara espera la teva aprovació?",
+      "en": "I haven't declined anything yet. Shall I decline the $88.00 change at Lantern Noodle Bar, which is still waiting for your approval?",
+      "es": "Aún no he rechazado nada. ¿Rechazo the $88.00 change at Lantern Noodle Bar, que sigue esperando tu aprobación?",
+      "fr": "Je n'ai encore rien refusé. Je refuse the $88.00 change at Lantern Noodle Bar, qui attend toujours votre approbation ?",
+    },
+  ],
   "declineButton": [
     {
       "ca": "Rebutjar this change",
@@ -406,6 +414,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Do you mean Lantern Noodle Bar? Shall I connect it and go on with your request?",
       "es": "¿Te refieres a Lantern Noodle Bar? ¿La conecto y sigo con tu petición?",
       "fr": "Vous voulez dire Lantern Noodle Bar ? Je la connecte et je poursuis votre demande ?",
+    },
+  ],
+  "didntCatch": [
+    {
+      "ca": "No t'he entès, així que encara no he fet res. M'ho dius d'una altra manera?",
+      "en": "I didn't catch that, so I've done nothing yet. Could you say it another way?",
+      "es": "No te he entendido, así que aún no he hecho nada. ¿Me lo dices de otra forma?",
+      "fr": "Je n'ai pas compris, donc je n'ai encore rien fait. Pouvez-vous le dire autrement ?",
     },
   ],
   "didntResume": [
@@ -738,6 +754,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "This conversation isn't connected to any company, so there's none to remove.",
       "es": "Esta conversación no está conectada a ninguna empresa, así que no hay nada que quitar.",
       "fr": "Cette conversation n'est connectée à aucune entreprise, il n'y a donc rien à retirer.",
+    },
+  ],
+  "notApprovedYet": [
+    {
+      "ca": "Encara no he aprovat the $88.00 change at Lantern Noodle Bar.",
+      "en": "I haven't approved the $88.00 change at Lantern Noodle Bar yet.",
+      "es": "Aún no he aprobado the $88.00 change at Lantern Noodle Bar.",
+      "fr": "Je n'ai pas encore approuvé the $88.00 change at Lantern Noodle Bar.",
     },
   ],
   "notConnectedAnyMore": [
@@ -1442,6 +1466,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Cela demande à la fois Lantern Noodle Bar, Harborline Bank, Juniper Market et Fernwick Power & Light, et je travaille avec 3 entreprises au plus par demande, je ne l'ai donc envoyé nulle part. Demandez-le en plusieurs fois.",
     },
   ],
+  "typedInDemo": [
+    {
+      "ca": "El mode demo no llegeix respostes escrites, així que no he fet res. Tria una de les respostes que t'ofereixo.",
+      "en": "Demo mode reads no typed answers, so I've done nothing. Choose one of the answers offered here.",
+      "es": "El modo demo no lee respuestas escritas, así que no he hecho nada. Elige una de las respuestas que te ofrezco.",
+      "fr": "Le mode démo ne lit pas les réponses écrites, donc je n'ai rien fait. Choisissez l'une des réponses proposées.",
+    },
+  ],
   "waitButton": [
     {
       "ca": "Deixar en espera",
@@ -1474,20 +1506,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "À quelle entreprise dois-je demander l'autorisation de modifier : Lantern Noodle Bar ou Juniper Market ?",
     },
   ],
-  "whichIsItFor": [
-    {
-      "ca": "Per a quina és: Lantern Noodle Bar o Harborline Bank?",
-      "en": "Which one is this for: Lantern Noodle Bar or Harborline Bank?",
-      "es": "¿Para cuál es: Lantern Noodle Bar o Harborline Bank?",
-      "fr": "C'est pour laquelle : Lantern Noodle Bar ou Harborline Bank ?",
-    },
-  ],
   "whichOneMeant": [
     {
       "ca": "Quina vols dir: Lantern Noodle Bar o Harborline Bank?",
       "en": "Which one do you mean: Lantern Noodle Bar or Harborline Bank?",
       "es": "¿Cuál quieres decir: Lantern Noodle Bar o Harborline Bank?",
       "fr": "Laquelle voulez-vous dire : Lantern Noodle Bar ou Harborline Bank ?",
+    },
+  ],
+  "whichOption": [
+    {
+      "ca": "Quina vols dir: «Approve the $88.00 change at Lantern Noodle Bar» o «Decline the $88.00 change at Lantern Noodle Bar»?",
+      "en": "Which one do you mean: “Approve the $88.00 change at Lantern Noodle Bar” or “Decline the $88.00 change at Lantern Noodle Bar”?",
+      "es": "¿Cuál quieres decir: «Approve the $88.00 change at Lantern Noodle Bar» o «Decline the $88.00 change at Lantern Noodle Bar»?",
+      "fr": "Laquelle voulez-vous dire : « Approve the $88.00 change at Lantern Noodle Bar » ou « Decline the $88.00 change at Lantern Noodle Bar » ?",
     },
   ],
   "whichSignIn": [

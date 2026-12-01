@@ -1,9 +1,13 @@
 /**
- * The User's answer to Iris's question about a proposal, read by Iris's
- * code and bound to what the question named. The account route's own
- * handler (`actOn`) is replaced: these tests say what reaches it and
- * when nothing does. `conversational.test.ts` in the playground runs the
- * same against the lab's real Companies.
+ * The User's answer to Iris's question, as a scripted reading of their
+ * message gives it (`message-reading.ts`), and what the agent's code does
+ * with it: bound to the question open, at the revision it named, and
+ * refused whenever the reading can't be taken. The account route's own
+ * handler (`actOn`) is replaced: these tests say what reaches it and when
+ * nothing does. The messages are placeholders, never a User's own
+ * sentences: the model reads the meaning, and the scripted reading says
+ * what it found. `conversational.test.ts` in the playground runs the same
+ * against the lab's real Companies.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const acted = vi.hoisted(() => vi.fn());
@@ -12,19 +16,34 @@ vi.mock("./deployment", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./deployment")>()),
   isAccountCompany: () => true,
 }));
-import { answerQuestion, readFirst, withoutModel } from "./chat-answers";
+import {
+  askAfter,
+  answerQuestion,
+  readFirst,
+  withoutModel,
+} from "./chat-answers";
+import { askApproval, before } from "./chat-decisions";
 import {
   askNeed,
   askToResume,
   keepRequest,
+  signInQuestion,
   type Asking,
 } from "./chat-questions";
 import type { ChatRequest } from "./chat-body";
 import type { HeldTurn } from "./chat-turn";
-import type { Reading } from "./message-reading";
+import {
+  parseReading,
+  readingInput,
+  readingQuestion,
+  type Means,
+  type Reading,
+} from "./message-reading";
+import { answering, readingAnswer } from "./reading-fixture";
 import type { Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
+import { beginTurn, noteKind, recordAsked } from "./transcript";
 import type { Caller } from "./web";
 
 const food = "https://food.example";
@@ -104,13 +123,17 @@ const turnOf = (run: Run, message: string): HeldTurn => ({
 });
 const requestOf = (
   written: string,
-  more: { pressed?: Exclude<Answer, { message: string }>; direct?: "say" } = {},
+  more: {
+    pressed?: Exclude<Answer, { message: string }>;
+    direct?: "say";
+    example?: boolean;
+  } = {},
 ): ChatRequest => ({
   body: { companies: true },
   direct: more.direct,
   pressed: more.pressed,
   written,
-  example: false,
+  example: !!more.example,
   provider: "demo",
   modelConfig: { apiKey: undefined, model: undefined },
   turnstile: undefined,
@@ -120,6 +143,83 @@ const textOf = (answered: Awaited<ReturnType<typeof answerQuestion>>) =>
   answered && "reply" in answered
     ? (answered.reply.body as { text: string }).text
     : undefined;
+const bodyOf = (answered: Awaited<ReturnType<typeof answerQuestion>>) =>
+  (answered && "reply" in answered ? answered.reply.body : {}) as {
+    text?: string;
+    choices?: Array<{ label: string; answer: unknown }>;
+    proposals?: unknown;
+    signIn?: unknown;
+  };
+
+/** A scripted reading: what the model answers, from what it was sent. */
+type Script = (question: { prompt: string }) => string | undefined;
+/** The reading picks the option that means `means`, `because` its words. */
+const picks =
+  (
+    means: Means,
+    because: string,
+    more: { about?: string; besides?: string } = {},
+  ): Script =>
+  (question) =>
+    answering(question, means, because, more);
+
+/**
+ * The open question as the next message takes it (`chat.ts`): out of the
+ * run, for that message alone to answer.
+ */
+function taken(run: Run) {
+  const open = run.asking;
+  delete run.asking;
+  return open;
+}
+
+/**
+ * The User typed `words` while `open` was the question: the turn, with
+ * the reading a scripted model gave (`null`: no answer in time).
+ */
+function typed(
+  run: Run,
+  words: string,
+  open: Asking | undefined,
+  script: Script | null = () => readingAnswer(),
+): HeldTurn {
+  const { input, ids, options } = readingInput(run, open, []);
+  const answer = script ? script(readingQuestion(input, words)) : undefined;
+  return {
+    ...turnOf(run, words),
+    written: words,
+    open,
+    reading:
+      answer === undefined
+        ? null
+        : parseReading(answer, words, input, ids, options),
+  };
+}
+
+/** Typed words answered: the reading, then the agent's code. */
+async function answer(
+  run: Run,
+  words: string,
+  script: Script | null,
+  open: Asking | undefined = taken(run),
+) {
+  const turn = typed(run, words, open, script);
+  return {
+    turn,
+    answered: await answerQuestion(turn, requestOf(words), open, caller),
+  };
+}
+
+/** Iris asks about the proposals that wait, as after a turn. */
+function asked(run: Run) {
+  const waiting = run.connections.flatMap((connection) =>
+    Object.values(connection.operations ?? {}).map((op) => ({
+      connection,
+      op,
+    })),
+  );
+  return askApproval(run, waiting, [], [])!;
+}
 
 beforeEach(() => {
   acted.mockReset();
@@ -134,6 +234,10 @@ beforeEach(() => {
           },
           headers: {},
         };
+      if (body.action === "signout") {
+        delete connection.accountToken;
+        return { status: 200, body: { trace: [] }, headers: {} };
+      }
       const op = connection.operations![body.id as string]!;
       op.state = body.action === "approve" ? "succeeded" : "declined";
       return { status: 200, body: { operation: op, trace: [] }, headers: {} };
@@ -145,12 +249,11 @@ describe("a typed answer to Iris's question about a proposal", () => {
   it("approves the revision the question named, through the account route's handler", async () => {
     const op = order();
     const run = conversation([food, "Lantern Noodle Bar", op]);
-    const open: Asking = { approve: [ref(food, op)] };
-    const answered = await answerQuestion(
-      turnOf(run, "yes"),
-      requestOf("yes"),
-      open,
-      caller,
+    asked(run);
+    const { answered } = await answer(
+      run,
+      "alpha beta",
+      picks("approve", "alpha"),
     );
     expect(acted).toHaveBeenCalledTimes(1);
     expect(acted.mock.calls[0]![2]).toEqual({
@@ -165,20 +268,16 @@ describe("a typed answer to Iris's question about a proposal", () => {
     );
     // Kept as the User's line and Iris's, for a reload.
     expect(run.transcript?.slice(-2).map((e) => e.content)).toEqual([
-      "yes",
+      "alpha beta",
       "Done. You approved the $88.00 change at Lantern Noodle Bar, and it has been carried out.",
     ]);
   });
 
   it("approves nothing when the Company has replaced the revision since, and asks about the new one", async () => {
-    const asked = order("r1");
-    const run = conversation([food, "Lantern Noodle Bar", order("r2")]);
-    const answered = await answerQuestion(
-      turnOf(run, "approve"),
-      requestOf("approve"),
-      { approve: [ref(food, asked)] },
-      caller,
-    );
+    const run = conversation([food, "Lantern Noodle Bar", order("r1")]);
+    asked(run);
+    run.connections[0]!.operations!.op_food = order("r2");
+    const { answered } = await answer(run, "alpha", picks("approve", "alpha"));
     expect(acted).not.toHaveBeenCalled();
     expect(textOf(answered)).toMatch(
       /^Lantern Noodle Bar changed the terms after I asked, so nothing was approved\. Lantern Noodle Bar wants to change your order\. The new total is \$88\.00, \$15\.00 more than before\. It expires in (10|9) minutes\. Shall I approve it\?$/,
@@ -187,60 +286,43 @@ describe("a typed answer to Iris's question about a proposal", () => {
     expect(run.asking).toEqual({ approve: [ref(food, order("r2"))] });
     // The new terms arrived with this question: a page shows their card
     // here, from the answer and from the entry a reload reads.
-    const reply = answered && "reply" in answered ? answered.reply : undefined;
-    expect((reply?.body as { proposals?: unknown }).proposals).toEqual([
-      ref(food, order("r2")),
-    ]);
+    expect(bodyOf(answered).proposals).toEqual([ref(food, order("r2"))]);
     expect(run.transcript?.at(-1)?.proposals).toEqual([ref(food, order("r2"))]);
-  });
-
-  it("keeps the proposals a question brought once the next entry comes", async () => {
-    const run = conversation([food, "Lantern Noodle Bar", order("r2")]);
-    await answerQuestion(
-      turnOf(run, "approve"),
-      requestOf("approve"),
-      { approve: [ref(food, order("r1"))] },
-      caller,
-    );
-    // A typed "yes" answers it; the question keeps its proposal, not its buttons.
-    await answerQuestion(
-      turnOf(run, "yes"),
-      requestOf("yes"),
-      run.asking,
-      caller,
-    );
-    const question = run.transcript!.find((e) => e.proposals?.length);
+    // The question keeps its proposal once the next entry comes, not its
+    // buttons.
+    await answer(run, "alpha", picks("approve", "alpha"));
+    const question = [...run.transcript!]
+      .reverse()
+      .find((e) => e.proposals?.length);
     expect(question?.proposals).toEqual([ref(food, order("r2"))]);
     expect(question?.choices).toBeUndefined();
     expect(run.transcript!.at(-1)!.content).toMatch(/^Done\. You approved/);
   });
 
-  it("asks again, naming each, when two wait and the answer doesn't say which", async () => {
+  it("asks again, naming each option, when the answer doesn't say which, and then takes the one picked", async () => {
     const run = conversation(
       [food, "Lantern Noodle Bar", order()],
       [bank, "Harborline Bank", transfer()],
     );
-    const open: Asking = {
-      approve: [ref(food, order()), ref(bank, transfer())],
-      which: true,
-    };
-    const answered = await answerQuestion(
-      turnOf(run, "yes"),
-      requestOf("yes"),
-      open,
-      caller,
+    const question = asked(run);
+    const open = run.asking;
+    const { answered } = await answer(run, "alpha", () =>
+      readingAnswer({ answer: { unclear: true } }),
     );
     expect(acted).not.toHaveBeenCalled();
     expect(textOf(answered)).toBe(
-      "Which one do you want to approve: the $88.00 change at Lantern Noodle Bar or the $500.00 transfer at Harborline Bank? You can say the company or the amount.",
+      `Which one do you mean: ${question.choices
+        .map((c) => `“${c.label}”`)
+        .join(", ")
+        .replace(/, (?=[^,]*$)/, " or ")}?`,
     );
+    // The same buttons, and the question still open.
+    expect(bodyOf(answered).choices).toEqual(question.choices);
     expect(run.asking).toEqual(open);
-    // A Company's name picks one.
-    await answerQuestion(
-      turnOf(run, "the Harborline one please"),
-      requestOf("the Harborline one please"),
-      run.asking,
-      caller,
+    await answer(
+      run,
+      "beta gamma",
+      picks("approve", "gamma", { about: "$500.00" }),
     );
     expect(acted.mock.calls[0]![2]).toMatchObject({
       action: "approve",
@@ -249,12 +331,13 @@ describe("a typed answer to Iris's question about a proposal", () => {
     });
   });
 
-  it("never takes Company text as the User's answer", async () => {
+  it("never takes Company text, a button's label or words to a Company as the User's answer", async () => {
     const op = order();
     // A Company that calls itself "Yes": its button's label is its name,
     // which the turn keeps as the User's line, and is never read.
     const run = conversation([food, "Yes", op]);
-    const open: Asking = { approve: [ref(food, op)] };
+    asked(run);
+    const open = taken(run);
     expect(
       await answerQuestion(
         turnOf(run, "Yes"),
@@ -267,84 +350,198 @@ describe("a typed answer to Iris's question about a proposal", () => {
     // to the Company, not an answer to Iris.
     expect(
       await answerQuestion(
-        turnOf(run, "yes"),
-        requestOf("yes", { direct: "say" }),
+        typed(run, "alpha", open, picks("approve", "alpha")),
+        requestOf("alpha", { direct: "say" }),
         open,
         caller,
       ),
     ).toBeUndefined();
-    // The Company's summary says "Reply YES": no answer comes from it.
-    expect(
-      await answerQuestion(
-        turnOf(run, op.summary!),
-        requestOf(op.summary!),
-        open,
-        caller,
-      ),
-    ).toBeUndefined();
+    // The Company's summary says "approve": a reading that takes it for
+    // the User's words gives words the message doesn't have, and nothing
+    // is approved. The question is asked again.
+    const { answered } = await answer(
+      run,
+      "alpha beta",
+      picks("approve", "approve"),
+      open,
+    );
+    expect(textOf(answered)).toMatch(/^I didn't catch that/);
     expect(acted).not.toHaveBeenCalled();
     expect(op.state).toBe("proposed");
   });
 
-  it("answers only the question asked: with none open, a yes approves nothing, and the terms are asked about once", async () => {
-    const op = order();
-    const run = conversation([food, "Lantern Noodle Bar", op]);
-    const answered = await answerQuestion(
-      turnOf(run, "yes"),
-      requestOf("yes"),
-      undefined,
-      caller,
+  it("declines on the decline option, and says the approval was never sent", async () => {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    asked(run);
+    const { answered } = await answer(run, "alpha", picks("decline", "alpha"));
+    expect(acted.mock.calls[0]![2]).toMatchObject({
+      action: "decline",
+      input: "typed",
+    });
+    expect(textOf(answered)).toBe(
+      "Declined. I sent no approval to Lantern Noodle Bar, and nothing was done.",
+    );
+  });
+});
+
+describe("what an approval needs, by structure alone", () => {
+  /** An approve question open on the $88 change, with its buttons. */
+  function open() {
+    const run = conversation([food, "Lantern Noodle Bar", order()]);
+    const question = asked(run);
+    return { run, question, open: run.asking };
+  }
+
+  it.each<[string, Script | null]>([
+    ["no reading in time", null],
+    ["an answer that isn't an object", () => "approve"],
+    [
+      "an option not on the list",
+      () => readingAnswer({ answer: { option: "o7" }, because: "alpha" }),
+    ],
+    [
+      "no words of the User's for it",
+      () => readingAnswer({ answer: { option: "o1" } }),
+    ],
+    [
+      "words the message doesn't have",
+      () => readingAnswer({ answer: { option: "o1" }, because: "delta" }),
+    ],
+    [
+      "an approval and a sign-out at once",
+      () =>
+        readingAnswer({
+          answer: { option: "o1" },
+          because: "alpha",
+          command: "sign_out" as "forget",
+        }),
+    ],
+    [
+      "words besides that the message doesn't have",
+      () =>
+        readingAnswer({
+          answer: { option: "o1" },
+          because: "alpha",
+          besides: "delta",
+        }),
+    ],
+  ])(
+    "approves nothing on %s, and asks again with the same buttons",
+    async (_, script) => {
+      const { run, question, open: asking } = open();
+      const { answered, turn } = await answer(run, "alpha beta", script);
+      expect(acted).not.toHaveBeenCalled();
+      expect(textOf(answered)).toBe(
+        "I didn't catch that, so I've done nothing yet. Could you say it another way?",
+      );
+      expect(bodyOf(answered).choices).toEqual(question.choices);
+      // The question stays open, the proposal waits, its card stays where
+      // it arrived.
+      expect(run.asking).toEqual(asking);
+      expect(turn.askedAgain).toBe(true);
+      expect(run.connections[0]!.operations!.op_food!.state).toBe("proposed");
+      expect(bodyOf(answered).proposals).toBeUndefined();
+    },
+  );
+
+  it("never approves from a message that asks", async () => {
+    for (const words of ["alpha?", "¿alpha?", "alpha？ beta"]) {
+      const { run } = open();
+      const { answered } = await answer(run, words, picks("approve", "alpha"));
+      // The User is asking: the message goes on as one.
+      expect(answered, words).toBeUndefined();
+    }
+    expect(acted).not.toHaveBeenCalled();
+  });
+
+  it("keeps the proposal waiting on an approval that asks for more besides, asks the rest, and then asks about the terms again", async () => {
+    const { run } = open();
+    const was = before(run);
+    const { turn, answered } = await answer(
+      run,
+      "alpha, beta gamma",
+      picks("approve", "alpha", { besides: "beta gamma" }),
     );
     expect(acted).not.toHaveBeenCalled();
-    expect(textOf(answered)).toMatch(
-      /^Lantern Noodle Bar wants to change your order\..* Shall I approve it\?$/,
+    // The turn goes on with the rest as its request; the page shows the
+    // whole message.
+    expect(answered).toBeUndefined();
+    expect(turn.asked).toBe("beta gamma");
+    expect(turn.typed).toBe("alpha, beta gamma");
+    // Once that is answered, Iris asks about the terms, still waiting.
+    const again = askAfter(turn, was, [{ connection: run.connections[0]! }]);
+    expect(again?.text).toMatch(
+      /^I haven't approved the \$88\.00 change at Lantern Noodle Bar yet\. Lantern Noodle Bar wants to change your order\..* Shall I approve it\?$/,
     );
-    expect(run.asking).toEqual({ approve: [ref(food, op)] });
-    // A yes to that question is a yes to these terms.
-    await answerQuestion(
-      turnOf(run, "yes"),
-      requestOf("yes"),
-      run.asking,
-      caller,
-    );
+    expect(run.asking).toEqual({ approve: [ref(food, order())] });
+  });
+
+  it("with no question open, only asks about the terms, once, and a yes to that approves", async () => {
+    const op = transfer();
+    const run = conversation([bank, "Harborline Bank", op]);
+    // The User saw its card, with Iris's question, earlier, and then
+    // spoke of something else, which the model answered.
+    run.transcript = [
+      {
+        role: "assistant",
+        content: "Harborline Bank wants to move $500.00. Shall I approve it?",
+        proposals: [ref(bank, op)],
+      },
+      { role: "user", content: "placeholder" },
+      { role: "assistant", content: "Your savings hold $9,000.00." },
+    ];
+    const { answered } = await answer(run, "alpha", picks("approve", "alpha"));
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(answered)).toMatch(/\$500\.00.* Shall I approve it\?$/);
+    expect(bodyOf(answered).proposals).toEqual([ref(bank, op)]);
+    expect(run.asking).toEqual({ approve: [ref(bank, op)] });
+    await answer(run, "alpha", picks("approve", "alpha"));
     expect(acted.mock.calls[0]![2]).toMatchObject({
       action: "approve",
-      revision: "r1",
+      company: bank,
+      revision: "b1",
     });
   });
 
-  it("leaves a yes after the agent's own question, with none of its questions open, to the model that asked", async () => {
+  it("with no question open, shows the current terms, never the ones seen before", async () => {
+    const op = transfer();
+    const run = conversation([bank, "Harborline Bank", op]);
+    // The card and question showed b1 ($500); a later turn that failed
+    // stored new terms, b2 ($9,000), and asked nothing.
+    op.revision = "b2";
+    op.terms!.amount_cents = 900000;
+    const { answered } = await answer(run, "alpha", picks("approve", "alpha"));
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(answered)).toMatch(/\$9,000\.00/);
+    expect(run.asking).toEqual({ approve: [ref(bank, op)] });
+  });
+
+  it("with no question open, shows every one that waits when the answer doesn't say which", async () => {
+    const run = conversation(
+      [food, "Lantern Noodle Bar", order()],
+      [bank, "Harborline Bank", transfer()],
+    );
+    const { answered } = await answer(run, "alpha", () =>
+      readingAnswer({ answer: { unclear: true } }),
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(bodyOf(answered).proposals).toEqual([
+      ref(food, order()),
+      ref(bank, transfer()),
+    ]);
+    expect(run.asking).toMatchObject({ which: true });
+  });
+
+  it("leaves a yes to the agent's own last words, with none of its questions open, to the model that asked", async () => {
     const run = conversation([food, "Lantern Noodle Bar", order()]);
     run.transcript = [
       { role: "assistant", content: "They come in sixes. Shall I add one?" },
     ];
-    expect(
-      await answerQuestion(
-        turnOf(run, "yes"),
-        requestOf("yes"),
-        undefined,
-        caller,
-      ),
-    ).toBeUndefined();
-    expect(
-      withoutModel(run, requestOf("yes"), undefined, [], () => false),
-    ).toBe(false);
+    const { answered } = await answer(run, "alpha", picks("yes", "alpha"));
+    expect(answered).toBeUndefined();
     expect(acted).not.toHaveBeenCalled();
-  });
-
-  it("declines locally on no, and says the approval was never sent", async () => {
-    const op = order();
-    const run = conversation([food, "Lantern Noodle Bar", op]);
-    const answered = await answerQuestion(
-      turnOf(run, "no thanks"),
-      requestOf("no thanks"),
-      { approve: [ref(food, op)] },
-      caller,
-    );
-    expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
-    expect(textOf(answered)).toBe(
-      "Declined. I sent no approval to Lantern Noodle Bar, and nothing was done.",
-    );
+    // Typed words are always the model's to read.
+    expect(withoutModel(requestOf("alpha"))).toBe(false);
   });
 });
 
@@ -352,33 +549,23 @@ describe("answers and lines in the conversation's language", () => {
   it.each([
     [
       "es",
-      "sí, apruébalo",
-      "Hecho. Has aprobado el cambio de $88.00 en Lantern Noodle Bar y ya está hecho.",
-    ],
-    [
-      "es",
-      "vale",
       "Hecho. Has aprobado el cambio de $88.00 en Lantern Noodle Bar y ya está hecho.",
     ],
     [
       "ca",
-      "d'acord",
       "Fet. Has aprovat el canvi de $88.00 a Lantern Noodle Bar i ja està fet.",
     ],
     [
       "fr",
-      "oui",
       "C'est fait. Vous avez approuvé la modification de $88.00 chez Lantern Noodle Bar, et c'est chose faite.",
     ],
-  ] as const)("approves on a %s yes: %s", async (language, typed, said) => {
-    const op = order();
-    const run = { ...conversation([food, "Lantern Noodle Bar", op]), language };
-    const answered = await answerQuestion(
-      turnOf(run, typed),
-      requestOf(typed),
-      { approve: [ref(food, op)] },
-      caller,
-    );
+  ] as const)("approves, and says so in %s", async (language, said) => {
+    const run = {
+      ...conversation([food, "Lantern Noodle Bar", order()]),
+      language,
+    };
+    asked(run);
+    const { answered } = await answer(run, "alpha", picks("approve", "alpha"));
     expect(acted.mock.calls[0]![2]).toMatchObject({ action: "approve" });
     expect(textOf(answered)).toBe(said);
   });
@@ -386,61 +573,37 @@ describe("answers and lines in the conversation's language", () => {
   it.each([
     [
       "es",
-      "no, gracias",
       "Rechazado. No he enviado ninguna aprobación a Lantern Noodle Bar y no se ha hecho nada.",
+      "No te he entendido, así que aún no he hecho nada. ¿Me lo dices de otra forma?",
     ],
     [
       "ca",
-      "no, gràcies",
       "Rebutjat. No he enviat cap aprovació a Lantern Noodle Bar i no s'ha fet res.",
+      "No t'he entès, així que encara no he fet res. M'ho dius d'una altra manera?",
     ],
     [
       "fr",
-      "non merci",
       "Refusé. Je n'ai envoyé aucune approbation à Lantern Noodle Bar, et rien n'a été fait.",
+      "Je n'ai pas compris, donc je n'ai encore rien fait. Pouvez-vous le dire autrement ?",
     ],
-  ] as const)("declines on a %s no", async (language, typed, said) => {
-    const op = order();
-    const run = { ...conversation([food, "Lantern Noodle Bar", op]), language };
-    const answered = await answerQuestion(
-      turnOf(run, typed),
-      requestOf(typed),
-      { approve: [ref(food, op)] },
-      caller,
-    );
-    expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
-    expect(textOf(answered)).toBe(said);
-  });
-
-  it("asks which in Spanish, and takes the Company's name as the answer", async () => {
-    const run = {
-      ...conversation(
-        [food, "Lantern Noodle Bar", order()],
-        [bank, "Harborline Bank", transfer()],
-      ),
-      language: "es" as const,
-    };
-    const open: Asking = {
-      approve: [ref(food, order()), ref(bank, transfer())],
-      which: true,
-    };
-    const answered = await answerQuestion(
-      turnOf(run, "sí"),
-      requestOf("sí"),
-      open,
-      caller,
-    );
-    expect(textOf(answered)).toBe(
-      "¿Cuál quieres aprobar: el cambio de $88.00 en Lantern Noodle Bar o la transferencia de $500.00 en Harborline Bank? Puedes decir la empresa o el importe.",
-    );
-    await answerQuestion(
-      turnOf(run, "la de Harborline"),
-      requestOf("la de Harborline"),
-      run.asking,
-      caller,
-    );
-    expect(acted.mock.calls[0]![2]).toMatchObject({ company: bank });
-  });
+  ] as const)(
+    "declines, and asks again when it can't tell, in %s",
+    async (language, declined, again) => {
+      const run = {
+        ...conversation([food, "Lantern Noodle Bar", order()]),
+        language,
+      };
+      asked(run);
+      expect(textOf((await answer(run, "alpha", null)).answered)).toBe(again);
+      const { answered } = await answer(
+        run,
+        "alpha",
+        picks("decline", "alpha"),
+      );
+      expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
+      expect(textOf(answered)).toBe(declined);
+    },
+  );
 });
 
 const shop = "https://shop.example";
@@ -461,364 +624,135 @@ const weekly = (): Operation => ({
 });
 const spanish = (run: Run): Run => ({ ...run, language: "es" });
 
-describe("a decision typed while a proposal waits", () => {
-  it.each([
-    "rechaza el cambio semanal pendiente",
-    "no lo quiero",
-    "cancela la propuesta de Juniper",
-  ])(
-    "declines it on %j with no question open, before any model",
-    async (typed) => {
-      const op = weekly();
-      const run = spanish(conversation([shop, "Juniper Market", op]));
-      expect(
-        withoutModel(run, requestOf(typed), undefined, [], () => false),
-      ).toBe(true);
-      const answered = await answerQuestion(
-        turnOf(run, typed),
-        requestOf(typed),
-        undefined,
-        caller,
-      );
-      expect(acted.mock.calls[0]![2]).toMatchObject({
-        action: "decline",
-        id: "op_day",
-        revision: "d1",
-        input: "typed",
-      });
-      expect(textOf(answered)).toBe(
-        "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
-      );
-    },
-  );
-
-  it("approves nothing in words with no question open, though the User saw the card: asks once, and a yes to that approves", async () => {
-    const run = conversation([bank, "Harborline Bank", transfer()]);
-    // The User saw its card, with Iris's question, earlier, and then
-    // spoke of something else, which the model answered.
-    const earlier = [
-      {
-        role: "assistant" as const,
-        content: "Harborline Bank wants to move $500.00. Shall I approve it?",
-        proposals: [ref(bank, transfer())],
-      },
-      { role: "user" as const, content: "what else is there?" },
-      { role: "assistant" as const, content: "Your savings hold $9,000.00." },
-    ];
-    expect(
-      await answerQuestion(
-        turnOf(run, "show me my transfers"),
-        requestOf("show me my transfers"),
-        undefined,
-        caller,
-      ),
-    ).toBeUndefined();
-    for (const message of ["yes", "ok", "approve the transfer"]) {
-      run.transcript = [...earlier];
-      delete run.asking;
-      const answered = await answerQuestion(
-        turnOf(run, message),
-        requestOf(message),
-        undefined,
-        caller,
-      );
-      expect(textOf(answered)).toMatch(/\$500\.00.* Shall I approve it\?$/);
-      expect(run.asking).toEqual({ approve: [ref(bank, transfer())] });
-    }
-    expect(acted).not.toHaveBeenCalled();
-    await answerQuestion(
-      turnOf(run, "yes"),
-      requestOf("yes"),
-      run.asking,
-      caller,
-    );
-    expect(acted.mock.calls[0]![2]).toMatchObject({
-      action: "approve",
-      company: bank,
-    });
-  });
-
-  it("approves in words only the terms just asked about, and otherwise shows them and asks", async () => {
-    const op = transfer();
-    const run = conversation([bank, "Harborline Bank", op]);
-    // The card and question showed b1 ($500); a later turn that failed
-    // stored new terms, b2 ($9,000), and asked nothing.
-    run.transcript = [
-      {
-        role: "assistant",
-        content:
-          "Approve the transfer of $500.00 from Checking to Savings at Harborline Bank?",
-        proposals: [ref(bank, op)],
-        choices: [{ label: "Approve", answer: { approve: ref(bank, op) } }],
-      },
-    ];
-    op.revision = "b2";
-    op.terms!.amount_cents = 900000;
-    const answered = await answerQuestion(
-      turnOf(run, "approve the transfer"),
-      requestOf("approve the transfer"),
-      undefined,
-      caller,
-    );
-    expect(acted).not.toHaveBeenCalled();
-    expect(op.state).toBe("proposed");
-    // The current terms, with their card, and the question about them.
-    expect(textOf(answered)).toMatch(/\$9,000\.00/);
-    const reply = answered && "reply" in answered ? answered.reply : undefined;
-    expect((reply?.body as { proposals?: unknown }).proposals).toEqual([
-      ref(bank, op),
-    ]);
-    expect(run.asking).toEqual({ approve: [ref(bank, op)] });
-    // Now asked about, a decision in words acts on it.
-    await answerQuestion(
-      turnOf(run, "approve the transfer"),
-      requestOf("approve the transfer"),
-      run.asking,
-      caller,
-    );
-    expect(acted.mock.calls[0]![2]).toMatchObject({
-      action: "approve",
-      revision: "b2",
-    });
-  });
-
-  it.each([
-    "approve it?",
-    "¿lo apruebo?",
-    "accept it?",
-    "apruebo la transferencia?",
-  ])("never takes a question as a decision: %j", async (typed) => {
-    const run = conversation([bank, "Harborline Bank", transfer()]);
-    run.transcript = [
-      {
-        role: "assistant",
-        content: "Shall I approve it?",
-        proposals: [ref(bank, transfer())],
-      },
-    ];
-    expect(
-      await answerQuestion(
-        turnOf(run, typed),
-        requestOf(typed),
-        undefined,
-        caller,
-      ),
-    ).toBeUndefined();
-    // With the question open, too.
-    for (const asked of ["approve?", "¿apruebo?", "yes?", "ok?", "sí?"])
-      expect(
-        await answerQuestion(
-          turnOf(run, asked),
-          requestOf(asked),
-          {
-            approve: [ref(bank, transfer())],
-          },
-          caller,
-        ),
-      ).toBeUndefined();
-    expect(acted).not.toHaveBeenCalled();
-  });
-
-  it("never takes whom to be as part of an approval", async () => {
-    const op = weekly();
-    const run = conversation([shop, "Juniper Market", op]);
-    for (const typed of [
-      "approve as one-off",
-      "approve as modified",
-      "yes, as before",
-    ])
-      expect(
-        await answerQuestion(
-          turnOf(run, typed),
-          requestOf(typed),
-          {
-            approve: [ref(shop, op)],
-          },
-          caller,
-        ),
-      ).toBeUndefined();
-    expect(acted).not.toHaveBeenCalled();
-  });
-
-  it("declines nothing on a no to the unsure question once the terms changed", async () => {
-    const op = weekly();
-    const run = conversation([shop, "Juniper Market", op]);
-    await answerQuestion(
-      turnOf(run, "wait, make it Tuesday instead"),
-      requestOf("wait, make it Tuesday instead"),
-      { approve: [ref(shop, op)] },
-      caller,
-    );
-    expect(run.asking).toHaveProperty("correction");
-    op.revision = "d2";
-    await answerQuestion(
-      turnOf(run, "no"),
-      requestOf("no"),
-      run.asking,
-      caller,
-    );
-    expect(acted).not.toHaveBeenCalled();
-    expect(op.state).toBe("proposed");
-  });
-
-  it("says the rest wasn't asked when the decline can't go on", async () => {
-    const op = weekly();
-    const run = conversation([shop, "Juniper Market", op]);
-    const open: Asking = { approve: [ref(shop, op)] };
-    op.revision = "d2";
-    const turn = turnOf(run, "no, only this week please");
-    const answered = await answerQuestion(
-      turn,
-      requestOf("no, only this week please"),
-      open,
-      caller,
-    );
-    expect(acted).not.toHaveBeenCalled();
-    expect(textOf(answered)).toContain(
-      "I haven't asked about “only this week please”",
-    );
-  });
-
-  it("asks which when several wait and the words don't say", async () => {
-    const run = conversation(
-      [shop, "Juniper Market", weekly()],
-      [bank, "Harborline Bank", transfer()],
-    );
-    const answered = await answerQuestion(
-      turnOf(run, "reject the pending proposal"),
-      requestOf("reject the pending proposal"),
-      undefined,
-      caller,
-    );
-    expect(acted).not.toHaveBeenCalled();
-    expect(textOf(answered)).toMatch(/^Which one do you want to decline/);
-    expect(run.asking).toMatchObject({ which: true });
-  });
-
-  it("declines first on a no that goes on, and asks the rest as a new request", async () => {
+describe("a decline typed while a proposal waits", () => {
+  it("asks once with no question open, and declines on the decline option to that", async () => {
     const op = weekly();
     const run = spanish(conversation([shop, "Juniper Market", op]));
-    const typed = "no, solo esta semana, no cambies la entrega fija";
-    const request = requestOf(typed);
-    expect(
-      withoutModel(run, request, { approve: [ref(shop, op)] }, [], () => false),
-    ).toBe(false);
-    const turn = turnOf(run, typed);
-    const answered = await answerQuestion(
-      turn,
-      request,
-      { approve: [ref(shop, op)] },
-      caller,
+    const { answered } = await answer(run, "alpha", picks("decline", "alpha"));
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(answered)).toBe(
+      "Aún no he rechazado nada. ¿Rechazo el cambio en Juniper Market, que sigue esperando tu aprobación?",
     );
-    // The turn goes on to the model, with the rest as its request.
+    expect(bodyOf(answered).choices?.map((c) => c.answer)).toEqual([
+      { decline: ref(shop, op) },
+      { wait: ref(shop, op) },
+    ]);
+    expect(run.asking).toEqual({ correction: { approve: ref(shop, op) } });
+    const { answered: declined } = await answer(
+      run,
+      "beta",
+      picks("decline", "beta"),
+    );
+    expect(acted.mock.calls[0]![2]).toMatchObject({
+      action: "decline",
+      id: "op_day",
+      revision: "d1",
+      input: "typed",
+    });
+    expect(textOf(declined)).toBe(
+      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
+    );
+  });
+
+  it("asks once on a decline that asks for more besides, and declines first, then asks the rest, on a yes", async () => {
+    const op = weekly();
+    const run = spanish(conversation([shop, "Juniper Market", op]));
+    asked(run);
+    const words = "alpha, beta gamma";
+    const first = await answer(
+      run,
+      words,
+      picks("decline", "alpha", { besides: "beta gamma" }),
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(first.answered)).toBe(
+      "Entiendo que rechazas el cambio en Juniper Market y que quieres otra cosa: «beta gamma». ¿Es así?",
+    );
+    // Declined, then the request goes on.
+    const { turn, answered } = await answer(
+      run,
+      "delta",
+      picks("decline", "delta"),
+    );
     expect(answered).toBeUndefined();
     expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
     expect(op.state).toBe("declined");
-    expect(turn.asked).toBe("solo esta semana, no cambies la entrega fija");
+    expect(turn.asked).toBe("beta gamma");
     expect(turn.typed).toBeNull();
     expect(turn.scope.did.before).toBe(
       "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
     );
-    // The User's words, then the decline, as the page shows them.
-    expect(run.transcript?.slice(-2).map((e) => e.content)).toEqual([
-      typed,
-      "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
-    ]);
   });
 
-  it("asks once when unsure whether the words decline it, and does what the answer says", async () => {
+  it("keeps it on the wait option, and asks about it again", async () => {
     const op = weekly();
     const run = spanish(conversation([shop, "Juniper Market", op]));
-    const open: Asking = { approve: [ref(shop, op)] };
-    const asked = await answerQuestion(
-      turnOf(run, "espera, mejor el martes"),
-      requestOf("espera, mejor el martes"),
-      open,
-      caller,
+    asked(run);
+    await answer(
+      run,
+      "alpha, beta",
+      picks("decline", "alpha", { besides: "beta" }),
     );
+    const { answered } = await answer(run, "gamma", picks("wait", "gamma"));
     expect(acted).not.toHaveBeenCalled();
-    expect(textOf(asked)).toBe(
-      "Entiendo que rechazas el cambio en Juniper Market y que quieres otra cosa: «mejor el martes». ¿Es así?",
-    );
-    // "sí": declined, then the request goes on.
-    const turn = turnOf(run, "sí");
-    expect(
-      await answerQuestion(turn, requestOf("sí"), run.asking, caller),
-    ).toBeUndefined();
-    expect(acted.mock.calls[0]![2]).toMatchObject({ action: "decline" });
-    expect(turn.asked).toBe("mejor el martes");
-
-    // "no": nothing declined, and the proposal is asked about again.
-    acted.mockClear();
-    const kept = weekly();
-    const again = spanish(conversation([shop, "Juniper Market", kept]));
-    await answerQuestion(
-      turnOf(again, "espera, mejor el martes"),
-      requestOf("espera, mejor el martes"),
-      { approve: [ref(shop, kept)] },
-      caller,
-    );
-    const no = await answerQuestion(
-      turnOf(again, "no"),
-      requestOf("no"),
-      again.asking,
-      caller,
-    );
-    expect(acted).not.toHaveBeenCalled();
-    expect(kept.state).toBe("proposed");
-    expect(textOf(no)).toMatch(
+    expect(op.state).toBe("proposed");
+    expect(textOf(answered)).toMatch(
       /^De acuerdo, no he rechazado nada: el cambio en Juniper Market sigue esperando\./,
     );
-    expect(again.asking).toEqual({ approve: [ref(shop, kept)] });
+    expect(run.asking).toEqual({ approve: [ref(shop, op)] });
+  });
+
+  it("declines nothing once the terms changed, and says the rest wasn't asked", async () => {
+    const op = weekly();
+    const run = conversation([shop, "Juniper Market", op]);
+    asked(run);
+    await answer(
+      run,
+      "alpha, beta gamma",
+      picks("decline", "alpha", { besides: "beta gamma" }),
+    );
+    op.revision = "d2";
+    const { answered } = await answer(run, "delta", picks("decline", "delta"));
+    expect(acted).not.toHaveBeenCalled();
+    expect(op.state).toBe("proposed");
+    expect(textOf(answered)).toContain("I haven't asked about “beta gamma”");
   });
 });
 
-describe("a typed yes to a sign-in", () => {
+describe("Iris's other questions, answered by their options", () => {
   it.each([
     [
       "es",
-      "sí",
       "Abriendo Harborline Bank para iniciar sesión con acceso de solo lectura.",
     ],
-    [
-      "en",
-      "yes please, go ahead",
-      "Opening Harborline Bank so you can sign in with read-only access.",
-    ],
-    [
-      "es",
-      "sí, como elena",
-      "Abriendo Harborline Bank para iniciar sesión con acceso de solo lectura.",
-    ],
+    ["en", "Opening Harborline Bank so you can sign in with read-only access."],
     [
       "ca",
-      "d'acord, fes-ho",
       "Obrint Harborline Bank per iniciar sessió amb accés de només lectura.",
     ],
+    ["fr", undefined],
   ] as const)(
-    "(%s) %j starts it, as the button does, at the first yes",
-    async (language, typed, said) => {
+    "(%s) starts a sign-in on its option, as the button does",
+    async (language, said) => {
       const run: Run = {
         ...conversation(),
         connections: [connected(bank, "Harborline Bank")],
         language,
       };
       const open: Asking = { signin: { company: bank, access: "read" } };
-      const answered = await answerQuestion(
-        turnOf(run, typed),
-        requestOf(typed),
+      const { answered } = await answer(
+        run,
+        "alpha",
+        picks("sign_in", "alpha"),
         open,
-        caller,
       );
       expect(acted.mock.calls[0]![2]).toEqual({
         action: "signin",
         company: bank,
         access: "read",
       });
-      const body = (
-        answered && "reply" in answered ? answered.reply.body : {}
-      ) as { text?: string; signIn?: unknown; choices?: unknown };
-      expect(body.text).toBe(said);
+      const body = bodyOf(answered);
+      if (said) expect(body.text).toBe(said);
       // What an app opens at once: the same as the button's.
       expect(body.signIn).toEqual({
         company: bank,
@@ -828,12 +762,183 @@ describe("a typed yes to a sign-in", () => {
       expect(JSON.stringify(body)).not.toMatch(/button|botón|botó|bouton/i);
     },
   );
+
+  it("signs out only through the sign-out question's option, and asks again when it can't tell", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank")],
+    };
+    run.connections[0]!.accountToken = "refresh";
+    const open: Asking = { signout: [bank] };
+    recordAsked(run, undefined, [], {
+      text: "Sign out of Harborline Bank?",
+      choices: [
+        { label: "Sign out of Harborline Bank", answer: { signout: bank } },
+      ],
+    });
+    const unsure = await answer(run, "alpha", null, open);
+    expect(textOf(unsure.answered)).toMatch(/^I didn't catch that/);
+    expect(run.asking).toEqual(open);
+    expect(acted).not.toHaveBeenCalled();
+    // Its option, with the User's words for it: signed out.
+    const { answered } = await answer(run, "alpha", picks("sign_out", "alpha"));
+    expect(acted.mock.calls[0]![2]).toEqual({
+      action: "signout",
+      company: bank,
+    });
+    expect(textOf(answered)).toBeDefined();
+    // A no to it keeps the sign-in.
+    acted.mockClear();
+    run.connections[0]!.accountToken = "refresh";
+    const kept = await answer(run, "beta", picks("keep", "beta"), open);
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(kept.answered)).toMatch(/Harborline Bank/);
+  });
+
+  it("goes on with the request that waited, on the resume option", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank", "poppy:read")],
+    };
+    run.connections[0]!.resume = {
+      asked: "placeholder request",
+      access: "read",
+      at: Date.now(),
+    };
+    const { turn, answered } = await answer(
+      run,
+      "alpha",
+      picks("resume", "alpha"),
+      { resume: bank },
+    );
+    expect(answered).toBeUndefined();
+    expect(turn.asked).toBe("placeholder request");
+    expect(turn.typed).toBe("alpha");
+  });
+
+  it("asks a request that failed again on the retry option", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank")],
+    };
+    const { turn } = await answer(run, "alpha", picks("retry", "alpha"), {
+      retry: { asked: "placeholder request", company: bank },
+    });
+    expect(turn.asked).toBe("placeholder request");
+    // Any other message is a message, and goes on as one.
+    const other = await answer(run, "beta", () => readingAnswer(), {
+      retry: { asked: "placeholder request", company: bank },
+    });
+    expect(other.turn.asked).toBe("beta");
+    expect(other.answered).toBeUndefined();
+  });
+
+  it("takes the Company the User picked for the request that waits, in each language", async () => {
+    for (const language of ["en", "es", "ca", "fr"] as const) {
+      const run: Run = {
+        ...conversation(),
+        connections: [
+          connected(food, "Lantern Noodle Bar"),
+          connected(bank, "Harborline Bank"),
+        ],
+        language,
+      };
+      run.waiting = "placeholder request";
+      const open: Asking = { which_company: [food, bank] };
+      const { turn, answered } = await answer(
+        run,
+        "alpha",
+        (question) =>
+          answering(question, "this_company", "alpha", {
+            about: "bank.example",
+            language,
+          }),
+        open,
+      );
+      expect(answered, language).toBeUndefined();
+      expect(turn.picked, language).toBe(bank);
+    }
+  });
+
+  it("answers the removal Iris asked about only by its options", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(food, "Lantern Noodle Bar")],
+      removing: { remove: [food] },
+    };
+    const removed = await answer(
+      run,
+      "alpha",
+      picks("remove", "alpha"),
+      undefined,
+    );
+    expect(removed.turn.removal).toEqual({ remove: [food] });
+    const kept = await answer(
+      run,
+      "alpha",
+      picks("keep_it_there", "alpha"),
+      undefined,
+    );
+    expect(kept.turn.removal).toEqual({ keep: [food] });
+    // The removal's words with no removal asked about: nothing to answer.
+    delete run.removing;
+    const none = await answer(
+      run,
+      "alpha",
+      picks("remove", "alpha"),
+      undefined,
+    );
+    expect(none.turn.removal).toBeUndefined();
+  });
+});
+
+describe("Iris's questions with no model to read the words", () => {
+  it("shows a question's buttons again for typed words, and its button answers it", async () => {
+    const op = order();
+    const run = conversation([food, "Lantern Noodle Bar", op]);
+    const question = asked(run);
+    const open = taken(run);
+    // Demo mode: no reading at all.
+    const turn = { ...turnOf(run, "alpha"), written: "alpha", open };
+    const answered = await answerQuestion(
+      turn,
+      requestOf("alpha"),
+      open,
+      caller,
+    );
+    expect(acted).not.toHaveBeenCalled();
+    expect(textOf(answered)).toBe(
+      "Demo mode reads no typed answers, so I've done nothing. Choose one of the answers offered here.",
+    );
+    expect(bodyOf(answered).choices).toEqual(question.choices);
+    expect(run.asking).toEqual(open);
+    // The button answers.
+    await answerQuestion(
+      turnOf(run, question.choices[0]!.label),
+      requestOf("", { pressed: question.choices[0]!.answer as never }),
+      taken(run),
+      caller,
+    );
+    expect(acted.mock.calls[0]![2]).toMatchObject({
+      action: "approve",
+      company: food,
+    });
+    // Only an example's button needs no model; a typed one does.
+    expect(withoutModel(requestOf("alpha"))).toBe(false);
+    expect(
+      withoutModel(
+        requestOf("", { pressed: question.choices[0]!.answer as never }),
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("an acknowledgement with nothing waiting", () => {
   /** What the reading of the message found: only that it acknowledges. */
   const reading = (kind: "ok" | "thanks"): Reading => ({
     language: null,
+    answer: null,
+    besides: null,
     command: null,
     outcome: null,
     only_acknowledges: kind,
@@ -850,10 +955,6 @@ describe("an acknowledgement with nothing waiting", () => {
     async (language, kind, said) => {
       const run = { ...conversation(), language } as Run;
       run.connections = [connected(food, "Lantern Noodle Bar")];
-      // Read by the model first: the message needs one.
-      expect(
-        withoutModel(run, requestOf("words"), undefined, [], () => false),
-      ).toBe(false);
       // No answer to a question: the turn goes on, and the reading's
       // word is taken before any Company is asked (`readFirst`).
       const turn = {
@@ -896,17 +997,14 @@ describe("an acknowledgement with nothing waiting", () => {
   });
 
   it("isn't one when something waits, and leaves it to the model when the model just asked", async () => {
-    // "ok" with terms waiting may be a yes to them: asked about, never
-    // acted on, and no acknowledgement.
     const run = conversation([food, "Lantern Noodle Bar", order()]);
-    const answered = await answerQuestion(
-      turnOf(run, "ok"),
-      requestOf("ok"),
-      undefined,
-      caller,
-    );
-    expect(textOf(answered)).toMatch(/Shall I approve it\?$/);
-    expect(acted).not.toHaveBeenCalled();
+    expect(
+      await readFirst({
+        ...turnOf(run, "ok"),
+        written: "ok",
+        reading: reading("ok"),
+      }),
+    ).toBeUndefined();
     const asked = conversation();
     asked.connections = [connected(food, "Lantern Noodle Bar")];
     asked.transcript = [
@@ -923,52 +1021,74 @@ describe("an acknowledgement with nothing waiting", () => {
 });
 
 describe("the request that waits for a sign-in", () => {
-  it("is the one that needed it, never a yes or a command", () => {
+  it("is the one that needed it, never an answer or a command", () => {
     const run = conversation();
     const c = connected(bank, "Harborline Bank");
     run.connections = [c];
-    run.history = [
-      { role: "user", content: "¿cuánto tengo en la corriente?" },
-      { role: "assistant", content: "Necesito que inicies sesión." },
-      { role: "user", content: "sí" },
-    ];
-    askNeed(run, c, { kind: "signin" }, [], "sí");
-    expect(c.resume?.asked).toBe("¿cuánto tengo en la corriente?");
+    // Each line of the User's says what the agent read it as.
+    beginTurn(run);
+    noteKind(run, "request");
+    recordAsked(run, undefined, [], {
+      said: "placeholder request",
+      text: "I need you to sign in.",
+    });
+    beginTurn(run);
+    noteKind(run, "answer");
+    recordAsked(run, undefined, [], { said: "alpha", text: "One moment." });
+    askNeed(
+      run,
+      c,
+      { kind: "signin" },
+      [],
+      "alpha",
+      undefined,
+      undefined,
+      "answer",
+    );
+    expect(c.resume?.asked).toBe("placeholder request");
     // No request to go back to: nothing waits, and the ask quotes none.
     const alone = conversation();
     const d = connected(bank, "Harborline Bank");
     alone.connections = [d];
-    alone.history = [{ role: "user", content: "vale" }];
-    const question = askNeed(alone, d, { kind: "signin" }, [], "vale");
-    expect(d.resume).toBeUndefined();
-    expect(question?.text).not.toContain("vale");
-    // A turn that failed hasn't added its own "yes" to the context: the
-    // request is the one just before it, not an older one.
-    const failed = conversation();
-    const e = connected(bank, "Harborline Bank");
-    failed.connections = [e];
-    failed.history = [
-      { role: "user", content: "show my balance" },
-      { role: "assistant", content: "Shall I sign in?" },
-      { role: "user", content: "yes" },
-      { role: "assistant", content: "Your balance is $10." },
-      { role: "user", content: "move 50 to savings" },
-      { role: "assistant", content: "That needs write access. Ask for it?" },
-    ];
-    expect(keepRequest(failed, e, "yes", { access: "write" })).toBe(
-      "move 50 to savings",
+    beginTurn(alone);
+    noteKind(alone, "answer");
+    recordAsked(alone, undefined, [], { said: "beta", text: "One moment." });
+    const question = askNeed(
+      alone,
+      d,
+      { kind: "signin" },
+      [],
+      "beta",
+      undefined,
+      undefined,
+      "answer",
     );
-    // Neither a decision nor a command is a request to go on with.
-    for (const answer of ["approve the transfer", "sign in to Harborline"]) {
-      failed.history = [{ role: "user", content: answer }];
-      expect(keepRequest(failed, e, "sí", { access: "read" })).toBeUndefined();
+    expect(d.resume).toBeUndefined();
+    expect(question?.text).not.toContain("beta");
+    // Neither an answer nor a command before it is a request to go on with.
+    for (const kind of ["answer", "command"] as const) {
+      const failed = conversation();
+      const e = connected(bank, "Harborline Bank");
+      failed.connections = [e];
+      beginTurn(failed);
+      noteKind(failed, kind);
+      recordAsked(failed, undefined, [], { said: "gamma", text: "Done." });
+      beginTurn(failed);
+      expect(
+        keepRequest(failed, e, "delta", { access: "read" }, false, "answer"),
+      ).toBeUndefined();
     }
+    // A request of the User's own is kept as it is.
+    const own = conversation();
+    const f = connected(bank, "Harborline Bank");
+    own.connections = [f];
+    expect(keepRequest(own, f, "placeholder", { access: "write" })).toBe(
+      "placeholder",
+    );
     // A read a tool stopped is kept as one, to go on with by itself.
-    askNeed(run, c, { kind: "signin", read: true }, [], "sí");
-    expect(c.resume).toMatchObject({
-      asked: "¿cuánto tengo en la corriente?",
-      read: true,
-    });
+    askNeed(run, c, { kind: "signin", read: true }, [], "placeholder");
+    expect(c.resume).toMatchObject({ asked: "placeholder", read: true });
+    expect(signInQuestion(run, c, "read", []).choices).toHaveLength(1);
   });
 
   it("goes on by itself after a read's sign-in, and asks first only for a change", () => {

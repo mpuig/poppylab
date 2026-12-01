@@ -5,8 +5,6 @@
  * with the request that waited there or with a Company's invitation.
  */
 import { companyProfile } from "@poppy-lab/pap-core";
-import { accountCommand } from "./account-command";
-import { connectCommand } from "./connect-command";
 import { boundedScopes, consentFor, type Need } from "./account-needs";
 import { canChange } from "./account-permissions";
 import type { ProposalRef } from "./approval-question";
@@ -18,14 +16,17 @@ import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
-import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { consentKind } from "./pending";
 import { spokenText } from "./spoken";
 import type { Connection, Run } from "./runtime";
-import { recordAsked, replaceGoOn } from "./transcript";
-import { readApproval, SAYS_CONNECT, SAYS_YES, yesOrNo } from "./typed-answers";
+import {
+  earlierRequest,
+  recordAsked,
+  replaceGoOn,
+  type ReadKind,
+} from "./transcript";
 import type { Reply } from "./web";
 
 /**
@@ -48,7 +49,10 @@ import type { Reply } from "./web";
  * - `correction`: whether to decline this proposal, which the User's
  *   words may no longer want: they ran a no into a request (`rest`), or
  *   the model would have declined it with no new terms in its place
- *   (none). A yes declines it, and goes on with `rest`; a no keeps it.
+ *   (none), or they declined it with no question open. A yes declines
+ *   it, and goes on with `rest`; a no keeps it.
+ * - `which_company`: which of these Companies the request that waits in
+ *   `Run.waiting` is for, by origin; each has its button.
  */
 export type Asking =
   | { approve: ProposalRef[]; which?: true }
@@ -59,7 +63,8 @@ export type Asking =
   | { invitation: string }
   | { retry: { asked: string; company?: string } }
   | { connect: { company: string; name: string; asked: string } }
-  | { together: { at: string; also: string[] } };
+  | { together: { at: string; also: string[] } }
+  | { which_company: string[] };
 
 /**
  * A question of the agent's own: its words, the words to say, its buttons,
@@ -83,40 +88,14 @@ export const quoted = (request: string) => {
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 };
 
-/** A yes to a sign-in may say whom to be: "sí, como Elena". */
-export const PERSONA = { persona: true };
-
-/** Any proposal, as a decision in words names one: for `isAnswer`. */
-const ANY_PROPOSAL = [{ names: [], noun: "change" }];
-
-/**
- * Whether these words answer something rather than ask for anything: a
- * yes or no, a decision on a proposal, or one of the agent's own
- * commands.
- */
-function isAnswer(run: Run, words: string, catalog: readonly Nameable[] = []) {
-  const connected = run.connections.map((c) => nameable(c, catalog));
-  const command = connectCommand(words, { connected, catalog });
-  return (
-    yesOrNo(
-      words,
-      [...Object.values(SAYS_YES).flat(), ...SAYS_CONNECT],
-      [],
-      PERSONA,
-    ) !== undefined ||
-    readApproval(words, ANY_PROPOSAL) !== undefined ||
-    !!accountCommand(words, connected) ||
-    (!!command && (!("rest" in command) || !command.rest))
-  );
-}
-
 /**
  * The request a consent at this Company is for, kept with it so the
  * agent can go on with it once the consent is given: the one place the
  * waiting request is set. It is always the User's own request, the one
  * that needed the access: never a yes, a no or a command. When `asked`
- * is one ("sí" to the model's own question), it is the request the User
- * made just before; with none, nothing waits.
+ * is one (`kind`: "sí" to the model's own question, as the reading found
+ * it), it is the request the User made just before, as its transcript
+ * entry was recorded (`TranscriptEntry.kind`); with none, nothing waits.
  */
 export function keepRequest(
   run: Run,
@@ -125,20 +104,12 @@ export function keepRequest(
   consent: { access: "read" | "write"; scopes?: string[] | undefined },
   /** The request only reads (`Need.read`). */
   read = false,
-  catalog: readonly Nameable[] = [],
+  /** What `asked` is: the User's request, or an answer or a command. */
+  kind: ReadKind = "request",
 ): string | undefined {
-  let request = asked?.trim();
-  if (request && isAnswer(run, request, catalog)) {
-    // The User's message before this one, in the model's context: this
-    // one is its last only once the turn has answered (a turn that
-    // failed hasn't added it).
-    const users = run.history.filter((t) => t.role === "user");
-    const before = (
-      users.at(-1)?.content === asked ? users.at(-2) : users.at(-1)
-    )?.content;
-    request =
-      before && !isAnswer(run, before, catalog) ? before.trim() : undefined;
-  }
+  const request = (
+    kind === "request" ? asked : asked && earlierRequest(run)
+  )?.trim();
   if (!request) return undefined;
   connection.resume = {
     asked: request.slice(0, 2000),
@@ -166,6 +137,8 @@ export function askNeed(
   said?: string,
   /** The consent to ask for, when the User's words named it. */
   named?: { access: "read" | "write"; scopes?: string[] },
+  /** What `asked` is: the User's request, or an answer or a command. */
+  kind: ReadKind = "request",
 ): Question | undefined {
   const consent = named ?? consentFor(connection, need);
   if (!consent) return undefined;
@@ -176,7 +149,7 @@ export function askNeed(
     asked,
     consent,
     !!need.read,
-    catalog,
+    kind,
   );
   const question = signInQuestion(
     run,

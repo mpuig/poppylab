@@ -465,6 +465,71 @@ export const LINES = {
     fr: (p) =>
       `Je n'ai rien retiré. Je retire ${p.what}, qui attend toujours votre approbation ?`,
   }),
+  declineAsk: line<{ what: string }>({
+    en: (p) =>
+      `I haven't declined anything yet. Shall I decline ${p.what}, which is still waiting for your approval?`,
+    es: (p) =>
+      `Aún no he rechazado nada. ¿Rechazo ${p.what}, que sigue esperando tu aprobación?`,
+    ca: (p) =>
+      `Encara no he rebutjat res. Rebutjo ${p.what}, que encara espera la teva aprovació?`,
+    fr: (p) =>
+      `Je n'ai encore rien refusé. Je refuse ${p.what}, qui attend toujours votre approbation ?`,
+  }),
+  notApprovedYet: line<{ what: string }>({
+    en: (p) => `I haven't approved ${p.what} yet.`,
+    es: (p) => `Aún no he aprobado ${p.what}.`,
+    ca: (p) => `Encara no he aprovat ${p.what}.`,
+    fr: (p) => `Je n'ai pas encore approuvé ${p.what}.`,
+  }),
+  /** No answer could be read from the User's words: nothing was done. */
+  didntCatch: line({
+    en: () =>
+      "I didn't catch that, so I've done nothing yet. Could you say it another way?",
+    es: () =>
+      "No te he entendido, así que aún no he hecho nada. ¿Me lo dices de otra forma?",
+    ca: () =>
+      "No t'he entès, així que encara no he fet res. M'ho dius d'una altra manera?",
+    fr: () =>
+      "Je n'ai pas compris, donc je n'ai encore rien fait. Pouvez-vous le dire autrement ?",
+  }),
+  /** Demo mode reads no words: a question is answered by its choices. */
+  typedInDemo: line({
+    en: () =>
+      "Demo mode reads no typed answers, so I've done nothing. Choose one of the answers offered here.",
+    es: () =>
+      "El modo demo no lee respuestas escritas, así que no he hecho nada. Elige una de las respuestas que te ofrezco.",
+    ca: () =>
+      "El mode demo no llegeix respostes escrites, així que no he fet res. Tria una de les respostes que t'ofereixo.",
+    fr: () =>
+      "Le mode démo ne lit pas les réponses écrites, donc je n'ai rien fait. Choisissez l'une des réponses proposées.",
+  }),
+  /** An answer that didn't say which: each option, as it is offered. */
+  whichOption: line<{ options: readonly string[] }>({
+    en: (p) =>
+      `Which one do you mean: ${list(
+        "en",
+        p.options.map((o) => q("en", o)),
+        "or",
+      )}?`,
+    es: (p) =>
+      `¿Cuál quieres decir: ${list(
+        "es",
+        p.options.map((o) => q("es", o)),
+        "or",
+      )}?`,
+    ca: (p) =>
+      `Quina vols dir: ${list(
+        "ca",
+        p.options.map((o) => q("ca", o)),
+        "or",
+      )}?`,
+    fr: (p) =>
+      `Laquelle voulez-vous dire : ${list(
+        "fr",
+        p.options.map((o) => q("fr", o)),
+        "or",
+      )} ?`,
+  }),
   waitButton: line({
     en: () => "Leave it waiting",
     es: () => "Dejar en espera",
@@ -1409,12 +1474,6 @@ export const LINES = {
       "Ja no hi ha cap petició esperant que triïs empresa. La pots tornar a escriure?",
     fr: () =>
       "Plus aucune demande n'attend le choix d'une entreprise. Pouvez-vous la retaper ?",
-  }),
-  whichIsItFor: line<Names>({
-    en: (p) => `Which one is this for: ${list("en", p.names, "or")}?`,
-    es: (p) => `¿Para cuál es: ${list("es", p.names, "or")}?`,
-    ca: (p) => `Per a quina és: ${list("ca", p.names, "or")}?`,
-    fr: (p) => `C'est pour laquelle : ${list("fr", p.names, "or")} ?`,
   }),
   isItFor: line<Names & { why: "none" | "both" | "each" }>({
     en: (p) =>

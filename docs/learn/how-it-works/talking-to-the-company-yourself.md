@@ -137,7 +137,7 @@ shows the requests.
 
 ![Elena's answer, yes, is labelled You to Lantern Noodle Bar, Direct, without Iris. Lantern answers that it can refund 37 dollars once she approves, and a card from Lantern Noodle Bar below reads Waiting for you: Review refund, 37 dollars](../../../apps/playground/public/learn-media/how-it-works/talking-to-the-company-yourself/04-question-and-answer.webp "Elena's answer goes to Lantern as she typed it. Lantern answers with a refund that waits for her.")
 
-Elena types "yes". The line is headed "You → Lantern Noodle Bar": it went to
+Elena answers "yes". The line is headed "You → Lantern Noodle Bar": it went to
 Lantern as she wrote it, marked as written by a person. Iris did not rephrase
 it. With a model connected, the model would have no part in this conversation
 either.

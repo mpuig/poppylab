@@ -9,7 +9,6 @@ import {
   demoExamplesFor,
   demoGuidedReply,
 } from "./demo-examples";
-import { SAYS_YES, yesOrNo } from "./typed-answers";
 
 const ids = (message: string) => demoExamplesFor(message).map((e) => e.id);
 
@@ -40,16 +39,15 @@ it("has every message a Learn page has the reader type", () => {
     .filter((name) => name.endsWith(".md"))
     .flatMap((name) => [
       ...readFileSync(join(folder, name), "utf8").matchAll(
-        /\b(?:types|writes|asks|answers|asks for it):? "([^"]+)"/g,
+        /\b(types|writes|asks|answers|asks for it)(:?) "([^"]+)"/g,
       ),
-    ])
-    .map((match) => match[1]!);
-  // An answer to a question of the agent's own ("yes", "approve") is read
-  // by the typed-answer rules, not by demo mode; so is "yes" in a Direct
-  // Conversation, which the Company reads.
-  const verbs = Object.values(SAYS_YES).flat();
-  const answers = asked.filter((text) => yesOrNo(text, verbs));
-  const messages = asked.filter((text) => !answers.includes(text));
+    ]);
+  // An answer to a question (answers "yes"), to Iris's or to a Company's
+  // in a Direct Conversation, is no request: a model reads it, or a
+  // button gives it. "answers:" introduces a request of its own.
+  const messages = asked
+    .filter((match) => !(match[1] === "answers" && !match[2]))
+    .map((match) => match[3]!);
   expect(messages.length).toBeGreaterThan(8);
   for (const text of messages) expect(ids(text), text).not.toEqual([]);
 });

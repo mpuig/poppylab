@@ -30,7 +30,7 @@ import type { Language } from "./language";
 import { askOfChoices, pendingItems } from "./pending";
 import { pendingOf } from "./pending-runs";
 import type { Connection, Run } from "./runtime";
-import { SAYS_YES, yesOrNo } from "./typed-answers";
+import { questionOptions } from "./message-reading";
 
 type Lab = {
   origin: string;
@@ -92,7 +92,7 @@ const runOf = (c: Connection, language: Language): Run => ({
   language,
 });
 
-/** The words for each language: the question, a yes, and a request. */
+/** The words for each language: the question, and a request. */
 const WORDS: Record<
   Language,
   {
@@ -100,7 +100,6 @@ const WORDS: Record<
     signIn: RegExp;
     again: RegExp;
     access: RegExp;
-    yes: string[];
     asks: string[];
   }
 > = {
@@ -109,7 +108,6 @@ const WORDS: Record<
     signIn: /^Sign in on .+'s own page to go on with “.+”\?/,
     again: /^.+ no longer takes your sign-in\. Sign in again/,
     access: /^Ask .+ for the access your request needs to go on with “.+”\?/,
-    yes: ["yes", "ok, go ahead", "request permission"],
     asks: [
       "request change permission",
       "request change permissions please",
@@ -122,7 +120,6 @@ const WORDS: Record<
     again: /^.+ ya no acepta tu sesión\. ¿Vuelves a iniciar sesión/,
     access:
       /^¿Pido a .+ el acceso que necesita tu petición para seguir con «.+»\?/,
-    yes: ["sí", "vale", "pide el permiso"],
     asks: [
       "pide permiso para hacer cambios",
       "solicita permiso de cambios",
@@ -135,7 +132,6 @@ const WORDS: Record<
     again: /^.+ ja no accepta la teva sessió\. Tornes a iniciar sessió/,
     access:
       /^Demano a .+ l'accés que necessita la teva petició per continuar amb «.+»\?/,
-    yes: ["sí", "d'acord", "demana permís"],
     asks: [
       "demana permís per fer canvis",
       "demanar el permís de canvis",
@@ -149,7 +145,6 @@ const WORDS: Record<
     again: /^.+ n'accepte plus votre connexion\. Vous reconnecter/,
     access:
       /^Demander à .+ l'accès dont votre demande a besoin pour continuer « .+ » \?/,
-    yes: ["oui", "d'accord", "demande la permission"],
     asks: [
       "demande la permission de faire des modifications",
       "demander l'autorisation de modifier",
@@ -354,9 +349,12 @@ describe("what only the User can do at a Company, as one need", () => {
           content: question.text,
           choices: question.choices,
         });
-        // Answered by a yes, or by a request in so many words.
-        for (const yes of WORDS[language].yes)
-          expect(yesOrNo(yes, SAYS_YES.signin)).toBe("yes");
+        // Answered by its option, as the reading reads the User's words,
+        // or by a request in so many words.
+        expect(questionOptions(run, { asking: run.asking! })).toEqual([
+          { means: "sign_in", companies: [row.company.origin] },
+          { means: "not_now", companies: [row.company.origin] },
+        ]);
         for (const words of WORDS[language].asks)
           expect(accountCommand(words, [])?.verb).toMatch(/^(write|access)$/);
         // Once the consent gives what was missing, the agent asks to go on.
