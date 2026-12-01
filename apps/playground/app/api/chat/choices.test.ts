@@ -110,6 +110,9 @@ const say = (message: string) => post({ message });
 const request = (message: string) =>
   post({ message, provider: "anthropic", apiKey: "key" });
 const press = (choice: Choice) => post({ answer: choice.answer });
+/** The same, for the request that waits: it is the model's to answer. */
+const pick = (choice: Choice) =>
+  post({ answer: choice.answer, provider: "anthropic", apiKey: "key" });
 const urls = (run: Run) => run.connections.map((c) => c.url);
 const requested = () => transport.mock.calls.map(([url]) => url);
 const shown = (run: Run) =>
@@ -133,7 +136,7 @@ beforeEach(() => {
     .mockImplementation(async (url: string) =>
       discovered(new URL(url).origin, names[new URL(url).origin]!),
     );
-  model.mockReset();
+  model.mockReset().mockResolvedValue("The products, from the Company.");
   choose.mockReset().mockResolvedValue("unsure");
 });
 
@@ -156,13 +159,13 @@ describe("a button that picks a Company", () => {
     for (const choice of asked.answer.choices)
       expect(Object.keys(choice).sort()).toEqual(["answer", "label"]);
     // The User presses the button for the Company they mean.
-    const turn = await press(asked.answer.choices[0]);
+    const turn = await pick(asked.answer.choices[0]);
     expect(turn.status).toBe(200);
     expect(turn.answer.from).toEqual({
       origin: other,
       name: "Disconnect from Harborline Bank",
     });
-    expect(turn.answer.mode).toBe("demo");
+    expect(turn.answer.mode).toBe("anthropic");
     // Harborline is still connected and signed in, and was sent nothing.
     expect(urls(run)).toEqual([other, bank]);
     expect(run.connections[1]!.accountToken).toBe(
@@ -184,7 +187,7 @@ describe("a button that picks a Company", () => {
   it("picks the Company whose name another's begins with, and keeps the request", async () => {
     const run = await conversation("Harborline");
     const asked = await request("What are your products?");
-    const turn = await press(asked.answer.choices[0]);
+    const turn = await pick(asked.answer.choices[0]);
     expect(turn.answer.from).toEqual({ origin: other, name: "Harborline" });
     expect(run.history.at(-2)).toMatchObject({
       content: "What are your products?",
@@ -192,13 +195,13 @@ describe("a button that picks a Company", () => {
     // Typed in full, each name is its own Company's.
     await conversation("Harborline");
     await request("What are your products?");
-    expect((await say("Harborline")).answer.from).toEqual({
+    expect((await request("Harborline")).answer.from).toEqual({
       origin: other,
       name: "Harborline",
     });
     await conversation("Harborline");
     await request("What are your products?");
-    expect((await say("Harborline Bank")).answer.from).toEqual(harborline);
+    expect((await request("Harborline Bank")).answer.from).toEqual(harborline);
   });
 
   it("tells two Companies of one name apart by their hosts", async () => {
@@ -219,7 +222,7 @@ describe("a button that picks a Company", () => {
   it("asks again when a typed name fits two, and the request still waits", async () => {
     const run = await conversation("Harborline Trust");
     await request("What are your products?");
-    const again = await say("Harborline");
+    const again = await request("Harborline");
     expect(again.answer).toMatchObject({
       text: "Which one is this for: Harborline Trust or Harborline Bank?",
       mode: "own",
@@ -231,7 +234,7 @@ describe("a button that picks a Company", () => {
     expect(transport).not.toHaveBeenCalled();
     expect(run.waiting).toBe("What are your products?");
     // The answer, by button or in full, asks what waited.
-    const turn = await press(again.answer.choices[1]);
+    const turn = await pick(again.answer.choices[1]);
     expect(turn.answer.from).toEqual(harborline);
     expect(run.history.at(-2)).toMatchObject({
       content: "What are your products?",

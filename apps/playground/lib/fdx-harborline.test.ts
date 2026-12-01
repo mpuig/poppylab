@@ -4,7 +4,7 @@
  * is replaced: DNS answers loopback and the pinned fetch hands each request
  * to the Harborline app, so the transport's own checks (no redirects, error
  * parsing, DPoP nonces, sizes) still run. No model: tools are called
- * directly, and demo-mode chat turns read balances and statements. A
+ * directly, and demo-mode chat turns read balances and transactions. A
  * statement's PDF is downloaded from the account row's route.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -326,7 +326,7 @@ describe("Use FDX against Harborline, end to end", () => {
     expect(body.data).not.toContain("acc_HLB_A200");
     const moves = await post(chat, "/api/chat", {
       url: origin,
-      message: "últimos movimientos",
+      message: "my recent transactions",
       provider: "demo",
     });
     expect(((await moves.json()) as { data: string }).data).toContain(
@@ -405,20 +405,6 @@ describe("Use FDX against Harborline, end to end", () => {
     });
     expect(hidden.status).toBe(404);
     expect(await hidden.json()).toMatchObject({ code: "statement_not_found" });
-
-    // Demo mode: the statements, and where to download them.
-    const reply = await post(chat, "/api/chat", {
-      url: origin,
-      message: "show my statements",
-      provider: "demo",
-    });
-    expect(reply.status).toBe(200);
-    const body = (await reply.json()) as { text: string; data: string };
-    expect(body.text).toContain("Operating checking");
-    expect(body.text).toContain(newest!.statementDate);
-    expect(body.text).toContain("Download a statement as a PDF");
-    expect(body.data).toContain(newest!.statementId);
-    expect(body.data).not.toContain("acc_HLB_A200");
   });
 
   it("refreshes within narrower scopes, keeping the consent id; balances need ACCOUNT_DETAILED in the token", async () => {
