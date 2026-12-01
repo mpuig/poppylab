@@ -328,6 +328,17 @@ async function reply(
   let free: FreeTurn | undefined;
   let turnTag: symbol | undefined;
   let heldTurn: HeldTurn | undefined;
+  /**
+   * The only Company's discovery and Session, started while the routing
+   * question was asked (`HeldTurn.prepare`), with the lines it wrote.
+   */
+  let prepared:
+    | {
+        connection: Connection;
+        lines: string[];
+        early: ReturnType<typeof settled<Record<string, ApiTool>>>;
+      }
+    | undefined;
   try {
     const request = checkChatBody(await input.read(), caller);
     if ("refused" in request) return request.refused;
@@ -592,6 +603,10 @@ async function reply(
           return read;
         }));
     } else languages();
+    // What the turn shows of its Company's own words, and what the model
+    // does about the conversation's Companies this turn.
+    const shown: CompanyEntry[] = [];
+    const use = newCompaniesUse();
     // The User's answer to that question, read before any model or rule
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
@@ -611,6 +626,26 @@ async function reply(
       direct = answered.direct;
       scope.connection = answered.connection;
     } else {
+      // The conversation's only Company: its discovery and Session start
+      // while the routing question is asked, which can take the turn to
+      // another Company to offer. Nothing of the User's request goes with
+      // them, and their lines are the turn's only if the turn stays there.
+      turn.prepare = (at) => {
+        if (prepared || !turn.read || turn.outcomesListed) return;
+        const lines: string[] = [];
+        prepared = {
+          connection: at,
+          lines,
+          early: settled(
+            connect(
+              at,
+              lines,
+              shown,
+              turnAddressed(turn, [at], () => use.used),
+            ),
+          ),
+        };
+      };
       const chosen = await chooseCompany(turn, request);
       if (chosen) return chosen;
     }
@@ -638,9 +673,6 @@ async function reply(
       scope.proposals = new Set(Object.values(at.operations ?? {}));
     };
     begin(connection);
-    const shown: CompanyEntry[] = [];
-    // What the model does about the conversation's Companies this turn.
-    const use = newCompaniesUse();
     // Each tool is this Company's only while the request was asked of it.
     const connecting = () => {
       scope.stage = "pap";
@@ -657,8 +689,20 @@ async function reply(
     // listed. Nothing of the User's request goes with them, and they
     // touch nothing a forget clears (the summary, the model's turns, what
     // waited); a turn the reading ends leaves the connection as it is.
-    let early =
-      turn.read && !turn.outcomesListed && !turn.also.length
+    // Started already, with the routing question, when the turn stayed at
+    // the Company it was started for: its lines are the turn's from now on.
+    const adopted =
+      prepared?.connection === connection && !turn.also.length
+        ? prepared
+        : undefined;
+    if (adopted) {
+      scope.stage = "pap";
+      trace.push(...adopted.lines);
+      adopted.lines.push = (...more: string[]) => trace.push(...more);
+    }
+    let early = adopted
+      ? adopted.early
+      : turn.read && !turn.outcomesListed && !turn.also.length
         ? settled(connecting())
         : undefined;
     // What the reading decides first: Iris forgets at once, or answers a
@@ -734,6 +778,19 @@ async function reply(
     // What the model would have declined: declined only in place of new
     // terms this turn brought for the same change, else asked about.
     const withdraw = await afterDeclines(turn, caller, use.lines);
+    // One question after the answer: new terms this turn brought are it.
+    // A question Iris's own tools would have asked besides (a sign-out, a
+    // removal, which Company) is left unasked, and nothing of it stays
+    // open for the User's next words to answer: they can ask for it again.
+    if (
+      use.question &&
+      turn.provider !== "demo" &&
+      freshProposals(run, scope.before!).length
+    ) {
+      delete use.question;
+      delete run.removing;
+      delete run.asking;
+    }
     // Iris's offer of a Company the model would have connected is asked
     // only when nothing else is: a question about the Companies, new
     // terms, terms to withdraw, a sign-in or an invitation comes first,
@@ -910,6 +967,9 @@ async function reply(
     // The reading has come before the conversation is kept: its language
     // is the conversation's from this turn on. It never fails.
     if (heldTurn?.read) await heldTurn.read();
+    // A discovery started for a Company the turn went past has ended
+    // before the conversation is kept.
+    await prepared?.early.done;
     const { run, connection, parts, context, proposals, did, knewLost } = scope;
     // Whose accounts what the turn did could hold: in a turn with several
     // Companies, what it read at any of them.

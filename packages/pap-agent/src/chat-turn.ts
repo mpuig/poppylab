@@ -145,6 +145,12 @@ export type HeldTurn = {
    * (`typedCommands`), so the two overlap.
    */
   commands?: true;
+  /**
+   * Starts the discovery and Session of the conversation's only Company
+   * while the routing question is asked (`chat.ts`): nothing of the
+   * User's request goes with them.
+   */
+  prepare?: (at: Connection) => void;
   /** Whether the reading lists a change whose outcome it could name. */
   outcomesListed?: boolean;
   /** The question of Iris's that was open when the message came. */
@@ -321,14 +327,21 @@ export function turnAddressed(
   aboutCompanies?: () => boolean,
 ): Addressed {
   const { conversation: run, catalog, scope } = turn;
+  // Read when a tool is called, not when the Company's tools are made: a
+  // discovery started before the routing question answered is asked of
+  // the request and the choice the turn settles on.
   return {
-    asked: turn.asked,
+    get asked() {
+      return turn.asked;
+    },
     companies: () =>
       namePool({
         connected: run.connections.map((c) => nameable(c, catalog)),
         catalog,
       }),
-    chosen: scope.fallback && at.length < 2 ? [] : at.map(originOf),
+    get chosen() {
+      return scope.fallback && at.length < 2 ? [] : at.map(originOf);
+    },
     ...(aboutCompanies ? { aboutCompanies } : {}),
   };
 }

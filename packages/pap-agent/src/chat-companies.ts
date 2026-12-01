@@ -33,7 +33,8 @@ import {
   MAX_TURN_COMPANIES,
   originOf,
 } from "./connections";
-import { pointsAt, type Nameable } from "./company-names";
+import type { Nameable } from "./company-names";
+import { asksNothing } from "./message-reading";
 import { demoGuided } from "./chat-demo";
 import { demoExamplesFor } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
@@ -388,6 +389,10 @@ export async function chooseCompany(
       ),
     );
   }
+  // With one Company connected, its discovery and Session start now,
+  // while the routing question is asked (`HeldTurn.prepare`): its answer
+  // only decides whether to offer another, or to go elsewhere.
+  if (run.connections.length === 1) turn.prepare?.(run.connections[0]!);
   // The routing question, asked now: the reading of the User's words runs
   // alongside it, and is waited for only where it decides something.
   const routing = turnConnection(run, asked, chose, {
@@ -571,8 +576,9 @@ export async function typedCommands(
  * A request to connect or remove Companies, as the reading found it in
  * the User's own typed words, carried out by the agent's code with its
  * guardrails: a removal is never `sure`, so Iris only asks; a Company is
- * connected only when the User's message holds its exact name
- * (`pointsAt`) or an address they typed (`typedAddress`), and any other
+ * connected only on the User's consent: its full name in their message
+ * (`userAskedFor`) or an address they typed (`typedAddress`), never on a
+ * note or a question about the conversation, and any other
  * the reading says they meant is offered, with the rest of the message
  * waiting on the answer. Nothing for any other message, or for a request
  * that waited and that this message only goes on with.
@@ -599,6 +605,10 @@ function companyCommand(turn: HeldTurn): ConnectCommand | undefined {
     return named.length
       ? { verb: "remove", sure: false, companies: named, rest }
       : { verb: "remove", sure: false, unknown: "" };
+  // A note, or a question about the conversation, never connects a
+  // Company, whatever command the reading found in it: the turn goes on
+  // as the message it is.
+  if (asksNothing(reading)) return undefined;
   // An address the User typed: connected as the page's field for an
   // address connects it, by discovery. One of the Companies known goes
   // by its own name.
@@ -610,8 +620,10 @@ function companyCommand(turn: HeldTurn): ConnectCommand | undefined {
       catalog,
     }).find((c) => originOf(c) === originOf(typed)) ??
       typed);
+  // Connected one by one only on the User's consent (`userAskedFor`):
+  // its full name in their words.
   const exact = named.filter(
-    (c) => !!connectionAt(run, c.url) || pointsAt(written, c),
+    (c) => !!connectionAt(run, c.url) || userAskedFor(turn, c),
   );
   const unsure = named.filter((c) => !exact.includes(c));
   const companies = [
