@@ -716,6 +716,45 @@ describe("an answer to the open question, read strictly", () => {
       ).toEqual({ invalid: true });
   });
 
+  it("keeps the outcome of the request that waited with the Company picked for it, and with no other answer", () => {
+    const waiting = readingInput(
+      {
+        ...run,
+        waiting: "placeholder question about the change",
+        waitingTyped: true,
+      },
+      { which_company: [food] },
+      catalog,
+      now,
+    );
+    const outcome = { about: "change_1", kind: "asks", found: null };
+    const reading = parseReading(
+      JSON.stringify({
+        answer: { option: "o1" },
+        outcome,
+        because: "question about the change",
+      }),
+      "Lantern",
+      waiting.input,
+      waiting.ids,
+      waiting.options,
+    );
+    expect(reading).toMatchObject({
+      answer: { option: { means: "this_company" } },
+      outcome: { kind: "asks" },
+      because: "question about the change",
+    });
+    expect(
+      parseReading(
+        JSON.stringify({ answer: { option: "o1" }, outcome, because: "alpha" }),
+        message,
+        signin.input,
+        signin.ids,
+        signin.options,
+      )?.outcome,
+    ).toBeNull();
+  });
+
   it("keeps no command or outcome with an answer: the answer comes first", () => {
     const reading = parseReading(
       JSON.stringify({

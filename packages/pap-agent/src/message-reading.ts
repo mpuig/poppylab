@@ -566,7 +566,9 @@ const given = (field: unknown) => field !== null && field !== undefined;
  * is no reading (`null`). Then each field alone.
  *
  * An answer to the open question comes first, and nothing else is kept
- * with it. It is `invalid` when its option isn't one the input gave, when
+ * with it but, for a Company picked for the request that waited, the
+ * outcome that request asks or reports. It is `invalid` when its option
+ * isn't one the input gave, when
  * `besides` isn't whole words of the message, and, for a decisive option
  * (`DECISIVE`), when `because` isn't, or when the reading also gives a
  * command, an outcome or an acknowledgement: words read as doing two
@@ -595,17 +597,29 @@ export function parseReading(
   // A command is the message's own; an outcome may be the waiting
   // request's, when the message only said which Company it was for.
   const inMessage = spans(message, words);
+  const because =
+    inMessage || spans(input.waiting_request ?? undefined, words)
+      ? words
+      : null;
   const answered = answerOf(value, message, inMessage, options);
   if (answered) {
     reading.answer = answered.answer;
     reading.besides = answered.besides;
     if ("option" in answered.answer && inMessage) reading.because = words;
+    // A Company named for the request that waited, which asks how one
+    // change ended: the outcome is the request's, read from it.
+    const outcome = outcomeOf(value.outcome, ids);
+    if (
+      "option" in answered.answer &&
+      answered.answer.option.means === "this_company" &&
+      because &&
+      outcome
+    ) {
+      reading.outcome = outcome;
+      reading.because = because;
+    }
     return reading;
   }
-  const because =
-    inMessage || spans(input.waiting_request ?? undefined, words)
-      ? words
-      : null;
   if (inMessage && value.command === "forget") reading.command = "forget";
   const outcome = outcomeOf(value.outcome, ids);
   if (because && outcome) reading.outcome = outcome;
