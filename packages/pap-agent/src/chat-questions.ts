@@ -41,11 +41,12 @@ import type { Reply } from "./web";
  * - `invitation`: the Company's invitation to a Direct Conversation.
  * - `retry`: the message that failed, to ask again.
  * - `together`: whether to look at `also` too, as well as `at`, which the
- *   model chose; the request waits in `Run.waiting`.
+ *   model chose; the request waits in `Run.waiting`. Nothing asks it any
+ *   more; one open from before is still answered.
  * - `connect`: connect this Company, one of the catalog's that the request
- *   looked like it was for or whose name was typed with a typo, and go on
- *   with the request that waited (`asked`, "" for none). Asked once; any
- *   other message drops it.
+ *   looked like it was for, or that the User's words didn't name exactly,
+ *   and go on with the request that waited (`asked`, "" for none). Asked
+ *   once; any other message drops it.
  * - `correction`: whether to decline this proposal, which the User's
  *   words may no longer want: they ran a no into a request (`rest`), or
  *   the model would have declined it with no new terms in its place
