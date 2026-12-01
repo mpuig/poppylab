@@ -10,7 +10,7 @@ import type { Choice, Message } from "./companies";
 import { accessLost, afterTurn, patchCompany } from "./company-state";
 import { turnMessages } from "./answers";
 import { readAnswer, withDelta, withoutStreamed } from "./answer-events";
-import { signInOf } from "./typed";
+import { choiceMayAskModel, signInOf } from "./typed";
 import {
   applyRetryMessage,
   retryOriginFor,
@@ -110,14 +110,13 @@ export function useChat(
       );
       return;
     }
-    // Only a request asked again needs the model: the one that waited
-    // for a Company to be chosen, or for a sign-in. A demo example's
-    // button names its Company too, and runs its own plan.
+    // A button whose turn may ask the model carries the free model's
+    // token (`choiceMayAskModel`); one that can't be had leaves it out,
+    // and the button still does what it says.
     await post(
       { answer: choice.answer },
       said,
-      ("company" in choice.answer && !("message" in choice.answer)) ||
-        "resume" in choice.answer,
+      choiceMayAskModel(choice.answer),
     );
   }
 

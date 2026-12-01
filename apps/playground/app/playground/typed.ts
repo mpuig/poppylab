@@ -36,6 +36,26 @@ export function signInOf(choice: Pick<Choice, "answer">): SignIn | undefined {
 }
 
 /**
+ * Whether a button's turn may ask the model, and so carries the free
+ * model's browser-check token: a request asked again (the one that
+ * waited for a Company to be chosen, or for a sign-in), and a decision
+ * (approve, decline, sign out), which goes on with a typed message that
+ * waited for it when there is one. The page can't tell cheaply whether
+ * one waits, so a decision always carries it. A demo example's button
+ * runs its own plan, and any other button only does what it says.
+ */
+export function choiceMayAskModel(answer: Choice["answer"]) {
+  if ("message" in answer) return false;
+  return (
+    "company" in answer ||
+    "resume" in answer ||
+    "approve" in answer ||
+    "decline" in answer ||
+    "signout" in answer
+  );
+}
+
+/**
  * The answer to send at once after a sign-in completes: Iris said it goes
  * on with a read the User asked for (`goOn.auto`), as the last thing said,
  * with its button still there. Nothing otherwise: a change still asks.

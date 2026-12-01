@@ -764,6 +764,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je n'ai pas encore approuvé the $88.00 change at Lantern Noodle Bar.",
     },
   ],
+  "notAskedFree": [
+    {
+      "ca": "El model gratuït no ha pogut atendre «my orders» ara mateix, així que no ho he preguntat: torna-ho a escriure quan vulguis.",
+      "en": "The free model couldn't take “my orders” just now, so I haven't asked it: type it again when you want it.",
+      "es": "El modelo gratuito no ha podido atender «my orders» ahora mismo, así que no lo he preguntado: escríbelo otra vez cuando quieras.",
+      "fr": "Le modèle gratuit n'a pas pu traiter « my orders » pour l'instant, donc je ne l'ai pas demandé : retapez-le quand vous voulez.",
+    },
+  ],
   "notConnectedAnyMore": [
     {
       "ca": "Aquesta conversa ja no està connectada a Lantern Noodle Bar, així que no hi ha on iniciar sessió.",

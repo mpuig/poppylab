@@ -165,7 +165,7 @@ export async function signOut(
   // The message that waited, when it can't go on now: said, never
   // dropped without a word.
   const notAsked = then
-    ? ` ${say(language, "restNotAsked", { request: quoted(then) })}`
+    ? ` ${say(language, turn.freeRefused ? "notAskedFree" : "restNotAsked", { request: quoted(then) })}`
     : "";
   if (!connection?.accountToken)
     return says(

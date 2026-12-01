@@ -76,6 +76,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   correctionAsk: [{ ...what, request: "only this week" }],
   withdrawAsk: [what],
   declineAsk: [what],
+  notAskedFree: [{ request: "my orders" }],
   notApprovedYet: [what],
   couldntRead: [{ question: "Shall I approve it?" }],
   typedInDemo: [{}],

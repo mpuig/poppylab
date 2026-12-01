@@ -4,7 +4,13 @@ import { turnMessages } from "./answers";
 import { harborlineUrl, historyToMessages, lanternUrl } from "./companies";
 import type { Message } from "./companies";
 import { companyFromView, type Operation } from "./company-state";
-import { autoGoOn, liveChoices, openQuestion, signInOf } from "./typed";
+import {
+  autoGoOn,
+  choiceMayAskModel,
+  liveChoices,
+  openQuestion,
+  signInOf,
+} from "./typed";
 
 const lantern = new URL(lanternUrl).origin;
 const harborline = new URL(harborlineUrl).origin;
@@ -81,6 +87,30 @@ describe("Iris's question about a sign-in, as the page has it", () => {
       choices: signInQuestion.choices,
     });
     expect(openQuestion(shown)).toEqual(signInQuestion.choices);
+  });
+});
+
+describe("which buttons take the free model's browser check", () => {
+  const ref = { company: lantern, proposal: "op_1", revision: "r1" };
+  it("a decision's, which can go on with a message that waited, and a request's", () => {
+    for (const answer of [
+      { approve: ref },
+      { decline: ref },
+      { signout: lantern },
+      { company: lantern },
+      { resume: lantern },
+    ])
+      expect(choiceMayAskModel(answer), JSON.stringify(answer)).toBe(true);
+  });
+
+  it("not one that only does what it says, or a demo example's", () => {
+    for (const answer of [
+      { wait: ref },
+      { signin: { company: lantern, access: "read" } },
+      { keep: [lantern] },
+      { message: "What's on the menu?", company: lantern },
+    ])
+      expect(choiceMayAskModel(answer), JSON.stringify(answer)).toBe(false);
   });
 });
 

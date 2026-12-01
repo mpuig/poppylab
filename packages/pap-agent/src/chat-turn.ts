@@ -195,6 +195,12 @@ export type HeldTurn = {
    */
   askedAgain?: true;
   /**
+   * The free model didn't take this turn (its browser check or a limit),
+   * which a button's answer needs no model for: a message that waited for
+   * the answer goes unasked, and is said so (`notAskedFree`).
+   */
+  freeRefused?: true;
+  /**
    * A sign-out or a removal the User's words picked while asking for more
    * besides: nothing was done, the rest is asked, and this question, as it
    * was shown (`entry`), is asked again after the answer (`askAfter`).

@@ -454,6 +454,12 @@ async function reply(
     // quota.
     let provider = request.provider;
     let modelConfig: HeldTurn["modelConfig"] = request.modelConfig;
+    let freeRefused = false;
+    // A decision's button that goes on with a typed message held for it.
+    const heldDecision =
+      !!pressed &&
+      ("approve" in pressed || "decline" in pressed || "signout" in pressed) &&
+      !!heldFor(run, open);
     const needsModel =
       !direct &&
       (pressed
@@ -504,7 +510,11 @@ async function reply(
       );
       if ("notice" in admitted) {
         provider = "demo";
-        scope.did.before = admitted.notice;
+        // A decision's button needs no model: it is made all the same, and
+        // only the message that waited for it goes unasked, said so after
+        // the decision (`notAskedFree`). Any other turn says why first.
+        if (heldDecision) freeRefused = true;
+        else scope.did.before = admitted.notice;
       } else {
         free = admitted;
         modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
@@ -543,6 +553,7 @@ async function reply(
       typed: undefined,
       also: [],
       stream: input.stream,
+      ...(freeRefused ? { freeRefused: true as const } : {}),
     };
     heldTurn = turn;
     // What the turn's sentences are said in: the agent's own lines in the

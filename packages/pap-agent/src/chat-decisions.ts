@@ -430,7 +430,7 @@ export async function decide(
   // What the User asked for besides, when it can't go on now: said, so
   // it is never dropped without a word.
   const notAsked = then
-    ? ` ${say(language, "restNotAsked", { request: quoted(then) })}`
+    ? ` ${say(language, turn.freeRefused ? "notAskedFree" : "restNotAsked", { request: quoted(then) })}`
     : "";
   const record = (text: string, extra: Record<string, unknown> = {}) => {
     if (goes && decision === "decline") return goOn(text);

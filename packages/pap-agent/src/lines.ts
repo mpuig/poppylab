@@ -455,6 +455,21 @@ export const LINES = {
     fr: (p) =>
       `Je n'ai pas encore demandé ${q("fr", p.request)} : redites-le-moi une fois ceci réglé.`,
   }),
+  /**
+   * A message that waited for a decision, unasked because the free model
+   * didn't take the turn: the decision was made, and the message is the
+   * User's to type again. Never a word of pressing anything again.
+   */
+  notAskedFree: line<{ request: string }>({
+    en: (p) =>
+      `The free model couldn't take ${q("en", p.request)} just now, so I haven't asked it: type it again when you want it.`,
+    es: (p) =>
+      `El modelo gratuito no ha podido atender ${q("es", p.request)} ahora mismo, así que no lo he preguntado: escríbelo otra vez cuando quieras.`,
+    ca: (p) =>
+      `El model gratuït no ha pogut atendre ${q("ca", p.request)} ara mateix, així que no ho he preguntat: torna-ho a escriure quan vulguis.`,
+    fr: (p) =>
+      `Le modèle gratuit n'a pas pu traiter ${q("fr", p.request)} pour l'instant, donc je ne l'ai pas demandé : retapez-le quand vous voulez.`,
+  }),
   withdrawAsk: line<{ what: string }>({
     en: (p) =>
       `I haven't withdrawn anything. Shall I withdraw ${p.what}, which is still waiting for your approval?`,

@@ -380,18 +380,19 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
       expect(turn.answer.mode).toBe("free");
     });
 
-    it("still approves when the check doesn't pass, and says the message wasn't asked", async () => {
+    it("still approves when the check doesn't pass, then says the message wasn't asked, and never to press again", async () => {
       await held();
       const turn = await approve();
       expect(turn.status).toBe(200);
       expect(approvals()).toHaveLength(1);
       expect(binding.run).not.toHaveBeenCalled();
+      // The approval first, then the message that waited.
       expect(turn.answer.text).toMatch(
-        /approved .*I haven't asked about “What do you sell”: say it again once this is settled\.$/,
+        /^Done\. You approved .* The free model couldn't take “What do you sell” just now, so I haven't asked it: type it again when you want it\.$/,
       );
-      expect(turn.answer.before).toBe(
-        `The browser check for the free model hadn't finished, ${demo}. Send it again in a moment.`,
-      );
+      // No line before it that says to send the button again.
+      expect(turn.answer.before).toBeUndefined();
+      expect(JSON.stringify(turn.answer)).not.toMatch(/Send it again/);
     });
   });
 
