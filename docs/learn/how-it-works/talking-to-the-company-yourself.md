@@ -43,7 +43,8 @@ answers, and its request to talk with the reason it gave.
 <details>
 <summary>What travelled</summary>
 
-In demo mode the words "never arrived" make Iris send two fixed requests to
+In demo mode the guided example "My last order never arrived." makes Iris
+send two fixed requests to
 Lantern's agent: `order_status`, and then `order_not_delivered` with the
 number of the last delivery.
 

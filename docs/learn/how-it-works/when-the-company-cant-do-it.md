@@ -94,8 +94,8 @@ another way to do it: gift cards are handled by phone. Iris shows that answer
 as Lantern's words, in a block marked Company content: something the company
 wrote, which Iris passes on and does not take as an instruction.
 
-In demo mode the report is a fixed one, sent as soon as the message mentions a
-gift card. With a model connected, Iris reports a task only after it has tried
+In demo mode the report is a fixed one, sent for the guided example "Pay for
+my order with a gift card.". With a model connected, Iris reports a task only after it has tried
 the tools Lantern offers.
 
 ### 3. Read what Iris told Lantern

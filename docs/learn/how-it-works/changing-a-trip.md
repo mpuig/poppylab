@@ -257,11 +257,11 @@ Read /api/account/bookings
 Three more requests were tried at this point in the run. None of them reached
 Northwind as a request for a change.
 
-| Elena wrote                      | Iris answered                                                                                              |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| add 3 bags to NA 402             | The demo adds 1 or 2 checked bags at a time; you asked for 3.                                              |
-| Add a bag to my flight on 18 May | Which flight should the bag go on? Your flights are NA 402 and NA 118. For example: “Add a bag to NA 402.” |
-| upgrade NA 999                   | NA 999 isn't in your bookings. Your flights are NA 402 and NA 118.                                         |
+| Elena wrote                      | Iris answered                                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| add 3 bags to NA 402             | The demo adds 1 or 2 checked bags at a time; you asked for 3.                                                  |
+| Add a bag to my flight on 18 May | Which flight should the bag go on? Your flights are NA 402 and NA 118. (A button for each of the two flights.) |
+| upgrade NA 999                   | NA 999 isn't in your bookings. Your flights are NA 402 and NA 118.                                             |
 
 </details>
 

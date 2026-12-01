@@ -67,7 +67,7 @@ Found 5 API tools at the Company
 Talked to the Company's own agent
 ```
 
-In demo mode the words "customer service" make Iris send this message:
+In demo mode the guided example "customer service" makes Iris send this message:
 
 ```json
 { "author": { "type": "agent" }, "data": { "request": "help" } }
@@ -92,9 +92,10 @@ needs to be told and which permissions the customer must have given.
 Lantern's agent is fixed code that reads these structured requests and
 nothing else. An agent with an AI model reads what the customer wrote and
 picks the request that fits. The lab's demo mode has no model, so it sends a
-fixed request for a few phrasings: `help` for "customer service", the order
-status and then `order_not_delivered` for an order that "never arrived", and a
-request for a person for "talk to someone". It does not send
+fixed request for each of its guided examples: `help` for "customer service",
+the order status and then `order_not_delivered` for "My last order never
+arrived.", and a request for a person for "I would like to talk to someone at
+Lantern.". It does not send
 `report_missing_item`, so a refund for one missing dish cannot be reached in
 demo mode.
 [Conversations with a Company Agent](../conversations.md#a-proposal-inside-a-message)
@@ -146,7 +147,8 @@ button under the question. Answering "yes" would open the same page.
 <details>
 <summary>What travelled</summary>
 
-In demo mode the words "never arrived" make Iris send the request
+In demo mode the guided example "My last order never arrived." makes Iris
+send the request
 `order_status`. Lantern's agent replied with a message and with an event that
 names the permission it needs:
 
