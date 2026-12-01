@@ -349,8 +349,8 @@ follows Elena as she gives the first two, one at a time.
 
 The cards are a convenience of the lab. Use another address opens a box where
 Elena can type the address of any company that publishes a description. Here
-she types the address of a bank. Writing "connect to" and the address in the
-conversation does the same.
+she types the address of a bank. With a model chosen, asking in the
+conversation to connect to that address does the same.
 
 ### 11. The same agent finds another company
 

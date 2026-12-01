@@ -373,8 +373,10 @@ for try await line in bytes.lines where line.hasPrefix("data: ") {
               one&apos;s <code>url</code>, <code>name</code> and{" "}
               <code>area</code>, the kind of task it is for, in the{" "}
               <code>language</code> asked for. The person can name one of them
-              in a message (&quot;connect with the bank&quot;), and connect any
-              other Company by its address. A deployment that offers none
+              in a message (&quot;connect with Harborline&quot;), or connect it
+              with its <code>connect</code> answer, and connect any other
+              Company by its address. A message that only describes one is asked
+              about first, with that answer. A deployment that offers none
               answers an empty list.
             </p>
             <p>
