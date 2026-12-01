@@ -25,6 +25,7 @@ export const readingSent = (question: { prompt: string }) =>
       state: string;
     }>;
     language_so_far: string | null;
+    waiting_request: string | null;
     message: string;
   };
 

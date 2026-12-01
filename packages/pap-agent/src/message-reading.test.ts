@@ -4,6 +4,7 @@
  * messages are placeholders, never a User's own sentences.
  */
 import { describe, expect, it } from "vitest";
+import { reportedIn } from "./chat-outcomes";
 import { connected, discovered } from "./company-fixture";
 import type { Nameable } from "./company-names";
 import {
@@ -57,7 +58,7 @@ const catalog: Nameable[] = [{ url: food, name: "Lantern Noodle Bar" }];
 const conversation = (
   connections: Connection[],
   language?: Run["language"],
-): Pick<Run, "connections" | "language"> => ({
+): Pick<Run, "connections" | "language" | "waiting"> => ({
   connections,
   ...(language ? { language } : {}),
 });
@@ -121,6 +122,7 @@ describe("what the reading is sent", () => {
         },
       ],
       language_so_far: "ca",
+      waiting_request: null,
     } satisfies ReadingInput);
     // Each id stands for its change, and is the agent's, not the Company's.
     expect(ids.get("change_1")!.op.operation_id).toBe("op_2");
@@ -132,6 +134,7 @@ describe("what the reading is sent", () => {
       companies: [],
       outcomes: [],
       language_so_far: null,
+      waiting_request: null,
     });
   });
 
@@ -285,6 +288,87 @@ describe("the reading's answer, read strictly", () => {
         })?.outcome,
       ).toBeNull();
     }
+  });
+
+  it("takes only whole words of the message, of at least two letters, as what carries a command", () => {
+    const message = "a beta gamma, δέλτα x9 — end";
+    // A letter, a piece of a word, or a span that cuts one: never.
+    for (const because of [
+      "a",
+      "e",
+      "et",
+      "bet",
+      "eta gam",
+      "ta",
+      "x",
+      "—",
+      "lta",
+    ])
+      expect(
+        read({ command: "forget", because }, message)?.command,
+        because,
+      ).toBeNull();
+    // Whole words, one or more, punctuation and all, in any script.
+    for (const because of [
+      "beta",
+      "beta gamma",
+      "gamma,",
+      "δέλτα",
+      "x9",
+      "a beta",
+      "— end",
+    ])
+      expect(
+        read({ command: "forget", because }, message)?.command,
+        because,
+      ).toBe("forget");
+    // Somewhere it fits, even if another place cuts a word.
+    expect(
+      read({ command: "forget", because: "eta" }, "beta eta")?.command,
+    ).toBe("forget");
+  });
+
+  it("reads an outcome from the request that waited, never a command", () => {
+    const waited = readingInput(
+      { ...run, waiting: "placeholder question about the change" },
+      undefined,
+      catalog,
+      now,
+    );
+    expect(waited.input.waiting_request).toBe(
+      "placeholder question about the change",
+    );
+    const answer = {
+      outcome: { about: "change_1", kind: "asks", found: null },
+      because: "question about the change",
+    };
+    expect(read(answer, "Lantern", waited)?.outcome).toMatchObject({
+      kind: "asks",
+    });
+    expect(read(answer, "Lantern", waited)?.because).toBe(
+      "question about the change",
+    );
+    // Not without a request that waited, nor for a command.
+    expect(read(answer, "Lantern")?.outcome).toBeNull();
+    expect(
+      read({ command: "forget", because: "question about" }, "Lantern", waited)
+        ?.command,
+    ).toBeNull();
+  });
+
+  it("lets an outcome act only for the request the turn answers", () => {
+    const because = "question about the change";
+    // The request that waited, which a Company's name answered: asked.
+    expect(
+      reportedIn(
+        { asked: "placeholder question about the change", written: "Lantern" },
+        because,
+      ),
+    ).toBe(true);
+    // A new request instead: the words are of neither.
+    expect(
+      reportedIn({ asked: "a new request", written: "a new request" }, because),
+    ).toBe(false);
   });
 
   it("does less on fields that contradict each other", () => {
