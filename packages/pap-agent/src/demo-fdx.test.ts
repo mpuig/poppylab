@@ -1,10 +1,5 @@
 import { it, expect, vi } from "vitest";
-import {
-  demoFdxAnswer,
-  demoFdxRead,
-  demoFdxReply,
-  formatFdx,
-} from "./demo-fdx";
+import { demoFdxAnswer, demoFdxReply, fdxReads, formatFdx } from "./demo-fdx";
 
 const fdx = (accounts: unknown) => ({
   fdx_list_accounts: { execute: vi.fn(async () => accounts) },
@@ -18,13 +13,12 @@ const fdx = (accounts: unknown) => ({
 
 it("reads balances and transactions through the FDX tools only when they exist (Use FDX on)", () => {
   const tools = fdx({ accounts: [] });
-  expect(demoFdxRead("my account balances", tools)).toBe("balances");
-  expect(demoFdxRead("¿Cuál es mi saldo?", tools)).toBe("balances");
-  expect(demoFdxRead("my recent transactions", tools)).toBe("transactions");
-  expect(demoFdxRead("últimos movimientos", tools)).toBe("transactions");
-  expect(demoFdxRead("freeze my card", tools)).toBeUndefined();
-  // Use FDX off: no FDX tools, the demo keeps its other rules.
-  expect(demoFdxRead("my account balances", {})).toBeUndefined();
+  expect(fdxReads("balances", tools)).toBe(true);
+  expect(fdxReads("transactions", tools)).toBe(true);
+  // Without the statements tool, statements aren't a demo read.
+  expect(fdxReads("statements", tools)).toBe(false);
+  // Use FDX off: no FDX tools, and the example's own call runs instead.
+  expect(fdxReads("balances", {})).toBe(false);
 });
 
 it("asks for balances, and reads each shared account's transactions by the id the bank gave", async () => {
@@ -150,10 +144,7 @@ it("lists each shared account's statements, words them, and offers the download 
       })),
     },
   };
-  expect(demoFdxRead("my statements", tools)).toBe("statements");
-  expect(demoFdxRead("quiero mis extractos", tools)).toBe("statements");
-  // Without the statements tool, statements aren't a demo read.
-  expect(demoFdxRead("my statements", fdx({ accounts: [] }))).toBeUndefined();
+  expect(fdxReads("statements", tools)).toBe(true);
   const answer = await demoFdxAnswer("statements", tools);
   expect(tools.fdx_list_statements.execute).toHaveBeenCalledWith({
     accountId: "acc_HLB_A100",

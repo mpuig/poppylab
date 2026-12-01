@@ -1,24 +1,30 @@
 import { expect, it, vi } from "vitest";
 import {
-  demoAside,
   demoChange,
   demoChangeKind,
   demoChangeReply,
   demoChangeReplyNow,
   type DemoTools,
 } from "./demo-changes";
+import { DEMO_EXAMPLES, demoExampleById } from "./demo-examples";
 import { readable } from "./demo-text";
 
 const tool = (value: unknown) => ({ execute: vi.fn(async () => value) });
 const key = () => "key_fixture_0001";
+/** The plan of the example with this ID. */
+const plan = (id: string) => {
+  const example = demoExampleById(id);
+  if (!example) throw new Error(`No example ${id}`);
+  return example.plan;
+};
+const change = (id: string, tools: DemoTools) =>
+  demoChange(plan(id), tools, key);
 
 const restaurant = (): DemoTools => ({
   menu: tool({
     dishes: [
       { id: "shoyu-ramen", name: "Shoyu ramen" },
-      { id: "miso-ramen", name: "Miso vegetable ramen" },
       { id: "pork-gyoza", name: "Pork gyoza (6)" },
-      { id: "veg-gyoza", name: "Vegetable gyoza (6)" },
       { id: "edamame", name: "Salted edamame" },
       { id: "matcha-ice", name: "Matcha ice cream" },
     ],
@@ -26,14 +32,21 @@ const restaurant = (): DemoTools => ({
   delivery_slots: tool({
     slots: [
       { id: "fri-1830", label: "Friday 18:30–19:00" },
-      { id: "sat-1230", label: "Saturday 12:30–13:00" },
-      { id: "sat-1900", label: "Saturday 19:00–19:30" },
       { id: "sun-1300", label: "Sunday 13:00–13:30" },
+      { id: "sun-1900", label: "Sunday 19:00–19:30" },
     ],
   }),
   my_orders: tool({
     orders: [
-      { id: "ord_LNB1001", status: "scheduled", slot: { id: "fri-1830" } },
+      {
+        id: "ord_LNB1001",
+        status: "scheduled",
+        slot: { id: "fri-1830" },
+        items: [
+          { dish_id: "shoyu-ramen", name: "Shoyu ramen", quantity: 2 },
+          { dish_id: "edamame", name: "Salted edamame", quantity: 1 },
+        ],
+      },
     ],
   }),
   change_order: tool({}),
@@ -59,21 +72,24 @@ const bank = (): DemoTools => ({
     recipients: [
       { id: "rcp_1", name: "Beacon Studio LLC", status: "active" },
       { id: "rcp_2", name: "Old Wharf Storage", status: "inactive" },
+      { id: "rcp_3", name: "Fernwick Power & Light", status: "active" },
     ],
   }),
   transfer_between_accounts: tool({}),
   request_payment: tool({}),
 });
-const airline = (): DemoTools => ({
+const airline = (
+  itinerary = [
+    { id: "flt_na402", flight_number: "NA 402" },
+    { id: "flt_na118", flight_number: "NA 118" },
+  ],
+): DemoTools => ({
   upcoming_trips: tool({
     trips: [
       {
         booking_reference: "NW7K2P",
-        itinerary: [
-          { id: "flt_na402", flight_number: "NA 402" },
-          { id: "flt_na118", flight_number: "NA 118" },
-        ],
-        upgrade_offer: { id: "upg_elena_1", flight_id: "flt_na118" },
+        itinerary,
+        upgrade_offer: { id: "upg_1", flight_id: itinerary.at(-1)!.id },
       },
     ],
   }),
@@ -81,226 +97,73 @@ const airline = (): DemoTools => ({
   add_baggage: tool({}),
 });
 
-it("changes a scheduled order from what the menu, the slots and the order say", async () => {
-  expect(
-    await demoChange(
-      "Add a matcha ice cream and move it to Sunday lunchtime.",
-      restaurant(),
-      key,
-    ),
-  ).toMatchObject({
+it("has a plan for every example, and buttons only for examples it has", () => {
+  const ids = new Set(DEMO_EXAMPLES.map((e) => e.id));
+  expect(ids.size).toBe(DEMO_EXAMPLES.length);
+  for (const example of DEMO_EXAMPLES) {
+    expect(example.id.startsWith(`${example.company}.`), example.id).toBe(true);
+    for (const next of example.plan.next ?? [])
+      expect(demoExampleById(next)?.company, `${example.id} → ${next}`).toBe(
+        example.company,
+      );
+  }
+});
+
+it("changes the scheduled order as its plan says, from what it read", async () => {
+  const tools = restaurant();
+  expect(await change("lantern.matcha-and-sunday", tools)).toEqual({
     call: "change_order",
     args: {
       order_id: "ord_LNB1001",
       slot_id: "sun-1300",
       add: [{ dish_id: "matcha-ice", quantity: 1 }],
     },
+    because:
+      "The demo read your scheduled order ord_LNB1001, the menu and the delivery slots, and asked for: add 1 × Matcha ice cream; move to Sunday 13:00–13:30.",
   });
-  // A dish that shares its words with another needs all of them.
-  expect(
-    await demoChange("add 2 vegetable gyoza", restaurant(), key),
-  ).toMatchObject({ args: { add: [{ dish_id: "veg-gyoza", quantity: 2 }] } });
-  expect(
-    await demoChange("remove the edamame", restaurant(), key),
-  ).toMatchObject({ args: { remove: ["edamame"] } });
-  // Two slots on Saturday: dinner is the later one.
-  expect(
-    await demoChange("move my order to Saturday dinner", restaurant(), key),
-  ).toMatchObject({ args: { slot_id: "sat-1900" } });
-});
-
-it("moves an order to the day it should go to, not the day it is on", async () => {
-  // The order is on Friday 18:30.
-  for (const message of [
-    "Move my order from Friday to Sunday",
-    "Move my order to Sunday from Friday",
-    "I want to move my Friday order to Sunday",
-    "Sunday instead of Friday, please move it",
-  ])
-    expect(await demoChange(message, restaurant(), key)).toMatchObject({
-      call: "change_order",
-      args: { order_id: "ord_LNB1001", slot_id: "sun-1300" },
-      because: expect.stringContaining("move to Sunday 13:00–13:30"),
-    });
-  // Where it already is: nothing to ask the Company for.
-  expect(
-    await demoChange("move my order to Friday", restaurant(), key),
-  ).toMatchObject({
-    say: expect.stringContaining("already scheduled for Friday 18:30–19:00"),
+  expect(await change("lantern.add-pork-gyoza", restaurant())).toMatchObject({
+    args: { add: [{ dish_id: "pork-gyoza", quantity: 2 }] },
   });
-  expect(
-    await demoChange("move it from Friday", restaurant(), key),
-  ).toMatchObject({ say: expect.stringContaining("which day") });
-  // A dish and the day it is already on: only the dish changes.
-  const kept = await demoChange(
-    "add edamame to my Friday order",
-    restaurant(),
-    key,
-  );
-  expect(kept).toMatchObject({
-    args: { add: [{ dish_id: "edamame", quantity: 1 }] },
-  });
-  expect(kept).not.toHaveProperty("args.slot_id");
-});
-
-it("reads how many of a dish from the number beside its name", async () => {
-  const added = async (message: string) =>
-    (
-      (await demoChange(message, restaurant(), key)) as {
-        args?: { add?: unknown };
-      }
-    ).args?.add;
-  // The portion size in the dish's own name is not a quantity.
-  expect(await added("Add a pork gyoza (6)")).toEqual([
-    { dish_id: "pork-gyoza", quantity: 1 },
-  ]);
-  // Nor is a time, wherever it is written.
-  expect(await added("add edamame and move it to Saturday at 7")).toEqual([
-    { dish_id: "edamame", quantity: 1 },
-  ]);
-  expect(await added("at 19:30 on Saturday, add 2 edamame")).toEqual([
-    { dish_id: "edamame", quantity: 2 },
-  ]);
-  // Each dish has its own number, in digits or in words, before or after.
-  expect(
-    await added("add 2 vegetable gyoza, three more pork gyoza and edamame x4"),
-  ).toEqual([
-    { dish_id: "pork-gyoza", quantity: 3 },
-    { dish_id: "veg-gyoza", quantity: 2 },
-    { dish_id: "edamame", quantity: 4 },
-  ]);
-  expect(await added("add 2 of the pork gyoza (6)")).toEqual([
-    { dish_id: "pork-gyoza", quantity: 2 },
-  ]);
-  // More than the demo adds: it says so instead of adding another number.
-  expect(await demoChange("add 10 edamame", restaurant(), key)).toEqual({
-    say: "The demo adds 1 to 5 of a dish at a time; you asked for 10 × Salted edamame.",
-  });
-  // Removing a dish takes no number.
-  expect(
-    await demoChange("remove the 2 pork gyoza", restaurant(), key),
-  ).toMatchObject({ args: { remove: ["pork-gyoza"] } });
-});
-
-it("adds and removes dishes in one message, each by its own verb", async () => {
-  const change = async (message: string) =>
-    (
-      (await demoChange(message, restaurant(), key)) as {
-        args?: Record<string, unknown>;
-      }
-    ).args;
-  expect(await change("Remove the edamame and add a matcha ice cream")).toEqual(
-    {
-      order_id: "ord_LNB1001",
-      add: [{ dish_id: "matcha-ice", quantity: 1 }],
-      remove: ["edamame"],
-    },
-  );
-  expect(
-    await change("add 2 pork gyoza, drop the edamame and the shoyu ramen"),
-  ).toEqual({
-    order_id: "ord_LNB1001",
-    add: [{ dish_id: "pork-gyoza", quantity: 2 }],
-    remove: ["shoyu-ramen", "edamame"],
-  });
-  expect(await change("swap the edamame for a matcha ice cream")).toEqual({
-    order_id: "ord_LNB1001",
-    add: [{ dish_id: "matcha-ice", quantity: 1 }],
-    remove: ["edamame"],
-  });
-  // Named before any verb: the first one after it decides.
-  expect(await change("The edamame, remove it")).toEqual({
-    order_id: "ord_LNB1001",
-    remove: ["edamame"],
-  });
-  expect(
-    await demoChange(
-      "Remove the edamame and add a matcha ice cream",
-      restaurant(),
-      key,
-    ),
-  ).toMatchObject({
-    because: expect.stringContaining(
-      "remove Salted edamame; add 1 × Matcha ice cream.",
-    ),
+  // The day's first slot is its lunch slot.
+  expect(await change("lantern.move-to-sunday", restaurant())).toMatchObject({
+    args: { order_id: "ord_LNB1001", slot_id: "sun-1300" },
   });
 });
 
-it("removes only a dish the order has, when the order lists its dishes", async () => {
-  // As Lantern answers my_orders: the order with its items.
-  const listed = () => {
-    const tools = restaurant();
-    tools.my_orders = tool({
-      orders: [
-        {
-          id: "ord_LNB1001",
-          status: "scheduled",
-          slot: { id: "fri-1830" },
-          items: [
-            { dish_id: "shoyu-ramen", name: "Shoyu ramen", quantity: 2 },
-            { dish_id: "edamame", name: "Salted edamame", quantity: 1 },
-          ],
-        },
-      ],
-    });
-    return tools;
-  };
-  // On the menu, not in the order: the Company would refuse the request.
-  expect(
-    await demoChange("Remove the matcha ice cream", listed(), key),
-  ).toEqual({
-    say: "Matcha ice cream isn't in your order. Your order has 2 × Shoyu ramen and 1 × Salted edamame.",
+it("says what the order doesn't allow, and offers the slots to read", async () => {
+  // A dish comes off only an order that has it.
+  expect(await change("lantern.remove-pork-gyoza", restaurant())).toEqual({
+    say: "Pork gyoza (6) isn't in your order. Your order has 2 × Shoyu ramen and 1 × Salted edamame.",
   });
-  // Nothing is sent for the rest of the message either.
-  expect(
-    await demoChange(
-      "remove the pork gyoza and the matcha ice cream, and add edamame",
-      listed(),
-      key,
-    ),
-  ).toEqual({
-    say: "Pork gyoza (6) and Matcha ice cream aren't in your order. Your order has 2 × Shoyu ramen and 1 × Salted edamame.",
+  const moved = restaurant();
+  moved.my_orders = tool({
+    orders: [{ id: "ord_1", status: "scheduled", slot: { id: "sun-1300" } }],
   });
-  // A dish it has is removed, and one it lacks can still be added.
-  expect(
-    await demoChange(
-      "remove the edamame and add a matcha ice cream",
-      listed(),
-      key,
-    ),
-  ).toMatchObject({
-    call: "change_order",
-    args: {
-      add: [{ dish_id: "matcha-ice", quantity: 1 }],
-      remove: ["edamame"],
-    },
+  expect(await change("lantern.move-to-sunday", moved)).toEqual({
+    say: "Your order is already scheduled for Sunday 13:00–13:30, so there is nothing to move.",
   });
-  // An order that doesn't list its dishes can't say: the Company decides.
-  expect(
-    await demoChange("Remove the matcha ice cream", restaurant(), key),
-  ).toMatchObject({ call: "change_order", args: { remove: ["matcha-ice"] } });
-});
-
-it("asks instead of guessing a dish, a day or an order", async () => {
-  expect(await demoChange("change my order", restaurant(), key)).toHaveProperty(
-    "say",
-  );
-  expect(
-    await demoChange("move it to Monday", restaurant(), key),
-  ).toMatchObject({
-    say: expect.stringContaining("no delivery slot on Monday"),
+  // Already there, with a dish to add: only the dish is asked for.
+  expect(await change("lantern.matcha-and-sunday", moved)).toMatchObject({
+    args: { order_id: "ord_1", add: [{ dish_id: "matcha-ice", quantity: 1 }] },
   });
-  const none = restaurant();
-  none.my_orders = tool({ orders: [{ id: "old", status: "delivered" }] });
-  expect(await demoChange("add edamame", none, key)).toMatchObject({
+  const noSunday = restaurant();
+  noSunday.delivery_slots = tool({
+    slots: [{ id: "fri-1830", label: "Friday 18:30–19:00" }],
+  });
+  expect(await change("lantern.move-to-sunday", noSunday)).toEqual({
+    say: "There is no delivery slot on Sunday.",
+    next: ["lantern.slots"],
+  });
+  const noOrder = restaurant();
+  noOrder.my_orders = tool({ orders: [] });
+  expect(await change("lantern.add-matcha", noOrder)).toEqual({
     say: "There is no scheduled order to change.",
   });
+  expect(noOrder.change_order!.execute).not.toHaveBeenCalled();
 });
 
-it("transfers between the accounts the message names, in the direction it says", async () => {
-  expect(
-    await demoChange("Transfer $500 from checking to savings.", bank(), key),
-  ).toMatchObject({
+it("transfers and pays as the plan says, from the accounts it read", async () => {
+  expect(await change("harborline.transfer-500", bank())).toEqual({
     call: "transfer_between_accounts",
     args: {
       source_account_id: "acc_A100",
@@ -308,345 +171,134 @@ it("transfers between the accounts the message names, in the direction it says",
       amount_cents: 50000,
       idempotency_key: "key_fixture_0001",
     },
+    because:
+      "The demo read your accounts and asked to transfer $500.00 from Operating checking to Reserve savings.",
   });
-  expect(
-    await demoChange(
-      "I want to move $20.50 to checking from savings",
-      bank(),
-      key,
-    ),
-  ).toMatchObject({
-    args: {
-      source_account_id: "acc_A200",
-      destination_account_id: "acc_A100",
-      amount_cents: 2050,
-    },
-  });
-  // Thousands grouped with commas are one amount, not the digits before the comma.
-  expect(
-    await demoChange("Transfer $1,000 from checking to savings", bank(), key),
-  ).toMatchObject({ args: { amount_cents: 100000 } });
-  expect(
-    await demoChange(
-      "Transfer 2,500.75 dollars from checking to savings",
-      bank(),
-      key,
-    ),
-  ).toMatchObject({ args: { amount_cents: 250075 } });
-  // A number it can't read as one amount is never cut short.
-  for (const unclear of ["$1,00", "$1.234", "12,50 dollars"])
-    expect(
-      await demoChange(
-        `Transfer ${unclear} from checking to savings`,
-        bank(),
-        key,
-      ),
-    ).toMatchObject({ say: expect.stringContaining("How much?") });
-  // No amount, or one account: it asks.
-  expect(
-    await demoChange("transfer from checking to savings", bank(), key),
-  ).toMatchObject({ say: expect.stringContaining("How much?") });
-  expect(
-    await demoChange("transfer $5 to savings from savings", bank(), key),
-  ).toMatchObject({ say: expect.stringContaining("Name both accounts") });
-});
-
-it("pays a saved recipient, never one it wasn't shown", async () => {
-  expect(
-    await demoChange(
-      "Send Beacon Studio $125 for November design work.",
-      bank(),
-      key,
-    ),
-  ).toMatchObject({
+  expect(await change("harborline.beacon-125", bank())).toEqual({
     call: "request_payment",
     args: {
       source_account_id: "acc_A100",
       recipient_id: "rcp_1",
       amount_cents: 12500,
-      memo: "November design work",
+      memo: "the quarterly report",
       idempotency_key: "key_fixture_0001",
     },
+    because:
+      "The demo read your accounts and saved recipients, and asked to pay Beacon Studio LLC $125.00 from Operating checking.",
   });
-  expect(await demoChange("pay my landlord $900", bank(), key)).toMatchObject({
-    say: expect.stringContaining("Beacon Studio LLC"),
-  });
-  // An inactive recipient is neither matched (here on "old") nor offered.
-  for (const message of [
-    "pay my old landlord $900",
-    "Send Old Wharf Storage $50 for the unit",
-  ])
-    expect(await demoChange(message, bank(), key)).toEqual({
-      say: "Who should be paid? Your active saved recipients are Beacon Studio LLC.",
-    });
-});
-
-it("pays from the account the message names, not one a word of it resembles", async () => {
-  // As Robin's accounts at Harborline are named.
-  const robin = (): DemoTools => ({
-    ...bank(),
-    accounts: tool({
-      accounts: [
-        {
-          id: "acc_B100",
-          name: "Everyday checking",
-          type: "checking",
-          status: "active",
-        },
-        {
-          id: "acc_B200",
-          name: "Rainy day savings",
-          type: "savings",
-          status: "active",
-        },
-      ],
-    }),
-    recipients: tool({
-      recipients: [{ id: "rcp_3", name: "Morrow Workshop", status: "active" }],
-    }),
-  });
-  const source = async (message: string) =>
-    (
-      (await demoChange(message, robin(), key)) as {
-        args?: { source_account_id?: string };
-      }
-    ).args?.source_account_id;
-  // "Day" is in Friday and today, and is no account's name on its own; what
-  // the payment is for is its memo, where a word of a name ("rainy") or the
-  // default account itself is no reason to ask.
-  for (const message of [
-    "Pay Morrow Workshop $120 for Friday's class",
-    "Pay Morrow Workshop $120 today",
-    "Send Morrow Workshop $120 a day early",
-    "Pay Morrow Workshop $120 for a rainy day",
-    "Pay Morrow Workshop $120 for checking the kiln",
-  ])
-    expect(await source(message), message).toBe("acc_B100");
-  // Named before the memo, or in it after a word that says it pays.
-  for (const message of [
-    "Pay Morrow Workshop $120 from savings",
-    "Pay Morrow Workshop $120 from my rainy day savings for Friday's class",
-    "Pay Morrow Workshop $120 for Friday's class from savings",
-    "Pay Morrow Workshop $120 for rent using my savings",
-    "Pay Morrow Workshop $120 for rent out of savings",
-    "Pay Morrow Workshop $120 for rent with my rainy day savings",
-  ])
-    expect(await source(message), message).toBe("acc_B200");
-  // Named outright in the memo and nothing says it pays: the demo asks, and
-  // the answer it asks for settles it either way.
-  for (const message of [
-    "Pay Morrow Workshop $120 for savings advice",
-    "Pay Morrow Workshop $120 for rent, savings account",
-    "Pay Morrow Workshop $120 for the rainy-day savings talk",
-  ])
-    expect(await demoChange(message, robin(), key), message).toEqual({
-      say: "Which account should pay, Everyday checking or Rainy day savings? The message mentions Rainy day savings only in what the payment is for, and the demo doesn't guess. It didn't ask the bank for the payment; say it again with “from Everyday checking” or “from Rainy day savings”.",
-    });
-  expect(
-    await source(
-      "Pay Morrow Workshop $120 for savings advice from Everyday checking",
-    ),
-  ).toBe("acc_B100");
-  expect(
-    await source(
-      "Pay Morrow Workshop $120 from Rainy day savings for savings advice",
-    ),
-  ).toBe("acc_B200");
-  // A transfer names its accounts the same way.
-  expect(
-    await demoChange("Move $50 today from savings to checking", robin(), key),
-  ).toMatchObject({
-    args: { source_account_id: "acc_B200", destination_account_id: "acc_B100" },
+  expect(await change("harborline.beacon-900", bank())).toMatchObject({
+    args: { recipient_id: "rcp_1", memo: "Payment asked for in the demo" },
   });
 });
 
-it("keeps a payment or transfer within what the bank's tools take", async () => {
-  // As Harborline describes them: up to $10,000.00, a memo of 1 to 120 characters.
-  const described = () => {
-    const tools = bank();
-    const amount_cents = { type: "integer", minimum: 1, maximum: 1000000 };
-    tools.transfer_between_accounts!.schema = { properties: { amount_cents } };
-    tools.request_payment!.schema = {
-      properties: {
-        amount_cents,
-        memo: { type: "string", minLength: 1, maxLength: 120 },
-      },
-    };
-    return tools;
+it("asks who to pay, with a button for each active recipient it has an example for", async () => {
+  const tools = bank();
+  expect(await change("harborline.old-landlord", tools)).toEqual({
+    say: "Who should be paid? Your active saved recipients are Beacon Studio LLC and Fernwick Power & Light.",
+    next: ["harborline.beacon-900"],
+  });
+  expect(tools.request_payment!.execute).not.toHaveBeenCalled();
+  // Robin has no Beacon Studio: no button, only the question.
+  const robin = bank();
+  robin.recipients = tool({
+    recipients: [{ id: "rcp_9", name: "Morrow Workshop", status: "active" }],
+  });
+  expect(await change("harborline.old-landlord", robin)).toEqual({
+    say: "Who should be paid? Your active saved recipients are Morrow Workshop.",
+    next: [],
+  });
+});
+
+it("keeps a transfer within what the bank takes, and offers ones that are", async () => {
+  const tools = bank();
+  tools.transfer_between_accounts!.schema = {
+    properties: { amount_cents: { type: "integer", maximum: 250000 } },
   };
-  const tools = described();
-  for (const message of [
-    "Transfer $20000 from checking to savings",
-    "Send Beacon Studio $20,000 for the retainer",
-  ])
-    expect(await demoChange(message, tools, key)).toEqual({
-      say: "$20000.00 is more than this bank takes in one request: $10000.00 at most. The demo didn't ask the bank for it; ask for a smaller amount.",
-    });
-  expect(
-    await demoChange("Transfer $10,000 from checking to savings", tools, key),
-  ).toMatchObject({ args: { amount_cents: 1000000 } });
-  // A memo of nothing but punctuation is no memo: the demo's own stands in.
-  expect(
-    await demoChange("Pay Beacon Studio $125 for .", tools, key),
-  ).toMatchObject({ args: { memo: "Payment asked for in the demo" } });
-  expect(
-    await demoChange("Pay Beacon Studio $125 for   ", bank(), key),
-  ).toMatchObject({ args: { memo: "Payment asked for in the demo" } });
+  expect(await change("harborline.transfer-3000", tools)).toEqual({
+    say: "$3000.00 is more than this bank takes in one request: $2500.00 at most. The demo didn't ask the bank for it.",
+    next: ["harborline.transfer-500", "harborline.transfer-1000"],
+  });
+  tools.transfer_between_accounts!.schema = {
+    properties: { amount_cents: { type: "integer", maximum: 60000 } },
+  };
+  expect(await change("harborline.transfer-3000", tools)).toMatchObject({
+    next: ["harborline.transfer-500"],
+  });
+  // Nothing was read to say so, and nothing was asked for.
+  expect(tools.accounts!.execute).not.toHaveBeenCalled();
+  expect(tools.transfer_between_accounts!.execute).not.toHaveBeenCalled();
 });
 
-it("accepts the upgrade offer on the flight named, and adds bags", async () => {
-  expect(
-    await demoChange("Upgrade my NA 118 flight to Business.", airline(), key),
-  ).toMatchObject({
+it("accepts an upgrade and adds a bag on the flights that are booked", async () => {
+  expect(await change("northwind.upgrade", airline())).toMatchObject({
     call: "accept_upgrade",
-    args: { booking_reference: "NW7K2P", offer_id: "upg_elena_1" },
+    args: { booking_reference: "NW7K2P", offer_id: "upg_1" },
+    because: expect.stringContaining("upgrade offer on NA 118"),
   });
-  expect(await demoChange("upgrade NA 402", airline(), key)).toMatchObject({
-    say: expect.stringContaining("no upgrade offer on NA 402"),
+  expect(await change("northwind.upgrade-na999", airline())).toEqual({
+    say: "NA 999 isn't in your bookings. Your flights are NA 402 and NA 118.",
   });
-  expect(
-    await demoChange("add 2 bags to NA 402", airline(), key),
-  ).toMatchObject({
+  expect(await change("northwind.bag-na402", airline())).toMatchObject({
     call: "add_baggage",
-    args: {
-      booking_reference: "NW7K2P",
-      flight_id: "flt_na402",
-      additional_pieces: 2,
-    },
+    args: { flight_id: "flt_na402", additional_pieces: 1 },
   });
-  // The number beside "bag", not a date or a time elsewhere in the message.
-  expect(
-    await demoChange("add a bag to NA 402 on May 5", airline(), key),
-  ).toMatchObject({ args: { flight_id: "flt_na402", additional_pieces: 1 } });
-  expect(
-    await demoChange("add two more checked bags to NA 118", airline(), key),
-  ).toMatchObject({ args: { flight_id: "flt_na118", additional_pieces: 2 } });
-  expect(await demoChange("add 3 bags to NA 402", airline(), key)).toEqual({
+  expect(await change("northwind.three-bags", airline())).toEqual({
     say: "The demo adds 1 or 2 checked bags at a time; you asked for 3.",
   });
 });
 
-it("upgrades the flight with an offer when the request names none, for each passenger", async () => {
-  // The playground's suggestion, which fits Elena and Robin alike.
-  const ask = "Upgrade my flight to Business.";
-  expect(await demoChange(ask, airline(), key)).toMatchObject({
-    call: "accept_upgrade",
-    args: { booking_reference: "NW7K2P", offer_id: "upg_elena_1" },
-    because: expect.stringContaining("upgrade offer on NA 118"),
-  });
-  const robin: DemoTools = {
-    ...airline(),
-    upcoming_trips: tool({
-      trips: [
-        {
-          booking_reference: "NW4D8R",
-          itinerary: [{ id: "flt_na274", flight_number: "NA 274" }],
-          upgrade_offer: { id: "upg_robin_1", flight_id: "flt_na274" },
-        },
-      ],
-    }),
-  };
-  expect(await demoChange(ask, robin, key)).toMatchObject({
-    args: { booking_reference: "NW4D8R", offer_id: "upg_robin_1" },
-    because: expect.stringContaining("upgrade offer on NA 274"),
-  });
-});
-
-it("takes a flight number only from the flights that are booked", async () => {
-  // "to 118" and "my 13" have the shape of a flight number and are not one.
-  expect(await demoChange("add 2 bags to 118", airline(), key)).toMatchObject({
-    call: "add_baggage",
-    args: { flight_id: "flt_na118", additional_pieces: 2 },
-  });
-  expect(
-    await demoChange("upgrade my 13:10 flight", airline(), key),
-  ).toMatchObject({
-    call: "accept_upgrade",
-    args: { offer_id: "upg_elena_1" },
-  });
-  expect(
-    await demoChange("Upgrade me on na118 to Business", airline(), key),
-  ).toMatchObject({ call: "accept_upgrade" });
-  // A date is not a flight: with two flights and none named, it asks which.
-  expect(
-    await demoChange("Add a bag to my flight on 18 May", airline(), key),
-  ).toEqual({
-    say: "Which flight should the bag go on? Your flights are NA 402 and NA 118. For example: “Add a bag to NA 402.”",
-  });
-  // With one flight there is nothing to ask.
-  const one = airline();
-  one.upcoming_trips = tool({
-    trips: [
-      {
-        booking_reference: "NW1ONE",
-        itinerary: [{ id: "flt_na402", flight_number: "NA 402" }],
-        upgrade_offer: null,
-      },
-    ],
-  });
-  expect(
-    await demoChange("Add a bag to my flight on 18 May", one, key),
-  ).toMatchObject({ args: { flight_id: "flt_na402", additional_pieces: 1 } });
-  // A flight of the same airline that isn't booked is named, and refused.
-  for (const message of ["upgrade NA 999", "add a bag to NA 999"])
-    expect(await demoChange(message, airline(), key)).toEqual({
-      say: "NA 999 isn't in your bookings. Your flights are NA 402 and NA 118.",
+it("asks which flight a bag goes on, with a button for each booked one", async () => {
+  for (const id of ["northwind.add-bag", "northwind.bag-18-may"])
+    expect(await change(id, airline())).toEqual({
+      say: "Which flight should the bag go on? Your flights are NA 402 and NA 118.",
+      next: ["northwind.bag-na402", "northwind.bag-na118"],
     });
-});
-
-it("answers a question about a change by reading, never by asking for the change", async () => {
-  const called = async (message: string, tools: DemoTools) => {
-    expect(demoChangeKind(message, tools)).toBeUndefined();
-    expect(await demoChange(message, tools, key)).toBeUndefined();
-    // Not even the account is read on the way to deciding.
-    for (const each of Object.values(tools))
-      expect(each!.execute).not.toHaveBeenCalled();
-  };
-  await called("Is there an upgrade available on my trip?", airline());
-  await called("What upgrades do I have", airline());
-  await called("How much is an extra bag?", airline());
-  await called("An upgrade on NA 118?", airline());
-  await called("Did you remove the edamame?", restaurant());
-  await called("Which day can I move my order to?", restaurant());
-  await called("How do I transfer $500 to savings?", bank());
-  // Asking the demo to do it is still a request, with or without "?".
-  expect(
-    await demoChange("Can you upgrade my NA 118 flight?", airline(), key),
-  ).toMatchObject({ call: "accept_upgrade" });
-  expect(
-    await demoChange("Could I add a bag to NA 402?", airline(), key),
-  ).toMatchObject({ call: "add_baggage" });
-  expect(
-    await demoChange("Please move my order to Sunday?", restaurant(), key),
-  ).toMatchObject({ call: "change_order" });
+  // Each button runs its own plan.
+  expect(await change("northwind.bag-na118", airline())).toMatchObject({
+    args: { flight_id: "flt_na118" },
+  });
+  // One flight booked: it goes there, with no question.
+  const robin = airline([{ id: "flt_na274", flight_number: "NA 274" }]);
+  expect(await change("northwind.add-bag", robin)).toMatchObject({
+    args: { flight_id: "flt_na274", additional_pieces: 1 },
+  });
+  // Booked flights the demo has no example for get no button.
+  const other = airline([
+    { id: "flt_a", flight_number: "NA 274" },
+    { id: "flt_b", flight_number: "NA 118" },
+  ]);
+  expect(await change("northwind.add-bag", other)).toMatchObject({
+    next: ["northwind.bag-na118"],
+  });
 });
 
 it("says so when the account can't be read, instead of planning from nothing", async () => {
-  // Signed in without recipients:read, the read is answered with an error.
-  const unread = bank();
-  unread.recipients = tool({ error: "insufficient_scope" });
-  const plan = await demoChange("Send Beacon Studio $5", unread, key);
-  expect(plan).toMatchObject({
-    say: expect.stringContaining("couldn't read your account"),
-  });
-  expect((plan as { say: string }).say).not.toContain("recipients are none");
-  expect(unread.request_payment!.execute).not.toHaveBeenCalled();
-  for (const [tools, name, message] of [
-    [bank(), "accounts", "Transfer $500 from checking to savings"],
-    [restaurant(), "menu", "add edamame"],
-    [restaurant(), "my_orders", "add edamame"],
-    [restaurant(), "delivery_slots", "move my order to Sunday"],
-    [airline(), "upcoming_trips", "add a bag to NA 402"],
+  for (const [tools, name, id] of [
+    [bank(), "recipients", "harborline.beacon-125"],
+    [bank(), "accounts", "harborline.transfer-500"],
+    [restaurant(), "menu", "lantern.add-matcha"],
+    [restaurant(), "my_orders", "lantern.add-matcha"],
+    [restaurant(), "delivery_slots", "lantern.move-to-sunday"],
+    [airline(), "upcoming_trips", "northwind.bag-na402"],
   ] as const) {
     tools[name] = tool({ error: "insufficient_scope" });
-    expect(await demoChange(message, tools, key)).toMatchObject({
-      say: expect.stringContaining("It didn't ask the Company for the change."),
+    expect(await change(id, tools)).toEqual({
+      say: "The demo couldn't read your account to prepare this change: your access to this Company doesn't include the permission it needs. It didn't ask the Company for the change. Sign in again and keep every permission ticked on the Company's consent page.",
     });
   }
 });
 
+it("prepares a change only with the tools of its kind", async () => {
+  expect(demoChangeKind(plan("lantern.add-matcha"), restaurant())).toBe(
+    "order",
+  );
+  expect(demoChangeKind(plan("lantern.add-matcha"), bank())).toBeUndefined();
+  expect(demoChangeKind(plan("lantern.menu"), restaurant())).toBeUndefined();
+  expect(await change("northwind.upgrade", bank())).toBeUndefined();
+});
+
 it("never says a change is held for approval when it wasn't sent", () => {
-  const plan = {
+  const prepared = {
     call: "transfer_between_accounts",
     args: {},
     because: "The demo read your accounts and asked to transfer $500.00.",
@@ -654,7 +306,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
   const show = vi.fn((answer: unknown) => JSON.stringify(answer, null, 2));
   // Signed in to read only: the request stops before the Company.
   const refused = demoChangeReply(
-    plan,
+    prepared,
     {
       error: "insufficient_scope",
       instruction: "Ask the user to choose Request change permission.",
@@ -671,7 +323,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
   expect(refused).not.toContain("Ask the user");
   // Sent and held: the Company's answer, and what happens next.
   const held = demoChangeReply(
-    plan,
+    prepared,
     { status: "approval_required", operation_id: "op_1" },
     show,
   );
@@ -681,7 +333,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
   // Asked for again while its approval's outcome is unknown (Operations v3
   // §7): the card offers only Retry, so there is no Approve to click.
   const unknown = demoChangeReply(
-    plan,
+    prepared,
     { status: "outcome_unknown", operation_id: "op_1" },
     readable,
   );
@@ -693,7 +345,7 @@ it("never says a change is held for approval when it wasn't sent", () => {
 });
 
 it("says Iris approved the change once the standing instruction did, not that it is held", () => {
-  const plan = {
+  const prepared = {
     call: "change_order",
     args: {},
     because:
@@ -701,7 +353,7 @@ it("says Iris approved the change once the standing instruction did, not that it
   };
   const summary = "Change order ord_LNB1001. New total USD 43.00.";
   const result = { status: "approval_required", operation_id: "op_1", summary };
-  const text = demoChangeReply(plan, result, readable);
+  const text = demoChangeReply(prepared, result, readable);
   const data = JSON.stringify(result);
   const waits =
     "The Company holds the change until you approve it. For natural-language reasoning, select a model.";
@@ -714,10 +366,8 @@ it("says Iris approved the change once the standing instruction did, not that it
   const now = demoChangeReplyNow(text, data, approved);
   expect(approved).toHaveBeenCalledWith("op_1");
   expect(now).toBe(
-    `${plan.because}\n\nThe company answered:\n\nThe company held this change until it was approved:\n${summary}\n\nIris approved this change on your standing instruction, so there is nothing for you to approve. For natural-language reasoning, select a model.`,
+    `${prepared.because}\n\nThe company answered:\n\nThe company held this change until it was approved:\n${summary}\n\nIris approved this change on your standing instruction, so there is nothing for you to approve. For natural-language reasoning, select a model.`,
   );
-  expect(now).not.toContain("holds the change");
-  expect(now).not.toContain("until you approve it");
   // An answer stored before it was reworded is read the same way.
   const stored = text.replace(
     "The Company holds the change until you approve it.",
@@ -729,7 +379,7 @@ it("says Iris approved the change once the standing instruction did, not that it
   // Only the demo's own sentences change, never the same words in a
   // Company's summary.
   const quoting = demoChangeReply(
-    plan,
+    prepared,
     {
       ...result,
       summary: "The Company holds a change until you click Approve. Really.",
@@ -746,45 +396,4 @@ it("says Iris approved the change once the standing instruction did, not that it
   expect(demoChangeReplyNow("Your orders: none.", data, () => true)).toBe(
     "Your orders: none.",
   );
-});
-
-it("leaves reading questions and unknown Companies to the other rules", async () => {
-  expect(await demoChange("my orders", restaurant(), key)).toBeUndefined();
-  expect(await demoChange("my account balances", bank(), key)).toBeUndefined();
-  expect(await demoChange("my upcoming trips", airline(), key)).toBeUndefined();
-  // Juniper's tools have other names: its own rules handle it.
-  expect(
-    await demoChange(
-      "move my recurring delivery to Saturday",
-      { propose_delivery_change: tool({}), my_deliveries: tool({}) },
-      key,
-    ),
-  ).toBeUndefined();
-});
-
-it("reads the words of its examples for the agent or for feedback", async () => {
-  const company = (tools: DemoTools): DemoTools => ({
-    ...tools,
-    company_agent_send: tool({}),
-    report_unsupported_task: tool({}),
-  });
-  // Learn's examples at Lantern.
-  expect(demoAside("customer service", company(restaurant()))).toBe("agent");
-  expect(
-    demoAside(
-      "I would like to talk to someone at Lantern.",
-      company(restaurant()),
-    ),
-  ).toBe("agent");
-  expect(
-    demoAside("Pay for my order with a gift card.", company(restaurant())),
-  ).toBe("feedback");
-  // A payment's memo is a memo: Moving money's example is a payment.
-  const payment = "Send Beacon Studio $125 for the quarterly report.";
-  expect(demoAside(payment, company(bank()))).toBeUndefined();
-  expect(await demoChange(payment, company(bank()), key)).toMatchObject({
-    call: "request_payment",
-  });
-  // A Company with neither is asked for neither.
-  expect(demoAside("customer service", bank())).toBeUndefined();
 });

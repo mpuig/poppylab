@@ -333,7 +333,8 @@ function buildSchemas(): Record<string, Schema> {
               remove: "Origin URL of the connected Company to remove for it.",
             },
           },
-          message: "Sends a scripted prompt text as the user's turn.",
+          message:
+            "Sends one of demo mode's scripted examples, by its exact words, as the user's turn: the guided reply's choices and a demo answer's follow-ups carry it, and the example's own plan runs. Words that are no example are refused (400).",
           approve: "Approves the referenced proposal.",
           decline: "Declines the referenced proposal.",
           wait: "Leaves the referenced proposal waiting, at that revision: the answer to the agent asking whether to withdraw it. Nothing is decided or sent.",
@@ -738,7 +739,7 @@ function buildSchemas(): Record<string, Schema> {
         "Selects which model handles a turn. Defaults to `demo` when omitted.",
       properties: {
         provider:
-          "Model backend: `demo` (scripted examples, no LLM), `free` (deployment's Workers AI model), or bring-your-own-key (`openai-compatible`, `anthropic`).",
+          "Model backend: `demo` (scripted examples only, no LLM: a message that has an example's exact words runs its plan, and any other text, whichever `company` is given, gets the agent's guided reply with the examples as `message` choices and is sent to no Company), `free` (deployment's Workers AI model), or bring-your-own-key (`openai-compatible`, `anthropic`).",
         apiKey:
           "Provider API key for `openai-compatible` or `anthropic`. Sent per request and never stored.",
         model: "Optional model identifier for bring-your-own-key providers.",
@@ -1350,7 +1351,7 @@ export function openApiDocument() {
           operationId: "sendMessage",
           summary: "Send a message",
           description:
-            "Submits a user message and runs one agent turn. If `company` is omitted in a multi-company conversation, the agent routes automatically or replies with disambiguation `choices`. A turn asks at most three Companies. When the model chose one and the request's words fit only another, the agent asks first whether to look there too (a `together` choice).",
+            "Submits a user message and runs one agent turn. If `company` is omitted in a multi-company conversation, the agent routes automatically or replies with disambiguation `choices`. In demo mode only a scripted example's exact words run, and any other text gets the guided reply. A turn asks at most three Companies. When the model chose one and the request's words fit only another, the agent asks first whether to look there too (a `together` choice).",
           parameters: pathParameters(
             conversationOperations.sendMessage.parameters,
             { id: "Conversation ID." },

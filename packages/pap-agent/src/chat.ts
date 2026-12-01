@@ -28,7 +28,8 @@ import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
-import { demoReply } from "./chat-demo";
+import { demoGuided, demoKey, demoReply } from "./chat-demo";
+import { demoExampleAt } from "./demo-examples";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
 import {
@@ -44,7 +45,12 @@ import {
   newCompaniesUse,
   type CompaniesUse,
 } from "./companies-tool";
-import { answerLabel, answers, typedAnswer } from "./company-commands";
+import {
+  answerLabel,
+  answers,
+  typedAnswer,
+  type Choice,
+} from "./company-commands";
 import { connectCommand } from "./connect-command";
 import {
   companyRef,
@@ -117,6 +123,7 @@ import {
   beginTurn,
   endTurn,
   forgetLostAccount,
+  offerChoices,
   recordAsked,
   recordDirect,
   recordOwn,
@@ -419,9 +426,12 @@ async function reply(
     // What the User typed, and nothing else, says the language the agent's
     // own lines are in: never a button's label, a Company's words or a
     // model's answer. Before the label, which is in that language.
-    const latest = pressed
-      ? undefined
-      : noteLanguage(run, ownWords(run, request.written, catalog));
+    // A demo example's button sends the example's own words, which are
+    // the demo's, not the User's.
+    const latest =
+      pressed || request.example
+        ? undefined
+        : noteLanguage(run, ownWords(run, request.written, catalog));
     const message = pressed
       ? answerLabel(run, pressed, catalog)
       : request.written;
@@ -557,6 +567,15 @@ async function reply(
     }
     const connection = scope.connection;
     if (!connection) throw new Error("No connection for the turn");
+    // Demo mode runs the plan of the example the message is, at this
+    // Company, and reads nothing else of it: any other message is
+    // answered with the examples to try, and nothing is sent.
+    const example =
+      turn.provider === "demo" && !direct
+        ? demoExampleAt(turn.asked, demoKey(turn, connection))
+        : undefined;
+    if (turn.provider === "demo" && !direct && (!example || turn.also.length))
+      return demoGuided(turn);
     // A newer request here takes the place of one that waited for a
     // sign-in; this one is kept if it stops for one too.
     delete connection.resume;
@@ -599,13 +618,15 @@ async function reply(
       raw,
       read,
       forgot,
+      choices,
     }: {
       text: string;
       raw: unknown;
       read?: Read;
       forgot?: Forgot;
-    } = turn.provider === "demo"
-      ? await demoReply(turn, connection, tools)
+      choices?: Choice[];
+    } = example
+      ? await demoReply(connection, tools, example)
       : await modelReply(
           turn,
           connection,
@@ -664,6 +685,8 @@ async function reply(
         typed: turn.typed,
         told,
       });
+    // The examples the demo's answer offers next, kept with it for a reload.
+    if (choices?.length) offerChoices(run, text, choices);
     boundHistory(run);
     // The model forgot what came before at the User's word: this turn too.
     if (forgot) keepForgotten(turn, forgot);
@@ -683,6 +706,8 @@ async function reply(
         // The conversation's language, for the page's own lines in it.
         language: languageOf(run),
         ...(question ? { question } : {}),
+        // Offered while the demo's answer is the last thing said.
+        ...(choices?.length && !question ? { choices } : {}),
         ...(exact !== undefined ? { data: exact } : {}),
         trace,
         // A Company the model connected has its own lines, under its name.

@@ -1,12 +1,12 @@
 /**
- * Protocol demo (no model) with Use FDX on: a request to read balances,
- * transactions or statements goes to the native FDX-shaped tools
- * (`poppylab.dev/fdx` v1)
- * instead of the Company's own API. They exist only with Use FDX on, so the
- * tools decide, never the Company's name. The demo invents no account id: it
- * lists the accounts the User shared, then reads each one's transactions or
- * statements. A statement's PDF is the User's to download from the account
- * row; no tool's answer carries its bytes.
+ * Protocol demo (no model) with Use FDX on: an example whose plan reads
+ * balances or transactions (`fdx` in `demo-examples.ts`) goes to the
+ * native FDX-shaped tools (`poppylab.dev/fdx` v1) instead of the Company's
+ * own API. They exist only with Use FDX on, so the tools decide, never the
+ * Company's name. The demo invents no account id: it lists the accounts
+ * the User shared, then reads each one's transactions or statements. A
+ * statement's PDF is the User's to download from the account row; no
+ * tool's answer carries its bytes.
  */
 type Tool = { execute: (input?: Record<string, unknown>) => Promise<unknown> };
 export type FdxDemoTools = Record<string, Tool | undefined>;
@@ -15,23 +15,13 @@ export type FdxDemoRead = "balances" | "transactions" | "statements";
 /** Accounts whose transactions one demo answer reads. */
 const ACCOUNTS = 3;
 
-/** Which read the message asks for, if the FDX-shaped tools can answer it. */
-export function demoFdxRead(
-  message: string,
-  tools: FdxDemoTools,
-): FdxDemoRead | undefined {
-  if (!tools.fdx_list_accounts) return undefined;
-  const lowered = message.toLowerCase();
-  if (tools.fdx_list_statements && /statement|extracto/.test(lowered))
-    return "statements";
-  if (
-    tools.fdx_list_transactions &&
-    /transaction|movimiento|movements|transacci/.test(lowered)
-  )
-    return "transactions";
-  if (/balance|saldo/.test(lowered)) return "balances";
-  return undefined;
-}
+/** Whether the FDX-shaped tools can do this read. */
+export const fdxReads = (kind: FdxDemoRead, tools: FdxDemoTools) =>
+  !!tools.fdx_list_accounts &&
+  (kind === "balances" ||
+    !!(kind === "transactions"
+      ? tools.fdx_list_transactions
+      : tools.fdx_list_statements));
 
 const refused = (value: unknown) =>
   !!value &&

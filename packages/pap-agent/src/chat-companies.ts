@@ -26,7 +26,8 @@ import {
   originOf,
 } from "./connections";
 import type { Nameable } from "./company-names";
-import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
+import { demoGuided } from "./chat-demo";
+import { demoExamplesFor } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
 import { modelProvider } from "./free-model";
 import { catalogKeys, nameable } from "./company-catalog";
@@ -339,45 +340,51 @@ export async function chooseCompany(
   // The Company the page had chosen may be the one just removed.
   const chose =
     hint !== undefined && connectionAt(run, hint) ? hint : undefined;
-  // Demo mode runs its scripted examples and nothing else: a message
-  // that is none, for no Company the User chose, is answered by Iris
-  // with the examples to try, and nothing is sent.
-  const keys = run.connections.flatMap((c) => {
-    const listed = catalog.find((l) => originOf(l) === originOf(c));
-    return listed?.key ? [listed.key] : [];
-  });
-  // Only the examples of Companies the catalog offers: with none, demo
-  // mode says it has nothing to run here.
-  const offered = catalogKeys(catalog);
+  // Demo mode runs its scripted examples and nothing else: a message is
+  // one only when it has an example's own words, and its Company is the
+  // example's; nothing else of the message is read. Any other message,
+  // whichever Company the User chose, is answered by Iris with the
+  // examples to try, and nothing is sent.
+  const keyOf = (c: { url: string }) =>
+    catalog.find((l) => originOf(l) === originOf(c))?.key;
+  const keys = run.connections.flatMap((c) => keyOf(c) ?? []);
+  const chosen = chose === undefined ? undefined : keyOf({ url: chose });
   const examples =
-    provider === "demo" && chose === undefined
-      ? demoExamplesFor(asked, offered)
+    provider === "demo"
+      ? demoExamplesFor(asked, catalogKeys(catalog)).filter(
+          (e) =>
+            chose === undefined ||
+            (chosen !== undefined &&
+              (e.company === chosen || e.with === chosen)),
+        )
       : [];
+  if (provider === "demo" && !examples.length) return demoGuided(turn);
   // The same words can be an example at several Companies ("my
-  // orders"): the connected one is meant. With several connected,
-  // the example names none and the turn is worked out as any other;
-  // with none, the first is connected.
-  const connected = examples.filter((e) =>
-    keys.some((key) => key === e.company),
-  );
-  const example =
-    connected.length === 1
-      ? connected[0]
-      : connected.length
-        ? undefined
-        : examples[0];
-  if (provider === "demo" && chose === undefined && !examples.length) {
-    const guided = demoGuidedReply(keys, offered);
-    recordOwn(run, undefined, asked, guided.text, false, typed !== null);
-    boundHistory(run);
+  // orders"): the connected one is meant, and with several connected
+  // Iris asks which; with none, the first is connected.
+  const connected = examples.filter((e) => keys.includes(e.company));
+  if (connected.length > 1) {
+    const names = connected.map(
+      (e) => catalog.find((c) => c.key === e.company)!.name,
+    );
+    const words = say(languageOf(run), "isItFor", {
+      names,
+      why: names.length > 2 ? "each" : "both",
+    });
+    run.waiting = asked;
+    recordOwn(run, undefined, asked, words, false, typed !== null);
     return own(
-      guided.text,
-      guided.choices.map((c) => ({
-        label: c.label,
-        answer: { message: c.message },
-      })),
+      words,
+      connected.map((e) =>
+        choice(
+          run,
+          { company: originOf(catalog.find((c) => c.key === e.company)!) },
+          catalog,
+        ),
+      ),
     );
   }
+  const example = connected[0] ?? examples[0];
   // An example across two Companies needs both in the conversation.
   // Iris connects neither by itself: it says what is missing, with a
   // button for each to connect, or to make room for it.
@@ -414,21 +421,38 @@ export async function chooseCompany(
         : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
     );
   }
+  if (example) {
+    // The example's own Company: connected, or connected for it as
+    // "connect with" it does, with the example asked there. Only a page
+    // that shows several Companies can show another.
+    const company = catalog.find((c) => c.key === example.company)!;
+    const at = connectionAt(run, company.url);
+    if (at) {
+      scope.connection = at;
+      return undefined;
+    }
+    if (body.companies !== true) return demoGuided(turn);
+    scope.stage = "connect";
+    return performed(
+      await connectFor(
+        run,
+        company,
+        asked,
+        [...allowedLocalOrigins()],
+        catalog,
+      ),
+    );
+  }
   const route = await turnConnection(run, asked, chose, {
     // Only a page that shows several Companies can show another.
     ...(body.companies === true ? { catalog } : {}),
-    ...(example ? { example: example.company } : {}),
-    ...(provider !== "demo"
-      ? {
-          ask: (question) =>
-            askModel(
-              modelProvider(provider),
-              question,
-              turn.modelConfig,
-              ROUTING_ASK,
-            ),
-        }
-      : {}),
+    ask: (question) =>
+      askModel(
+        modelProvider(provider),
+        question,
+        turn.modelConfig,
+        ROUTING_ASK,
+      ),
   });
   // About no Company (a greeting, a note to keep, a request to forget):
   // the model answers with Iris's own tools, before any "which Company?".
