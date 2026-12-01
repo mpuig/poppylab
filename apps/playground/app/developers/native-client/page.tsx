@@ -261,7 +261,12 @@ request.userVerificationPreference = .required`)}
               the person&apos;s own key; <code>free</code>, the lab&apos;s free
               model, takes a Cloudflare Turnstile token made on poppylab.dev for
               the action <code>chat</code>, and without a good one the turn runs
-              in demo mode and says why.
+              in demo mode and says why. Send the device&apos;s locale as{" "}
+              <code>language</code> (
+              <code>Locale.current.identifier(.bcp47)</code>,
+              &quot;es-ES&quot;): the agent&apos;s own lines use it until the
+              conversation has a language of its own, which the agent reads from
+              the person&apos;s messages.
             </p>
             {example("sendMessage")}
             <p>
@@ -322,11 +327,15 @@ request.userVerificationPreference = .required`)}
               Company&apos;s.
             </p>
             <p>
-              Each <code>spoken</code> is in the conversation&apos;s language,
-              with its amounts in words as that language says them
-              (&quot;12.345,00 USD&quot; is &quot;12.345 dólares&quot;), so give
-              the synthesizer a voice for that language. A sentence never ends
-              inside a number: an amount, a time or a date is said whole.
+              Each <code>spoken</code> is in the language of its message, with
+              its amounts in words as that language says them (&quot;12.345,00
+              USD&quot; is &quot;12.345 dólares&quot;): the agent&apos;s own
+              lines in the conversation&apos;s, and the model&apos;s answer in
+              the one the agent read the person&apos;s message as. A message in
+              another language keeps its amounts as written. Give the
+              synthesizer a voice for the conversation&apos;s language. A
+              sentence never ends inside a number: an amount, a time or a date
+              is said whole.
             </p>
             {swift(`var request = URLRequest(url: messagesURL)
 request.httpMethod = "POST"
@@ -549,6 +558,26 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              1 December 2026: {ref("sendMessage", "sendMessage")} and{" "}
+              {ref("answerChoice", "answerChoice")} take an optional{" "}
+              <code>language</code>, the device&apos;s locale as a BCP 47 tag
+              (at most 35 characters; another shape is refused with 400{" "}
+              <code>invalid_request</code>). It is a hint for the agent&apos;s
+              own lines while the conversation has no language yet. With a model
+              selected, each typed message is now read once by that model before
+              the turn, for its language and for a few things the agent does
+              itself: forgetting what came before, trying a failed request
+              again, an outcome the person asks or reports, a plain thanks. A
+              message that asks to forget is no longer recognised by its words
+              with no model: with no model, nothing is forgotten. An outcome
+              typed in words is recorded through the model, and only when the
+              person&apos;s own message reports it; the card&apos;s buttons and{" "}
+              {ref("decideProposal", "decideProposal")} are unchanged. A model
+              answer&apos;s <code>spoken</code> keeps amounts as written when
+              the message is in a language other than English, Spanish, Catalan
+              or French. The shapes are otherwise unchanged.
+            </p>
             <p>
               30 November 2026, newest: the agent no longer declines a proposal
               because a model read the person&apos;s message as wanting that. It
