@@ -1,6 +1,6 @@
 /**
  * The Companies this deployment offers: the ones the User may name before
- * any is connected ("connect with the bank"), that a request can be routed
+ * any is connected ("connect with Lantern"), that a request can be routed
  * to before it is connected, and that "which companies can you connect?"
  * lists. The catalog is configuration (`companies` in
  * `configureAgentRuntime`), as the agent's name is: the playground passes
@@ -27,15 +27,16 @@ export type CompanyCatalogEntry = {
   /** Its name, as the agent says it and the User may type it. */
   name: string;
   /**
-   * Plain words a person may use for it instead of its name, in any of
-   * the agent's languages: "bank", "banco", "banque". Two Companies may
-   * share one ("bank" for two banks): a request that names it then makes
-   * the agent ask which of them the User means.
+   * Plain words for the kind of company it is, in any of the agent's
+   * languages: "bank", "banco", "banque". The routing question is told
+   * them as the deployment's own description of it (`routing.ts`): no
+   * code matches them against the User's words.
    */
   words?: readonly string[] | undefined;
   /**
-   * The kinds of task it is for, in English ("balance", "transfer"): a
-   * request is matched against them before the Company is connected.
+   * The kinds of task it is for, in English ("balance", "transfer"): the
+   * routing question is told them, with its name and kind, before the
+   * Company is connected.
    */
   topics?: readonly string[] | undefined;
   /** The kind of task it is for, in each language ("banking", "banco"). */
@@ -57,6 +58,8 @@ export type CompanyCatalogEntry = {
 
 /** One Company of the catalog, as the agent reads it. */
 export type CatalogCompany = Nameable & {
+  /** Plain words for the kind of company it is, for the routing question. */
+  words?: readonly string[];
   key?: string;
   topics: readonly string[];
   area: Partial<Record<Language, string>>;
@@ -212,8 +215,7 @@ export const catalogKeys = (catalog: readonly CatalogCompany[]) =>
 
 /**
  * A connected Company as the User may name it: by its own name, and when
- * the catalog lists it, by the catalog's name for it too, with the
- * catalog's plain words for the kind of company it is ("the bank").
+ * the catalog lists it, by the catalog's name for it too.
  */
 export function nameable(
   connection: Pick<Connection, "url" | "company">,
@@ -223,8 +225,6 @@ export function nameable(
   return {
     url: connection.url,
     name: companyName(connection),
-    ...(listed
-      ? { alias: listed.name, ...(listed.words ? { words: listed.words } : {}) }
-      : {}),
+    ...(listed ? { alias: listed.name } : {}),
   };
 }

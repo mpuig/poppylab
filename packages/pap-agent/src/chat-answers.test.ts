@@ -1384,9 +1384,12 @@ describe("an acknowledgement with nothing waiting", () => {
   /** What the reading of the message found: only that it acknowledges. */
   const reading = (kind: "ok" | "thanks"): Reading => ({
     language: null,
+    kind: null,
     answer: null,
     besides: null,
     command: null,
+    mentions: [],
+    follows_on: false,
     outcome: null,
     only_acknowledges: kind,
     because: null,

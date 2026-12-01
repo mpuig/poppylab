@@ -1145,14 +1145,10 @@ export const LINES = {
     ca: (p) => `Quina vols dir: ${list("ca", p.names, "or")}?`,
     fr: (p) => `Laquelle voulez-vous dire : ${list("fr", p.names, "or")} ?`,
   }),
-  /** Whether to look at these Companies too, for the request that waits. */
-  lookThereToo: line<Names>({
-    en: (p) => `Shall I look at ${list("en", p.names)} as well?`,
-    es: (p) => `¿Miro también en ${list("es", p.names)}?`,
-    ca: (p) => `Miro també a ${list("ca", p.names)}?`,
-    fr: (p) => `Je regarde aussi chez ${list("fr", p.names)} ?`,
-  }),
-  /** The same question again, to a reply that needs what it offered. */
+  /**
+   * Whether to look at these Companies too, for the request that waits:
+   * asked again, to a reply that needs what an earlier question offered.
+   */
   lookThereTooFor: line<Names>({
     en: (p) =>
       `For that I need to look at ${list("en", p.names)} as well. Shall I?`,
@@ -1168,32 +1164,11 @@ export const LINES = {
     ca: (p) => `Mirar a ${list("ca", p.names)}`,
     fr: (p) => `Regarder chez ${list("fr", p.names)}`,
   }),
-  didYouMean: line<Name>({
-    en: (p) => `Do you mean ${p.name}?`,
-    es: (p) => `¿Te refieres a ${p.name}?`,
-    ca: (p) => `Vols dir ${p.name}?`,
-    fr: (p) => `Vous voulez dire ${p.name} ?`,
-  }),
   /**
-   * A request with a slip of a Company's name in it, which isn't connected:
-   * the Company it is a guess of, to connect and go on with the request.
+   * One of the catalog's that isn't connected, which a request looks like
+   * it is for, or which the User's words don't name exactly: whether to
+   * connect it, and go on with the request that waits.
    */
-  didYouMeanConnect: line<Name>({
-    en: (p) =>
-      `Do you mean ${p.name}? Shall I connect it and go on with your request?`,
-    es: (p) => `¿Te refieres a ${p.name}? ¿La conecto y sigo con tu petición?`,
-    ca: (p) =>
-      `Vols dir ${p.name}? La connecto i continuo amb la teva petició?`,
-    fr: (p) =>
-      `Vous voulez dire ${p.name} ? Je la connecte et je poursuis votre demande ?`,
-  }),
-  /** A request to connect with a slip in it: the Company it is a guess of. */
-  connectNear: line<Name>({
-    en: (p) => `Shall I connect ${p.name}?`,
-    es: (p) => `¿Quieres que conecte ${p.name}?`,
-    ca: (p) => `Vols que connecti ${p.name}?`,
-    fr: (p) => `Voulez-vous que je connecte ${p.name} ?`,
-  }),
   offerConnect: line<Name & { goOn: boolean }>({
     en: (p) =>
       `That looks like one for ${p.name}. Shall I connect it${p.goOn ? " and go on with your request" : ""}?`,

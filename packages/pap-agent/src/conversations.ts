@@ -563,6 +563,8 @@ export function conversationSession(connection: Connection, options: Options) {
       },
     },
     company_agent_read: {
+      // It reads the replies there are; it sends the Company nothing new.
+      readOnly: true,
       description: `Read new replies from ${company}'s agent, when it said it is still working.`,
       schema: { type: "object", properties: {}, additionalProperties: false },
       execute: () =>

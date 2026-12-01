@@ -1,15 +1,18 @@
 /**
- * Connecting or removing a Company in any language: "connect with …" is
- * read before any model in English, and in Spanish, Catalan and French
- * only in its plainest wordings with a name; otherwise, with a model
- * selected, the request reaches it, and it asks with Iris's
- * `connect_company` tool. A lab Company the message names, with one
- * other connected, is connected before anything is asked of that one.
- * And a Company only receives what was asked of it: no tool, a feedback
- * report included, sends the User's request to a Company they didn't
- * address.
- * The real runtime; only the network, discovery and the model are
- * replaced. The model is a fake that makes the tool calls a model would.
+ * Connecting or removing a Company on the model's word, with Iris's own
+ * `connect_company` tool, and asking about a sign-in, a sign-out or a
+ * permission with `ask_account`. A Company the model would connect is
+ * connected only when the reading of the User's message names it, or
+ * asks to connect it, and its exact name is in their words; any other is
+ * offered, with Iris's question and its button. A note, or a question
+ * about the conversation, gets no such tool at all. `ask_account` only
+ * ever asks. And a Company only receives what was asked of it: no tool,
+ * a feedback report included, sends the User's request to a Company they
+ * didn't address.
+ * The real runtime; only the network, discovery and the models are
+ * replaced. The turn's model is a fake that makes the tool calls a model
+ * would; the reading and the routing question are scripted, and the
+ * messages are placeholders.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const transport = vi.hoisted(() =>
@@ -75,7 +78,14 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   // Fernwick's feedback address is on this machine, as in development.
   allowedLocalOrigins: () => ["http://fernwick.localhost:4500"],
 }));
-import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
+import {
+  companyId,
+  READING_INTRO,
+  readingAnswer,
+  readingSent,
+  routingAnswer,
+} from "@poppy-lab/pap-agent/testing";
+import { say as line } from "@poppy-lab/pap-agent/lines";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -203,54 +213,69 @@ beforeEach(() => {
   choose.mockClear();
 });
 
-describe("connecting a Company in the User's own language", () => {
-  // The messages reach the model: none begins with a command, and the
-  // name is misspelt, so no rule of Iris's reads it as one of the lab's
-  // (a name said right connects that Company before any turn, and a
-  // command with a slip in it is asked about first).
-  // What happened is said in the User's language, as the agent's own
-  // lines are, and the model answers from it.
-  // What Iris can do there is said in its own words, in the language.
-  const spanish =
-    "He conectado Lantern Noodle Bar. Puedo ayudarte con la carta, los pedidos y las entregas. Ya puedes preguntarle algo. Si alguna petición necesita tu cuenta allí, te ofreceré iniciar sesión.";
-  const said: Array<[string, string, string, string]> = [
-    [
-      "Spanish",
-      "oye, ¿me conectas con Lanturn?",
-      "Lantern Noodle Bar",
-      spanish,
-    ],
-    [
-      "Catalan",
-      "em connectes amb el Lanturn, si us plau?",
-      "Lantern",
-      "He connectat Lantern Noodle Bar. T'hi puc ajudar amb la carta, les comandes i els lliuraments. Ja li pots preguntar alguna cosa. Si alguna petició necessita el teu compte allà, t'oferiré iniciar sessió.",
-    ],
-    [
-      "French",
-      "tu peux me connecter à Lanturn ?",
-      "lantern noodle bar",
-      "J'ai connecté Lantern Noodle Bar. Je peux vous aider pour la carte, les commandes et les livraisons. Vous pouvez lui demander quelque chose maintenant. Si une demande a besoin de votre compte là-bas, je vous proposerai de vous connecter.",
-    ],
-    // The User's typo, in the words and the name: the model gives the name.
-    ["a typo", "me conectas con lantren nodle", "Lantern Noodle Bar", spanish],
-  ];
-  it.each(said)(
-    "connects it in %s, as “connect with” it does, and the model is told what happened there",
-    async (language, message, company, happened) => {
+/** The four languages of the agent's own lines. */
+const FOUR = ["en", "es", "ca", "fr"] as const;
+type Language = (typeof FOUR)[number];
+/**
+ * The reading of the next message: `fields`, in the conversation's
+ * language unless they say another, with the Companies it names
+ * (`mentions`) and a command's (`companies`) by a word of the name the
+ * reading was sent.
+ */
+const reads = (
+  fields: Omit<
+    NonNullable<Parameters<typeof readingAnswer>[0]>,
+    "mentions" | "companies"
+  > & { mentions?: string[]; companies?: string[] } = {},
+) =>
+  read.mockImplementationOnce(
+    async (_provider: string, question: { prompt: string }) => {
+      const sent = readingSent(question);
+      const { mentions, companies, ...rest } = fields;
+      return readingAnswer({
+        language: sent.language_so_far,
+        ...rest,
+        ...(mentions
+          ? { mentions: mentions.map((name) => companyId(sent, name)!) }
+          : {}),
+        ...(companies
+          ? { companies: companies.map((name) => companyId(sent, name)!) }
+          : {}),
+      });
+    },
+  );
+/** The routing question chooses this Company, for the next turn. */
+const routesTo = (origin: string) =>
+  choose.mockResolvedValueOnce(routingAnswer([origin]));
+/** What Iris says it did when it connected Lantern, in each language. */
+const HAPPENED: Record<Language, string> = {
+  en: "I've connected Lantern Noodle Bar. I can help you there with the menu, orders and deliveries. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.",
+  es: "He conectado Lantern Noodle Bar. Puedo ayudarte con la carta, los pedidos y las entregas. Ya puedes preguntarle algo. Si alguna petición necesita tu cuenta allí, te ofreceré iniciar sesión.",
+  ca: "He connectat Lantern Noodle Bar. T'hi puc ajudar amb la carta, les comandes i els lliuraments. Ja li pots preguntar alguna cosa. Si alguna petició necessita el teu compte allà, t'oferiré iniciar sessió.",
+  fr: "J'ai connecté Lantern Noodle Bar. Je peux vous aider pour la carte, les commandes et les livraisons. Vous pouvez lui demander quelque chose maintenant. Si une demande a besoin de votre compte là-bas, je vous proposerai de vous connecter.",
+};
+
+describe("connecting a Company on the model's word, in the User's language", () => {
+  it.each(FOUR)(
+    "connects one the reading finds the User names, its full name in their words, and the model is told what happened there (%s)",
+    async (language) => {
       const run = await conversation([power]);
-      // The reading finds the User's language; the agent's lines follow.
-      readsAs(
-        language === "Catalan" ? "ca" : language === "French" ? "fr" : "es",
+      run.language = language;
+      routesTo(power);
+      reads({ language, kind: "request", mentions: ["Lantern"] });
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
+      const turn = await say(
+        `placeholder Lantern Noodle Bar words (${language})`,
       );
-      calls(["connect_company", { action: "connect", company }]);
-      const turn = await say(message);
       expect(turn.status).toBe(200);
       // The model wrote the answer, in the User's language, from this.
       expect(results).toEqual([
         {
           done: "connected",
-          what_happened: happened,
+          what_happened: HAPPENED[language],
           companies_now: [
             { name: "Fernwick Power & Light", signed_in: false },
             { name: "Lantern Noodle Bar", signed_in: false },
@@ -294,58 +319,118 @@ describe("connecting a Company in the User's own language", () => {
     },
   );
 
-  it.each([
+  const unasked: Array<[string, string, () => void]> = [
     [
-      "Quel est mon solde chez Harborline, s'il te plaît ?",
-      bank,
-      /je l'ai donc connectée à cette conversation/,
-      "fr",
+      "a misspelt name the reading names",
+      "placeholder Lanturn words",
+      () => reads({ kind: "request", mentions: ["Lantern"] }),
     ],
     [
-      "my balance at Harborline",
-      bank,
-      /That's one for Harborline Bank, so I connected it/,
-      "en",
+      "the exact name the reading doesn't name",
+      "placeholder Lantern words",
+      () => reads({ kind: "request" }),
     ],
     [
-      "muéstrame el menú de Lantern Noodle Bar",
-      food,
-      /Eso es cosa de Lantern Noodle Bar, así que la he conectado/,
-      "es",
+      "no reading in time",
+      "placeholder Lantern words",
+      () => read.mockRejectedValueOnce(new Error("too slow")),
     ],
-  ])(
-    "connects the lab's Company %j names before anything is asked of the connected one",
-    async (message, origin, line, language) => {
+  ];
+  it.each(
+    FOUR.flatMap((language) =>
+      unasked.map(
+        ([why, message, reading]) => [language, why, message, reading] as const,
+      ),
+    ),
+  )(
+    "offers, and connects nothing, for %s: %s",
+    async (language, _why, message, reading) => {
       const run = await conversation([power]);
-      readsAs(language);
-      calls();
+      run.language = language;
+      routesTo(power);
+      reading();
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
       const turn = await say(message);
       expect(turn.status).toBe(200);
-      expect(turn.answer.before).toMatch(line);
-      expect(run.connections.map((c) => c.url)).toEqual([power, origin]);
-      // Fernwick was asked nothing: no Session, no tasks, no API.
-      expect(sentTo(power)).toEqual([]);
-      expect(turn.answer.from.origin).toBe(origin);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect((results[0] as { note: string }).note).toContain(
+        "ask once, in one sentence, whether to connect it",
+      );
+      // The offer's button, and the open question its yes answers.
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.asking).toEqual({
+        connect: { company: food, name: "Lantern Noodle Bar", asked: message },
+      });
+      expect(run.connections.map((c) => c.url)).toEqual([power]);
+      expect(discoveredElsewhere()).toEqual([]);
+    },
+  );
+
+  it.each(
+    FOUR.flatMap((language) =>
+      (["note", "about_conversation"] as const).map(
+        (kind) => [language, kind] as const,
+      ),
+    ),
+  )(
+    "offers no connect_company, no feedback report and nothing that changes anything, on a message the reading says is a note or about the conversation (%s, %s)",
+    async (language, kind) => {
+      const run = await conversation([power]);
+      run.language = language;
+      routesTo(power);
+      // Its exact name, in the past or as something to keep in mind: the
+      // reading names it, and the message asks nothing of it.
+      reads({ language, kind, mentions: ["Lantern"] });
+      calls();
+      const turn = await say(`placeholder Lantern note (${language})`);
+      expect(turn.status).toBe(200);
+      expect(Object.keys(offered)).not.toContain("connect_company");
+      expect(Object.keys(offered)).not.toContain("report_unsupported_task");
+      // What only reads stays: the question can still be checked.
+      expect(Object.keys(offered)).toContain("bills");
+      expect(run.connections.map((c) => c.url)).toEqual([power]);
+      expect(
+        discover.mock.calls.filter(([url]) => new URL(url).origin === food),
+      ).toEqual([]);
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.asking).toBeUndefined();
+      // The same words read as a request: every tool is offered.
+      routesTo(power);
+      reads({ language, kind: "request", mentions: ["Lantern"] });
+      calls();
+      await say(`placeholder Lantern note (${language})`);
+      for (const tool of [
+        "connect_company",
+        "report_unsupported_task",
+        "bills",
+      ])
+        expect(Object.keys(offered)).toContain(tool);
     },
   );
 
   it("is offered with the lab's names, only on a page that shows several Companies", async () => {
     await conversation([power]);
     calls();
-    await say("hola");
+    await say("placeholder");
     expect(offered.connect_company!.description).toContain(
       "The companies offered by name are Juniper Market, Lantern Noodle Bar, Harborline Bank, Northwind Air, Fernwick Power & Light.",
     );
     calls();
-    await post({ message: "hola", companies: false, url: power });
+    await post({ message: "placeholder", companies: false, url: power });
     expect(offered).not.toHaveProperty("connect_company");
+    expect(offered).not.toHaveProperty("ask_account");
   });
 
   it("says a name fits no Company, connects nothing and never makes an address of it", async () => {
     const run = await conversation([power]);
     readsAs("es");
     calls(["connect_company", { action: "connect", company: "Acme Bakery" }]);
-    await say("conéctate con Acme Bakery");
+    await say("placeholder words");
     expect(results[0]).toMatchObject({
       done: "nothing_changed",
       what_happened: expect.stringMatching(
@@ -364,7 +449,7 @@ describe("connecting a Company in the User's own language", () => {
       "noodles.localhost:4200/.well-known/poppy.json",
     ]) {
       calls(["connect_company", { action: "connect", company }]);
-      await say("conéctate con mi sitio de ramen");
+      await say("placeholder words");
     }
     for (const result of results)
       expect(result).toEqual({
@@ -378,80 +463,12 @@ describe("connecting a Company in the User's own language", () => {
 });
 
 describe("never connecting a Company the User didn't ask for", () => {
-  /** The routing question's answer: Lantern for a request, none otherwise. */
-  const routing = (request: boolean) =>
-    choose.mockImplementation((async (_p: string, q: { prompt: string }) =>
-      request && q.prompt.includes(food)
-        ? `{"companies": ["${food}"]}`
-        : '{"companies": [], "none": true}') as never);
-  /** What Harborline publishes, budgets among it, as the lab's does. */
-  const budgets = (run: Run) => {
-    run.connections[0]!.company!.document.auth = {
-      scopes: {
-        "budgets:read":
-          "See fictional monthly budgets, category limits and simulated spending. Read only; includes personal financial data.",
-      },
-    } as never;
-  };
-
-  it.each([
-    ["es", "apunta que este mes quiero gastar como mucho 300 en cenas fuera"],
-    ["en", "keep in mind I'm trying to eat out less this month"],
-    ["ca", "recorda que aquest mes vull gastar menys en sopars fora"],
-    ["fr", "retiens que je veux dépenser moins en dîners ce mois-ci"],
-  ])(
-    "stops the model connecting one on a personal note, and offers nothing (%s)",
-    async (_language, message) => {
-      const run = await conversation([bank]);
-      routing(false);
-      calls([
-        "connect_company",
-        { action: "connect", company: "Lantern Noodle Bar" },
-      ]);
-      const turn = await say(message);
-      expect(turn.status).toBe(200);
-      // Nothing connected, nothing read there, nothing offered.
-      expect(results[0]).toMatchObject({ done: "not_connected" });
-      expect((results[0] as { note: string }).note).toBe(
-        "Nothing was connected: the user's message doesn't ask for Lantern Noodle Bar. Don't offer it or ask about it; answer what the user said, and never say it is connected.",
-      );
-      expect(run.connections.map((c) => c.url)).toEqual([bank]);
-      expect(
-        discover.mock.calls.filter(([url]) => new URL(url).origin === food),
-      ).toEqual([]);
-      expect(turn.answer.question).toBeUndefined();
-      expect(turn.answer.choices).toBeUndefined();
-      expect(run.asking).toBeUndefined();
-    },
-  );
-
-  it.each([
-    [
-      "es",
-      "quiero pedir ramen para cenar esta noche",
-      "Parece una gestión de Lantern Noodle Bar. ¿La conecto y sigo con tu petición?",
-    ],
-    [
-      "en",
-      "I'd like to order ramen for dinner tonight",
-      "That looks like one for Lantern Noodle Bar. Shall I connect it and go on with your request?",
-    ],
-    [
-      "ca",
-      "vull demanar ramen per sopar aquesta nit",
-      "Sembla una gestió de Lantern Noodle Bar. La connecto i continuo amb la teva petició?",
-    ],
-    [
-      "fr",
-      "je voudrais commander des ramen pour ce soir",
-      "Cela ressemble à une demande pour Lantern Noodle Bar. Je la connecte et je poursuis votre demande ?",
-    ],
-  ])(
+  it.each(FOUR)(
     "stops the model connecting one for a request, offers it once in Iris's words, and a yes goes on with no second offer (%s)",
-    async (language, message, offer) => {
+    async (language) => {
       const run = await conversation([bank]);
       readsAs(language);
-      routing(true);
+      routesTo(bank);
       // A model that tries to connect it, and offers it in its own words
       // as well.
       model.mockImplementationOnce(
@@ -465,18 +482,17 @@ describe("never connecting a Company the User didn't ask for", () => {
           return "I didn't connect Lantern Noodle Bar because your message doesn't ask for it. Do you want me to connect Lantern Noodle Bar?";
         },
       );
+      const message = `placeholder request (${language})`;
       const turn = await say(message);
       expect(turn.status).toBe(200);
       expect(results[0]).toMatchObject({ done: "not_connected" });
       expect(run.connections.map((c) => c.url)).toEqual([bank]);
-      // The routing question was asked of the User's words, with Lantern.
-      const [, question] = choose.mock.calls.at(-1)! as unknown as [
-        string,
-        { prompt: string },
-      ];
-      expect(JSON.parse(question.prompt).message).toBe(message);
       // Iris's offer is the answer, in the User's language, with its
       // button: the model's own offer goes, and no second one follows.
+      const offer = line(language, "offerConnect", {
+        name: "Lantern Noodle Bar",
+        goOn: true,
+      });
       expect(turn.answer).toMatchObject({
         text: offer,
         mode: "own",
@@ -507,9 +523,9 @@ describe("never connecting a Company the User didn't ask for", () => {
 
   it("keeps the model's answer when other tools ran, and carries the offer as its choice, asked once", async () => {
     const run = await conversation([bank]);
-    routing(true);
+    routesTo(bank);
     const written =
-      "You have no bills due. Shall I connect Lantern Noodle Bar for the ramen?";
+      "You have no bills due. Shall I connect Lantern Noodle Bar for that?";
     model.mockImplementationOnce(
       async (_provider: string, _turns: unknown, tools: Tools) => {
         const bills = Object.entries(tools).find(([name]) =>
@@ -525,7 +541,7 @@ describe("never connecting a Company the User didn't ask for", () => {
         return written;
       },
     );
-    const turn = await say("anything due? I would like ramen tonight");
+    const turn = await say("placeholder request");
     expect(turn.status).toBe(200);
     expect(results[0]).toMatchObject({ done: "not_connected" });
     // The model's words stay, with the offer's button and no second offer.
@@ -564,33 +580,17 @@ describe("never connecting a Company the User didn't ask for", () => {
   ];
 
   it.each([
-    [
-      "en",
-      "I'd like ramen tonight. Also, what did I say about short answers?",
-      "You told me you prefer short answers, so I'll keep them brief.",
-    ],
-    [
-      "es",
-      "quiero ramen esta noche, ¿y qué te dije de las respuestas cortas?",
-      "Me dijiste que prefieres respuestas cortas.",
-    ],
-    [
-      "ca",
-      "vull ramen aquesta nit; què et vaig dir de les respostes curtes?",
-      "Em vas dir que prefereixes respostes curtes.",
-    ],
-    [
-      "fr",
-      "je veux des ramen ce soir ; et les réponses courtes, je t'ai dit quoi ?",
-      "Tu m'as dit que tu préfères des réponses courtes.",
-    ],
+    ["en", "You told me you prefer short answers, so I'll keep them brief."],
+    ["es", "Me dijiste que prefieres respuestas cortas."],
+    ["ca", "Em vas dir que prefereixes respostes curtes."],
+    ["fr", "Tu m'as dit que tu préfères des réponses courtes."],
   ])(
     "keeps a model's answer that says more than the offer, its only tool the refused connection, and carries the offer as its choice (%s)",
-    async (_language, message, answer) => {
+    async (language, answer) => {
       const run = await conversation([bank]);
-      routing(true);
+      routesTo(bank);
       writes(answer, lanternCall);
-      const turn = await say(message);
+      const turn = await say(`placeholder request (${language})`);
       expect(turn.status).toBe(200);
       expect(results[0]).toMatchObject({ done: "not_connected" });
       expect(turn.answer.text).toBe(answer);
@@ -609,31 +609,24 @@ describe("never connecting a Company the User didn't ask for", () => {
   it.each([
     [
       "en",
-      "I'd like ramen tonight",
       "Lantern Noodle Bar isn't connected here. Do you also want your balance?",
     ],
     [
       "es",
-      "quiero ramen esta noche",
       "Lantern Noodle Bar no está conectada aquí. ¿Quieres también tu saldo?",
     ],
-    [
-      "ca",
-      "vull ramen aquesta nit",
-      "Lantern Noodle Bar no hi és connectada. Vols també el teu saldo?",
-    ],
+    ["ca", "Lantern Noodle Bar no hi és connectada. Vols també el teu saldo?"],
     [
       "fr",
-      "je veux des ramen ce soir",
       "Lantern Noodle Bar n'est pas connectée ici. Tu veux aussi ton solde ?",
     ],
   ])(
     "keeps a model's answer whose question isn't about the Company offered (%s)",
-    async (_language, message, answer) => {
+    async (language, answer) => {
       const run = await conversation([bank]);
-      routing(true);
+      routesTo(bank);
       writes(answer, lanternCall);
-      const turn = await say(message);
+      const turn = await say(`placeholder request (${language})`);
       expect(turn.answer.text).toBe(answer);
       expect(turn.answer.choices).toEqual([
         { label: "Lantern Noodle Bar", answer: { connect: food } },
@@ -643,34 +636,18 @@ describe("never connecting a Company the User didn't ask for", () => {
   );
 
   it.each([
-    [
-      "en",
-      "what did I tell you about eating out?",
-      "You told me you keep a restaurant budget each month.",
-    ],
-    [
-      "es",
-      "¿qué te dije de comer fuera?",
-      "Me dijiste que tienes un presupuesto para restaurantes cada mes.",
-    ],
-    [
-      "ca",
-      "què et vaig dir de menjar fora?",
-      "Em vas dir que el teu restaurant preferit fa noodles.",
-    ],
-    [
-      "fr",
-      "je t'ai dit quoi sur mes sorties du soir ?",
-      "Tu m'as dit que tu as un budget restaurant chaque mois.",
-    ],
+    ["en", "You told me you keep a restaurant budget each month."],
+    ["es", "Me dijiste que tienes un presupuesto para restaurantes cada mes."],
+    ["ca", "Em vas dir que el teu restaurant preferit fa noodles."],
+    ["fr", "Tu m'as dit que tu as un budget restaurant chaque mois."],
   ])(
     "keeps a model's answer that only uses a word for the offered Company's kind, with the offer as its button (%s)",
-    async (_language, message, answer) => {
+    async (language, answer) => {
       const run = await conversation([bank]);
-      routing(true);
+      routesTo(bank);
       // The refused connection is the model's only tool call.
       writes(answer, lanternCall);
-      const turn = await say(message);
+      const turn = await say(`placeholder request (${language})`);
       expect(results[0]).toMatchObject({ done: "not_connected" });
       expect(turn.answer.text).toBe(answer);
       expect(turn.answer.question).toBeUndefined();
@@ -685,22 +662,17 @@ describe("never connecting a Company the User didn't ask for", () => {
     },
   );
 
-  it.each([
-    ["en", "I'd like ramen tonight, and how much is in checking?"],
-    ["es", "quiero ramen esta noche, ¿y cuánto hay en la corriente?"],
-    ["ca", "vull ramen aquesta nit, i quant tinc al compte corrent?"],
-    ["fr", "je veux des ramen ce soir, et combien sur le compte courant ?"],
-  ])(
+  it.each(FOUR)(
     "asks one question per answer: a sign-in the turn needs comes first and the offer is dropped, the same for the page, the transcript and a reload (%s)",
-    async (_language, message) => {
+    async (language) => {
       const run = await conversation([bank]);
-      routing(true);
+      routesTo(bank);
       writes(
-        "Shall I connect Lantern Noodle Bar for the ramen? A restaurant can wait. You need to sign in at the bank first.",
+        "Shall I connect Lantern Noodle Bar for that? A restaurant can wait. You need to sign in at the bank first.",
         lanternCall,
         ["ask_user_for_access", { need: "sign_in" }],
       );
-      const turn = await say(message);
+      const turn = await say(`placeholder request (${language})`);
       expect(turn.status).toBe(200);
       expect(results).toHaveLength(2);
       // The model's own offer goes with Iris's: what else it said stays.
@@ -719,21 +691,16 @@ describe("never connecting a Company the User didn't ask for", () => {
     },
   );
 
-  it.each([
-    ["en", "I'd like ramen tonight; I'm done with the bank in here"],
-    ["es", "quiero ramen esta noche; ya no necesito el banco aquí"],
-    ["ca", "vull ramen aquesta nit; ja no em cal el banc aquí"],
-    ["fr", "je veux des ramen ce soir ; je n'ai plus besoin de la banque ici"],
-  ])(
+  it.each(FOUR)(
     "shows the removal the model asked for as the one question after an offer, with its words and buttons (%s)",
-    async (_language, message) => {
+    async (language) => {
       const run = await conversation([bank]);
-      routing(true);
+      routesTo(bank);
       writes("Okay.", lanternCall, [
         "connect_company",
         { action: "remove", company: "Harborline Bank" },
       ]);
-      const turn = await say(message);
+      const turn = await say(`placeholder request (${language})`);
       expect(turn.status).toBe(200);
       expect(results).toHaveLength(2);
       expect(results[1]).toMatchObject({ done: "removal_waits_for_the_user" });
@@ -755,117 +722,37 @@ describe("never connecting a Company the User didn't ask for", () => {
     },
   );
 
-  it("connects one the User asks for in their own words", async () => {
-    const run = await conversation([bank]);
-    calls(["connect_company", { action: "connect", company: "Lantern" }]);
-    await say("oye, ¿me conectas también con el de los noodles?");
-    expect(results[0]).toMatchObject({ done: "connected" });
-    expect(run.connections.map((c) => c.url)).toEqual([bank, food]);
-  });
-
-  it.each([
-    [
-      "es",
-      "apunta que mi presupuesto mensual para restaurantes es de 300 dólares",
-    ],
-    [
-      "es",
-      "¿cuál era mi presupuesto de restaurantes que te dije al principio?",
-    ],
-    ["en", "note that my restaurant budget is 250 a month"],
-    ["ca", "quin era el meu pressupost per a restaurants?"],
-    ["fr", "c'était combien, mon budget restaurant, déjà ?"],
-  ])(
-    "offers nothing for a note or a question about what was said, with a bank that publishes budgets (%s: %j)",
-    async (_language, message) => {
+  it.each(FOUR)(
+    "offers, before any model, the one the routing question says a request is for, and nothing when it gives no answer (%s)",
+    async (language) => {
       const run = await conversation([bank]);
-      budgets(run);
-      // The routing question, asked of the User's words with the bank and
-      // Lantern, says it is the bank's; the turn's model would connect
-      // Lantern all the same.
-      choose.mockResolvedValue(`{"companies": ["${bank}"]}`);
-      calls([
-        "connect_company",
-        { action: "connect", company: "Lantern Noodle Bar" },
-      ]);
-      const turn = await say(message);
-      expect(turn.status).toBe(200);
-      const prompts = (
-        choose.mock.calls as unknown as Array<[string, { prompt: string }]>
-      ).map(([, q]) => JSON.parse(q.prompt));
-      expect(prompts.length).toBeGreaterThan(0);
-      for (const prompt of prompts) {
-        expect(prompt.message).toBe(message);
-        expect(
-          prompt.companies.map((c: { origin: string }) => c.origin),
-        ).toEqual([bank, food]);
-      }
-      expect(model).toHaveBeenCalled();
-      expect(results[0]).toMatchObject({ done: "not_connected" });
-      expect(turn.answer.question).toBeUndefined();
-      expect(turn.answer.choices).toBeUndefined();
-      expect(run.asking).toBeUndefined();
-      expect(run.connections.map((c) => c.url)).toEqual([bank]);
-      expect(
-        discover.mock.calls.filter(([url]) => new URL(url).origin === food),
-      ).toEqual([]);
-    },
-  );
-
-  it.each([
-    ["en", "pay for a ramen dinner order tonight"],
-    ["es", "paga un pedido de ramen para cenar esta noche"],
-    ["ca", "paga una comanda de ramen per sopar aquesta nit"],
-    ["fr", "paie une commande de ramen pour ce soir"],
-  ])(
-    "offers one for a request whose everyday words a connected Company shares, on the routing question's word (%s)",
-    async (_language, message) => {
-      // The bank publishes payments and orders' words; the request is for
-      // a restaurant all the same.
-      const run = await conversation([bank]);
-      budgets(run);
-      run.connections[0]!.company!.document.apis![0]!.description =
-        "Balances, payments to existing recipients, transfers and order history of card payments.";
-      routing(true);
-      calls([
-        "connect_company",
-        { action: "connect", company: "Lantern Noodle Bar" },
-      ]);
-      const turn = await say(message);
-      expect(turn.status).toBe(200);
-      expect(results[0]).toMatchObject({ done: "not_connected" });
-      expect(run.asking).toMatchObject({ connect: { company: food } });
-      expect(
-        JSON.stringify(turn.answer.choices ?? turn.answer.question?.choices),
-      ).toContain(food);
-      expect(run.connections.map((c) => c.url)).toEqual([bank]);
-    },
-  );
-
-  it.each([
-    ["es", "pídeme algo de cenar en un restaurante esta noche"],
-    ["en", "get me dinner from a restaurant tonight"],
-    ["ca", "demana'm el sopar d'un restaurant per aquesta nit"],
-    ["fr", "commande-moi à dîner dans un restaurant ce soir"],
-  ])(
-    "offers, before any model, one a word for its kind points at, for a request nothing connected fits (%s)",
-    async (_language, message) => {
-      const run = await conversation([bank]);
-      budgets(run);
-      routing(true);
-      const turn = await say(message);
+      readsAs(language);
+      routesTo(food);
+      const turn = await say(`placeholder request (${language})`);
       expect(turn.answer).toMatchObject({
         mode: "own",
+        text: line(language, "offerConnect", {
+          name: "Lantern Noodle Bar",
+          goOn: true,
+        }),
         choices: [{ answer: { connect: food } }],
       });
-      expect(turn.answer.text).toMatch(/Lantern Noodle Bar/);
       expect(model).not.toHaveBeenCalled();
       expect(run.connections.map((c) => c.url)).toEqual([bank]);
-      expect(discover).not.toHaveBeenCalled();
+      // Lantern isn't discovered. The bank's own discovery may have started
+      // while the routing question ran: it carries nothing of the request.
+      expect(
+        discover.mock.calls.map(([url]) => new URL(url).origin),
+      ).not.toContain(food);
+      expect(
+        transport.mock.calls.some(([, init]) =>
+          JSON.stringify(init ?? {}).includes("placeholder request"),
+        ),
+      ).toBe(false);
       // No answer from the routing question: nothing offered, the bank's
       // turn answers it.
-      choose.mockReset().mockRejectedValue(new Error("down"));
-      const again = await say(message);
+      choose.mockRejectedValueOnce(new Error("down"));
+      const again = await say(`placeholder request (${language})`);
       expect(again.answer.choices).toBeUndefined();
       expect(model).toHaveBeenCalled();
     },
@@ -884,11 +771,12 @@ describe("connecting one more Company than a conversation holds, in any language
     for (const [i, origin] of others.entries())
       names[origin] = `Company ${"ABCDE"[i]}`;
     const run = await conversation([power, ...others]);
-    readsAs("es");
+    run.language = "es";
+    reads({ language: "es", kind: "request", mentions: ["Lantern"] });
     calls(["connect_company", { action: "connect", company: "lantern" }]);
     // The turn goes to a Company of the conversation's, as any model turn.
-    choose.mockResolvedValueOnce(power);
-    const turn = await say("conéctate con el de los noodles");
+    routesTo(power);
+    const turn = await say("placeholder Lantern Noodle Bar words");
     expect(results[0]).toMatchObject({
       done: "swap_waits_for_the_user",
       note: "The conversation holds as many companies as it can. Nothing was removed or connected: Iris asks the user itself, right after your answer, whether to remove one to make room. Say in one sentence that it is full; never name a button or control.",
@@ -921,17 +809,14 @@ describe("connecting one more Company than a conversation holds, in any language
 });
 
 describe("removing a Company in the User's own language", () => {
-  it("asks first, with the buttons the typed request gives, and only the User's answer removes it", async () => {
+  it("asks first, with the buttons a removal's question has, and only the User's answer removes it", async () => {
     const run = await conversation([power, food]);
     readsAs("ca");
     calls([
       "connect_company",
       { action: "remove", company: "Lantern Noodle Bar" },
     ]);
-    const turn = await post({
-      message: "ja no vull fer servir el Lantern en aquesta conversa",
-      company: power,
-    });
+    const turn = await post({ message: "placeholder words", company: power });
     expect(results[0]).toMatchObject({
       done: "removal_waits_for_the_user",
       note: "Nothing was removed. Iris asks the user itself, right after your answer, to confirm or keep it; never name a button or control.",
@@ -946,7 +831,7 @@ describe("removing a Company in the User's own language", () => {
       { label: "Treure Lantern Noodle Bar", answer: { remove: [food] } },
       { label: "Mantenir Lantern Noodle Bar", answer: { keep: [food] } },
     ]);
-    // The User presses Remove: the typed request's own path removes it.
+    // The User presses Remove: only then is it removed.
     const removed = await post({ answer: question.choices[0].answer });
     expect(removed.answer.text).toBe(
       "He tret Lantern Noodle Bar d'aquesta conversa. La pots tornar a connectar quan vulguis.",
@@ -954,24 +839,166 @@ describe("removing a Company in the User's own language", () => {
     expect(run.connections.map((c) => c.url)).toEqual([power]);
   });
 
-  it("reads a plain removal with the Company's name before asking which Company a turn is for", async () => {
+  it("asks about a removal the reading finds before any turn of the model, and removes nothing", async () => {
     const run = await conversation([power, food]);
-    readsAs("es");
-    const turn = await say("Quita Lantern de esta conversación.");
-    // No question about which Company, no turn of a model, no Company
-    // asked: only the reading of the message.
-    expect(choose).not.toHaveBeenCalled();
+    reads({
+      language: "es",
+      command: "remove",
+      companies: ["Lantern"],
+      because: "Lantern",
+    });
+    const turn = await say("placeholder Lantern");
+    // No turn of a model and no Company asked: only the reading.
     expect(read).toHaveBeenCalledTimes(1);
     expect(model).not.toHaveBeenCalled();
     expect(turn.answer.text).toBe(
       "¿Quito Lantern Noodle Bar de esta conversación? Puedes volver a conectarla cuando quieras.",
     );
     expect(run.connections).toHaveLength(2);
+    // At most Lantern's own description of its API and tasks, read while
+    // the reading came: nothing of the request, and no revocation.
+    expect(
+      sentTo(food).filter(
+        ([url]) =>
+          !/^\/poppy\/(?:openapi\.json|tasks)$/.test(new URL(url).pathname),
+      ),
+    ).toEqual([]);
   });
 });
 
-/** The four languages of the agent's own lines. */
-const FOUR = ["en", "es", "ca", "fr"] as const;
+describe("asking about the User's sign-ins on the model's word (ask_account)", () => {
+  const fernwickName = "Fernwick Power & Light";
+  const lanternName = "Lantern Noodle Bar";
+  /** Fernwick signed in, read only; Lantern signed out. */
+  const signedIn = async () => {
+    const run = await conversation([power, food]);
+    const { token, tokenType, accountToken, scopes, tokenExpires } = connected(
+      power,
+      fernwickName,
+      "poppy:read",
+    );
+    Object.assign(run.connections[0]!, {
+      token,
+      tokenType,
+      accountToken,
+      scopes,
+      tokenExpires,
+    });
+    return run;
+  };
+  const asks: Array<
+    [
+      string,
+      string,
+      (language: Language) => string,
+      Record<string, unknown>,
+      unknown,
+    ]
+  > = [
+    [
+      "sign_out",
+      "Fernwick",
+      (l) => line(l, "signOutAsk", { name: fernwickName }),
+      { signout: power },
+      { signout: [power] },
+    ],
+    [
+      "sign_in",
+      "Lantern",
+      (l) => line(l, "signInAsk", { name: lanternName }),
+      { signin: { company: food, access: "read" } },
+      { signin: { company: food, access: "read" } },
+    ],
+    [
+      "change_permission",
+      "Fernwick",
+      (l) => line(l, "writeAsk", { name: fernwickName }),
+      { signin: { company: power, access: "write" } },
+      { signin: { company: power, access: "write" } },
+    ],
+    [
+      "access",
+      "Lantern",
+      (l) => line(l, "signInAsk", { name: lanternName }),
+      { signin: { company: food, access: "read" } },
+      { signin: { company: food, access: "read" } },
+    ],
+  ];
+
+  it.each(
+    FOUR.flatMap((language) =>
+      asks.map(
+        ([action, company, text, answer, asking]) =>
+          [action, language, company, text, answer, asking] as const,
+      ),
+    ),
+  )(
+    "only asks, with Iris's question and its button after the answer, for %s (%s), and changes nothing",
+    async (action, language, company, text, answer, asking) => {
+      const run = await signedIn();
+      run.language = language;
+      routesTo(power);
+      reads({ language });
+      calls(["ask_account", { action, company }]);
+      const turn = await say(`placeholder words (${language})`);
+      expect(turn.status).toBe(200);
+      expect(results[0]).toMatchObject({ asked: true });
+      expect(turn.answer.text).toBe("The model's answer.");
+      expect(turn.answer.question).toMatchObject({
+        text: text(language),
+        choices: [{ answer }],
+      });
+      expect(turn.answer).not.toHaveProperty("signIn");
+      expect(run.asking).toEqual(asking);
+      // Nothing signed in or out, and no permission changed: no revocation,
+      // no sign-in started, at either Company.
+      expect(
+        transport.mock.calls.filter(([url]) => /\/oauth\//.test(url)),
+      ).toEqual([]);
+      expect(run.connections[0]!.accountToken).toBe(
+        "refresh-fernwick.localhost:4500",
+      );
+      expect(run.connections[0]!.scopes).toBe("poppy:read");
+      expect(run.connections[1]!.accountToken).toBeUndefined();
+      // The question is kept, as the page and a reload show it.
+      expect(run.transcript!.at(-1)).toMatchObject({
+        role: "assistant",
+        content: text(language),
+        choices: [{ answer }],
+      });
+    },
+  );
+
+  it("asks nothing for a Company the conversation isn't connected to, and says so to the model", async () => {
+    const run = await signedIn();
+    routesTo(power);
+    calls(["ask_account", { action: "sign_out", company: "Harborline" }]);
+    const turn = await say("placeholder words");
+    expect(results[0]).toEqual({
+      asked: false,
+      reason:
+        "No connected company goes by that name. Connected: Fernwick Power & Light, Lantern Noodle Bar.",
+    });
+    expect(turn.answer.question).toBeUndefined();
+    expect(run.asking).toBeUndefined();
+  });
+
+  it("asks one question a turn", async () => {
+    const run = await signedIn();
+    routesTo(power);
+    calls(
+      ["ask_account", { action: "sign_out", company: "Fernwick" }],
+      ["ask_account", { action: "sign_in", company: "Lantern" }],
+    );
+    const turn = await say("placeholder words");
+    expect(results[1]).toMatchObject({ asked: false });
+    expect(turn.answer.question.choices).toEqual([
+      expect.objectContaining({ answer: { signout: power } }),
+    ]);
+    expect(run.asking).toEqual({ signout: [power] });
+  });
+});
+
 /** How the agent's own line for a Company it connected begins, in each. */
 const CONNECTED: Record<(typeof FOUR)[number], RegExp> = {
   en: /^I've connected Lantern Noodle Bar\./,
@@ -1273,8 +1300,9 @@ describe("a Company only receives what was asked of it", () => {
       ["bills", {}],
     );
     const before = sentTo(power).length;
-    // Two of the lab's, so no rule of Iris's connects either first.
-    await say("connectate con lantern noodle bar y harborline");
+    // Two of the lab's named, so neither is offered alone, and the turn
+    // goes to the only Company for no reason in the request.
+    await say("placeholder Lantern Noodle Bar and Harborline words");
     const why =
       "The user's request is about Lantern Noodle Bar, Harborline Bank, not Fernwick Power & Light. Fernwick Power & Light only receives what was asked of it, so nothing was sent to Fernwick Power & Light.";
     expect(results).toEqual([
@@ -1292,6 +1320,8 @@ describe("a Company only receives what was asked of it", () => {
 
   it("reports nothing for a turn that connected a Company, even at one the User named", async () => {
     await conversation([power]);
+    routesTo(power);
+    reads({ kind: "request", mentions: ["Lantern"] });
     calls(
       ["connect_company", { action: "connect", company: "Lantern Noodle Bar" }],
       [
@@ -1302,7 +1332,8 @@ describe("a Company only receives what was asked of it", () => {
         },
       ],
     );
-    await say("connecte Lantern à Fernwick");
+    await say("placeholder Lantern Noodle Bar and Fernwick words");
+    expect(results[0]).toMatchObject({ done: "connected" });
     expect(results[1]).toEqual({
       sent: false,
       reason:
@@ -1322,7 +1353,7 @@ describe("a Company only receives what was asked of it", () => {
         description: "The User wanted to pay a bill with a gift card.",
       },
     ]);
-    await say("¿puedo pagar la factura con una tarjeta regalo?");
+    await say("placeholder request");
     expect(results).toEqual([{ sent: true }]);
     expect(
       sentTo(power).filter(([url]) => url.endsWith("/poppy/feedback")),
@@ -1332,7 +1363,7 @@ describe("a Company only receives what was asked of it", () => {
   it("goes to the Company the User chose, whatever else the request names", async () => {
     await conversation([power, food]);
     calls(["bills", {}]);
-    await post({ message: "is Lantern on my last bill?", company: power });
+    await post({ message: "placeholder Lantern words", company: power });
     expect(results).toEqual([{ bills: [] }]);
   });
 
@@ -1348,7 +1379,7 @@ describe("a Company only receives what was asked of it", () => {
         return "Paid.";
       },
     );
-    const turn = await say("Pay my Fernwick bill from Harborline.");
+    const turn = await say("placeholder words");
     expect(turn.answer.text).toBe("Paid.");
     expect(results).toHaveLength(2);
     for (const [, result] of results as Array<[string, unknown]>)

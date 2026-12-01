@@ -66,7 +66,12 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   isAccountCompany: () => true,
   proposalsAllowed: () => true,
 }));
-import { READING_INTRO } from "@poppy-lab/pap-agent/testing";
+import {
+  companyId,
+  READING_INTRO,
+  readingAnswer,
+  readingSent,
+} from "@poppy-lab/pap-agent/testing";
 import {
   configureAgentRuntime,
   type CompanyCatalogEntry,
@@ -154,6 +159,23 @@ const say = (message: string, more: Record<string, unknown> = {}) =>
 const modelled = { provider: "anthropic", apiKey: "key" };
 const labels = (answer: { choices?: { label: string }[] }) =>
   (answer.choices ?? []).map((c) => c.label);
+/**
+ * The reading of the next message finds a connect command, about the
+ * Companies whose names hold `about`, carried by `because`, with the
+ * address the User typed, if any.
+ */
+const connects = (about: string[], because: string, address?: string) =>
+  read.mockImplementationOnce(async (_p: string, q: { prompt: string }) =>
+    readingAnswer({
+      command: "connect",
+      companies: about.map((name) => companyId(readingSent(q), name)!),
+      because,
+      ...(address ? { address } : {}),
+    }),
+  );
+/** The names of the Companies the last reading was sent. */
+const sentNames = () =>
+  readingSent(read.mock.calls.at(-1)![1]).companies.map((c) => c.name);
 
 beforeEach(() => {
   read.mockReset();
@@ -171,7 +193,8 @@ describe("an app's own catalog of two Companies", () => {
 
   it("names them when asked which, and none of the lab's", async () => {
     await conversation();
-    const turn = await say("connect");
+    connects([], "connect words");
+    const turn = await say("placeholder connect words", modelled);
     expect(turn.answer.text).toBe(
       "Which company? I can connect Pawpaw Vet Clinic and Quill Stationers. To connect one, say its name; to connect another company, give me its address.",
     );
@@ -180,15 +203,40 @@ describe("an app's own catalog of two Companies", () => {
       "Quill Stationers",
     ]);
     expect(turn.answer.choices[0].answer).toEqual({ connect: vet });
-    expect((await say("connect with Lantern")).answer.text).toMatch(
-      /^I don't know a company called “Lantern”\. I can connect Pawpaw Vet Clinic and Quill Stationers\./,
+    // The reading is told this catalog's Companies, and none of the lab's:
+    // a lab Company's name names none of them.
+    expect(sentNames()).toEqual(["Pawpaw Vet Clinic", "Quill Stationers"]);
+    connects([], "connect words");
+    expect(
+      (await say("placeholder connect words Lantern", modelled)).answer.text,
+    ).toMatch(
+      /^Which company\? I can connect Pawpaw Vet Clinic and Quill Stationers\./,
     );
     expect(discover).not.toHaveBeenCalled();
   });
 
-  it("connects one by the word for its kind", async () => {
+  it("connects one the User names in full, and offers one only a word for its kind, or the first word of its name, points at", async () => {
     const run = await conversation();
-    const turn = await say("connect with the vet");
+    // The reading names it, though the words hold no name of it, or only
+    // the word its name begins with: offered.
+    for (const words of [
+      "placeholder connect words",
+      "placeholder connect words Pawpaw",
+    ]) {
+      connects(["Pawpaw"], "connect words");
+      const offered = await say(words, modelled);
+      expect(offered.answer.text).toBe(
+        "That looks like one for Pawpaw Vet Clinic. Shall I connect it?",
+      );
+      expect(offered.answer.choices[0].answer).toEqual({ connect: vet });
+    }
+    expect(discover).not.toHaveBeenCalled();
+    // Its full name in the words: connected.
+    connects(["Pawpaw"], "connect words");
+    const turn = await say(
+      "placeholder connect words Pawpaw Vet Clinic",
+      modelled,
+    );
     expect(turn.answer.text).toMatch(/^I've connected Pawpaw Vet Clinic\./);
     expect(discover).toHaveBeenCalledTimes(1);
     expect(discover.mock.calls[0]![0]).toBe(vet);
@@ -233,14 +281,18 @@ describe("no catalog", () => {
 
   it("says a Company is connected by its address, and guesses none", async () => {
     await conversation();
-    const which = await say("connect");
+    connects([], "connect words");
+    const which = await say("placeholder connect words", modelled);
     expect(which.answer.text).toBe(
       "Which company? To connect a company, give me its address.",
     );
     expect(labels(which.answer)).toEqual([]);
-    const named = await say("connect with Lantern");
+    // No Company is listed to the reading for a name to name.
+    expect(sentNames()).toEqual([]);
+    connects([], "connect words");
+    const named = await say("placeholder connect words Lantern", modelled);
     expect(named.answer.text).toBe(
-      "I don't know a company called “Lantern”. To connect a company, give me its address.",
+      "Which company? To connect a company, give me its address.",
     );
     expect(labels(named.answer)).toEqual([]);
     expect(discover).not.toHaveBeenCalled();
@@ -258,7 +310,8 @@ describe("no catalog", () => {
 
   it("connects a Company by the address the User gives", async () => {
     const run = await conversation();
-    const turn = await say(`connect to ${travel}`);
+    connects([], "connect words", travel);
+    const turn = await say(`placeholder connect words ${travel}`, modelled);
     expect(turn.answer.text).toMatch(/^I've connected Acme Travel\./);
     expect(discover.mock.calls[0]![0]).toBe(travel);
     expect(run.connections.map((c) => c.url)).toEqual([travel]);

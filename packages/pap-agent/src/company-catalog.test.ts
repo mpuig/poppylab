@@ -12,7 +12,7 @@ import {
   MAX_CATALOG_COMPANIES,
   type CompanyCatalogEntry,
 } from "./company-catalog";
-import { connectCommand } from "./connect-command";
+import { namedCommand } from "./connect-command";
 import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
 import {
   clearAgentRuntime,
@@ -131,7 +131,8 @@ describe("a catalog, checked where the channel sets it", () => {
     expect(one("https://8.8.8.8")).not.toThrow();
   });
 
-  it("asks which Company a shared word means, and refuses one name twice", () => {
+  it("takes a word two Companies share, and refuses one name twice", () => {
+    // A kind word is the routing question's to weigh, never a name.
     const banks = checkedCatalog(
       [
         { url: "https://north.example", name: "North Bank", words: ["bank"] },
@@ -139,15 +140,10 @@ describe("a catalog, checked where the channel sets it", () => {
       ],
       false,
     );
+    expect(banks.map((c) => c.words)).toEqual([["bank"], ["bank"]]);
     expect(
-      connectCommand("connect with the bank", {
-        connected: [],
-        catalog: banks,
-      }),
-    ).toMatchObject({
-      verb: "connect",
-      which: [{ name: "North Bank" }, { name: "South Bank" }],
-    });
+      namedCommand("connect", "bank", { connected: [], catalog: banks }),
+    ).toMatchObject({ unknown: "bank" });
     expect(() =>
       checkedCatalog(
         [
@@ -269,36 +265,51 @@ describe("a catalog, checked where the channel sets it", () => {
 describe("an app's own catalog", () => {
   const none = { connections: [], history: [] };
 
-  it("routes a request to the one of its Companies it is about, and offers it", async () => {
-    const routed = await turnConnection(
-      none,
-      "When is my pet's vaccine appointment?",
-      undefined,
-      { catalog: pawpaw, ask: async () => pawpaw[0]!.url },
-    );
-    expect(routed).toEqual({ offer: pawpaw[0], why: "topic" });
+  it("offers the one of its Companies the routing question chooses, told it as the agent's own data", async () => {
+    let prompt = "";
+    const routed = await turnConnection(none, "placeholder words", undefined, {
+      catalog: pawpaw,
+      ask: async (question) => {
+        prompt = question.prompt;
+        return JSON.stringify({ companies: [pawpaw[0]!.url] });
+      },
+    });
+    expect(routed).toEqual({ offer: pawpaw[0], why: "routing" });
+    expect(JSON.parse(prompt).catalog).toEqual([
+      {
+        origin: "https://pawpaw.example",
+        name: "Pawpaw Vet Clinic",
+        kind: "vet",
+        for: ["appointment", "vaccine", "pet"],
+        connected: false,
+      },
+      {
+        origin: "https://quill.example",
+        name: "Quill Stationers",
+        kind: "stationer",
+        for: ["notebook", "pen", "paper"],
+        connected: false,
+      },
+    ]);
     expect(
       await turnConnection(none, "Quill Stationers", undefined, {
         catalog: pawpaw,
       }),
-    ).toEqual({ connect: pawpaw[1], alone: true });
+    ).toEqual({ offer: pawpaw[1], why: "name", alone: true });
   });
 
-  it("names its Companies by their names and words, and no Company of the lab's", () => {
+  it("names its Companies by their names, and no Company of the lab's", () => {
     const known = { connected: [], catalog: pawpaw };
-    expect(connectCommand("connect with the vet", known)).toMatchObject({
+    expect(namedCommand("connect", "Pawpaw", known)).toMatchObject({
       verb: "connect",
       companies: [{ name: "Pawpaw Vet Clinic" }],
     });
-    expect(connectCommand("conecta la papelería", known)).toMatchObject({
-      verb: "connect",
-      companies: [{ name: "Quill Stationers" }],
-    });
-    expect(connectCommand("connect with Lantern", known)).toEqual({
-      verb: "connect",
-      unknown: "Lantern",
-      sure: true,
-    });
+    for (const name of ["the vet", "Lantern"])
+      expect(namedCommand("connect", name, known)).toEqual({
+        verb: "connect",
+        unknown: name,
+        sure: false,
+      });
   });
 
   it("is listed for a client app, with each area in the language asked for", async () => {
@@ -343,26 +354,24 @@ describe("no catalog", () => {
     const lab = labCatalogFixture();
     const lantern = lab.find((c) => c.key === "lantern")!;
     const none = { connections: [], history: [] };
+    const choosing = async () => JSON.stringify({ companies: [lantern.url] });
     // The same messages find Lantern when the catalog offers it…
     expect(
-      await turnConnection(none, "What's on the menu?", undefined, {
+      await turnConnection(none, "placeholder words", undefined, {
         catalog: lab,
-        ask: async () => lantern.url,
+        ask: choosing,
       }),
-    ).toEqual({ offer: lantern, why: "topic" });
+    ).toEqual({ offer: lantern, why: "routing" });
     expect(
       await turnConnection(none, "lantern", undefined, { catalog: lab }),
-    ).toEqual({ connect: lantern, alone: true });
-    expect(
-      await turnConnection(none, "Lanter", undefined, { catalog: lab }),
-    ).toEqual({ offer: lantern, why: "typo" });
-    // …and nothing without a catalog.
-    for (const message of ["What's on the menu?", "lantern", "Lanter"]) {
+    ).toEqual({ offer: lantern, why: "name", alone: true });
+    // …and nothing without a catalog, whatever the model answers.
+    for (const message of ["placeholder words", "lantern"]) {
       const routed = await turnConnection(none, message, undefined, {
         catalog: [],
+        ask: choosing,
       });
       expect(routed).not.toHaveProperty("offer");
-      expect(routed).not.toHaveProperty("connect");
     }
 
     // With two connected, the model is offered those two and nothing else,
@@ -378,19 +387,21 @@ describe("no catalog", () => {
     };
     // One of the lab's the User didn't name: offered, not connected.
     expect(
-      await turnConnection(run, "my balance", undefined, { catalog: lab, ask }),
-    ).toEqual({ offer: harborline, why: "topic" });
+      await turnConnection(run, "placeholder", undefined, {
+        catalog: lab,
+        ask,
+      }),
+    ).toEqual({ offer: harborline, why: "routing" });
     expect(offered.pop()).toContain(harborline.url);
-    const routed = await turnConnection(run, "my balance", undefined, {
+    const routed = await turnConnection(run, "placeholder", undefined, {
       catalog: [],
       ask,
     });
-    expect(routed).not.toHaveProperty("connect");
     expect(routed).toEqual({ ask: [food, bank], why: "none" });
     expect(offered.pop()).not.toContain(harborline.url);
     // Chosen among the connected ones, the model's answer is taken.
     expect(
-      await turnConnection(run, "my balance", undefined, {
+      await turnConnection(run, "placeholder", undefined, {
         catalog: [],
         ask: async () => bank.url,
       }),
@@ -398,14 +409,14 @@ describe("no catalog", () => {
   });
 
   it("offers nothing to connect by name", () => {
-    const command = connectCommand("connect with Lantern", {
+    const command = namedCommand("connect", "Lantern", {
       connected: [],
       catalog: [],
     });
     expect(command).toEqual({
       verb: "connect",
       unknown: "Lantern",
-      sure: true,
+      sure: false,
     });
   });
 

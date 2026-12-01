@@ -428,6 +428,8 @@ export function fdxTools({
       additionalProperties: false,
     });
     return {
+      // Every FDX tool here reads (accounts, transactions, statements).
+      readOnly: true,
       description,
       schema,
       execute: async (input = {}) => {

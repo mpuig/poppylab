@@ -228,10 +228,11 @@ describe("One conversation with Lantern and Harborline, end to end", () => {
     expect(new Set(since(from))).toEqual(new Set([food]));
   });
 
-  it("connects Harborline when the User types it, and sends neither Company anything of the other's", async () => {
+  it("connects Harborline when the User presses its button, and sends neither Company anything of the other's", async () => {
     const from = net.seen.length;
+    // Demo mode reads no typed words: the catalog's button connects it.
     const typed = await post(chat, "/api/chat", {
-      message: "connect with Harborline",
+      answer: { connect: bank },
       provider: "demo",
       companies: true,
     });

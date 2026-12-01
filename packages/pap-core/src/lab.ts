@@ -27,26 +27,21 @@ export const LAB_AUTHOR = {
 } as const;
 
 /**
- * The lab's sites. Each Company also lists a few plain words (`words`) a
- * person may use for it instead of its name, such as "the bank": Iris
- * matches what they type in the chat against these and the names here,
- * and never against anything else. No two Companies share a word. The
+ * The lab's sites. Each Company also lists a few plain words (`words`)
+ * for the kind of company it is, such as "bank", never what it sells. The
  * English ones come first; the others say the same in Spanish, Catalan
- * and French, the languages Iris speaks ("la banque").
- *
- * Each word says what kind of company it is, never what it sells: "remove
- * the noodles" and "add flights" are what a person says to a Company
- * about an order, and Iris reads these words as a command only after
- * "connect with", "connect to" and "disconnect from". Elsewhere they only
- * tell which Company a request is for, when no model says ("my bank
- * account").
+ * and French, the languages Iris speaks ("banque"). No two Companies share
+ * a word.
  *
  * `topics` sum up, in English, the kinds of task each Company's APIs and
- * tasks publish ("menu", "balance"): a request can be matched to one that
- * isn't connected yet, before any of its documents is read, and Iris only
- * ever asks before connecting one for it. `area` is the kind of task, as
- * Iris names it in each language when it asks which Company a request is
- * for ("¿pedidos, banco o viajes?").
+ * tasks publish ("menu", "balance"). The routing question is told the
+ * name, the first word and the topics of each, as the agent's own
+ * configuration, so a request can be matched to one that isn't connected
+ * yet, before any of its documents is read; Iris then only offers to
+ * connect it. No code matches a word or a topic against what the User
+ * types. `area` is the kind of task, as Iris names it in each language
+ * when it asks which Company a request is for ("¿pedidos, banco o
+ * viajes?").
  */
 export function labSites(origin: string) {
   const local = /(^|\.)localhost$/.test(new URL(origin).hostname);

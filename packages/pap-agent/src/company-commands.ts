@@ -1,15 +1,15 @@
 /**
- * Carries out what the User typed about the conversation's Companies
+ * Carries out what the User asked about the conversation's Companies
  * (`connect-command.ts`): connects the ones they named, or removes them,
  * and says what happened in Iris's words, with what the User can do next.
  *
  * Connecting is discovery and nothing else: no sign-in is started and
  * nothing is sent on the User's behalf. Removing a signed-in Company
  * revokes its grant there, as the page's own button does, and drops its
- * waiting proposals. So Iris asks before it removes one that is signed in
- * or has a proposal waiting, and before any removal the User asked for in
- * words that are also said about an order ("remove Lantern"): nothing is
- * revoked or removed until the User confirms.
+ * waiting proposals. So Iris asks before any removal the User asked for in
+ * words, read by a model or typed (`sure` is only their answer to Iris's
+ * question or its button): nothing is revoked or removed until the User
+ * confirms.
  *
  * A conversation that already has as many Companies as it works with
  * (`MAX_CONNECTIONS`) connects one more only in place of another: Iris asks
@@ -508,20 +508,6 @@ export async function performCommand(
       ),
     };
   }
-  if ("unknown" in command && connecting && command.near) {
-    // "connect with Junipr", "conectate cn fernwik": a typo of one
-    // Company's name, or a slip in the command. Iris asks once whether to
-    // connect it, and connects it only on the User's yes.
-    const words = say(language, "connectNear", { name: command.near.name });
-    return {
-      say: words,
-      told: words,
-      changed: false,
-      trace: [],
-      choices: [choice(run, { connect: originOf(command.near) }, catalog)],
-      offer: { company: command.near.url, name: command.near.name, asked: "" },
-    };
-  }
   if ("unknown" in command) {
     const connected = run.connections.map(companyName);
     const words = connecting
@@ -550,27 +536,32 @@ export async function performCommand(
             ),
     };
   }
-  if (connecting && command.near) {
-    // The others connected, and the one typed with a typo asked about. The
-    // rest of the message waits with the question.
-    const done = await connect(
-      run,
-      command.companies,
-      "",
-      allowedPrivateOrigins,
-      catalog,
-    );
-    const asked = say(language, "connectNear", { name: command.near.name });
+  if (connecting && command.offer) {
+    // A Company the User's words don't name exactly: offered, never
+    // connected, with the others connected first. The rest of the
+    // message waits with the question, and a yes goes on with it there.
+    const offer = command.offer;
+    const done = command.companies.length
+      ? await connect(
+          run,
+          command.companies,
+          "",
+          allowedPrivateOrigins,
+          catalog,
+        )
+      : undefined;
+    // No room for the others: that question is the one asked.
+    if (done?.ask) return done;
+    const asked = say(language, "offerConnect", {
+      name: offer.name,
+      goOn: !!command.rest,
+    });
     return {
-      ...done,
-      say: `${done.say} ${asked}`,
-      told: `${done.told} ${asked}`,
-      choices: [choice(run, { connect: originOf(command.near) }, catalog)],
-      offer: {
-        company: command.near.url,
-        name: command.near.name,
-        asked: command.rest,
-      },
+      ...(done ?? { changed: false, trace: [] }),
+      say: done ? `${done.say} ${asked}` : asked,
+      told: done ? `${done.told} ${asked}` : asked,
+      choices: [choice(run, { connect: originOf(offer) }, catalog)],
+      offer: { company: offer.url, name: offer.name, asked: command.rest },
     };
   }
   return connecting

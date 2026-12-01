@@ -14,6 +14,10 @@ const transport = vi.hoisted(() =>
 );
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
+/** Readings a test scripts, the next one first; else nothing read. */
+const readings = vi.hoisted(
+  () => [] as Array<(question: { prompt: string }) => string>,
+);
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
   protocolRequest: transport,
@@ -25,14 +29,15 @@ vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => {
   return {
     ...actual,
     // The reading of the User's message (`message-reading.ts`), scripted:
-    // it reads nothing in these words, which ask for something new.
+    // it reads nothing in these words, which ask for something new,
+    // unless a test scripts it.
     askModel: async (
       provider: string,
       question: { system: string; prompt: string },
       ...rest: unknown[]
     ) =>
       isReading(question)
-        ? readingAnswer()
+        ? (readings.shift()?.(question) ?? readingAnswer())
         : (actual.askModel as (...args: unknown[]) => unknown)(
             provider,
             question,
@@ -68,10 +73,12 @@ import {
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import {
+  companyId,
   connected,
   discovered,
   isReading,
   readingAnswer,
+  readingSent,
 } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -401,9 +408,8 @@ describe("a proposal at one Company, prepared with another Company's account", (
     expect(JSON.stringify([run, turn.answer])).not.toMatch(/LNB-881|23\.40/);
   });
 
-  it("asks to sign in again after a removal in the same message, and the answer keeps both", async () => {
-    // A bank of a name no Company of the lab's has, so the words name it.
-    // Signed out there, so it is removed without asking first.
+  it("asks to sign in again after a removal the same message asked for, and the answer keeps both", async () => {
+    // A bank of a name no Company of the lab's has, signed out there.
     const run = await conversation("Pine Street Bank");
     for (const key of ["token", "tokenType", "accountToken", "scopes"] as const)
       delete run.connections[1]![key];
@@ -425,10 +431,40 @@ describe("a proposal at one Company, prepared with another Company's account", (
         return "Your orders.";
       },
     );
-    const turn = await say(
+    // The reading finds a removal of the bank, and a request besides: Iris
+    // asks before it removes anything, and the request waits.
+    readings.push((question) =>
+      readingAnswer({
+        command: "remove",
+        // Outside the catalog, the reading knows it by its host.
+        companies: [companyId(readingSent(question), new URL(bank).host)!],
+        besides: "show my orders",
+        because: "disconnect from Pine Street Bank",
+      }),
+    );
+    const asked = await say(
       "disconnect from Pine Street Bank and show my orders",
       food,
     );
+    expect(asked.answer.text).toMatch(/^Remove Pine Street Bank/);
+    expect(run.connections).toHaveLength(2);
+    expect(model).not.toHaveBeenCalled();
+    // The User confirms with the button: the bank goes first; then the
+    // request that waited is asked at Lantern.
+    const response = await chat(
+      new Request("http://localhost:3000/api/chat", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          answer: { remove: [bank] },
+          company: food,
+          provider: "anthropic",
+          apiKey: "key",
+          companies: true,
+        }),
+      }),
+    );
+    const turn = { status: response.status, answer: await response.json() };
     expect(turn.status).toBe(200);
     const answer = turn.answer as Record<string, unknown> & {
       connections: Array<{ origin: string }>;

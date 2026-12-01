@@ -342,21 +342,19 @@ async function runOne(
     if (opened.status !== 201)
       throw failure("Starting the conversation", opened);
     conversation = opened.body.id;
-    if (rest.length) {
-      const names = rest.map((s) => companies[s].name).join(" and ");
+    // Each with the button that connects one of the catalog's: typed words
+    // are a model's to read, and demo mode reads none.
+    for (const site of rest) {
       const connected = await api<TurnResult>(
         jar,
         "POST",
-        `/conversations/${conversation}/messages`,
-        { text: `connect with ${names}`, model: { provider: "demo" } },
+        `/conversations/${conversation}/answers`,
+        { answer: { connect: urls[site] }, model: { provider: "demo" } },
       );
       const origins =
         connected.body.state?.companies.map((x) => x.origin) ?? [];
-      if (
-        connected.status !== 200 ||
-        rest.some((s) => !origins.includes(companies[s].origin))
-      )
-        throw failure(`Connecting ${names}`, connected);
+      if (connected.status !== 200 || !origins.includes(companies[site].origin))
+        throw failure(`Connecting ${companies[site].name}`, connected);
     }
     for (const [site, access] of Object.entries(setup.signIn ?? {}) as Array<
       [Site, "read" | "write"]

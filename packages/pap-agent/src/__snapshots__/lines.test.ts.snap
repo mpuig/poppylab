@@ -306,14 +306,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Vous pouvez les reconnecter à tout moment.",
     },
   ],
-  "connectNear": [
-    {
-      "ca": "Vols que connecti Lantern Noodle Bar?",
-      "en": "Shall I connect Lantern Noodle Bar?",
-      "es": "¿Quieres que conecte Lantern Noodle Bar?",
-      "fr": "Voulez-vous que je connecte Lantern Noodle Bar ?",
-    },
-  ],
   "connected": [
     {
       "ca": "He connectat Lantern Noodle Bar i Harborline Bank.",
@@ -398,22 +390,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "Demo mode runs scripted examples, and none of them is for a company offered here. To ask anything in your own words, choose a model of your own.",
       "es": "El modo demo ejecuta ejemplos guiados, y ninguno es para una empresa de las que se ofrecen aquí. Para preguntar lo que quieras con tus propias palabras, elige un modelo propio.",
       "fr": "Le mode démo exécute des exemples guidés, et aucun n'est destiné à une entreprise proposée ici. Pour demander ce que vous voulez avec vos propres mots, choisissez votre propre modèle.",
-    },
-  ],
-  "didYouMean": [
-    {
-      "ca": "Vols dir Lantern Noodle Bar?",
-      "en": "Do you mean Lantern Noodle Bar?",
-      "es": "¿Te refieres a Lantern Noodle Bar?",
-      "fr": "Vous voulez dire Lantern Noodle Bar ?",
-    },
-  ],
-  "didYouMeanConnect": [
-    {
-      "ca": "Vols dir Lantern Noodle Bar? La connecto i continuo amb la teva petició?",
-      "en": "Do you mean Lantern Noodle Bar? Shall I connect it and go on with your request?",
-      "es": "¿Te refieres a Lantern Noodle Bar? ¿La conecto y sigo con tu petición?",
-      "fr": "Vous voulez dire Lantern Noodle Bar ? Je la connecte et je poursuis votre demande ?",
     },
   ],
   "didntResume": [
@@ -578,14 +554,6 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "OK, Lantern Noodle Bar and Harborline Bank stay connected. Nothing was removed or revoked.",
       "es": "De acuerdo, Lantern Noodle Bar y Harborline Bank siguen conectadas. No se ha quitado ni revocado nada.",
       "fr": "D'accord, Lantern Noodle Bar et Harborline Bank restent connectées. Rien n'a été retiré ni révoqué.",
-    },
-  ],
-  "lookThereToo": [
-    {
-      "ca": "Miro també a Lantern Noodle Bar i Harborline Bank?",
-      "en": "Shall I look at Lantern Noodle Bar and Harborline Bank as well?",
-      "es": "¿Miro también en Lantern Noodle Bar y Harborline Bank?",
-      "fr": "Je regarde aussi chez Lantern Noodle Bar et Harborline Bank ?",
     },
   ],
   "lookThereTooFor": [

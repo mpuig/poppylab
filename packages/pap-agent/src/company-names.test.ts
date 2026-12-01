@@ -1,29 +1,17 @@
+/**
+ * A Company's name in the User's words, matched exactly (`company-names.ts`):
+ * its name or the words it begins with, as whole words, without case,
+ * accents or punctuation, and nothing else. No word for its kind, no
+ * article, plural or typo: those are the models' to read.
+ */
 import { describe, expect, it } from "vitest";
-import {
-  namedBy,
-  namedIn,
-  namedPlainly,
-  plain,
-  pointsAt,
-  slipIn,
-  type Nameable,
-} from "./company-names";
-import { commonWord } from "./common-words";
+import { namedBy, namedFully, plain, pointsAt } from "./company-names";
 
-const lantern = {
-  url: "https://food.example",
-  name: "Lantern Noodle Bar",
-  words: ["restaurant", "the noodle bar"],
-};
-const harborline = {
-  url: "https://bank.example",
-  name: "Harborline Bank",
-  words: ["bank"],
-};
+const lantern = { url: "https://food.example", name: "Lantern Noodle Bar" };
+const harborline = { url: "https://bank.example", name: "Harborline Bank" };
 const fernwick = {
   url: "https://energy.example",
   name: "Fernwick Power & Light",
-  words: ["utility", "power company"],
 };
 const all = [lantern, harborline, fernwick];
 const names = (found: Array<{ name: string }>) => found.map((c) => c.name);
@@ -40,50 +28,36 @@ describe("the Companies a person names", () => {
     ["Lantern Noodle Bar", "Lantern Noodle Bar"],
     ["lantern", "Lantern Noodle Bar"],
     ["LANTERN NOODLE", "Lantern Noodle Bar"],
-    ["the Lantern", "Lantern Noodle Bar"],
+    ["Lantern!", "Lantern Noodle Bar"],
     ["Harborline", "Harborline Bank"],
     ["Fernwick Power & Light", "Fernwick Power & Light"],
     ["fernwick power and light", "Fernwick Power & Light"],
   ])("takes “%s” for %s", (said, name) => {
     expect(names(namedBy(said, all))).toEqual([name]);
-    expect(names(namedPlainly(said, all))).toEqual([name]);
   });
 
   it.each([
     "",
-    "the",
     "noodle",
     "bar",
     "light",
-    "the bank's opening hours",
-    "lantern please show the menu",
     "harbor",
     "bank-demo.poppylab.dev",
     "https://food.example",
-    // What kind of company it is, is no name for it.
+    // An article, a plural, a typo or a word for its kind is no name.
+    "the lantern",
+    "lanterns",
+    "lanter",
+    "harbrline",
     "the restaurant",
-    "The Noodle Bar.",
     "the bank",
-    "my bank",
-    "the power company",
+    // More than the name.
+    "lantern please show the menu",
   ])("takes “%s” for none: a name, and nothing more than a name", (said) => {
     expect(namedBy(said, all)).toEqual([]);
   });
 
-  it.each([
-    ["the restaurant", "Lantern Noodle Bar"],
-    ["The Noodle Bar.", "Lantern Noodle Bar"],
-    ["the bank", "Harborline Bank"],
-    ["my bank", "Harborline Bank"],
-    ["the power company", "Fernwick Power & Light"],
-  ])(
-    "takes “%s” for %s where the words can only mean a Company",
-    (said, name) => {
-      expect(names(namedPlainly(said, all))).toEqual([name]);
-    },
-  );
-
-  it("goes by the lab's name for it as well as its own", () => {
+  it("goes by the catalog's name for it as well as its own", () => {
     const juniper = {
       url: "https://shop.example",
       name: "Juniper",
@@ -100,30 +74,10 @@ describe("the Companies a person names", () => {
       name: "noodles.localhost:4200",
     };
     expect(namedBy("noodles", [unread])).toEqual([]);
-    expect(namedIn("remove the noodles", [unread])).toEqual([]);
+    expect(pointsAt("placeholder noodles words", unread)).toBe(false);
     expect(names(namedBy("noodles.localhost:4200", [unread]))).toEqual([
       "noodles.localhost:4200",
     ]);
-  });
-
-  it("finds every Company named somewhere in the words, a name before a plain word", () => {
-    expect(names(namedIn("Lantern or the bank?", all))).toEqual([
-      "Lantern Noodle Bar",
-    ]);
-    expect(names(namedIn("lantern or harborline", all))).toEqual([
-      "Lantern Noodle Bar",
-      "Harborline Bank",
-    ]);
-    expect(names(namedIn("the bank, please", all))).toEqual([
-      "Harborline Bank",
-    ]);
-    expect(names(namedIn("a restaurant or a utility", all))).toEqual([
-      "Lantern Noodle Bar",
-      "Fernwick Power & Light",
-    ]);
-    // Whole words only, a plural as its singular.
-    expect(namedIn("lanternfish and banking", all)).toEqual([]);
-    expect(names(namedIn("the lanterns", all))).toEqual(["Lantern Noodle Bar"]);
   });
 
   it("gives two when the words fit two, and one for a name said in full", () => {
@@ -144,126 +98,40 @@ describe("the Companies a person names", () => {
       "Harborline Bank",
     ]);
   });
-});
 
-describe("the words a person uses for a Company, where only a Company is meant", () => {
-  it.each([
-    ["the noodles bar", "Lantern Noodle Bar"],
-    ["noodle bar", "Lantern Noodle Bar"],
-    ["the noodle place", "Lantern Noodle Bar"],
-    ["la de los noodles", "Lantern Noodle Bar"],
-    ["the one with the noodles", "Lantern Noodle Bar"],
-    ["the restaurants", "Lantern Noodle Bar"],
-    ["el banco", "Harborline Bank"],
-    ["harborline", "Harborline Bank"],
-    ["the power and light people", "none"],
-    ["power and light", "Fernwick Power & Light"],
-  ])("takes “%s” for %s", (said, name) => {
-    const pool = [
-      lantern,
-      { ...harborline, words: ["bank", "banco"] },
-      fernwick,
-    ];
-    expect(names(namedPlainly(said, pool))).toEqual(
-      name === "none" ? [] : [name],
-    );
-  });
-
-  it("gives every Company the words fit, for the caller to ask which", () => {
-    const books = { url: "https://books.example", name: "Lantern Books" };
-    expect(names(namedPlainly("lantern", [...all, books]))).toEqual([
-      "Lantern Noodle Bar",
-      "Lantern Books",
+  it("takes a whole name alone for a Company that goes by nothing shorter", () => {
+    const outside = { url: "https://a.example", name: "Yes Please Pay" };
+    expect(names(namedFully("Yes Please Pay", [outside]))).toEqual([
+      "Yes Please Pay",
     ]);
-    expect(names(namedPlainly("the noodle one", [...all, books]))).toEqual([
-      "Lantern Noodle Bar",
-    ]);
-  });
-
-  it("weighs a request by whole names and kind words, plural or not, never by one word of a name", () => {
-    expect(pointsAt("show my bank accounts", harborline)).toBe("kind");
-    expect(pointsAt("what's new at the Lantern Noodle Bar?", lantern)).toBe(
-      "name",
-    );
-    // A possessive names its owner, but is no plural of a kind word; and
-    // one word of a name is what a request says about what a Company sells.
-    expect(pointsAt("what's on Lantern's menu", lantern)).toBe("name");
-    expect(pointsAt("Harborline's rates", harborline)).toBe("name");
-    expect(pointsAt("the bank's hours", harborline)).toBeUndefined();
-    // A Company outside the lab, by its whole name only.
-    const yes = { url: "https://a.example", name: "Yes Please Pay" };
-    expect(pointsAt("yes please", yes, true)).toBeUndefined();
-    expect(pointsAt("pay with Yes Please Pay", yes, true)).toBe("name");
-    expect(pointsAt("two noodles please", lantern)).toBeUndefined();
-    expect(pointsAt("more power", fernwick)).toBeUndefined();
+    expect(namedFully("yes", [outside])).toEqual([]);
+    expect(names(namedBy("yes", [outside]))).toEqual(["Yes Please Pay"]);
   });
 });
 
-describe("a slip of a Company's name inside a sentence", () => {
-  const juniper = {
-    url: "https://shop.example",
-    name: "Juniper Market",
-    words: ["shop"],
-  };
-  const northwind = {
-    url: "https://air.example",
-    name: "Northwind Air",
-    words: ["airline"],
-  };
-  const lab = [...all, juniper, northwind];
-  const slip = (text: string, taken: readonly Nameable[] = lab) =>
-    slipIn(text, lab, commonWord, taken)?.name;
-
-  it("finds the Company in each shape of slip, in each language", () => {
-    for (const [text, name] of [
-      // A letter left out, changed, doubled or two swapped.
-      ["k tengo pa comer en lanter", "Lantern Noodle Bar"],
-      ["what's on the menu at Lanturn tonight?", "Lantern Noodle Bar"],
-      ["quant tinc al compte de Harbrline?", "Harborline Bank"],
-      ["combien je dois chez Fernwik ce mois-ci ?", "Fernwick Power & Light"],
-      ["show me the Junpier opening hours", "Juniper Market"],
-      ["mi vuelo con nortwind sale a las 9?", "Northwind Air"],
-      ["quan obre el lanterrn avui?", "Lantern Noodle Bar"],
-    ] as const)
-      expect(slip(text), text).toBe(name);
-  });
-
-  it("never takes a short, common or spelt-out word, or a word built on the name", () => {
+describe("a name somewhere in a sentence", () => {
+  it("is found as whole words, an apostrophe ending a word", () => {
     for (const text of [
-      // Built on the name: French and Italian words for a lantern.
-      "j'ai besoin d'une lanterne pour camper",
-      "una lanterna rossa",
-      // Too far, or too short to tell.
-      "busco una linterna",
-      "the northern lights",
-      "my harbour line",
-      "lantr",
-      // Spelt right: a name, for `namedIn`, not a slip.
-      "what's on at Lantern?",
+      "placeholder words Lantern placeholder",
+      "placeholder Lantern's placeholder",
+      "placeholder lantern noodle bar.",
+      "LANTERN?",
     ])
-      expect(slip(text), text).toBeUndefined();
-    // A word of another Company's name, as it is spelt, is that one's.
-    const lantorn = { url: "https://books.example", name: "Lantorn Books" };
-    expect(slip("is my order at Lantorn ready?", [...lab, lantorn])).toBe(
-      undefined,
-    );
-    // A common word of the agent's languages is no slip of a name.
-    const graciaz = { url: "https://g.example", name: "Graciaz Market" };
-    expect(
-      slipIn("gracias por todo", [graciaz], commonWord, [graciaz]),
-    ).toBeUndefined();
-    expect(slipIn("graciaa por todo", [graciaz], commonWord, [graciaz])).toBe(
-      graciaz,
-    );
+      expect(pointsAt(text, lantern), text).toBe(true);
+    for (const text of [
+      "placeholder lanternfish placeholder",
+      "placeholder noodle bar placeholder",
+      "placeholder lanter placeholder",
+      "placeholder restaurant placeholder",
+    ])
+      expect(pointsAt(text, lantern), text).toBe(false);
   });
 
-  it("fits one Company only: a word as near two names is no slip of either", () => {
-    const lanterns = [
-      lantern,
-      { url: "https://l2.example", name: "Lanterm Hardware" },
-    ];
-    expect(
-      slipIn("k tengo en lanterx", lanterns, commonWord, lanterns),
-    ).toBeUndefined();
+  it("takes only a whole name for a Company that isn't the catalog's", () => {
+    const outside = { url: "https://a.example", name: "Yes Please Pay" };
+    expect(pointsAt("placeholder yes words", outside, true)).toBe(false);
+    expect(pointsAt("placeholder yes please pay words", outside, true)).toBe(
+      true,
+    );
   });
 });

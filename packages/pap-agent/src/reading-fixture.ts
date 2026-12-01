@@ -35,7 +35,7 @@ export type ReadingSent = {
     amount: string | null;
     company: string;
   }>;
-  companies: Array<{ name: string }>;
+  companies: Array<{ id: string; name: string; connected: boolean }>;
   outcomes: Array<{
     id: string;
     company: string;
@@ -55,9 +55,24 @@ export const readingSent = (question: { prompt: string }) =>
 export const readingAnswer = (
   fields: {
     language?: string | null;
+    kind?: "request" | "note" | "about_conversation" | null;
     answer?: { option: string } | { unclear: true } | null;
     besides?: string | null;
-    command?: "forget" | null;
+    command?:
+      | "forget"
+      | "connect"
+      | "remove"
+      | "sign_in"
+      | "sign_out"
+      | "change_permission"
+      | "access"
+      | null;
+    /** The ids of the Companies a command is about (`companyId`). */
+    companies?: string[];
+    address?: string | null;
+    /** The ids of the Companies the message names (`companyId`). */
+    mentions?: string[];
+    follows_on?: boolean;
     outcome?: {
       about: string;
       kind: "asks" | "reports";
@@ -77,6 +92,13 @@ export const readingAnswer = (
     because: null,
     ...fields,
   });
+
+/**
+ * The id the reading was sent for the Company whose name holds `name`
+ * (the catalog's name, or its host); none when it wasn't sent.
+ */
+export const companyId = (sent: ReadingSent, name: string) =>
+  sent.companies.find((c) => c.name.includes(name))?.id;
 
 /**
  * The id of the open question's option that means `means`: the first, or

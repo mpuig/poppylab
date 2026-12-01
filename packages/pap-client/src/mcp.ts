@@ -127,6 +127,8 @@ export async function mcpTools(options: {
       if (Object.keys(tools).length >= 24)
         throw Error("MCP exposed tool limit exceeded");
       tools[name] = {
+        // Allowed only with its read-only annotation, by the local policy.
+        readOnly: true,
         description:
           typeof item.description === "string"
             ? item.description.slice(0, 1000)

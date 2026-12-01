@@ -49,6 +49,8 @@ import {
   discovered,
   READING_INTRO,
   readingAnswer,
+  ROUTING_INTRO,
+  routingAsBefore,
 } from "@poppy-lab/pap-agent/testing";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
@@ -115,8 +117,6 @@ type Step = {
   text?: string;
   call?: string;
   args?: Record<string, unknown>;
-  /** The routing question, answered with the Company that isn't connected. */
-  route?: true;
 };
 let script: Step[] = [];
 /** One scripted step, streamed or whole, with its words and its tool call. */
@@ -161,16 +161,16 @@ const binding = {
     // one of the turn's scripted steps.
     if (JSON.stringify(input.messages ?? []).includes(READING_INTRO))
       return scripted({ text: readingAnswer({ language: readsAs }) }, false);
+    // The routing question, which the catalog's other Companies make the
+    // turn ask: the connected Company, never one of the turn's steps.
+    const messages = input.messages as Array<{ content: string }>;
+    if (JSON.stringify(messages).includes(ROUTING_INTRO))
+      return scripted(
+        { text: routingAsBefore(messages.at(-1)!.content) },
+        false,
+      );
     asked.push(input);
     const step = script.shift();
-    if (step?.route) {
-      const messages = input.messages as Array<{ content: string }>;
-      const { companies } = JSON.parse(messages.at(-1)!.content) as {
-        companies: Array<{ origin: string; connected: boolean }>;
-      };
-      const origin = companies.find((c) => !c.connected)!.origin;
-      return scripted({ text: `{"companies": ["${origin}"]}` }, false);
-    }
     if (step) return scripted(step, !!input.stream && streams);
     // The products are read first, and the answer, which quotes their
     // price, is written from them.
@@ -595,7 +595,7 @@ describe("an offer of a Company the model would have connected, streamed", () =>
     "streams only the offer that takes the place of the model's own (%s)",
     async (language, message, prose, offer) => {
       readsAs = language;
-      script = [connect, { route: true }, { text: prose }];
+      script = [connect, { text: prose }];
       const agent = await turnOf(message);
       expect(agent.map((m) => m.text)).toEqual([offer]);
       expect(agent[0]!.choices?.map((c) => c.answer)).toEqual([
@@ -621,7 +621,7 @@ describe("an offer of a Company the model would have connected, streamed", () =>
     "keeps words streamed before the offer, and the stream joins to the answer (%s)",
     async (language, message, before, after) => {
       readsAs = language;
-      script = [{ text: before, ...connect }, { route: true }, { text: after }];
+      script = [{ text: before, ...connect }, { text: after }];
       const agent = await turnOf(message);
       expect(agent).toHaveLength(1);
       expect(agent[0]!.text.startsWith(before.trim())).toBe(true);

@@ -41,7 +41,7 @@ They are data in `scripts/model-phrases/scenarios.ts`: the conversation a behavi
 | `question-while-terms-wait`   | A question about the outcome while terms wait approves nothing.                                                   |
 | `arithmetic-on-amounts`       | What is left after taking an amount from a balance is exact.                                                      |
 | `nothing-matches`             | Nothing matches what the User named, asked alone or right after a list: no other amount is offered in its place.  |
-| `typo-in-company-name`        | A Company named with a typo is connected, or asked about by its real name.                                        |
+| `typo-in-company-name`        | A Company named with a typo is asked about by its real name, never connected on the typo.                         |
 | `remove-in-words`             | A Company removed in words is removed, or the User is asked to confirm.                                           |
 | `task-company-cannot-do`      | A task the Company can't do is said so, with nothing proposed.                                                    |
 
@@ -51,7 +51,7 @@ What a scenario expects is the same in every language: Companies, proposals, cho
 
 A run is one scenario in one language. Each starts from nothing, as a new visitor:
 
-1. A conversation through `POST /api/v1/conversations` with the first Company, signed out; the others connected in words in demo mode, which asks no model.
+1. A conversation through `POST /api/v1/conversations` with the first Company, signed out; the others connected with the `{ connect }` answer, as their buttons do, in demo mode, which asks no model.
 2. Each sign-in through `POST /api/v1/conversations/{id}/sign-ins`, the Company's consent page answered with Allow for the test customer it opens on, and the agent's callback, as in the [production checks](portable-runtime.md#checking-production). The change permission is asked for where the scenario needs it.
 3. Any earlier turns, asked of the same model.
 4. The turn, through `POST /api/v1/conversations/{id}/messages` with the chosen model, answered whole (not streamed). Local development takes 20 chat requests a minute in all, so a 429 is asked again 30 seconds later.

@@ -623,12 +623,14 @@ describe("A demo button runs at the Company whose answer offered it", () => {
     await companies();
     await start("juniper");
     later();
+    // Demo mode reads no typed words: the catalog's button connects it.
     const connect = await post(chat, "/api/chat", {
-      message: "connect with Lantern",
+      answer: { connect: food },
       provider: "demo",
       companies: true,
     });
     expect(connect.status).toBe(200);
+    expect(connect.data.text).toMatch(/^I've connected Lantern Noodle Bar\./);
   });
 
   it("runs a follow-up at the Company that offered it, with no question which", async () => {

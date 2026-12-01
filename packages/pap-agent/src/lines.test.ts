@@ -189,12 +189,8 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   noLongerWaits: [{ ...what, approve: false }],
   offeredCompanies: [two, { names: [] }],
   whichOneMeant: [two],
-  lookThereToo: [two],
   lookThereTooFor: [two],
   togetherButton: [two],
-  didYouMean: [lantern],
-  didYouMeanConnect: [lantern],
-  connectNear: [lantern],
   offerConnect: [
     { ...lantern, goOn: true },
     { ...lantern, goOn: false },
