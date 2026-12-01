@@ -1069,6 +1069,10 @@ function buildSchemas(): Record<string, Schema> {
   };
 }
 
+/** The request's language hint, as `sendMessage` and `answerChoice` take it. */
+const LANGUAGE_HINT =
+  "The app's language or the device's locale, as a BCP 47 tag (`es`, `ca-ES`). The agent's own lines use it only while the conversation has no language of its own yet; once the user's message is read as English, Spanish, Catalan or French, they follow that. Any other tag is ignored. A hint, never read as the user's words.";
+
 const json = (schema: Schema) => ({
   content: { "application/json": { schema } },
 });
@@ -1362,6 +1366,7 @@ export function openApiDocument() {
                 company:
                   "Optional target Company origin URL to scope this turn.",
                 model: "Model configuration for this turn. Defaults to `demo`.",
+                language: LANGUAGE_HINT,
               },
             }),
           ),
@@ -1384,6 +1389,7 @@ export function openApiDocument() {
               properties: {
                 answer: "Exact `answer` object from a `Choice`.",
                 model: "Model configuration if the choice triggers a turn.",
+                language: LANGUAGE_HINT,
               },
             }),
           ),

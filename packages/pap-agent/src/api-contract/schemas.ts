@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HINT } from "../language.ts";
 import type { ValidationMessages } from "./errors.ts";
 
 // A playground page may import contract types beside its examples. Its CSP
@@ -44,6 +45,17 @@ export const modelChoiceSchema = z.object({
 });
 
 export type ModelChoiceInput = z.infer<typeof modelChoiceSchema>;
+
+/**
+ * The app's language or the device's locale, as a BCP 47 tag ("es",
+ * "ca-ES"): what the agent's own lines are in while a conversation has no
+ * language of its own yet. A hint, never read as the User's words.
+ */
+export const languageTagSchema = z.string().max(35).regex(HINT);
+
+/** The client-safe message for `languageTagSchema`. */
+export const languageTagMessage =
+  "language must be a BCP 47 language tag of at most 35 characters.";
 
 /** Client-safe messages for `modelChoiceSchema`; none includes input data. */
 export const modelChoiceMessages = {

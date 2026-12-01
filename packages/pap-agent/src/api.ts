@@ -605,7 +605,13 @@ export type TurnOptions = { stream?: TurnStream | undefined };
 export async function sendMessage(
   caller: Caller,
   id: string,
-  input: { text: string; company?: string; model?: ModelChoice },
+  input: {
+    text: string;
+    company?: string;
+    model?: ModelChoice;
+    /** The app's language or the device's locale: a hint (`languageHint`). */
+    language?: string;
+  },
   options: TurnOptions = {},
 ): Promise<Result<TurnResult>> {
   if (typeof input.text !== "string")
@@ -617,6 +623,7 @@ export async function sendMessage(
       message: input.text,
       ...(input.company !== undefined ? { company: input.company } : {}),
       ...model(input.model),
+      ...(input.language !== undefined ? { language: input.language } : {}),
     },
     options,
   );
@@ -626,13 +633,17 @@ export async function sendMessage(
 export async function answerChoice(
   caller: Caller,
   id: string,
-  input: { answer: Answer; model?: ModelChoice },
+  input: { answer: Answer; model?: ModelChoice; language?: string },
   options: TurnOptions = {},
 ): Promise<Result<TurnResult>> {
   return turn(
     caller,
     id,
-    { answer: input.answer, ...model(input.model) },
+    {
+      answer: input.answer,
+      ...model(input.model),
+      ...(input.language !== undefined ? { language: input.language } : {}),
+    },
     options,
   );
 }

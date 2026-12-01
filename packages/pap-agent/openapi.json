@@ -356,6 +356,12 @@
                   "model": {
                     "$ref": "#/components/schemas/ModelChoice",
                     "description": "Model configuration for this turn. Defaults to `demo`."
+                  },
+                  "language": {
+                    "type": "string",
+                    "maxLength": 35,
+                    "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$",
+                    "description": "The app's language or the device's locale, as a BCP 47 tag (`es`, `ca-ES`). The agent's own lines use it only while the conversation has no language of its own yet; once the user's message is read as English, Spanish, Catalan or French, they follow that. Any other tag is ignored. A hint, never read as the user's words."
                   }
                 },
                 "required": [
@@ -468,6 +474,12 @@
                   "model": {
                     "$ref": "#/components/schemas/ModelChoice",
                     "description": "Model configuration if the choice triggers a turn."
+                  },
+                  "language": {
+                    "type": "string",
+                    "maxLength": 35,
+                    "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$",
+                    "description": "The app's language or the device's locale, as a BCP 47 tag (`es`, `ca-ES`). The agent's own lines use it only while the conversation has no language of its own yet; once the user's message is read as English, Spanish, Catalan or French, they follow that. Any other tag is ignored. A hint, never read as the user's words."
                   }
                 },
                 "required": [
