@@ -17,6 +17,7 @@ export const isReading = (question: { system?: unknown } | string) =>
 export type ReadingSent = {
   question: {
     kind: string;
+    access?: "read" | "change";
     options: Array<{
       id: string;
       means: Means;

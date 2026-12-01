@@ -596,9 +596,15 @@ async function answerOpen(
     return undefined;
   }
   // An answer that doesn't say which: asked again, naming each option.
+  // A question with one button has no "which": it is asked again as it
+  // was, its own words and button.
   if ("unclear" in answer) {
-    const again = askAgain(turn, asked, said, (options) =>
-      options.length ? say(language, "whichOption", { options }) : undefined,
+    const again = askAgain(turn, asked, said, (options, question) =>
+      options.length > 1
+        ? say(language, "whichOption", { options })
+        : options.length
+          ? question
+          : undefined,
     );
     return again ? { answered: again } : undefined;
   }

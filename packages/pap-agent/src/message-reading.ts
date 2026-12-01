@@ -336,6 +336,11 @@ export type ReadingInput = {
    */
   question: {
     kind: string;
+    /**
+     * What a sign-in question asks for: a read-only sign-in, or the
+     * permission to make changes. Only for kind `signin`.
+     */
+    access?: "read" | "change";
     options: Array<{
       id: string;
       means: Means;
@@ -423,6 +428,14 @@ export function readingInput(
       question: question
         ? {
             kind: questionKind(question),
+            ...("asking" in question && "signin" in question.asking
+              ? {
+                  access:
+                    question.asking.signin.access === "write"
+                      ? ("change" as const)
+                      : ("read" as const),
+                }
+              : {}),
             options: [...options].map(([id, option]) => ({
               id,
               means: option.means,
@@ -465,7 +478,7 @@ export const READING_INTRO = "You read one message a user typed to";
 export function readingQuestion(input: ReadingInput, message: string) {
   return {
     system: [
-      `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the connected companies, the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
+      `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind, for a sign-in the access it asks for, and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the connected companies, the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
       'Answer with one JSON object and nothing else: {"language": ..., "answer": ..., "besides": ..., "command": ..., "outcome": ..., "only_acknowledges": ..., "because": ...}.',
       'language: the language the user writes the message in, "en", "es", "ca" or "fr", or "other" for any other; for a message with no words of a language of its own, such as a name, an amount or one of the agent\'s commands as its page spells them, language_so_far.',
       'answer: {"option": "<id>"} when the message answers the question with one of its options, {"unclear": true} when it answers it without saying which option, otherwise null. With question kind none, nothing was asked about the proposals: choose one of their options only when the message decides that proposal in so many words; yes and no answer the agent\'s own last words.',

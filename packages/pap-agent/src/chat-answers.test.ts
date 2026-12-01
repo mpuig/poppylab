@@ -1003,6 +1003,67 @@ describe("Iris's other questions, answered by their options", () => {
     },
   );
 
+  it.each(["en", "es", "ca", "fr"] as const)(
+    "(%s) asks a question with one button again as it was when the answer doesn't say which: never “which one” of one",
+    async (language) => {
+      const run: Run = {
+        ...conversation(),
+        connections: [connected(bank, "Harborline Bank", "poppy:read")],
+        language,
+      };
+      run.connections[0]!.accountToken = "refresh";
+      // The change permission, asked for a request that waits: one button.
+      const question = signInQuestion(
+        run,
+        run.connections[0]!,
+        "write",
+        [],
+        "placeholder request",
+      );
+      const open: Asking = { signin: { company: bank, access: "write" } };
+      run.asking = open;
+      recordAsked(run, run.connections[0], [bank], question);
+      expect(question.choices).toHaveLength(1);
+      const { answered } = await answer(
+        run,
+        "alpha",
+        () => readingAnswer({ answer: { unclear: true } }),
+        open,
+      );
+      expect(acted).not.toHaveBeenCalled();
+      expect(textOf(answered)).toBe(question.text);
+      expect(bodyOf(answered).choices).toEqual(question.choices);
+      expect(run.asking).toEqual(open);
+      // Its option picked: the permission is asked for, as the button does.
+      await answer(run, "beta", picks("sign_in", "beta"));
+      expect(acted.mock.calls[0]![2]).toEqual({
+        action: "signin",
+        company: bank,
+        access: "write",
+      });
+    },
+  );
+
+  it("tells the reading what a sign-in question asks for: a read-only sign-in or the permission to make changes", () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank", "poppy:read")],
+    };
+    const sent = (access: "read" | "write") =>
+      readingInput(run, { signin: { company: bank, access } }, []).input
+        .question;
+    expect(sent("write")).toMatchObject({
+      kind: "signin",
+      access: "change",
+      options: [{ means: "sign_in" }, { means: "not_now" }],
+    });
+    expect(sent("read")).toMatchObject({ kind: "signin", access: "read" });
+    // Only a sign-in's question says it.
+    expect(
+      readingInput(run, { retry: { asked: "placeholder" } }, []).input.question,
+    ).not.toHaveProperty("access");
+  });
+
   it("signs out only through the sign-out question's option, and asks again when it can't tell", async () => {
     const run: Run = {
       ...conversation(),
