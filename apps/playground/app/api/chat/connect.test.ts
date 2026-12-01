@@ -1722,18 +1722,20 @@ describe("what the playground reports showed, typed without buttons", () => {
         await say(message, modelled);
         return at - from;
       };
+      /** The bounds the last reading's call was given. */
+      const limits = () => (read.mock.calls.at(-1) as unknown[])[3];
       const run = await conversation([shop]);
       // The conversation's first language: waited for, up to its bound,
       // and the reading's call is given that long.
       expect(await modelAsked("placeholder words")).toBeGreaterThanOrEqual(380);
-      expect(read.mock.calls.at(-1)![3]).toMatchObject({ timeout: 400 });
+      expect(limits()).toMatchObject({ timeout: 400 });
       expect(run.language).toBeUndefined();
       // Once the conversation has a language: no longer than the reading's
       // own time, and its call is bounded by that time too, a retry's
       // included.
       run.language = "es";
       expect(await modelAsked("placeholder words")).toBeLessThan(300);
-      expect(read.mock.calls.at(-1)![3]).toMatchObject({ timeout: 20 });
+      expect(limits()).toMatchObject({ timeout: 20 });
       expect(run.language).toBe("es");
     });
   });
