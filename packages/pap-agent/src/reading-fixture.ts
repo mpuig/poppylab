@@ -2,9 +2,13 @@
  * TEST ONLY: the reading of the User's message (`message-reading.ts`) as
  * a scripted model answers it.
  */
-import { READING_INTRO, type Means } from "./message-reading";
+import { READING_ASK, READING_INTRO, type Means } from "./message-reading";
 
-export { READING_INTRO };
+/**
+ * The reading's bounds, which a test may shorten for a slow scripted
+ * reading, and put back after.
+ */
+export { READING_ASK, READING_INTRO };
 
 /** Whether a question to the model, or its system text, is the reading. */
 export const isReading = (question: { system?: unknown } | string) =>

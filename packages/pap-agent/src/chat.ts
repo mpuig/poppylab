@@ -82,7 +82,7 @@ import {
 import {
   READING_ASK,
   readingInput,
-  readMessage,
+  startReading,
   type Reading,
 } from "./message-reading";
 import { noAnswer } from "./no-answer";
@@ -567,12 +567,15 @@ async function reply(
     if (reading) {
       let taken: Promise<Reading | null> | undefined;
       turn.read = () =>
-        (taken ??= reading.answer.then((read) => {
+        (taken ??= reading.answer.then(async (read) => {
           // The conversation's language, for the agent's own lines, once
           // the reading names one of the four; any other, or none, keeps
-          // the one before.
-          if (read?.language && read.language !== "other")
-            run.language = read.language;
+          // the one before. A reading that came too late to decide
+          // anything is waited for a little longer for its language
+          // alone (`READING_ASK.languageWait`): every line of the agent's
+          // is said after this.
+          const language = read ? read.language : await reading.language;
+          if (language && language !== "other") run.language = language;
           turn.reading = read;
           noteKind(run, messageKind(turn));
           languages();
@@ -953,23 +956,20 @@ function readTyped(
   model: Pick<HeldTurn, "provider" | "modelConfig">,
 ) {
   const { input, ids, options } = readingInput(run, open, catalog);
-  return {
-    answer: readMessage(
-      (question) =>
-        askModel(
-          modelProvider(model.provider),
-          question,
-          model.modelConfig,
-          READING_ASK,
-        ),
-      written,
-      input,
-      ids,
-      READING_ASK.timeout,
-      options,
-    ),
-    listed: ids.size > 0,
-  };
+  const { reading, language } = startReading(
+    (question) =>
+      askModel(modelProvider(model.provider), question, model.modelConfig, {
+        ...READING_ASK,
+        // The call lasts as long as its language is waited for.
+        timeout: READING_ASK.languageWait,
+      }),
+    written,
+    input,
+    ids,
+    options,
+    READING_ASK,
+  );
+  return { answer: reading, language, listed: ids.size > 0 };
 }
 
 /**

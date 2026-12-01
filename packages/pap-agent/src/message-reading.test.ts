@@ -18,6 +18,7 @@ import {
   readingInput,
   readingQuestion,
   readMessage,
+  startReading,
   type Candidate,
   type ReadingInput,
 } from "./message-reading";
@@ -811,5 +812,72 @@ describe("asking for the reading", () => {
       throw new Error("provider down");
     };
     expect(await readMessage(failing, "placeholder", input, ids)).toBeNull();
+  });
+
+  it("gives the language of an answer that comes after its time, for the agent's lines alone, and decides nothing on it", async () => {
+    for (const language of ["en", "es", "ca", "fr"]) {
+      const late = () =>
+        new Promise<string>((resolve) =>
+          setTimeout(
+            () =>
+              resolve(
+                JSON.stringify({ language, command: "forget", because: "x" }),
+              ),
+            40,
+          ),
+        );
+      const started = startReading(late, "x y", input, ids, new Map(), {
+        timeout: 5,
+        languageWait: 1000,
+      });
+      // Too late to decide anything: no reading, no forget.
+      expect(await started.reading, language).toBeNull();
+      expect(await started.language, language).toBe(language);
+    }
+    // Within its time: the reading's own language, and asked only once.
+    let asked = 0;
+    const quick = startReading(
+      async () => {
+        asked++;
+        return JSON.stringify({ language: null });
+      },
+      "x",
+      input,
+      ids,
+    );
+    expect(await quick.reading).toMatchObject({ language: null });
+    expect(await quick.language).toBeNull();
+    expect(asked).toBe(1);
+    // None later than that, nor from a model that fails.
+    const never = startReading(
+      () => new Promise<string>(() => {}),
+      "x",
+      input,
+      ids,
+      new Map(),
+      {
+        timeout: 5,
+        languageWait: 20,
+      },
+    );
+    expect(await never.language).toBeNull();
+    const failing = startReading(
+      async () => {
+        throw new Error("provider down");
+      },
+      "x",
+      input,
+      ids,
+    );
+    expect(await failing.reading).toBeNull();
+    expect(await failing.language).toBeNull();
+  });
+
+  it("is told, in English, to name no language for words that don't show one", () => {
+    const { system } = readingQuestion(input, "x");
+    expect(system).toContain(
+      "null when its words don't show one language: short words several languages share, names, numbers and amounts",
+    );
+    expect(system).not.toMatch(/language_so_far\.$/m);
   });
 });

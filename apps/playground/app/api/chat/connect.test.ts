@@ -79,6 +79,7 @@ import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { labCompanies as cards } from "@/app/playground/companies";
 import {
   answering,
+  READING_ASK,
   READING_INTRO,
   readingAnswer,
 } from "@poppy-lab/pap-agent/testing";
@@ -1647,6 +1648,64 @@ describe("what the playground reports showed, typed without buttons", () => {
     expect(model).toHaveBeenCalledTimes(1);
     const [, turns] = model.mock.calls[0]! as [string, { content: string }[]];
     expect(turns.at(-1)!.content).toBe("dime mi saldo");
+  });
+
+  it.each(["en", "es", "ca", "fr"] as const)(
+    "(%s) keeps the conversation's language when the reading finds none in the words",
+    async (language) => {
+      const run = await conversation([shop]);
+      // The first reading that names a language sets the conversation's.
+      nextReadsAs(language);
+      await say("placeholder words", modelled);
+      expect(run.language).toBe(language);
+      // Words that show no one language: the reading says none.
+      read.mockResolvedValueOnce(readingAnswer({ language: null }));
+      const turn = await say("connect with Fernwick", modelled);
+      expect(turn.answer.text).toMatch(
+        new RegExp(
+          `^${line(language, "connected", { names: ["Fernwick Power & Light"] }).replace(/[.&]/g, "\\$&")}`,
+        ),
+      );
+      expect(run.language).toBe(language);
+      expect(turn.answer.language).toBe(language);
+    },
+  );
+
+  describe("with a reading that comes after its time", () => {
+    const bounds = { ...READING_ASK };
+    beforeEach(() => {
+      READING_ASK.timeout = 20;
+      READING_ASK.languageWait = 2000;
+    });
+    afterEach(() => {
+      Object.assign(READING_ASK, bounds);
+    });
+
+    it.each(["en", "es", "ca", "fr"] as const)(
+      "(%s) says Iris's line in the language it finds, in a conversation with none yet",
+      async (language) => {
+        const run = await conversation([shop]);
+        // The page sends a hint in another language.
+        const hint = language === "en" ? "fr" : "en";
+        read.mockImplementationOnce(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve(readingAnswer({ language })), 100),
+            ),
+        );
+        const turn = await say("connect with Fernwick", {
+          ...modelled,
+          language: hint,
+        });
+        expect(turn.answer.text).toMatch(
+          new RegExp(
+            `^${line(language, "connected", { names: ["Fernwick Power & Light"] }).replace(/[.&]/g, "\\$&")}`,
+          ),
+        );
+        expect(run.language).toBe(language);
+        expect(turn.answer.language).toBe(language);
+      },
+    );
   });
 
   it("keeps Iris's lines in the language the reading finds, a command's too", async () => {
