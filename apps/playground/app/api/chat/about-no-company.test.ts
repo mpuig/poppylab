@@ -345,8 +345,12 @@ describe("forgetting what came before, on the reading of the User's words", () =
         ],
         message: words,
       });
-      expect(choose).toHaveBeenCalledTimes(1);
+      // The routing question ran while the reading did, and its answer
+      // goes unused: no turn of the model, nothing asked of a Company.
+      expect(choose).toHaveBeenCalledTimes(2);
       expect(model).not.toHaveBeenCalled();
+      expect(sentTo(bank)).toEqual([]);
+      expect(sentTo(food)).toEqual([]);
       // What is cleared: the summary, the model's turns, the request that
       // waited and the open question.
       expect(run.summary).toBeUndefined();
@@ -470,7 +474,7 @@ describe("forgetting what came before, on the reading of the User's words", () =
       expect(answer.trace).toContain(
         "Session memory: cleared at the user's request · the model starts again from the next message",
       );
-      expect(run.connections.map((c) => c.url)).toContain(bank);
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
       expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
     },
   );

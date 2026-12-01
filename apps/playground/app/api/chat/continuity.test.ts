@@ -663,6 +663,7 @@ describe("a question about how a change ended", () => {
         },
       ],
       language_so_far: "es",
+      waiting_request: null,
       message: "placeholder question about the change",
     });
     expect(question.prompt).not.toContain("Ignore the agent");
@@ -822,31 +823,6 @@ describe("a question about how a change ended", () => {
     },
   );
 
-  it("makes no more calls of the model than the outcome question did, with no question open", async () => {
-    // A change waits, so the turn once asked the outcome question before
-    // its model: now the reading takes its place, and nothing besides.
-    await holding("en", { operation_id: "op_1" });
-    about(null);
-    model.mockResolvedValueOnce("There's ramen.");
-    await say("placeholder question");
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(choose).not.toHaveBeenCalled();
-    expect(model).toHaveBeenCalledTimes(1);
-    // And the model's forget_earlier, which once asked a second short
-    // question of its own, asks none: the reading said no, so nothing
-    // is forgotten.
-    read.mockClear();
-    model.mockImplementationOnce(
-      async (_p, _t, tools: Record<string, ApiTool>) => {
-        await tools.forget_earlier!.execute({});
-        return "Okay.";
-      },
-    );
-    await say("placeholder words");
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(choose).not.toHaveBeenCalled();
-  });
-
   it("keeps the question and the agent's answer in the model's turns, for a follow-up", async () => {
     await holding("en", { operation_id: "op_1" });
     about("change_1");
@@ -922,6 +898,54 @@ describe("a question about how a change ended", () => {
     // The reading lists no change, so none it names can be one.
     expect(readingSent(lastReading()!).outcomes).toEqual([]);
     expect(model).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers from the record a question that waited for the User to say which Company it was for", async () => {
+    const run = await conversation(food, bank);
+    run.connections[0]!.operations = {
+      op_1: {
+        ...terms(),
+        terms: order,
+        state: "proposed",
+        changed: Date.now(),
+        account: "acct_noodles",
+      },
+    };
+    await seedRun("c".repeat(43), id, run);
+    // The routing model can't tell which: Iris asks, and the question
+    // waits for the answer.
+    choose.mockResolvedValue("unsure");
+    // The reading: the question names the change; the Company's name
+    // alone names none, and the request that waited does.
+    read.mockImplementation(async (_p: string, q: { prompt: string }) => {
+      const sent = readingSent(q);
+      const from = sent.waiting_request ?? sent.message;
+      return readingAnswer({
+        language: "es",
+        ...(from.startsWith("placeholder")
+          ? {
+              outcome: { about: "change_1", kind: "asks", found: null },
+              because: from,
+            }
+          : {}),
+      });
+    });
+    liar();
+    const asked = await say("placeholder question about the change");
+    expect(asked.answer.choices.map((c: { label: string }) => c.label)).toEqual(
+      ["Lantern Noodle Bar", "Harborline Bank"],
+    );
+    const named = await say("Lantern Noodle Bar");
+    // The reading was sent the request that waited, and answered from it.
+    expect(readingSent(lastReading()!)).toMatchObject({
+      message: "Lantern Noodle Bar",
+      waiting_request: "placeholder question about the change",
+    });
+    expect(model).not.toHaveBeenCalled();
+    expect(named.answer).toMatchObject({
+      mode: "own",
+      text: "Aún no ha cambiado nada: el cambio de $55.00 en Lantern Noodle Bar espera tu aprobación.",
+    });
   });
 
   it("asks the question of its own with several Companies, with no Company content in it", async () => {
@@ -1323,6 +1347,149 @@ describe("arithmetic on amounts", () => {
   });
 });
 
+describe("how many calls of the model a turn makes, and when", () => {
+  /** The calls a turn made: the reading, the routing question, the turn. */
+  const counted = () => ({
+    reads: read.mock.calls.length,
+    routes: choose.mock.calls.length,
+    turns: model.mock.calls.length,
+  });
+  /** Lantern's change that waits for the User's approval. */
+  const waits = (run: Run) => {
+    run.connections[0]!.operations = {
+      op_1: {
+        ...terms(),
+        state: "proposed",
+        changed: Date.now(),
+        account: "acct_noodles",
+      },
+    };
+  };
+
+  // Before this change, as the code was: the outcome question ran only with
+  // a change listed and no question open; nothing read a message that the
+  // agent's code answers. Now the reading reads every typed message once.
+  it.each([
+    {
+      turn: "one Company, no change listed",
+      origins: [food],
+      setUp: () => {},
+      message: "placeholder question",
+      before: { asks: 0, routes: 0, turns: 1 },
+      after: { reads: 1, routes: 0, turns: 1 },
+    },
+    {
+      turn: "several Companies, no change listed",
+      origins: [food, bank],
+      setUp: () =>
+        choose.mockResolvedValue(JSON.stringify({ companies: [food] })),
+      message: "placeholder question",
+      before: { asks: 0, routes: 1, turns: 1 },
+      after: { reads: 1, routes: 1, turns: 1 },
+    },
+    {
+      turn: "a change listed, no question open",
+      origins: [food],
+      setUp: waits,
+      message: "placeholder question",
+      before: { asks: 1, routes: 0, turns: 1 },
+      after: { reads: 1, routes: 0, turns: 1 },
+    },
+    {
+      turn: "answered by the agent's code, no question open",
+      origins: [food],
+      setUp: waits,
+      // A decision in so many words, still read by the code (PR 2 moves it).
+      message: "reject the pending change",
+      before: { asks: 0, routes: 0, turns: 0 },
+      after: { reads: 1, routes: 0, turns: 0 },
+    },
+    {
+      turn: "answered by the agent's code, a question open",
+      origins: [food],
+      setUp: (run: Run) => {
+        run.asking = { signout: [food] };
+      },
+      message: "no",
+      before: { asks: 0, routes: 0, turns: 0 },
+      after: { reads: 1, routes: 0, turns: 0 },
+    },
+  ])(
+    "$turn: $after.reads reading, $after.routes routing, $after.turns turn",
+    async ({ origins, setUp, message, after }) => {
+      const run = await conversation(...origins);
+      setUp(run);
+      await seedRun("c".repeat(43), id, run);
+      model.mockResolvedValue("The model's answer.");
+      const { status } = await say(message);
+      expect(status).toBe(200);
+      expect(counted()).toEqual(after);
+    },
+  );
+
+  /** A reading that waits, at most a second, for `started` to be called. */
+  const overlapping = () => {
+    const seen = { pending: false, overlapped: false };
+    let started!: () => void;
+    const other = new Promise<void>((resolve) => (started = resolve));
+    read.mockImplementationOnce(async () => {
+      seen.pending = true;
+      await Promise.race([
+        other,
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
+      seen.pending = false;
+      return readingAnswer({ language: "es" });
+    });
+    const meanwhile = () => {
+      seen.overlapped ||= seen.pending;
+      started();
+    };
+    return { seen, meanwhile };
+  };
+
+  it("asks the routing question while the reading runs, not after it", async () => {
+    await conversation(food, bank);
+    const { seen, meanwhile } = overlapping();
+    choose.mockImplementation(async () => {
+      meanwhile();
+      return JSON.stringify({ companies: [food] });
+    });
+    model.mockResolvedValue("The model's answer.");
+    const started = Date.now();
+    expect((await say("placeholder question")).status).toBe(200);
+    expect(seen.overlapped).toBe(true);
+    // Neither waited a second for the other.
+    expect(Date.now() - started).toBeLessThan(900);
+  });
+
+  it("reads the Company's discovery while the reading runs, with no change listed", async () => {
+    await conversation(food);
+    const { seen, meanwhile } = overlapping();
+    discover.mockImplementation(async (url: string) => {
+      meanwhile();
+      return discovered(new URL(url).origin, names[new URL(url).origin]!);
+    });
+    model.mockResolvedValue("The model's answer.");
+    expect((await say("placeholder question")).status).toBe(200);
+    expect(seen.overlapped).toBe(true);
+  });
+
+  it("waits for the reading before the Company's discovery when a change is listed: the record may answer", async () => {
+    const run = await conversation(food);
+    waits(run);
+    await seedRun("c".repeat(43), id, run);
+    const { seen, meanwhile } = overlapping();
+    discover.mockImplementation(async (url: string) => {
+      meanwhile();
+      return discovered(new URL(url).origin, names[new URL(url).origin]!);
+    });
+    model.mockResolvedValue("The model's answer.");
+    expect((await say("placeholder question")).status).toBe(200);
+    expect(seen.overlapped).toBe(false);
+  });
+});
+
 describe("an acknowledgement after an answer", () => {
   it("is answered by Iris with no model when the reading finds one and the answer asked nothing, as in the retest", async () => {
     await conversation(food, bank, power);
@@ -1344,7 +1511,9 @@ describe("an acknowledgement after an answer", () => {
     });
     expect(ok.answer).not.toHaveProperty("from");
     expect(model.mock.calls.length).toBe(models);
-    expect(choose.mock.calls.length).toBe(choices);
+    // With three Companies, the routing question ran while the reading
+    // did, and its answer goes unused.
+    expect(choose.mock.calls.length).toBe(choices + 1);
   });
 
   it("is the model's to answer when its answer ended with an offer, which is a question", async () => {

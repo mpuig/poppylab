@@ -1046,19 +1046,47 @@ describe("the language of the agent's own lines", () => {
           ...(hint ? { language: hint } : {}),
         });
         expect(turn.answer.language).toBe(lines);
-        const connect = await post({ answer: { connect: food } });
+        // The page sends its hint with every request, a button's too.
+        const connect = await post({
+          answer: { connect: food },
+          ...(hint ? { language: hint } : {}),
+        });
         expect(connect.answer.text).toMatch(CONNECTED[lines]);
+        // The hint is never kept as the conversation's language, nor
+        // told to the reading as the language of the User's words.
+        expect(run.language).toBe(known);
       }
     },
   );
 
-  it("refuses a hint that isn't a language tag, before anything is done", async () => {
-    const run = await conversation([power]);
-    const turn = await post({ message: "placeholder", language: "es_ES!" });
-    expect(turn.status).toBe(400);
-    expect(read).not.toHaveBeenCalled();
-    expect(run.language).toBeUndefined();
+  it("never tells the reading a hint as the language of the User's words", async () => {
+    await conversation([power]);
+    model.mockResolvedValue("Ihre Rechnung ist fertig.");
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    await post({ message: "placeholder", language: "fr-CA" });
+    expect(read.mock.calls[0]![1].prompt).toContain('"language_so_far":null');
   });
+
+  it.each([
+    ["en_US", "en"],
+    ["ca-ES-u-nu-latn", "ca"],
+    ["es_ES.UTF-8", "es"],
+    ["es_ES!", "es"],
+    ["!!!", "en"],
+    ["x".repeat(1_000), "en"],
+    [42, "en"],
+    [{ tag: "fr" }, "en"],
+  ] as const)(
+    "never refuses a request for its hint, and reads %s as %s",
+    async (hint, lines) => {
+      await conversation([power]);
+      model.mockResolvedValue("Ihre Rechnung ist fertig.");
+      read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+      const turn = await post({ message: "placeholder", language: hint });
+      expect(turn.status).toBe(200);
+      expect(turn.answer.language).toBe(lines);
+    },
+  );
 });
 
 describe("the language the model is told", () => {
@@ -1129,12 +1157,10 @@ describe("a model's answer said aloud", () => {
     // And so it is said again after a reload, whatever the language later.
     read.mockResolvedValueOnce(readingAnswer({ language: "en" }));
     await say("placeholder in English");
+    // The language each answer is said in is kept with it, not its words.
     const kept = run.transcript!.filter((e) => e.role === "assistant");
-    expect(kept.map((e) => e.spoken)).toEqual([
-      "En total, tens 55.345 dòlars entre tots dos comptes.",
-      "Insgesamt haben Sie 55.345,00 $ auf beiden Konten.",
-      expect.any(String),
-    ]);
+    expect(kept.map((e) => e.spokenIn)).toEqual(["ca", null, "en"]);
+    expect(kept.some((e) => "spoken" in e)).toBe(false);
   });
 });
 

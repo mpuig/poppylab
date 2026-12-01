@@ -304,9 +304,6 @@ describe("Use ESPI against Fernwick, end to end", () => {
       url: origin,
       message: "¿Cuánto fue mi última factura?",
       provider: "demo",
-      // The page's device is in Spanish: demo mode reads no words, and
-      // the conversation takes the hint as its language.
-      language: "es-ES",
     });
     const billed = (await bills.json()) as { text: string; data: string };
     expect(billed.text).toMatch(
@@ -387,8 +384,9 @@ describe("Use ESPI against Fernwick, end to end", () => {
       // What the conversation still shows: nothing, with its one Company.
       history: [],
       log: [],
-      // The conversation went on in Spanish, the User's last question's.
-      language: "es",
+      // Demo mode reads no words, and a request's hint is never kept: the
+      // conversation has no language of its own yet.
+      language: "en",
     });
     // Exactly one request, the DELETE; the dead refresh token isn't revoked.
     const sent = net.seen.slice(from);

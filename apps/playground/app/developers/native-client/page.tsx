@@ -561,18 +561,18 @@ session.start()`)}
             <p>
               1 December 2026: {ref("sendMessage", "sendMessage")} and{" "}
               {ref("answerChoice", "answerChoice")} take an optional{" "}
-              <code>language</code>, the device&apos;s locale as a BCP 47 tag
-              (at most 35 characters; another shape is refused with 400{" "}
-              <code>invalid_request</code>). It is a hint for the agent&apos;s
-              own lines while the conversation has no language yet. With a model
-              selected, each typed message is now read once by that model before
-              the turn, for its language and for a few things the agent does
-              itself: forgetting what came before, trying a failed request
-              again, an outcome the person asks or reports, a plain thanks. A
-              message that asks to forget is no longer recognised by its words
-              with no model: with no model, nothing is forgotten. An outcome
-              typed in words is recorded through the model, and only when the
-              person&apos;s own message reports it; the card&apos;s buttons and{" "}
+              <code>language</code>, the device&apos;s locale. It is a hint for
+              the agent&apos;s own lines while the conversation has no language
+              yet, never kept, and never a reason to refuse the request: a value
+              it can&apos;t use is ignored. With a model selected, each typed
+              message is now read once by that model before the turn, for its
+              language and for a few things the agent does itself: forgetting
+              what came before, trying a failed request again, an outcome the
+              person asks or reports, a plain thanks. A message that asks to
+              forget is no longer recognised by its words with no model: with no
+              model, nothing is forgotten. An outcome typed in words is recorded
+              through the model, and only when the person&apos;s own message
+              reports it; the card&apos;s buttons and{" "}
               {ref("decideProposal", "decideProposal")} are unchanged. A model
               answer&apos;s <code>spoken</code> keeps amounts as written when
               the message is in a language other than English, Spanish, Catalan

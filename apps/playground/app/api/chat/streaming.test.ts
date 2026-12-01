@@ -5,7 +5,15 @@
  * would. The real runtime and adapters; only the network, the binding and
  * Turnstile's answer are replaced.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
@@ -49,9 +57,10 @@ import {
   memoryBackend,
   seedRun,
 } from "@poppy-lab/pap-agent/runs";
+import { spokenText } from "@poppy-lab/pap-agent/spoken";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
-import { POST as V1 } from "../v1/[...path]/route";
+import { GET as V1Read, POST as V1 } from "../v1/[...path]/route";
 
 const shop = "https://shop.papsandbox.com";
 const api = {
@@ -468,6 +477,56 @@ describe("/api/v1, streamed", () => {
     });
     expect(turn.result.messages[0]).not.toHaveProperty("id");
     expect(deltas[0]!.at).toBeLessThan(turn.at - 10 * EVERY);
+  });
+
+  it("says a long answer the same in the stream, on a read and after a reload, in the language its reading found", async () => {
+    // Two turns more than the file's others: past the chat's own minute,
+    // so the isolate's count of requests a minute starts again.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    // A Catalan answer, far longer than any limit on what is kept, in a
+    // conversation whose language later moves to English.
+    const sentence =
+      "Juniper Market té pomes a 2,50 $ la lliura, collides aquesta setmana al mateix hort de sempre.";
+    written = Array.from({ length: 12 }, () => sentence).join(" ");
+    expect(written.length).toBeGreaterThan(1000);
+    readsAs = "ca";
+    const events = await read(await send("placeholder"), performance.now());
+    const turn = events.at(-1) as Event & {
+      result: { messages: Array<{ from: string; spoken?: string }> };
+    };
+    const said = spokenText(written, "ca");
+    expect(said).toMatch(
+      /^Juniper Market té pomes a 2 dòlars amb 50 la lliura/,
+    );
+    // The stream's sentences, each said in Catalan.
+    const deltas = events.filter((e) => e.type === "message.delta");
+    expect(deltas[0]!.spoken).toBe(spokenText(sentence, "ca"));
+    // The turn's result, and a read of the conversation.
+    expect(turn.result.messages.find((m) => m.from === "agent")!.spoken).toBe(
+      said,
+    );
+    const shown = async () => {
+      const response = await V1Read(
+        new Request(`http://localhost:3000/api/v1/conversations/${id}`, {
+          headers: { Origin: "http://localhost:3000" },
+        }),
+      );
+      const state = (await response.json()) as {
+        messages: Array<{ from: string; spoken?: string }>;
+      };
+      return state.messages.filter((m) => m.from === "agent");
+    };
+    expect((await shown())[0]!.spoken).toBe(said);
+    // A later turn in English: the Catalan answer is still said in Catalan.
+    written = "Apples are $2.50 a pound.";
+    readsAs = "en";
+    await read(await send("placeholder"), performance.now());
+    const after = await shown();
+    expect(after[0]!.spoken).toBe(said);
+    expect(after.at(-1)!.spoken).toBe("Apples are 2 dollars 50 a pound.");
   });
 });
 

@@ -612,9 +612,17 @@ describe("forgetting what came before", () => {
       read.mockResolvedValueOnce(
         readingAnswer({ language, command: "forget", because: words }),
       );
+      const sent = transport.mock.calls.length;
       const forgot = await say(words);
       expect(forgot.answer).toMatchObject({ mode: "own", summary: null });
       expect(model.mock.calls.length).toBe(models);
+      // Lantern's discovery and Session may be read while the reading
+      // runs; nothing of the request reaches its API.
+      expect(
+        transport.mock.calls
+          .slice(sent)
+          .filter(([url]) => new URL(url).pathname.startsWith("/api/")),
+      ).toEqual([]);
       expect(run.summary).toBeUndefined();
       expect(run.history).toEqual([]);
       expect(run.transcript!.length).toBeGreaterThan(shown);
