@@ -53,9 +53,10 @@ import type { Connection, Operation, Run } from "./runtime";
 
 /**
  * The reading's bounds: a short object, quickly. Nothing is decided on an
- * answer that comes after `timeout`. Its language alone is waited for
- * longer, `languageWait` from the start: the agent's own lines are said in
- * it, and a language decides nothing.
+ * answer that comes after `timeout`. While a conversation has no language
+ * of its own yet, its language alone is waited for longer, `languageWait`
+ * from the start (`chat.ts`): the agent's own lines are said in it, and a
+ * language decides nothing.
  */
 export const READING_ASK = {
   timeout: 3000,
