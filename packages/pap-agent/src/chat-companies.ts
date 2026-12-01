@@ -2,7 +2,15 @@ import { askModel } from "@poppy-lab/llm-adapters/server";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
 import { severalTurn } from "./chat-several";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { readFirst } from "./chat-answers";
+import {
+  dropRequest,
+  holdRequest,
+  ownAnswer,
+  readingOf,
+  typedBy,
+  type HeldTurn,
+} from "./chat-turn";
 import { answeredWith } from "./company-names";
 import { answeredByArea, areasOf } from "./company-topics";
 import {
@@ -60,7 +68,8 @@ export async function chooseCompany(
   // What Iris was asked before it asked which Company: this message may
   // say which, and otherwise that request is dropped.
   const waiting = run.waiting;
-  delete run.waiting;
+  const waitingTyped = !!run.waitingTyped;
+  dropRequest(run);
   // The removal Iris asked the User to confirm: this message or button
   // may answer it, and otherwise the question is dropped.
   const removing = run.removing;
@@ -138,6 +147,9 @@ export async function chooseCompany(
       : typedAnswerTo && "remove" in typedAnswerTo && swapping
         ? { swap: { connect: swapping, remove: typedAnswerTo.remove[0]! } }
         : typedAnswerTo;
+  // Typed words Iris answers herself, in the language the reading finds.
+  if (!pressed && (typedAnswerTo || waiting || turn.offer))
+    await readingOf(turn);
   if (decided && "keep" in decided) {
     const asked = !!removing && answers(removing, decided.keep);
     const done = keepCompanies(
@@ -188,6 +200,7 @@ export async function chooseCompany(
               catalog,
             })
           : undefined;
+  if (!pressed && command) await readingOf(turn);
   // What Iris did about the Companies, said as its own line. When the
   // message asks for something else as well, the turn carries on with
   // that, and the line is shown first.
@@ -327,7 +340,7 @@ export async function chooseCompany(
     const words = say(languageOf(run), "whichIsItFor", {
       names: answered.map((c) => c.name),
     });
-    run.waiting = waiting!;
+    holdRequest(run, waiting!, waitingTyped);
     recordOwn(run, undefined, message, words, false);
     return own(
       words,
@@ -371,7 +384,7 @@ export async function chooseCompany(
       names,
       why: names.length > 2 ? "each" : "both",
     });
-    run.waiting = asked;
+    holdRequest(run, asked, typedBy(turn, asked));
     recordOwn(run, undefined, asked, words, false, typed !== null);
     return own(
       words,
@@ -454,6 +467,11 @@ export async function chooseCompany(
         ROUTING_ASK,
       ),
   });
+  // What the reading decides, which ran while the routing question did:
+  // a forget or a thanks, before Iris answers or asks anything here. A
+  // Company chosen goes on, and the turn decides it there (`chat.ts`).
+  const first = "connection" in route ? undefined : await readFirst(turn);
+  if (first) return first;
   // About no Company (a greeting, a note to keep, a request to forget):
   // the model answers with Iris's own tools, before any "which Company?".
   if ("none" in route) return await ownTurn(turn);
@@ -501,7 +519,7 @@ export async function chooseCompany(
         asked: goOn ? asked : "",
       },
     };
-    if (already) run.waiting = nameOf(already);
+    if (already) holdRequest(run, nameOf(already), false);
     recordOwn(run, undefined, asked, words, words, typed !== null);
     boundHistory(run);
     return own(words, [
@@ -517,7 +535,7 @@ export async function chooseCompany(
       names: also.map(nameOf),
     });
     const all = [...also, at].map(originOf);
-    run.waiting = asked;
+    holdRequest(run, asked, typedBy(turn, asked));
     run.asking = { together: { at: originOf(at), also: also.map(originOf) } };
     recordOwn(run, undefined, asked, words, false, typed !== null);
     boundHistory(run);
@@ -557,7 +575,7 @@ export async function chooseCompany(
           why:
             route.why === "none" ? "none" : names.length > 2 ? "each" : "both",
         });
-    run.waiting = asked;
+    holdRequest(run, asked, typedBy(turn, asked));
     recordOwn(run, undefined, asked, words, false, typed !== null);
     return own(
       words,

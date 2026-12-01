@@ -17,6 +17,18 @@ const transport = vi.hoisted(() =>
 );
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 const choose = vi.hoisted(() => vi.fn(async () => "unsure"));
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
@@ -26,7 +38,19 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; every other question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (choose as (...args: unknown[]) => unknown)(
+          provider,
+          question,
+          ...rest,
+        ),
 }));
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
@@ -51,10 +75,15 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   // Fernwick's feedback address is on this machine, as in development.
   allowedLocalOrigins: () => ["http://fernwick.localhost:4500"],
 }));
+import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
+import { GET as accountGET } from "../account/route";
+import { GET as V1Read } from "../v1/[...path]/route";
+import { recordOwn } from "@poppy-lab/pap-agent/transcript";
+import { spokenText } from "@poppy-lab/pap-agent/spoken";
 
 // The lab's own Companies, where they are for a playground on localhost.
 const food = "http://noodles.localhost:4200";
@@ -113,6 +142,9 @@ const post = async (body: Record<string, unknown>) => {
   return { status: response.status, answer: await response.json() };
 };
 const say = (message: string) => post({ message });
+/** The reading of each message after this says it is in `language`. */
+const readsAs = (language: string) =>
+  read.mockResolvedValue(readingAnswer({ language }));
 
 /**
  * A model that makes these tool calls, in order, and answers with what
@@ -141,6 +173,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 beforeEach(() => {
+  read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   results = [];
   offered = {};
@@ -204,8 +237,12 @@ describe("connecting a Company in the User's own language", () => {
   ];
   it.each(said)(
     "connects it in %s, as “connect with” it does, and the model is told what happened there",
-    async (_language, message, company, happened) => {
+    async (language, message, company, happened) => {
       const run = await conversation([power]);
+      // The reading finds the User's language; the agent's lines follow.
+      readsAs(
+        language === "Catalan" ? "ca" : language === "French" ? "fr" : "es",
+      );
       calls(["connect_company", { action: "connect", company }]);
       const turn = await say(message);
       expect(turn.status).toBe(200);
@@ -262,21 +299,25 @@ describe("connecting a Company in the User's own language", () => {
       "Quel est mon solde chez Harborline, s'il te plaît ?",
       bank,
       /je l'ai donc connectée à cette conversation/,
+      "fr",
     ],
     [
       "my balance at Harborline",
       bank,
       /That's one for Harborline Bank, so I connected it/,
+      "en",
     ],
     [
       "muéstrame el menú de Lantern Noodle Bar",
       food,
       /Eso es cosa de Lantern Noodle Bar, así que la he conectado/,
+      "es",
     ],
   ])(
     "connects the lab's Company %j names before anything is asked of the connected one",
-    async (message, origin, line) => {
+    async (message, origin, line, language) => {
       const run = await conversation([power]);
+      readsAs(language);
       calls();
       const turn = await say(message);
       expect(turn.status).toBe(200);
@@ -302,6 +343,7 @@ describe("connecting a Company in the User's own language", () => {
 
   it("says a name fits no Company, connects nothing and never makes an address of it", async () => {
     const run = await conversation([power]);
+    readsAs("es");
     calls(["connect_company", { action: "connect", company: "Acme Bakery" }]);
     await say("conéctate con Acme Bakery");
     expect(results[0]).toMatchObject({
@@ -406,8 +448,9 @@ describe("never connecting a Company the User didn't ask for", () => {
     ],
   ])(
     "stops the model connecting one for a request, offers it once in Iris's words, and a yes goes on with no second offer (%s)",
-    async (_language, message, offer) => {
+    async (language, message, offer) => {
       const run = await conversation([bank]);
+      readsAs(language);
       routing(true);
       // A model that tries to connect it, and offers it in its own words
       // as well.
@@ -841,6 +884,7 @@ describe("connecting one more Company than a conversation holds, in any language
     for (const [i, origin] of others.entries())
       names[origin] = `Company ${"ABCDE"[i]}`;
     const run = await conversation([power, ...others]);
+    readsAs("es");
     calls(["connect_company", { action: "connect", company: "lantern" }]);
     // The turn goes to a Company of the conversation's, as any model turn.
     choose.mockResolvedValueOnce(power);
@@ -879,6 +923,7 @@ describe("connecting one more Company than a conversation holds, in any language
 describe("removing a Company in the User's own language", () => {
   it("asks first, with the buttons the typed request gives, and only the User's answer removes it", async () => {
     const run = await conversation([power, food]);
+    readsAs("ca");
     calls([
       "connect_company",
       { action: "remove", company: "Lantern Noodle Bar" },
@@ -911,9 +956,12 @@ describe("removing a Company in the User's own language", () => {
 
   it("reads a plain removal with the Company's name before asking which Company a turn is for", async () => {
     const run = await conversation([power, food]);
+    readsAs("es");
     const turn = await say("Quita Lantern de esta conversación.");
-    // No question about which Company, no model, no Company asked.
+    // No question about which Company, no turn of a model, no Company
+    // asked: only the reading of the message.
     expect(choose).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
     expect(model).not.toHaveBeenCalled();
     expect(turn.answer.text).toBe(
       "¿Quito Lantern Noodle Bar de esta conversación? Puedes volver a conectarla cuando quieras.",
@@ -921,6 +969,16 @@ describe("removing a Company in the User's own language", () => {
     expect(run.connections).toHaveLength(2);
   });
 });
+
+/** The four languages of the agent's own lines. */
+const FOUR = ["en", "es", "ca", "fr"] as const;
+/** How the agent's own line for a Company it connected begins, in each. */
+const CONNECTED: Record<(typeof FOUR)[number], RegExp> = {
+  en: /^I've connected Lantern Noodle Bar\./,
+  es: /^He conectado Lantern Noodle Bar\./,
+  ca: /^He connectat Lantern Noodle Bar\./,
+  fr: /^J'ai connecté Lantern Noodle Bar\./,
+};
 
 describe("the language of the agent's own lines", () => {
   // A Company and a model that answer in French, whatever the User wrote.
@@ -942,156 +1000,260 @@ describe("the language of the agent's own lines", () => {
     );
   };
 
-  it("is the User's, never a Company's or the model's", async () => {
+  it("is the reading's, never a Company's or the model's", async () => {
     const run = await conversation([power]);
     french();
-    await say("What do I owe this month?");
-    // The answer was French; the User wrote English, and so does the agent.
+    read.mockResolvedValueOnce(readingAnswer({ language: "en" }));
+    await say("placeholder question");
+    // The answer was French; the reading said English, and so does the agent.
     const connect = await post({ answer: { connect: food } });
-    expect(connect.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
+    expect(connect.answer.text).toMatch(CONNECTED.en);
     expect(run.language).toBe("en");
   });
 
-  it("follows the User into Spanish, and stays there for a word of no language", async () => {
-    const run = await conversation([power]);
-    french();
-    await say("Hola, ¿cuánto debo este mes?");
-    // A button's label is the agent's, and says nothing of the language.
-    const connect = await post({ answer: { connect: food } });
-    expect(connect.answer.text).toMatch(/^He conectado Lantern Noodle Bar\./);
-    // "Lantern" says no language: the next line is still Spanish.
-    model.mockResolvedValueOnce("Lantern Noodle Bar is connected.");
-    await say("Lantern");
-    const removed = await post({ answer: { remove: [power] } });
-    expect(removed.answer.text).toBe(
-      "He quitado Fernwick Power & Light de esta conversación. Puedes volver a conectarla cuando quieras.",
-    );
-    expect(run.language).toBe("es");
-  });
-});
-
-describe("the language the model is told", () => {
-  /** The words, the turns and the context of the model's latest call. */
-  const lastCall = () => {
-    const [, turns, , config] = model.mock.calls.at(-1)! as [
-      string,
-      Array<{ role: string; content: string }>,
-      Tools,
-      { context?: string },
-    ];
-    return { latest: turns.at(-1)!.content, context: config.context ?? "" };
-  };
-  // What the Company and the model answer is English, whatever the User
-  // writes: neither says the language.
-  beforeEach(() => {
-    transport.mockImplementation(async (url) => {
-      const { origin, pathname } = new URL(url);
-      if (pathname === "/poppy/openapi.json") return api(origin);
-      if (pathname === "/poppy/tasks") return { excluded_tasks: [] };
-      return { bills: [{ note: "Your bill is ready. Please pay it." }] };
-    });
-    model.mockResolvedValue("Your bill is ready.");
-  });
+  it.each(FOUR.flatMap((from) => FOUR.map((to) => [from, to] as const)))(
+    "follows the reading from %s to %s, and a button's line after it",
+    async (from, to) => {
+      const run = await conversation([power]);
+      model.mockResolvedValue("The model's answer.");
+      read.mockResolvedValueOnce(readingAnswer({ language: from }));
+      expect((await say("placeholder one")).answer.language).toBe(from);
+      read.mockResolvedValueOnce(readingAnswer({ language: to }));
+      expect((await say("placeholder two")).answer.language).toBe(to);
+      // A button's label says nothing of the language: the line after it
+      // is in the one the reading found last.
+      const connect = await post({ answer: { connect: food } });
+      expect(connect.answer.text).toMatch(CONNECTED[to]);
+      expect(run.language).toBe(to);
+    },
+  );
 
   it.each([
-    ["Hola, ¿cuánto debo este mes?", "Spanish"],
-    ["muéstrame la factura, porfa", "Spanish"],
-    ["Quant he de pagar aquest mes?", "Catalan"],
-    ["mostra'm la factura", "Catalan"],
-    ["Combien je dois ce mois-ci ?", "French"],
-    ["montre-moi ma facture", "French"],
-  ])(
-    "after %j, is %s for a message of no language, past English content and a command as the page spells it",
-    async (first, name) => {
-      await conversation([power]);
-      await say(first);
-      // The message itself reads as it: the model is told to answer so.
-      expect(lastCall().context).toContain(
-        `the user's latest message reads as ${name}: answer in ${name}`,
-      );
-      // A command as the page spells it, in English, says no language
-      // (Fernwick is already connected: the turn stays with it).
-      await say("connect with Fernwick");
-      for (const words of ["$88", "12:30", "NW 214"]) {
-        await say(words);
-        const { latest, context } = lastCall();
-        expect(latest).toBe(words);
-        expect(context).toContain(`read as ${name}`);
-        expect(context).toContain(
-          "Answer in the language of the user's latest message",
-        );
+    ["the last known language", "ca", undefined, "ca"],
+    ["the last known language over the request's hint", "es", "fr-FR", "es"],
+    ["the request's hint, with none known", undefined, "fr-CA", "fr"],
+    ["English, with neither", undefined, undefined, "en"],
+    ["English, for a hint of another language", undefined, "de", "en"],
+  ] as const)(
+    "falls back, for a language not one of the four or no reading, to %s",
+    async (_case, known, hint, lines) => {
+      for (const reading of [
+        () => read.mockResolvedValueOnce(readingAnswer({ language: "other" })),
+        () => read.mockRejectedValueOnce(new Error("too slow")),
+      ]) {
+        const run = await conversation([power]);
+        if (known) run.language = known;
+        model.mockResolvedValue("Ihre Rechnung ist fertig.");
+        reading();
+        const turn = await post({
+          message: "placeholder in another language",
+          ...(hint ? { language: hint } : {}),
+        });
+        expect(turn.answer.language).toBe(lines);
+        // The page sends its hint with every request, a button's too.
+        const connect = await post({
+          answer: { connect: food },
+          ...(hint ? { language: hint } : {}),
+        });
+        expect(connect.answer.text).toMatch(CONNECTED[lines]);
+        // The hint is never kept as the conversation's language, nor
+        // told to the reading as the language of the User's words.
+        expect(run.language).toBe(known);
       }
     },
   );
 
-  it("follows the User's own words when they switch, English included", async () => {
-    const run = await conversation([power]);
-    await say("What do I owe this month?");
-    expect(lastCall().context).toContain("reads as English: answer in English");
-    await say("¿y el mes pasado?");
-    expect(lastCall().context).toContain("reads as Spanish: answer in Spanish");
-    await say("and the month before?");
-    expect(lastCall().context).toContain("reads as English: answer in English");
-    expect(lastCall().context).not.toContain("Spanish");
-    expect(run.language).toBe("en");
+  it("never tells the reading a hint as the language of the User's words", async () => {
+    await conversation([power]);
+    model.mockResolvedValue("Ihre Rechnung ist fertig.");
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    await post({ message: "placeholder", language: "fr-CA" });
+    expect(read.mock.calls[0]![1].prompt).toContain('"language_so_far":null');
   });
 
   it.each([
-    [
-      "fr",
-      "ca",
-      "en",
-      "Combien j'ai sur mon compte ?",
-      "I quins moviments hi ha?",
-      "And what is the total across both accounts?",
-    ],
-    [
-      "en",
-      "es",
-      "ca",
-      "What's my balance?",
-      "¿Y cuánto debo de luz?",
-      "I quant em quedaria després?",
-    ],
-    [
-      "ca",
-      "fr",
-      "es",
-      "Quant tinc al compte?",
-      "Et combien je dois ?",
-      "¿Y cuánto me quedaría?",
-    ],
-  ])(
-    "names the latest message's language through a switch from %s to %s to %s",
-    async (_a, _b, last, ...messages) => {
-      const names = {
-        en: "English",
-        es: "Spanish",
-        ca: "Catalan",
-        fr: "French",
-      } as const;
-      const run = await conversation([power]);
-      for (const words of messages) await say(words);
-      const name = names[last as keyof typeof names];
-      expect(lastCall().context).toContain(
-        `reads as ${name}: answer in ${name}`,
+    ["en_US", "en"],
+    ["ca-ES-u-nu-latn", "ca"],
+    ["es_ES.UTF-8", "es"],
+    ["es_ES!", "es"],
+    ["!!!", "en"],
+    ["x".repeat(1_000), "en"],
+    [42, "en"],
+    [{ tag: "fr" }, "en"],
+  ] as const)(
+    "never refuses a request for its hint, and reads %s as %s",
+    async (hint, lines) => {
+      await conversation([power]);
+      model.mockResolvedValue("Ihre Rechnung ist fertig.");
+      read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+      const turn = await post({ message: "placeholder", language: hint });
+      expect(turn.status).toBe(200);
+      expect(turn.answer.language).toBe(lines);
+    },
+  );
+});
+
+describe("the language the model is told", () => {
+  /** The context of the model's latest call. */
+  const told = () => {
+    const [, , , config] = model.mock.calls.at(-1)! as [
+      string,
+      unknown,
+      Tools,
+      { context?: string },
+    ];
+    return config.context ?? "";
+  };
+  const NAMES = { en: "English", es: "Spanish", ca: "Catalan", fr: "French" };
+  beforeEach(() => {
+    model.mockResolvedValue("Your bill is ready.");
+  });
+
+  it.each(FOUR)(
+    "is to answer in the language of the latest message, with the reading's %s as a hint only",
+    async (language) => {
+      await conversation([power]);
+      read.mockResolvedValueOnce(readingAnswer({ language }));
+      await say("placeholder question");
+      expect(told()).toContain(
+        "Language note: answer in the language of the user's latest message, whatever language earlier turns, Company content or tool results are in;",
       );
-      expect(run.language).toBe(last);
+      expect(told()).toContain(
+        ` A first reading of it says ${NAMES[language]}.`,
+      );
     },
   );
 
-  it("says an answer written in another language with that language's numbers", async () => {
-    // The User switched to English; the model still wrote Catalan.
-    const run = await conversation([power]);
-    await say("Quant he de pagar aquest mes?");
-    model.mockResolvedValueOnce(
-      "En total, tens 55.345,00 $ entre tots dos comptes.",
+  it("names no language when the reading found another, or gave none", async () => {
+    await conversation([power]);
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    await say("placeholder question");
+    expect(told()).toContain("Language note: answer in the language of");
+    expect(told()).not.toContain("first reading");
+    read.mockRejectedValueOnce(new Error("too slow"));
+    await say("placeholder question");
+    expect(told()).not.toContain("first reading");
+  });
+});
+
+describe("a conversation read again says what the turn said", () => {
+  /** The conversation as `/api/v1` reads it: the agent's messages. */
+  const v1Messages = async () => {
+    const response = await V1Read(
+      new Request(`http://localhost:3000/api/v1/conversations/${id}`, {
+        headers: { Origin: "http://localhost:3000" },
+      }),
     );
-    const turn = await say("And is the total $55,345.00 across both of them?");
-    expect(run.language).toBe("en");
-    expect(turn.answer.spoken).toBe(
+    const state = (await response.json()) as {
+      messages: Array<{ from: string; text: string; spoken?: string }>;
+    };
+    return state.messages.filter((m) => m.from === "agent");
+  };
+  /** The page's reload: what it shows, and the language of its lines. */
+  const reload = async () => {
+    const response = await accountGET(
+      new Request(`http://localhost:3000/api/account?conversation=${id}`, {
+        headers: { Origin: "http://localhost:3000" },
+      }),
+    );
+    return (await response.json()) as {
+      history: Array<{ role: string; content: string }>;
+      language: string;
+    };
+  };
+  /** What a turn said, live, against what a read and a reload say after. */
+  const agrees = async (live: {
+    text: string;
+    spoken: string;
+    language: string;
+  }) => {
+    const said = (await v1Messages()).find((m) => m.text === live.text);
+    expect(said?.spoken).toBe(live.spoken);
+    const shown = await reload();
+    expect(shown.language).toBe(live.language);
+    expect(shown.history.map((e) => e.content)).toContain(live.text);
+  };
+
+  it.each(["es", "ca", "fr"] as const)(
+    "agrees with a demo turn whose language came from a %s hint, after another request with none",
+    async (language) => {
+      await conversation([power]);
+      const turn = await post({
+        message: "placeholder",
+        provider: "demo",
+        language: `${language}-XX`,
+      });
+      expect(turn.status).toBe(200);
+      expect(turn.answer.language).toBe(language);
+      await agrees(turn.answer);
+      // A later request with no hint keeps the language the hint gave.
+      const later = await post({ message: "placeholder", provider: "demo" });
+      expect(later.answer.language).toBe(language);
+      await agrees(turn.answer);
+      await agrees(later.answer);
+    },
+  );
+
+  it("agrees with a paid turn whose reading said another language, and its code line's amounts", async () => {
+    const run = await conversation([power]);
+    // A line of Iris's own with an amount, said in the hint's language,
+    // and a model's answer in a language not one of the four.
+    model.mockResolvedValue("Ihre Rechnung über 25,00 $ ist fertig.");
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    const turn = await post({
+      message: "placeholder, 25,00 $",
+      language: "es-ES",
+    });
+    expect(turn.answer.language).toBe("es");
+    expect(turn.answer.spoken).toBe("Ihre Rechnung über 25,00 $ ist fertig.");
+    await agrees(turn.answer);
+    // The hint is the lines' fallback, never the language of the User's
+    // words: the reading isn't told it.
+    expect(run.language).toBeUndefined();
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    await post({ message: "placeholder" });
+    expect(read.mock.calls.at(-1)![1].prompt).toContain(
+      '"language_so_far":null',
+    );
+    // An own line with an amount, said live in Spanish, reads the same.
+    const line = "Te quedan 25,00 $.";
+    recordOwn(run, undefined, "placeholder", line);
+    await seedRun("w".repeat(43), id, run);
+    const said = (await v1Messages()).find((m) => m.text === line);
+    expect(said?.spoken).toBe(spokenText(line, "es"));
+    expect(said?.spoken).toBe("Te quedan 25 dólares.");
+  });
+});
+
+describe("a model's answer said aloud", () => {
+  it("says its amounts in the language the reading found, and as written for another", async () => {
+    const run = await conversation([power]);
+    run.language = "en";
+    const answer = "En total, tens 55.345,00 $ entre tots dos comptes.";
+    model.mockResolvedValue(answer);
+    read.mockResolvedValueOnce(readingAnswer({ language: "ca" }));
+    const catalan = await say("placeholder in Catalan, 55.345,00 $");
+    expect(catalan.answer.spoken).toBe(
       "En total, tens 55.345 dòlars entre tots dos comptes.",
     );
+    // A language not one of the four: the amounts as written, never in
+    // the conversation's words for numbers.
+    model.mockResolvedValue(
+      "Insgesamt haben Sie 55.345,00 $ auf beiden Konten.",
+    );
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    const other = await say("placeholder in another language, 55.345,00 $");
+    expect(run.language).toBe("ca");
+    expect(other.answer.spoken).toBe(
+      "Insgesamt haben Sie 55.345,00 $ auf beiden Konten.",
+    );
+    // And so it is said again after a reload, whatever the language later.
+    read.mockResolvedValueOnce(readingAnswer({ language: "en" }));
+    await say("placeholder in English");
+    // The language each answer is said in is kept with it, not its words.
+    const kept = run.transcript!.filter((e) => e.role === "assistant");
+    expect(kept.map((e) => e.spokenIn)).toEqual(["ca", null, "en"]);
+    expect(kept.some((e) => "spoken" in e)).toBe(false);
   });
 });
 

@@ -1,13 +1,15 @@
 /**
  * The User's word on an approval whose outcome is unknown, given in their
- * own words to a model turn: "the delivery one went through", "la
- * transferencia no se hizo". The words before any model read only a bare
- * "it was done" with one such approval (`settleInWords`); with several, or
- * in a longer sentence, the model says which change the User meant, and
- * this tool records it.
+ * own words to a model turn. The model says which change the User meant,
+ * and this tool records it.
  *
  * The model only names the change. The guardrails are here, in code:
  *
+ * - Recorded only when this turn's reading of the User's own message
+ *   (`message-reading.ts`) names that change, as what the User reports,
+ *   with the same outcome: the reading had no Company content, and the
+ *   model's call alone, which may follow what a Company wrote, records
+ *   nothing.
  * - Offered only while an approval in the conversation has an unknown
  *   outcome, and never while a question of the agent's is open, since a
  *   reply is that question's first and an outcome can't be taken back.
@@ -23,7 +25,8 @@
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { actOn } from "./account";
 import { proposalName } from "./approval-question";
-import type { HeldTurn } from "./chat-turn";
+import { readingOf, type HeldTurn } from "./chat-turn";
+import { reportedIn } from "./chat-outcomes";
 import type { CompaniesUse } from "./companies-tool";
 import { companyName, originOf } from "./connections";
 import { wordsAllowed } from "./operation-note";
@@ -123,6 +126,24 @@ export function outcomeTool(
           note: "Two Companies list that ID: give the Company's name too. Nothing was recorded.",
         };
       const { connection, op } = found[0]!;
+      // The User's own word, not the model's: this turn's reading of
+      // their message names this change, as what they report, with the
+      // same outcome.
+      const reading = await readingOf(turn);
+      const read = reading?.outcome;
+      if (
+        !read ||
+        !reportedIn(turn, reading.because) ||
+        read.kind !== "reports" ||
+        read.found !== outcome ||
+        read.about.op.operation_id !== op.operation_id ||
+        originOf(read.about.connection) !== originOf(connection)
+      )
+        return {
+          recorded: false,
+          reason: "not_reported",
+          note: "Nothing was recorded: the user's own message doesn't say that for this change. Don't say that it was recorded; ask the user what they found, if it isn't clear.",
+        };
       // The same handler as the page's buttons and `/api/v1`'s `settle`.
       const answer = await actOn(
         run,

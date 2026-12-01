@@ -10,6 +10,9 @@
  *
  * - Iris's routing question ("which Company is this message for?"): the
  *   Company the message names, else the last turn's, else `unsure`.
+ * - The reading of the User's message (`message-reading.ts`): every
+ *   message of the scenario is the User's Spanish, and reads as nothing
+ *   more.
  * - A turn: the rule whose words the User's message has, by how many
  *   tool results the turn has had so far: a tool call to make, then the
  *   answer.
@@ -134,6 +137,8 @@ export function replyTo(request: Request): Reply {
     return {
       text: route(textOf(lastUser(messages))),
     };
+  if (system.startsWith("You read one message a user typed to"))
+    return { text: JSON.stringify({ language: "es" }) };
   const last = messages.map((m) => m.role).lastIndexOf("user");
   const asked = plain(textOf(messages[last]));
   // The tool results of this turn so far.

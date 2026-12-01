@@ -194,6 +194,9 @@ export function useChat(
           // This page shows several Companies: the User's words may connect
           // or remove one, and a conversation may start with none.
           companies: true,
+          // The device's locale: Iris's own lines use it only until the
+          // conversation has a language of its own.
+          language: deviceLanguage(),
         }),
       });
       const response = await readAnswer(sent, (delta) =>
@@ -329,4 +332,12 @@ export function useChat(
     retryMessage,
     removeMessage,
   };
+}
+
+/**
+ * The device's locale, as the server takes it as a hint (`languageHint`,
+ * which ignores one it can't use), or nothing.
+ */
+function deviceLanguage(): string | undefined {
+  return typeof navigator === "undefined" ? undefined : navigator.language;
 }

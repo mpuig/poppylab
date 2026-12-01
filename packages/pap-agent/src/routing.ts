@@ -42,7 +42,7 @@ import {
   slipIn,
   type Nameable,
 } from "./company-names";
-import { commonWord } from "./language";
+import { commonWord } from "./common-words";
 import { alsoFit, catalogTopicFit, topicFit } from "./company-topics";
 import { askedInWords } from "./connect-command";
 import {

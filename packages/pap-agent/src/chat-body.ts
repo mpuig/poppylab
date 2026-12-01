@@ -40,6 +40,13 @@ export type ChatBody = {
    * one Company could not show, or speak to, a second.
    */
   companies?: unknown;
+  /**
+   * The page's language or the device's locale ("es", "ca-ES", "fr_CA"):
+   * the language of the agent's own lines while the conversation has none
+   * yet (`languageHint`). Never read as the User's words, and never a
+   * reason to refuse the request: one it can't use is ignored.
+   */
+  language?: unknown;
 };
 
 /** A chat request that passed its checks, read into what the turn uses. */

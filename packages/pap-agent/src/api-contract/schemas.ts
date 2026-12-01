@@ -45,6 +45,18 @@ export const modelChoiceSchema = z.object({
 
 export type ModelChoiceInput = z.infer<typeof modelChoiceSchema>;
 
+/**
+ * The app's language or the device's locale ("es", "ca-ES", "fr_CA"): what
+ * the agent's own lines are in while a conversation has no language of its
+ * own yet. A hint, never read as the User's words, and never a reason to
+ * refuse a request: anything else in its place is ignored (`languageHint`).
+ */
+export const languageTagSchema = z.string().optional().catch(undefined);
+
+/** The client-safe message for `languageTagSchema`, which never fails. */
+export const languageTagMessage =
+  "language is a hint, and is ignored when unusable.";
+
 /** Client-safe messages for `modelChoiceSchema`; none includes input data. */
 export const modelChoiceMessages = {
   provider:

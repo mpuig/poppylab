@@ -5,6 +5,8 @@ import { defineOperation } from "./operation.ts";
 import {
   companyInputSchema,
   conversationIdSchema,
+  languageTagMessage,
+  languageTagSchema,
   modelChoiceMessages,
   modelChoiceSchema,
   operationIdSchema,
@@ -83,11 +85,13 @@ export const sendMessageInputSchema = z.object({
   text: z.string().max(2000),
   company: companyInputSchema.optional(),
   model: modelChoiceSchema.optional(),
+  language: languageTagSchema,
 });
 
 export const answerChoiceInputSchema = z.object({
   answer: answerInputSchema,
   model: modelChoiceSchema.optional(),
+  language: languageTagSchema,
 });
 
 export const decideProposalInputSchema = z
@@ -134,11 +138,13 @@ const messages = {
     company: "company must be a non-empty string of at most 2,048 characters.",
     model: "model must be an object.",
     ...prefixValidationMessages("model", modelChoiceMessages),
+    language: languageTagMessage,
   },
   answerChoice: {
     answer: "answer must be one valid quick-reply object.",
     model: "model must be an object.",
     ...prefixValidationMessages("model", modelChoiceMessages),
+    language: languageTagMessage,
   },
   decideProposal: {
     company: "company must be a non-empty string of at most 2,048 characters.",

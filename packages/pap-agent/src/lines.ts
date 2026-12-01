@@ -1561,44 +1561,6 @@ export const LINES = {
     fr: (p) =>
       `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation déjà envoyée dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
   }),
-  /** The User checked: the change with an unknown outcome was made. */
-  outcomeSaidDone: line<Name & { what: string }>({
-    en: (p) =>
-      `Noted: you checked and ${p.what} was done. ${p.name} didn't confirm it to me, so I've kept it as your word, and I won't send that approval again.`,
-    es: (p) =>
-      `Anotado: lo has comprobado y ${p.what} se hizo. ${p.name} no me lo ha confirmado, así que lo guardo como tu palabra, y no volveré a enviar esa aprobación.`,
-    ca: (p) =>
-      `Anotat: ho has comprovat i ${p.what} es va fer. ${p.name} no m'ho ha confirmat, així que ho guardo com a paraula teva, i no tornaré a enviar aquesta aprovació.`,
-    fr: (p) =>
-      `C'est noté : vous avez vérifié et ${p.what} a été fait. ${p.name} ne me l'a pas confirmé, je le garde donc comme votre parole, et je ne renverrai pas cette approbation.`,
-  }),
-  /** The User checked: the change with an unknown outcome wasn't made. */
-  outcomeSaidNotDone: line<Name & { what: string }>({
-    en: (p) =>
-      `Noted: you checked and ${p.what} wasn't done. I won't send that approval again; ask ${p.name} for the change again if you still want it.`,
-    es: (p) =>
-      `Anotado: lo has comprobado y ${p.what} no se hizo. No volveré a enviar esa aprobación; vuelve a pedir el cambio a ${p.name} si todavía lo quieres.`,
-    ca: (p) =>
-      `Anotat: ho has comprovat i ${p.what} no es va fer. No tornaré a enviar aquesta aprovació; torna a demanar el canvi a ${p.name} si encara el vols.`,
-    fr: (p) =>
-      `C'est noté : vous avez vérifié et ${p.what} n'a pas été fait. Je ne renverrai pas cette approbation ; redemandez la modification à ${p.name} si vous la voulez toujours.`,
-  }),
-  /**
-   * Several approvals with unknown outcomes: words don't say which. Each
-   * is named (`names`, the first few of `count`), and the User is asked
-   * which one they checked: their answer, in words, says it for any
-   * channel, a voice too.
-   */
-  whichOutcome: line<Names & { count: number }>({
-    en: (p) =>
-      `${p.count} approvals have no known outcome yet: ${list("en", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} more`] : [])])}. Your words don't tell me which one you mean, so I've recorded nothing. Which change did you check, and was it done?`,
-    es: (p) =>
-      `Hay ${p.count} aprobaciones sin resultado conocido: ${list("es", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} más`] : [])])}. Por tus palabras no sé a cuál te refieres, así que no he anotado nada. ¿Qué cambio has comprobado, y se hizo?`,
-    ca: (p) =>
-      `Hi ha ${p.count} aprovacions sense resultat conegut: ${list("ca", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} més`] : [])])}. Per les teves paraules no sé a quina et refereixes, així que no he anotat res. Quin canvi has comprovat, i es va fer?`,
-    fr: (p) =>
-      `${p.count} approbations n'ont pas encore de résultat connu : ${list("fr", [...p.names, ...(p.count > p.names.length ? [`${p.count - p.names.length} autres`] : [])])}. Vos mots ne me disent pas de laquelle vous parlez, je n'ai donc rien noté. Quelle modification avez-vous vérifiée, et a-t-elle été faite ?`,
-  }),
   /**
    * A Company that can't be removed: an approval sent there has an unknown
    * outcome, and without the Company it could never be retried. Retrying

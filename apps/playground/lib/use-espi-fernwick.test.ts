@@ -400,8 +400,9 @@ describe("Use ESPI against Fernwick, end to end", () => {
         expect.objectContaining({ role: "assistant", signedOut: true }),
       ],
       log: [],
-      // The conversation went on in Spanish, the User's last words'.
-      language: "es",
+      // Demo mode reads no words, and a request's hint is never kept: the
+      // conversation has no language of its own yet.
+      language: "en",
     });
     // Exactly one request, the DELETE; the dead refresh token isn't revoked.
     const sent = net.seen.slice(from);

@@ -22,8 +22,35 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   protocolRequest: transport,
   discoverCompany: discover,
 }));
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it keeps the conversation's language and reads nothing else.
+ */
+const read = vi.hoisted(() =>
+  vi.fn(async (_provider: string, question: { prompt: string }) =>
+    JSON.stringify({
+      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+        .language_so_far,
+    }),
+  ),
+);
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
+  // The reading is `read`'s; every other question is the real one's.
+  askModel: async (
+    provider: string,
+    question: { system: string; prompt: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(provider, question)
+      : (
+          (
+            await importOriginal<
+              typeof import("@poppy-lab/llm-adapters/server")
+            >()
+          ).askModel as (...args: unknown[]) => unknown
+        )(provider, question, ...rest),
   runModel: model,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -48,6 +75,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
+import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { acquireRun, releaseRun, seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -138,6 +166,9 @@ const post = async (body: Record<string, unknown>) => {
   };
 };
 const say = (message: string) => post({ message });
+/** The reading of each message after this says it is in `language`. */
+const readsAs = (language: string, more: Record<string, unknown> = {}) =>
+  read.mockResolvedValue(readingAnswer({ language, ...more }));
 /** The model's next turn: it reads the basket and adds the oranges. */
 const addsOranges = (answer: string) =>
   model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
@@ -183,6 +214,7 @@ const operation = {
 
 let now = Date.now();
 beforeEach(() => {
+  read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url) => {
     const path = new URL(url).pathname;
@@ -208,6 +240,7 @@ const WRITE_ASK =
 describe("the Juniper basket, signed in read only", () => {
   it("asks for the change permission itself, opens the consent on a yes, then goes on and proposes", async () => {
     await conversation();
+    readsAs("es");
     addsOranges(
       "Ya tienes una bolsa de naranjas en la cesta. Te falta el permiso para proponer cambios.",
     );
@@ -277,6 +310,7 @@ describe("the Juniper basket, signed in read only", () => {
 
   it("asks once per request: the same request stopped again replaces the question", async () => {
     await conversation();
+    readsAs("es");
     addsOranges("Te falta el permiso.");
     await say("añade una bolsa de naranjas");
     addsOranges("Te falta el permiso.");
@@ -313,6 +347,7 @@ describe("the Juniper basket, signed in read only", () => {
   ] as const)
     it(`takes "${words}" (${language}), with no question open, and with Iris's question open`, async () => {
       await conversation();
+      readsAs(language);
       // No question open: Iris asks, with no model.
       const typed = await say(words);
       expect(model).not.toHaveBeenCalled();
@@ -330,6 +365,7 @@ describe("the Juniper basket, signed in read only", () => {
 
   it("asks the same when Juniper itself refuses, naming the scope, and when the model asks with its tool", async () => {
     await conversation();
+    readsAs("es");
     // The API declared no change scope: the request goes, and Juniper
     // answers 403 insufficient_scope with scope="poppy:write".
     transport.mockImplementation(async (url) => {
@@ -395,6 +431,7 @@ const lastAsked = () =>
 describe("the User's words about a proposal that waits", () => {
   it("declines it on a decision in so many words, with no question open and no model", async () => {
     await conversation("poppy:read poppy:write");
+    readsAs("es");
     addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
     await say("añade una bolsa de naranjas");
     // Another message: the question about it is no longer open.
@@ -411,6 +448,7 @@ describe("the User's words about a proposal that waits", () => {
 
   it("declines first on a no that asks for something else, and asks the model only the rest", async () => {
     await conversation("poppy:read poppy:write");
+    readsAs("es");
     addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
     await say("añade una bolsa de naranjas");
     model.mockImplementationOnce(
@@ -434,9 +472,10 @@ describe("the User's words about a proposal that waits", () => {
     expect(corrected.answer.question).toBeUndefined();
   });
 
-  it("answers a bare thanks itself when nothing waits", async () => {
+  it("answers a bare thanks itself when nothing waits, on the reading's word", async () => {
     await conversation();
-    const thanks = await say("gracias");
+    readsAs("es", { only_acknowledges: "thanks" });
+    const thanks = await say("placeholder thanks");
     expect(model).not.toHaveBeenCalled();
     expect(thanks.answer.text).toBe("De nada.");
   });
@@ -470,6 +509,7 @@ describe("a turn that fails after a proposal came", () => {
 describe("the request a sign-in waits for", () => {
   it("is the User's request, not the yes that answered the model's own question", async () => {
     await conversation("");
+    readsAs("es");
     // The model asks in its own words, with no tool.
     model.mockImplementationOnce(
       async () => "Necesito que inicies sesión. ¿Quieres hacerlo?",

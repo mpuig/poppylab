@@ -150,11 +150,11 @@ describe("what needs no model, and so no browser check", () => {
     ).toBe(false);
   });
 
-  it("a decision in so many words, or a thanks with nothing waiting, needs none", () => {
+  it("a decision in so many words needs none; a thanks is the model's reading, and waits for the check", () => {
     expect(
       typedWithoutModel("reject the pending change", known([], [op()])),
     ).toBe(true);
-    expect(typedWithoutModel("thanks!", known())).toBe(true);
+    expect(typedWithoutModel("thanks!", known())).toBe(false);
     expect(typedWithoutModel("thanks!", known([], [op()]))).toBe(false);
   });
 

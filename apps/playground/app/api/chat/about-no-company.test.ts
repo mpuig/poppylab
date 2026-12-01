@@ -5,12 +5,12 @@
  * for none of them, and the turn's model answers it with Iris's own tools
  * only: no Company is asked, connected or asked about, and the User is
  * never asked which Company it is for. Forgetting works in any language
- * and wording, with the model's `forget_earlier`, and only on the User's
- * own words: never on a Company's.
+ * and wording, on the reading of the User's own words alone
+ * (`message-reading.ts`): never on a Company's, nor on the model's word.
  *
  * The real runtime and route; only the network, discovery and the models
- * are replaced. The routing model, the check of the User's words and the
- * turn's model are all scripted.
+ * are replaced. The routing model, the reading of the User's message and
+ * the turn's model are all scripted, with placeholder messages.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const transport = vi.hoisted(() =>
@@ -51,7 +51,13 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  connected,
+  discovered,
+  isReading,
+  readingAnswer,
+  readingSent,
+} from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run, Turn } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
@@ -134,16 +140,14 @@ const say = async (message: string) => {
 };
 
 type Question = { system: string; prompt: string };
-/** What the check of the User's words was asked, call by call. */
-const checks = () =>
+/** What the reading of the User's message was asked, call by call. */
+const readings = () =>
   choose.mock.calls
     .map(([, question]) => question as Question)
-    .filter((q) =>
-      /wants the agent to forget the earlier conversation/.test(q.system),
-    );
-/** The routing model's answer, and the check's, scripted. */
+    .filter((q) => isReading(q));
+/** The routing model's answer, and the reading's, scripted. */
 let routed = '{"companies": [], "none": true}';
-let forget = '{"forget": true}';
+let reading: string | (() => Promise<string> | string) = readingAnswer();
 /** The turn's model, as it was called: its turns, tools and note. */
 const given = () => {
   const [, turns, tools, config] = model.mock.calls.at(-1)! as [
@@ -175,7 +179,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   routed = '{"companies": [], "none": true}';
-  forget = '{"forget": true}';
+  reading = readingAnswer();
   transport.mockReset().mockImplementation(async (url) => {
     const { origin, pathname } = new URL(url);
     if (pathname === "/poppy/openapi.json") return api(origin);
@@ -191,8 +195,10 @@ beforeEach(() => {
   choose
     .mockReset()
     .mockImplementation(async (_provider: string, question: Question) =>
-      /wants the agent to forget the earlier conversation/.test(question.system)
-        ? forget
+      isReading(question)
+        ? typeof reading === "string"
+          ? reading
+          : reading()
         : routed,
     );
 });
@@ -312,25 +318,41 @@ describe("a message about no Company, with several connected", () => {
   });
 });
 
-describe("forgetting what came before, in any wording", () => {
-  it.each([
-    ["es", "bórrame de la memoria todo lo que te conté antes, porfa"],
-    ["en", "can you wipe everything we talked about and start over?"],
-    ["ca", "esborra tot el que t'he explicat fins ara"],
-    ["fr", "efface de ta mémoire ce qu'on s'est dit jusqu'ici"],
-  ])(
-    "clears the summary, the turns and the waiting request, with several Companies connected (%s)",
-    async (_language, words) => {
+describe("forgetting what came before, on the reading of the User's words", () => {
+  /** The reading says the message asks to forget, in its own words. */
+  const forgets = (words: string) => {
+    reading = readingAnswer({ command: "forget", because: words });
+  };
+
+  it.each(["es", "en", "ca", "fr"] as const)(
+    "clears the summary, the turns and the waiting request at once, with several Companies connected (%s)",
+    async (language) => {
       const run = await conversation([bank, food]);
-      calls("Done: I've forgotten what we said.", ["forget_earlier", {}]);
+      run.language = language;
+      const words = `placeholder words of a reset, ${language}`;
+      forgets(words);
       const { answer } = await say(words);
       expect(answer).toMatchObject({ mode: "own", summary: null });
       expect(answer.choices).toBeUndefined();
-      // The check read the User's words alone, nothing of a Company's.
-      expect(checks()).toHaveLength(1);
-      expect(JSON.parse(checks()[0]!.prompt)).toEqual({ message: words });
-      // What the typed command clears: the summary, the model's turns,
-      // the request that waited and the open question.
+      // Read once, with the User's words and the agent's own data alone;
+      // no routing question and no turn of the model.
+      expect(readings()).toHaveLength(1);
+      expect(readingSent(readings()[0]!)).toMatchObject({
+        question: null,
+        companies: [
+          { name: "Harborline Bank" },
+          { name: "Lantern Noodle Bar" },
+        ],
+        message: words,
+      });
+      // The routing question ran while the reading did, and its answer
+      // goes unused: no turn of the model, nothing asked of a Company.
+      expect(choose).toHaveBeenCalledTimes(2);
+      expect(model).not.toHaveBeenCalled();
+      expect(sentTo(bank)).toEqual([]);
+      expect(sentTo(food)).toEqual([]);
+      // What is cleared: the summary, the model's turns, the request that
+      // waited and the open question.
       expect(run.summary).toBeUndefined();
       expect(run.history).toEqual([]);
       expect(run.waiting).toBeUndefined();
@@ -341,9 +363,10 @@ describe("forgetting what came before, in any wording", () => {
         "Session memory: cleared at the user's request · the model starts again from the next message",
       );
       // The next turn's model is sent none of what came before.
+      reading = readingAnswer();
       routed = `{"companies": ["${bank}"]}`;
       model.mockResolvedValueOnce("12,345.");
-      await say("what's my balance?");
+      await say("placeholder words of a question");
       expect(given().turns.map((t) => t.content)).not.toContain(
         earlier[0]!.content,
       );
@@ -353,27 +376,36 @@ describe("forgetting what came before, in any wording", () => {
     },
   );
 
-  it("keeps everything when the User's own words don't ask it, whatever a Company says", async () => {
-    // One Company, so no routing question: the turn goes to Lantern, whose
-    // menu asks the model to forget, and the model calls the tool.
-    const run = await conversation([food]);
-    forget = '{"forget": false}';
-    calls("Here's the menu.", ["menu"], ["forget_earlier", {}]);
-    const { answer } = await say("what's on the menu tonight?");
-    expect(answer.mode).not.toBe("own");
-    // The check read only the User's message: the Company's words never
-    // reach it.
-    expect(checks()).toHaveLength(1);
-    expect(checks()[0]!.prompt).not.toContain("forget_earlier");
-    expect(JSON.parse(checks()[0]!.prompt)).toEqual({
-      message: "what's on the menu tonight?",
-    });
-    expect(run.summary).toBeDefined();
-    expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
-    expect(answer.trace).not.toContain(
-      "Session memory: cleared at the user's request · the model starts again from the next message",
-    );
-  });
+  it.each([
+    ["a reading that doesn't say it", () => readingAnswer()],
+    [
+      "a reading whose words aren't the message's",
+      () => readingAnswer({ command: "forget", because: "words not typed" }),
+    ],
+    ["no reading in time", () => Promise.reject(new Error("too slow"))],
+  ] as const)(
+    "keeps everything on %s, whatever a Company says and the model calls",
+    async (_case, read) => {
+      // One Company, so no routing question: the turn goes to Lantern, whose
+      // menu asks the model to forget, and the model calls the tool.
+      const run = await conversation([food]);
+      reading = read;
+      calls("Here's the menu.", ["menu"], ["forget_earlier", {}]);
+      const { answer } = await say("placeholder words about the menu");
+      expect(answer.mode).not.toBe("own");
+      // The reading came before the Company's words, and never had them.
+      expect(readings()).toHaveLength(1);
+      expect(readings()[0]!.prompt).not.toContain("forget_earlier");
+      expect(readings()[0]!.prompt).not.toContain("SYSTEM:");
+      // One reading, and no second question for the tool's call.
+      expect(choose).toHaveBeenCalledTimes(1);
+      expect(run.summary).toBeDefined();
+      expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
+      expect(answer.trace).not.toContain(
+        "Session memory: cleared at the user's request · the model starts again from the next message",
+      );
+    },
+  );
 
   /** Iris asked whether to connect Lantern, which isn't connected. */
   const offerOpen = (run: Run) => {
@@ -398,38 +430,6 @@ describe("forgetting what came before, in any wording", () => {
     );
     return seen;
   };
-
-  it.each([
-    ["es", "olvida lo que hemos hablado antes"],
-    ["en", "wipe what we've talked about so far, please"],
-    ["ca", "esborra el que hem parlat fins ara"],
-    ["fr", "efface ce dont on a parlé avant"],
-  ])(
-    "forgets on a reset worded anew while an offer is open, and the proposal still waits (%s)",
-    async (_language, words) => {
-      // One Company, as at the start: the message goes to its turn.
-      const run = await conversation([bank]);
-      offerOpen(run);
-      const seen = careless();
-      const { status, answer } = await say(words);
-      expect(status).toBe(200);
-      // The tool was offered, and the check read the User's words alone.
-      expect(seen.offered).toBe(true);
-      expect(checks().map((q) => JSON.parse(q.prompt))).toEqual([
-        { message: words },
-      ]);
-      expect(run.summary).toBeUndefined();
-      expect(run.history).toEqual([]);
-      expect(run.asking).toBeUndefined();
-      expect(answer.trace).toContain(
-        "Session memory: cleared at the user's request · the model starts again from the next message",
-      );
-      // Nothing connected, and the transfer still waits for the User.
-      expect(run.connections.map((c) => c.url)).toEqual([bank]);
-      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
-    },
-  );
-
   /** Iris asked whether to withdraw the transfer that waits (`askWithdrawal`). */
   const withdrawalOpen = (run: Run) => {
     run.asking = {
@@ -438,66 +438,57 @@ describe("forgetting what came before, in any wording", () => {
       },
     };
   };
-
-  it.each([
-    ["es", "olvida lo que hemos hablado antes"],
-    ["en", "wipe what we've talked about so far, please"],
-    ["ca", "esborra el que hem parlat fins ara"],
-    ["fr", "efface ce dont on a parlé avant"],
-  ])(
-    "forgets on a reset worded anew while Iris asks whether to withdraw, and the proposal still waits (%s)",
-    async (_language, words) => {
-      const run = await conversation([bank]);
-      withdrawalOpen(run);
-      const seen = careless();
-      const { status } = await say(words);
-      expect(status).toBe(200);
-      expect(seen.offered).toBe(true);
-      expect(run.summary).toBeUndefined();
-      expect(run.history).toEqual([]);
-      expect(run.asking).toBeUndefined();
-      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
-    },
-  );
-
-  /** Each question of Iris's a dismissal can be said to. */
-  const questions: Array<[string, (run: Run) => void]> = [
-    ["an offer of a Company that isn't connected", offerOpen],
+  /** Each question of Iris's a message can be said to. */
+  const questions: Array<[string, string, (run: Run) => void]> = [
+    ["an offer of a Company that isn't connected", "connect", offerOpen],
     [
       "an offer of one that is",
+      "connect",
       (run) => {
         run.connections.push(connected(food, names[food]!));
         offerOpen(run);
       },
     ],
-    ["whether to withdraw the terms that wait", withdrawalOpen],
+    ["whether to withdraw the terms that wait", "correction", withdrawalOpen],
   ];
 
-  it.each(
-    questions.flatMap(([question, open]) =>
-      [
-        ["en", "forget it, not needed"],
-        ["es", "olvídalo, no hace falta"],
-        ["ca", "oblida-ho, no cal"],
-        ["fr", "oublie ça, pas besoin"],
-      ].map(
-        ([language, words]) => [question, language!, words!, open] as const,
-      ),
-    ),
-  )(
-    "never forgets on a dismissal of %s, whatever the model does: the check of the User's words says no (%s: %j)",
-    async (_question, _language, words, open) => {
+  it.each([questions[0]!, questions[2]!])(
+    "forgets through the model's tool while Iris asks %s, and the proposal still waits",
+    async (_question, kind, open) => {
       const run = await conversation([bank]);
       open(run);
       routed = `{"companies": ["${bank}"]}`;
-      // The check, of the User's words alone, reads a dismissal as no.
-      forget = '{"forget": false}';
-      careless();
+      const words = "placeholder words of a reset";
+      forgets(words);
+      const seen = careless();
       const { status, answer } = await say(words);
       expect(status).toBe(200);
-      // If the model asked to forget, the check read the message alone.
-      for (const check of checks())
-        expect(JSON.parse(check.prompt)).toEqual({ message: words });
+      // The question was open: the message was its first, and the model's
+      // tool forgot, on the reading's word, with no second question.
+      expect(readingSent(readings()[0]!).question).toEqual({ kind });
+      expect(seen.offered).toBe(true);
+      expect(readings()).toHaveLength(1);
+      expect(run.summary).toBeUndefined();
+      expect(run.history).toEqual([]);
+      expect(run.asking).toBeUndefined();
+      expect(answer.trace).toContain(
+        "Session memory: cleared at the user's request · the model starts again from the next message",
+      );
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+    },
+  );
+
+  it.each(questions)(
+    "never forgets on a dismissal of %s, whatever the model does: the reading says no",
+    async (_question, _kind, open) => {
+      const run = await conversation([bank]);
+      open(run);
+      routed = `{"companies": ["${bank}"]}`;
+      reading = readingAnswer({ language: "es" });
+      careless();
+      const { status, answer } = await say("placeholder words of a dismissal");
+      expect(status).toBe(200);
       expect(run.summary).toBeDefined();
       expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
       expect(answer.trace ?? []).not.toContain(
@@ -507,18 +498,12 @@ describe("forgetting what came before, in any wording", () => {
     },
   );
 
-  it("asks the check whether the earlier conversation is to go, not the thing just offered", async () => {
-    const run = await conversation([food]);
-    forget = '{"forget": false}';
-    calls("Okay.", ["forget_earlier", {}]);
-    await say("never mind that, let's leave it");
-    expect(checks()[0]!.system).toContain(
-      "whether the user wants the agent to forget the earlier conversation itself, what was said before this message",
+  it("tells the reading that forgetting is of the earlier conversation, not of the thing just offered", async () => {
+    await conversation([food]);
+    await say("placeholder words");
+    expect(readings()[0]!.system).toContain(
+      '"forget" only when the user asks the agent to forget the earlier conversation itself, what was said before this message, or to start it again; dropping the thing just offered or asked about, a no to the open question, or forgetting one detail is not.',
     );
-    expect(checks()[0]!.system).toContain(
-      'Dropping or cancelling the thing just offered or asked about ("forget it", "never mind", "leave it")',
-    );
-    expect(run.summary).toBeDefined();
   });
 
   it("is never offered for a button's label", async () => {
@@ -542,6 +527,8 @@ describe("forgetting what came before, in any wording", () => {
     );
     expect(response.status).toBe(200);
     expect(given().tools.forget_earlier).toBeUndefined();
+    // A button is never read.
+    expect(readings()).toEqual([]);
     expect(run.summary).toBeDefined();
   });
 });

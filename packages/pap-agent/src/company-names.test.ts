@@ -9,7 +9,7 @@ import {
   slipIn,
   type Nameable,
 } from "./company-names";
-import { commonWord } from "./language";
+import { commonWord } from "./common-words";
 
 const lantern = {
   url: "https://food.example",

@@ -252,7 +252,8 @@ export function Inspector({
               : `${summary.through} of your earlier requests`}
             , and the newest messages as they are. A summary may be incomplete
             and never says whether a change was made: the proposals below do.
-            Type &ldquo;forget everything before&rdquo; to clear it.
+            With a model selected, ask Iris to forget everything before to clear
+            it.
           </p>
           <pre className="memory-summary">{summary.text}</pre>
         </>

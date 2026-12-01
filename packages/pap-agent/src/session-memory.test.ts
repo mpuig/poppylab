@@ -9,7 +9,6 @@ import { stateOf } from "./api";
 import type { HeldTurn } from "./chat-turn";
 import type { Connection, Run, SessionSummary, Turn } from "./runtime";
 import {
-  asksToForget,
   boundHistory,
   currentSummary,
   cutAt,
@@ -253,34 +252,6 @@ describe("what the summarizer is asked", () => {
     );
     expect(question.prompt).toContain("Update the previous summary");
     expect(question.prompt).toContain("[… 10 more characters]");
-  });
-});
-
-describe("forget what came before", () => {
-  it.each([
-    "olvida lo anterior",
-    "Olvida todo lo anterior, por favor",
-    "olvídate de todo",
-    "forget everything before",
-    "Please forget everything we said before",
-    "forget our earlier conversation",
-    "oblida-ho tot",
-    "Oblida el que hem parlat",
-    "oublie tout ça",
-    "Oubliez ce qui précède",
-  ])("is asked in %j", (words) => {
-    expect(asksToForget(words)).toBe(true);
-  });
-
-  it.each([
-    "olvida el pedido de ayer",
-    "no olvides lo anterior",
-    "forget my order",
-    "forget everything before and show me the menu",
-    "oublie ma commande",
-    "olvida lo anterior y paga la factura",
-  ])("is not asked in %j", (words) => {
-    expect(asksToForget(words)).toBe(false);
   });
 });
 

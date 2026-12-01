@@ -12,7 +12,7 @@ vi.mock("./deployment", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./deployment")>()),
   isAccountCompany: () => true,
 }));
-import { answerQuestion, withoutModel } from "./chat-answers";
+import { answerQuestion, readFirst, withoutModel } from "./chat-answers";
 import {
   askNeed,
   askToResume,
@@ -21,6 +21,7 @@ import {
 } from "./chat-questions";
 import type { ChatRequest } from "./chat-body";
 import type { HeldTurn } from "./chat-turn";
+import type { Reading } from "./message-reading";
 import type { Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
@@ -830,28 +831,68 @@ describe("a typed yes to a sign-in", () => {
 });
 
 describe("an acknowledgement with nothing waiting", () => {
+  /** What the reading of the message found: only that it acknowledges. */
+  const reading = (kind: "ok" | "thanks"): Reading => ({
+    language: null,
+    command: null,
+    outcome: null,
+    only_acknowledges: kind,
+    because: null,
+  });
+
   it.each([
-    ["es", "gracias", "De nada."],
-    ["es", "vale", "De acuerdo. Aquí estoy si necesitas algo más."],
-    ["en", "perfect, thanks", "You're welcome."],
-    [
-      "fr",
-      "parfait",
-      "D'accord. Je reste là si vous avez besoin d'autre chose.",
-    ],
-  ] as const)("(%s) answers %j itself", async (language, typed, said) => {
-    const run = { ...conversation(), language } as Run;
+    ["es", "thanks", "De nada."],
+    ["es", "ok", "De acuerdo. Aquí estoy si necesitas algo más."],
+    ["en", "thanks", "You're welcome."],
+    ["fr", "ok", "D'accord. Je reste là si vous avez besoin d'autre chose."],
+  ] as const)(
+    "(%s) answers one the reading calls %s itself",
+    async (language, kind, said) => {
+      const run = { ...conversation(), language } as Run;
+      run.connections = [connected(food, "Lantern Noodle Bar")];
+      // Read by the model first: the message needs one.
+      expect(
+        withoutModel(run, requestOf("words"), undefined, [], () => false),
+      ).toBe(false);
+      // No answer to a question: the turn goes on, and the reading's
+      // word is taken before any Company is asked (`readFirst`).
+      const turn = {
+        ...turnOf(run, "words"),
+        written: "words",
+        reading: reading(kind),
+      };
+      expect(
+        await answerQuestion(turn, requestOf("words"), undefined, caller),
+      ).toBeUndefined();
+      const first = await readFirst(turn);
+      expect(textOf(first && { reply: first })).toBe(said);
+    },
+  );
+
+  it("goes on as a message with no reading, or one that found more", async () => {
+    const run = conversation();
     run.connections = [connected(food, "Lantern Noodle Bar")];
-    expect(
-      withoutModel(run, requestOf(typed), undefined, [], () => false),
-    ).toBe(true);
-    const answered = await answerQuestion(
-      turnOf(run, typed),
-      requestOf(typed),
+    for (const read of [
       undefined,
-      caller,
-    );
-    expect(textOf(answered)).toBe(said);
+      null,
+      { ...reading("ok"), only_acknowledges: null },
+    ])
+      expect(
+        await readFirst({
+          ...turnOf(run, "words"),
+          written: "words",
+          ...(read !== undefined ? { reading: read } : {}),
+        }),
+      ).toBeUndefined();
+    // Nor with a question of Iris's open, whose answer the words are first.
+    expect(
+      await readFirst({
+        ...turnOf(run, "words"),
+        written: "words",
+        reading: reading("ok"),
+        open: { retry: { asked: "earlier words" } },
+      }),
+    ).toBeUndefined();
   });
 
   it("isn't one when something waits, and leaves it to the model when the model just asked", async () => {
@@ -872,12 +913,11 @@ describe("an acknowledgement with nothing waiting", () => {
       { role: "assistant", content: "Shall I check the menu for Sunday?" },
     ];
     expect(
-      await answerQuestion(
-        turnOf(asked, "ok"),
-        requestOf("ok"),
-        undefined,
-        caller,
-      ),
+      await readFirst({
+        ...turnOf(asked, "ok"),
+        written: "ok",
+        reading: reading("ok"),
+      }),
     ).toBeUndefined();
   });
 });

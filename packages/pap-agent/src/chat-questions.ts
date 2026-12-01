@@ -25,14 +25,7 @@ import { consentKind } from "./pending";
 import { spokenText } from "./spoken";
 import type { Connection, Run } from "./runtime";
 import { recordAsked, replaceGoOn } from "./transcript";
-import {
-  acknowledgement,
-  readApproval,
-  SAYS_CONNECT,
-  SAYS_YES,
-  tryAgain,
-  yesOrNo,
-} from "./typed-answers";
+import { readApproval, SAYS_CONNECT, SAYS_YES, yesOrNo } from "./typed-answers";
 import type { Reply } from "./web";
 
 /**
@@ -98,8 +91,8 @@ const ANY_PROPOSAL = [{ names: [], noun: "change" }];
 
 /**
  * Whether these words answer something rather than ask for anything: a
- * yes or no, a decision on a proposal, "try again", "ok", or one of the
- * agent's own commands.
+ * yes or no, a decision on a proposal, or one of the agent's own
+ * commands.
  */
 function isAnswer(run: Run, words: string, catalog: readonly Nameable[] = []) {
   const connected = run.connections.map((c) => nameable(c, catalog));
@@ -112,8 +105,6 @@ function isAnswer(run: Run, words: string, catalog: readonly Nameable[] = []) {
       PERSONA,
     ) !== undefined ||
     readApproval(words, ANY_PROPOSAL) !== undefined ||
-    tryAgain(words) ||
-    acknowledgement(words) !== undefined ||
     !!accountCommand(words, connected) ||
     (!!command && (!("rest" in command) || !command.rest))
   );

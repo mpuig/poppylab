@@ -7,14 +7,18 @@
  * Company's content could make it say something the Company didn't.
  *
  * Amounts are read as the agent's check reads them (`amounts.ts`), in
- * the formats of the four languages, and said in the conversation's
- * language (`language.ts`). A sentence never ends at a separator between
- * digits: "12.345,00", "12.30" and "12.05.2026" are said whole.
+ * the formats of the four languages, and said in the language the text
+ * is known to be in: the conversation's for the agent's own lines, the
+ * one the reading of the User's message found for a model's answer
+ * (`message-reading.ts`). With none known, amounts are left as written,
+ * never put into another language's words for numbers. A sentence never
+ * ends at a separator between digits: "12.345,00", "12.30" and
+ * "12.05.2026" are said whole.
  *
  * Plain data and no I/O.
  */
 import { CURRENCY_NAMES, isCurrencyCode, writtenAmounts } from "./amounts";
-import { writtenIn, type Language } from "./language";
+import type { Language } from "./language";
 import { lastSpace } from "./sentences";
 
 /** At most this many sentences, and about this many characters. */
@@ -214,15 +218,15 @@ function opening(text: string) {
 /**
  * The spoken form of something the agent wrote: its first sentence or
  * two, plain, without identifiers, with amounts in words. Empty for words
- * that hold nothing to say. Amounts are said in the language the text is
- * written in, when it reads clearly as one (`writtenIn`), and otherwise
- * in `language`, the conversation's: Catalan prose never gets English
- * words for its numbers.
+ * that hold nothing to say. Amounts are said in `language`, the language
+ * the text is known to be written in; with none known (`undefined`), they
+ * are left as written: Catalan prose never gets English words for its
+ * numbers.
  */
-export function spokenText(text: string, language: Language = "en") {
+export function spokenText(text: string, language?: Language) {
   const plainText = unformatted(
     text.replace(/^Protocol demo \(no LLM\)\.\s*/, ""),
   );
-  const said = writtenIn(plainText, language);
-  return opening(tidied(sayAmounts(plainText, said).replace(ID, " ")));
+  const said = language ? sayAmounts(plainText, language) : plainText;
+  return opening(tidied(said.replace(ID, " ")));
 }

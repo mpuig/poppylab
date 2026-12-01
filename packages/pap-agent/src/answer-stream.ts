@@ -40,10 +40,14 @@ export type TurnStream = {
   text(piece: string): void;
   line(text: string): void;
   /**
-   * The conversation's language, once the turn knows it: what each
-   * sentence's spoken form says its amounts in.
+   * The languages the turn's sentences are said in, once the turn knows
+   * them: the agent's own lines before the answer in the conversation's
+   * (`lines`); the answer and what follows it in the one it is known to
+   * be written in (`answer`: the conversation's for the demo's rules, the
+   * one the reading of the User's message found for a model's), or, with
+   * none known, with their amounts left as written.
    */
-  language?(language: Language): void;
+  language?(lines: Language, answer?: Language): void;
 };
 
 type Said = {
@@ -52,6 +56,8 @@ type Said = {
   text: string;
   /** The model's answer as it was written, not a line said whole. */
   streamed: boolean;
+  /** One of the agent's own lines before the answer (`line`). */
+  own: boolean;
   /** Its deltas' texts, joined. */
   sent: string;
   /** Space after the last sentence sent, held back until words follow. */
@@ -81,12 +87,14 @@ type Said = {
 export function answerStream(send: (delta: MessageDelta) => void) {
   const said: Said[] = [];
   let open: Said | undefined;
-  let language: Language = "en";
-  const begin = (text = "", streamed = false) => {
+  let lines: Language = "en";
+  let answer: Language | undefined;
+  const begin = (text = "", streamed = false, own = false) => {
     const message: Said = {
       id: opaqueId(),
       text,
       streamed,
+      own,
       sent: "",
       held: "",
       index: 0,
@@ -113,7 +121,7 @@ export function answerStream(send: (delta: MessageDelta) => void) {
         message: message.id,
         index: message.index++,
         text,
-        spoken: spokenText(text, language),
+        spoken: spokenText(text, message.own ? lines : answer),
       });
     });
   };
@@ -127,10 +135,11 @@ export function answerStream(send: (delta: MessageDelta) => void) {
       // What the model wrote before it keeps its last sentence for the
       // result, as at the end.
       open = undefined;
-      say(begin(text), sentencesOf(text), true);
+      say(begin(text, false, true), sentencesOf(text), true);
     },
-    language(said) {
-      language = said;
+    language(own, model) {
+      lines = own;
+      answer = model;
     },
   };
   return {

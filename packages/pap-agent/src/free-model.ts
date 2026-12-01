@@ -41,8 +41,8 @@ const DEFAULT_DAILY_NEURONS = 7000;
 const TURN_RESERVE = 200;
 /**
  * Kept free besides on every turn for the agent's own checks that may ask
- * the model once more: the short question which change a message is
- * about (`outcome-question.ts`), and a recheck of an answer that states
+ * the model once more: the short reading of the User's message
+ * (`message-reading.ts`), and a recheck of an answer that states
  * an amount with no source (`amount-check.ts`), which reads the turn's
  * messages again.
  */

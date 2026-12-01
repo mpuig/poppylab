@@ -242,7 +242,12 @@ describe("an account action in a conversation with several Companies", () => {
     const lantern = { origin: food, name: "Lantern Noodle Bar" };
     expect(body.history).toEqual([
       { role: "user", content: "my orders", from: lantern },
-      { role: "assistant", content: "Order 12 for Dana.", from: lantern },
+      {
+        role: "assistant",
+        content: "Order 12 for Dana.",
+        from: lantern,
+        spokenIn: "en",
+      },
     ]);
     expect(body.log).toEqual([
       { at: 2000, text: "GET /api/account/orders · 200", from: lantern },

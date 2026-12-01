@@ -26,27 +26,21 @@
 import { hasNeed, takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
 import type { ChatRequest } from "./chat-body";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { holdRequest, ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
 import { answeredWith, pointsAt, type Nameable } from "./company-names";
 import { choice } from "./company-commands";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
+import { forgetAtOnce } from "./forget-tool";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import type { Connection, Operation, Run } from "./runtime";
 import { pointsBack } from "./routing";
 import { recordAsked, recordOwn } from "./transcript";
-import {
-  acknowledgement,
-  SAYS_CONNECT,
-  SAYS_YES,
-  saysOutcome,
-  tryAgain,
-  yesOrNo,
-} from "./typed-answers";
-import type { Caller } from "./web";
+import { SAYS_CONNECT, SAYS_YES, yesOrNo } from "./typed-answers";
+import type { Caller, Reply } from "./web";
 import {
   askApproval,
   askWithdrawal,
@@ -59,7 +53,6 @@ import {
   waitingProposals,
   type Before,
 } from "./chat-decisions";
-import { settleInWords, unknownOutcomes } from "./chat-outcomes";
 import {
   askNeed,
   dropResume,
@@ -237,6 +230,10 @@ export async function answerQuestion(
     dropResume(run, open);
     return undefined;
   }
+  // Words typed while a question of Iris's is open are its answer first,
+  // in the language the reading finds: it is waited for here. A message
+  // with no question open waits for it only where Iris answers it herself.
+  if (open) await readingOf(turn);
   // "sign out of Harborline", "request change permission", "dame acceso":
   // asked first, whatever question is open, unless the words are a yes to
   // the sign-in it asks about.
@@ -252,6 +249,7 @@ export async function answerQuestion(
       written,
       run.connections.map((c) => nameable(c, turn.catalog)),
     );
+    if (command) await readingOf(turn);
     // "request change permission" while the agent asks for just that, at
     // that Company: an answer to its question, as a yes is.
     if (
@@ -271,45 +269,66 @@ export async function answerQuestion(
   }
   const answered = await answerOpen(turn, request, open, caller, said);
   if (answered || turn.asked !== message) return answered;
-  // "It was done", "it wasn't done": what the User found out about an
-  // approval whose outcome is unknown (Operations v3 §7). Only with no
-  // question of the agent's open: a reply is its question's first ("done"
-  // to a sign-in is about the sign-in), and settling an outcome can't be
-  // taken back. The card's buttons say it with no question about which.
-  const outcome = open ? undefined : saysOutcome(written);
-  if (outcome && unknownOutcomes(run).length)
-    return settleInWords(turn, caller, outcome, said);
   // A decision in so many words on a proposal that waits, with no
   // question about it open, or a bare yes after words that asked
   // nothing: read the same way, before any model. An approval read so is
   // only asked about, once, naming the terms (`onDecision`).
   const read = typedDecision(run, undefined, written, turn.catalog);
-  if (read) return onDecision(turn, caller, read, said);
-  // "ok", "gracias": with nothing waiting and no question just asked,
-  // nothing for a model to do.
-  const thanks = acknowledged(run, open, written);
-  if (thanks)
-    return says(
-      turn,
-      undefined,
-      say(languageOf(run), "acknowledged", { thanks: thanks === "thanks" }),
-      said,
-    );
+  if (read) {
+    await readingOf(turn);
+    return onDecision(turn, caller, read, said);
+  }
+  // Anything else goes on, and the reading with it: what it decides is
+  // decided before any Company is asked (`readFirst`).
   return undefined;
 }
 
 /**
- * "ok", "thanks", with no question open, nothing waiting for the User
- * and no question in the agent's last words: the kind of
- * acknowledgement, or nothing.
+ * What the reading of the User's message decides before the turn asks
+ * anything of a Company or a model: with no question of Iris's open, Iris
+ * forgets the conversation at once when it asks that, or answers a
+ * message that only acknowledges or thanks. Once per turn, and after the
+ * routing question, which runs while the reading does: a forget may leave
+ * that question's answer unused. Nothing for a turn with no reading.
  */
-function acknowledged(run: Run, open: Asking | undefined, written: string) {
-  if (open || waitingProposals(run).length) return undefined;
+export function readFirst(turn: HeldTurn): Promise<Reply | undefined> {
+  return (turn.first ??= (async () => {
+    const reading = await readingOf(turn);
+    const run = turn.conversation;
+    if (!reading || turn.open || turn.written === undefined) return undefined;
+    if (reading.command === "forget") return forgetAtOnce(turn);
+    // Only for the message itself, never a request that waited for it.
+    const thanks =
+      turn.asked === turn.message
+        ? acknowledged(run, undefined, reading.only_acknowledges)
+        : undefined;
+    if (!thanks) return undefined;
+    const answered = says(
+      turn,
+      undefined,
+      say(languageOf(run), "acknowledged", { thanks: thanks === "thanks" }),
+      turn.message,
+    );
+    return answered && "reply" in answered ? answered.reply : undefined;
+  })());
+}
+
+/**
+ * An acknowledgement the reading found (`only_acknowledges`), with no
+ * question open, nothing waiting for the User and no question in the
+ * agent's last words: its kind, or nothing.
+ */
+function acknowledged(
+  run: Run,
+  open: Asking | undefined,
+  read: "ok" | "thanks" | null | undefined,
+) {
+  if (!read || open || waitingProposals(run).length) return undefined;
   if (run.connections.some((c) => c.resume)) return undefined;
-  // A question anywhere in the agent's last words ("¿Lo miro? Dime cuál.")
-  // is answered by the model, which asked it.
+  // A question anywhere in the agent's last words is answered by the
+  // model, which asked it.
   if (endedAsking(run)) return undefined;
-  return acknowledgement(written);
+  return read;
 }
 
 /** The User's words as an answer to the agent's open question, if they are one. */
@@ -436,7 +455,9 @@ async function answerOpen(
     return undefined;
   }
   if (open && "retry" in open) {
-    if (!tryAgain(written)) return undefined;
+    // "Try again", as the reading of the User's words found it: the
+    // request that failed is asked again.
+    if (turn.reading?.command !== "try_again") return undefined;
     turn.asked = open.retry.asked;
     turn.typed = said;
     const company = open.retry.company;
@@ -472,7 +493,7 @@ function askTogetherAgain(
     names: also.map(companyName),
   });
   // The request as the model will be asked it, once the User says.
-  run.waiting = `${waiting}\n${written}`.slice(0, 4000);
+  holdRequest(run, `${waiting}\n${written}`.slice(0, 4000), !!run.waitingTyped);
   run.asking = { together: open };
   recordOwn(run, undefined, said, words, false);
   return {
@@ -569,6 +590,5 @@ export function withoutModel(
       return true;
   }
   if (decided(typedDecision(run, undefined, written, catalog))) return true;
-  if (acknowledged(run, open, written)) return true;
   return commands(written);
 }

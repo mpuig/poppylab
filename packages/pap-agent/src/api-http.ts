@@ -405,6 +405,9 @@ async function serve(
           ...(parsed.value.model === undefined
             ? {}
             : { model: parsed.value.model }),
+          ...(parsed.value.language === undefined
+            ? {}
+            : { language: parsed.value.language }),
         };
         return turned(request, (options) =>
           sendMessage(caller, id, message, options),
@@ -424,6 +427,9 @@ async function serve(
           ...(parsed.value.model === undefined
             ? {}
             : { model: parsed.value.model }),
+          ...(parsed.value.language === undefined
+            ? {}
+            : { language: parsed.value.language }),
         };
         return turned(request, (options) =>
           answerChoice(caller, id, choice, options),

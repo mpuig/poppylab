@@ -11,7 +11,6 @@ import { accountCommand } from "@poppy-lab/pap-agent/account-command";
 import type { Nameable } from "@poppy-lab/pap-agent/company-names";
 import { connectCommand } from "@poppy-lab/pap-agent/connect-command";
 import {
-  acknowledgement,
   approvalUnasked,
   readApproval,
   SAYS_YES,
@@ -146,6 +145,10 @@ function waitingNamed(companies: readonly CompanyState[], now = Date.now()) {
  * or an answer to the question Iris just asked. A demo example typed is
  * for the model: only its button runs the script. The server decides
  * the same way; this only spares the wait for the browser check.
+ *
+ * A message that only thanks or acknowledges is no longer one of them:
+ * the model's reading of the message says so now, so it waits for the
+ * browser check like any other.
  */
 export function typedWithoutModel(
   text: string,
@@ -161,23 +164,21 @@ export function typedWithoutModel(
   if (command && (!("rest" in command) || !command.rest)) return true;
   const choices = openQuestion(known.messages);
   if (!choices) {
-    // A decision in so many words on a proposal that waits, a bare yes
+    // A decision in so many words on a proposal that waits, or a bare yes
     // to one after words that asked nothing (asked about, never acted
-    // on), or a thanks with nothing waiting and no question just asked.
-    // The agent's last words, as the server reads them (`endedAsking`).
+    // on). The agent's last words, as the server reads them
+    // (`endedAsking`).
+    const waiting = waitingNamed(known.companies);
+    if (!waiting.length) return false;
     const last = [...known.messages]
       .reverse()
       .find((m) => m.role === "Agent" || m.role === "Own" || m.role === "Demo");
     const asking = !!last && /[?？¿]/.test(last.text ?? "");
-    const waiting = waitingNamed(known.companies);
-    if (waiting.length) {
-      const which = waiting.length > 1;
-      return (
-        readApproval(text, waiting, which, { unasked: true }) !== undefined ||
-        (!asking && approvalUnasked(text, waiting, which) !== undefined)
-      );
-    }
-    return acknowledgement(text) !== undefined && !asking;
+    const which = waiting.length > 1;
+    return (
+      readApproval(text, waiting, which, { unasked: true }) !== undefined ||
+      (!asking && approvalUnasked(text, waiting, which) !== undefined)
+    );
   }
   const proposals = asked(choices, known.companies);
   if (proposals.length) {

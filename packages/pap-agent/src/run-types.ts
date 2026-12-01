@@ -368,6 +368,12 @@ export type Run = {
    */
   waiting?: string;
   /**
+   * `waiting` is the User's own typed words, and only then sent to the
+   * reading of their next message (`holdRequest`): never a label or a
+   * Company's name.
+   */
+  waitingTyped?: true;
+  /**
    * The Companies the User said no to when Iris asked whether to look
    * there too: not asked about again in this conversation (`routing.ts`).
    */
@@ -385,11 +391,16 @@ export type Run = {
    */
   asking?: Asking;
   /**
-   * The language the agent's own lines are in: the one the User writes
-   * in, read from their typed messages alone (`language.ts`). English
-   * until they write in another.
+   * The language the User writes in, as a reading of their typed words
+   * found it (`message-reading.ts`): the agent's own lines are in it.
    */
   language?: Language;
+  /**
+   * The language the last request's hint gave (the page's language or the
+   * device's locale): the lines' fallback while `language` is unknown,
+   * kept apart so it is never told to a reading as the User's.
+   */
+  hinted?: Language;
   /** When the conversation started, and its first request, for the list. */
   created?: number;
   title?: string;

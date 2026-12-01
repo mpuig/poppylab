@@ -64,6 +64,9 @@ const onPage = (r: Run) =>
   transcript.shownTranscript(r).map((entry) => {
     const rest = { ...entry };
     delete rest.from;
+    // The language each line is said in, which `connect-by-model.test.ts`
+    // holds against a read and a reload.
+    delete rest.spokenIn;
     return rest;
   });
 const forPage = (r: Run) => (r.transcript ?? []).map((turn) => turn.content);

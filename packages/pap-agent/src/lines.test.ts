@@ -284,12 +284,6 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   ],
   conversationLimit: [{ count: 5 }],
   proposalsFull: [lantern, {}],
-  outcomeSaidDone: [{ ...lantern, what: "the $88.00 change" }],
-  outcomeSaidNotDone: [{ ...lantern, what: "the $88.00 change" }],
-  whichOutcome: [
-    { count: 2, names: ["the $88.00 change", "the $25.00 transfer"] },
-    { count: 5, names: ["the $88.00 change", "the $25.00 transfer", "x"] },
-  ],
   removalUnsettled: [
     { ...lantern, signedIn: true },
     { ...lantern, signedIn: false },

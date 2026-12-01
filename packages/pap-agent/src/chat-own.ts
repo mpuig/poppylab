@@ -16,12 +16,18 @@ import { runModel } from "@poppy-lab/llm-adapters/server";
 import { agentName } from "./agent";
 import { amountCheck } from "./amount-check";
 import { calculateTool } from "./calculate-tool";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import {
+  answerLanguage,
+  ownAnswer,
+  readingOf,
+  type HeldTurn,
+} from "./chat-turn";
 import { forgetTool, keepForgotten, type Forgot } from "./forget-tool";
 import { modelProvider } from "./free-model";
 import { languageNote, languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { boundHistory, watched, withMemory } from "./session-memory";
+import { spokenText } from "./spoken";
 import { recordOwnTurn } from "./transcript";
 import type { Reply } from "./web";
 
@@ -32,6 +38,8 @@ export const OWN_TURN_NOTE =
 /** The turn, answered by the model with Iris's own tools only. */
 export async function ownTurn(turn: HeldTurn): Promise<Reply> {
   const { scope, conversation: run } = turn;
+  // The reading's language, for the note and the stream, before any word.
+  await readingOf(turn);
   scope.stage = "provider";
   scope.trace.push(
     "About no Company: the model answers with the agent's own tools · nothing is sent to any Company",
@@ -61,7 +69,7 @@ export async function ownTurn(turn: HeldTurn): Promise<Reply> {
     scope.trace,
     (context) => {
       scope.context = context;
-      const told = [OWN_TURN_NOTE, languageNote(run, turn.latest)]
+      const told = [OWN_TURN_NOTE, languageNote(turn.reading?.language)]
         .filter(Boolean)
         .join("\n\n");
       check.sources.push(told, ...context.map(({ content }) => content));
@@ -95,11 +103,15 @@ export async function ownTurn(turn: HeldTurn): Promise<Reply> {
   );
   checked?.end();
   const text = check.final(answer, languageOf(run));
+  // Said in the language the answer is in, and kept with it.
+  const spokenIn = answerLanguage(turn);
+  const spoken = spokenText(text, spokenIn);
   recordOwnTurn(run, undefined, turn.asked, text, {
     context: scope.context,
     typed: turn.typed,
+    spokenIn: spokenIn ?? null,
   });
   boundHistory(run);
   keepForgotten(turn, forgot);
-  return ownAnswer(turn, text);
+  return ownAnswer(turn, text, [], { spoken });
 }

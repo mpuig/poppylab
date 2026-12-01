@@ -27,7 +27,6 @@
 import { ModelRequestError, summarize } from "@poppy-lab/llm-adapters/server";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
-import { plain } from "./company-names";
 import { cameFrom, connectionAt, originOf } from "./connections";
 import { modelProvider } from "./free-model";
 import type { Connection, Run, SessionSummary, Turn } from "./runtime";
@@ -169,7 +168,8 @@ export function forgetSummaryWith(
 }
 
 /**
- * "Olvida lo anterior": the model forgets the conversation so far, its
+ * At the User's word (`message-reading.ts`'s `forget`, which only their
+ * own message carries): the model forgets the conversation so far, its
  * summary and its turns, and so does every sign-in's copy of what came
  * before it (`publicHistory`). What it left waiting goes with it: a
  * request that waited for a sign-in (`Connection.resume`), one that waited
@@ -182,6 +182,7 @@ export function forgetEarlier(run: Run) {
   run.history = [];
   delete run.asking;
   delete run.waiting;
+  delete run.waitingTyped;
   delete run.removing;
   for (const c of run.connections) {
     delete c.publicHistory;
@@ -475,27 +476,3 @@ export async function withMemory<T>(
     }
   }
 }
-
-/**
- * "forget everything before", typed as the whole message, in the
- * languages Iris speaks, read as `plain` leaves them (no accents or
- * apostrophes): "olvida lo anterior", "oblida-ho tot", "oublie tout ça".
- */
-const FORGET = new RegExp(
-  `^(?:(?:please|por favor|si us plau|sil te plait|sil vous plait|ok|vale) )*(?:${[
-    // English
-    "forget (?:everything|all of (?:that|this)|all (?:that|this)|it all|(?:everything |all )?(?:we said |i said |that came |that went )?before|the (?:earlier|previous) (?:part|messages|conversation)|our (?:earlier |previous )?conversation)(?: before)?",
-    // Spanish
-    "(?:olvida|olvidate de) (?:lo anterior|todo(?: lo anterior| lo de antes| lo que te dije)?|lo de antes|lo que te dije(?: antes)?|la conversacion anterior|lo que hemos hablado)",
-    // Catalan
-    "(?:oblida|oblidat de) (?:ho tot|tot(?: lo anterior| el que tho dit)?|lanterior|el dabans|el que hem parlat|el que tho dit(?: abans)?|la conversa anterior)",
-    // French
-    "(?:oublie|oubliez) (?:tout(?: ca| cela| ce qui precede| ce quon sest dit)?|ce qui precede|ce quon sest dit|ce que je tai dit|ce que je vous ai dit|la conversation precedente)",
-  ].join(
-    "|",
-  )})(?: (?:please|por favor|si us plau|sil te plait|sil vous plait))?$`,
-);
-
-/** Whether the User's message, all of it, asks Iris to forget what came before. */
-export const asksToForget = (message: string) =>
-  message.length <= 80 && FORGET.test(plain(message));
