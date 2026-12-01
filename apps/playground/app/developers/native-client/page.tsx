@@ -556,12 +556,16 @@ session.start()`)}
               then that example&apos;s own plan runs; any other text gets the
               agent&apos;s guided reply, with the examples as{" "}
               <code>message</code> choices, and nothing is sent to any Company,
-              also when the message names a <code>company</code>. A demo answer
-              from a Company can carry <code>choices</code> too: the examples to
-              try next, or the answers to a question it asks (which flight a bag
-              goes on, who to pay), each a <code>message</code> answer to send
-              back as it came. An example sent as an answer no longer sets the
-              conversation&apos;s language. The shapes are unchanged.
+              also when the message names a <code>company</code>. The guided
+              reply is in the conversation&apos;s language. A demo answer from a
+              Company can carry <code>choices</code> too: the examples to try
+              next, or the answers to a question it asks (which flight a bag
+              goes on, who to pay). A <code>message</code> answer can now carry{" "}
+              <code>company</code>, the origin of the Company it runs at: the
+              follow-ups carry the Company whose answer offered them, and the
+              guided reply&apos;s carry their own when it is connected. Send
+              each back as it came. An example sent as an answer no longer sets
+              the conversation&apos;s language.
             </p>
             <p>
               30 November 2026, newest: the agent no longer declines a proposal
