@@ -1,113 +1,216 @@
 /**
  * A Company's scope identifiers ("transfers:request", "fdx:TRANSACTIONS")
- * are protocol words, not the User's: a model's answer that shows one,
- * set apart in backticks or in parentheses by itself ("falta el permiso
- * para solicitar transferencias (`transfers:request`)"), loses it, in the
- * stream and in the answer alike, and so in what is read aloud. No
- * Company publishes a short readable form of a scope (its description is
- * a sentence or more), so the identifier is taken out, never replaced.
+ * are protocol words, not the User's. A model's answer that shows one set
+ * apart, where the sentence needs no word of it, loses it, in the stream
+ * and in the answer alike, and so in what is read aloud:
  *
- * Only an identifier one of the conversation's Companies lists counts,
- * and only where it stands alone: in backticks of its own, or in
- * parentheses that hold nothing else (several, with commas or "and"
- * between them, too). Other code spans, and a scope's name in a sentence's
- * own words, are left as written.
+ * - a parenthetical that holds only identifiers, perhaps after a label
+ *   ("(`transfers:request`)", "(scope: `x`, `y`)"), goes whole, with the
+ *   space before it, or after it when it starts a line;
+ * - a list item that is only identifiers goes, line and all; one that
+ *   starts with one as its label ("- `x`: see your balance") keeps the
+ *   rest.
+ *
+ * Nothing else is touched: an identifier in running prose ("you need
+ * `transfers:request`") is a word the sentence needs, and taking it out
+ * would leave it broken; no Company publishes a short readable form to
+ * put in its place (a scope's description is a sentence or more). The
+ * prompt asks the model never to write them. Code fences are never
+ * touched. Only the identifiers the conversation's Companies list count,
+ * and only those shaped as one (`IDENTIFIER`): a Company that lists
+ * "pending" or "USD 15.00" as a scope takes no word out of any answer.
  *
  * Plain data and no I/O.
  */
 import type { Run } from "./runtime";
 
-/** The scope identifiers the conversation's Companies list. */
+/**
+ * What a scope identifier looks like: words joined by ":", "_" or ".",
+ * with no space ("orders:read", "offline_access", "fdx:ACCOUNT_BASIC",
+ * "poppy:browser-sign-in"). A plain word or a phrase is no identifier.
+ */
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9-]*(?:[:_.][A-Za-z0-9-]+)+$/;
+
+/** The identifiers the conversation's Companies list, identifier-shaped. */
 export function listedScopes(run: Pick<Run, "connections">): string[] {
   const scopes = new Set<string>();
   for (const connection of run.connections) {
     const company = connection.company;
-    for (const scope of Object.keys(company?.document.auth?.scopes ?? {}))
-      scopes.add(scope);
-    for (const scope of company?.profile?.scopes ?? []) scopes.add(scope);
+    for (const scope of [
+      ...Object.keys(company?.document.auth?.scopes ?? {}),
+      ...(company?.profile?.scopes ?? []),
+    ])
+      if (scope.length <= 64 && IDENTIFIER.test(scope)) scopes.add(scope);
   }
   return [...scopes];
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** What joins two identifiers in one pair of parentheses. */
-const JOIN = String.raw`\s*(?:,|/|;|\band\b|\bor\b|\by\b|\bo\b|\bi\b|\bet\b|\bou\b)\s*`;
-
-/**
- * The text without the listed scope identifiers that stand alone in it,
- * with the space before each one taken too.
- */
-export function withoutScopes(text: string, scopes: readonly string[]) {
-  if (!scopes.length || !text) return text;
+/** The patterns for one set of identifiers. */
+function patterns(scopes: readonly string[]) {
   const names = [...scopes]
     .sort((a, b) => b.length - a.length)
     .map(escaped)
     .join("|");
-  // One identifier, bare or in backticks of its own.
-  const one = `(?:\`(?:${names})\`|(?:${names}))`;
-  const inParentheses = new RegExp(
-    String.raw`[^\S\n]*\(\s*${one}(?:${JOIN}${one})*\s*\)`,
-    "g",
-  );
-  const inBackticks = new RegExp(
-    String.raw`(^|[^\S\n]*)(?<!\`)\`(?:${names})\`(?!\`)([^\S\n]*)`,
-    "gm",
-  );
-  return text
-    .replace(inParentheses, "")
-    .replace(inBackticks, (_match, before: string, after: string) =>
-      // Between two words, one space stays; at a line's start, none.
-      before && after ? " " : "",
+  const space = "[^\\S\\n]*";
+  // One identifier, bare or in backticks of its own, whole.
+  const one = `(?:\`(?:${names})\`|(?<![\\w:.\`-])(?:${names})(?![\\w:.\`-]))`;
+  // Several, with commas or a word for "and" or "or" between them.
+  const join = `${space}(?:[,;/]|\\b(?:and|or|y|o|i|et|ou)\\b)${space}`;
+  const list = `${one}(?:${join}${one})*`;
+  // A label before them: "scope:", "permiso:".
+  const label = `(?:[\\p{L}][\\p{L}\\p{M}' -]{0,24}:${space})?`;
+  return {
+    parenthetical: new RegExp(
+      `(${space})\\(${space}${label}${list}${space}\\)(${space})`,
+      "gu",
+    ),
+    item: new RegExp(
+      `^(${space}(?:[-*+•]|\\d{1,3}[.)])[^\\S\\n]+)${list}${space}(?:[.,;:]?${space}$|(?:[:—–]|-(?=\\s))${space}(?=\\S))`,
+      "u",
+    ),
+  };
+}
+
+/** Text that ends a sentence, as what comes before a space. */
+const ENDS = /[.!?…:;]$/;
+
+/** A fence line: three backticks or tildes, opening or closing a block. */
+const FENCE = /^[^\S\n]*(?:```|~~~)/;
+
+/**
+ * The text without the identifiers that stand alone in it. With
+ * `partial`, the text is the start of an answer still being written: its
+ * last line isn't complete, so it is never dropped.
+ */
+export function withoutScopes(
+  text: string,
+  scopes: readonly string[],
+  partial = false,
+) {
+  if (!scopes.length || !text) return text;
+  const { parenthetical, item } = patterns(scopes);
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  let fenced = false;
+  let dropped = false;
+  lines.forEach((line, i) => {
+    const complete = !partial || i < lines.length - 1;
+    if (FENCE.test(line)) {
+      fenced = !fenced;
+      kept.push(line);
+      return;
+    }
+    if (fenced) {
+      kept.push(line);
+      return;
+    }
+    // A blank line after one dropped between blank lines goes too.
+    if (dropped && !line.trim() && complete && !kept.at(-1)?.trim()) {
+      dropped = false;
+      return;
+    }
+    dropped = false;
+    let out = line;
+    const label = item.exec(out);
+    if (label) {
+      const rest = out.slice(label[0].length);
+      // Only identifiers: the item goes, once its line is complete.
+      if (!rest.trim()) {
+        if (complete) {
+          dropped = kept.length > 0;
+          return;
+        }
+      } else out = label[1] + rest;
+    }
+    out = out.replace(
+      parenthetical,
+      (
+        match: string,
+        before: string,
+        after: string,
+        at: number,
+        all: string,
+      ) => {
+        // At a line's start, or after a sentence's end, the space after it
+        // goes; else the one before, so "permiso (`x`)." is "permiso.".
+        if (at === 0) return "";
+        if (!all.slice(at + match.length).trim()) return "";
+        if (before && ENDS.test(all.slice(0, at))) return before;
+        return after ? " " : "";
+      },
     );
+    // A line that held only identifiers goes too.
+    if (!out.trim() && line.trim() && complete) {
+      dropped = kept.length > 0;
+      return;
+    }
+    kept.push(out);
+  });
+  return kept.join("\n");
 }
 
 /**
- * The same, for an answer sent as it is written: `send` gets each part
- * once nothing after it can make an identifier of it, that is, once its
- * parentheses and backticks have closed or its line has ended.
+ * Text without the space at its end that what follows could still take:
+ * all of it but a space after a sentence's end, on the same line.
+ */
+const held = (text: string) =>
+  text.replace(/\s+$/, (space, at: number) =>
+    !space.includes("\n") && /[.!?…]$/.test(text.slice(0, at)) ? space : "",
+  );
+
+/**
+ * The same, for an answer sent as it is written: `send` gets what nothing
+ * after it can change, so that what it got, joined, is always the start
+ * of the answer's text once that is whole. A line that may be a list
+ * item or a fence waits for its end; within any other, the words up to
+ * the last word's end with no parenthesis open go, and any space after
+ * them waits with what follows.
  */
 export function scopeStream(
   send: (text: string) => void,
   scopes: readonly string[],
 ) {
-  let held = "";
-  /** How much of `held` is settled: no parenthesis or backtick open. */
+  let raw = "";
+  let sent = "";
+  /** How much of `raw` nothing that follows can change. */
   const settled = () => {
+    const start = raw.lastIndexOf("\n") + 1;
+    const line = raw.slice(start);
+    // A list item or a fence is read as a whole line.
+    if (/^[^\S\n]*(?:[-*+•`~]|\d)/.test(line)) return start;
     let depth = 0;
-    let tick = false;
-    let last = 0;
-    for (let i = 0; i < held.length; i++) {
-      const c = held[i]!;
-      if (c === "\n") {
-        depth = 0;
-        tick = false;
-      } else if (c === "`") tick = !tick;
-      else if (!tick && c === "(") depth++;
-      else if (!tick && c === ")" && depth > 0) depth--;
-      // Up to a space with nothing open: the space waits with what
-      // follows, which may take it.
-      if (!depth && !tick && /\s/.test(held[i + 1] ?? "")) last = i + 1;
+    let last = start;
+    for (let i = start; i < raw.length; i++) {
+      const c = raw[i]!;
+      if (c === "(") depth++;
+      else if (c === ")" && depth > 0) depth--;
+      // Up to a word's end with nothing open: what follows may take the
+      // space after it, never the word.
+      if (!depth && !/\s/.test(c) && /\s|^$/.test(raw[i + 1] ?? ""))
+        last = i + 1;
     }
-    // All of it, when nothing is open at its end: what follows starts
-    // anew, and takes out what it holds by itself.
-    return !depth && !tick ? held.length : last;
+    // The space after a sentence's end goes too: what follows never takes
+    // it (`withoutScopes`), and a sentence goes out the moment it ends.
+    if (!depth && last === raw.trimEnd().length && /[.!?…][^\S\n]+$/.test(raw))
+      return raw.length;
+    return last;
+  };
+  const out = (text: string) => {
+    if (!text.startsWith(sent) || text.length <= sent.length) return;
+    send(text.slice(sent.length));
+    sent = text;
   };
   return {
     push(piece: string) {
       if (!scopes.length) return send(piece);
-      held += piece;
-      const at = settled();
-      if (!at) return;
-      const out = withoutScopes(held.slice(0, at), scopes);
-      held = held.slice(at);
-      if (out) send(out);
+      raw += piece;
+      out(held(withoutScopes(raw.slice(0, settled()), scopes, true)));
     },
     end() {
-      if (!held) return;
-      const out = withoutScopes(held, scopes);
-      held = "";
-      if (out) send(out);
+      if (!scopes.length) return;
+      out(withoutScopes(raw, scopes));
     },
   };
 }

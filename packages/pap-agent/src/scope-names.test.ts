@@ -66,6 +66,19 @@ const lab = (): Run => ({
   }),
 });
 const all = [...new Set(Object.values(LAB).flat())];
+/** The answer the User gets, as the turn's check gives it. */
+const final = (run: Run, written: string) =>
+  amountCheck(run, [], [written]).final(written, "en");
+/** The same answer streamed in pieces of `size`: what the deltas join to. */
+const streamed = (run: Run, written: string, size: number) => {
+  const sent: string[] = [];
+  const stream = amountCheck(run, [], [written]).streamed((s) => sent.push(s));
+  for (const piece of written.match(new RegExp(`.{1,${size}}`, "gs")) ?? [])
+    stream.push(piece);
+  stream.end();
+  return sent.join("");
+};
+const SIZES = [1, 2, 3, 5, 7, 11, 17, 400];
 
 describe("scope identifiers in a model's answer", () => {
   it("are listed from the conversation's Companies", () => {
@@ -73,7 +86,7 @@ describe("scope identifiers in a model's answer", () => {
   });
 
   it.each(all)(
-    "takes out %s, in backticks or parentheses by itself, in the answer and what is read aloud",
+    "takes out %s where it stands alone, in the answer, what is read aloud and the stream",
     (scope) => {
       const run = lab();
       for (const [written, expected] of [
@@ -86,56 +99,88 @@ describe("scope identifiers in a model's answer", () => {
           "It needs the permission first.",
         ],
         [
-          `Il faut l'accès \`${scope}\` pour continuer.`,
+          `Il faut l'accès (scope : \`${scope}\`) pour continuer.`,
           "Il faut l'accès pour continuer.",
         ],
         [`Cal el permís (\`${scope}\`, \`offline_access\`).`, "Cal el permís."],
+        [`(\`${scope}\`) Pide el permiso.`, "Pide el permiso."],
+        [`I can't yet. (\`${scope}\`) Ask for it.`, "I can't yet. Ask for it."],
+        [
+          `Permisos que faltan:\n- \`${scope}\`\n- \`offline_access\`\n\n¿Los pido?`,
+          "Permisos que faltan:\n\n¿Los pido?",
+        ],
+        [`Il manque :\n- \`${scope}\``, "Il manque :"],
+        [
+          `Falta:\n- \`${scope}\`: lo que pides\n- el saldo`,
+          "Falta:\n- lo que pides\n- el saldo",
+        ],
       ] as const) {
-        const text = amountCheck(run, [], []).final(written, "en");
+        const text = final(run, written);
         expect(text, written).toBe(expected);
         expect(spokenText(text, "en")).not.toContain(scope);
+        for (const size of SIZES)
+          expect(streamed(run, written, size), `${written} by ${size}`).toBe(
+            text,
+          );
       }
     },
   );
 
-  it("leaves other code spans, unlisted scopes and a scope in the sentence's own words", () => {
+  it("leaves a scope the sentence needs, other code spans and code fences as written", () => {
     const run = lab();
     for (const written of [
+      // The object of the sentence: taking it out would break it.
+      "Use `transfers:request`, `accounts:read`.",
+      "You need `transfers:request`.",
+      "Necesitas `payments:request` para pagar.",
+      "Il te faut `orders:write` pour ça.",
       "Pick the `sun-1300` slot or the `sat-1200` one.",
       "Run `transfers:request --dry-run` to see it.",
       "That needs (`billing:admin`), which no one lists.",
       "The transfers:request permission isn't granted yet.",
-      "```\ntransfers:request\n```",
+      "```\n(`transfers:request`)\n- `orders:read`\n```",
+      'Then:\n```json\n{"scope": "(transfers:request)"}\n```\nDone.',
       "Your order (2 dishes) is on its way.",
-    ])
-      expect(amountCheck(run, [], []).final(written, "en")).toBe(written);
+    ]) {
+      expect(final(run, written), written).toBe(written);
+      for (const size of SIZES)
+        expect(streamed(run, written, size), `${written} by ${size}`).toBe(
+          written,
+        );
+    }
   });
 
-  it("takes them out of the stream too, however the answer is cut", () => {
-    const written =
-      "Falta el permiso para solicitar transferencias (`transfers:request`). Necesitas `payments:request` para pagar.";
-    for (const size of [1, 3, 7, 200]) {
-      const sent: string[] = [];
-      const stream = amountCheck(lab(), [], [written]).streamed((s) =>
-        sent.push(s),
-      );
-      for (const piece of written.match(new RegExp(`.{1,${size}}`, "gs"))!)
-        stream.push(piece);
-      stream.end();
-      expect(sent.join(""), String(size)).toBe(
-        "Falta el permiso para solicitar transferencias. Necesitas para pagar.",
-      );
-    }
-    // Nothing to take out: each piece as it comes, once settled.
+  it("never takes words a Company lists as scopes that are no identifiers", () => {
+    // A Company's scopes are its own content: "pending", "not approved"
+    // or an amount are no identifiers, and take nothing out.
+    const run = lab();
+    run.connections[0]!.company!.document.auth = {
+      scopes: {
+        pending: "x",
+        "not approved": "x",
+        "USD 15.00": "x",
+        "15.00": "x",
+        approve: "x",
+      },
+    } as never;
+    expect(listedScopes(run)).not.toEqual(
+      expect.arrayContaining(["pending", "not approved", "USD 15.00"]),
+    );
+    for (const written of [
+      "Harborline's transfer of USD 15.00 is still pending (pending) and not approved.",
+      "La transferencia (pending) de USD 15.00 sigue (not approved).",
+      "Le virement (USD 15.00) attend (approve).",
+    ])
+      expect(final(run, written), written).toBe(written);
+  });
+
+  it("is plain text in, plain text out with no scopes", () => {
+    expect(withoutScopes("Keep (`a:b`).", [])).toBe("Keep (`a:b`).");
     const out: string[] = [];
     const plain = scopeStream((s) => out.push(s), []);
     plain.push("Hello ");
     plain.push("there.");
     plain.end();
     expect(out.join("")).toBe("Hello there.");
-  });
-
-  it("is plain text in, plain text out with no scopes", () => {
-    expect(withoutScopes("Keep (`a:b`).", [])).toBe("Keep (`a:b`).");
   });
 });

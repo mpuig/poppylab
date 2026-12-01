@@ -159,6 +159,63 @@ export function amountCheck(
       )
     );
   };
+  /** The answer, amounts and quotations checked. */
+  const checked = (written: string, language: Language) => {
+    // The model's word that it left out a figure the User asked for,
+    // which only an answer asked again to work one out can give.
+    const marked = written.includes(LEFT_OUT);
+    const left = askedToWork && marked;
+    const { text: answer, unquoted } = quotes(
+      marked
+        ? written
+            .replaceAll(LEFT_OUT, "\n")
+            .replace(/[^\S\n]*\n[^\S\n]*\n\s*/g, "\n\n")
+            .trim()
+        : written,
+    );
+    if (unquoted)
+      trace.push(
+        `Checked the answer's quotations: ${unquoted} that no source holds as written · took off ${unquoted > 1 ? "their" : "its"} quotation marks`,
+      );
+    const missing = unsourcedAmounts(answer, sources, words);
+    const line = (count: number) => say(language, "figureUnsure", { count });
+    if (!missing.length) {
+      if (!left) return answer;
+      trace.push(
+        "Checked the answer's amounts: the answer asked again left out a figure the user asked for · said so",
+      );
+      return answer ? `${answer}\n\n${line(1)}` : line(1);
+    }
+    trace.push(
+      `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,
+    );
+    // Each sentence, and each line, with its spaces: joined, the answer.
+    const pieces = sentencesOf(answer);
+    const keep = pieces.map(
+      (piece) => !missing.some((amount) => piece.includes(amount)),
+    );
+    // A lead-in ("What's left:") with nothing kept after it, to the end
+    // of its paragraph, leads into nothing.
+    for (let i = pieces.length - 1; i >= 0; i--) {
+      if (!keep[i] || !/:\s*$/.test(pieces[i]!)) continue;
+      const after: number[] = [];
+      for (let j = i + 1; j < pieces.length; j++) {
+        after.push(j);
+        if (pieces[j]!.trim() && /\n\s*\n\s*$/.test(pieces[j]!)) break;
+      }
+      if (!after.some((j) => keep[j] && pieces[j]!.trim())) keep[i] = false;
+    }
+    const kept = pieces
+      .filter((_, i) => keep[i])
+      .join("")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    // The line after what is kept: a client that heard the kept
+    // sentences as they were written hears only the line added.
+    const said = line(missing.length);
+    return kept ? `${kept}\n\n${said}` : said;
+  };
+
   return {
     sources,
     tools<T extends { execute: (...args: never[]) => Promise<unknown> }>(
@@ -289,63 +346,12 @@ export function amountCheck(
         tools: missing.length ? ["calculate"] : [],
       };
     },
+    /**
+     * The answer the User gets: amounts and quotations checked, then the
+     * scope identifiers that stand alone taken out, in the stream's order.
+     */
     final(written: string, language: Language) {
-      // The model's word that it left out a figure the User asked for,
-      // which only an answer asked again to work one out can give.
-      const marked = written.includes(LEFT_OUT);
-      const left = askedToWork && marked;
-      const { text: answer, unquoted } = quotes(
-        withoutScopes(
-          marked
-            ? written
-                .replaceAll(LEFT_OUT, "\n")
-                .replace(/[^\S\n]*\n[^\S\n]*\n\s*/g, "\n\n")
-                .trim()
-            : written,
-          scopes,
-        ),
-      );
-      if (unquoted)
-        trace.push(
-          `Checked the answer's quotations: ${unquoted} that no source holds as written · took off ${unquoted > 1 ? "their" : "its"} quotation marks`,
-        );
-      const missing = unsourcedAmounts(answer, sources, words);
-      const line = (count: number) => say(language, "figureUnsure", { count });
-      if (!missing.length) {
-        if (!left) return answer;
-        trace.push(
-          "Checked the answer's amounts: the answer asked again left out a figure the user asked for · said so",
-        );
-        return answer ? `${answer}\n\n${line(1)}` : line(1);
-      }
-      trace.push(
-        `Checked the answer's amounts: ${missing.length} still with no source · answered without ${missing.length > 1 ? "them" : "it"}`,
-      );
-      // Each sentence, and each line, with its spaces: joined, the answer.
-      const pieces = sentencesOf(answer);
-      const keep = pieces.map(
-        (piece) => !missing.some((amount) => piece.includes(amount)),
-      );
-      // A lead-in ("What's left:") with nothing kept after it, to the end
-      // of its paragraph, leads into nothing.
-      for (let i = pieces.length - 1; i >= 0; i--) {
-        if (!keep[i] || !/:\s*$/.test(pieces[i]!)) continue;
-        const after: number[] = [];
-        for (let j = i + 1; j < pieces.length; j++) {
-          after.push(j);
-          if (pieces[j]!.trim() && /\n\s*\n\s*$/.test(pieces[j]!)) break;
-        }
-        if (!after.some((j) => keep[j] && pieces[j]!.trim())) keep[i] = false;
-      }
-      const kept = pieces
-        .filter((_, i) => keep[i])
-        .join("")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
-      // The line after what is kept: a client that heard the kept
-      // sentences as they were written hears only the line added.
-      const said = line(missing.length);
-      return kept ? `${kept}\n\n${said}` : said;
+      return withoutScopes(checked(written, language), scopes);
     },
   };
 }
