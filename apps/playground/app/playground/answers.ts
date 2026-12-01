@@ -156,6 +156,8 @@ export function turnMessages(data: ChatAnswer): Message[] {
                   (data.trace ?? []).map((line) => agentStep(logEntry(line))),
                 ...from,
                 ...(data.using?.length ? { using: data.using } : {}),
+                // The examples demo mode offers next, as buttons.
+                ...(data.choices?.length ? { choices: data.choices } : {}),
               },
         ]
       : []),
