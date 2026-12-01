@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  HINT_LONGEST,
+  hintFor,
   languageHint,
   languageNote,
   languageOf,
@@ -18,6 +20,43 @@ describe("a conversation's language", () => {
   });
 });
 
+describe("a request's language hint, read leniently", () => {
+  it("takes the first part of any locale's spelling", () => {
+    expect(languageHint("en_US")).toBe("en");
+    expect(languageHint("en_US.UTF-8")).toBe("en");
+    expect(languageHint("ca-ES-u-nu-latn")).toBe("ca");
+    expect(languageHint(" ES ")).toBe("es");
+    expect(languageHint("fr-CA-x-private")).toBe("fr");
+  });
+
+  it("ignores what it can't use, and never fails", () => {
+    for (const value of [
+      "de",
+      "es_ES!",
+      "x".repeat(HINT_LONGEST + 1),
+      {},
+      [],
+      undefined,
+      "",
+    ])
+      expect(() => languageHint(value)).not.toThrow();
+    expect(languageHint("x".repeat(HINT_LONGEST + 1))).toBeUndefined();
+  });
+
+  it("stands for a conversation with no language only while held, never as its own", () => {
+    const run: { language?: "en" | "es" | "ca" | "fr" } = {};
+    hintFor(run, "fr");
+    expect(languageOf(run)).toBe("fr");
+    expect(run.language).toBeUndefined();
+    // A language a reading found comes first.
+    run.language = "ca";
+    expect(languageOf(run)).toBe("ca");
+    delete run.language;
+    hintFor(run, undefined);
+    expect(languageOf(run)).toBe("en");
+  });
+});
+
 describe("a request's language hint", () => {
   it("is the first part of a language tag, for one of the four", () => {
     expect(languageHint("es")).toBe("es");
@@ -26,8 +65,8 @@ describe("a request's language hint", () => {
     expect(languageHint("en-GB-oxendict")).toBe("en");
   });
 
-  it("is none for any other language, and for anything that isn't a tag", () => {
-    for (const value of ["de", "pt-BR", "", "es_ES", "es ES", "e", 3, null])
+  it("is none for any other language, and for anything that isn't text", () => {
+    for (const value of ["de", "pt-BR", "", "e", "español", 3, null])
       expect(languageHint(value), String(value)).toBeUndefined();
   });
 });

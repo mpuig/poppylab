@@ -82,13 +82,13 @@ export const sendMessageInputSchema = z.object({
   text: z.string().max(2000),
   company: companyInputSchema.optional(),
   model: modelChoiceSchema.optional(),
-  language: languageTagSchema.optional(),
+  language: languageTagSchema,
 });
 
 export const answerChoiceInputSchema = z.object({
   answer: answerInputSchema,
   model: modelChoiceSchema.optional(),
-  language: languageTagSchema.optional(),
+  language: languageTagSchema,
 });
 
 export const decideProposalInputSchema = z

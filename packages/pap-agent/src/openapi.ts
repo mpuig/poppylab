@@ -1071,7 +1071,7 @@ function buildSchemas(): Record<string, Schema> {
 
 /** The request's language hint, as `sendMessage` and `answerChoice` take it. */
 const LANGUAGE_HINT =
-  "The app's language or the device's locale, as a BCP 47 tag (`es`, `ca-ES`). The agent's own lines use it only while the conversation has no language of its own yet; once the user's message is read as English, Spanish, Catalan or French, they follow that. Any other tag is ignored. A hint, never read as the user's words.";
+  "The app's language or the device's locale, such as `es`, `ca-ES` or `fr_CA`. The agent's own lines use it only while the conversation has no language of its own yet, and it is never kept; once the user's message is read as English, Spanish, Catalan or French, they follow that. Only its first part counts. A value it can't use, another language or anything but a string is ignored, and never refuses the request. A hint, never read as the user's words.";
 
 const json = (schema: Schema) => ({
   content: { "application/json": { schema } },

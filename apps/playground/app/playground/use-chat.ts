@@ -4,7 +4,6 @@
  * streams in sentence by sentence; and the Error row's "Try again".
  */
 import type { FormEvent } from "react";
-import { HINT } from "@poppy-lab/pap-agent/language";
 import { pageSay } from "@/lib/page-lines";
 import { turnstileToken } from "../turnstile";
 import { labCompanies, type Choice, type Message } from "./companies";
@@ -334,11 +333,9 @@ export function useChat(
 }
 
 /**
- * The device's locale as a language tag, as the server takes it as a
- * hint (`languageHint`), or nothing: a locale that isn't a plain tag is
- * left out rather than refused.
+ * The device's locale, as the server takes it as a hint (`languageHint`,
+ * which ignores one it can't use), or nothing.
  */
 function deviceLanguage(): string | undefined {
-  const tag = typeof navigator === "undefined" ? undefined : navigator.language;
-  return tag && tag.length <= 35 && HINT.test(tag) ? tag : undefined;
+  return typeof navigator === "undefined" ? undefined : navigator.language;
 }

@@ -3,7 +3,6 @@ import { readAnswer, type Answer } from "./company-commands";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
 import { catalogKeys, companyCatalog } from "./company-catalog";
-import { HINT } from "./language";
 import { UserFacingError } from "./user-error";
 import { json, type Caller, type Reply } from "./web";
 
@@ -38,9 +37,10 @@ export type ChatBody = {
    */
   companies?: unknown;
   /**
-   * The page's language or the device's locale, as a BCP 47 tag ("es",
-   * "ca-ES"): the language of the agent's own lines while the conversation
-   * has none yet (`languageHint`). Never read as the User's words.
+   * The page's language or the device's locale ("es", "ca-ES", "fr_CA"):
+   * the language of the agent's own lines while the conversation has none
+   * yet (`languageHint`). Never read as the User's words, and never a
+   * reason to refuse the request: one it can't use is ignored.
    */
   language?: unknown;
 };
@@ -148,15 +148,6 @@ export function checkChatBody(
     (typeof body.turnstile !== "string" || body.turnstile.length > 2048)
   )
     throw new UserFacingError("Invalid model configuration");
-  if (
-    body.language !== undefined &&
-    (typeof body.language !== "string" ||
-      body.language.length > 35 ||
-      !HINT.test(body.language))
-  )
-    throw new UserFacingError(
-      "language must be a BCP 47 language tag of at most 35 characters.",
-    );
   const localDev = caller.localDev;
   // The free model is the deployment's, and takes no key of the User's.
   const free = body.provider === "free";

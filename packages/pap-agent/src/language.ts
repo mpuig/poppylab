@@ -5,7 +5,7 @@
  * (`message-reading.ts`), and kept with the conversation (`Run.language`)
  * once that reading names one of these four. Before it does, a request's
  * own hint (the page's language or the device's locale, `languageHint`)
- * stands for it, and English for both.
+ * stands for it for that request alone, never kept, and English for both.
  *
  * Plain data and no I/O, so a page can use the same helpers.
  */
@@ -15,10 +15,27 @@ export type Language = (typeof LANGUAGES)[number];
 export const isLanguage = (value: unknown): value is Language =>
   typeof value === "string" && (LANGUAGES as readonly string[]).includes(value);
 
-/** A conversation's language, as it is kept: English until it is another. */
+/**
+ * A conversation's language, as it is kept; while it has none, the hint
+ * of the request it is in (`hintFor`); and English for both.
+ */
 export function languageOf(run: { language?: unknown } | undefined): Language {
   const kept = run?.language;
-  return isLanguage(kept) ? kept : "en";
+  if (isLanguage(kept)) return kept;
+  return (run && hints.get(run)) ?? "en";
+}
+
+/**
+ * The hint of the request each conversation is in, while it runs: held
+ * beside the conversation, never in it, so it is never kept, never taken
+ * for a language the User's words were read as, and gone with the request.
+ */
+const hints = new WeakMap<object, Language>();
+
+/** Holds a request's hint for its conversation, or lets go of it (`undefined`). */
+export function hintFor(run: object, hint: Language | undefined) {
+  if (hint) hints.set(run, hint);
+  else hints.delete(run);
 }
 
 /** Each language by its English name, for text the model reads. */
@@ -45,20 +62,25 @@ export function languageNote(hint?: Language | "other" | null): string {
   return `Language note: answer in the language of the user's latest message, whatever language earlier turns, Company content or tool results are in; for a message with no words of a language, such as a name or an amount, in the language of their earlier messages.${read}`;
 }
 
+/** The longest hint read; a longer one is ignored, never refused. */
+export const HINT_LONGEST = 200;
+
 /**
  * A request's language hint, as a page or an app sends it (`es`,
- * `ca-ES`, `fr-CA`): the language the agent's own lines are in while the
- * conversation has none of its own yet. Only its first part counts, and
- * only for one of the four.
+ * `ca-ES`, `fr_CA`, `en_US.UTF-8`, `ca-ES-u-nu-latn`): the language the
+ * agent's own lines are in while the conversation has none of its own
+ * yet. Read leniently: only its first part counts, in any case, and only
+ * for one of the four. Anything it can't use is no hint, never an error.
  */
 export function languageHint(value: unknown): Language | undefined {
-  if (typeof value !== "string" || !HINT.test(value)) return undefined;
-  const first = value.split("-")[0]!.toLowerCase();
+  if (typeof value !== "string" || value.length > HINT_LONGEST)
+    return undefined;
+  const first = value
+    .trim()
+    .split(/[-_.@\s]/)[0]!
+    .toLowerCase();
   return isLanguage(first) ? first : undefined;
 }
-
-/** A BCP 47 language tag, as `languageHint` takes it. */
-export const HINT = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 
 /** "A", "A and B", "A, B or C", in the language. */
 export function listIn(
