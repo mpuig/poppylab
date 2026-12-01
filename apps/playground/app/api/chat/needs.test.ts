@@ -8,8 +8,9 @@
  * question, with the request that waited and its button; "sí" opens the
  * consent; once it is given, Iris asks to go on; and "sí" sends the request
  * that waited, which comes back as a proposal to approve. A request for the
- * permission in so many words, in four languages, does the same, with or
- * without the question open, and is never asked twice.
+ * permission in so many words, in four languages, as the reading finds it
+ * (scripted), does the same, with or without the question open, and is
+ * never asked twice.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const transport = vi.hoisted(() =>
@@ -44,13 +45,17 @@ vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ) =>
     question.system.startsWith(READING_INTRO)
       ? read(provider, question)
-      : (
-          (
-            await importOriginal<
-              typeof import("@poppy-lab/llm-adapters/server")
-            >()
-          ).askModel as (...args: unknown[]) => unknown
-        )(provider, question, ...rest),
+      : // The routing question, which the catalog's other Companies make
+        // the turn ask: the one connected Company.
+        question.system.startsWith(ROUTING_INTRO)
+        ? routingAsBefore(question.prompt)
+        : (
+            (
+              await importOriginal<
+                typeof import("@poppy-lab/llm-adapters/server")
+              >()
+            ).askModel as (...args: unknown[]) => unknown
+          )(provider, question, ...rest),
   runModel: model,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -79,6 +84,8 @@ import {
   answering,
   READING_INTRO,
   readingAnswer,
+  ROUTING_INTRO,
+  routingAsBefore,
 } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { acquireRun, releaseRun, seedRun } from "@poppy-lab/pap-agent/runs";
@@ -367,7 +374,9 @@ describe("the Juniper basket, signed in read only", () => {
   ] as const)
     it(`takes "${words}" (${language}), with no question open, and with Iris's question open`, async () => {
       await conversation();
-      readsAs(language);
+      // The reading finds the agent's command for change permission, in
+      // the User's own words.
+      readsAs(language, { command: "change_permission", because: words });
       // No question open: Iris asks, with no model.
       const typed = await say(words);
       expect(model).not.toHaveBeenCalled();
@@ -429,6 +438,10 @@ describe("the Juniper basket, signed in read only", () => {
 
   it("says the permission is there already when it is", async () => {
     await conversation("poppy:read poppy:write");
+    readsAs("en", {
+      command: "change_permission",
+      because: "request change permission",
+    });
     const typed = await say("request change permission");
     expect(typed.answer.text).toBe(
       "Your sign-in at Juniper Market already includes change permission. Each change still waits for your approval.",

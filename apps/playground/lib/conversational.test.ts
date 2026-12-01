@@ -119,8 +119,10 @@ import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
 import {
   answering,
+  companyId,
   READING_INTRO,
   readingAnswer,
+  readingSent,
 } from "@poppy-lab/pap-agent/testing";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 import { readConversation } from "@poppy-lab/pap-agent/runs";
@@ -428,7 +430,12 @@ describe("Iris asks, and the User answers in words", () => {
   });
 
   it("asks which when two proposals wait, and a name picks one", async () => {
-    await say("connect with Harborline");
+    // The catalog's button connects it: demo mode reads no typed words.
+    await post(chat, "/api/chat", {
+      answer: { connect: bank },
+      provider: "demo",
+      companies: true,
+    });
     const started = await post(act, "/api/account", {
       action: "signin",
       company: bank,
@@ -606,7 +613,19 @@ describe("Iris asks, and the User answers in words", () => {
     // A minute on: the turns above, some asked twice, used the chat's
     // budget for one.
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61000 });
-    const asked = await say("sign out of Harborline");
+    // A sign-out, as the reading finds it in the User's words: only asked.
+    model.readings.push((question) =>
+      readingAnswer({
+        command: "sign_out",
+        companies: [companyId(readingSent(question), "Harborline")!],
+        because: "sign out",
+      }),
+    );
+    const asked = await say("placeholder sign out words", MODEL);
+    expect((await reload()).connections.map((c) => c.signedIn)).toEqual([
+      true,
+      true,
+    ]);
     expect(asked.data.text).toBe(
       "Sign out of Harborline Bank? That revokes the access you gave me there, and what I read with your account will be gone from here.",
     );

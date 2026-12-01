@@ -41,6 +41,8 @@ import {
   discovered,
   READING_INTRO,
   readingAnswer,
+  ROUTING_INTRO,
+  routingAsBefore,
 } from "@poppy-lab/pap-agent/testing";
 import { createIdentity } from "@poppy-lab/pap-client";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
@@ -64,17 +66,29 @@ const api = {
 /** What the reading of the User's message costs, in Neurons. */
 const READING_NEURONS = 2.5;
 /** The binding's call for the reading of the User's message, if this is one. */
+/** What the routing question costs, in Neurons. */
+const ROUTING_NEURONS = 1.5;
+/**
+ * The binding's call for the reading of the User's message, or for the
+ * routing question (asked since the catalog has other Companies to offer),
+ * if this is one: the reading reads English, and the routing question
+ * answers with the one connected Company.
+ */
 const reading = (model: string, input: Record<string, unknown>) => {
-  if (!JSON.stringify(input.messages ?? []).includes(READING_INTRO))
-    return undefined;
-  readings.push({ model, input });
+  const text = JSON.stringify(input.messages ?? []);
+  const routing = text.includes(ROUTING_INTRO);
+  if (!text.includes(READING_INTRO) && !routing) return undefined;
+  (routing ? routings : readings).push({ model, input });
+  const messages = input.messages as Array<{ content: string }>;
   return {
     choices: [
       {
         index: 0,
         message: {
           role: "assistant",
-          content: readingAnswer({ language: "en" }),
+          content: routing
+            ? routingAsBefore(messages.at(-1)!.content)
+            : readingAnswer({ language: "en" }),
         },
         finish_reason: "stop",
       },
@@ -82,10 +96,11 @@ const reading = (model: string, input: Record<string, unknown>) => {
     usage: {
       prompt_tokens: 10,
       completion_tokens: 5,
-      neurons: READING_NEURONS,
+      neurons: routing ? ROUTING_NEURONS : READING_NEURONS,
     },
   };
 };
+const routings: Array<{ model: string; input: Record<string, unknown> }> = [];
 const readings: Array<{ model: string; input: Record<string, unknown> }> = [];
 /** What the binding was asked, and what it answers: a tool call, then words. */
 const asked: Array<{ model: string; input: Record<string, unknown> }> = [];
@@ -192,6 +207,7 @@ beforeEach(async () => {
   });
   asked.length = 0;
   readings.length = 0;
+  routings.length = 0;
   binding.run.mockClear();
   siteverify.mockClear();
   transport.mockReset().mockImplementation(async (url) => {
@@ -234,12 +250,17 @@ describe("a free-model turn", () => {
     expect(
       transport.mock.calls.map(([url]) => new URL(url).pathname),
     ).toContain("/api/products");
-    // The reading of the message, by the same model after the check, is
-    // counted as part of the turn.
+    // The reading of the message and the routing question, by the same
+    // model after the check, are counted as part of the turn.
     expect(readings.map((a) => a.model)).toEqual([
       "@cf/google/gemma-4-26b-a4b-it",
     ]);
-    expect(await neuronsToday()).toBe(before + 43 + READING_NEURONS);
+    expect(routings.map((a) => a.model)).toEqual([
+      "@cf/google/gemma-4-26b-a4b-it",
+    ]);
+    expect(await neuronsToday()).toBe(
+      before + 43 + READING_NEURONS + ROUTING_NEURONS,
+    );
     expect(siteverify).toHaveBeenCalledTimes(1);
     expect(String(siteverify.mock.calls[0]![1]!.body)).toContain(
       "secret=secret-key",
@@ -283,16 +304,15 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
 
   it("a typed command waits for the check like any typed words; a scripted example's button needs none, and says nothing of it", async () => {
     // Typed words are the model's to read first, a command too: without
-    // a token, the turn runs in demo mode, which still carries it out.
-    discover.mockResolvedValueOnce(
-      discovered("http://noodles.localhost:4200", "Lantern Noodle Bar"),
-    );
-    const command = await say("connect with Lantern");
+    // a token, the turn runs in demo mode, which reads no typed words and
+    // carries out no command, and answers with its examples.
+    const command = await say("placeholder connect words");
     expect(command.status).toBe(200);
     expect(command.answer.before).toBe(
       `The browser check for the free model hadn't finished, ${demo}. Send it again in a moment.`,
     );
-    expect(command.answer.text).toMatch(/I've connected Lantern Noodle Bar\./);
+    expect(command.answer.text).toMatch(/^Demo mode runs these examples/);
+    expect(discover).not.toHaveBeenCalled();
     // A scripted example's button runs it as the demo runs it, saying
     // nothing of it.
     const example = await say("What are your products?", undefined, true);
@@ -520,7 +540,9 @@ describe("a free-model turn that summarizes the conversation's earlier part", ()
     expect(summary!.input.chat_template_kwargs).toEqual({
       enable_thinking: false,
     });
-    expect(await neuronsToday()).toBe(before + 30 + 21.5 + READING_NEURONS);
+    expect(await neuronsToday()).toBe(
+      before + 30 + 21.5 + READING_NEURONS + ROUTING_NEURONS,
+    );
     // The turn's messages alternate, the summary at the start of the
     // first user message, as the model's chat template needs.
     const roles = (

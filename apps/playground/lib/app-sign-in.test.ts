@@ -64,11 +64,14 @@ vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => {
     ) =>
       isReading(question)
         ? ((await reading(question)) ?? readingAnswer())
-        : (actual.askModel as (...args: unknown[]) => unknown)(
-            provider,
-            question,
-            ...rest,
-          ),
+        : // The routing question: the conversation's one Company.
+          isRouting(question)
+          ? routingAsBefore(question.prompt)
+          : (actual.askModel as (...args: unknown[]) => unknown)(
+              provider,
+              question,
+              ...rest,
+            ),
   };
 });
 vi.mock("next/headers", () => ({
@@ -92,8 +95,12 @@ import {
 import { peekAppSignIn } from "@poppy-lab/pap-agent/sign-in-cookie";
 import {
   answering,
+  companyId,
   isReading,
+  isRouting,
   readingAnswer,
+  readingSent,
+  routingAsBefore,
   softwareAuthenticator,
 } from "@poppy-lab/pap-agent/testing";
 import * as harborline from "../../harborline/src/test-harness";
@@ -424,8 +431,17 @@ describe("A client app signs in to Harborline from its API session", () => {
       company: bank,
     });
     const id = started.data.id as string;
+    // A sign-in, as the reading finds it in the User's words: Iris asks.
+    reading.mockImplementationOnce(async (question) =>
+      readingAnswer({
+        command: "sign_in",
+        companies: [companyId(readingSent(question), "Harborline")!],
+        because: "sign in",
+      }),
+    );
     const asked = await api("POST", `/conversations/${id}/messages`, token, {
-      text: "sign in to Harborline",
+      text: "placeholder sign in words",
+      model: { provider: "anthropic", apiKey: "key" },
     });
     expect(asked.status).toBe(200);
     // The yes, typed with a model selected, which reads it as the
@@ -437,7 +453,7 @@ describe("A client app signs in to Harborline from its API session", () => {
       text: "yes",
       model: { provider: "anthropic", apiKey: "key" },
     });
-    expect(reading).toHaveBeenCalledTimes(1);
+    expect(reading).toHaveBeenCalledTimes(2);
     expect(yes.status).toBe(200);
     const signIn = yes.data.signIn as {
       company: string;

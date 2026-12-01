@@ -60,10 +60,12 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 import { createIdentity } from "@poppy-lab/pap-client";
 import {
   answering,
+  companyId,
   connected,
   discovered,
   READING_INTRO,
   readingAnswer,
+  readingSent,
 } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -124,9 +126,9 @@ const post = async (body: Record<string, unknown>) => {
   );
   return { status: response.status, answer: await response.json() };
 };
-const say = (message: string) => post({ message });
-// Demo mode runs only its scripted examples: Iris asks which Company a
-// request is for when a model is selected and unsure.
+// Demo mode runs only its scripted examples and reads no typed words: Iris
+// asks which Company a request is for, or reads a command, when a model is
+// selected.
 const request = (message: string) =>
   post({ message, provider: "anthropic", apiKey: "key" });
 const press = (choice: Choice) => post({ answer: choice.answer });
@@ -160,6 +162,22 @@ beforeEach(() => {
   choose.mockReset().mockResolvedValue("unsure");
   read.mockReset().mockResolvedValue(readingAnswer());
 });
+/**
+ * The reading of the next message finds one of the agent's commands, about
+ * the Companies whose names hold `about`, carried by `because`.
+ */
+const commands = (
+  command: "connect" | "remove",
+  about: string[],
+  because: string,
+) =>
+  read.mockImplementationOnce(async (question: { prompt: string }) =>
+    readingAnswer({
+      command,
+      companies: about.map((name) => companyId(readingSent(question), name)!),
+      because,
+    }),
+  );
 /** The reading of the next message picks the Company `about` names. */
 const picks = (about: string, because: string) =>
   read.mockImplementationOnce(async (question: { prompt: string }) =>
@@ -341,7 +359,9 @@ describe("a button that picks a Company", () => {
 describe("a button that removes a Company", () => {
   it("removes the Company it was made for, though its name ends in another's", async () => {
     const run = await conversation("Fresh and Harborline Bank");
-    const asked = await say("disconnect from");
+    // A removal the reading finds about no Company in particular.
+    commands("remove", [], "removal words");
+    const asked = await request("placeholder removal words");
     expect(asked.answer).toMatchObject({
       text: "Which company should I remove? This conversation is connected to Fresh and Harborline Bank and Harborline Bank.",
       choices: [
@@ -366,7 +386,8 @@ describe("a button that removes a Company", () => {
 
   it("asks before it removes the one that is signed in", async () => {
     const run = await conversation("Fresh and Harborline Bank");
-    const asked = await say("disconnect from");
+    commands("remove", [], "removal words");
+    const asked = await request("placeholder removal words");
     const turn = await press(asked.answer.choices[1]);
     expect(turn.answer.text).toMatch(
       /^Remove Harborline Bank from this conversation\? That revokes the access you gave me there/,
@@ -375,9 +396,18 @@ describe("a button that removes a Company", () => {
     expect(requested()).toEqual([]);
   });
 
-  it("takes the whole of what was typed as one name before it splits it at “and”", async () => {
+  it("asks about the one Company the reading names, though its name holds another's, and its button removes that one", async () => {
     const run = await conversation("Fresh and Harborline Bank");
-    const turn = await say("disconnect from Fresh and Harborline Bank");
+    // The reading names the Company by the agent's id for it, by host.
+    commands("remove", ["other.example"], "removal words");
+    const asked = await request("placeholder removal words");
+    expect(asked.answer.text).toMatch(
+      /^Remove Fresh and Harborline Bank from this conversation\?/,
+    );
+    expect(asked.answer.choices[0].answer).toEqual({ remove: [other] });
+    // Nothing is removed on the words alone.
+    expect(urls(run)).toEqual([other, bank]);
+    const turn = await press(asked.answer.choices[0]);
     expect(turn.answer.text).toBe(
       "I've removed Fresh and Harborline Bank from this conversation. You can connect it again at any time.",
     );
@@ -388,14 +418,14 @@ describe("a button that removes a Company", () => {
 describe("a button that connects a Company", () => {
   it("carries the lab's address for it, and connects it", async () => {
     const run = await conversation("Acme Travel");
-    const asked = await say("connect with Lantern or Northwind");
+    // A connect the reading finds, with no exact name in the words: the
+    // Company is offered, with its button.
+    commands("connect", ["Lantern"], "connect words");
+    const asked = await request("placeholder connect words");
     expect(asked.answer.choices).toEqual([
       { label: "Lantern Noodle Bar", answer: { connect: food } },
-      {
-        label: "Northwind Air",
-        answer: { connect: "http://northwind.localhost:4400" },
-      },
     ]);
+    expect(urls(run)).toEqual([other, bank]);
     const turn = await press(asked.answer.choices[0]);
     expect(turn.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
     expect(urls(run)).toEqual([other, bank, food]);

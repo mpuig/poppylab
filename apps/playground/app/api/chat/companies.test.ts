@@ -58,6 +58,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
 import {
+  companyId,
   connected,
   discovered,
   optionId,
@@ -251,7 +252,9 @@ describe("a turn in a conversation with several Companies", () => {
     await say("What are your products?", { company: shop });
     transport.mockClear();
     model.mockResolvedValueOnce("Again: apples.");
-    const next = await say("And again?", modelled);
+    // The reading says the message only goes on from the last answer.
+    read.mockResolvedValueOnce(readingAnswer({ follows_on: true }));
+    const next = await say("placeholder follow-on words", modelled);
     expect(next.answer.from).toEqual(juniper);
     for (const request of sent())
       expect(new URL(request.url).origin).toBe(shop);
@@ -634,7 +637,16 @@ describe("a conversation too large to store", () => {
       company.document.apis![0]!.description = "x".repeat(RUN_LIMITS.connect);
       return company;
     });
-    const turn = await say("connect with Lantern");
+    // The reading finds a connect command for the catalog's Lantern, which
+    // the User's words name exactly.
+    read.mockImplementationOnce(async (question: { prompt: string }) =>
+      readingAnswer({
+        command: "connect",
+        companies: [companyId(readingSent(question), "Lantern")!],
+        because: "connect words",
+      }),
+    );
+    const turn = await say("placeholder connect words Lantern");
     expect(turn.status).toBe(200);
     expect(turn.answer.text).toBe(
       "This conversation holds too much to take Lantern Noodle Bar as well. Remove a company, or start a new conversation to connect Lantern Noodle Bar.",
