@@ -95,7 +95,7 @@ asked for before that consent is still open above. Her question bought
 nothing and put nothing in front of her to approve.
 
 The lab runs here in demo mode, which answers its guided examples without an
-AI model, so the answer is the whole booking set out as plain lines. With a model connected Iris would answer
+AI model, so the answer is the whole booking set out as plain lines. With a model selected Iris would answer
 in a sentence, from the same data.
 
 <details>
@@ -210,8 +210,9 @@ part of that answer.
 
 ![The card now reads Approved by you, with Northwind's confirmation, upgrade accepted for 248 dollars. Below it Elena's answer yes, and Iris: Done. You approved the 248 dollar change at Northwind Air, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/changing-a-trip/06-upgrade-approved.webp "Northwind upgraded the flight when the approval arrived, and said so.")
 
-Elena answers "yes" to Iris's question, which names the upgrade and its 248
-dollars. Pressing the Approve button would do the same. Iris sends Northwind
+With a model selected, Elena answers "yes" to Iris's question, which names
+the upgrade and its 248 dollars. In demo mode, which reads no typed answers,
+she presses the Approve button, which does the same. Iris sends Northwind
 the same request again, this time with her approval attached. Northwind checks that the
 approval matches the terms it offered, upgrades the flight and confirms it:
 upgrade accepted for 248 dollars. The card stays where the proposal arrived,
@@ -320,7 +321,7 @@ Iris sent the flight and the number of bags. Northwind's answer:
 
 ![The bag's card now reads Approved by you, with Northwind's confirmation that it added one checked bag for 45 dollars, and Iris says it has been carried out](../../../apps/playground/public/learn-media/how-it-works/changing-a-trip/09-two-approvals.webp "Each change has its own approval and its own confirmation from Northwind.")
 
-Elena answers "yes", and Northwind confirms that it added one checked bag for
+Elena approves with Iris's button, and Northwind confirms that it added one checked bag for
 45 dollars. The conversation now holds two approved cards, each where its
 proposal arrived. Each one shows the confirmation Northwind sent and the line
 "Approved by you", and opens to the terms Northwind set.

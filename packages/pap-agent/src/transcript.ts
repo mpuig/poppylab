@@ -121,7 +121,24 @@ export type TranscriptEntry = {
    * it arose, before the newer question.
    */
   replaced?: true;
+  /**
+   * A line of the User's: what the agent read it as when it was recorded
+   * (`noteKind`). Never shown: it says only whether the words were a
+   * request, to go on with after a sign-in (`keepRequest`).
+   */
+  kind?: ReadKind;
+  /**
+   * A question of Iris's asked again (`askAgain`): the question's own
+   * words, as first asked, to ask it with again. Never shown.
+   */
+  again?: string;
 };
+
+/**
+ * What a message of the User's was: an answer to a question (by a button,
+ * or as the reading found it), one of the agent's commands, or a request.
+ */
+export type ReadKind = "answer" | "command" | "request";
 
 /** What a turn put on the page besides the words. */
 export type Shown = {
@@ -304,6 +321,39 @@ export const turnAccounts = (
 const TURN_TAG = Symbol("turnTag");
 type TaggedTranscriptEntry = TranscriptEntry & { [TURN_TAG]?: symbol };
 const activeTurns = new WeakMap<Run, symbol>();
+/** What the User's message of the turn running in a conversation is. */
+const turnKinds = new WeakMap<Run, ReadKind>();
+
+/**
+ * What the User's message this turn is, as the agent read it: each line
+ * of theirs the turn records says so (`TranscriptEntry.kind`). The last
+ * word stands; the turn's end forgets it.
+ */
+export function noteKind(run: Run, kind: ReadKind) {
+  turnKinds.set(run, kind);
+}
+
+/**
+ * The User's message before this turn's, when it was a request
+ * (`ReadKind`): what an answer or a command this turn refers to. None
+ * when it was anything else. A line kept before lines said what they were
+ * read as has no `kind`, and counts as a request, as it did then; so does
+ * a turn of a conversation kept before it had a transcript.
+ */
+export function earlierRequest(run: Pick<Run, "transcript" | "history">) {
+  const tag = activeTurns.get(run as Run);
+  const before = (run.transcript ?? run.history).filter(
+    (entry) =>
+      entry.role === "user" &&
+      !entry.direct &&
+      // Not one of this turn's own.
+      (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
+  );
+  const last = before.at(-1);
+  return last && (("kind" in last && last.kind) || "request") === "request"
+    ? last.content
+    : undefined;
+}
 
 /**
  * Starts marking the entries this turn appends to `run.transcript` while
@@ -330,7 +380,10 @@ function withoutTurnTag(entry: TranscriptEntry): TranscriptEntry {
  * shaped exactly as `shownTranscript` shapes them.
  */
 export function endTurn(run: Run, tag: symbol, now = Date.now()) {
-  if (activeTurns.get(run) === tag) activeTurns.delete(run);
+  if (activeTurns.get(run) === tag) {
+    activeTurns.delete(run);
+    turnKinds.delete(run);
+  }
   const transcript = run.transcript;
   if (!transcript?.length) return [];
   const added: TranscriptEntry[] = [];
@@ -356,6 +409,7 @@ function show(
 ) {
   const signedOut = accounts.length ? {} : { signedOut: true as const };
   const tag = activeTurns.get(run);
+  const kind = turnKinds.get(run);
   run.transcript = bounded([
     // A question is answered, or passed by, once anything follows it.
     ...(run.transcript ?? run.history).map(withoutChoices),
@@ -366,6 +420,11 @@ function show(
       // its own lines in the one they were written in.
       ...(entry.role === "assistant" && entry.spokenIn === undefined
         ? { spokenIn: languageOf(run) }
+        : {}),
+      // What the User's words were read as: the chat turn's reading, or,
+      // outside one, a button's answer (an account action's line).
+      ...(entry.role === "user" && !entry.direct && !entry.kind
+        ? { kind: kind ?? "answer" }
         : {}),
       ...signedOut,
       // A turn Iris answered by itself may be about no Company. In a turn
@@ -414,9 +473,13 @@ const shownEntries = (
         goesOn(run, entry, now) ? entry : noLongerAsked(run, entry),
       ),
     ),
-  ).map(({ using, ...entry }) =>
-    using ? { ...entry, using: using.map((o) => companyRef(run, o)) } : entry,
-  );
+  ).map(({ using, kind, again, ...entry }) => {
+    void kind;
+    void again;
+    return using
+      ? { ...entry, using: using.map((o) => companyRef(run, o)) }
+      : entry;
+  });
 
 /**
  * The transcript as the page gets it: what it showed, or the model's turns
@@ -993,6 +1056,8 @@ export function recordAsked(
     proposals?: ProposalRef[] | undefined;
     /** A question to go on: the request it quotes, and until when. */
     goOn?: TranscriptEntry["goOn"];
+    /** The question this asks again, in its own words (`again`). */
+    again?: string;
   },
 ) {
   show(
@@ -1009,6 +1074,7 @@ export function recordAsked(
       ...(asked.choices?.length ? { choices: asked.choices } : {}),
       ...(asked.proposals?.length ? { proposals: asked.proposals } : {}),
       ...(asked.goOn ? { goOn: asked.goOn } : {}),
+      ...(asked.again ? { again: asked.again } : {}),
     },
   );
 }

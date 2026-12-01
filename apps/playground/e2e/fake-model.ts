@@ -11,8 +11,9 @@
  * - Iris's routing question ("which Company is this message for?"): the
  *   Company the message names, else the last turn's, else `unsure`.
  * - The reading of the User's message (`message-reading.ts`): every
- *   message of the scenario is the User's Spanish, and reads as nothing
- *   more.
+ *   message of the scenario is the User's Spanish; a "sí" while Iris's
+ *   question is open answers it with its option that goes ahead, and any
+ *   other message reads as nothing more.
  * - A turn: the rule whose words the User's message has, by how many
  *   tool results the turn has had so far: a tool call to make, then the
  *   answer.
@@ -60,6 +61,30 @@ function route(prompt: string): string {
     message.includes(plain(c.name).split(" ")[0]!),
   );
   return named?.origin ?? data.last_turn_company ?? "unsure";
+}
+
+/** The options a "sí" of the scenario's picks, by what they mean. */
+const YES = ["approve", "resume", "sign_in", "connect", "accept_invitation"];
+
+/**
+ * The reading of the User's message: Spanish, and, for the scenario's
+ * "sí" while Iris's question is open, its option that goes ahead, the
+ * User's own word carrying it. Any other message answers nothing.
+ */
+function reading(prompt: string): string {
+  const data = JSON.parse(prompt) as {
+    question: { options: Array<{ id: string; means: string }> } | null;
+    message: string;
+  };
+  const option =
+    plain(data.message).trim() === "si"
+      ? data.question?.options.find((o) => YES.includes(o.means))
+      : undefined;
+  return JSON.stringify({
+    language: "es",
+    answer: option ? { option: option.id } : null,
+    because: option ? data.message.trim() : null,
+  });
 }
 
 /**
@@ -138,7 +163,7 @@ export function replyTo(request: Request): Reply {
       text: route(textOf(lastUser(messages))),
     };
   if (system.startsWith("You read one message a user typed to"))
-    return { text: JSON.stringify({ language: "es" }) };
+    return { text: reading(textOf(lastUser(messages))) };
   const last = messages.map((m) => m.role).lastIndexOf("user");
   const asked = plain(textOf(messages[last]));
   // The tool results of this turn so far.

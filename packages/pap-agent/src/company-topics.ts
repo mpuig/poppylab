@@ -19,7 +19,7 @@
  *
  * Plain data and no I/O.
  */
-import { holds, plain, singular } from "./company-names";
+import { singular } from "./company-names";
 import type { Language } from "./language";
 import type { Connection } from "./runtime";
 
@@ -365,25 +365,6 @@ export function topicsOf(connection: Connection, language: Language): string[] {
 
 /** A Company that can be asked about by the kind of task it is for. */
 type WithArea = { area?: Partial<Record<Language, string>> } | undefined;
-
-/**
- * The one of these Companies a short answer names by the kind of task Iris
- * asked it by ("banco", "the travel one"), in any of the languages: its
- * index, or -1 when it names none or several.
- */
-export function answeredByArea(
-  text: string,
-  companies: readonly WithArea[],
-): number {
-  if (plain(text).split(" ").length > 6) return -1;
-  const hits = companies.flatMap((company, i) =>
-    company?.area &&
-    Object.values(company.area).some((area) => !!area && holds(text, area))
-      ? [i]
-      : [],
-  );
-  return hits.length === 1 ? hits[0]! : -1;
-}
 
 /**
  * The kinds of task Iris asks between when a request could be for any of

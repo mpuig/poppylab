@@ -25,7 +25,6 @@ import {
   type ReviewOperation,
 } from "./operation-presentation";
 import { spokenAmount, spokenText } from "./spoken";
-import type { Named } from "./typed-answers";
 import { dateIn, monthIn, valueIn } from "./words";
 
 /** One proposal as a question names it: its Company and its exact revision. */
@@ -85,17 +84,20 @@ const NOUNS: Record<Language, Record<Noun, string> & { at: string }> = {
   },
 };
 
+/** The amount the question names, as the agent writes it: "$88.00". */
+export function proposalAmount(op: ReviewOperation) {
+  const amount = questionCents(op);
+  const currency = currencyOf(op.terms ?? {});
+  return amount !== undefined && currency ? money(amount, currency) : undefined;
+}
+
 /** "the $88.00 change at Lantern Noodle Bar": one proposal, told apart. */
 export function proposalName(
   op: ReviewOperation,
   company: string,
   language: Language = "en",
 ) {
-  const amount = questionCents(op);
-  const currency = currencyOf(op.terms ?? {});
-  const shown =
-    amount !== undefined && currency ? money(amount, currency) : undefined;
-  return nameIn(language, proposalNoun(op), company, shown);
+  return nameIn(language, proposalNoun(op), company, proposalAmount(op));
 }
 
 /** "the transfer of 500 dollars at Harborline Bank", to say aloud. */
@@ -122,16 +124,6 @@ function nameIn(
     return `the ${amount ? `${amount} ` : ""}${words[noun]} at ${company}`;
   return `${words[noun]}${amount ? ` de ${amount}` : ""} ${words.at} ${company}`;
 }
-
-/** What it is to an answer: its Company's names, its amount and its kind. */
-export const named = (
-  op: ReviewOperation,
-  names: readonly string[],
-): Named => ({
-  names,
-  cents: questionCents(op),
-  noun: proposalNoun(op),
-});
 
 /** What the terms change, as they name it, before and after. */
 function changed(op: ReviewOperation) {
@@ -835,36 +827,6 @@ export function approvalQuestion(
       ),
     )}`,
   };
-}
-
-/** Asked again when the answer didn't say which proposal. */
-export function whichQuestion(
-  asked: ReadonlyArray<{ op: ReviewOperation; company: string }>,
-  decision: "approve" | "decline",
-  language: Language = "en",
-) {
-  const list = (names: string[]) => listIn(language, names, "or");
-  const written = list(
-    asked.map(({ op, company }) => proposalName(op, company, language)),
-  );
-  const spoken = list(
-    asked.map(({ op, company }) => spokenName(op, company, language)),
-  );
-  const approve = decision === "approve";
-  const q = (names: string) =>
-    ({
-      en: `Which one do you want to ${decision}: ${names}?`,
-      es: `¿Cuál quieres ${approve ? "aprobar" : "rechazar"}: ${names}?`,
-      ca: `Quina vols ${approve ? "aprovar" : "rebutjar"}: ${names}?`,
-      fr: `Laquelle voulez-vous ${approve ? "approuver" : "refuser"} : ${names} ?`,
-    })[language];
-  const hint = {
-    en: "You can say the company or the amount.",
-    es: "Puedes decir la empresa o el importe.",
-    ca: "Pots dir l'empresa o l'import.",
-    fr: "Vous pouvez dire l'entreprise ou le montant.",
-  }[language];
-  return { text: `${q(written)} ${hint}`, spoken: q(spoken) };
 }
 
 /** Money as a model writes it: "$43.00", "43,00 €", "43 dollars". */

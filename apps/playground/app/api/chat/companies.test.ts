@@ -12,6 +12,11 @@ const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
 // The selected model's choice of Company, before the turn: unsure here.
 const choose = vi.hoisted(() => vi.fn());
+/**
+ * The reading of the User's message (`message-reading.ts`), scripted: by
+ * default it reads nothing.
+ */
+const read = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
   protocolRequest: transport,
@@ -20,7 +25,15 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
-  askModel: choose,
+  // The reading is `read`'s; the routing question is `choose`'s.
+  askModel: (
+    provider: string,
+    question: { system: string },
+    ...rest: unknown[]
+  ) =>
+    question.system.startsWith(READING_INTRO)
+      ? read(question)
+      : choose(provider, question, ...rest),
 }));
 vi.mock("node:fs/promises", () => ({
   mkdir: vi.fn(async () => {}),
@@ -44,7 +57,14 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
-import { connected, discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  connected,
+  discovered,
+  optionId,
+  READING_INTRO,
+  readingAnswer,
+  readingSent,
+} from "@poppy-lab/pap-agent/testing";
 import {
   forgetCompany,
   shownTranscript,
@@ -185,7 +205,22 @@ beforeEach(() => {
     );
   model.mockReset().mockImplementation(reads("list_products"));
   choose.mockReset().mockResolvedValue("unsure");
+  read.mockReset().mockResolvedValue(readingAnswer());
 });
+
+/**
+ * The reading of the next message picks this Company for the request that
+ * waits (`which_company`), by the name it was sent for it: the catalog's,
+ * or the host.
+ */
+const picks = (origin: string, name: string, because: string) =>
+  read.mockImplementationOnce(async (question: { prompt: string }) => {
+    const sent = readingSent(question);
+    const option =
+      optionId(sent, "this_company", new URL(origin).host) ??
+      optionId(sent, "this_company", name);
+    return readingAnswer({ answer: { option: option! }, because });
+  });
 
 describe("a turn in a conversation with several Companies", () => {
   it("goes to the Company the request names, and the answer says where it came from", async () => {
@@ -253,6 +288,7 @@ describe("a turn in a conversation with several Companies", () => {
   it("takes the name of a Company as the answer, and then asks that Company what was asked", async () => {
     const run = await conversation();
     await say("What are your products?", modelled);
+    picks(food, "Lantern Noodle Bar", "Lantern");
     const turn = await say("Lantern, please");
     expect(turn.answer.from).toEqual(lantern);
     expect(turn.answer.text).toBe("Read with list_products.");
@@ -278,7 +314,9 @@ describe("a turn in a conversation with several Companies", () => {
       /^Is this for Juniper Market or Lantern Noodle Bar\?/,
     );
     expect(run.waiting).toBe("Never mind, what are your hours?");
-    // The name is the User's answer, whichever Company the page had chosen.
+    // The Company the reading finds the words pick is the User's answer,
+    // whichever Company the page had chosen.
+    picks(shop, "Juniper Market", "Juniper Market");
     const named = await say("Juniper Market", { company: food });
     expect(named.answer.from).toEqual(juniper);
     expect(run.history[0]!.content).toBe("Never mind, what are your hours?");

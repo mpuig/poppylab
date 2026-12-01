@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { connected } from "./company-fixture";
-import {
-  answeredByArea,
-  areasOf,
-  catalogTopicFit,
-  topicFit,
-} from "./company-topics";
+import { areasOf, catalogTopicFit, topicFit } from "./company-topics";
 import { connectionAt } from "./connections";
 import { labCatalogFixture } from "./catalog-fixture";
 import { type AskModel, offeredTools, turnConnection } from "./routing";
@@ -733,22 +728,9 @@ describe("the lab's Companies, by the kinds of task they publish", () => {
     expect(catalogTopicFit(message, lab)?.name).toBe(name);
   });
 
-  it("asks between them by kind, and reads an answer by kind in any language", () => {
+  it("asks between them by kind", () => {
     const three = [lantern, harborline, northwind];
     expect(areasOf(three, "es")).toEqual(["pedidos", "banco", "viajes"]);
     expect(areasOf([...three, undefined], "es")).toBeUndefined();
-    for (const [answer, index] of [
-      ["banco", 1],
-      ["el banco", 1],
-      ["la del banco por favor", 1],
-      ["pedidos", 0],
-      ["comandes", 0],
-      ["orders", 0],
-      ["the travel one", 2],
-      ["pedidos no, banco", -1],
-      ["viajes y banco", -1],
-      ["food", -1],
-    ] as const)
-      expect(answeredByArea(answer, three), answer).toBe(index);
   });
 });

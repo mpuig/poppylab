@@ -3,7 +3,6 @@ import {
   approvalQuestion,
   proposalName,
   spokenProposal,
-  whichQuestion,
   withoutTerms,
 } from "./approval-question";
 import type { Language } from "./language";
@@ -155,17 +154,6 @@ describe("the agent's question about a proposal", () => {
     expect(asked.spoken).toBe(
       "Harborline Bank wants to move 500 dollars from Operating checking to Savings. Which one should I approve: the transfer of 500 dollars at Harborline Bank or the change of 88 dollars at Lantern Noodle Bar?",
     );
-    expect(
-      whichQuestion(
-        [
-          { op: order, company: "Lantern Noodle Bar" },
-          { op: transfer, company: "Harborline Bank" },
-        ],
-        "approve",
-      ).text,
-    ).toBe(
-      "Which one do you want to approve: the $88.00 change at Lantern Noodle Bar or the $500.00 transfer at Harborline Bank? You can say the company or the amount.",
-    );
   });
 
   it("tells proposals apart by amount, kind and Company", () => {
@@ -271,18 +259,6 @@ describe("the question in the conversation's language", () => {
     );
     expect(two("fr")).toContain(
       "La modification de $88.00 chez Lantern Noodle Bar vous attend aussi. Laquelle dois-je approuver : le virement de $500.00 chez Harborline Bank ou la modification de $88.00 chez Lantern Noodle Bar ?",
-    );
-    expect(
-      whichQuestion(
-        [
-          { op: order, company: "Lantern Noodle Bar" },
-          { op: transfer, company: "Harborline Bank" },
-        ],
-        "decline",
-        "es",
-      ).text,
-    ).toBe(
-      "¿Cuál quieres rechazar: el cambio de $88.00 en Lantern Noodle Bar o la transferencia de $500.00 en Harborline Bank? Puedes decir la empresa o el importe.",
     );
   });
 

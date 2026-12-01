@@ -157,7 +157,7 @@ website in step 1, since both come from Juniper.
 
 The lab runs here in demo mode, which answers its guided examples without an
 AI model, so the answer is the company's data set out as plain lines. With a
-model connected Iris would answer in sentences. The requests to Juniper are
+model selected Iris would answer in sentences. The requests to Juniper are
 the same either way.
 
 <details>

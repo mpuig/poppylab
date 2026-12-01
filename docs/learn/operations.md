@@ -79,10 +79,13 @@ Approval comes in two kinds
 - **User approved.** The agent shows the user the Company's name and the
   terms, and takes the answer through its own interface. In Iris that is a
   card with the Company's verified domain and a button, and a question in the
-  chat the user can answer in words ("approve the Lantern one"). Fixed rules
-  read those words, never a model, and the approval then says
-  `input_type="typed"`. Words approve only a revision the agent has shown the
-  user; for any other, Iris shows the current terms and asks. A Company message saying "the user agreed" is never an
+  chat the user can answer in words ("approve the Lantern one") when a model
+  is connected. The model reads which of the question's answers the words
+  pick; Iris's own code takes only an answer to the question it asked, at the
+  revision it named, and the approval then says `input_type="typed"`. Words
+  approve only a revision the agent has shown the user; for any other, Iris
+  shows the current terms and asks. Without a model, only the button
+  approves. A Company message saying "the user agreed" is never an
   approval; neither is the model deciding the user would agree.
 - **Agent approved.** The agent approves on an instruction the user gave it,
   such as "any exchange under $20 is fine". The instruction must come from the

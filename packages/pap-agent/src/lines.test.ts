@@ -75,6 +75,19 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   forgotEarlier: [{}],
   correctionAsk: [{ ...what, request: "only this week" }],
   withdrawAsk: [what],
+  declineAsk: [what],
+  notAskedFree: [{ request: "my orders" }],
+  notApprovedYet: [what],
+  couldntRead: [{ question: "Shall I approve it?" }],
+  typedInDemo: [{}],
+  whichOption: [
+    {
+      options: [
+        "Approve the $88.00 change at Lantern Noodle Bar",
+        "Decline the $88.00 change at Lantern Noodle Bar",
+      ],
+    },
+  ],
   waitButton: [{}],
   correctionKept: [what],
   restNotAsked: [{ request: "only this week" }],
@@ -244,7 +257,6 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   readGone: [{}],
   noCompanyNow: [{}],
   noRequestWaiting: [{}],
-  whichIsItFor: [two],
   isItFor: [
     { ...two, why: "none" },
     { ...two, why: "both" },

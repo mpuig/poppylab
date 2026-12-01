@@ -67,7 +67,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
-import { READING_INTRO } from "@poppy-lab/pap-agent/testing";
+import { answering, READING_INTRO } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -197,6 +197,13 @@ const claims = (jwt: string) =>
     aud?: string;
     htu?: string;
   };
+
+/** The reading of the next message picks the option that means `means`. */
+const picks = (means: Parameters<typeof answering>[1], because: string) =>
+  read.mockImplementationOnce(
+    async (_provider: string, question: { prompt: string }) =>
+      answering(question, means, because),
+  );
 
 let now = Date.now();
 beforeEach(() => {
@@ -485,7 +492,9 @@ describe("a model turn with two Companies", () => {
       ],
     });
     expect(model).not.toHaveBeenCalled();
-    // "yes": the request that waited, at both.
+    // There too, as the reading finds the words say: the request that
+    // waited, at both.
+    picks("look_there_too", "yes");
     const first = await say("yes");
     expect(first.answer.using).toEqual([kestrel, ashby]);
     expect(Object.keys(given().tools)).toEqual(
@@ -528,6 +537,8 @@ describe("a model turn with two Companies", () => {
     expect(transport.mock.calls.filter(([url]) => /\/api\//.test(url))).toEqual(
       [],
     );
+    // Only where the model chose, as the reading finds the words say.
+    picks("only_this_one", "no");
     const no = await say("no");
     expect(no.answer.from).toEqual(ashby);
     expect(no.answer).not.toHaveProperty("using");

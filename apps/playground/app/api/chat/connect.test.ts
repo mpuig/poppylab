@@ -77,7 +77,11 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 import { createIdentity } from "@poppy-lab/pap-client";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { labCompanies as cards } from "@/app/playground/companies";
-import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
+import {
+  answering,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { demoGuidedReply } from "@poppy-lab/pap-agent/demo-examples";
 import { say as line } from "@poppy-lab/pap-agent/lines";
@@ -183,6 +187,20 @@ const readsAs = (language: string) =>
 /** The reading of the next message says it is in `language`. */
 const nextReadsAs = (language: string) =>
   read.mockResolvedValueOnce(readingAnswer({ language }));
+/**
+ * The reading of the next message answers Iris's open question with the
+ * option that means `means` (about the Company `about` names), the
+ * message's own `because` its words for it.
+ */
+const picks = (
+  means: Parameters<typeof answering>[1],
+  because: string,
+  about?: string,
+) =>
+  read.mockImplementationOnce(
+    async (_provider: string, question: { prompt: string }) =>
+      answering(question, means, because, about ? { about } : {}),
+  );
 const sent = () =>
   transport.mock.calls.map(([url, init]) => ({
     url,
@@ -608,7 +626,8 @@ describe("“disconnect from <Company>”, typed in the chat", () => {
       ["assistant", turn.answer.before, shop],
       ["assistant", turn.answer.text, undefined],
     ]);
-    // The rest waits for the name of one of them.
+    // The rest waits for the User to say which: the reading's option.
+    picks("this_company", "Harborline", "Harborline");
     const answered = await say("Harborline", modelled);
     expect(answered.answer.from).toEqual({
       origin: bank,
@@ -808,9 +827,11 @@ describe("removing a Company on words that could also be about an order", () => 
       ["user", "Keep Lantern Noodle Bar", food],
       ["assistant", kept, food],
     ]);
+    // In words, as the reading finds them: its option to keep it there.
     for (const no of ["no", "No, keep it.", "cancel"]) {
       await say("remove Lantern");
-      expect((await say(no)).answer.text).toBe(kept);
+      picks("keep_it_there", no);
+      expect((await say(no, modelled)).answer.text).toBe(kept);
     }
     expect(run.connections.map((c) => c.url)).toEqual([shop, food]);
     expect(run.connections[1]!.accountToken).toBe(
@@ -825,7 +846,9 @@ describe("removing a Company on words that could also be about an order", () => 
     async (yes) => {
       const run = await conversation([shop, food], [food]);
       await say("remove Lantern");
-      const turn = await say(yes);
+      // The reading finds the words confirm it: the removal's option.
+      picks("remove", yes);
+      const turn = await say(yes, modelled);
       expect(turn.answer.text).toBe(removed);
       expect(run.connections.map((c) => c.url)).toEqual([shop]);
       expect(shown(run).at(-2)).toEqual(["user", yes, food]);
@@ -971,7 +994,8 @@ describe("making room for one more Company, at six", () => {
   it("removes that one and connects the new one on a typed yes", async () => {
     const run = await full();
     await say("connect with Juniper");
-    const done = await say("yes");
+    picks("remove", "yes");
+    const done = await say("yes", modelled);
     expect(done.answer).toMatchObject({
       text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. I can help you there with ${helps["Juniper Market"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
       mode: "own",
@@ -990,7 +1014,8 @@ describe("making room for one more Company, at six", () => {
   it("keeps the Companies as they are on a no, or with the button", async () => {
     const run = await full();
     await say("connect with Juniper");
-    const kept = await say("no");
+    picks("keep_it_there", "no");
+    const kept = await say("no", modelled);
     expect(kept.answer.text).toBe(
       "OK, this conversation's companies stay as they are, and I haven't connected Juniper Market.",
     );
@@ -1056,7 +1081,8 @@ describe("making room for one more Company, at six", () => {
       "This conversation already has 6 companies. Shall I remove Acme Travel and connect Juniper Market? That revokes the access you gave me there, and what I read with your account will be gone from here.",
     );
     expect(run.connections).toHaveLength(6);
-    const done = await say("yes, remove it");
+    picks("remove", "yes, remove it");
+    const done = await say("yes, remove it", modelled);
     expect(done.answer.text).toMatch(
       /^I've removed Acme Travel from this conversation and revoked the access you gave me there\..* I've connected Juniper Market\./,
     );
@@ -1146,10 +1172,12 @@ describe("making room for one more Company, at six", () => {
         (await press(asked.answer.choices[1])).answer.choices,
       ).toHaveLength(6);
       await say(command);
-      expect((await say(no)).answer.text).toBe(kept);
+      picks("keep_it_there", no);
+      expect((await say(no, modelled)).answer.text).toBe(kept);
       expect(run.connections).toHaveLength(6);
       await say(command);
-      await say(yes);
+      picks("remove", yes);
+      await say(yes, modelled);
       expect(run.connections.map((c) => c.url)).not.toContain(food);
       expect(run.connections.map((c) => c.url)).toContain(shop);
     },
@@ -1229,7 +1257,8 @@ describe("making room for one more Company, at six", () => {
     const run = await conversation([shop, food, bank, air, power, books]);
     const asked = await say("connect to https://travel.example");
     await press(asked.answer.choices[1]);
-    expect((await say("no")).answer.text).toBe(
+    picks("keep_it_there", "no");
+    expect((await say("no", modelled)).answer.text).toBe(
       "OK, this conversation's companies stay as they are, and I haven't connected travel.example.",
     );
     expect(run.connections).toHaveLength(6);
@@ -1657,6 +1686,7 @@ describe("what the playground reports showed, typed without buttons", () => {
       { label: "Juniper Market", answer: { connect: shop } },
     ]);
     expect(run.connections).toEqual([]);
+    picks("connect", "yes");
     const yes = await say("yes", modelled);
     expect(yes.answer.text).toMatch(/^I've connected Juniper Market\./);
     expect(run.connections.map((c) => c.url)).toEqual([shop]);
@@ -1670,6 +1700,7 @@ describe("what the playground reports showed, typed without buttons", () => {
     // A no connects nothing.
     const third = await say("connect with Northwnd", modelled);
     expect(third.answer.text).toBe("Shall I connect Northwind Air?");
+    picks("not_now", "no");
     const no = await say("no", modelled);
     expect(no.answer.text).toBe("I haven't connected Northwind Air.");
     expect(run.connections.map((c) => c.url)).toEqual([shop, bank]);
@@ -1689,6 +1720,7 @@ describe("what the playground reports showed, typed without buttons", () => {
     expect(run.connections).toEqual([]);
     expect(model).not.toHaveBeenCalled();
     model.mockResolvedValueOnce("Lo he pedido: la entrega pasa al sábado.");
+    picks("connect", "sí");
     const yes = await say("sí", modelled);
     expect(run.connections.map((c) => c.url)).toEqual([shop]);
     expect(yes.answer.before).toMatch(/^He conectado Juniper Market\./);
@@ -1782,7 +1814,9 @@ describe("what the playground reports showed, typed without buttons", () => {
       "Northwind Air",
     ]);
     expect(model).not.toHaveBeenCalled();
-    // "banco" answers it, and the request that waited goes there.
+    // The reading finds "banco" picks the bank, and the request that
+    // waited goes there.
+    picks("this_company", "banco", "Harborline");
     const answered = await say("banco", modelled);
     expect(answered.answer.from.origin).toBe(bank);
     const [, turns] = model.mock.calls[0]! as [string, { content: string }[]];

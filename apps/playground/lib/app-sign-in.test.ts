@@ -45,6 +45,32 @@ vi.mock(undici, () => ({
     return net.apps[new URL(String(url)).origin]!.request(String(url), rest);
   },
 }));
+/**
+ * The model's reading of the app's typed message (`message-reading.ts`),
+ * scripted: by default it reads nothing.
+ */
+const reading = vi.hoisted(() =>
+  vi.fn<(question: { prompt: string }) => Promise<string>>(),
+);
+vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>();
+  return {
+    ...actual,
+    askModel: async (
+      provider: string,
+      question: { system: string; prompt: string },
+      ...rest: unknown[]
+    ) =>
+      isReading(question)
+        ? ((await reading(question)) ?? readingAnswer())
+        : (actual.askModel as (...args: unknown[]) => unknown)(
+            provider,
+            question,
+            ...rest,
+          ),
+  };
+});
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) =>
@@ -64,7 +90,12 @@ import {
   releaseRun,
 } from "@poppy-lab/pap-agent/runs";
 import { peekAppSignIn } from "@poppy-lab/pap-agent/sign-in-cookie";
-import { softwareAuthenticator } from "@poppy-lab/pap-agent/testing";
+import {
+  answering,
+  isReading,
+  readingAnswer,
+  softwareAuthenticator,
+} from "@poppy-lab/pap-agent/testing";
 import * as harborline from "../../harborline/src/test-harness";
 import { GET as callback } from "../app/api/account/callback/route";
 import { GET, POST } from "../app/api/v1/[...path]/route";
@@ -397,9 +428,16 @@ describe("A client app signs in to Harborline from its API session", () => {
       text: "sign in to Harborline",
     });
     expect(asked.status).toBe(200);
+    // The yes, typed with a model selected, which reads it as the
+    // sign-in's option.
+    reading.mockImplementationOnce(async (question) =>
+      answering(question, "sign_in", "yes"),
+    );
     const yes = await api("POST", `/conversations/${id}/messages`, token, {
       text: "yes",
+      model: { provider: "anthropic", apiKey: "key" },
     });
+    expect(reading).toHaveBeenCalledTimes(1);
     expect(yes.status).toBe(200);
     const signIn = yes.data.signIn as {
       company: string;

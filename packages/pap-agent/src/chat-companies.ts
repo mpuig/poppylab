@@ -11,8 +11,7 @@ import {
   typedBy,
   type HeldTurn,
 } from "./chat-turn";
-import { answeredWith } from "./company-names";
-import { answeredByArea, areasOf } from "./company-topics";
+import { areasOf } from "./company-topics";
 import {
   answers,
   choice,
@@ -21,7 +20,6 @@ import {
   keepCompanies,
   performCommand,
   swapCompanies,
-  typedAnswer,
   type Answer,
   type Performed,
 } from "./company-commands";
@@ -68,7 +66,6 @@ export async function chooseCompany(
   // What Iris was asked before it asked which Company: this message may
   // say which, and otherwise that request is dropped.
   const waiting = run.waiting;
-  const waitingTyped = !!run.waitingTyped;
   dropRequest(run);
   // The removal Iris asked the User to confirm: this message or button
   // may answer it, and otherwise the question is dropped.
@@ -85,16 +82,19 @@ export async function chooseCompany(
     scope.connection = target;
     return undefined;
   }
-  if (pressed && "company" in pressed) {
-    // The button for one of the Companies Iris asked about: the request
-    // that waited is asked there. A button of a question that is no
-    // longer open has nothing to ask.
+  // The button for one of the Companies Iris asked about, or the User's
+  // words that picked it (`which_company`): the request that waited is
+  // asked there. A button of a question that is no longer open has
+  // nothing to ask.
+  const picked =
+    pressed && "company" in pressed ? pressed.company : turn.picked;
+  if (picked !== undefined && (!pressed || "company" in pressed)) {
     if (!waiting) {
       const words = say(languageOf(run), "noRequestWaiting");
       recordOwn(run, undefined, message, words, false);
       return own(words);
     }
-    scope.connection = connectionAt(run, pressed.company);
+    scope.connection = connectionAt(run, picked);
     turn.asked = waiting;
     turn.typed = message;
     return undefined;
@@ -121,11 +121,10 @@ export async function chooseCompany(
   // The User's own words can connect a Company or remove one. They are
   // read here, before any model or rule of the demo, and nothing else
   // is ever read for it: not Company content, not a model's answer.
-  // What the User answers about a removal: a button, by origin, or
-  // "yes" or "no" typed while Iris's question is open.
-  // The agent's other questions were answered before (`chat-answers.ts`).
-  const typedAnswerTo =
-    removing && !pressed ? typedAnswer(message, removing) : undefined;
+  // What the User answers about a removal: a button, by origin, or their
+  // words while Iris's question is open, as the reading found them
+  // (`chat-answers.ts`, which answered the agent's other questions too).
+  const typedAnswerTo = removing && !pressed ? turn.removal : undefined;
   // The question Iris asked was whether to make room for another Company:
   // a yes is that swap, a no keeps the Companies and connects nothing.
   const swapping = removing?.connect;
@@ -308,45 +307,6 @@ export async function chooseCompany(
     );
     if (answered) return answered;
   }
-  // A Company's name, typed in answer to Iris asking which one.
-  const byName =
-    waiting && !command
-      ? answeredWith(
-          message,
-          run.connections.map((c) => nameable(c, catalog)),
-        )
-      : [];
-  // Or by the kind of task Iris asked it by ("banco").
-  const area =
-    waiting && !command && !byName.length
-      ? answeredByArea(
-          message,
-          run.connections.map((c) =>
-            catalog.find((l) => originOf(l) === originOf(c)),
-          ),
-        )
-      : -1;
-  const answered =
-    area >= 0 ? [nameable(run.connections[area]!, catalog)] : byName;
-  if (answered.length === 1) {
-    scope.connection = connectionAt(run, answered[0]!.url);
-    turn.asked = waiting!;
-    turn.typed = message;
-    return undefined;
-  }
-  if (answered.length > 1) {
-    // The name fits several: Iris asks again, and the request goes on
-    // waiting for the answer.
-    const words = say(languageOf(run), "whichIsItFor", {
-      names: answered.map((c) => c.name),
-    });
-    holdRequest(run, waiting!, waitingTyped);
-    recordOwn(run, undefined, message, words, false);
-    return own(
-      words,
-      answered.map((c) => choice(run, { company: originOf(c) }, catalog)),
-    );
-  }
   if (scope.connection) return undefined;
   const asked = turn.asked;
   const typed = turn.typed;
@@ -384,17 +344,15 @@ export async function chooseCompany(
       names,
       why: names.length > 2 ? "each" : "both",
     });
+    const origins = connected.map((e) =>
+      originOf(catalog.find((c) => c.key === e.company)!),
+    );
     holdRequest(run, asked, typedBy(turn, asked));
+    run.asking = { which_company: origins };
     recordOwn(run, undefined, asked, words, false, typed !== null);
     return own(
       words,
-      connected.map((e) =>
-        choice(
-          run,
-          { company: originOf(catalog.find((c) => c.key === e.company)!) },
-          catalog,
-        ),
-      ),
+      origins.map((company) => choice(run, { company }, catalog)),
     );
   }
   const example = connected[0] ?? examples[0];
@@ -557,7 +515,8 @@ export async function chooseCompany(
   }
   if ("ask" in route) {
     // Nothing is sent to any Company. The request waits for the
-    // answer, which a button or the User's own words can give.
+    // answer, which a button or the User's own words can give, as the
+    // reading finds the option they pick (`which_company`).
     const names = route.ask.map(nameOf);
     // Three or more of the catalog's are asked between by the kind of task
     // each is for ("pedidos, banco o viajes"), with a button for each;
@@ -576,6 +535,7 @@ export async function chooseCompany(
             route.why === "none" ? "none" : names.length > 2 ? "each" : "both",
         });
     holdRequest(run, asked, typedBy(turn, asked));
+    run.asking = { which_company: route.ask.map(originOf) };
     recordOwn(run, undefined, asked, words, false, typed !== null);
     return own(
       words,

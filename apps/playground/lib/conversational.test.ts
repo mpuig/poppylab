@@ -2,13 +2,15 @@
  * End to end, in process: Iris asks, and the User answers in words. One
  * conversation with Lantern and Harborline, the lab's real Companies, as
  * in `two-companies.test.ts`: only the network is replaced. No model,
- * except where a test says so: the demo's rules answer.
+ * except where a test says so: the demo's rules answer. A typed answer is
+ * sent with a model selected, whose reading of the message is scripted:
+ * the option of Iris's question it picks, and the User's words for it.
  *
  * A sign-in the turn stopped for becomes Iris's question, and the request
  * goes on once it completes and the User says yes. A proposal becomes
- * Iris's question, answered by typing "yes", "no" or "approve the Lantern
- * one"; the approval goes through the account route's own handler, and
- * reaches the Company as the same request a click sends.
+ * Iris's question, answered in words the reading reads as its options;
+ * the approval goes through the account route's own handler, and reaches
+ * the Company as the same request a click sends.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 type App = {
@@ -32,18 +34,37 @@ const net = vi.hoisted(() => {
 // A model that must never be asked: an approval is never the model's.
 const model = vi.hoisted(() => ({
   asked: 0,
-  /** The reading of a typed message: asked, but it can't approve anything. */
+  /**
+   * The reading of a typed message: asked, and answered by the next
+   * script, or not at all. It picks an option; only the code acts on it.
+   */
   read: 0,
+  readings: [] as Array<(question: { prompt: string }) => string>,
+  /** A model turn a test expects, scripted: never one that approves. */
+  turns: [] as Array<
+    (messages: Array<{ role: string; content: string }>) => string
+  >,
 }));
 vi.mock("@poppy-lab/llm-adapters/server", async (actual) => ({
   ...(await actual<typeof import("@poppy-lab/llm-adapters/server")>()),
-  runModel: async () => {
+  runModel: async (
+    _provider: string,
+    messages: Array<{ role: string; content: string }>,
+  ) => {
+    const turn = model.turns.shift();
+    if (turn) return turn(messages);
     model.asked++;
     throw new Error("The model was asked");
   },
-  askModel: async (_provider: string, question: { system: string }) => {
-    if (question.system.startsWith(READING_INTRO)) model.read++;
-    else model.asked++;
+  askModel: async (
+    _provider: string,
+    question: { system: string; prompt: string },
+  ) => {
+    if (question.system.startsWith(READING_INTRO)) {
+      model.read++;
+      const reading = model.readings.shift();
+      if (reading) return reading(question);
+    } else model.asked++;
     throw new Error("The model was asked");
   },
 }));
@@ -96,7 +117,11 @@ import { POST as discover } from "../app/api/discover/route";
 import { GET as account, POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
-import { READING_INTRO } from "@poppy-lab/pap-agent/testing";
+import {
+  answering,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 import { readConversation } from "@poppy-lab/pap-agent/runs";
 import { createHash } from "node:crypto";
@@ -136,6 +161,35 @@ const say = (message: string, more: object = {}) =>
     companies: true,
     ...more,
   });
+/** A model of the User's own, selected on the page. */
+const MODEL = { provider: "openai-compatible", apiKey: "sk-test-not-used" };
+/**
+ * A typed approval of the transfer just proposed. With others waiting, the
+ * question named several, so Iris first asks about this one alone, and a
+ * second typed yes approves it: never one of several on words alone.
+ */
+const approveTyped = async (words = "yes") => {
+  let typed = 1;
+  let done = await answer(words, "approve", words);
+  if (/Shall I approve it\?$/.test(String(done.data.text))) {
+    done = await answer(words, "approve", words);
+    typed++;
+  }
+  return Object.assign(done, { typed });
+};
+/**
+ * What the User types in answer, with a model selected, whose reading
+ * finds the option of Iris's question that means `means` in `because`.
+ */
+const answer = (
+  message: string,
+  means: Parameters<typeof answering>[1],
+  because = message,
+  more: Parameters<typeof answering>[3] = {},
+) => {
+  model.readings.push((question) => answering(question, means, because, more));
+  return say(message, MODEL);
+};
 type Entry = {
   role: string;
   content: string;
@@ -254,11 +308,14 @@ describe("Iris asks, and the User answers in words", () => {
       content: orders.data.question.text,
       choices: orders.data.question.choices,
     });
-    // A "yes" that reaches the server does what the button does: the
-    // sign-in starts, and the answer carries Lantern's page to open at
-    // once. No request of the User's goes to Lantern, and no model runs.
+    // A "yes", read as the sign-in's option, does what the button does:
+    // the sign-in starts, and the answer carries Lantern's page to open
+    // at once. No request of the User's goes to Lantern, and no model
+    // runs: the reading is all it asks.
     const from = net.seen.length;
-    const yes = await say("yes");
+    const reads = model.read;
+    const yes = await answer("yes", "sign_in");
+    expect(model.read).toBe(reads + 1);
     expect(yes.data).toMatchObject({
       mode: "own",
       text: "Opening Lantern Noodle Bar so you can sign in with read-only access.",
@@ -275,7 +332,7 @@ describe("Iris asks, and the User answers in words", () => {
   });
 
   it("goes on with the request once the sign-in completes and the User says yes", async () => {
-    // The page read the typed "yes" itself and opened the tab.
+    // The page opens the sign-in the answer to the typed "yes" carried.
     const started = await post(act, "/api/account", {
       action: "signin",
       company: food,
@@ -299,8 +356,16 @@ describe("Iris asks, and the User answers in words", () => {
     });
     expect(after.map((e) => e.content)).toContain("yes");
     const from = net.seen.length;
-    const resumed = await say("yes, go on");
+    // "yes, go on", read as going on: the request that waited is the
+    // model's turn now, at Lantern.
+    let asked = "";
+    model.turns.push((messages) => {
+      asked = messages.at(-1)!.content;
+      return "Placeholder answer.";
+    });
+    const resumed = await answer("yes, go on", "resume", "go on");
     expect(resumed.status).toBe(200);
+    expect(asked).toBe("my orders");
     expect(resumed.data.from).toEqual({
       origin: food,
       name: "Lantern Noodle Bar",
@@ -382,16 +447,36 @@ describe("Iris asks, and the User answers in words", () => {
     );
     // Four buttons: approve and decline each.
     expect(transfer.data.question.choices).toHaveLength(4);
-    // A bare yes doesn't say which: asked again, nothing sent.
+    // A yes the reading finds says no option: asked again, naming each,
+    // with the same buttons, and nothing sent.
     let from = net.seen.length;
-    const which = await say("yes");
-    expect(which.data.text).toBe(
-      `Which one do you want to approve: the $500.00 transfer at Harborline Bank or the ${total} change at Lantern Noodle Bar? You can say the company or the amount.`,
+    model.readings.push(() => readingAnswer({ answer: { unclear: true } }));
+    const which = await say("yes", MODEL);
+    const labels = (transfer.data.question.choices as Array<{ label: string }>)
+      .map((c) => `“${c.label}”`)
+      .join(", ")
+      .replace(/, (?=[^,]*$)/, " or ");
+    expect(which.data.text).toBe(`Which one do you mean: ${labels}?`);
+    expect(which.data.choices).toEqual(transfer.data.question.choices);
+    expect(since(from)).toEqual([]);
+    // "approve the Lantern one", read as approving Lantern's, one of
+    // the two the question named: asked about once more, alone, with its
+    // terms, and nothing is sent.
+    from = net.seen.length;
+    const alone = await answer(
+      "approve the Lantern one",
+      "approve",
+      "approve",
+      {
+        about: total,
+      },
+    );
+    expect(alone.data.text).toMatch(
+      /^Lantern Noodle Bar wants to change your order: .* Shall I approve it\?$/,
     );
     expect(since(from)).toEqual([]);
-    // "approve the Lantern one": Lantern's, sent as the card sends it.
-    from = net.seen.length;
-    const approved = await say("approve the Lantern one");
+    // A yes to that: sent as the card sends it.
+    const approved = await answer("yes", "approve");
     expect(approved.status).toBe(200);
     expect(approved.data.text).toBe(
       `Done. You approved the ${total} change at Lantern Noodle Bar, and it has been carried out. The $500.00 transfer at Harborline Bank is still waiting for you. Shall I approve that one too?`,
@@ -412,9 +497,9 @@ describe("Iris asks, and the User answers in words", () => {
       state: "succeeded",
       approvedBy: { approver: "user" },
     });
-    // "no" declines the transfer: nothing is sent to the bank.
+    // "no", read as declining the transfer: nothing is sent to the bank.
     from = net.seen.length;
-    const declined = await say("no");
+    const declined = await answer("no", "decline");
     expect(declined.data.text).toBe(
       "Declined. I sent no approval to Harborline Bank, and nothing was done.",
     );
@@ -442,7 +527,7 @@ describe("Iris asks, and the User answers in words", () => {
       const from = net.seen.length;
       const done =
         how === "typed"
-          ? await say("yes")
+          ? await approveTyped()
           : await post(act, "/api/account", {
               action: "approve",
               company: bank,
@@ -484,27 +569,24 @@ describe("Iris asks, and the User answers in words", () => {
   it("reads the answer before any model, which never approves", async () => {
     await say("Transfer $25 from checking to savings.");
     const before = model.asked;
+    const reads = model.read;
     const from = net.seen.length;
-    const approved = await say("ok, go ahead", {
-      provider: "openai-compatible",
-      apiKey: "sk-test-not-used",
-    });
+    const approved = await approveTyped("ok, go ahead");
     expect(approved.status).toBe(200);
-    expect(approved.data.text).toBe(
-      "Done. You approved the $25.00 transfer at Harborline Bank, and it has been carried out.",
+    expect(approved.data.text).toMatch(
+      /^Done\. You approved the \$25\.00 transfer at Harborline Bank, and it has been carried out\./,
     );
-    // No model answered or chose anything: the message's reading was
-    // asked once, failed here, and could never approve in any case.
+    // No model answered or chose anything: each typed answer's reading was
+    // asked once, and the agent's code approved, on the option it read.
     expect(model.asked).toBe(before);
-    expect(model.read).toBe(1);
+    expect(model.read).toBe(reads + approved.typed);
     expect(at(from, bank).some((r) => r.headers["poppy-approval"])).toBe(true);
     // Any other message is an ordinary turn, and the model gets it (here
     // the short call that chooses the Company, before Iris asks which).
     await say("Transfer $25 from checking to savings.");
-    const other = await say("what do you think about the weather?", {
-      provider: "openai-compatible",
-      apiKey: "sk-test-not-used",
-    });
+    // Read as answering nothing: the question goes, and the message goes on.
+    model.readings.push(() => readingAnswer());
+    const other = await say("what do you think about the weather?", MODEL);
     expect(other.data.text).toMatch(/^Is this for /);
     expect(model.asked).toBeGreaterThan(before);
     // The proposal still waits, and the question went with that message.
@@ -521,6 +603,9 @@ describe("Iris asks, and the User answers in words", () => {
   });
 
   it("asks before signing out, and signs out on yes", async () => {
+    // A minute on: the turns above, some asked twice, used the chat's
+    // budget for one.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61000 });
     const asked = await say("sign out of Harborline");
     expect(asked.data.text).toBe(
       "Sign out of Harborline Bank? That revokes the access you gave me there, and what I read with your account will be gone from here.",
@@ -529,7 +614,7 @@ describe("Iris asks, and the User answers in words", () => {
       { label: "Sign out of Harborline Bank", answer: { signout: bank } },
     ]);
     const from = net.seen.length;
-    const done = await say("yes");
+    const done = await answer("yes", "sign_out");
     expect(done.data.text).toBe(
       "Done, you're signed out of Harborline Bank. The access you gave me there is revoked, and what I read with your account is gone from here.",
     );
@@ -559,7 +644,7 @@ describe("Iris asks, and the User answers in words", () => {
     expect(turn.data.question?.text).toMatch(/Shall I approve it\?$/);
     vi.setSystemTime(Date.now() + 11 * 60000);
     const from = net.seen.length;
-    const late = await say("yes");
+    const late = await answer("yes", "approve");
     expect(late.data.text).toBe(
       "This proposal's terms have run out. Nothing was submitted. Ask for the change again to get fresh terms.",
     );

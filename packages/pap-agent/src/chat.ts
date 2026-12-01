@@ -21,6 +21,7 @@ import {
   answerQuestion,
   askAfter,
   asksAfter,
+  heldFor,
   readFirst,
   withoutModel,
 } from "./chat-answers";
@@ -40,7 +41,9 @@ import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
 import {
   answerLanguage,
+  askedKind,
   dropRequest,
+  messageKind,
   readingOf,
   companiesNow,
   turnAddressed,
@@ -53,13 +56,7 @@ import {
   newCompaniesUse,
   type CompaniesUse,
 } from "./companies-tool";
-import {
-  answerLabel,
-  answers,
-  typedAnswer,
-  type Choice,
-} from "./company-commands";
-import { connectCommand } from "./connect-command";
+import { answerLabel, answers, type Choice } from "./company-commands";
 import {
   companyRef,
   connectionAt,
@@ -74,11 +71,7 @@ import { publicMode, serving } from "./deployment";
 import { directState } from "./direct-state";
 import { admitFreeTurn, modelProvider, type FreeTurn } from "./free-model";
 import { keepLines } from "./inspector-log";
-import {
-  companyCatalog,
-  nameable,
-  type CatalogCompany,
-} from "./company-catalog";
+import { companyCatalog, type CatalogCompany } from "./company-catalog";
 import {
   hintFor,
   languageHint,
@@ -133,6 +126,7 @@ import {
   beginTurn,
   endTurn,
   forgetLostAccount,
+  noteKind,
   offerChoices,
   recordAsked,
   recordDirect,
@@ -446,21 +440,11 @@ async function reply(
     const open = run.asking;
     delete run.asking;
     scope.before = before(run);
-    // A message that needs no model: an answer to the agent's question,
-    // one of its commands or a scripted example (`withoutModel`). It runs
-    // as the demo does, and never waits for or mentions the browser check.
-    const typedOnly =
-      !direct &&
-      !pressed &&
-      withoutModel(run, request, open, catalog, (words) => {
-        if (run.removing && typedAnswer(words, run.removing)) return true;
-        if (body.companies !== true) return false;
-        const command = connectCommand(words, {
-          connected: run.connections.map((c) => nameable(c, catalog)),
-          catalog,
-        });
-        return !!command && (!("rest" in command) || !command.rest);
-      });
+    // A message that needs no model: one of demo mode's scripted examples,
+    // sent by its button (`withoutModel`). It runs as the demo does, and
+    // never waits for or mentions the browser check. Words the User types
+    // are always for the model, which reads them first.
+    const typedOnly = !direct && !pressed && withoutModel(request);
     // The free model past its checks and limits, or demo mode with Iris's
     // line about why, shown before the answer. Checked only after the
     // conversation's cheap pre-flight guards and only when the request
@@ -470,11 +454,25 @@ async function reply(
     // quota.
     let provider = request.provider;
     let modelConfig: HeldTurn["modelConfig"] = request.modelConfig;
+    let freeRefused = false;
+    // A decision's button that goes on with a typed message held for it.
+    const heldDecision =
+      !!pressed &&
+      ("approve" in pressed || "decline" in pressed || "signout" in pressed) &&
+      !!heldFor(run, open);
     const needsModel =
       !direct &&
       (pressed
         ? ("company" in pressed && !!run.waiting) ||
           ("together" in pressed && !!run.waiting) ||
+          // A decision that goes on with a typed message the question
+          // held (`heldFor`): the message is the model's to answer, past
+          // the free model's checks. Without them it waits unasked, and
+          // the decision itself is still made.
+          (("approve" in pressed ||
+            "decline" in pressed ||
+            "signout" in pressed) &&
+            !!heldFor(run, open)) ||
           // The request that waited for a sign-in, asked now.
           "resume" in pressed ||
           // The request that waited for Iris to connect its Company.
@@ -512,18 +510,21 @@ async function reply(
       );
       if ("notice" in admitted) {
         provider = "demo";
-        scope.did.before = admitted.notice;
+        // A decision's button needs no model: it is made all the same, and
+        // only the message that waited for it goes unasked, said so after
+        // the decision (`notAskedFree`). Any other turn says why first.
+        if (heldDecision) freeRefused = true;
+        else scope.did.before = admitted.notice;
       } else {
         free = admitted;
         modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
       }
     }
     // The User's typed words, read once by the selected model, past the
-    // free model's checks: their language, a command, an outcome, a thanks
-    // (`message-reading.ts`). Never for a button, a Direct Conversation or
-    // demo mode, nor on the free model for a message the agent's code
-    // answers with no model (`typedOnly`), which waits for no browser
-    // check. Started here and not waited for: the turn goes on, the
+    // free model's checks: their language, the answer to Iris's question,
+    // a command, an outcome, a thanks (`message-reading.ts`). Never for a
+    // button, a Direct Conversation or demo mode. Started here and not
+    // waited for: the turn goes on, the
     // routing question and the Company's discovery with it, and waits for
     // the reading only where it decides something.
     // A demo example's button sends the example's own words, which are
@@ -552,6 +553,7 @@ async function reply(
       typed: undefined,
       also: [],
       stream: input.stream,
+      ...(freeRefused ? { freeRefused: true as const } : {}),
     };
     heldTurn = turn;
     // What the turn's sentences are said in: the agent's own lines in the
@@ -559,6 +561,9 @@ async function reply(
     // it has come, which is before any of them.
     const languages = () =>
       input.stream?.language?.(languageOf(run), answerLanguage(turn));
+    // What the User's message is, for each line of theirs the turn keeps:
+    // a button's answer, or typed words, a request until the reading says.
+    noteKind(run, pressed ? "answer" : "request");
     if (reading) {
       let taken: Promise<Reading | null> | undefined;
       turn.read = () =>
@@ -569,6 +574,7 @@ async function reply(
           if (read?.language && read.language !== "other")
             run.language = read.language;
           turn.reading = read;
+          noteKind(run, messageKind(turn));
           languages();
           return read;
         }));
@@ -577,10 +583,12 @@ async function reply(
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
     if (answered && "reply" in answered) {
-      // Iris asking again whether to look at another Company too keeps
-      // the request that waits for the answer.
-      if (!(run.asking && "together" in run.asking)) dropRequest(run);
-      delete run.removing;
+      // Iris asking its question again, or asking again whether to look
+      // at another Company too, keeps what waits for the answer.
+      if (!turn.askedAgain) {
+        if (!(run.asking && "together" in run.asking)) dropRequest(run);
+        delete run.removing;
+      }
       return answered.reply;
     }
     if (answered) {
@@ -835,7 +843,7 @@ async function reply(
           scope.retry.asked,
           consent,
           false,
-          heldTurn?.catalog,
+          heldTurn ? askedKind(heldTurn) : "request",
         );
     }
     // Proposals the turn brought before it failed are shown and asked
@@ -944,7 +952,7 @@ function readTyped(
   catalog: readonly CatalogCompany[],
   model: Pick<HeldTurn, "provider" | "modelConfig">,
 ) {
-  const { input, ids } = readingInput(run, open, catalog);
+  const { input, ids, options } = readingInput(run, open, catalog);
   return {
     answer: readMessage(
       (question) =>
@@ -957,6 +965,8 @@ function readTyped(
       written,
       input,
       ids,
+      READING_ASK.timeout,
+      options,
     ),
     listed: ids.size > 0,
   };

@@ -1,17 +1,28 @@
 /**
  * The agent asks, and the User can answer in words. Everything that waits
  * for the person (a proposal to approve, a sign-in, a request to go on
- * with after it, a Company's invitation, a message to try again) becomes
- * a question of the agent's own in the conversation, with its buttons as
- * quick replies, and the User's next message can answer it.
+ * with after it, a Company's invitation, which Company a request is for,
+ * a message to try again) becomes a question of the agent's own in the
+ * conversation, with its buttons as quick replies, and the User's next
+ * message can answer it.
  *
- * The answer is read here, by fixed rules (`typed-answers.ts`), from the
- * User's own words and nothing else: never Company content, a tool's
- * result or a model's answer, and never a button's label. It is bound to
- * the question asked (`Run.asking`), at the revision it named, and only
- * the next message can answer it: any other drops the question, and the
- * proposal goes on waiting. This runs before any model is asked, and no
- * model ever sees an approval as something it can do.
+ * A typed answer is read by the conversation's model, in the reading of
+ * the User's message (`message-reading.ts`): which of the question's
+ * options it picks, by the agent's own ids, and what else it asks for.
+ * The agent's code then guards what it does with it, by structure alone:
+ * only the User's own typed message counts, never Company content, a
+ * tool's result, a model's answer or a button's label; only an option of
+ * the question that is open, which only the next message can answer; a
+ * proposal only at the revision the question named; a decisive option
+ * only with the User's own words for it (`because`), never from a message
+ * that asks ("?"), and never with anything else to do besides: the rest
+ * is asked, and the question again after it. A proposal that is one of
+ * several the question named is asked about alone before words decide
+ * it. When the reading can't be taken, nothing is decided: a question
+ * about an approval, a sign-out or a removal is asked again, with its
+ * buttons, and the message waits to go on once it is answered.
+ * With no model (demo mode), nothing typed is read: a question is
+ * answered by its buttons.
  *
  * A decision goes through the account route's own handler (`actOn`), the
  * same one the card's button reaches: the same approver, the same check
@@ -26,9 +37,16 @@
 import { hasNeed, takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
 import type { ChatRequest } from "./chat-body";
-import { holdRequest, ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
-import { answeredWith, pointsAt, type Nameable } from "./company-names";
+import {
+  askedKind,
+  holdRequest,
+  ownAnswer,
+  readingOf,
+  type HeldTurn,
+} from "./chat-turn";
+import { pointsAt, type Nameable } from "./company-names";
 import { choice } from "./company-commands";
+import { connectCommand } from "./connect-command";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
@@ -36,20 +54,28 @@ import { forgetAtOnce } from "./forget-tool";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
+import {
+  asks,
+  DECISIVE,
+  openQuestion,
+  type OpenQuestion,
+  type Option,
+} from "./message-reading";
 import type { Connection, Operation, Run } from "./runtime";
 import { pointsBack } from "./routing";
+import { spokenText } from "./spoken";
 import { recordAsked, recordOwn } from "./transcript";
-import { SAYS_CONNECT, SAYS_YES, yesOrNo } from "./typed-answers";
 import type { Caller, Reply } from "./web";
 import {
+  approvalAgain,
   askApproval,
+  askDecline,
+  askedReply,
   askWithdrawal,
   decide,
   endedAsking,
   keepWaiting,
   keyOf,
-  onDecision,
-  typedDecision,
   waitingProposals,
   type Before,
 } from "./chat-decisions";
@@ -59,7 +85,6 @@ import {
   invitation,
   offered,
   pairExample,
-  PERSONA,
   quoted,
   resume,
   saidNoTo,
@@ -73,6 +98,7 @@ import { accountWords, openSignIn, signOut } from "./chat-sign-in";
 /**
  * What the agent asks once a turn has answered, if anything waits for the
  * User: a proposal the turn brought (with any that waited already), else
+ * terms the User approved while asking for more (`HeldTurn.reask`), else
  * a sign-in or the change permission the turn stopped for, else a
  * Company's invitation to talk directly. `at` are the turn's Companies,
  * with the lines each wrote, the one it ended at last. The question is
@@ -101,6 +127,15 @@ export function askAfter(
       catalog,
     );
   if (withdraw[0]) return askWithdrawal(run, withdraw[0], catalog);
+  if (turn.reask?.length) {
+    const language = languageOf(run);
+    const again = approvalAgain(turn, turn.reask, undefined, (what) =>
+      say(language, "notApprovedYet", { what }),
+    );
+    if (again) return again;
+  }
+  const later = askedLater(turn);
+  if (later) return later;
   // What only the User can do at a Company, whichever tool learned of it
   // (`account-needs.ts`): the last Company the turn was at first.
   const needs = at.map(({ connection }) => ({
@@ -109,7 +144,16 @@ export function askAfter(
   }));
   for (const { connection, need } of needs.reverse()) {
     if (!need) continue;
-    const question = askNeed(run, connection, need, catalog, turn.asked);
+    const question = askNeed(
+      run,
+      connection,
+      need,
+      catalog,
+      turn.asked,
+      undefined,
+      undefined,
+      askedKind(turn),
+    );
     if (question) return question;
   }
   for (const { connection } of [...at].reverse()) {
@@ -146,8 +190,8 @@ export function askAfter(
 
 /**
  * Whether `askAfter` would find something to ask, without asking it: new
- * terms, terms to withdraw, a need at one of the Companies, or a fresh
- * invitation. The question it asks is one of these.
+ * terms, terms to withdraw or to ask about again, a need at one of the
+ * Companies, or a fresh invitation. The question it asks is one of these.
  */
 export function asksAfter(
   turn: HeldTurn,
@@ -155,11 +199,22 @@ export function asksAfter(
   at: ReadonlyArray<{ connection: Connection }>,
   withdraw: ReadonlyArray<unknown> = [],
 ) {
-  const fresh = waitingProposals(turn.conversation).some(
+  const waiting = waitingProposals(turn.conversation);
+  const fresh = waiting.some(
     ({ connection, op }) => !was.proposals.has(keyOf(connection, op)),
+  );
+  const again = waiting.some(({ connection, op }) =>
+    turn.reask?.some(
+      (ref) =>
+        originOf({ url: ref.company }) === originOf(connection) &&
+        ref.proposal === op.operation_id &&
+        ref.revision === op.revision,
+    ),
   );
   return (
     fresh ||
+    again ||
+    (!!turn.askLater && stillAsks(turn.conversation, turn.askLater.question)) ||
     withdraw.length > 0 ||
     at.some(({ connection }) => hasNeed(connection)) ||
     at.some(
@@ -191,16 +246,35 @@ export async function answerQuestion(
   }
   // What the User said: their words, or the label of the button.
   const said = message;
+  // A message of theirs that waited for this answer (`heldFor`): the turn
+  // goes on with it once the answer is carried out.
+  const held = heldFor(run, open);
   if (pressed) {
     if ("approve" in pressed)
-      return decide(turn, caller, pressed.approve, "approve", said);
+      return decide(
+        turn,
+        caller,
+        pressed.approve,
+        "approve",
+        said,
+        false,
+        held,
+      );
     if ("decline" in pressed)
-      return decide(turn, caller, pressed.decline, "decline", said);
+      return decide(
+        turn,
+        caller,
+        pressed.decline,
+        "decline",
+        said,
+        false,
+        held,
+      );
     if ("wait" in pressed) return keepWaiting(turn, caller, pressed.wait, said);
     if ("signin" in pressed)
       return openSignIn(turn, caller, pressed.signin, said);
     if ("signout" in pressed)
-      return signOut(turn, caller, pressed.signout, said);
+      return signOut(turn, caller, pressed.signout, said, held);
     if ("resume" in pressed) return resume(turn, request, pressed.resume);
     if ("invitation" in pressed)
       return invitation(
@@ -231,27 +305,25 @@ export async function answerQuestion(
     return undefined;
   }
   // Words typed while a question of Iris's is open are its answer first,
-  // in the language the reading finds: it is waited for here. A message
-  // with no question open waits for it only where Iris answers it herself.
-  if (open) await readingOf(turn);
+  // as the reading finds it: it is waited for here.
+  const asked = openQuestion(run, open);
+  // Whether a model reads the words: never in demo mode.
+  const reads = !!turn.read || turn.reading !== undefined;
+  if (asked && reads) {
+    await readingOf(turn);
+    const answered = await answerOpen(turn, request, asked, caller, said);
+    if (answered) return answered.answered;
+  }
   // "sign out of Harborline", "request change permission", "dame acceso":
-  // asked first, whatever question is open, unless the words are a yes to
-  // the sign-in it asks about.
-  if (
-    body.companies === true &&
-    !(
-      open &&
-      "signin" in open &&
-      yesOrNo(written, SAYS_YES.signin, [], PERSONA)
-    )
-  ) {
+  // one of the agent's own commands, typed.
+  if (body.companies === true) {
     const command = accountCommand(
       written,
       run.connections.map((c) => nameable(c, turn.catalog)),
     );
     if (command) await readingOf(turn);
     // "request change permission" while the agent asks for just that, at
-    // that Company: an answer to its question, as a yes is.
+    // that Company: an answer to its question, as its button is.
     if (
       command &&
       open &&
@@ -267,29 +339,49 @@ export async function answerQuestion(
       return accountWords(turn, command, said);
     }
   }
-  const answered = await answerOpen(turn, request, open, caller, said);
-  if (answered || turn.asked !== message) return answered;
-  // A decision in so many words on a proposal that waits, with no
-  // question about it open, or a bare yes after words that asked
-  // nothing: read the same way, before any model. An approval read so is
-  // only asked about, once, naming the terms (`onDecision`).
-  const read = typedDecision(run, undefined, written, turn.catalog);
-  if (read) {
+  // No model reads the words (demo mode): a question is answered by its
+  // buttons, shown again. One of the demo's examples, or of the agent's
+  // own commands, goes on as one.
+  if (asked && !reads && !commandOrExample(turn, request)) {
+    const again = askAgain(turn, asked, said, (choices) =>
+      choices.length ? say(languageOf(run), "typedInDemo") : undefined,
+    );
+    if (again) return again;
+  }
+  dropResume(run, open);
+  // With no question open: what the reading finds the words decide on a
+  // proposal that waits, only ever asked about.
+  if (!asked && reads && waitingProposals(run).length) {
     await readingOf(turn);
-    return onDecision(turn, caller, read, said);
+    const decided = unasked(turn, written, said);
+    if (decided) return decided.answered;
   }
   // Anything else goes on, and the reading with it: what it decides is
   // decided before any Company is asked (`readFirst`).
   return undefined;
 }
 
+/** Whether typed words are one of the demo's examples, or of the agent's commands. */
+function commandOrExample(turn: HeldTurn, request: ChatRequest) {
+  const { written, body } = request;
+  if (demoExamplesFor(written).length) return true;
+  if (body.companies !== true) return false;
+  const connected = turn.conversation.connections.map((c) =>
+    nameable(c, turn.catalog),
+  );
+  return (
+    !!accountCommand(written, connected) ||
+    !!connectCommand(written, { connected, catalog: turn.catalog })
+  );
+}
+
 /**
- * What the reading of the User's message decides before the turn asks
- * anything of a Company or a model: with no question of Iris's open, Iris
- * forgets the conversation at once when it asks that, or answers a
- * message that only acknowledges or thanks. Once per turn, and after the
- * routing question, which runs while the reading does: a forget may leave
- * that question's answer unused. Nothing for a turn with no reading.
+ * What the reading decides before the turn asks anything of a Company or
+ * a model: with no question of Iris's open, Iris forgets the conversation
+ * at once when it asks that, or answers a message that only acknowledges
+ * or thanks. Once per turn, and after the routing question, which runs
+ * while the reading does: a forget may leave that question's answer
+ * unused. Nothing for a turn with no reading.
  */
 export function readFirst(turn: HeldTurn): Promise<Reply | undefined> {
   return (turn.first ??= (async () => {
@@ -330,142 +422,424 @@ function acknowledged(
   if (endedAsking(run)) return undefined;
   return read;
 }
+/**
+ * The last thing Iris said, when it is a question with buttons: the open
+ * question's own words and buttons, with the Company and accounts it was
+ * kept with.
+ */
+function lastQuestion(run: Run) {
+  const last = [...(run.transcript ?? [])]
+    .reverse()
+    .find((entry) => entry.role === "assistant");
+  return last?.choices?.length ? last : undefined;
+}
 
-/** The User's words as an answer to the agent's open question, if they are one. */
+/**
+ * The User's typed message that waits for the answer to this question: a
+ * reading of it that couldn't be taken asked the question again first
+ * (`askAgain`, `holdRequest`). Only an approval's or a sign-out's: a
+ * removal's waits as its `rest`.
+ */
+export function heldFor(run: Run, open: Asking | undefined) {
+  return open &&
+    ("approve" in open || "correction" in open || "signout" in open) &&
+    run.waitingTyped &&
+    run.waiting
+    ? run.waiting
+    : undefined;
+}
+
+/**
+ * Iris asks its open question again, with the same buttons: the question
+ * stays open, and what it waits on stays with it (`HeldTurn.askedAgain`).
+ * Nothing is decided. `words` says why, from the buttons and the
+ * question's words; nothing when the question has no buttons, or `words`
+ * gives none.
+ */
+function askAgain(
+  turn: HeldTurn,
+  asked: Exclude<OpenQuestion, { none: true }>,
+  said: string,
+  words: (labels: string[], question: string) => string | undefined,
+): Answered {
+  const run = turn.conversation;
+  const last = lastQuestion(run);
+  const choices = last?.choices ?? [];
+  const text = last
+    ? words(
+        choices.map((c) => c.label),
+        last.again ?? last.content,
+      )
+    : undefined;
+  if (!last || !text) return undefined;
+  if ("asking" in asked) run.asking = asked.asking;
+  else run.removing = asked.removing;
+  turn.askedAgain = true;
+  recordAsked(
+    run,
+    last.company ? { url: last.company } : undefined,
+    last.accounts ?? [],
+    { said, text, choices, again: last.again ?? last.content },
+  );
+  return { reply: ownAnswer(turn, text, choices) };
+}
+
+/**
+ * Whether a question kept to ask again after the turn (`askLater`) still
+ * asks about something: each Company it names is still connected, and
+ * signed in for a sign-out.
+ */
+function stillAsks(run: Run, question: Exclude<OpenQuestion, { none: true }>) {
+  const origins =
+    "removing" in question
+      ? question.removing.remove
+      : "signout" in question.asking
+        ? question.asking.signout
+        : [];
+  return origins.every((origin) => {
+    const connection = connectionAt(run, origin);
+    return (
+      !!connection && ("removing" in question || !!connection.accountToken)
+    );
+  });
+}
+
+/**
+ * Keeps the open question to ask again once the turn has answered the
+ * rest of the message (`HeldTurn.askLater`): a sign-out or a removal the
+ * words picked while asking for more. Nothing is done meanwhile.
+ */
+function askLater(
+  turn: HeldTurn,
+  question: Exclude<OpenQuestion, { none: true }>,
+  besides: string,
+  said: string,
+) {
+  const entry = lastQuestion(turn.conversation);
+  if (entry) turn.askLater = { question, entry };
+  turn.asked = besides;
+  turn.typed = said;
+  return { answered: undefined };
+}
+
+/** The question kept to ask again after the turn, asked: its words and buttons. */
+function askedLater(turn: HeldTurn): Question | undefined {
+  const later = turn.askLater;
+  const run = turn.conversation;
+  if (!later || !stillAsks(run, later.question)) return undefined;
+  const { question, entry } = later;
+  if ("asking" in question) run.asking = question.asking;
+  else run.removing = question.removing;
+  const asked = {
+    text: entry.again ?? entry.content,
+    spoken:
+      (!entry.again && entry.spoken) ||
+      spokenText(entry.again ?? entry.content, languageOf(run)),
+    choices: entry.choices ?? [],
+  };
+  recordAsked(
+    run,
+    entry.company ? { url: entry.company } : undefined,
+    entry.accounts ?? [],
+    asked,
+  );
+  return asked;
+}
+
+/**
+ * The User's words as an answer to the agent's open question, as the
+ * reading found it: `{ answered }` when they answer it, the turn's own
+ * answer or none to go on with; nothing when they don't, and the message
+ * goes on as one.
+ */
 async function answerOpen(
   turn: HeldTurn,
   request: ChatRequest,
-  open: Asking | undefined,
+  asked: Exclude<OpenQuestion, { none: true }>,
   caller: Caller,
   said: string,
-): Promise<Answered> {
-  const { conversation: run } = turn;
-  const { written, body } = request;
-  if (open && "approve" in open) {
-    const read = typedDecision(run, open, written, turn.catalog);
-    return read ? onDecision(turn, caller, read, said) : undefined;
+): Promise<{ answered: Answered } | undefined> {
+  const { conversation: run, reading } = turn;
+  const { written } = request;
+  const open = "asking" in asked ? asked.asking : undefined;
+  const answer = reading?.answer;
+  const language = languageOf(run);
+  // Asked again, with the same buttons, when the words can't be read as
+  // an answer to what can't be undone: an approval, a sign-out or a
+  // removal. The message waits for the answer, and goes on after it. Any
+  // other question gives way to the message.
+  if (!reading || (answer && "invalid" in answer)) {
+    const decisive = !open || "approve" in open || "signout" in open;
+    const again = decisive
+      ? askAgain(turn, asked, said, (_, question) =>
+          say(language, "couldntRead", { question }),
+        )
+      : undefined;
+    if (again) {
+      // Every message that waits, the earlier first: none is dropped, so
+      // Iris can keep her word to go on with them.
+      const kept = (earlier: string | undefined) =>
+        (earlier ? `${earlier}\n${written}` : written).slice(0, 4000);
+      if (open) holdRequest(run, kept(heldFor(run, open)), true);
+      else
+        run.removing = {
+          ...run.removing!,
+          rest: kept(run.removing!.rest),
+        };
+      return { answered: again };
+    }
+    if (open && "together" in open) return together(turn, open, written, said);
+    return undefined;
   }
-  if (open && "correction" in open) {
-    // A plain yes or no: "approve" would answer the proposal, not this.
-    const answer = yesOrNo(written);
-    const { approve: ref, rest } = open.correction;
-    if (answer === "yes")
-      return decide(turn, caller, ref, "decline", said, true, rest);
-    if (answer !== "no") return undefined;
-    return keepWaiting(turn, caller, ref, said);
+  if (!answer) {
+    if (open && "together" in open) return together(turn, open, written, said);
+    return undefined;
   }
-  if (open && "signin" in open) {
-    const answer = yesOrNo(written, SAYS_YES.signin, [], PERSONA);
-    if (answer === "yes") return openSignIn(turn, caller, open.signin, said);
-    if (answer === "no") {
-      const connection = connectionAt(run, open.signin.company);
-      const waited = connection?.resume?.asked;
-      if (connection) delete connection.resume;
-      const name = nameFor(run, originOf({ url: open.signin.company }));
-      const words = { name, waited: waited ? quoted(waited) : undefined };
-      return says(
-        turn,
-        connection,
-        open.signin.access === "read"
-          ? say(languageOf(run), "stayedSignedOut", words)
-          : say(languageOf(run), "accessUnchanged", words),
-        said,
-      );
+  // An answer that doesn't say which: asked again, naming each option.
+  if ("unclear" in answer) {
+    const again = askAgain(turn, asked, said, (options) =>
+      options.length ? say(language, "whichOption", { options }) : undefined,
+    );
+    return again ? { answered: again } : undefined;
+  }
+  const option = answer.option;
+  const besides = reading.besides ?? undefined;
+  // A question never decides ("approve it?"): the User is asking. An
+  // approval asked so is asked about again once the message is answered,
+  // so nothing can pass for it meanwhile.
+  if (DECISIVE.has(option.means) && asks(written)) {
+    if (option.means === "approve" && option.proposal) {
+      turn.reask = [option.proposal];
+      return { answered: undefined };
     }
     return undefined;
   }
-  if (open && "signout" in open) {
-    const answer = yesOrNo(written, SAYS_YES.signout);
-    const companies = open.signout.flatMap((origin) => {
-      const c = connectionAt(run, origin);
-      return c ? [c] : [];
-    });
-    if (answer === "yes" && companies.length === 1)
-      return signOut(turn, caller, originOf(companies[0]!), said);
-    if (answer === "no")
-      return says(
-        turn,
-        undefined,
-        say(languageOf(run), "stayedSignedIn", {
-          names: companies.map(companyName),
-        }),
-        said,
+  // A sign-out or a removal that asks for more besides is not done: the
+  // rest is asked, and the question again after it.
+  if (besides && (option.means === "sign_out" || option.means === "remove"))
+    return askLater(turn, asked, besides, said);
+  if (!open) return { answered: removal(turn, option) };
+  return answerWith(turn, request, open, option, caller, said);
+}
+
+/** The removal Iris asked about, answered as its button does (`chooseCompany`). */
+function removal(turn: HeldTurn, option: Option): Answered {
+  const companies = option.companies ?? [];
+  turn.removal =
+    option.means === "remove" ? { remove: companies } : { keep: companies };
+  return undefined;
+}
+
+/** What the option the User's words picked does, for the question open. */
+async function answerWith(
+  turn: HeldTurn,
+  request: ChatRequest,
+  open: Asking,
+  option: Option,
+  caller: Caller,
+  said: string,
+): Promise<{ answered: Answered }> {
+  const run = turn.conversation;
+  const language = languageOf(run);
+  const besides = turn.reading?.besides ?? undefined;
+  const held = heldFor(run, open);
+  const { means, proposal } = option;
+  const company = option.companies?.[0];
+  const done = (answered: Answered) => ({ answered });
+  if ("approve" in open && proposal) {
+    if (means === "approve" && besides) {
+      // Approved while asking for more: nothing is approved, the rest is
+      // asked, and the terms are asked about again after its answer.
+      turn.reask = [proposal];
+      turn.asked = besides;
+      turn.typed = said;
+      return done(undefined);
+    }
+    // One of several the question named: never decided on words alone.
+    // It is asked about once more, alone, its terms shown, and a message
+    // that waited goes on waiting.
+    const several = open.approve.length > 1;
+    if (several && held) turn.askedAgain = true;
+    if (means === "approve") {
+      if (several) {
+        const question = approvalAgain(turn, [proposal], said);
+        return done(question ? askedReply(turn, question) : undefined);
+      }
+      return done(
+        await decide(turn, caller, proposal, "approve", said, true, held),
       );
-    const picked = answeredWith(
-      written,
-      companies.map((c) => nameable(c, turn.catalog)),
+    }
+    if (besides || several)
+      return done(askDecline(turn, proposal, said, besides));
+    return done(
+      await decide(turn, caller, proposal, "decline", said, true, held),
     );
-    if (companies.length > 1 && picked.length === 1)
-      return signOut(turn, caller, originOf(picked[0]!), said);
-    return undefined;
   }
-  if (open && "resume" in open) {
-    const answer = yesOrNo(written, SAYS_YES.resume);
-    if (answer === "yes") return resume(turn, request, open.resume);
+  if ("correction" in open && proposal) {
+    if (means === "decline") {
+      // The words said now, else those the question was asked for.
+      const rest = besides ?? open.correction.rest ?? held;
+      return done(
+        await decide(turn, caller, proposal, "decline", said, true, rest),
+      );
+    }
+    return done(await keepWaiting(turn, caller, proposal, said));
+  }
+  if ("signin" in open) {
+    if (means === "sign_in")
+      return done(await openSignIn(turn, caller, open.signin, said));
+    const connection = connectionAt(run, open.signin.company);
+    const waited = connection?.resume?.asked;
+    if (connection) delete connection.resume;
+    const name = nameFor(run, originOf({ url: open.signin.company }));
+    const words = { name, waited: waited ? quoted(waited) : undefined };
+    return done(
+      says(
+        turn,
+        connection,
+        open.signin.access === "read"
+          ? say(language, "stayedSignedOut", words)
+          : say(language, "accessUnchanged", words),
+        said,
+      ),
+    );
+  }
+  if ("signout" in open) {
+    if (means === "sign_out" && company)
+      return done(await signOut(turn, caller, company, said, held));
+    const names = open.signout.flatMap((origin) => {
+      const c = connectionAt(run, origin);
+      return c ? [companyName(c)] : [];
+    });
+    return done(
+      says(turn, undefined, say(language, "stayedSignedIn", { names }), said),
+    );
+  }
+  if ("resume" in open) {
+    if (means === "resume") return done(resume(turn, request, open.resume));
     const connection = connectionAt(run, open.resume);
     const waited = connection?.resume?.asked;
     if (connection) delete connection.resume;
-    if (answer === "no")
-      return says(
+    return done(
+      says(
         turn,
         undefined,
-        say(languageOf(run), "didntResume", {
+        say(language, "didntResume", {
           name: nameFor(run, originOf({ url: open.resume })),
           waited: waited ? quoted(waited) : undefined,
         }),
         said,
-      );
-    return undefined;
+      ),
+    );
   }
-  if (open && "invitation" in open) {
-    const answer = yesOrNo(written, SAYS_YES.invitation);
-    if (answer) return invitation(turn, open.invitation, answer === "yes");
-    return undefined;
+  if ("invitation" in open)
+    return done(
+      invitation(turn, open.invitation, means === "accept_invitation"),
+    );
+  if ("retry" in open) {
+    // The request that failed, asked again.
+    turn.asked = open.retry.asked;
+    turn.typed = said;
+    const at = open.retry.company;
+    if (at && connectionAt(run, at) && !pairExample(turn.asked))
+      request.body.company = at;
+    return done(undefined);
   }
-  if (open && "together" in open) {
-    // "sí": there too; "no": only where the model chose. A reply that
-    // needs what the question offered is asked it again; any other words
-    // drop the question, and the request with it (`chooseCompany`).
-    const answer = yesOrNo(written);
-    if (answer === "yes")
-      turn.together = [...open.together.also, open.together.at];
-    if (answer === "no") {
-      turn.together = [open.together.at];
-      saidNoTo(run, open.together.also);
+  if ("connect" in open) {
+    if (means === "connect") {
+      offered(turn, open.connect);
+      return done(undefined);
     }
-    if (!answer) return askTogetherAgain(turn, open.together, written, said);
-    return undefined;
-  }
-  if (open && "connect" in open) {
-    const answer = yesOrNo(written, SAYS_CONNECT);
-    if (answer === "yes") offered(turn, open.connect);
     // "No" to one that isn't connected: nothing is connected, and said so.
-    if (answer === "no" && !connectionAt(run, open.connect.company))
-      return says(
+    if (connectionAt(run, open.connect.company)) return done(undefined);
+    return done(
+      says(
         turn,
         undefined,
         [
-          say(languageOf(run), "notConnectedThen", {
-            names: [open.connect.name],
-          }),
-          ...(open.connect.asked ? [say(languageOf(run), "restDropped")] : []),
+          say(language, "notConnectedThen", { names: [open.connect.name] }),
+          ...(open.connect.asked ? [say(language, "restDropped")] : []),
         ].join(" "),
         said,
-      );
-    return undefined;
+      ),
+    );
   }
-  if (open && "retry" in open) {
-    // "Try again", as the reading of the User's words found it: the
-    // request that failed is asked again.
-    if (turn.reading?.command !== "try_again") return undefined;
-    turn.asked = open.retry.asked;
+  if ("together" in open) {
+    // There too, or only where the model chose.
+    if (means === "look_there_too")
+      turn.together = [...open.together.also, open.together.at];
+    else {
+      turn.together = [open.together.at];
+      saidNoTo(run, open.together.also);
+    }
+    return done(undefined);
+  }
+  // Which Company the request that waits is for: as that one's button.
+  if (company) turn.picked = company;
+  return done(undefined);
+}
+
+/**
+ * With no question open, what the reading finds the User's words decide
+ * on a proposal that waits: never acted on, only asked about once. An
+ * approval shows the terms, with their card, and asks (`approvalAgain`);
+ * one that asks for more besides, or asks whether to, asks that, then
+ * about the terms; a decline asks whether to decline them (`askDecline`);
+ * an approval that doesn't say which shows every one that waits. A yes or
+ * a no to the model's own last words is the model's to read.
+ */
+function unasked(
+  turn: HeldTurn,
+  written: string,
+  said: string,
+): { answered: Answered } | undefined {
+  const run = turn.conversation;
+  const answer = turn.reading?.answer;
+  if (!answer || "invalid" in answer) return undefined;
+  if ("unclear" in answer) {
+    if (endedAsking(run)) return undefined;
+    const all = waitingProposals(run).map(({ connection, op }) => ({
+      company: originOf(connection),
+      proposal: op.operation_id,
+      revision: op.revision,
+    }));
+    const question = approvalAgain(turn, all, said);
+    return question ? { answered: askedReply(turn, question) } : undefined;
+  }
+  const { means, proposal } = answer.option;
+  if (!proposal) return undefined;
+  const besides = turn.reading?.besides ?? undefined;
+  if (means === "approve" && asks(written)) {
+    turn.reask = [proposal];
+    return { answered: undefined };
+  }
+  if (asks(written)) return undefined;
+  if (means === "decline")
+    return { answered: askDecline(turn, proposal, said, besides) };
+  if (means !== "approve") return undefined;
+  if (besides) {
+    turn.reask = [proposal];
+    turn.asked = besides;
     turn.typed = said;
-    const company = open.retry.company;
-    if (company && connectionAt(run, company) && !pairExample(turn.asked))
-      body.company = company;
-    return undefined;
+    return { answered: undefined };
   }
-  return undefined;
+  const question = approvalAgain(turn, [proposal], said);
+  return question ? { answered: askedReply(turn, question) } : undefined;
+}
+
+/**
+ * Iris asked whether to look at another Company too, and the words picked
+ * neither: a reply that only goes on from the request is asked it again
+ * (`askTogetherAgain`); any other is a new request, and the question goes.
+ */
+function together(
+  turn: HeldTurn,
+  open: Extract<Asking, { together: unknown }>,
+  written: string,
+  said: string,
+): { answered: Answered } | undefined {
+  const again = askTogetherAgain(turn, open.together, written, said);
+  return again ? { answered: again } : undefined;
 }
 
 /**
@@ -529,18 +903,11 @@ function goesOnTogether(
 
 /**
  * Whether the message can be answered with no model: a button that does
- * something itself, an answer to the open question, one of the agent's
- * own commands, or one of demo mode's scripted examples, sent by its
- * button. Such a turn takes no free-model turn and waits for no browser
- * check.
+ * something itself, or one of demo mode's scripted examples, sent by its
+ * button. Words the User types are always the model's to read: such a
+ * turn takes no free-model turn and waits for no browser check.
  */
-export function withoutModel(
-  run: Run,
-  request: ChatRequest,
-  open: Asking | undefined,
-  catalog: readonly Nameable[],
-  commands: (message: string) => boolean,
-) {
+export function withoutModel(request: ChatRequest) {
   const { pressed, written } = request;
   if (pressed)
     return (
@@ -550,45 +917,5 @@ export function withoutModel(
     );
   // Only an example's button runs its script: the same words typed are
   // for the selected model.
-  if (request.example && demoExamplesFor(written).length) return true;
-  // One of the agent's own commands, whatever question is open.
-  if (
-    accountCommand(
-      written,
-      run.connections.map((c) => nameable(c, catalog)),
-    )
-  )
-    return true;
-  // A decision, unless the User asked for more besides: that goes on to
-  // the model once the decision is made.
-  const decided = (d: ReturnType<typeof typedDecision>) =>
-    !!d && !("decision" in d.read && d.read.rest);
-  if (open && "approve" in open)
-    return decided(typedDecision(run, open, written, catalog));
-  if (open && "correction" in open) return yesOrNo(written) === "no";
-  if (open && ("signin" in open || "signout" in open || "invitation" in open))
-    if (
-      yesOrNo(written, Object.values(SAYS_YES).flat(), [], {
-        persona: "signin" in open,
-      })
-    )
-      return true;
-  if (open && "resume" in open && yesOrNo(written) === "no") return true;
-  // Whether to look at another Company too, asked again (`askTogetherAgain`).
-  if (
-    open &&
-    "together" in open &&
-    !yesOrNo(written) &&
-    goesOnTogether(run, open.together, written, catalog)
-  )
-    return true;
-  // Whether to connect a Company that isn't connected: a no, or a yes with
-  // no request waiting, needs no model.
-  if (open && "connect" in open && !connectionAt(run, open.connect.company)) {
-    const answer = yesOrNo(written, SAYS_CONNECT);
-    if (answer === "no" || (answer === "yes" && !open.connect.asked))
-      return true;
-  }
-  if (decided(typedDecision(run, undefined, written, catalog))) return true;
-  return commands(written);
+  return request.example && demoExamplesFor(written).length > 0;
 }

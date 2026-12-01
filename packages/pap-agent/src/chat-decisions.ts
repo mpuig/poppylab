@@ -7,9 +7,7 @@
 import { actOn } from "./account";
 import {
   approvalQuestion,
-  named,
   proposalName,
-  whichQuestion,
   type ProposalRef,
 } from "./approval-question";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
@@ -24,23 +22,17 @@ import {
 } from "./connections";
 import { companiesView } from "./conversation-view";
 import { directState } from "./direct-state";
-import { nameable } from "./company-catalog";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
+import { lastAsked } from "./message-reading";
 import { spokenText } from "./spoken";
 import { operationAccounts } from "./operation-store";
 import { PROPOSED_THEN, stillWaitingRead } from "./operation-note";
 import type { Connection, Operation, Run } from "./runtime";
 import type { ShownOperation } from "./shown-operation";
 import { recordAsked, recordOutcome } from "./transcript";
-import { approvalUnasked, readApproval } from "./typed-answers";
 import type { Caller } from "./web";
-import {
-  quoted,
-  type Answered,
-  type Asking,
-  type Question,
-} from "./chat-questions";
+import { quoted, type Answered, type Question } from "./chat-questions";
 
 /** What a turn knew before it ran: its proposals, and its invitations. */
 export type Before = { proposals: Set<string>; invited: Set<string> };
@@ -287,198 +279,99 @@ export function askAboutBrought(
     : undefined;
 }
 
-/** The proposals a decision can be about, and their names to read it by. */
-function decisionTargets(
-  run: Run,
-  refs: readonly ProposalRef[],
-  catalog: readonly Nameable[],
-) {
-  return refs.map((ref) => {
-    const connection = connectionAt(run, ref.company);
-    const op = connection?.operations?.[ref.proposal];
-    const names = connection
-      ? (() => {
-          const n = nameable(connection, catalog);
-          return [n.name, n.alias ?? "", ...(n.words ?? [])].filter(Boolean);
-        })()
-      : [nameFor(run, originOf({ url: ref.company }))];
-    return {
-      ref,
-      connection,
-      op,
-      named: op ? named(op, names) : { names, noun: "change" },
-    };
-  });
-}
-
 /**
  * Whether the agent's last words asked the User something ("¿Te añado
  * una ración?"): a reply to them is the model's to read, which asked it.
  */
-export function endedAsking(run: Run) {
-  const last = [...(run.transcript ?? [])]
-    .reverse()
-    .find((entry) => entry.role === "assistant");
-  return !!last && /[?？¿]/.test(last.content);
+export const endedAsking = (run: Run) => lastAsked(run);
+
+/** A proposal that waits, at the revision a reference names. */
+function waitingAtRef(run: Run, ref: ProposalRef) {
+  const connection = connectionAt(run, ref.company);
+  const op = connection?.operations?.[ref.proposal];
+  return connection && op && live(op) && op.revision === ref.revision
+    ? { connection, op }
+    : undefined;
 }
 
 /**
- * The User's words as a decision on a proposal: on the ones the open
- * question named, or, with none open, on every one that waits, when the
- * words decide in so many words and point at one (`readApproval`), or
- * are a bare yes after words of the agent's that asked nothing
- * (`approvalUnasked`). With no question open, an approval is only ever
- * asked about (`onDecision`).
+ * The User approved a proposal with no question about it open, while
+ * asking for more besides, or as one of several a question named: nothing
+ * is approved. Its terms are shown, with its card, and asked about once,
+ * alone (`lead` before them); only a yes to that
+ * question approves (Operations v3 §5: an approval is of the terms
+ * shown). Nothing when it no longer waits at that revision.
  */
-export function typedDecision(
-  run: Run,
-  open: Extract<Asking, { approve: unknown }> | undefined,
-  written: string,
-  catalog: readonly Nameable[],
-) {
-  const refs =
-    open?.approve ??
-    waitingProposals(run).map(({ connection, op }) => refOf(connection, op));
-  if (!refs.length) return undefined;
-  const targets = decisionTargets(run, refs, catalog);
-  const named = targets.map((t) => t.named);
-  const which = open ? !!open.which : refs.length > 1;
-  const read =
-    readApproval(written, named, which, { unasked: !open }) ??
-    (open || endedAsking(run)
-      ? undefined
-      : approvalUnasked(written, named, which));
-  return read ? { read, targets, refs, unasked: !open } : undefined;
-}
-
-/** What a decision read from the User's words does. */
-export async function onDecision(
+export function approvalAgain(
   turn: HeldTurn,
-  caller: Caller,
-  {
-    read,
-    targets,
-    refs,
-    unasked,
-  }: NonNullable<ReturnType<typeof typedDecision>>,
-  said: string,
-): Promise<Answered> {
+  refs: readonly ProposalRef[],
+  said?: string,
+  lead?: (what: string) => string,
+): Question | undefined {
   const run = turn.conversation;
-  // An approval with no question open: the agent's last words didn't put
-  // these terms to the User, or the User spoke of something since ("solo
-  // dos piezas"), so a yes may not be to them. They are shown now, with
-  // their card, and asked about once; nothing is approved until a yes to
-  // that question (Operations v3 §5: an approval is of the terms shown).
-  const target = "decision" in read ? targets[read.picked] : undefined;
-  if (
-    unasked &&
-    target?.connection &&
-    target.op &&
-    "decision" in read &&
-    read.decision === "approve"
-  ) {
-    const { connection, op } = target;
-    const question = askApproval(
-      run,
-      [{ connection, op }],
-      waitingProposals(run).filter((w) => w.op !== op),
-      turn.catalog,
-      said,
-    )!;
-    return {
-      reply: ownAnswer(turn, question.text, question.choices, {
-        spoken: question.spoken,
-        proposals: question.proposals,
-      }),
-    };
-  }
-  const listedOnes = targets.flatMap((a) =>
-    a.connection && a.op ? [{ connection: a.connection, op: a.op }] : [],
-  );
-  // An approval with no question open that doesn't say which: every one
-  // that waits is shown again, terms and card, and asked about, so the
-  // reference that picks one answers a question that showed its terms.
-  if (
-    unasked &&
-    "unclear" in read &&
-    read.unclear === "approve" &&
-    listedOnes.length
-  ) {
-    const question = askApproval(run, listedOnes, [], turn.catalog, said)!;
-    return {
-      reply: ownAnswer(turn, question.text, question.choices, {
-        spoken: question.spoken,
-        proposals: question.proposals,
-      }),
-    };
-  }
-  if ("unclear" in read) {
-    // An answer, but not which: asked again, naming each.
-    const again = whichQuestion(
-      listedOnes.map(({ connection, op }) => ({
-        op,
-        company: companyName(connection),
-      })),
-      read.unclear,
-      languageOf(run),
-    );
-    const question = {
-      ...again,
-      choices: decisionChoices(run, listedOnes, turn.catalog),
-    };
-    run.asking = { approve: [...refs], which: true };
-    recordAsked(
-      run,
-      listedOnes[0]?.connection,
-      [
-        ...new Set(
-          listedOnes.flatMap(({ connection, op }) =>
-            accountsOf(connection, op),
-          ),
-        ),
-      ],
-      { said, ...question },
-    );
-    return {
-      reply: ownAnswer(turn, question.text, question.choices, {
-        spoken: question.spoken,
-      }),
-    };
-  }
-  if ("unsure" in read) {
-    // A pause, or a no run into a request: asked once, never guessed.
-    const { ref, connection, op } = targets[read.picked]!;
-    const name = connection
-      ? companyName(connection)
-      : nameFor(run, originOf({ url: ref.company }));
-    const language = languageOf(run);
-    const what = op
-      ? proposalName(op, name, language)
-      : say(language, "proposalAt", { name });
-    const text = say(language, "correctionAsk", { what, request: read.rest });
-    run.asking = { correction: { approve: ref, rest: read.rest } };
-    recordAsked(
-      run,
-      connection,
-      connection && op ? accountsOf(connection, op) : [],
-      {
-        said,
-        text,
-      },
-    );
-    return { reply: ownAnswer(turn, text) };
-  }
-  return decide(
-    turn,
-    caller,
-    targets[read.picked]!.ref,
-    read.decision,
+  const asked = refs.flatMap((ref) => waitingAtRef(run, ref) ?? []);
+  if (!asked.length) return undefined;
+  const first = asked[0]!;
+  // Only these: a yes to the question approves the one it names, once
+  // its terms are shown, and never one of several.
+  return askApproval(
+    run,
+    asked,
+    [],
+    turn.catalog,
     said,
-    true,
-    read.rest,
+    lead?.(
+      proposalName(first.op, companyName(first.connection), languageOf(run)),
+    ),
   );
 }
 
+/**
+ * Asks once whether to decline a proposal the User's words decline when
+ * Iris didn't ask about it, or decline while asking for something else
+ * (`rest`): a choice to decline it and one to leave it waiting. A yes
+ * declines it, as the User's own decline, and goes on with `rest`.
+ */
+export function askDecline(
+  turn: HeldTurn,
+  ref: ProposalRef,
+  said: string,
+  rest?: string,
+): Answered {
+  const run = turn.conversation;
+  const connection = connectionAt(run, ref.company);
+  const op = connection?.operations?.[ref.proposal];
+  const name = connection
+    ? companyName(connection)
+    : nameFor(run, originOf({ url: ref.company }));
+  const language = languageOf(run);
+  const what = op
+    ? proposalName(op, name, language)
+    : say(language, "proposalAt", { name });
+  const text = rest
+    ? say(language, "correctionAsk", { what, request: rest })
+    : say(language, "declineAsk", { what });
+  const choices = [
+    choice(run, { decline: ref }, turn.catalog),
+    choice(run, { wait: ref }, turn.catalog),
+  ];
+  run.asking = { correction: { approve: ref, ...(rest ? { rest } : {}) } };
+  recordAsked(
+    run,
+    connection,
+    connection && op ? accountsOf(connection, op) : [],
+    { said, text, choices },
+  );
+  return { reply: ownAnswer(turn, text, choices) };
+}
+
+/** A question asked as a turn's own answer, with its cards. */
+export const askedReply = (turn: HeldTurn, question: Question): Answered => ({
+  reply: ownAnswer(turn, question.text, question.choices, {
+    spoken: question.spoken,
+    ...(question.proposals?.length ? { proposals: question.proposals } : {}),
+  }),
+});
 /**
  * The User's decision on one proposal, at the revision the question
  * named: through the account route's own handler, as the card's button.
@@ -493,8 +386,9 @@ export async function decide(
   typed = false,
   /**
    * What the User asked for besides, after declining ("no, only this
-   * week"): once the proposal no longer waits, the turn goes on with it,
-   * as a new request, after the agent's line about the decline.
+   * week"), or a message of theirs that waited for this answer: once the
+   * proposal is declined or done, the turn goes on with it, as a new
+   * request, after the agent's line about the decision.
    */
   then?: string,
 ): Promise<Answered> {
@@ -529,21 +423,25 @@ export async function decide(
     turn.typed = null;
     return undefined;
   };
-  const record = (text: string, extra: Record<string, unknown> = {}) => {
-    if (then && decision === "decline") return goOn(text);
-    recordAsked(run, connection, accounts, { said, text });
-    return { reply: ownAnswer(turn, text, [], extra) };
-  };
-  if (!connection || !op)
-    return record(say(language, "proposalGone", { what, ...done }));
+  // The rest goes on only with a model to ask it: with none this turn
+  // (demo mode, or the free model's check or limits not passed), it is
+  // said not to have been asked.
+  const goes = !!then && turn.provider !== "demo";
   // What the User asked for besides, when it can't go on now: said, so
   // it is never dropped without a word.
   const notAsked = then
-    ? ` ${say(language, "restNotAsked", { request: quoted(then) })}`
+    ? ` ${say(language, turn.freeRefused ? "notAskedFree" : "restNotAsked", { request: quoted(then) })}`
     : "";
+  const record = (text: string, extra: Record<string, unknown> = {}) => {
+    if (goes && decision === "decline") return goOn(text);
+    recordAsked(run, connection, accounts, { said, text: text + notAsked });
+    return { reply: ownAnswer(turn, text + notAsked, [], extra) };
+  };
+  if (!connection || !op)
+    return record(say(language, "proposalGone", { what, ...done }));
   // Terms other than the ones asked about: never approved for the User.
   if (op.revision !== ref.revision) {
-    const changed = `${say(language, "termsChanged", { name, ...done })}${notAsked}`;
+    const changed = say(language, "termsChanged", { name, ...done });
     if (live(op)) {
       const question = askApproval(
         run,
@@ -551,7 +449,7 @@ export async function decide(
         waitingProposals(run).filter((w) => w.op !== op),
         turn.catalog,
         said,
-        changed,
+        changed + notAsked,
       )!;
       return {
         reply: ownAnswer(turn, question.text, question.choices, {
@@ -618,7 +516,7 @@ export async function decide(
       waitingProposals(run).filter((w) => w.op !== next),
       turn.catalog,
       said,
-      text,
+      text + notAsked,
     )!;
     return {
       reply: ownAnswer(turn, question.text, question.choices, {
@@ -634,8 +532,19 @@ export async function decide(
     recordAsked(run, connection, accounts, { said, text: text + notAsked });
     return { reply: ownAnswer(turn, text + notAsked, [], extra) };
   }
-  if (then && now.state === "declined") return goOn(text, trace);
-  return remaining(turn, connection, accounts, said, text, extra, op);
+  if (goes && (now.state === "declined" || now.state === "succeeded"))
+    return goOn(text, trace);
+  // Its outcome unknown, the approval refused, or no model to ask it: the
+  // message that waited is said not to have been asked.
+  return remaining(
+    turn,
+    connection,
+    accounts,
+    said,
+    text + notAsked,
+    extra,
+    op,
+  );
 }
 
 /** After one decision: what else the question named and still waits. */

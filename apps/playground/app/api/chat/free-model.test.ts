@@ -42,6 +42,7 @@ import {
   READING_INTRO,
   readingAnswer,
 } from "@poppy-lab/pap-agent/testing";
+import { createIdentity } from "@poppy-lab/pap-client";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import {
   addNeurons,
@@ -280,15 +281,18 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
     expect(binding.run).not.toHaveBeenCalled();
   });
 
-  it("a command or a scripted example without a token: no browser check, and no word of one", async () => {
-    // Iris's own command needs no model: it is never held for the check.
+  it("a typed command waits for the check like any typed words; a scripted example's button needs none, and says nothing of it", async () => {
+    // Typed words are the model's to read first, a command too: without
+    // a token, the turn runs in demo mode, which still carries it out.
     discover.mockResolvedValueOnce(
       discovered("http://noodles.localhost:4200", "Lantern Noodle Bar"),
     );
     const command = await say("connect with Lantern");
     expect(command.status).toBe(200);
-    expect(command.answer.before).toBeUndefined();
-    expect(command.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
+    expect(command.answer.before).toBe(
+      `The browser check for the free model hadn't finished, ${demo}. Send it again in a moment.`,
+    );
+    expect(command.answer.text).toMatch(/I've connected Lantern Noodle Bar\./);
     // A scripted example's button runs it as the demo runs it, saying
     // nothing of it.
     const example = await say("What are your products?", undefined, true);
@@ -296,6 +300,100 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
     expect(example.answer.text).not.toContain("browser check");
     expect(siteverify).not.toHaveBeenCalled();
     expect(binding.run).not.toHaveBeenCalled();
+  });
+
+  describe("a button that answers a question a held message waits for", () => {
+    const ref = { company: shop, proposal: "op_1", revision: "r1" };
+    /**
+     * Iris asked about a change, the reading of the next message gave no
+     * answer, and the message waits for the question's answer (`holdRequest`).
+     */
+    async function held() {
+      const connection = connected(
+        shop,
+        "Juniper Market",
+        "poppy:read poppy:write",
+      );
+      connection.dpop = (await createIdentity()).privateKey;
+      connection.operations = {
+        op_1: {
+          operation_id: "op_1",
+          revision: "r1",
+          state: "proposed",
+          expires_at: new Date(Date.now() + 600000).toISOString(),
+          terms: { total_cents: 450, currency: "USD" },
+          request: { url: `${shop}/api/account/basket/items`, body: {} },
+        },
+      };
+      await conversation({
+        connections: [connection],
+        asking: { approve: [ref] },
+        waiting: "What do you sell?",
+        waitingTyped: true,
+        transcript: [
+          {
+            role: "assistant",
+            content: "Juniper Market wants to add oranges. Shall I approve it?",
+            choices: [
+              {
+                label: "Approve the change at Juniper Market",
+                answer: { approve: ref },
+              },
+            ],
+          },
+        ],
+      });
+    }
+    const approve = async (turnstile?: string) => {
+      const response = await POST(
+        new Request("http://localhost:3000/api/chat", {
+          method: "POST",
+          headers: {
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+            "X-Poppy-Conversation": id,
+          },
+          body: JSON.stringify({
+            answer: { approve: ref },
+            provider: "free",
+            apiKey: "",
+            companies: true,
+            ...(turnstile ? { turnstile } : {}),
+          }),
+        }),
+      );
+      return { status: response.status, answer: await response.json() };
+    };
+    const approvals = () =>
+      transport.mock.calls.filter(([, init]) =>
+        JSON.stringify(init ?? {}).includes("Poppy-Approval"),
+      );
+
+    it("passes the check and the limits, approves, and goes on with the message on the free model", async () => {
+      await held();
+      const turn = await approve("good");
+      expect(turn.status).toBe(200);
+      expect(approvals()).toHaveLength(1);
+      expect(siteverify).toHaveBeenCalledTimes(1);
+      expect(turn.answer.before).toMatch(/approved/);
+      expect(turn.answer.text).toBe("Juniper sells apples.");
+      expect(turn.answer.mode).toBe("free");
+    });
+
+    it("still approves when the check doesn't pass, then says the message wasn't asked, and never to press again", async () => {
+      await held();
+      const turn = await approve();
+      expect(turn.status).toBe(200);
+      expect(approvals()).toHaveLength(1);
+      expect(binding.run).not.toHaveBeenCalled();
+      // The approval first, then the message that waited.
+      expect(turn.answer.text).toMatch(
+        /^Done\. You approved .* The free model couldn't take “What do you sell” just now, so I haven't asked it: type it again when you want it\.$/,
+      );
+      // No line before it that says to send the button again.
+      expect(turn.answer.before).toBeUndefined();
+      expect(JSON.stringify(turn.answer)).not.toMatch(/Send it again/);
+    });
   });
 
   it("a scripted example typed is the User's own words, for the free model", async () => {

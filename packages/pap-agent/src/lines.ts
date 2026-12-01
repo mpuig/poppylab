@@ -455,6 +455,21 @@ export const LINES = {
     fr: (p) =>
       `Je n'ai pas encore demandé ${q("fr", p.request)} : redites-le-moi une fois ceci réglé.`,
   }),
+  /**
+   * A message that waited for a decision, unasked because the free model
+   * didn't take the turn: the decision was made, and the message is the
+   * User's to type again. Never a word of pressing anything again.
+   */
+  notAskedFree: line<{ request: string }>({
+    en: (p) =>
+      `The free model couldn't take ${q("en", p.request)} just now, so I haven't asked it: type it again when you want it.`,
+    es: (p) =>
+      `El modelo gratuito no ha podido atender ${q("es", p.request)} ahora mismo, así que no lo he preguntado: escríbelo otra vez cuando quieras.`,
+    ca: (p) =>
+      `El model gratuït no ha pogut atendre ${q("ca", p.request)} ara mateix, així que no ho he preguntat: torna-ho a escriure quan vulguis.`,
+    fr: (p) =>
+      `Le modèle gratuit n'a pas pu traiter ${q("fr", p.request)} pour l'instant, donc je ne l'ai pas demandé : retapez-le quand vous voulez.`,
+  }),
   withdrawAsk: line<{ what: string }>({
     en: (p) =>
       `I haven't withdrawn anything. Shall I withdraw ${p.what}, which is still waiting for your approval?`,
@@ -464,6 +479,75 @@ export const LINES = {
       `No he retirat res. Retiro ${p.what}, que encara espera la teva aprovació?`,
     fr: (p) =>
       `Je n'ai rien retiré. Je retire ${p.what}, qui attend toujours votre approbation ?`,
+  }),
+  declineAsk: line<{ what: string }>({
+    en: (p) =>
+      `I haven't declined anything yet. Shall I decline ${p.what}, which is still waiting for your approval?`,
+    es: (p) =>
+      `Aún no he rechazado nada. ¿Rechazo ${p.what}, que sigue esperando tu aprobación?`,
+    ca: (p) =>
+      `Encara no he rebutjat res. Rebutjo ${p.what}, que encara espera la teva aprovació?`,
+    fr: (p) =>
+      `Je n'ai encore rien refusé. Je refuse ${p.what}, qui attend toujours votre approbation ?`,
+  }),
+  notApprovedYet: line<{ what: string }>({
+    en: (p) => `I haven't approved ${p.what} yet.`,
+    es: (p) => `Aún no he aprobado ${p.what}.`,
+    ca: (p) => `Encara no he aprovat ${p.what}.`,
+    fr: (p) => `Je n'ai pas encore approuvé ${p.what}.`,
+  }),
+  /**
+   * The reading of the User's words gave no answer that could be taken:
+   * nothing was done, the message waits for the question's answer, and
+   * the question is asked again.
+   */
+  couldntRead: line<{ question: string }>({
+    en: (p) =>
+      `I couldn't read that just now, so I've done nothing yet. I'll go on with your message once this is answered. ${p.question}`,
+    es: (p) =>
+      `No he podido leerlo ahora mismo, así que aún no he hecho nada. Seguiré con tu mensaje cuando respondas a esto. ${p.question}`,
+    ca: (p) =>
+      `No ho he pogut llegir ara mateix, així que encara no he fet res. Continuaré amb el teu missatge quan responguis això. ${p.question}`,
+    fr: (p) =>
+      `Je n'ai pas pu le lire tout de suite, donc je n'ai encore rien fait. Je reprendrai votre message une fois ceci répondu. ${p.question}`,
+  }),
+  /** Demo mode reads no words: a question is answered by its choices. */
+  typedInDemo: line({
+    en: () =>
+      "Demo mode reads no typed answers, so I've done nothing. Choose one of the answers offered here.",
+    es: () =>
+      "El modo demo no lee respuestas escritas, así que no he hecho nada. Elige una de las respuestas que te ofrezco.",
+    ca: () =>
+      "El mode demo no llegeix respostes escrites, així que no he fet res. Tria una de les respostes que t'ofereixo.",
+    fr: () =>
+      "Le mode démo ne lit pas les réponses écrites, donc je n'ai rien fait. Choisissez l'une des réponses proposées.",
+  }),
+  /** An answer that didn't say which: each option, as it is offered. */
+  whichOption: line<{ options: readonly string[] }>({
+    en: (p) =>
+      `Which one do you mean: ${list(
+        "en",
+        p.options.map((o) => q("en", o)),
+        "or",
+      )}?`,
+    es: (p) =>
+      `¿Cuál quieres decir: ${list(
+        "es",
+        p.options.map((o) => q("es", o)),
+        "or",
+      )}?`,
+    ca: (p) =>
+      `Quina vols dir: ${list(
+        "ca",
+        p.options.map((o) => q("ca", o)),
+        "or",
+      )}?`,
+    fr: (p) =>
+      `Laquelle voulez-vous dire : ${list(
+        "fr",
+        p.options.map((o) => q("fr", o)),
+        "or",
+      )} ?`,
   }),
   waitButton: line({
     en: () => "Leave it waiting",
@@ -1409,12 +1493,6 @@ export const LINES = {
       "Ja no hi ha cap petició esperant que triïs empresa. La pots tornar a escriure?",
     fr: () =>
       "Plus aucune demande n'attend le choix d'une entreprise. Pouvez-vous la retaper ?",
-  }),
-  whichIsItFor: line<Names>({
-    en: (p) => `Which one is this for: ${list("en", p.names, "or")}?`,
-    es: (p) => `¿Para cuál es: ${list("es", p.names, "or")}?`,
-    ca: (p) => `Per a quina és: ${list("ca", p.names, "or")}?`,
-    fr: (p) => `C'est pour laquelle : ${list("fr", p.names, "or")} ?`,
   }),
   isItFor: line<Names & { why: "none" | "both" | "each" }>({
     en: (p) =>

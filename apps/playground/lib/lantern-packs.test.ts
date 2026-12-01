@@ -126,7 +126,11 @@ import { POST as discover } from "../app/api/discover/route";
 import { POST as act } from "../app/api/account/route";
 import { GET as callback } from "../app/api/account/callback/route";
 import { POST as chat } from "../app/api/chat/route";
-import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
+import {
+  answering,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import type { Operation } from "@poppy-lab/pap-agent/runtime";
 
 const agent = "http://localhost:3000";
@@ -209,6 +213,17 @@ const change = async (tools: Tools, input: Record<string, unknown>) => {
 };
 const proposed = (data: { operations?: Operation[] }) =>
   (data.operations ?? []).filter((o) => o.state === "proposed");
+/** "no", typed, read as the decline option of Iris's question. */
+const declines = () => {
+  read.mockImplementationOnce(async (_provider, question) =>
+    answering(question, "decline", "no"),
+  );
+  return post(chat, "/api/chat", {
+    message: "no",
+    provider: "ollama",
+    companies: true,
+  });
+};
 
 describe("a count of a dish sold in packs", () => {
   // The User writes in Spanish, as the reading of each message finds.
@@ -291,12 +306,10 @@ describe("a count of a dish sold in packs", () => {
       /^Lantern Noodle Bar quiere cambiar tu pedido: añadir 2 × Pork gyoza \(6\), y la franja de entrega del viernes a las 18:30 al sábado a las 12:30\./,
     );
     expect(proposed(turn.data)).toHaveLength(1);
-    // "no" declines it, by Iris's own rules, before the next request.
-    const no = await post(chat, "/api/chat", {
-      message: "no",
-      provider: "ollama",
-      companies: true,
-    });
+    // "no", read as the decline option, declines it before the next
+    // request.
+    const no = await declines();
+    expect(no.data.text).toMatch(/^Rechazado\./);
     expect(proposed(no.data)).toEqual([]);
   });
 
@@ -311,11 +324,7 @@ describe("a count of a dish sold in packs", () => {
     expect(pieces.data.question.text).toMatch(
       /^Lantern Noodle Bar quiere cambiar tu pedido: añadir 2 × Vegetable gyoza \(6\)\./,
     );
-    await post(chat, "/api/chat", {
-      message: "no",
-      provider: "ollama",
-      companies: true,
-    });
+    expect((await declines()).data.text).toMatch(/^Rechazado\./);
     net.sent.length = 0;
     const odd = await say("solo dos piezas de cerdo", async (tools) => {
       await change(tools, {

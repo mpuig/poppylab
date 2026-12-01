@@ -75,7 +75,11 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   proposalsAllowed: () => true,
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
-import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
+import {
+  answering,
+  READING_INTRO,
+  readingAnswer,
+} from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { acquireRun, releaseRun, seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
@@ -169,6 +173,18 @@ const say = (message: string) => post({ message });
 /** The reading of each message after this says it is in `language`. */
 const readsAs = (language: string, more: Record<string, unknown> = {}) =>
   read.mockResolvedValue(readingAnswer({ language, ...more }));
+/**
+ * The reading of the next message picks the open question's option that
+ * means `means`, `because` its words; the ones after read as before.
+ */
+const answers = (
+  means: Parameters<typeof answering>[1],
+  because: string,
+  more: Parameters<typeof answering>[3] = {},
+) =>
+  read.mockImplementationOnce(async (_provider, question) =>
+    answering(question, means, because, more),
+  );
 /** The model's next turn: it reads the basket and adds the oranges. */
 const addsOranges = (answer: string) =>
   model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
@@ -268,8 +284,10 @@ describe("the Juniper basket, signed in read only", () => {
     expect(shown.at(-1)).toMatchObject({ content: WRITE_ASK });
     expect(shown.at(-2)!.content).toContain("Ya tienes una bolsa");
 
-    // "sí": the consent starts, as the button's does, with the change
-    // permission, and the answer carries Juniper's page to open.
+    // "sí", read as the sign-in's option: the consent starts, as the
+    // button's does, with the change permission, and the answer carries
+    // Juniper's page to open.
+    answers("sign_in", "sí");
     const yes = await say("sí");
     expect(model).toHaveBeenCalledTimes(1);
     expect(yes.answer.text).toBe(
@@ -295,8 +313,10 @@ describe("the Juniper basket, signed in read only", () => {
       access: "write",
       scopes: ["poppy:write"],
     });
-    // "sí": the request that waited, and Juniper's proposal to approve.
+    // "sí", read as going on: the request that waited, and Juniper's
+    // proposal to approve.
     addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
+    answers("resume", "sí");
     const proposed = await say("sí");
     expect(proposed.status).toBe(200);
     expect(model).toHaveBeenCalledTimes(2);
@@ -429,7 +449,7 @@ const lastAsked = () =>
   );
 
 describe("the User's words about a proposal that waits", () => {
-  it("declines it on a decision in so many words, with no question open and no model", async () => {
+  it("asks once on a decline with no question open, and declines on its option, with no model", async () => {
     await conversation("poppy:read poppy:write");
     readsAs("es");
     addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
@@ -437,7 +457,22 @@ describe("the User's words about a proposal that waits", () => {
     // Another message: the question about it is no longer open.
     model.mockImplementationOnce(async () => "Tu cesta tiene naranjas.");
     await say("¿qué hay en mi cesta?");
-    const declined = await say("rechaza el cambio pendiente");
+    // A decline, as the reading finds it, with nothing asked: asked once.
+    answers("decline", "rechaza");
+    const asked = await say("rechaza el cambio pendiente");
+    expect(asked.answer.text).toMatch(
+      /^Aún no he rechazado nada\. ¿Rechazo .* Juniper Market, que sigue esperando tu aprobación\?$/,
+    );
+    expect(
+      (asked.answer as { choices?: Array<{ answer: object }> }).choices?.map(
+        (c) => Object.keys(c.answer)[0],
+      ),
+    ).toEqual(["decline", "wait"]);
+    expect((await stored()).connections[0]!.operations!.op_oranges!.state).toBe(
+      "proposed",
+    );
+    answers("decline", "sí");
+    const declined = await say("sí");
     expect(model).toHaveBeenCalledTimes(2);
     expect(declined.answer.text).toBe(
       "Rechazado. No he enviado ninguna aprobación a Juniper Market y no se ha hecho nada.",
@@ -446,17 +481,25 @@ describe("the User's words about a proposal that waits", () => {
     expect(run.connections[0]!.operations!.op_oranges!.state).toBe("declined");
   });
 
-  it("declines first on a no that asks for something else, and asks the model only the rest", async () => {
+  it("asks once on a no that asks for something else, then declines and asks the model only the rest", async () => {
     await conversation("poppy:read poppy:write");
     readsAs("es");
     addsOranges("Juniper Market tiene lista la bolsa de naranjas.");
     await say("añade una bolsa de naranjas");
+    // A decline with words besides: Iris asks whether it declines.
+    answers("decline", "no", {
+      besides: "solo esta semana, no cambies la cesta fija",
+    });
+    const unsure = await say("no, solo esta semana, no cambies la cesta fija");
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(unsure.answer.text).toBe(
+      "Entiendo que rechazas el cambio de $4.50 en Juniper Market y que quieres otra cosa: «solo esta semana, no cambies la cesta fija». ¿Es así?",
+    );
     model.mockImplementationOnce(
       async () => "Vale, no toco la cesta. ¿Qué quieres para esta semana?",
     );
-    const corrected = await say(
-      "no, solo esta semana, no cambies la cesta fija",
-    );
+    answers("decline", "sí");
+    const corrected = await say("sí");
     expect(model).toHaveBeenCalledTimes(2);
     expect(lastAsked()).toContain("solo esta semana, no cambies la cesta fija");
     expect(lastAsked()).not.toContain("no, solo");
@@ -515,11 +558,13 @@ describe("the request a sign-in waits for", () => {
       async () => "Necesito que inicies sesión. ¿Quieres hacerlo?",
     );
     await say("¿qué hay en mi cesta?");
-    // "sí": the model, now, asks for the sign-in with its tool.
+    // "sí", read as a yes to the model's own question: the model, now,
+    // asks for the sign-in with its tool.
     model.mockImplementationOnce(async (_p, _m, tools: Tools) => {
       await tools.ask_user_for_access!.execute({ need: "sign_in" });
       return "Inicia sesión en Juniper Market.";
     });
+    answers("yes", "sí");
     const asked = await say("sí");
     expect(asked.answer.question?.text).toContain("«¿qué hay en mi cesta?»");
     expect(asked.answer.question?.text).not.toContain("«sí»");

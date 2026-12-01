@@ -58,7 +58,7 @@ the conversation is how she would give it.
 
 The lab runs here in demo mode, which answers its guided examples without an
 AI model, so the answer is the company's data set out as plain lines. With a
-model connected Iris would answer in sentences. The requests to Lantern are
+model selected Iris would answer in sentences. The requests to Lantern are
 the same either way.
 
 <details>
@@ -240,9 +240,10 @@ in step 7, and they stay on Elena's screen until she decides.
 
 ### 9. Approve
 
-![The card now reads Approved by you, with Lantern's confirmation that the order was changed. Below it Elena's answer yes, and Iris: Done. You approved the 43 dollar change at Lantern Noodle Bar, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/changing-an-order/09-approved.webp "Lantern made the change when the approval arrived, and said so.")
+![The card now reads Approved by you, with Lantern's confirmation that the order was changed. Below it Elena's approval, given with Iris's button, and Iris: Done. You approved the 43 dollar change at Lantern Noodle Bar, and it has been carried out](../../../apps/playground/public/learn-media/how-it-works/changing-an-order/09-approved.webp "Lantern made the change when the approval arrived, and said so.")
 
-Elena presses Approve, or answers "yes" to Iris's question. Iris sends
+Elena presses Approve. With a model selected she could answer "yes" to
+Iris's question instead. Iris sends
 Lantern the same request again, this time with her approval attached. Lantern checks that the approval matches the
 terms it offered, makes the change and confirms it: the order is now for
 Sunday and costs 43 dollars. The card stays where the proposal arrived,
