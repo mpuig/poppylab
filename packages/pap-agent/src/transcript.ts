@@ -16,7 +16,7 @@ import {
   type FromCompany,
 } from "./connections";
 import { dropLines, keepSignedOutLines } from "./inspector-log";
-import { languageOf } from "./language";
+import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { keepUncertainOperations, operationAccounts } from "./operation-store";
 import { logEntry } from "./protocol-log";
@@ -74,9 +74,19 @@ export type TranscriptEntry = {
    * The words to say aloud, when they were made from facts the words
    * alone don't hold: a proposal's question, made from its terms
    * (`approval-question.ts`). Any other answer's are made from its words
-   * when it is read (`spokenText`).
+   * when it is read (`spokenText`), in `spokenIn`.
    */
   spoken?: string;
+  /**
+   * The language a model's answer is said in, kept with it: the one the
+   * reading of the User's message found for that turn (`answerLanguage`),
+   * since the conversation's language later says nothing of this
+   * answer's. `null` when none was found, and its amounts are said as
+   * written. Without it, an entry is said in the conversation's language.
+   * Only the language is kept, never the words, so the spoken form made
+   * again on a read is the one the turn's answer had, whatever its length.
+   */
+  spokenIn?: Language | null;
   /**
    * The proposals that arrived with this entry, each at the revision it
    * came with: Iris's question about new terms names them. The page shows
@@ -151,12 +161,10 @@ export type Shown = {
    */
   told?: string | undefined;
   /**
-   * A model's answer said aloud, in the language the reading of the
-   * User's message found for it (`answerLanguage`): kept, since the
-   * conversation's language later says nothing of the language this
-   * answer was in.
+   * The language a model's answer is said in (`TranscriptEntry.spokenIn`):
+   * `null` for amounts as written.
    */
-  spoken?: string | undefined;
+  spokenIn?: Language | null | undefined;
 };
 
 /**
@@ -436,6 +444,7 @@ function replacedBy(entry: TranscriptEntry): TranscriptEntry {
   const rest = withoutChoices(entry);
   delete rest.goOn;
   delete rest.spoken;
+  delete rest.spokenIn;
   return { ...rest, content: "", replaced: true };
 }
 
@@ -447,6 +456,7 @@ function noLongerAsked(
   const rest = withoutChoices(entry);
   delete rest.goOn;
   delete rest.spoken;
+  delete rest.spokenIn;
   return {
     ...rest,
     content: say(languageOf(run), "resumeNoLonger", {
@@ -786,7 +796,7 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
       : {}),
   ...(shown.data ? { data: shown.data } : {}),
   ...(shown.turn?.length ? { using: shown.turn.map(originOf) } : {}),
-  ...(shown.spoken !== undefined ? { spoken: shown.spoken } : {}),
+  ...(shown.spokenIn !== undefined ? { spokenIn: shown.spokenIn } : {}),
 });
 
 /**
@@ -905,7 +915,7 @@ export function recordOwnTurn(
   connection: Connection | undefined,
   said: string,
   answer: string,
-  shown: Pick<Shown, "context" | "typed" | "spoken"> = {},
+  shown: Pick<Shown, "context" | "typed" | "spokenIn"> = {},
 ) {
   const user = { role: "user" as const, content: said };
   const accounts = turnAccounts(
@@ -923,7 +933,7 @@ export function recordOwnTurn(
     {
       role: "assistant",
       content: answer,
-      ...(shown.spoken !== undefined ? { spoken: shown.spoken } : {}),
+      ...(shown.spokenIn !== undefined ? { spokenIn: shown.spokenIn } : {}),
     },
   );
   tell(run, undefined, accounts, user, { role: "assistant", content: answer });
@@ -1022,6 +1032,7 @@ export function settleQuestion(
     return false;
   const rest = withoutChoices({ ...last, content: said });
   delete rest.spoken;
+  delete rest.spokenIn;
   run.transcript = [...run.transcript!.slice(0, -1), clipped(rest)];
   delete run.asking;
   return true;

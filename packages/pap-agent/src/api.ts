@@ -23,7 +23,7 @@ import { overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
 import { spokenText } from "./spoken";
-import { languageOf, type Language } from "./language";
+import { isLanguage, languageOf, type Language } from "./language";
 import { notSaved } from "./run-size";
 import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
@@ -261,6 +261,8 @@ type PageEntry = {
   steps?: AgentStep[];
   data?: string;
   spoken?: string;
+  /** The language a model's answer is said in (`TranscriptEntry.spokenIn`). */
+  spokenIn?: Language | null;
   proposals?: ProposalRef[];
   goOn?: { auto?: true };
 };
@@ -300,7 +302,18 @@ export function messageOf(
     text: entry.content,
     // The agent's own words only: a Company's are never rewritten.
     ...(entry.role === "assistant"
-      ? { spoken: entry.spoken ?? spokenText(entry.content, language) }
+      ? {
+          spoken:
+            entry.spoken ??
+            spokenText(
+              entry.content,
+              entry.spokenIn === null
+                ? undefined
+                : isLanguage(entry.spokenIn)
+                  ? entry.spokenIn
+                  : language,
+            ),
+        }
       : {}),
     ...(entry.from ? { company: entry.from } : {}),
     ...(entry.using?.length ? { using: entry.using } : {}),
