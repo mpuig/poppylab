@@ -13,9 +13,11 @@ it("asks, on each home card, for something the keyless demo runs at that Company
 it("names the home's request across two Companies as the demo runs it", () => {
   expect(demoExamplesFor("Pay my Fernwick bill from checking.")).toEqual([
     {
+      id: "harborline.pay-fernwick-bill",
       company: "harborline",
       with: "fernwick",
       text: "Pay my Fernwick bill from checking.",
+      plan: { payBill: true },
     },
   ]);
 });

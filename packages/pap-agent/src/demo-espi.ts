@@ -1,10 +1,11 @@
 /**
- * Protocol demo (no model) with Use ESPI on: a request about electricity
- * usage or bills goes to the native ESPI-shaped tools (`poppylab.dev/espi`
- * v1) instead of the Company's own API. They exist only with Use ESPI on,
- * so the tools decide, never the Company's name. The demo invents no meter
- * id: it lists the meters the User shared, then reads each one's last seven
- * days or its bills. The tools have added the hourly intervals up already.
+ * Protocol demo (no model) with Use ESPI on: an example whose plan reads
+ * usage or bills (`espi` in `demo-examples.ts`) goes to the native
+ * ESPI-shaped tools (`poppylab.dev/espi` v1) instead of the Company's own
+ * API. They exist only with Use ESPI on, so the tools decide, never the
+ * Company's name. The demo invents no meter id: it lists the meters the
+ * User shared, then reads each one's last seven days or its bills. The
+ * tools have added the hourly intervals up already.
  */
 import { agentName } from "./agent";
 
@@ -17,32 +18,10 @@ const METERS = 3;
 /** Days of usage one demo answer reads: the week before today. */
 const DAYS = 7;
 
-/**
- * Bills, by word stem: bill, billed, factura, facturas, recibo; and money
- * paid ("pay", "paid", "pagué", "pagado"), which at a utility is what was
- * billed. Checked first, so "my last electricity bill" is a bill.
- */
-const BILLS = /\b(?:bill|factur|recibo|invoice|pay|paid|pag[aoóué])/;
-/**
- * Usage, by word stem: consumo, consumido, consumption; electricity,
- * eléctrico, electricidad; energy, energía; kWh; usage, use, used, uso; luz.
- * "Gastar" and "spend" are left out: "¿Cuánto gasté el mes pasado?" is as
- * likely a bill as a week's energy, so it falls through to the own API.
- */
-const USAGE =
-  /\b(?:consum|electri|eléctri|energ|usage|uses?\b|used\b|usos?\b|luz\b)|kwh/;
-
-/** Which read the message asks for, if the ESPI-shaped tools can answer it. */
-export function demoEspiRead(
-  message: string,
-  tools: EspiDemoTools,
-): EspiDemoRead | undefined {
-  if (!tools.espi_meters) return undefined;
-  const lowered = message.toLowerCase();
-  if (tools.espi_bills && BILLS.test(lowered)) return "bills";
-  if (tools.espi_usage && USAGE.test(lowered)) return "usage";
-  return undefined;
-}
+/** Whether the ESPI-shaped tools can do this read. */
+export const espiReads = (kind: EspiDemoRead, tools: EspiDemoTools) =>
+  !!tools.espi_meters &&
+  !!(kind === "usage" ? tools.espi_usage : tools.espi_bills);
 
 const refused = (value: unknown) =>
   !!value &&

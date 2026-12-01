@@ -256,6 +256,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { names: ["Lantern Noodle Bar"], did: "proposed" },
   ],
   noCompanyToAsk: [two, { names: [] }],
+  demoGuided: [{ none: false }, { none: true }],
   needsTwo: [
     {
       reads: "Fernwick Power & Light",

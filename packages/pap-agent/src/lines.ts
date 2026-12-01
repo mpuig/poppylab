@@ -1459,6 +1459,21 @@ export const LINES = {
     fr: (p) =>
       `Cette conversation n'a pas encore d'entreprise, je n'ai donc envoyé votre demande nulle part. Connectez-en une d'abord : ${p.names.length ? `dites le nom de ${list("fr", p.names, "or")}, ou donnez-moi l'adresse d'une autre entreprise` : "donnez-moi son adresse"}.`,
   }),
+  /**
+   * Demo mode's answer to a message that is none of its scripted
+   * examples, with the examples as buttons; `none` when no example is for
+   * a Company the deployment offers.
+   */
+  demoGuided: line<{ none: boolean }>({
+    en: (p) =>
+      `${p.none ? "Demo mode runs scripted examples, and none of them is for a company offered here." : "Demo mode runs these examples, without a model."} To ask anything in your own words, choose a model of your own.`,
+    es: (p) =>
+      `${p.none ? "El modo demo ejecuta ejemplos guiados, y ninguno es para una empresa de las que se ofrecen aquí." : "El modo demo ejecuta estos ejemplos, sin un modelo."} Para preguntar lo que quieras con tus propias palabras, elige un modelo propio.`,
+    ca: (p) =>
+      `${p.none ? "El mode demo executa exemples guiats, i cap no és per a una empresa de les que s'ofereixen aquí." : "El mode demo executa aquests exemples, sense cap model."} Per preguntar el que vulguis amb les teves paraules, tria un model propi.`,
+    fr: (p) =>
+      `${p.none ? "Le mode démo exécute des exemples guidés, et aucun n'est destiné à une entreprise proposée ici." : "Le mode démo exécute ces exemples, sans modèle."} Pour demander ce que vous voulez avec vos propres mots, choisissez votre propre modèle.`,
+  }),
   needsTwo: line<{
     reads: string;
     pays: string;

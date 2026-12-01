@@ -323,7 +323,7 @@
         ],
         "operationId": "sendMessage",
         "summary": "Send a message",
-        "description": "Submits a user message and runs one agent turn. If `company` is omitted in a multi-company conversation, the agent routes automatically or replies with disambiguation `choices`. A turn asks at most three Companies. When the model chose one and the request's words fit only another, the agent asks first whether to look there too (a `together` choice).",
+        "description": "Submits a user message and runs one agent turn. If `company` is omitted in a multi-company conversation, the agent routes automatically or replies with disambiguation `choices`. In demo mode only a scripted example's exact words run, and any other text gets the guided reply. A turn asks at most three Companies. When the model chose one and the request's words fit only another, the agent asks first whether to look there too (a `together` choice).",
         "parameters": [
           {
             "name": "id",
@@ -3011,7 +3011,12 @@
               "message": {
                 "type": "string",
                 "maxLength": 2000,
-                "description": "Sends a scripted prompt text as the user's turn."
+                "description": "Sends one of demo mode's scripted examples, by its exact words, as the user's turn: the guided reply's choices and a demo answer's follow-ups carry it, and the example's own plan runs. Words that are no example are refused (400)."
+              },
+              "company": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "Origin URL of the Company the example runs at: the one whose answer offered it. The words have to be that Company's example."
               }
             },
             "required": [
@@ -3826,7 +3831,7 @@
               "openai-compatible",
               "anthropic"
             ],
-            "description": "Model backend: `demo` (scripted examples, no LLM), `free` (deployment's Workers AI model), or bring-your-own-key (`openai-compatible`, `anthropic`)."
+            "description": "Model backend: `demo` (scripted examples only, no LLM: a message that has an example's exact words runs its plan, and any other text, whichever `company` is given, gets the agent's guided reply with the examples as `message` choices and is sent to no Company), `free` (deployment's Workers AI model), or bring-your-own-key (`openai-compatible`, `anthropic`)."
           },
           "apiKey": {
             "type": "string",

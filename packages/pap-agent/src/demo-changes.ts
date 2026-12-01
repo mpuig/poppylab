@@ -1,15 +1,19 @@
 /**
- * Protocol demo (no model): the changes it can propose at a Company other
- * than Juniper. A Company is recognised by its tools, never by its name:
+ * Protocol demo (no model): the changes its scripted examples prepare at a
+ * Company other than Juniper, each from its plan (`demo-examples.ts`):
  * scheduled orders (`change_order`), bank accounts (`transfer_between_accounts`,
  * `request_payment`) and flight bookings (`accept_upgrade`, `add_baggage`).
+ * No rule reads the User's words: the plan says what to ask for.
  *
  * The demo never invents an identifier. It reads the account first (orders,
- * accounts, recipients, trips) and builds the request from what it read; the
- * Company still answers `approval_required` and holds the change for the
- * User. When the message doesn't say enough, the demo asks instead of guessing.
+ * accounts, recipients, trips), checks what the plan names against it, and
+ * builds the request from what it read; the Company still answers
+ * `approval_required` and holds the change for the User. When the account
+ * doesn't have what the plan names, the demo says so instead of guessing,
+ * and offers the examples that fit as buttons.
  */
 import { agentName } from "./agent";
+import { demoExampleById, type DemoPlan } from "./demo-examples";
 import { HOLDING } from "./demo-text";
 
 type Tool = {
@@ -18,11 +22,15 @@ type Tool = {
   schema?: Record<string, unknown>;
 };
 export type DemoTools = Record<string, Tool | undefined>;
-export type DemoPlan =
+export type Prepared =
   /** The tool to call, its exact arguments, and how they were chosen. */
   | { call: string; args: Record<string, unknown>; because: string }
-  /** Not enough to go on: what to say instead. */
-  | { say: string };
+  /**
+   * Not what the account allows: what to say instead, and the examples to
+   * offer as buttons, by their IDs.
+   */
+  | { say: string; next?: string[] };
+type Plan<K extends string> = Extract<DemoPlan, Record<K, unknown>>;
 
 const list = (value: unknown, key: string): Array<Record<string, unknown>> => {
   const items = (value as Record<string, unknown> | undefined)?.[key];
@@ -58,297 +66,70 @@ const unsent = (error: string) =>
     : error === "sign_in_required"
       ? "you're not signed in"
       : `the answer was an error${/^[a-z_]{1,40}$/.test(error) ? ` (${error})` : ""}`;
-const words = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]+/g, " ")
-    .split(" ")
-    .filter((word) => word.length > 2);
+/** Names compared as their letters and digits, whatever the case. */
+const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 /**
- * The message as words in order. "18:30", "2.50" and "1,000" stay whole, so
- * a time or an amount is never read as a count.
+ * The examples among `ids` whose plan `fits` what the account has: the
+ * buttons an answer offers.
  */
-const tokens = (message: string) =>
-  message.toLowerCase().match(/[a-z0-9]+(?:[:.,]\d+)*|×/g) ?? [];
-const NUMBERS = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-];
-const numeral = (token?: string) =>
-  token === undefined
-    ? undefined
-    : /^\d+$/.test(token)
-      ? Number(token)
-      : NUMBERS.includes(token)
-        ? NUMBERS.indexOf(token)
-        : undefined;
-/** Words that may stand between a count and what it counts: "2 more of the…". */
-const BETWEEN = new Set([
-  "x",
-  "×",
-  "of",
-  "the",
-  "more",
-  "extra",
-  "additional",
-  "checked",
-  "portion",
-  "portions",
-  "serving",
-  "servings",
-]);
-/**
- * How many the User asked for of the thing named at `start`…`end` in `said`:
- * the number written right before it ("2 pork gyoza", "two more bags",
- * "3 x edamame") or right after it ("edamame x2"). Undefined when they wrote
- * none there: a number elsewhere in the message counts something else.
- */
-function howMany(said: string[], start: number, end: number) {
-  let before = start - 1;
-  while (before >= 0 && BETWEEN.has(said[before]!)) before--;
-  const written = numeral(said[before]);
-  if (written !== undefined) return written;
-  const after = said[end + 1];
-  const times = after?.match(/^x(\d+)$/)?.[1];
-  if (times) return Number(times);
-  return after === "x" || after === "×" ? numeral(said[end + 2]) : undefined;
-}
-/**
- * The flight a message names, judged against the flights that are `booked`
- * and never by its shape alone: "on 18", "to 118" and "my 13:10" look like
- * a flight number and are not one. A booked flight is named by its number as
- * people write it ("NA 118", "na118") or by its digits ("118", when only one
- * booked flight has them). `unknown` is a flight of a booked airline that
- * isn't booked ("NA 999"): named, but not the User's.
- */
-function flightNamed(message: string, booked: string[]) {
-  const lowered = message.toLowerCase();
-  // Not the tail of a word or number, nor the hour of a time or a decimal.
-  const ends = String.raw`(?![a-z0-9]|[:.,]\d)`;
-  const parts = booked.flatMap((number) => {
-    const match = number.toLowerCase().match(/^([a-z0-9]{2,3}?)\s?(\d{1,4})$/);
-    return match ? [{ number, code: match[1]!, digits: match[2]! }] : [];
+const offered = (
+  ids: readonly string[] | undefined,
+  fits: (plan: DemoPlan) => boolean,
+) =>
+  (ids ?? []).filter((id) => {
+    const plan = demoExampleById(id)?.plan;
+    return !!plan && fits(plan);
   });
-  const whole = parts.find(({ code, digits }) =>
-    new RegExp(String.raw`(?<![a-z0-9])${code}\s?${digits}${ends}`).test(
-      lowered,
-    ),
-  );
-  if (whole) return { booked: whole.number };
-  const bare = parts.filter(
-    ({ digits }) =>
-      digits.length > 2 &&
-      new RegExp(String.raw`(?<![a-z0-9:.,$])${digits}${ends}`).test(lowered),
-  );
-  if (new Set(bare.map(({ number }) => number)).size === 1)
-    return { booked: bare[0]!.number };
-  for (const code of new Set(parts.map((part) => part.code))) {
-    const other = lowered.match(
-      new RegExp(String.raw`(?<![a-z0-9])${code}\s?(\d{1,4})${ends}`),
-    );
-    if (other) return { unknown: `${code.toUpperCase()} ${other[1]}` };
-  }
-  return {};
-}
-
-/**
- * Names the User mentioned among `items`: a word only that item has, or
- * every word of its name ("vegetable gyoza" beside "pork gyoza"). Each comes
- * with the words of its name (`own`) and those no other item shares (`unique`).
- */
-function mentioned<T extends Record<string, unknown>>(
-  message: string,
-  items: T[],
-  nameOf: (item: T) => string,
-) {
-  const said = new Set(words(message));
-  const names = items.map((item) => words(nameOf(item)));
-  return items
-    .map((item, index) => {
-      const own = names[index]!;
-      const unique = own.filter(
-        (word) =>
-          !names.some((other, i) => i !== index && other.includes(word)),
-      );
-      return { item, own, unique };
-    })
-    .filter(
-      ({ own, unique }) =>
-        own.length > 0 &&
-        (unique.some((word) => said.has(word)) ||
-          own.every((word) => said.has(word))),
-    );
-}
-/**
- * Where in `said` an item is named: the first run of its own words that has
- * one only it has, or all of them. "Gyoza" in "pork gyoza" is not where
- * "vegetable gyoza" is named.
- */
-function namedAt(
-  said: string[],
-  { own, unique }: { own: string[]; unique: string[] },
-) {
-  for (let start = 0; start < said.length; start++) {
-    if (!own.includes(said[start]!)) continue;
-    let end = start;
-    while (end + 1 < said.length && own.includes(said[end + 1]!)) end++;
-    const run = said.slice(start, end + 1);
-    if (
-      unique.some((word) => run.includes(word)) ||
-      own.every((word) => run.includes(word))
-    )
-      return { start, end };
-    start = end;
-  }
-  return undefined;
-}
-
-const DAYS = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-];
-/** The weekdays a message names, in the order it names them. */
-const daysIn = (message: string) =>
-  DAYS.map((name) => ({ name, at: message.indexOf(name) }))
-    .filter((day) => day.at >= 0)
-    .sort((a, b) => a.at - b.at);
-/**
- * The day an order should move to. "From Friday to Sunday" names two days:
- * the one after "from" and the one the order is on now are where it is, not
- * where it goes. Of the rest, the destination follows the last " to ";
- * without one, it is the last day named.
- */
-function destinationDay(
-  message: string,
-  days: ReturnType<typeof daysIn>,
-  current: string,
-) {
-  const origin = message.match(
-    /\bfrom\s+(?:(?:this|next|the)\s+)?([a-z]+day)\b/,
-  )?.[1];
-  let left = days.filter((day) => day.name !== origin);
-  // Naming only the day it is on already is answered as such, not ignored.
-  if (left.length > 1)
-    left = left.filter((day) => !current.startsWith(day.name));
-  const toAt = message.lastIndexOf(" to ");
-  return (left.find((day) => toAt >= 0 && day.at > toAt) ?? left.at(-1))?.name;
-}
-
-const REMOVE = new Set(["remove", "without", "drop", "cancel"]);
-const ADD = new Set(["add", "include", "plus"]);
-/**
- * Whether the dish named at `start`…`end` in `said` is to be removed. Each
- * dish follows the nearest verb before it, so "remove the edamame and add a
- * matcha ice cream" does one of each; "swap X for Y" removes X and adds Y.
- * A dish named before any verb ("the edamame, remove it") follows the first
- * verb after it. Named with no verb at all, it is added.
- */
-function removes(said: string[], start: number, end: number) {
-  const takeOff = said.includes("take") && said.includes("off");
-  const swapAt = said.indexOf("swap");
-  const asks = (index: number) => {
-    const word = said[index]!;
-    if (REMOVE.has(word) || word === "swap" || (word === "take" && takeOff))
-      return true;
-    if (
-      ADD.has(word) ||
-      ((word === "for" || word === "with") && swapAt >= 0 && swapAt < index)
-    )
-      return false;
-    return undefined;
-  };
-  for (let index = start - 1; index >= 0; index--) {
-    const asked = asks(index);
-    if (asked !== undefined) return asked;
-  }
-  for (let index = end + 1; index < said.length; index++) {
-    const asked = asks(index);
-    if (asked !== undefined) return asked;
-  }
-  return false;
-}
 
 /** Scheduled orders: add or remove dishes, move the delivery slot. */
 async function orderChange(
-  message: string,
+  { order: plan, next }: Plan<"order">,
   tools: DemoTools,
-): Promise<DemoPlan> {
-  const lowered = message.toLowerCase();
+): Promise<Prepared> {
   const dishes = await read(tools.menu!, "dishes");
-  const named = mentioned(lowered, dishes, (dish) => text(dish.name));
-  const days = daysIn(lowered);
-  const unclear = {
-    say: "Which dish should be added or removed, or which day should the order move to? For example: “Add a matcha ice cream and move it to Sunday lunchtime.”",
-  };
-  if (!named.length && !days.length) return unclear;
+  const dish = (id: string) => dishes.find((item) => item.id === id);
+  const missing = [
+    ...(plan.add ?? []).map(({ dish }) => dish),
+    ...(plan.remove ?? []),
+  ].filter((id) => !dish(id));
+  if (missing.length)
+    return { say: "The menu doesn't have the dish this example is for." };
   const order = (await read(tools.my_orders!, "orders")).find(
     (item) => item.status === "scheduled",
   );
   if (!order) return { say: "There is no scheduled order to change." };
   let slot: Record<string, unknown> | undefined;
-  if (days.length) {
+  if (plan.day) {
     const slots = await read(tools.delivery_slots!, "slots");
-    const now = (order.slot ?? {}) as Record<string, unknown>;
-    const nowLabel =
-      text(now.label) || text(slots.find((item) => item.id === now.id)?.label);
-    const day = destinationDay(lowered, days, nowLabel.toLowerCase());
-    const sameDay = day
-      ? slots.filter((item) => text(item.label).toLowerCase().startsWith(day))
-      : [];
-    // Slots come in time order: lunch is the first of the day, dinner the last.
-    slot = /dinner|evening|night|tonight/.test(lowered)
-      ? sameDay.at(-1)
-      : sameDay[0];
-    if (day && !slot)
+    // Slots come in time order: the first of the day is its lunch slot.
+    slot = slots.find((item) =>
+      text(item.label).toLowerCase().startsWith(plan.day!.toLowerCase()),
+    );
+    if (!slot)
       return {
-        say: `There is no delivery slot on ${day[0]!.toUpperCase()}${day.slice(1)}. Ask “Which delivery slots are there?” to see them.`,
+        say: `There is no delivery slot on ${plan.day}.`,
+        next: offered(next, () => true),
       };
     // Moving it to where it already is changes nothing: the Company would refuse.
-    if (slot && slot.id === now.id) {
-      if (!named.length)
+    const now = (order.slot ?? {}) as Record<string, unknown>;
+    if (slot.id === now.id) {
+      if (!plan.add?.length && !plan.remove?.length)
         return {
-          say: `Your order is already scheduled for ${text(slot.label)}. Name another day to move it.`,
+          say: `Your order is already scheduled for ${text(slot.label)}, so there is nothing to move.`,
         };
       slot = undefined;
     }
   }
-  if (!named.length && !slot) return unclear;
-  // How many of each dish: the number beside its name, never one elsewhere
-  // in the message or the portion size in the name itself ("Pork gyoza (6)").
-  const said = tokens(lowered);
-  const picked = named.map((dish) => {
-    const at = namedAt(said, dish);
-    const sizes: string[] = text(dish.item.name).match(/\d+/g) ?? [];
-    let end = at?.end ?? 0;
-    while (at && sizes.includes(said[end + 1]!)) end++;
-    return {
-      dish_id: text(dish.item.id),
-      name: text(dish.item.name),
-      quantity: (at && howMany(said, at.start, end)) ?? 1,
-      remove: at ? removes(said, at.start, end) : removes(said, 0, -1),
-    };
-  });
-  const add = picked.filter((dish) => !dish.remove);
-  const remove = picked.filter((dish) => dish.remove);
-  const tooMany = add.find(({ quantity }) => quantity < 1 || quantity > 5);
-  if (tooMany)
-    return {
-      say: `The demo adds 1 to 5 of a dish at a time; you asked for ${tooMany.quantity} × ${tooMany.name}.`,
-    };
+  const named = (id: string) => text(dish(id)!.name);
+  const add = (plan.add ?? []).map(({ dish, quantity }) => ({
+    dish_id: dish,
+    name: named(dish),
+    quantity,
+  }));
+  const remove = (plan.remove ?? []).map((id) => ({
+    dish_id: id,
+    name: named(id),
+  }));
   // A dish comes off only an order that has it: the Company refuses any
   // other. An order that doesn't list its dishes can't say, so it is asked.
   const has = list(order, "items").filter((item) => text(item.dish_id));
@@ -387,29 +168,6 @@ async function orderChange(
   };
 }
 
-/**
- * An amount the User wrote, in cents: "$500", "$1,000", "125.50 dollars".
- * Thousands may be grouped with commas. A number that goes on after the
- * match ("$1,00", "$1.234") is not read as a shorter one: the demo asks.
- */
-const cents = (message: string) => {
-  const number = String.raw`(\d{1,3}(?:,\d{3})+|\d{1,9})(\.\d{1,2})?(?![.,]?\d)`;
-  const match = message.match(
-    new RegExp(
-      String.raw`\$\s?${number}|(?<![\d.,])${number}\s?(?:usd|dollars?)\b`,
-      "i",
-    ),
-  );
-  const amount = Number(
-    `${match?.[1] ?? match?.[3]}${match?.[2] ?? match?.[4] ?? ""}`.replaceAll(
-      ",",
-      "",
-    ),
-  );
-  return Number.isFinite(amount) && amount > 0
-    ? Math.round(amount * 100)
-    : undefined;
-};
 const usd = (amount: number) => `$${(amount / 100).toFixed(2)}`;
 /**
  * A limit the Company's description of a tool puts on one argument, such as
@@ -425,167 +183,101 @@ const limit = (
   const value = properties?.[argument]?.[name];
   return typeof value === "number" ? value : undefined;
 };
-/** Says an amount is over what the tool takes, if it is. */
-const overLimit = (tool: Tool | undefined, amount: number) => {
-  const most = limit(tool, "amount_cents", "maximum");
-  return most !== undefined && amount > most
-    ? {
-        say: `${usd(amount)} is more than this bank takes in one request: ${usd(most)} at most. The demo didn't ask the bank for it; ask for a smaller amount.`,
-      }
-    : undefined;
-};
 
-/** What a payment is for, in the User's words: "… for November design work". */
-const MEMO = /\bfor\s+(.{1,100})$/i;
-/** Words in an account's name that any message may use for something else. */
-const GENERIC = new Set([
-  "account",
-  "accounts",
-  "and",
-  "day",
-  "for",
-  "from",
-  "the",
-]);
-
-/** Bank accounts: a transfer between two of them, or a payment to a saved recipient. */
-async function moneyChange(
-  message: string,
+/** A transfer between two of the User's accounts, by their type. */
+async function transferChange(
+  { transfer: plan, next }: Plan<"transfer">,
   tools: DemoTools,
   key: () => string,
-): Promise<DemoPlan> {
-  const lowered = message.toLowerCase();
-  const amount = cents(message);
-  if (!amount)
+): Promise<Prepared> {
+  const tool = tools.transfer_between_accounts;
+  if (!tool) return { say: "This bank doesn't offer transfers to agents." };
+  const most = limit(tool, "amount_cents", "maximum");
+  if (most !== undefined && plan.cents > most)
     return {
-      say: "How much? Write the amount with a dollar sign, for example: “Transfer $500 from checking to savings.”",
+      say: `${usd(plan.cents)} is more than this bank takes in one request: ${usd(most)} at most. The demo didn't ask the bank for it.`,
+      next: offered(
+        next,
+        (other) => "transfer" in other && other.transfer.cents <= most,
+      ),
     };
   const accounts = (await read(tools.accounts!, "accounts")).filter(
     (account) => account.status === "active",
   );
-  // Where `said` mentions each account, by its type ("checking") or a word
-  // of its name, as a whole word: "day" in "Rainy day savings" is not in
-  // "Friday" or "today", and is no account's name on its own.
-  const position = (account: Record<string, unknown>, said: string) => {
-    const at = words(`${text(account.type)} ${text(account.name)}`)
-      .filter((word) => !GENERIC.has(word))
-      .map((word) => said.search(new RegExp(String.raw`\b${word}\b`)))
-      .filter((index) => index >= 0);
-    return at.length ? Math.min(...at) : -1;
-  };
-  const namedIn = (said: string) =>
-    accounts
-      .map((account) => ({ account, at: position(account, said) }))
-      .filter((entry) => entry.at >= 0)
-      .sort((a, b) => a.at - b.at);
-
-  const paying = /\b(pay|send)\b/.test(lowered) && !!tools.request_payment;
-  if (paying && tools.recipients) {
-    // Only a recipient the bank would pay: an inactive one is not offered,
-    // and a word of its name ("old") is not taken for it.
-    const recipients = (await read(tools.recipients, "recipients")).filter(
-      (item) => item.status === "active",
-    );
-    const to = mentioned(lowered, recipients, (item) => text(item.name))[0]
-      ?.item;
-    if (!to)
-      return {
-        say: `Who should be paid? Your active saved recipients are ${recipients.map((item) => text(item.name)).join(" and ") || "none"}.`,
-      };
-    // What the payment is for is its memo: an account's word there ("for a
-    // rainy day") is not where the money comes from, unless the memo goes
-    // on to say so ("for design work from savings", "for rent using my
-    // savings").
-    const purpose = lowered.match(MEMO)?.[1] ?? "";
-    const paidAt = purpose.search(/\b(?:from|out of|using|with my)\s/);
-    const about = paidAt < 0 ? purpose : purpose.slice(0, paidAt);
-    const named = namedIn(
-      lowered.replace(MEMO, () => purpose.slice(about.length)),
-    )[0]?.account;
-    const from =
-      named ??
-      accounts.find((account) => account.type === "checking") ??
-      accounts[0];
-    if (!from) return { say: "There is no active account to pay from." };
-    // The rest of the memo may still name another account outright, by its
-    // type or its whole name ("for rent, savings account"), where a word of
-    // the name alone ("rainy") would not. It may be what pays or only what
-    // the payment is about, so the demo asks.
-    const outright = (account: Record<string, unknown>) =>
-      [text(account.type), text(account.name)].some((name) => {
-        const phrase = words(name).join(" ");
-        return phrase && ` ${words(about).join(" ")} `.includes(` ${phrase} `);
-      });
-    const other = named
-      ? undefined
-      : accounts.find((account) => account !== from && outright(account));
-    if (other)
-      return {
-        say: `Which account should pay, ${text(from.name)} or ${text(other.name)}? The message mentions ${text(other.name)} only in what the payment is for, and the demo doesn't guess. It didn't ask the bank for the payment; say it again with “from ${text(from.name)}” or “from ${text(other.name)}”.`,
-      };
-    const over = overLimit(tools.request_payment, amount);
-    if (over) return over;
-    // What the payment is for; a memo of nothing but punctuation is none.
-    const memo = (
-      message.match(MEMO)?.[1]?.replace(/[\s.!?]+$/, "") ||
-      "Payment asked for in the demo"
-    ).slice(0, limit(tools.request_payment, "memo", "maxLength") ?? 100);
+  const from = accounts.find((account) => account.type === plan.from);
+  const to = accounts.find((account) => account.type === plan.to);
+  if (!from || !to)
     return {
-      call: "request_payment",
-      args: {
-        source_account_id: from.id,
-        recipient_id: to.id,
-        amount_cents: amount,
-        memo,
-        idempotency_key: key(),
-      },
-      because: `The demo read your accounts and saved recipients, and asked to pay ${text(to.name)} ${usd(amount)} from ${text(from.name)}.`,
-    };
-  }
-
-  if (!tools.transfer_between_accounts)
-    return { say: "This bank doesn't offer transfers to agents." };
-  const over = overLimit(tools.transfer_between_accounts, amount);
-  if (over) return over;
-  // "from X to Y" when the words are there (the last "to": "I want to…"
-  // comes earlier); otherwise the order the accounts were named in.
-  const named = namedIn(lowered);
-  const toAt = lowered.lastIndexOf(" to "),
-    fromAt = lowered.indexOf(" from ");
-  const destination =
-    toAt >= 0 ? named.find((entry) => entry.at > toAt)?.account : undefined;
-  const from =
-    (fromAt >= 0
-      ? named.find(
-          (entry) => entry.at > fromAt && entry.account !== destination,
-        )?.account
-      : undefined) ??
-    named.find((entry) => entry.account !== destination)?.account;
-  const to =
-    destination ?? named.find((entry) => entry.account !== from)?.account;
-  if (!from || !to || from === to)
-    return {
-      say: `Name both accounts. Yours are ${accounts.map((account) => `${text(account.name)} (${text(account.type)})`).join(" and ")}. For example: “Transfer $500 from checking to savings.”`,
+      say: `There is no active ${plan.from} and ${plan.to} account to transfer between. Your accounts are ${accounts.map((account) => `${text(account.name)} (${text(account.type)})`).join(" and ") || "none"}.`,
     };
   return {
     call: "transfer_between_accounts",
     args: {
       source_account_id: from.id,
       destination_account_id: to.id,
-      amount_cents: amount,
+      amount_cents: plan.cents,
       idempotency_key: key(),
     },
-    because: `The demo read your accounts and asked to transfer ${usd(amount)} from ${text(from.name)} to ${text(to.name)}.`,
+    because: `The demo read your accounts and asked to transfer ${usd(plan.cents)} from ${text(from.name)} to ${text(to.name)}.`,
   };
 }
 
-const BAGS = /^(bag|bags|baggage|luggage|suitcase)$/;
+/** A payment from checking to a saved, active recipient. */
+async function paymentChange(
+  { payment: plan, next }: Plan<"payment">,
+  tools: DemoTools,
+  key: () => string,
+): Promise<Prepared> {
+  const pay = tools.request_payment;
+  if (!pay || !tools.recipients)
+    return { say: "This bank doesn't offer payments to agents." };
+  const accounts = (await read(tools.accounts!, "accounts")).filter(
+    (account) => account.status === "active",
+  );
+  // Only a recipient the bank would pay: an inactive one is not offered.
+  const recipients = (await read(tools.recipients, "recipients")).filter(
+    (item) => item.status === "active",
+  );
+  const named = (name: string) =>
+    recipients.find((item) => plain(text(item.name)).startsWith(plain(name)));
+  const to = named(plan.to);
+  if (!to)
+    return {
+      say: `Who should be paid? Your active saved recipients are ${recipients.map((item) => text(item.name)).join(" and ") || "none"}.`,
+      next: offered(
+        next,
+        (other) => "payment" in other && !!named(other.payment.to),
+      ),
+    };
+  const from = accounts.find((account) => account.type === "checking");
+  if (!from) return { say: "There is no active checking account to pay from." };
+  const most = limit(pay, "amount_cents", "maximum");
+  if (most !== undefined && plan.cents > most)
+    return {
+      say: `${usd(plan.cents)} is more than this bank takes in one request: ${usd(most)} at most. The demo didn't ask the bank for it.`,
+    };
+  const memo = (plan.memo ?? "Payment asked for in the demo").slice(
+    0,
+    limit(pay, "memo", "maxLength") ?? 100,
+  );
+  return {
+    call: "request_payment",
+    args: {
+      source_account_id: from.id,
+      recipient_id: to.id,
+      amount_cents: plan.cents,
+      memo,
+      idempotency_key: key(),
+    },
+    because: `The demo read your accounts and saved recipients, and asked to pay ${text(to.name)} ${usd(plan.cents)} from ${text(from.name)}.`,
+  };
+}
+
 /** Flight bookings: accept an upgrade offer, or add checked bags. */
 async function tripChange(
-  message: string,
+  plan: Plan<"upgrade"> | Plan<"bag">,
   tools: DemoTools,
-): Promise<DemoPlan> {
-  const lowered = message.toLowerCase();
+): Promise<Prepared> {
   const trips = await read(tools.upcoming_trips!, "trips");
   if (!trips.length) return { say: "There is no upcoming trip to change." };
   const segments = (trip: Record<string, unknown>) => list(trip, "itinerary");
@@ -593,14 +285,15 @@ async function tripChange(
     .flatMap((trip) => segments(trip).map((item) => text(item.flight_number)))
     .filter(Boolean);
   const yours = `Your flights are ${booked.join(" and ") || "none"}.`;
-  const flight = flightNamed(message, booked);
-  if (flight.unknown)
-    return { say: `${flight.unknown} isn't in your bookings. ${yours}` };
-  const wanted = flight.booked;
+  const wanted = "upgrade" in plan ? plan.upgrade.flight : plan.bag.flight;
+  if (wanted && !booked.includes(wanted))
+    return { say: `${wanted} isn't in your bookings. ${yours}` };
   const onFlight = (segment: Record<string, unknown>) =>
     !wanted || text(segment.flight_number) === wanted;
 
-  if (/upgrad/.test(lowered) && tools.accept_upgrade) {
+  if ("upgrade" in plan) {
+    if (!tools.accept_upgrade)
+      return { say: "This airline doesn't offer upgrades to agents." };
     for (const trip of trips) {
       const offer = trip.upgrade_offer as Record<string, unknown> | null;
       if (!offer) continue;
@@ -618,62 +311,84 @@ async function tripChange(
       say: `There is no upgrade offer${wanted ? ` on ${wanted}` : ""} in your bookings.`,
     };
   }
-  if (
-    /\b(bag|bags|baggage|luggage|suitcase)\b/.test(lowered) &&
-    tools.add_baggage
-  ) {
-    // How many bags: the number beside the word, not one elsewhere ("on 18 May").
-    const said = tokens(lowered);
-    const bagAt = said.findIndex((word) => BAGS.test(word));
-    const pieces = howMany(said, bagAt, bagAt) ?? 1;
-    if (pieces < 1 || pieces > 2)
-      return {
-        say: `The demo adds 1 or 2 checked bags at a time; you asked for ${pieces}.`,
-      };
-    // A bag goes on one flight: with several and none named, the demo asks.
-    if (!wanted && booked.length > 1)
-      return {
-        say: `Which flight should the ${pieces === 1 ? "bag" : "bags"} go on? ${yours} For example: “Add a bag to ${booked[0]}.”`,
-      };
-    for (const trip of trips) {
-      const segment = segments(trip).find(onFlight);
-      if (!segment) continue;
-      return {
-        call: "add_baggage",
-        args: {
-          booking_reference: trip.booking_reference,
-          flight_id: segment.id,
-          additional_pieces: pieces,
-        },
-        because: `The demo read your trips and asked to add ${pieces} checked ${pieces === 1 ? "bag" : "bags"} to ${text(segment.flight_number)} in booking ${text(trip.booking_reference)}.`,
-      };
-    }
-    return { say: "There is no flight in your bookings to add a bag to." };
+  if (!tools.add_baggage)
+    return { say: "This airline doesn't offer checked bags to agents." };
+  const pieces = plan.bag.pieces;
+  if (pieces < 1 || pieces > 2)
+    return {
+      say: `The demo adds 1 or 2 checked bags at a time; you asked for ${pieces}.`,
+    };
+  // A bag goes on one flight: with several and none named, the demo asks,
+  // with a button for each booked flight it has an example for.
+  if (!wanted && booked.length > 1)
+    return {
+      say: `Which flight should the ${pieces === 1 ? "bag" : "bags"} go on? ${yours}`,
+      next: offered(
+        plan.next,
+        (other) =>
+          "bag" in other &&
+          !!other.bag.flight &&
+          booked.includes(other.bag.flight),
+      ),
+    };
+  for (const trip of trips) {
+    const segment = segments(trip).find(onFlight);
+    if (!segment) continue;
+    return {
+      call: "add_baggage",
+      args: {
+        booking_reference: trip.booking_reference,
+        flight_id: segment.id,
+        additional_pieces: pieces,
+      },
+      because: `The demo read your trips and asked to add ${pieces} checked ${pieces === 1 ? "bag" : "bags"} to ${text(segment.flight_number)} in booking ${text(trip.booking_reference)}.`,
+    };
   }
-  return {
-    say: "The demo can accept an upgrade offer or add a checked bag here. For example: “Upgrade my flight to Business.”",
-  };
+  return { say: "There is no flight in your bookings to add a bag to." };
 }
 
 /**
- * The change this message asks for, if the Company's tools are of a kind the
- * demo knows and the message reads as a change. `undefined` leaves the
- * message to the demo's reading rules.
+ * Whether the plan is for a change the demo prepares at a Company with
+ * these tools, decided from the plan and the tools alone: nothing is read
+ * yet, so the caller can ask for sign-in first.
+ */
+export function demoChangeKind(plan: DemoPlan, tools: DemoTools) {
+  if (
+    "order" in plan &&
+    tools.change_order &&
+    tools.my_orders &&
+    tools.menu &&
+    tools.delivery_slots
+  )
+    return "order" as const;
+  if ("transfer" in plan && tools.accounts) return "transfer" as const;
+  if ("payment" in plan && tools.accounts) return "payment" as const;
+  if (("upgrade" in plan || "bag" in plan) && tools.upcoming_trips)
+    return "trip" as const;
+  return undefined;
+}
+
+/**
+ * The request the plan's change comes to, from what the demo reads of the
+ * account; undefined when the Company's tools aren't of the kind the plan
+ * is for.
  */
 export async function demoChange(
-  message: string,
+  plan: DemoPlan,
   tools: DemoTools,
   /** A fresh idempotency key for a payment or transfer. */
   key: () => string,
-): Promise<DemoPlan | undefined> {
+): Promise<Prepared | undefined> {
   try {
-    switch (demoChangeKind(message, tools)) {
+    switch (demoChangeKind(plan, tools)) {
       case "order":
-        return await orderChange(message, tools);
-      case "money":
-        return await moneyChange(message, tools, key);
+        return await orderChange(plan as Plan<"order">, tools);
+      case "transfer":
+        return await transferChange(plan as Plan<"transfer">, tools, key);
+      case "payment":
+        return await paymentChange(plan as Plan<"payment">, tools, key);
       case "trip":
-        return await tripChange(message, tools);
+        return await tripChange(plan as Plan<"upgrade"> | Plan<"bag">, tools);
       default:
         return undefined;
     }
@@ -701,7 +416,7 @@ const ANSWERED = "The company answered:\n\n",
  * unknown outcome (Operations v3 §7): its card has no Approve to click.
  */
 export function demoChangeReply(
-  plan: Extract<DemoPlan, { call: string }>,
+  plan: Extract<Prepared, { call: string }>,
   result: unknown,
   show: (answer: unknown) => string,
 ) {
@@ -752,71 +467,4 @@ export function demoChangeReplyNow(
   return held
     ? `${said.slice(0, -(held + MODEL).length)}${agentName()} approved this change on your standing instruction, so there is nothing for you to approve. ${MODEL}`
     : said;
-}
-
-/**
- * A question about a change is not a request for one: "Is there an upgrade
- * available on my trip?" is answered by reading, and must never file an
- * upgrade. A message that opens with a question word is a question; so is
- * one that ends in "?", unless it asks the demo to act ("Can you…?",
- * "Could I…?", "Please…?").
- */
-const asking = (message: string) => {
-  const said = message.trim();
-  return (
-    /^(is|are|was|were|do|does|did|what|which|how|when|where|why|who|any|have|has)\b/.test(
-      said,
-    ) ||
-    (said.endsWith("?") && !/^(please|can|could|would|will|may|i)\b/.test(said))
-  );
-};
-
-/**
- * Whether the message asks for a change the demo knows how to prepare here,
- * decided from the words and the tools alone: nothing is read yet, so the
- * caller can ask for sign-in first.
- */
-export function demoChangeKind(message: string, tools: DemoTools) {
-  const lowered = message.toLowerCase();
-  if (asking(lowered)) return undefined;
-  if (
-    tools.change_order &&
-    tools.my_orders &&
-    tools.menu &&
-    tools.delivery_slots &&
-    /\b(add|remove|without|drop|move|change|reschedule|swap)\b/.test(lowered)
-  )
-    return "order" as const;
-  if (
-    tools.accounts &&
-    (tools.transfer_between_accounts || tools.request_payment) &&
-    /\b(transfer|move|pay|send)\b/.test(lowered)
-  )
-    return "money" as const;
-  if (
-    tools.upcoming_trips &&
-    (tools.accept_upgrade || tools.add_baggage) &&
-    /upgrad|\b(add|extra|another|more)\b.*\b(bag|bags|baggage|luggage|suitcase)\b/.test(
-      lowered,
-    )
-  )
-    return "trip" as const;
-  return undefined;
-}
-
-/**
- * Whether the message is for the Company's agent or is feedback: the demo's
- * two other ways in, each by the words of its examples (`demo-examples.ts`):
- * "customer service" and "talk to someone", and a gift card.
- */
-export function demoAside(message: string, tools: DemoTools) {
-  const lowered = message.toLowerCase();
-  if (
-    tools.company_agent_send &&
-    /customer service|talk to|someone/.test(lowered)
-  )
-    return "agent" as const;
-  if (tools.report_unsupported_task && /gift card/.test(lowered))
-    return "feedback" as const;
-  return undefined;
 }

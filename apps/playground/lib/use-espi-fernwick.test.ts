@@ -300,9 +300,18 @@ describe("Use ESPI against Fernwick, end to end", () => {
     );
     expect(body.data).toContain("meterReadings");
     expect(body.data).not.toContain("UP-E1");
-    const bills = await post(chat, "/api/chat", {
+    // Typed in Spanish, words that are no example get the guided reply,
+    // and the conversation speaks Spanish from then on; the example's
+    // button runs its plan.
+    const typed = await post(chat, "/api/chat", {
       url: origin,
       message: "¿Cuánto fue mi última factura?",
+      provider: "demo",
+    });
+    expect(((await typed.json()) as { mode: string }).mode).toBe("own");
+    const bills = await post(chat, "/api/chat", {
+      url: origin,
+      answer: { message: "my bills" },
       provider: "demo",
     });
     const billed = (await bills.json()) as { text: string; data: string };
@@ -381,10 +390,17 @@ describe("Use ESPI against Fernwick, end to end", () => {
       trace: [
         `DELETE /espi/1_1/resource/Authorization/${id} · ESPI authorization revoked · 204`,
       ],
-      // What the conversation still shows: nothing, with its one Company.
-      history: [],
+      // What the conversation still shows: only what held no account,
+      // the User's Spanish words and Iris's guided reply to them.
+      history: [
+        expect.objectContaining({
+          role: "user",
+          content: "¿Cuánto fue mi última factura?",
+        }),
+        expect.objectContaining({ role: "assistant", signedOut: true }),
+      ],
       log: [],
-      // The conversation went on in Spanish, the User's last question's.
+      // The conversation went on in Spanish, the User's last words'.
       language: "es",
     });
     // Exactly one request, the DELETE; the dead refresh token isn't revoked.

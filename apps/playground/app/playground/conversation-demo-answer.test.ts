@@ -27,7 +27,14 @@ const operation = (marks: Partial<ReviewOperation>): ReviewOperation => ({
   ...marks,
 });
 /** The chat as the page shows it: only what this view reads of the hook. */
-const chat = (op: ReviewOperation) =>
+const chat = (
+  op: ReviewOperation,
+  messages: Playground["messages"] = [
+    { role: "You", text: "Add a matcha ice cream" },
+    answer,
+  ],
+  readOnly = true,
+) =>
   renderToStaticMarkup(
     createElement(Conversation, {
       p: {
@@ -40,11 +47,16 @@ const chat = (op: ReviewOperation) =>
         ],
         former: [],
         busy: false,
-        readOnly: true,
-        messages: [{ role: "You", text: "Add a matcha ice cream" }, answer],
+        readOnly,
+        messages,
         instructions: {},
         instructionsShown: {},
         heldBack: {},
+        moreAccess: () => false,
+        extensionSignIn: () => false,
+        offersSignIn: () => false,
+        askedAt: () => false,
+        task: "",
       } as unknown as Playground,
       transcript: { current: null },
       taskInput: { current: null },
@@ -84,4 +96,27 @@ it("says in the demo's answer that Iris approved the change, once it did", () =>
   expect(html).not.toContain("holds a change");
   expect(html).not.toContain("until you click Approve");
   expect(html).not.toContain("is holding this change");
+});
+
+it("offers the examples the demo's answer names next as buttons, while it is the last thing said", () => {
+  const asked = {
+    role: "Demo" as const,
+    text: "Protocol demo (no LLM). Which flight should the bag go on? Your flights are NA 402 and NA 118.",
+    choices: ["Add a bag to NA 402.", "Add a bag to NA 118."].map((text) => ({
+      label: text,
+      answer: { message: text },
+    })),
+  };
+  const you = { role: "You" as const, text: "Add a bag." };
+  const shown = chat(operation({}), [you, asked], false);
+  expect(shown).toContain('class="message-choices"');
+  expect(shown).toContain(">Add a bag to NA 402.</button>");
+  expect(shown).toContain(">Add a bag to NA 118.</button>");
+  // Once something else is said, they go.
+  const later = chat(
+    operation({}),
+    [you, asked, { role: "You", text: "Add a bag to NA 402." }],
+    false,
+  );
+  expect(later).not.toContain(">Add a bag to NA 118.</button>");
 });

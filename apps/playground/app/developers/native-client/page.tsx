@@ -255,7 +255,8 @@ request.userVerificationPreference = .required`)}
               <code>agent</code>, or <code>company</code> for a Company&apos;s
               own words, which are shown as the Company&apos;s and never as the
               agent&apos;s. Without a <code>model</code> a turn runs in demo
-              mode, which runs the scripted examples only. A{" "}
+              mode, which runs the scripted examples only, by their exact words,
+              and answers any other text with its guided reply. A{" "}
               {ref("type-ModelChoice", "model")} of{" "}
               <code>openai-compatible</code> or <code>anthropic</code> carries
               the person&apos;s own key; <code>free</code>, the lab&apos;s free
@@ -549,6 +550,23 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              1 December 2026: demo mode reads no words. A message runs only
+              when it has the exact words of one of its scripted examples, and
+              then that example&apos;s own plan runs; any other text gets the
+              agent&apos;s guided reply, with the examples as{" "}
+              <code>message</code> choices, and nothing is sent to any Company,
+              also when the message names a <code>company</code>. The guided
+              reply is in the conversation&apos;s language. A demo answer from a
+              Company can carry <code>choices</code> too: the examples to try
+              next, or the answers to a question it asks (which flight a bag
+              goes on, who to pay). A <code>message</code> answer can now carry{" "}
+              <code>company</code>, the origin of the Company it runs at: the
+              follow-ups carry the Company whose answer offered them, and the
+              guided reply&apos;s carry their own when it is connected. Send
+              each back as it came. An example sent as an answer no longer sets
+              the conversation&apos;s language.
+            </p>
             <p>
               30 November 2026, newest: the agent no longer declines a proposal
               because a model read the person&apos;s message as wanting that. It

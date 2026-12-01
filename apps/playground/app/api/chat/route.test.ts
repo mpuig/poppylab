@@ -29,6 +29,11 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   publicMode: () => false,
   isAccountCompany: () => true,
   proposalsAllowed: () => true,
+  // The lab's Companies on localhost, where their addresses are plain HTTP.
+  allowedLocalOrigins: () => [
+    "http://juniper.localhost:4100",
+    "http://noodles.localhost:4200",
+  ],
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
 import { agentStep } from "@poppy-lab/pap-agent/agent-steps";
@@ -38,7 +43,9 @@ import type { Connection, Run } from "@poppy-lab/pap-agent/runtime";
 import { onlyConnection as at } from "@poppy-lab/pap-agent/connections";
 import { POST } from "./route";
 
-const origin = "https://shop.papsandbox.com";
+// The lab's Juniper, where it is for a playground on localhost: demo mode
+// runs the lab's examples, and nothing else.
+const origin = "http://juniper.localhost:4100";
 // The delivery-day change as Juniper's spec declares it: a change to every
 // occurrence (`x-poppy-change-scope`), so its tool takes `user_asked_for`.
 const api = {
@@ -70,7 +77,7 @@ const api = {
     },
   },
 };
-function shop(scopes?: string): Run {
+function shop(scopes?: string, url = origin): Run {
   return {
     protocol: "1.0",
     visitor: "",
@@ -78,13 +85,13 @@ function shop(scopes?: string): Run {
     calls: 0,
     busy: false,
     history: [],
-    connections: [connection(scopes)],
+    connections: [connection(scopes, url)],
   };
 }
 /** The conversation's one Company, signed in when it has scopes. */
-function connection(scopes?: string): Connection {
+function connection(scopes?: string, url = origin): Connection {
   return {
-    url: origin,
+    url,
     user: "",
     visitor: "",
     ...(scopes
@@ -97,35 +104,35 @@ function connection(scopes?: string): Connection {
         }
       : {}),
     company: {
-      requestedUrl: origin,
-      discoveryUrl: origin + "/.well-known/poppy.json",
+      requestedUrl: url,
+      discoveryUrl: url + "/.well-known/poppy.json",
       discoveredAt: new Date().toISOString(),
       trace: [],
       document: {
         protocol_version: "1.0",
-        organization: { name: "Juniper Market", domain: "shop.papsandbox.com" },
+        organization: { name: "Juniper Market", domain: "juniper.localhost" },
         apis: [
           {
             type: "openapi",
-            url: origin + "/poppy/openapi.json",
+            url: url + "/poppy/openapi.json",
             description: "Test",
           },
         ],
         extensions: { operations: [{ version: "3" }] },
       },
       metadata: {
-        issuer: origin,
-        token_endpoint: origin + "/oauth/token",
-        revocation_endpoint: origin + "/oauth/revoke",
-        authorization_endpoint: origin + "/oauth/authorize",
+        issuer: url,
+        token_endpoint: url + "/oauth/token",
+        revocation_endpoint: url + "/oauth/revoke",
+        authorization_endpoint: url + "/oauth/authorize",
         grant_types_supported: ["authorization_code", "refresh_token"],
-        protected_resources: [origin],
+        protected_resources: [url],
         dpop_signing_alg_values_supported: ["ES256"],
       },
       profile: {
         version: "1.0",
-        identifier: origin,
-        issuer: origin,
+        identifier: url,
+        issuer: url,
         signIn: { direct: true, device: false },
         scopes: ["poppy:read", "poppy:write"],
         scopeDescriptions: {},
@@ -152,7 +159,7 @@ async function say(run: Run, message: string) {
         "Content-Type": "application/json",
         "X-Poppy-Conversation": id,
       },
-      body: JSON.stringify({ url: origin, message, provider: "demo" }),
+      body: JSON.stringify({ url: at(run).url, message, provider: "demo" }),
     }),
   );
   const answer = (await response.json()) as {
@@ -307,7 +314,7 @@ it("says a limit the Company gave, and nothing of a body it doesn't know", async
   );
 });
 
-it("sends the recurring delivery's change the demo example asks for, and nothing for one week's delivery", async () => {
+it("sends the recurring delivery's change the demo example asks for", async () => {
   const run = shop("poppy:read poppy:write");
   at(run).dpop = (await createIdentity()).privateKey;
   const every = await say(run, "Move my recurring delivery to Saturday.");
@@ -316,17 +323,6 @@ it("sends the recurring delivery's change the demo example asks for, and nothing
   expect(every.answer.text).toContain("The company answered:");
   // The agent's own field never reaches the Company.
   expect(JSON.stringify(transport.mock.calls)).not.toContain("user_asked_for");
-
-  transport.mockClear();
-  const once = shop("poppy:read poppy:write");
-  at(once).dpop = (await createIdentity()).privateKey;
-  const one = await say(once, "Move just this week's delivery to Saturday.");
-  expect(one.status).toBe(200);
-  expect(one.asked).not.toContain(origin + "/api/account/delivery-change");
-  expect(one.answer.text).toBe(
-    "Protocol demo (no LLM). Juniper Market only offers this change for every delivery from now on, and you asked about one. Nothing was sent or proposed. To change every delivery, ask for your recurring delivery.",
-  );
-  expect(one.answer).not.toHaveProperty("data");
 });
 
 it("still shows the Company's answer, and the request, for a read that was sent", async () => {
@@ -337,7 +333,7 @@ it("still shows the Company's answer, and the request, for a read that was sent"
         ? { products: [{ name: "Cara cara oranges" }] }
         : { ok: true },
   );
-  const turn = await say(shop(), "what do you sell?");
+  const turn = await say(shop(), "What are your products?");
   expect(turn.answer.text).toContain("The company answered:");
   expect(turn.answer.text).toContain("Cara cara oranges");
   expect(turn.answer.data).toContain("Cara cara oranges");
@@ -393,9 +389,12 @@ it("keeps a turn's lines with the conversation, as the Inspector listed them and
 });
 
 it("answers with the tasks the Company excludes, and says whether a feedback report was sent (§9)", async () => {
+  // Lantern's example of a task its Company doesn't offer.
+  const food = "http://noodles.localhost:4200";
   transport.mockImplementation(async (url) => {
-    if (url === origin + "/poppy/openapi.json") return api;
-    if (url === origin + "/poppy/tasks")
+    if (url === food + "/poppy/openapi.json")
+      return { ...api, servers: [{ url: food }] };
+    if (url === food + "/poppy/tasks")
       return {
         excluded_tasks: [
           { task: "Cancel an order by phone" },
@@ -416,14 +415,18 @@ it("answers with the tasks the Company excludes, and says whether a feedback rep
             },
           ],
         },
-        feedback: { endpoint: origin + "/poppy/feedback" },
+        feedback: { endpoint: food + "/poppy/feedback" },
       };
     return { ok: true };
   });
-  const run = shop();
-  at(run).company!.document.tasks = { endpoint: origin + "/poppy/tasks" };
-  at(run).company!.profile.tasksEndpoint = origin + "/poppy/tasks";
-  const first = await say(run, "Can I pay with a gift card?");
+  const run = shop(undefined, food);
+  at(run).company!.document.organization = {
+    name: "Lantern Noodle Bar",
+    domain: "noodles.localhost:4200",
+  };
+  at(run).company!.document.tasks = { endpoint: food + "/poppy/tasks" };
+  at(run).company!.profile.tasksEndpoint = food + "/poppy/tasks";
+  const first = await say(run, "Pay for my order with a gift card.");
   // For the Inspector's "Tasks not offered".
   expect(first.answer.excludedTasks).toEqual([
     { task: "Cancel an order by phone" },
@@ -437,8 +440,8 @@ it("answers with the tasks the Company excludes, and says whether a feedback rep
     {
       name: "change-order",
       description: "Change a scheduled order.",
-      url: origin + "/poppy/skills/change-order/SKILL.md",
-      host: new URL(origin).host,
+      url: food + "/poppy/skills/change-order/SKILL.md",
+      host: new URL(food).host,
     },
   ]);
   expect(first.asked.filter((url) => url.includes("/poppy/skills/"))).toEqual(
@@ -451,14 +454,14 @@ it("answers with the tasks the Company excludes, and says whether a feedback rep
     "Feedback report sent to the Company (§9.3):\n\nSent: yes",
   );
   // The same report in the same Session isn't sent, and the answer says so.
-  const again = await say(run, "Can I pay with a gift card?");
+  const again = await say(run, "Pay for my order with a gift card.");
   expect(again.answer.text).toContain(
     "Feedback report not sent to the Company (§9.3):\n\nSent: no",
   );
   expect(again.answer.text).toContain("Already reported in this Session");
   expect(again.answer.text).not.toContain("Feedback report sent");
   expect(
-    again.asked.filter((url) => url === origin + "/poppy/feedback"),
+    again.asked.filter((url) => url === food + "/poppy/feedback"),
   ).toHaveLength(1);
 });
 
@@ -559,19 +562,19 @@ it("drops what it showed with the account once the Company no longer takes the s
   ).not.toContain("Elena");
 
   // Iris knows now. What is asked next isn't taken back by a later request.
-  const next = await say(run, "what do you sell?");
+  const next = await say(run, "What are your products?");
   expect(next.status).toBe(200);
   expect(next.answer).not.toHaveProperty("history");
-  const again = await say(run, "what do you sell?");
+  const again = await say(run, "What are your products?");
   expect(again.answer).not.toHaveProperty("history");
   expect(run.transcript!.map((entry) => entry.content)).toEqual([
     "What do you sell?",
     "Oranges and coffee.",
     "my orders",
     asked,
-    "what do you sell?",
+    "What are your products?",
     next.answer.text,
-    "what do you sell?",
+    "What are your products?",
     again.answer.text,
   ]);
 });
@@ -583,7 +586,7 @@ it("leaves a signed-out conversation alone when the Company refuses its Session"
   });
   const run = shop();
   run.history = [{ role: "user", content: "hello" }];
-  const turn = await say(run, "what do you sell?");
+  const turn = await say(run, "What are your products?");
   expect(turn.answer).not.toHaveProperty("history");
   expect(run.history).toEqual([{ role: "user", content: "hello" }]);
 });
@@ -600,7 +603,7 @@ it("tells the page its conversation has ended, and starts no new one in its plac
         },
         body: JSON.stringify({
           url: origin,
-          message: "what do you sell?",
+          message: "What are your products?",
           provider: "demo",
         }),
       }),

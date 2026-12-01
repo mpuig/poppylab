@@ -105,10 +105,21 @@ async function conversation(signedIn: string[] = [], origins = [shop, food]) {
   return run;
 }
 /**
- * With a model selected: demo mode runs only its scripted examples, so a
- * turn whose Company Iris works out is a model's.
+ * With a model selected: demo mode runs only the lab's scripted examples,
+ * so a turn at these Companies is a model's. The model reads with one of
+ * the Company's tools (`reads`) and answers in one line.
  */
 const modelled = { provider: "anthropic", apiKey: "key" };
+const reads =
+  (tool: string) =>
+  async (
+    _provider: string,
+    _turns: unknown,
+    tools: Record<string, { execute: (input: object) => Promise<unknown> }>,
+  ) => {
+    await tools[tool]!.execute({});
+    return `Read with ${tool}.`;
+  };
 const say = async (
   message: string,
   more: Record<string, unknown> = {},
@@ -124,7 +135,7 @@ const say = async (
       },
       body: JSON.stringify({
         message,
-        provider: "demo",
+        ...modelled,
         companies: true,
         ...more,
       }),
@@ -172,7 +183,7 @@ beforeEach(() => {
     .mockImplementation(async (url: string) =>
       discovered(new URL(url).origin, names[new URL(url).origin]!),
     );
-  model.mockReset();
+  model.mockReset().mockImplementation(reads("list_products"));
   choose.mockReset().mockResolvedValue("unsure");
 });
 
@@ -182,8 +193,8 @@ describe("a turn in a conversation with several Companies", () => {
     const turn = await say("What are your products?", { company: food });
     expect(turn.status).toBe(200);
     expect(turn.answer.from).toEqual(lantern);
-    expect(turn.answer.mode).toBe("demo");
-    expect(turn.answer.text).toContain("The company answered:");
+    expect(turn.answer.mode).toBe("anthropic");
+    expect(turn.answer.text).toBe("Read with list_products.");
     // Everything was asked of Lantern, and nothing of Juniper.
     expect(sent().length).toBeGreaterThan(0);
     for (const request of sent())
@@ -244,7 +255,7 @@ describe("a turn in a conversation with several Companies", () => {
     await say("What are your products?", modelled);
     const turn = await say("Lantern, please");
     expect(turn.answer.from).toEqual(lantern);
-    expect(turn.answer.text).toContain("The company answered:");
+    expect(turn.answer.text).toBe("Read with list_products.");
     for (const request of sent())
       expect(new URL(request.url).origin).toBe(food);
     // The page shows what was typed; the model gets the request itself.
@@ -288,6 +299,7 @@ describe("a turn in a conversation with several Companies", () => {
 
   it("sends a request to one Company with that Company's token, and nothing of the other's", async () => {
     await conversation([shop, food]);
+    model.mockImplementationOnce(reads("my_orders"));
     const turn = await say("my orders", { company: food });
     expect(turn.answer.from).toEqual(lantern);
     expect(turn.answer.signedIn).toBe(true);
@@ -343,6 +355,7 @@ describe("a turn in a conversation with several Companies", () => {
         throw new ProtocolError(503, undefined);
       return { ok: true };
     });
+    model.mockImplementationOnce(reads("my_orders"));
     const turn = await say("my orders", { company: food });
     expect(turn.status).toBe(502);
     expect(turn.answer.from).toEqual(lantern);
@@ -426,7 +439,7 @@ describe("a conversation with no Company", () => {
 
   it("keeps Iris's buttons with its question for a reload, until something follows it", async () => {
     const run = await conversation([], []);
-    const asked = await say("what is my bank account");
+    const asked = await say("what is my bank account", { provider: "demo" });
     expect(asked.answer.choices).toHaveLength(5);
     // A reload, or History, shows the question with its buttons.
     expect(historyToMessages(shownTranscript(run)).at(-1)).toEqual({
@@ -436,7 +449,7 @@ describe("a conversation with no Company", () => {
     });
     // Once something follows it, its buttons go; the question asked again
     // has its own.
-    const again = await say("hello");
+    const again = await say("hello", { provider: "demo" });
     expect(run.transcript!.filter((e) => e.choices)).toHaveLength(1);
     expect(run.transcript!.at(-1)!.choices).toEqual(again.answer.choices);
     expect(
