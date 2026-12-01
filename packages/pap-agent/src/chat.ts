@@ -33,7 +33,7 @@ import {
 } from "./chat-decisions";
 import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
-import { chooseCompany } from "./chat-companies";
+import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
 import { demoGuided, demoKey, demoReply } from "./chat-demo";
 import { demoExampleAt } from "./demo-examples";
@@ -614,7 +614,7 @@ async function reply(
       const chosen = await chooseCompany(turn, request);
       if (chosen) return chosen;
     }
-    const connection = scope.connection;
+    let connection = scope.connection;
     if (!connection) throw new Error("No connection for the turn");
     // Demo mode runs the plan of the example the message is, at this
     // Company, and reads nothing else of it: any other message is
@@ -625,27 +625,31 @@ async function reply(
         : undefined;
     if (turn.provider === "demo" && !direct && (!example || turn.also.length))
       return demoGuided(turn);
-    // A newer request here takes the place of one that waited for a
-    // sign-in; this one is kept if it stops for one too.
-    delete connection.resume;
-    forgetNeed(connection);
-    // What "try again" asks again, should the turn fail. A User's words
-    // to a Company in a Direct Conversation are theirs to send again.
-    if (!direct)
-      scope.retry = { asked: turn.asked, company: originOf(connection) };
-    scope.knewLost = !!connection.accountUnavailable;
-    scope.proposals = new Set(Object.values(connection.operations ?? {}));
+    // The turn's Company, ready for the request: a newer request here
+    // takes the place of one that waited for a sign-in, and this one is
+    // kept if it stops for one too.
+    const begin = (at: Connection) => {
+      delete at.resume;
+      forgetNeed(at);
+      // What "try again" asks again, should the turn fail. A User's words
+      // to a Company in a Direct Conversation are theirs to send again.
+      if (!direct) scope.retry = { asked: turn.asked, company: originOf(at) };
+      scope.knewLost = !!at.accountUnavailable;
+      scope.proposals = new Set(Object.values(at.operations ?? {}));
+    };
+    begin(connection);
     const shown: CompanyEntry[] = [];
     // What the model does about the conversation's Companies this turn.
     const use = newCompaniesUse();
     // Each tool is this Company's only while the request was asked of it.
     const connecting = () => {
       scope.stage = "pap";
+      const at = connection!;
       return connect(
-        connection,
+        at,
         trace,
         shown,
-        turnAddressed(turn, [connection], () => use.used),
+        turnAddressed(turn, [at], () => use.used),
       );
     };
     // The Company's discovery and Session while the reading comes, when
@@ -653,7 +657,7 @@ async function reply(
     // listed. Nothing of the User's request goes with them, and they
     // touch nothing a forget clears (the summary, the model's turns, what
     // waited); a turn the reading ends leaves the connection as it is.
-    const early =
+    let early =
       turn.read && !turn.outcomesListed && !turn.also.length
         ? settled(connecting())
         : undefined;
@@ -663,6 +667,24 @@ async function reply(
     if (first) {
       await early?.done;
       return first;
+    }
+    // One of the agent's own commands the reading found, read while the
+    // Company's discovery ran (`typedCommands`): Iris answers it, or its
+    // rest goes on, at the Company it connected when that is another.
+    if (turn.commands) {
+      const commanded = await typedCommands(turn);
+      if (commanded) {
+        await early?.done;
+        return commanded;
+      }
+      if (scope.connection && scope.connection !== connection) {
+        await early?.done;
+        connection = scope.connection;
+        delete scope.fallback;
+        turn.also = [];
+        early = undefined;
+        begin(connection);
+      }
     }
     // A question about how one change of the conversation ended: answered
     // from the agent's record, by its code, with no model or Company asked.

@@ -61,7 +61,6 @@ export async function chooseCompany(
 ): Promise<Reply | undefined> {
   const { scope, conversation: run, catalog, provider, message } = turn;
   const { body, direct, pressed } = request;
-  const { trace, did } = scope;
   const own = (text: string, choices?: Parameters<typeof ownAnswer>[2]) =>
     ownAnswer(turn, text, choices);
   const hint = body.company ?? body.url;
@@ -196,25 +195,7 @@ export async function chooseCompany(
   // What Iris did about the Companies, said as its own line. When the
   // message asks for something else as well, the turn carries on with
   // that, and the line is shown first.
-  const performed = (done: Performed) => {
-    if (done.ask) run.removing = done.ask;
-    if (done.offer) run.asking = { connect: done.offer };
-    trace.push(...done.trace);
-    Object.assign(did, {
-      changed: done.changed,
-      ...(done.left ? { left: done.left } : {}),
-      kept: trace.length,
-    });
-    recordOwn(run, done.about, message, done.say, done.told);
-    boundHistory(run);
-    if (!done.rest) return own(done.say, done.choices);
-    // After the line about the free model, when the turn has one.
-    did.before = did.before ? `${did.before} ${done.say}` : done.say;
-    turn.asked = done.rest;
-    turn.typed = null;
-    scope.connection = done.at;
-    return undefined;
-  };
+  const performed = (done: Performed) => performedFor(turn, done);
   if (turn.offer) {
     // Yes to Iris's question whether a Company is the one meant: one that
     // is connected already is asked the request, or its name.
@@ -421,32 +402,18 @@ export async function chooseCompany(
       ),
     reading: () => readingOf(turn),
   });
+  const route = await routing;
   // One of the agent's own commands, as the reading found it in the
-  // User's typed words: a sign-in, a sign-out, change permission or
-  // access is only ever asked about; a removal too; a Company to connect
-  // is connected only by the User's own words for it, its exact name or
-  // an address they typed, and offered otherwise.
+  // User's typed words (`typedCommands`). For a Company chosen, the turn
+  // reads it once the Company's discovery has started (`chat.ts`), so the
+  // two overlap; for anything else, here, before Iris answers or asks.
   if (body.companies === true && turn.read) {
-    await readingOf(turn);
-    const account = accountCommandOf(turn);
-    if (account) {
-      void routing.catch(() => {});
-      return accountWords(turn, account.verb, account.named, message).reply;
-    }
-    const typedCommand = companyCommand(turn);
-    if (typedCommand) {
-      void routing.catch(() => {});
-      scope.stage = "connect";
-      const answered = performed(
-        await performCommand(run, typedCommand, catalog, [
-          ...allowedLocalOrigins(),
-        ]),
-      );
-      if (answered) return answered;
-      return undefined;
+    if ("connection" in route) turn.commands = true;
+    else {
+      const commanded = await typedCommands(turn);
+      if (commanded || scope.connection) return commanded;
     }
   }
-  const route = await routing;
   // What the reading decides, which ran while the routing question did:
   // a forget or a thanks, before Iris answers or asks anything here. A
   // Company chosen goes on, and the turn decides it there (`chat.ts`).
@@ -543,6 +510,61 @@ export async function chooseCompany(
   if (route.fallback) scope.fallback = true;
   turn.also = route.also ?? [];
   return undefined;
+}
+
+/**
+ * What Iris did about the conversation's Companies, said as its own line.
+ * When the message asks for something else as well, the turn carries on
+ * with that, at the Company it settled (`scope.connection`), and the line
+ * is shown first: no reply then.
+ */
+function performedFor(turn: HeldTurn, done: Performed): Reply | undefined {
+  const { conversation: run, scope, message } = turn;
+  const { trace, did } = scope;
+  if (done.ask) run.removing = done.ask;
+  if (done.offer) run.asking = { connect: done.offer };
+  trace.push(...done.trace);
+  Object.assign(did, {
+    changed: done.changed,
+    ...(done.left ? { left: done.left } : {}),
+    kept: trace.length,
+  });
+  recordOwn(run, done.about, message, done.say, done.told);
+  boundHistory(run);
+  if (!done.rest) return ownAnswer(turn, done.say, done.choices);
+  // After the line about the free model, when the turn has one.
+  did.before = did.before ? `${did.before} ${done.say}` : done.say;
+  turn.asked = done.rest;
+  turn.typed = null;
+  scope.connection = done.at;
+  return undefined;
+}
+
+/**
+ * One of the agent's own commands, as the reading found it in the User's
+ * typed words, carried out with its guardrails: a sign-in, a sign-out,
+ * change permission or access is only ever asked about (`accountWords`);
+ * a removal too; a Company to connect is connected only by the User's own
+ * words for it, its exact name or an address they typed, and offered
+ * otherwise (`companyCommand`). Iris's answer, or none: no command, or one
+ * whose rest goes on at the Company it set (`scope.connection`).
+ */
+export async function typedCommands(
+  turn: HeldTurn,
+): Promise<Reply | undefined> {
+  await readingOf(turn);
+  const account = accountCommandOf(turn);
+  if (account)
+    return accountWords(turn, account.verb, account.named, turn.message).reply;
+  const command = companyCommand(turn);
+  if (!command) return undefined;
+  turn.scope.stage = "connect";
+  return performedFor(
+    turn,
+    await performCommand(turn.conversation, command, turn.catalog, [
+      ...allowedLocalOrigins(),
+    ]),
+  );
 }
 
 /**

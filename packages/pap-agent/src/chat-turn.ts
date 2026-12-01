@@ -139,6 +139,12 @@ export type HeldTurn = {
    * no reading was asked.
    */
   read?: () => Promise<Reading | null | undefined>;
+  /**
+   * The turn has its Company, and reads the agent's own commands in the
+   * User's words once that Company's discovery has started
+   * (`typedCommands`), so the two overlap.
+   */
+  commands?: true;
   /** Whether the reading lists a change whose outcome it could name. */
   outcomesListed?: boolean;
   /** The question of Iris's that was open when the message came. */
