@@ -435,33 +435,21 @@ export const ROUTING_ASK = {
 };
 
 /**
- * Whether a connected Company publishes words of the message, or the
- * catalog's kinds of task for it do: then no Company that isn't connected
- * is offered for it by what it is about ("mi presupuesto para
- * restaurantes" with a bank that publishes budgets).
- */
-export function fitsConnected(
-  run: Pick<Run, "connections">,
-  message: string,
-  catalog: readonly CatalogCompany[],
-) {
-  return (
-    topicFit(message, run.connections).any.some((n) => n > 0) ||
-    catalog.some(
-      (c) => !!connectionAt(run, c.url) && !!catalogTopicFit(message, [c]),
-    )
-  );
-}
-
-/**
  * One of the catalog's Companies that isn't connected, which only words
  * for what it is or does point at: whether the message is a request for
  * it. Decided by the routing question, asked with the connected Companies
  * and that one alone (`modelQuestion`): its origin (`"offer"`), a
  * connected Company's, `"none"` for a message that asks nothing of any (a
- * note, a question about what the User said), or nothing. Never asked
- * when a connected Company fits the message (`fitsConnected`), and no
- * model, or no answer in time, is nothing: the caller offers nothing.
+ * note, a question about what the User said), or nothing. No model, or
+ * no answer in time, is nothing: the caller offers nothing.
+ *
+ * Asked whenever such words point at one, whatever words the connected
+ * Companies share with the message: everyday words ("order", "pay",
+ * "tonight") are anyone's, so an overlap can't tell which Company a
+ * request is for, and a Company that publishes more words would block
+ * the others' offers. Which one, or none, is a question of meaning, and
+ * the routing question is where meaning is read, with the User's words
+ * and each Company's name and kind, as it is for several Companies.
  */
 export async function topicChoice(
   run: Pick<Run, "connections" | "transcript" | "history">,
@@ -471,7 +459,7 @@ export async function topicChoice(
   ask: AskModel | undefined,
   timeout = MODEL_CHOICE_MS,
 ): Promise<"offer" | "none" | Connection | undefined> {
-  if (!ask || fitsConnected(run, message, catalog)) return undefined;
+  if (!ask) return undefined;
   const connected = candidates(run);
   const origins = connected.map((c) => c.origin);
   const { chosen } = await modelChoice(
@@ -797,10 +785,9 @@ export async function turnConnection(
   // connected first when the User's words ask for it, by its name or as
   // the typed command reads them. When only a word for what it is or does
   // points at it ("mi presupuesto para restaurantes"), or only the model
-  // chose it, it is offered only when no connected Company fits the
-  // message and the routing question says the message is a request for
-  // it (`topicChoice`): a note, or a question about what the User said,
-  // is no request. A yes connects it, and the request goes on there.
+  // chose it, it is offered only when the routing question says the
+  // message is a request for it (`topicChoice`): a note, or a question
+  // about what the User said, is no request. A yes connects it, and the request goes on there.
   const known = {
     connected: run.connections.map((c) => nameable(c, catalog)),
     catalog,
@@ -814,10 +801,7 @@ export async function turnConnection(
   ): Promise<Routed | undefined> => {
     if (askedInWords(message, company, known)) return { connect: company };
     let answer: Awaited<ReturnType<typeof topicChoice>>;
-    if (given)
-      answer = fitsConnected(run, message, catalog)
-        ? undefined
-        : topicAnswer(run, company, given.chosen);
+    if (given) answer = topicAnswer(run, company, given.chosen);
     else {
       const key = originOf(company);
       if (!topics.has(key))
@@ -872,7 +856,7 @@ export async function turnConnection(
   // "none" is then no answer, and the names, the words and the last turn
   // choose as they do without one. A word for the kind of a Company that
   // isn't connected ("restaurantes") doesn't point at it.
-  let chosen =
+  const chosen =
     answer?.chosen === "none" &&
     (named.some(
       (c) =>
@@ -968,13 +952,7 @@ export async function turnConnection(
         ? { ask: [at, ...tied], why: "both" }
         : { connection: at };
     }
-    if (connect) {
-      const routed = await toConnect(connect, { chosen });
-      if (routed) return routed;
-      // A connected Company fits the message: the model's choice of one
-      // that isn't is no answer.
-      chosen = undefined;
-    }
+    if (connect) return (await toConnect(connect, { chosen }))!;
   }
   if (!chosen && named.length === 1) {
     const [one] = named;

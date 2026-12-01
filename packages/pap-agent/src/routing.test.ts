@@ -10,6 +10,7 @@ import {
   lastTurnCompany,
   OFFERED_LIMITS,
   offeredTools,
+  topicChoice,
   turnConnection,
 } from "./routing";
 import type { Run } from "./runtime";
@@ -252,6 +253,48 @@ describe("the Company a message is for, among the lab's", () => {
     ).toBe("Lantern Noodle Bar");
   });
 
+  it.each([
+    // A connected Company whose words the request shares, though it is for
+    // another: the routing question decides, never the shared words.
+    ["Juniper", "order ramen for delivery tonight"],
+    ["Juniper", "pídeme ramen a domicilio para esta noche"],
+    ["Juniper", "demana'm ramen amb lliurament aquesta nit"],
+    ["Juniper", "commande-moi des ramen en livraison ce soir"],
+    ["Harborline", "pay for a ramen dinner order tonight"],
+    ["Harborline", "paga una cena de ramen esta noche"],
+    ["Harborline", "paga un sopar de ramen aquesta nit"],
+    ["Harborline", "paie un dîner de ramen ce soir"],
+  ])(
+    "asks the routing question when %s shares words with a request for another, and offers it on its word: %j",
+    async (connectedName, message) => {
+      const run = companies([at(connectedName).url]);
+      const restaurant = lab.find((c) => c.url === lantern)!;
+      asked.length = 0;
+      expect(
+        await topicChoice(run, message, restaurant, lab, choosing(lantern)),
+      ).toBe("offer");
+      // Asked with the connected one and the candidate alone.
+      expect(
+        JSON.parse(asked[0]!.prompt).companies.map(
+          (c: { origin: string }) => c.origin,
+        ),
+      ).toEqual([at(connectedName).url, lantern]);
+      // The connected one, or none, as the answer: no offer.
+      expect(
+        await topicChoice(
+          run,
+          message,
+          restaurant,
+          lab,
+          choosing(at(connectedName).url),
+        ),
+      ).toBe(run.connections[0]);
+      expect(
+        await topicChoice(run, message, restaurant, lab, undefined),
+      ).toBeUndefined();
+    },
+  );
+
   it("offers one that isn't connected when only the model or a word for its kind points at it, and the model says it is a request for it", async () => {
     // No one asked for Northwind: the model's choice, or "the airline", is
     // offered, and connected only on the User's yes.
@@ -339,25 +382,43 @@ describe("the Company a message is for, among the lab's", () => {
       ),
     ).toBe("Harborline Bank");
     // The User's own note, or a question about what they said, with the
-    // bank connected, which publishes budgets: a restaurant budget asks
-    // nothing of a restaurant, and the model isn't even asked.
-    asked.length = 0;
+    // bank connected: the routing question says which, and a note asks
+    // nothing of a restaurant. Without its word, the bank's turn.
     for (const message of [
       "apunta que mi presupuesto mensual para restaurantes es de 300",
       "remember that my restaurant budget is 300 a month",
       "quin era el meu pressupost per a restaurants?",
       "c'était combien, mon budget restaurant ?",
-    ])
+    ]) {
+      asked.length = 0;
       expect(
         name(
           await turnConnection(companies([harborline]), message, undefined, {
             catalog: lab,
-            ask: choosing(lantern),
+            ask: model(async () => '{"companies": [], "none": true}'),
+          }),
+        ),
+        message,
+      ).toBe("none");
+      expect(JSON.parse(asked[0]!.prompt).message).toBe(message);
+      expect(
+        name(
+          await turnConnection(companies([harborline]), message, undefined, {
+            catalog: lab,
+            ask: choosing(harborline),
           }),
         ),
         message,
       ).toBe("Harborline Bank");
-    expect(asked).toEqual([]);
+      expect(
+        name(
+          await turnConnection(companies([harborline]), message, undefined, {
+            catalog: lab,
+          }),
+        ),
+        message,
+      ).toBe("Harborline Bank");
+    }
     // Asked for by name, or with a connect command, it is connected.
     for (const message of [
       "what's on the menu at Lantern tonight?",

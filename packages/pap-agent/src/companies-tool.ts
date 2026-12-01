@@ -14,8 +14,7 @@
  * yes to Iris's offer of it. Any other the model would connect is never
  * connected. It is offered instead, with the button and the open question
  * a yes answers, only when the routing question says the User's message is
- * a request for it and no connected Company fits it (`topicChoice`): a
- * note about a restaurant budget, or a question about what the User said,
+ * a request for it (`topicChoice`): a note about a restaurant budget, or a question about what the User said,
  * gets no offer. Removing is
  * never done on the model's word: Iris asks, with the buttons the typed
  * "remove …" gives, and only the User's answer removes anything.
@@ -164,9 +163,8 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
   };
   /**
    * Whether the User's message is a request for this Company, which their
-   * words don't ask for: one of the catalog's, that no connected Company
-   * fits, and that the routing question, asked of the User's words, says
-   * it is for (`topicChoice`).
+   * words don't ask for: one of the catalog's, that the routing question,
+   * asked of the User's words, says it is for (`topicChoice`).
    */
   async function requested(company: Nameable) {
     const listed = catalog.find((c) => originOf(c) === originOf(company));

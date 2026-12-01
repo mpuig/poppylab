@@ -528,16 +528,26 @@ describe("never connecting a Company the User didn't ask for", () => {
     async (_language, message) => {
       const run = await conversation([bank]);
       budgets(run);
-      // Both models would offer Lantern if they could.
-      choose.mockResolvedValue(food);
+      // The routing question, asked of the User's words with the bank and
+      // Lantern, says it is the bank's; the turn's model would connect
+      // Lantern all the same.
+      choose.mockResolvedValue(`{"companies": ["${bank}"]}`);
       calls([
         "connect_company",
         { action: "connect", company: "Lantern Noodle Bar" },
       ]);
       const turn = await say(message);
       expect(turn.status).toBe(200);
-      // The bank's turn: it publishes the words, so no routing question.
-      expect(choose).not.toHaveBeenCalled();
+      const prompts = choose.mock.calls.map(([, q]) =>
+        JSON.parse((q as unknown as { prompt: string }).prompt),
+      );
+      expect(prompts.length).toBeGreaterThan(0);
+      for (const prompt of prompts) {
+        expect(prompt.message).toBe(message);
+        expect(
+          prompt.companies.map((c: { origin: string }) => c.origin),
+        ).toEqual([bank, food]);
+      }
       expect(model).toHaveBeenCalled();
       expect(results[0]).toMatchObject({ done: "not_connected" });
       expect(turn.answer.question).toBeUndefined();
@@ -547,6 +557,36 @@ describe("never connecting a Company the User didn't ask for", () => {
       expect(
         discover.mock.calls.filter(([url]) => new URL(url).origin === food),
       ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["en", "pay for a ramen dinner order tonight"],
+    ["es", "paga un pedido de ramen para cenar esta noche"],
+    ["ca", "paga una comanda de ramen per sopar aquesta nit"],
+    ["fr", "paie une commande de ramen pour ce soir"],
+  ])(
+    "offers one for a request whose everyday words a connected Company shares, on the routing question's word (%s)",
+    async (_language, message) => {
+      // The bank publishes payments and orders' words; the request is for
+      // a restaurant all the same.
+      const run = await conversation([bank]);
+      budgets(run);
+      run.connections[0]!.company!.document.apis![0]!.description =
+        "Balances, payments to existing recipients, transfers and order history of card payments.";
+      routing(true);
+      calls([
+        "connect_company",
+        { action: "connect", company: "Lantern Noodle Bar" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+      expect(
+        JSON.stringify(turn.answer.choices ?? turn.answer.question?.choices),
+      ).toContain(food);
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
     },
   );
 
