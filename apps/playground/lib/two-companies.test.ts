@@ -333,7 +333,7 @@ describe("One conversation with Lantern and Harborline, end to end", () => {
     let from = net.seen.length;
     const order = await post(chat, "/api/chat", {
       company: food,
-      message: "Add a matcha ice cream to my order.",
+      message: "Add a matcha ice cream",
       provider: "demo",
     });
     expect(order.status).toBe(200);
@@ -436,7 +436,7 @@ describe("One conversation with Lantern and Harborline, end to end", () => {
     const words = page.history.map((e) => [e.from?.name, e.content]);
     expect(words[0]).toEqual(["Lantern Noodle Bar", "What's on the menu?"]);
     expect(words.map(([, content]) => content)).not.toContain(
-      "Add a matcha ice cream to my order.",
+      "Add a matcha ice cream",
     );
     expect(words.map(([, content]) => content)).toContain(
       "Transfer $25 from checking to savings.",

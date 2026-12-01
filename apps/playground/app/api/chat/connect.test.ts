@@ -80,6 +80,7 @@ import { labCompanies as cards } from "@/app/playground/companies";
 import { READING_INTRO, readingAnswer } from "@poppy-lab/pap-agent/testing";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { demoGuidedReply } from "@poppy-lab/pap-agent/demo-examples";
+import { say as line } from "@poppy-lab/pap-agent/lines";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { recordTurn } from "@poppy-lab/pap-agent/transcript";
@@ -278,11 +279,12 @@ describe("“connect with <Company>”, typed in the chat", () => {
 
   it("connects and then carries on with the rest of the message at that Company", async () => {
     const run = await conversation();
-    const turn = await say("Connect with Lantern and what are your products?");
+    const turn = await say("Connect with Lantern and what’s on the menu?");
     expect(turn.status).toBe(200);
     const before = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}.`;
     expect(turn.answer).toMatchObject({ before, from: lantern, mode: "demo" });
-    expect(turn.answer.text).toContain("The company answered:");
+    // The rest is Lantern's example, run by its plan.
+    expect(turn.answer.text).toMatch(/^Protocol demo \(no LLM\)\. /);
     expect(turn.answer.connections).toHaveLength(2);
     // The rest was asked of Lantern, and nothing of Juniper.
     expect(sent().length).toBeGreaterThan(0);
@@ -290,14 +292,14 @@ describe("“connect with <Company>”, typed in the chat", () => {
       expect(new URL(request.url).origin).toBe(food);
     // The page shows the message once, Iris's line, then the answer.
     expect(shown(run)).toEqual([
-      ["user", "Connect with Lantern and what are your products?", food],
+      ["user", "Connect with Lantern and what’s on the menu?", food],
       ["assistant", before, food],
       ["assistant", turn.answer.text, food],
     ]);
     expect(told(run).map(([, words]) => words)).toEqual([
-      "Connect with Lantern and what are your products?",
+      "Connect with Lantern and what’s on the menu?",
       before,
-      "what are your products?",
+      "what’s on the menu?",
       turn.answer.text,
     ]);
     // Each line is kept once: the connection's, then the turn's own.
@@ -380,7 +382,7 @@ describe("“connect with <Company>”, typed in the chat", () => {
     expect(discover).not.toHaveBeenCalled();
     expect(run.connections).toHaveLength(2);
     // What else was asked is still asked there.
-    const more = await say("connect with Lantern and what are your products?");
+    const more = await say("connect with Lantern and what’s on the menu?");
     expect(more.answer).toMatchObject({
       before: "This conversation is already connected to Lantern Noodle Bar.",
       from: lantern,
@@ -607,7 +609,7 @@ describe("“disconnect from <Company>”, typed in the chat", () => {
       ["assistant", turn.answer.text, undefined],
     ]);
     // The rest waits for the name of one of them.
-    const answered = await say("Harborline");
+    const answered = await say("Harborline", modelled);
     expect(answered.answer.from).toEqual({
       origin: bank,
       name: "Harborline Bank",
@@ -678,10 +680,10 @@ describe("words a person says to a Company about an order", () => {
     async (message) => {
       const run = await conversation([shop, food], [food]);
       // The User is looking at Lantern, signed in there.
-      const turn = await say(message, { company: food });
+      const turn = await say(message, { company: food, ...modelled });
       expect(turn.status).toBe(200);
       expect(turn.answer.from).toEqual(lantern);
-      expect(turn.answer.mode).toBe("demo");
+      expect(turn.answer.mode).toBe("anthropic");
       expect(turn.answer).not.toHaveProperty("before");
       expect(turn.answer).not.toHaveProperty("choices");
       expect(turn.answer).not.toHaveProperty("connections");
@@ -709,13 +711,24 @@ describe("words a person says to a Company about an order", () => {
       );
       for (const phrase of [...card.open, ...card.account, card.ask]) {
         vi.setSystemTime((now += 61_000));
-        const turn = await say(phrase, { company: card.url });
+        // Demo mode runs the examples; Fernwick's plan switch is none, and
+        // a model is asked it.
+        const turn = await say(phrase, {
+          company: card.url,
+          ...(phrase === card.ask && !card.demoChange ? modelled : {}),
+        });
         expect(turn.answer.from, phrase).toEqual({
           origin: card.url,
           name: card.name,
         });
         expect(turn.answer, phrase).not.toHaveProperty("before");
-        expect(turn.answer, phrase).not.toHaveProperty("choices");
+        // No question of Iris's: at most the examples to try next, each
+        // at the Company whose answer offered it.
+        for (const choice of turn.answer.choices ?? [])
+          expect(choice.answer, phrase).toEqual({
+            message: expect.any(String),
+            company: card.url,
+          });
       }
       expect(run.connections.map((c) => c.url)).toContain(card.url);
       expect(run).not.toHaveProperty("removing");
@@ -826,7 +839,7 @@ describe("removing a Company on words that could also be about an order", () => 
     expect(turn.answer.from).toEqual(juniper);
     expect(run).not.toHaveProperty("removing");
     // "yes" now confirms nothing: it is a message like any other.
-    const later = await say("yes", { company: shop });
+    const later = await say("yes", { company: shop, ...modelled });
     expect(later.answer.from).toEqual(juniper);
     expect(run.connections.map((c) => c.url)).toEqual([shop, food]);
     expect(JSON.stringify(sent())).not.toContain("/oauth/revoke");
@@ -1193,7 +1206,10 @@ describe("making room for one more Company, at six", () => {
       (await say("connect to https://travel.example and what do you offer?"))
         .answer.choices[1],
     );
-    const picked = await press(again.answer.choices[2]);
+    const picked = await post({
+      answer: again.answer.choices[2].answer,
+      ...modelled,
+    });
     expect(picked.status).toBe(200);
     expect(picked.answer.before).toMatch(
       /^I've removed Harborline Bank from this conversation\..* I've connected Acme Travel\./,
@@ -1291,12 +1307,14 @@ describe("which Company a message is for", () => {
       const run = await conversation([bank, food], [bank, food]);
       const turn = await say("what is my bank account");
       const guided = demoGuidedReply(["harborline", "lantern"]);
+      const at: Record<string, string> = { harborline: bank, lantern: food };
       expect(turn.answer).toMatchObject({
-        text: guided.text,
+        text: line("en", "demoGuided", { none: false }),
         mode: "own",
-        choices: guided.choices.map((c) => ({
-          label: c.label,
-          answer: { message: c.message },
+        // Each button runs at its own Company, which is connected.
+        choices: guided.examples.map((e) => ({
+          label: e.text,
+          answer: { message: e.text, company: at[e.company] },
         })),
       });
       expect(turn.answer).not.toHaveProperty("from");
@@ -1352,8 +1370,14 @@ describe("which Company a message is for", () => {
 
     it("follows the page's choice over anything else", async () => {
       await conversation([bank, food]);
-      const turn = await say("what is my bank account", { company: bank });
+      const turn = await say("my account balances", { company: bank });
       expect(turn.answer.from).toEqual(harborline);
+      // An example of Lantern's, for the bank: no example of the bank's.
+      transport.mockClear();
+      const other = await say(matcha, { company: bank });
+      expect(other.answer).toMatchObject({ mode: "own" });
+      expect(other.answer).not.toHaveProperty("from");
+      expect(transport).not.toHaveBeenCalled();
     });
 
     it("connects an example's Company that isn't connected, and asks it there", async () => {

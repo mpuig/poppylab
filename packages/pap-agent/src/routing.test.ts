@@ -534,45 +534,12 @@ describe("the Company a message is for, among the lab's", () => {
     },
   );
 
-  it.each([
-    // Demo mode: a scripted example goes to its own Company, connected or not.
-    ["lantern", [harborline, lantern], harborline, "Lantern Noodle Bar"],
-    ["lantern", [harborline], harborline, "connect Lantern Noodle Bar"],
-    [
-      "lantern",
-      [harborline, northwind],
-      harborline,
-      "connect Lantern Noodle Bar",
-    ],
-    [
-      "harborline",
-      [juniper, lantern, northwind],
-      lantern,
-      "connect Harborline Bank",
-    ],
-  ])(
-    "an example of %s's, with %j, the last turn at %s: %s",
-    async (example, origins, last, expected) => {
-      expect(
-        name(
-          await turnConnection(
-            companies(origins, last),
-            "Add a matcha ice cream and move it to Sunday lunchtime.",
-            undefined,
-            { catalog: lab, example },
-          ),
-        ),
-      ).toBe(expected);
-    },
-  );
-
   it("follows the page's choice and the only Company, as before", async () => {
     const run = companies([harborline, lantern]);
     expect(
       name(
         await turnConnection(run, "my bank account", lantern, {
           catalog: lab,
-          example: "harborline",
           ask: choosing(harborline),
         }),
       ),

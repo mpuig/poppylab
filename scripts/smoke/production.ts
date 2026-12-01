@@ -25,10 +25,8 @@ import { appendFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { labSites } from "@poppy-lab/pap-core";
 import { discoverCompany } from "@poppy-lab/pap-client";
-import {
-  DEMO_SUGGESTIONS,
-  demoGuidedReply,
-} from "@poppy-lab/pap-agent/demo-examples";
+import { DEMO_SUGGESTIONS } from "@poppy-lab/pap-agent/demo-examples";
+import { say } from "@poppy-lab/pap-agent/lines";
 
 /** A request slower than this fails its check; one slower than `WARN_MS` is reported. */
 const FAIL_MS = 20_000;
@@ -512,7 +510,7 @@ async function checkPlayground() {
       throw new Error(
         `Answered by ${body.from?.name ?? `mode "${body.mode}"`}, not by Iris`,
       );
-    if (body.text !== demoGuidedReply([]).text)
+    if (body.text !== say("en", "demoGuided", { none: false }))
       throw new Error("Iris didn't give the guided answer");
     if (!body.choices?.some((c) => typeof c.answer.message === "string"))
       throw new Error("The guided answer offers no examples");

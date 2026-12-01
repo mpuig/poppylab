@@ -411,10 +411,7 @@ describe("no catalog", () => {
 
   it("has no demo examples to run, and says so", () => {
     expect(demoExamplesFor("What’s on the menu?", [])).toEqual([]);
-    expect(demoGuidedReply([], [])).toEqual({
-      text: "Demo mode runs scripted examples, and none of them is for a company offered here. To ask anything in your own words, choose a model of your own.",
-      choices: [],
-    });
+    expect(demoGuidedReply([], [])).toEqual({ none: true, examples: [] });
     // An example across two Companies runs only where both are offered.
     expect(
       demoExamplesFor("Pay my electricity bill from my checking account.", [

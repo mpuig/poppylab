@@ -47,7 +47,10 @@ export const answerInputSchema = z.union([
       remove: companyInputSchema.optional(),
     }),
   }),
-  z.strictObject({ message: answerMessageSchema }),
+  z.strictObject({
+    message: answerMessageSchema,
+    company: companyInputSchema.optional(),
+  }),
   z.strictObject({ approve: proposalRefInputSchema }),
   z.strictObject({ decline: proposalRefInputSchema }),
   z.strictObject({ wait: proposalRefInputSchema }),

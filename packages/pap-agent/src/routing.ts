@@ -1,9 +1,9 @@
 /**
  * Which of a conversation's Companies a turn with Iris is for.
  *
- * `turnConnection` decides: the Company the request names; else, in demo
- * mode, the Company of the scripted example the message is; else the one
- * whose name is the whole message; else the
+ * `turnConnection` decides, with a model (demo mode runs its scripted
+ * examples at their own Companies, `chat-companies.ts`): the Company the
+ * request names; else the one whose name is the whole message; else the
  * only one, unless the message names another of the catalog's alone; else
  * the selected model's choice, from what `candidates` gathers, asked
  * about when another fits the message as well; else the one Company the
@@ -667,8 +667,7 @@ export function lastTask(
  * conversation is not followed, and nor is anything else then: the User is
  * asked.
  *
- * Otherwise: a scripted example's own Company (`example`, the catalog's key
- * for it), in demo mode; the one Company a message names and says nothing
+ * Otherwise: the one Company a message names and says nothing
  * more than ("lantern"), connected or the catalog's; the conversation's only Company, unless the
  * message names one of the catalog's that isn't connected, and only that one;
  * the selected model's choice (`ask`), which can be several connected
@@ -685,8 +684,7 @@ export function lastTask(
  *
  * `catalog` are the catalog's Companies, given when the page can show several. In
  * a conversation with no Company, or with several, a request for one of
- * them that isn't connected (an example of its own, the model's choice,
- * or its name) is answered with that one, to connect. Never any other
+ * them that isn't connected (the model's choice, or its name) is answered with that one, to connect. Never any other
  * Company: an address is never deduced.
  *
  * Only the Company is chosen here. Whatever the turn then asks of it, a
@@ -700,7 +698,6 @@ export async function turnConnection(
   how: {
     catalog?: readonly CatalogCompany[];
     ask?: AskModel;
-    example?: string;
     timeout?: number;
   } = {},
 ): Promise<Routed> {
@@ -712,17 +709,6 @@ export async function turnConnection(
   }
   const catalog = how.catalog ?? [];
   const others = catalog.filter((c) => !connectionAt(run, c.url));
-  // One of the catalog's: connected, or to connect.
-  const catalogRoute = (company: CatalogCompany): Routed => {
-    const at = connectionAt(run, company.url);
-    return at ? { connection: at } : { connect: company };
-  };
-  // A scripted example knows its Company, whichever else is connected.
-  const example =
-    how.example === undefined
-      ? undefined
-      : catalog.find((c) => c.key === how.example);
-  if (example) return catalogRoute(example);
   // A message that is a Company's name and nothing more ("lantern") is for
   // that Company, whatever the model would make of it: one of the catalog's,
   // by the catalog's names for it, connected or to connect; or a connected

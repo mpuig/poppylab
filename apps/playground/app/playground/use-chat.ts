@@ -133,11 +133,13 @@ export function useChat(
       return;
     }
     // Only a request asked again needs the model: the one that waited
-    // for a Company to be chosen, or for a sign-in.
+    // for a Company to be chosen, or for a sign-in. A demo example's
+    // button names its Company too, and runs its own plan.
     await post(
       { answer: choice.answer },
       said,
-      "company" in choice.answer || "resume" in choice.answer,
+      ("company" in choice.answer && !("message" in choice.answer)) ||
+        "resume" in choice.answer,
     );
   }
 

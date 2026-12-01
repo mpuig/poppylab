@@ -342,7 +342,18 @@ describe("a proposal at one Company, prepared with another Company's account", (
         throw new ProtocolError(401, "invalid_token");
       return { ok: true };
     });
-    const turn = await say("my orders", food, "demo");
+    // The model reads the orders; Lantern no longer takes the sign-in.
+    model.mockImplementationOnce(
+      async (
+        _provider: string,
+        _turns: unknown,
+        tools: Record<string, ApiTool>,
+      ) => {
+        await tools.my_orders!.execute({});
+        return "Your orders.";
+      },
+    );
+    const turn = await say("my orders", food);
     // Iris asks to sign in again at Lantern, with its button.
     expect(turn.status).toBe(200);
     expect(turn.answer).toMatchObject({
@@ -378,10 +389,20 @@ describe("a proposal at one Company, prepared with another Company's account", (
       return { ok: true };
     });
     // The bank goes first; then Lantern no longer takes the sign-in.
+    // The model reads the orders; Lantern no longer takes the sign-in.
+    model.mockImplementationOnce(
+      async (
+        _provider: string,
+        _turns: unknown,
+        tools: Record<string, ApiTool>,
+      ) => {
+        await tools.my_orders!.execute({});
+        return "Your orders.";
+      },
+    );
     const turn = await say(
       "disconnect from Pine Street Bank and show my orders",
       food,
-      "demo",
     );
     expect(turn.status).toBe(200);
     const answer = turn.answer as Record<string, unknown> & {

@@ -1,8 +1,12 @@
 import { agentName } from "./agent";
 import { readAnswer, type Answer } from "./company-commands";
 import type { DirectAction } from "./conversations";
-import { demoExamplesFor, demoGuidedReply } from "./demo-examples";
-import { catalogKeys, companyCatalog } from "./company-catalog";
+import { demoExamplesFor } from "./demo-examples";
+import {
+  catalogCompanyAt,
+  catalogKeys,
+  companyCatalog,
+} from "./company-catalog";
 import { UserFacingError } from "./user-error";
 import { json, type Caller, type Reply } from "./web";
 
@@ -104,14 +108,21 @@ export function checkChatBody(
   // The button of one of demo mode's scripted examples sends it as the
   // User's message. Only the demo's own words are taken so, never a
   // Company's: anything else is refused, and so is an example for a
-  // Company the catalog doesn't offer.
-  const offered = catalogKeys(companyCatalog());
+  // Company the catalog doesn't offer. A button that names its Company
+  // runs at that Company, so its words have to be that Company's example.
+  const catalog = companyCatalog();
+  const offered = catalogKeys(catalog);
+  const at =
+    answer && "message" in answer && answer.company !== undefined
+      ? catalogCompanyAt(answer.company, catalog)?.key
+      : undefined;
   if (
     answer &&
     "message" in answer &&
-    !demoExamplesFor(answer.message, offered).length &&
-    !demoGuidedReply(offered, offered).choices.some(
-      (c) => c.message === answer.message,
+    !demoExamplesFor(answer.message, offered).some(
+      (e) =>
+        answer.company === undefined ||
+        (at !== undefined && (e.company === at || e.with === at)),
     )
   )
     throw new UserFacingError(
@@ -185,8 +196,11 @@ export function checkChatBody(
       ),
     };
   return {
-    // The checks above narrowed `url` and `company`.
-    body: body as ChatRequest["body"],
+    // The checks above narrowed `url` and `company`. A demo button's
+    // Company is the turn's, as the page's choice is.
+    body: (answer && "message" in answer && answer.company !== undefined
+      ? { ...body, company: answer.company }
+      : body) as ChatRequest["body"],
     direct,
     pressed,
     written,
