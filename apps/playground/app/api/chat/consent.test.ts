@@ -21,10 +21,10 @@ const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
 /** The reading's answer, made from what it was sent. */
 const reading = vi.hoisted(() => ({
-  answer: (_prompt: string) => "{}",
+  answer: (_prompt: string): string => "{}",
 }));
 /** The routing question's answer. */
-const routed = vi.hoisted(() => ({ answer: '{"companies": []}' }));
+const routed = vi.hoisted(() => ({ answer: '{"companies": []}' as string }));
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
   protocolRequest: transport,
