@@ -22,8 +22,12 @@
  * - Once per turn.
  */
 import type { ApiTool } from "@poppy-lab/pap-client";
-import type { HeldTurn } from "./chat-turn";
+import { ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
+import { languageOf } from "./language";
+import { say } from "./lines";
 import { forgetEarlier } from "./session-memory";
+import { recordOwn } from "./transcript";
+import type { Reply } from "./web";
 
 /** What the tool did in a turn. */
 export type Forgot = { done: boolean };
@@ -33,10 +37,29 @@ export const FORGOT_LINE =
   "Session memory: cleared at the user's request · the model starts again from the next message";
 
 /** Whether this turn's reading says the User's own words ask to forget. */
-export const readsForget = (turn: Pick<HeldTurn, "reading" | "written">) =>
-  turn.written !== undefined &&
-  turn.reading?.command === "forget" &&
-  !!turn.reading.because;
+export const readsForget = async (
+  turn: Pick<HeldTurn, "read" | "reading" | "written">,
+) => {
+  const reading = await readingOf(turn);
+  return (
+    turn.written !== undefined &&
+    reading?.command === "forget" &&
+    !!reading.because
+  );
+};
+
+/**
+ * Forgets at once, with no turn of the model: the User's message asks it
+ * and no question of Iris's was open (`readFirst`). Iris's line says so.
+ */
+export function forgetAtOnce(turn: HeldTurn): Reply {
+  const run = turn.conversation;
+  forgetEarlier(run);
+  turn.scope.trace.push(FORGOT_LINE);
+  const words = say(languageOf(run), "forgotEarlier");
+  recordOwn(run, undefined, turn.message, words, false);
+  return ownAnswer(turn, words);
+}
 
 /** The tool for a model turn, or none: the User typed nothing this turn. */
 export function forgetTool(
@@ -54,7 +77,7 @@ export function forgetTool(
           forgotten: true,
           note: "Already done in this turn: nothing more was changed.",
         };
-      if (!readsForget(turn))
+      if (!(await readsForget(turn)))
         return {
           forgotten: false,
           note: "Nothing was forgotten: the user's own message doesn't ask for it. Don't say that anything was forgotten.",

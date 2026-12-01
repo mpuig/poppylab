@@ -2,6 +2,7 @@ import { accountUnavailableNotice } from "./account-recovery";
 import type { Addressed } from "./addressed";
 import type { TurnStream } from "./answer-stream";
 import type { Before } from "./chat-decisions";
+import type { Asking } from "./chat-questions";
 import type { Choice, Performed } from "./company-commands";
 import { namePool } from "./connect-command";
 import { originOf } from "./connections";
@@ -17,7 +18,7 @@ import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
 import { offerChoices } from "./transcript";
-import { json } from "./web";
+import { json, type Reply } from "./web";
 
 /**
  * What a chat turn knows as it goes. Its parts write here, and its error
@@ -119,12 +120,29 @@ export type HeldTurn = {
    */
   written?: string;
   /**
-   * The reading of what the User typed this turn (`message-reading.ts`):
-   * `null` when it was asked and gave no answer, and none when it wasn't
-   * asked (a button, a Direct Conversation, demo mode, or a message the
-   * agent's code answers with no model).
+   * The reading of what the User typed this turn (`message-reading.ts`),
+   * once it has come (`read`): `null` when it was asked and gave no
+   * answer, and none when it wasn't asked (a button, a Direct
+   * Conversation, demo mode, or a message the agent's code answers with
+   * no model on the free model).
    */
   reading?: Reading | null;
+  /**
+   * Waits for the reading, which runs while the turn goes on, and takes
+   * it in once: the conversation's language, the stream's languages and
+   * `reading`. Awaited only where the reading decides something; none when
+   * no reading was asked.
+   */
+  read?: () => Promise<Reading | null | undefined>;
+  /** Whether the reading lists a change whose outcome it could name. */
+  outcomesListed?: boolean;
+  /** The question of Iris's that was open when the message came. */
+  open?: Asking | undefined;
+  /**
+   * What the reading decides before anything is asked of a Company
+   * (`readFirst`): Iris forgets at once, or acknowledges, or nothing.
+   */
+  first?: Promise<Reply | undefined>;
   /**
    * The request this turn answers, and what the User typed when that is
    * something else: a Company's name in answer to Iris's question, or
@@ -159,6 +177,15 @@ export type HeldTurn = {
    */
   withdraw?: Array<{ connection: Connection; op: Operation; revision: string }>;
 };
+
+/**
+ * The reading of the User's typed message, once it has come: at once
+ * when it came already or none was asked.
+ */
+export const readingOf = (
+  turn: Pick<HeldTurn, "read" | "reading">,
+): Promise<Reading | null | undefined> =>
+  turn.read ? turn.read() : Promise.resolve(turn.reading);
 
 /**
  * The language the turn's answer is said in (`spokenText`), when it is

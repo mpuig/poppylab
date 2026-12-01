@@ -12,7 +12,7 @@ vi.mock("./deployment", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./deployment")>()),
   isAccountCompany: () => true,
 }));
-import { answerQuestion, withoutModel } from "./chat-answers";
+import { answerQuestion, readFirst, withoutModel } from "./chat-answers";
 import {
   askNeed,
   askToResume,
@@ -854,13 +854,18 @@ describe("an acknowledgement with nothing waiting", () => {
       expect(
         withoutModel(run, requestOf("words"), undefined, [], () => false),
       ).toBe(false);
-      const answered = await answerQuestion(
-        { ...turnOf(run, "words"), reading: reading(kind) },
-        requestOf("words"),
-        undefined,
-        caller,
-      );
-      expect(textOf(answered)).toBe(said);
+      // No answer to a question: the turn goes on, and the reading's
+      // word is taken before any Company is asked (`readFirst`).
+      const turn = {
+        ...turnOf(run, "words"),
+        written: "words",
+        reading: reading(kind),
+      };
+      expect(
+        await answerQuestion(turn, requestOf("words"), undefined, caller),
+      ).toBeUndefined();
+      const first = await readFirst(turn);
+      expect(textOf(first && { reply: first })).toBe(said);
     },
   );
 
@@ -873,16 +878,21 @@ describe("an acknowledgement with nothing waiting", () => {
       { ...reading("ok"), only_acknowledges: null },
     ])
       expect(
-        await answerQuestion(
-          {
-            ...turnOf(run, "words"),
-            ...(read !== undefined ? { reading: read } : {}),
-          },
-          requestOf("words"),
-          undefined,
-          caller,
-        ),
+        await readFirst({
+          ...turnOf(run, "words"),
+          written: "words",
+          ...(read !== undefined ? { reading: read } : {}),
+        }),
       ).toBeUndefined();
+    // Nor with a question of Iris's open, whose answer the words are first.
+    expect(
+      await readFirst({
+        ...turnOf(run, "words"),
+        written: "words",
+        reading: reading("ok"),
+        open: { retry: { asked: "earlier words" } },
+      }),
+    ).toBeUndefined();
   });
 
   it("isn't one when something waits, and leaves it to the model when the model just asked", async () => {
@@ -903,21 +913,11 @@ describe("an acknowledgement with nothing waiting", () => {
       { role: "assistant", content: "Shall I check the menu for Sunday?" },
     ];
     expect(
-      await answerQuestion(
-        {
-          ...turnOf(asked, "ok"),
-          reading: {
-            language: null,
-            command: null,
-            outcome: null,
-            only_acknowledges: "ok",
-            because: null,
-          },
-        },
-        requestOf("ok"),
-        undefined,
-        caller,
-      ),
+      await readFirst({
+        ...turnOf(asked, "ok"),
+        written: "ok",
+        reading: reading("ok"),
+      }),
     ).toBeUndefined();
   });
 });

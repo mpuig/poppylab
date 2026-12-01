@@ -26,6 +26,7 @@ import { askAfter } from "./chat-answers";
 import { answerWithState, before, freshProposals } from "./chat-decisions";
 import {
   answerLanguage,
+  readingOf,
   companiesNow,
   turnAddressed,
   turnState,
@@ -59,6 +60,8 @@ export async function severalTurn(
   at: Connection,
 ) {
   const { scope, conversation, catalog, provider } = turn;
+  // The reading's language, for the note and the stream, before any word.
+  await readingOf(turn);
   scope.parts = newParts(
     companies.map((c) => ({
       connection: c,
@@ -292,9 +295,10 @@ function severalAnswer(
     part.shown.map((entry) => ({ ...entry, company: part.ref.origin })),
   );
   // Said in the language the answer is in, and kept with it.
-  const spoken = spokenText(text, answerLanguage(turn));
+  const spokenIn = answerLanguage(turn);
+  const spoken = spokenText(text, spokenIn);
   recordTurn(conversation, at, turn.asked, text, {
-    spoken,
+    spokenIn: spokenIn ?? null,
     company: content,
     steps,
     turn: parts.map((part) => part.connection),

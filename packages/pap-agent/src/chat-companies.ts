@@ -2,7 +2,8 @@ import { askModel } from "@poppy-lab/llm-adapters/server";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
 import { severalTurn } from "./chat-several";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { readFirst } from "./chat-answers";
+import { ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
 import { answeredWith } from "./company-names";
 import { answeredByArea, areasOf } from "./company-topics";
 import {
@@ -137,6 +138,9 @@ export async function chooseCompany(
       : typedAnswerTo && "remove" in typedAnswerTo && swapping
         ? { swap: { connect: swapping, remove: typedAnswerTo.remove[0]! } }
         : typedAnswerTo;
+  // Typed words Iris answers herself, in the language the reading finds.
+  if (!pressed && (typedAnswerTo || waiting || turn.offer))
+    await readingOf(turn);
   if (decided && "keep" in decided) {
     const asked = !!removing && answers(removing, decided.keep);
     const done = keepCompanies(
@@ -187,6 +191,7 @@ export async function chooseCompany(
               catalog,
             })
           : undefined;
+  if (!pressed && command) await readingOf(turn);
   // What Iris did about the Companies, said as its own line. When the
   // message asks for something else as well, the turn carries on with
   // that, and the line is shown first.
@@ -430,6 +435,11 @@ export async function chooseCompany(
         }
       : {}),
   });
+  // What the reading decides, which ran while the routing question did:
+  // a forget or a thanks, before Iris answers or asks anything here. A
+  // Company chosen goes on, and the turn decides it there (`chat.ts`).
+  const first = "connection" in route ? undefined : await readFirst(turn);
+  if (first) return first;
   // About no Company (a greeting, a note to keep, a request to forget):
   // the model answers with Iris's own tools, before any "which Company?".
   if ("none" in route) return await ownTurn(turn);

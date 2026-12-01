@@ -21,6 +21,7 @@ import {
   answerQuestion,
   askAfter,
   asksAfter,
+  readFirst,
   withoutModel,
 } from "./chat-answers";
 import {
@@ -38,10 +39,10 @@ import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
 import {
   answerLanguage,
+  readingOf,
   companiesNow,
   turnAddressed,
   turnState,
-  ownAnswer,
   type HeldTurn,
   type TurnScope,
 } from "./chat-turn";
@@ -72,6 +73,7 @@ import {
   type CatalogCompany,
 } from "./company-catalog";
 import {
+  hintFor,
   languageHint,
   languageNote,
   languageOf,
@@ -94,12 +96,7 @@ import {
 import { noteOperationAccounts, ProposalsFull } from "./operation-store";
 import { outcomeTool } from "./outcome-tool";
 import { afterDeclines, declineTool } from "./decline-tool";
-import {
-  FORGOT_LINE,
-  forgetTool,
-  keepForgotten,
-  type Forgot,
-} from "./forget-tool";
+import { forgetTool, keepForgotten, type Forgot } from "./forget-tool";
 import { calculateTool } from "./calculate-tool";
 import { amountCheck } from "./amount-check";
 import { offeredTools } from "./routing";
@@ -116,7 +113,6 @@ import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import {
   boundHistory,
-  forgetEarlier,
   summaryView,
   watched,
   withMemory,
@@ -132,7 +128,6 @@ import {
   forgetLostAccount,
   recordAsked,
   recordDirect,
-  recordOwn,
   offerChoices,
   recordOwnTurn,
   recordTurn,
@@ -427,11 +422,10 @@ async function reply(
     const run = (scope.run = held.run);
     started.summarized = !!summaryView(run);
     turnTag = beginTurn(run);
-    // A conversation with no language of its own yet takes the request's
-    // hint (the page's language or the device's locale) until the
-    // reading of the User's words names one.
-    const hint = languageHint(body.language);
-    if (hint && run.language === undefined) run.language = hint;
+    // The request's hint (the page's language or the device's locale), for
+    // Iris's lines while the conversation has no language of its own: held
+    // for this request alone, never kept with it.
+    hintFor(run, languageHint(body.language));
     // What the User said: their words, or the label of the button they
     // pressed, which the page showed as their line. The label is worked
     // out again here: nothing a button sends is ever taken as words.
@@ -521,19 +515,16 @@ async function reply(
     // (`message-reading.ts`). Never for a button, a Direct Conversation or
     // demo mode, nor on the free model for a message the agent's code
     // answers with no model (`typedOnly`), which waits for no browser
-    // check.
-    const reading: Reading | null | undefined =
-      !direct && !pressed && provider !== "demo"
-        ? await readTyped(request.written, run, open, catalog, {
-            provider,
-            modelConfig,
-          })
-        : undefined;
-    // The conversation's language, for the agent's own lines, once the
-    // reading names one of the four; any other, or none, keeps the one
-    // before.
-    if (reading?.language && reading.language !== "other")
-      run.language = reading.language;
+    // check. Started here and not waited for: the turn goes on, the
+    // routing question and the Company's discovery with it, and waits for
+    // the reading only where it decides something.
+    const reads = !direct && !pressed && provider !== "demo";
+    const reading = reads
+      ? readTyped(request.written, run, open, catalog, {
+          provider,
+          modelConfig,
+        })
+      : undefined;
     const turn: HeldTurn = {
       scope,
       conversation: run,
@@ -544,7 +535,8 @@ async function reply(
       message,
       // The User's own words, typed: never a button's label.
       ...(pressed || direct ? {} : { written: request.written }),
-      ...(reading !== undefined ? { reading } : {}),
+      ...(reading ? { outcomesListed: reading.listed } : {}),
+      open,
       asked: message,
       typed: undefined,
       also: [],
@@ -552,20 +544,24 @@ async function reply(
     };
     heldTurn = turn;
     // What the turn's sentences are said in: the agent's own lines in the
-    // conversation's language, the answer in its own. After the reading,
-    // before any of them.
-    input.stream?.language?.(languageOf(run), answerLanguage(turn));
-    // The User asks to forget the conversation so far, and no question of
-    // Iris's is open, whose answer the message would be first: the model
-    // forgets its summary and its turns at once. The page still shows
-    // them, and what waits for the User still waits.
-    if (!open && reading?.command === "forget") {
-      forgetEarlier(run);
-      trace.push(FORGOT_LINE);
-      const words = say(languageOf(run), "forgotEarlier");
-      recordOwn(run, undefined, message, words, false);
-      return ownAnswer(turn, words);
-    }
+    // conversation's language, the answer in its own. With a reading, once
+    // it has come, which is before any of them.
+    const languages = () =>
+      input.stream?.language?.(languageOf(run), answerLanguage(turn));
+    if (reading) {
+      let taken: Promise<Reading | null> | undefined;
+      turn.read = () =>
+        (taken ??= reading.answer.then((read) => {
+          // The conversation's language, for the agent's own lines, once
+          // the reading names one of the four; any other, or none, keeps
+          // the one before.
+          if (read?.language && read.language !== "other")
+            run.language = read.language;
+          turn.reading = read;
+          languages();
+          return read;
+        }));
+    } else languages();
     // The User's answer to that question, read before any model or rule
     // of the demo sees the message.
     const answered = await answerQuestion(turn, request, open, caller);
@@ -596,27 +592,46 @@ async function reply(
     // to a Company in a Direct Conversation are theirs to send again.
     if (!direct)
       scope.retry = { asked: turn.asked, company: originOf(connection) };
+    scope.knewLost = !!connection.accountUnavailable;
+    scope.proposals = new Set(Object.values(connection.operations ?? {}));
+    const shown: CompanyEntry[] = [];
+    // What the model does about the conversation's Companies this turn.
+    const use = newCompaniesUse();
+    // Each tool is this Company's only while the request was asked of it.
+    const connecting = () => {
+      scope.stage = "pap";
+      return connect(
+        connection,
+        trace,
+        shown,
+        turnAddressed(turn, [connection], () => use.used),
+      );
+    };
+    // The Company's discovery and Session while the reading comes, when
+    // the reading can't answer the turn from the record: no change is
+    // listed. Nothing of the User's request goes with them, and they
+    // touch nothing a forget clears (the summary, the model's turns, what
+    // waited); a turn the reading ends leaves the connection as it is.
+    const early =
+      turn.read && !turn.outcomesListed && !turn.also.length
+        ? settled(connecting())
+        : undefined;
+    // What the reading decides first: Iris forgets at once, or answers a
+    // thanks, and the turn asks nothing of the Company.
+    const first = await readFirst(turn);
+    if (first) {
+      await early?.done;
+      return first;
+    }
     // A question about how one change of the conversation ended: answered
     // from the agent's record, by its code, with no model or Company asked.
     if (!direct) {
-      const told = outcomeTurn(turn);
+      const told = await outcomeTurn(turn);
       if (told) return told;
     }
     if (turn.also.length && !direct)
       return await severalTurn(turn, [...turn.also, connection], connection);
-    scope.knewLost = !!connection.accountUnavailable;
-    scope.proposals = new Set(Object.values(connection.operations ?? {}));
-    const shown: CompanyEntry[] = [];
-    scope.stage = "pap";
-    // What the model does about the conversation's Companies this turn.
-    const use = newCompaniesUse();
-    // Each tool is this Company's only while the request was asked of it.
-    const tools = await connect(
-      connection,
-      trace,
-      shown,
-      turnAddressed(turn, [connection], () => use.used),
-    );
+    const tools = early ? await early.value() : await connecting();
     // What it offers stays with the connection, for the next turn's choice.
     connection.offered = offeredTools(tools);
     // A turn counts once the Company answered; a failed discovery is free.
@@ -702,14 +717,15 @@ async function reply(
     const own =
       (!!use.used || !!forgot?.done) && raw === undefined && !shown.length;
     // Said in the language the answer is in, and kept with it.
-    const spoken = spokenText(text, answerLanguage(turn));
+    const spokenIn = answerLanguage(turn);
+    const spoken = spokenText(text, spokenIn);
     // The model's context gets the two turns. The page's transcript also
     // keeps what this turn shows, to show it again after a reload.
     if (own)
       recordOwnTurn(run, connection, turn.asked, text, {
         context: scope.context,
         typed: turn.typed,
-        spoken,
+        spokenIn: spokenIn ?? null,
       });
     else
       recordTurn(run, connection, turn.asked, text, {
@@ -720,7 +736,7 @@ async function reply(
         context: scope.context,
         typed: turn.typed,
         told,
-        spoken,
+        spokenIn: spokenIn ?? null,
       });
     boundHistory(run);
     // The model forgot what came before at the User's word: this turn too.
@@ -821,6 +837,9 @@ async function reply(
         }
       : failed;
   } finally {
+    // The reading has come before the conversation is kept: its language
+    // is the conversation's from this turn on. It never fails.
+    if (heldTurn?.read) await heldTurn.read();
     const { run, connection, parts, context, proposals, did, knewLost } = scope;
     // Whose accounts what the turn did could hold: in a turn with several
     // Companies, what it read at any of them.
@@ -876,6 +895,8 @@ async function reply(
       if (summary) started.summary = summary;
       else if (started.summarized) started.summary = null;
     }
+    // The request's hint goes with the request.
+    if (run) hintFor(run, undefined);
     if (held && visitor)
       await releaseRun(visitor, held).catch((error: unknown) => {
         started.unsaved = error;
@@ -889,7 +910,8 @@ async function reply(
 /**
  * The reading of the User's typed message by the turn's model, with the
  * agent's own data about the conversation and nothing else
- * (`message-reading.ts`): `null` when no answer came in time.
+ * (`message-reading.ts`), started now: its answer, `null` when none came
+ * in time, and whether it lists a change whose outcome it could name.
  */
 function readTyped(
   written: string,
@@ -899,18 +921,33 @@ function readTyped(
   model: Pick<HeldTurn, "provider" | "modelConfig">,
 ) {
   const { input, ids } = readingInput(run, open, catalog);
-  return readMessage(
-    (question) =>
-      askModel(
-        modelProvider(model.provider),
-        question,
-        model.modelConfig,
-        READING_ASK,
-      ),
-    written,
-    input,
-    ids,
+  return {
+    answer: readMessage(
+      (question) =>
+        askModel(
+          modelProvider(model.provider),
+          question,
+          model.modelConfig,
+          READING_ASK,
+        ),
+      written,
+      input,
+      ids,
+    ),
+    listed: ids.size > 0,
+  };
+}
+
+/**
+ * Work started now and waited for later: `done` once it has ended, in
+ * any way, and `value` for its result, or its error, where it is used.
+ */
+function settled<T>(promise: Promise<T>) {
+  const done = promise.then(
+    () => undefined,
+    () => undefined,
   );
+  return { done, value: () => promise };
 }
 
 /**
@@ -1013,6 +1050,8 @@ async function modelReply(
   const called = new Set<string>();
   const companies = connects ? use : undefined;
   const companyName = connection.company!.document.organization.name;
+  // The reading's language, for the note and the stream, before any word.
+  await readingOf(turn);
   scope.stage = "provider";
   // Each tool's answer as the Company gave it, in the order the model
   // called them, for "Data" as demo mode keeps its one answer. The model

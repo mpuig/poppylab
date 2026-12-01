@@ -26,12 +26,13 @@
 import { hasNeed, takeNeed } from "./account-needs";
 import { accountCommand } from "./account-command";
 import type { ChatRequest } from "./chat-body";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
 import { answeredWith, pointsAt, type Nameable } from "./company-names";
 import { choice } from "./company-commands";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
+import { forgetAtOnce } from "./forget-tool";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
@@ -39,7 +40,7 @@ import type { Connection, Operation, Run } from "./runtime";
 import { pointsBack } from "./routing";
 import { recordAsked, recordOwn } from "./transcript";
 import { SAYS_CONNECT, SAYS_YES, yesOrNo } from "./typed-answers";
-import type { Caller } from "./web";
+import type { Caller, Reply } from "./web";
 import {
   askApproval,
   askWithdrawal,
@@ -229,6 +230,10 @@ export async function answerQuestion(
     dropResume(run, open);
     return undefined;
   }
+  // Words typed while a question of Iris's is open are its answer first,
+  // in the language the reading finds: it is waited for here. A message
+  // with no question open waits for it only where Iris answers it herself.
+  if (open) await readingOf(turn);
   // "sign out of Harborline", "request change permission", "dame acceso":
   // asked first, whatever question is open, unless the words are a yes to
   // the sign-in it asks about.
@@ -244,6 +249,7 @@ export async function answerQuestion(
       written,
       run.connections.map((c) => nameable(c, turn.catalog)),
     );
+    if (command) await readingOf(turn);
     // "request change permission" while the agent asks for just that, at
     // that Company: an answer to its question, as a yes is.
     if (
@@ -268,19 +274,43 @@ export async function answerQuestion(
   // nothing: read the same way, before any model. An approval read so is
   // only asked about, once, naming the terms (`onDecision`).
   const read = typedDecision(run, undefined, written, turn.catalog);
-  if (read) return onDecision(turn, caller, read, said);
-  // A message that only acknowledges or thanks, as the reading found it,
-  // with nothing waiting and no question just asked: nothing for a model
-  // to do. With no reading (no model), it goes on as any message.
-  const thanks = acknowledged(run, open, turn.reading?.only_acknowledges);
-  if (thanks)
-    return says(
+  if (read) {
+    await readingOf(turn);
+    return onDecision(turn, caller, read, said);
+  }
+  // Anything else goes on, and the reading with it: what it decides is
+  // decided before any Company is asked (`readFirst`).
+  return undefined;
+}
+
+/**
+ * What the reading of the User's message decides before the turn asks
+ * anything of a Company or a model: with no question of Iris's open, Iris
+ * forgets the conversation at once when it asks that, or answers a
+ * message that only acknowledges or thanks. Once per turn, and after the
+ * routing question, which runs while the reading does: a forget may leave
+ * that question's answer unused. Nothing for a turn with no reading.
+ */
+export function readFirst(turn: HeldTurn): Promise<Reply | undefined> {
+  return (turn.first ??= (async () => {
+    const reading = await readingOf(turn);
+    const run = turn.conversation;
+    if (!reading || turn.open || turn.written === undefined) return undefined;
+    if (reading.command === "forget") return forgetAtOnce(turn);
+    // Only for the message itself, never a request that waited for it.
+    const thanks =
+      turn.asked === turn.message
+        ? acknowledged(run, undefined, reading.only_acknowledges)
+        : undefined;
+    if (!thanks) return undefined;
+    const answered = says(
       turn,
       undefined,
       say(languageOf(run), "acknowledged", { thanks: thanks === "thanks" }),
-      said,
+      turn.message,
     );
-  return undefined;
+    return answered && "reply" in answered ? answered.reply : undefined;
+  })());
 }
 
 /**

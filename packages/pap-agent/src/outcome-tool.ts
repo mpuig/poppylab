@@ -25,7 +25,8 @@
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { actOn } from "./account";
 import { proposalName } from "./approval-question";
-import type { HeldTurn } from "./chat-turn";
+import { readingOf, type HeldTurn } from "./chat-turn";
+import { reportedIn } from "./chat-outcomes";
 import type { CompaniesUse } from "./companies-tool";
 import { companyName, originOf } from "./connections";
 import { wordsAllowed } from "./operation-note";
@@ -128,9 +129,11 @@ export function outcomeTool(
       // The User's own word, not the model's: this turn's reading of
       // their message names this change, as what they report, with the
       // same outcome.
-      const read = turn.reading?.outcome;
+      const reading = await readingOf(turn);
+      const read = reading?.outcome;
       if (
         !read ||
+        !reportedIn(turn, reading.because) ||
         read.kind !== "reports" ||
         read.found !== outcome ||
         read.about.op.operation_id !== op.operation_id ||
