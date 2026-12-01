@@ -40,6 +40,7 @@ import { askAfterLostAccess, failedTurn } from "./chat-failure";
 import { severalTurn } from "./chat-several";
 import {
   answerLanguage,
+  dropRequest,
   readingOf,
   companiesNow,
   turnAddressed,
@@ -429,8 +430,9 @@ async function reply(
     started.summarized = !!summaryView(run);
     turnTag = beginTurn(run);
     // The request's hint (the page's language or the device's locale), for
-    // Iris's lines while the conversation has no language of its own: held
-    // for this request alone, never kept with it.
+    // Iris's lines while the conversation has no language of its own: kept
+    // as its own field, so a reload says them as this turn did, and never
+    // told to the reading as the language of the User's words.
     hintFor(run, languageHint(body.language));
     // What the User said: their words, or the label of the button they
     // pressed, which the page showed as their line. The label is worked
@@ -577,13 +579,13 @@ async function reply(
     if (answered && "reply" in answered) {
       // Iris asking again whether to look at another Company too keeps
       // the request that waits for the answer.
-      if (!(run.asking && "together" in run.asking)) delete run.waiting;
+      if (!(run.asking && "together" in run.asking)) dropRequest(run);
       delete run.removing;
       return answered.reply;
     }
     if (answered) {
       // "Yes" to a Company's invitation: the User's own §8.10 action.
-      delete run.waiting;
+      dropRequest(run);
       delete run.removing;
       direct = answered.direct;
       scope.connection = answered.connection;
@@ -919,8 +921,6 @@ async function reply(
       if (summary) started.summary = summary;
       else if (started.summarized) started.summary = null;
     }
-    // The request's hint goes with the request.
-    if (run) hintFor(run, undefined);
     if (held && visitor)
       await releaseRun(visitor, held).catch((error: unknown) => {
         started.unsaved = error;

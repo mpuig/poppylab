@@ -80,6 +80,10 @@ import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
+import { GET as accountGET } from "../account/route";
+import { GET as V1Read } from "../v1/[...path]/route";
+import { recordOwn } from "@poppy-lab/pap-agent/transcript";
+import { spokenText } from "@poppy-lab/pap-agent/spoken";
 
 // The lab's own Companies, where they are for a playground on localhost.
 const food = "http://noodles.localhost:4200";
@@ -1129,6 +1133,95 @@ describe("the language the model is told", () => {
     read.mockRejectedValueOnce(new Error("too slow"));
     await say("placeholder question");
     expect(told()).not.toContain("first reading");
+  });
+});
+
+describe("a conversation read again says what the turn said", () => {
+  /** The conversation as `/api/v1` reads it: the agent's messages. */
+  const v1Messages = async () => {
+    const response = await V1Read(
+      new Request(`http://localhost:3000/api/v1/conversations/${id}`, {
+        headers: { Origin: "http://localhost:3000" },
+      }),
+    );
+    const state = (await response.json()) as {
+      messages: Array<{ from: string; text: string; spoken?: string }>;
+    };
+    return state.messages.filter((m) => m.from === "agent");
+  };
+  /** The page's reload: what it shows, and the language of its lines. */
+  const reload = async () => {
+    const response = await accountGET(
+      new Request(`http://localhost:3000/api/account?conversation=${id}`, {
+        headers: { Origin: "http://localhost:3000" },
+      }),
+    );
+    return (await response.json()) as {
+      history: Array<{ role: string; content: string }>;
+      language: string;
+    };
+  };
+  /** What a turn said, live, against what a read and a reload say after. */
+  const agrees = async (live: {
+    text: string;
+    spoken: string;
+    language: string;
+  }) => {
+    const said = (await v1Messages()).find((m) => m.text === live.text);
+    expect(said?.spoken).toBe(live.spoken);
+    const shown = await reload();
+    expect(shown.language).toBe(live.language);
+    expect(shown.history.map((e) => e.content)).toContain(live.text);
+  };
+
+  it.each(["es", "ca", "fr"] as const)(
+    "agrees with a demo turn whose language came from a %s hint, after another request with none",
+    async (language) => {
+      await conversation([power]);
+      const turn = await post({
+        message: "placeholder",
+        provider: "demo",
+        language: `${language}-XX`,
+      });
+      expect(turn.status).toBe(200);
+      expect(turn.answer.language).toBe(language);
+      await agrees(turn.answer);
+      // A later request with no hint keeps the language the hint gave.
+      const later = await post({ message: "placeholder", provider: "demo" });
+      expect(later.answer.language).toBe(language);
+      await agrees(turn.answer);
+      await agrees(later.answer);
+    },
+  );
+
+  it("agrees with a paid turn whose reading said another language, and its code line's amounts", async () => {
+    const run = await conversation([power]);
+    // A line of Iris's own with an amount, said in the hint's language,
+    // and a model's answer in a language not one of the four.
+    model.mockResolvedValue("Ihre Rechnung über 25,00 $ ist fertig.");
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    const turn = await post({
+      message: "placeholder, 25,00 $",
+      language: "es-ES",
+    });
+    expect(turn.answer.language).toBe("es");
+    expect(turn.answer.spoken).toBe("Ihre Rechnung über 25,00 $ ist fertig.");
+    await agrees(turn.answer);
+    // The hint is the lines' fallback, never the language of the User's
+    // words: the reading isn't told it.
+    expect(run.language).toBeUndefined();
+    read.mockResolvedValueOnce(readingAnswer({ language: "other" }));
+    await post({ message: "placeholder" });
+    expect(read.mock.calls.at(-1)![1].prompt).toContain(
+      '"language_so_far":null',
+    );
+    // An own line with an amount, said live in Spanish, reads the same.
+    const line = "Te quedan 25,00 $.";
+    recordOwn(run, undefined, "placeholder", line);
+    await seedRun("w".repeat(43), id, run);
+    const said = (await v1Messages()).find((m) => m.text === line);
+    expect(said?.spoken).toBe(spokenText(line, "es"));
+    expect(said?.spoken).toBe("Te quedan 25 dólares.");
   });
 });
 

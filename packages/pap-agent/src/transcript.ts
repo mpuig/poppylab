@@ -82,7 +82,9 @@ export type TranscriptEntry = {
    * reading of the User's message found for that turn (`answerLanguage`),
    * since the conversation's language later says nothing of this
    * answer's. `null` when none was found, and its amounts are said as
-   * written. Without it, an entry is said in the conversation's language.
+   * written. Every entry of the agent's has it: its own lines, a demo's
+   * answer and a question keep the language they were written in
+   * (`show`). One kept before it was, says it in the conversation's.
    * Only the language is kept, never the words, so the spoken form made
    * again on a read is the one the turn's answer had, whatever its length.
    */
@@ -359,6 +361,12 @@ function show(
     ...(run.transcript ?? run.history).map(withoutChoices),
     ...entries.map((entry) => ({
       ...clipped(entry),
+      // Each of the agent's entries says which language it was said in, so
+      // a read says it the same, whatever the conversation's is by then:
+      // its own lines in the one they were written in.
+      ...(entry.role === "assistant" && entry.spokenIn === undefined
+        ? { spokenIn: languageOf(run) }
+        : {}),
       ...signedOut,
       // A turn Iris answered by itself may be about no Company. In a turn
       // with several, Company content says which one it came from.

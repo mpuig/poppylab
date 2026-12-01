@@ -43,17 +43,22 @@ describe("a request's language hint, read leniently", () => {
     expect(languageHint("x".repeat(HINT_LONGEST + 1))).toBeUndefined();
   });
 
-  it("stands for a conversation with no language only while held, never as its own", () => {
-    const run: { language?: "en" | "es" | "ca" | "fr" } = {};
+  it("is kept apart from the language of the User's words, as the lines' fallback", () => {
+    type Kept = {
+      language?: "en" | "es" | "ca" | "fr";
+      hinted?: "en" | "es" | "ca" | "fr";
+    };
+    const run: Kept = {};
     hintFor(run, "fr");
     expect(languageOf(run)).toBe("fr");
-    expect(run.language).toBeUndefined();
+    expect(run).toEqual({ hinted: "fr" });
+    // A request with no hint it can use keeps the one before.
+    hintFor(run, undefined);
+    expect(languageOf(run)).toBe("fr");
     // A language a reading found comes first.
     run.language = "ca";
     expect(languageOf(run)).toBe("ca");
-    delete run.language;
-    hintFor(run, undefined);
-    expect(languageOf(run)).toBe("en");
+    expect(languageOf({})).toBe("en");
   });
 });
 

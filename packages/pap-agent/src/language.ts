@@ -3,9 +3,9 @@
  * is told of the language to answer in. Nothing here reads a language
  * from words: the User's language is read by the conversation's model
  * (`message-reading.ts`), and kept with the conversation (`Run.language`)
- * once that reading names one of these four. Before it does, a request's
- * own hint (the page's language or the device's locale, `languageHint`)
- * stands for it for that request alone, never kept, and English for both.
+ * once that reading names one of these four. Before it does, the hint
+ * the last request gave (the page's language or the device's locale,
+ * `languageHint`), kept apart from it (`Run.hinted`), and English for both.
  *
  * Plain data and no I/O, so a page can use the same helpers.
  */
@@ -16,26 +16,29 @@ export const isLanguage = (value: unknown): value is Language =>
   typeof value === "string" && (LANGUAGES as readonly string[]).includes(value);
 
 /**
- * A conversation's language, as it is kept; while it has none, the hint
- * of the request it is in (`hintFor`); and English for both.
+ * The language of a conversation's lines: the one a reading of the User's
+ * words found (`language`); while there is none, the one the last request's
+ * hint gave (`hinted`); and English for both.
  */
-export function languageOf(run: { language?: unknown } | undefined): Language {
-  const kept = run?.language;
-  if (isLanguage(kept)) return kept;
-  return (run && hints.get(run)) ?? "en";
+export function languageOf(
+  run: { language?: unknown; hinted?: unknown } | undefined,
+): Language {
+  if (isLanguage(run?.language)) return run.language;
+  if (isLanguage(run?.hinted)) return run.hinted;
+  return "en";
 }
 
 /**
- * The hint of the request each conversation is in, while it runs: held
- * beside the conversation, never in it, so it is never kept, never taken
- * for a language the User's words were read as, and gone with the request.
+ * Keeps the language a request's hint gave (`Run.hinted`), apart from the
+ * one the User's words were read as: only ever the lines' fallback, never
+ * told to the reading as the language of the User's words. A request with
+ * no hint it can use keeps the one before.
  */
-const hints = new WeakMap<object, Language>();
-
-/** Holds a request's hint for its conversation, or lets go of it (`undefined`). */
-export function hintFor(run: object, hint: Language | undefined) {
-  if (hint) hints.set(run, hint);
-  else hints.delete(run);
+export function hintFor(
+  run: { hinted?: Language },
+  hint: Language | undefined,
+) {
+  if (hint) run.hinted = hint;
 }
 
 /** Each language by its English name, for text the model reads. */

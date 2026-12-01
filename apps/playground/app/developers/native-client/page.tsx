@@ -579,8 +579,9 @@ session.start()`)}
               {ref("answerChoice", "answerChoice")} take an optional{" "}
               <code>language</code>, the device&apos;s locale. It is a hint for
               the agent&apos;s own lines while the conversation has no language
-              yet, never kept, and never a reason to refuse the request: a value
-              it can&apos;t use is ignored. With a model selected, each typed
+              yet, kept apart from the language read from the person&apos;s
+              words, and never a reason to refuse the request: a value it
+              can&apos;t use is ignored. With a model selected, each typed
               message is now read once by that model before the turn, for its
               language and for a few things the agent does itself: forgetting
               what came before, trying a failed request again, an outcome the

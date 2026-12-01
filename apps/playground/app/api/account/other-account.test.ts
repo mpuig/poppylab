@@ -286,6 +286,7 @@ describe("a proposal at one Company, prepared with another Company's account", (
       content: note,
       signedOut: true,
       from: harborline,
+      spokenIn: "en",
     });
     expect(
       out.answer.connections.map(
@@ -313,6 +314,7 @@ describe("a proposal at one Company, prepared with another Company's account", (
           "A proposal from Harborline Bank that waited for your approval no longer shows: it could hold details from your Lantern Noodle Bar account, which Iris no longer keeps. Nothing was approved. Ask Harborline Bank for the change again if you still want it.",
         signedOut: true,
         from: harborline,
+        spokenIn: "en",
       });
       expect(done.answer.connections.at(-1).operations).toEqual([]);
     },

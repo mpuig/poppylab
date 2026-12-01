@@ -326,6 +326,7 @@ describe("a turn Iris answered by itself", () => {
         content: question[1],
         signedOut: true,
         accounts: [],
+        spokenIn: "en",
       },
     ]);
     // A question the next message answers is no part of what the model is told.
