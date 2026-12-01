@@ -55,6 +55,7 @@ import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { labCompanies as cards } from "@/app/playground/companies";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { demoGuidedReply } from "@poppy-lab/pap-agent/demo-examples";
+import { say as line } from "@poppy-lab/pap-agent/lines";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { recordTurn } from "@poppy-lab/pap-agent/transcript";
@@ -689,9 +690,13 @@ describe("words a person says to a Company about an order", () => {
           name: card.name,
         });
         expect(turn.answer, phrase).not.toHaveProperty("before");
-        // No question of Iris's: at most the examples to try next.
+        // No question of Iris's: at most the examples to try next, each
+        // at the Company whose answer offered it.
         for (const choice of turn.answer.choices ?? [])
-          expect(Object.keys(choice.answer), phrase).toEqual(["message"]);
+          expect(choice.answer, phrase).toEqual({
+            message: expect.any(String),
+            company: card.url,
+          });
       }
       expect(run.connections.map((c) => c.url)).toContain(card.url);
       expect(run).not.toHaveProperty("removing");
@@ -1270,12 +1275,14 @@ describe("which Company a message is for", () => {
       const run = await conversation([bank, food], [bank, food]);
       const turn = await say("what is my bank account");
       const guided = demoGuidedReply(["harborline", "lantern"]);
+      const at: Record<string, string> = { harborline: bank, lantern: food };
       expect(turn.answer).toMatchObject({
-        text: guided.text,
+        text: line("en", "demoGuided", { none: false }),
         mode: "own",
-        choices: guided.choices.map((c) => ({
-          label: c.label,
-          answer: { message: c.message },
+        // Each button runs at its own Company, which is connected.
+        choices: guided.examples.map((e) => ({
+          label: e.text,
+          answer: { message: e.text, company: at[e.company] },
         })),
       });
       expect(turn.answer).not.toHaveProperty("from");

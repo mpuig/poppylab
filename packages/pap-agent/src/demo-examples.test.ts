@@ -99,29 +99,22 @@ it("keeps the follow-ups the demo offers as buttons out of the suggestions", () 
   const followUps = DEMO_EXAMPLES.filter((e) => e.followUp).map((e) => e.id);
   expect(followUps).toEqual(["harborline.beacon-900", "northwind.bag-na118"]);
   const offered = [
-    ...demoGuidedReply([]).choices,
-    ...demoGuidedReply(["harborline", "northwind"]).choices,
-  ].map((c) => c.message);
+    ...demoGuidedReply([]).examples,
+    ...demoGuidedReply(["harborline", "northwind"]).examples,
+  ].map((e) => e.text);
   for (const id of followUps)
     expect(offered).not.toContain(demoExampleById(id)!.text);
 });
 
 it("answers anything else with the examples of the Companies connected", () => {
   const reply = demoGuidedReply(["northwind"]);
-  expect(reply.text).toBe(
-    "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
-  );
-  expect(reply.choices).toEqual([
-    { label: "my upcoming trips", message: "my upcoming trips" },
-    {
-      label: "Upgrade my flight to Business.",
-      message: "Upgrade my flight to Business.",
-    },
+  expect(reply.none).toBe(false);
+  expect(reply.examples.map((e) => e.id)).toEqual([
+    "northwind.trips",
+    "northwind.upgrade",
   ]);
   // With none connected, one of each lab Company's, so the list stays short.
-  const all = demoGuidedReply([]).choices.map(
-    ({ message }) => demoExamplesFor(message)[0]?.company,
-  );
+  const all = demoGuidedReply([]).examples.map((e) => e.company);
   expect(all).toEqual([
     "juniper",
     "lantern",
@@ -155,7 +148,7 @@ it("has one example across two Companies, offered when both are connected", () =
     },
   ]);
   const offered = (keys: string[]) =>
-    demoGuidedReply(keys).choices.map((c) => c.message);
+    demoGuidedReply(keys).examples.map((e) => e.text);
   expect(offered(["harborline", "fernwick"])).toContain(
     "Pay my Fernwick bill from checking.",
   );

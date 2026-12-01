@@ -3012,6 +3012,11 @@
                 "type": "string",
                 "maxLength": 2000,
                 "description": "Sends one of demo mode's scripted examples, by its exact words, as the user's turn: the guided reply's choices and a demo answer's follow-ups carry it, and the example's own plan runs. Words that are no example are refused (400)."
+              },
+              "company": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "Origin URL of the Company the example runs at: the one whose answer offered it. The words have to be that Company's example."
               }
             },
             "required": [

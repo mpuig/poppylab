@@ -8,7 +8,7 @@ import { agentName } from "./agent";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
 import { catalogKeys } from "./company-catalog";
 import type { Choice } from "./company-commands";
-import { originOf } from "./connections";
+import { connectionAt, originOf } from "./connections";
 import { demoChange, demoChangeKind, demoChangeReply } from "./demo-changes";
 import { demoEspiAnswer, demoEspiReply, espiReads } from "./demo-espi";
 import {
@@ -19,11 +19,12 @@ import {
 import { demoFdxAnswer, demoFdxReply, fdxReads } from "./demo-fdx";
 import {
   agentAnswer,
-  broaderReply,
   feedbackAnswer,
   notSentReply,
   readable,
 } from "./demo-text";
+import { languageOf } from "./language";
+import { say } from "./lines";
 import type { Connection } from "./runtime";
 import { boundHistory } from "./session-memory";
 import { recordOwn } from "./transcript";
@@ -39,38 +40,53 @@ export const demoKey = (turn: HeldTurn, connection: Connection) =>
  */
 export function demoGuided(turn: HeldTurn) {
   const { conversation: run, catalog } = turn;
-  const keys = run.connections.flatMap((c) => {
-    const listed = catalog.find((l) => originOf(l) === originOf(c));
-    return listed?.key ? [listed.key] : [];
-  });
+  const connected = (key: string) => {
+    const listed = catalog.find((c) => c.key === key);
+    return listed && connectionAt(run, listed.url) ? listed : undefined;
+  };
+  const keys = catalogKeys(catalog).filter((key) => connected(key));
   // Only the examples of Companies the catalog offers: with none, demo
   // mode says it has nothing to run here.
   const guided = demoGuidedReply(keys, catalogKeys(catalog));
-  recordOwn(
-    run,
-    undefined,
-    turn.asked,
-    guided.text,
-    false,
-    turn.typed !== null,
-  );
+  const text = say(languageOf(run), "demoGuided", { none: guided.none });
+  // A button runs at its example's Company when that one is connected, and
+  // the same words at two of them are two buttons, each named for its own.
+  const shared = (example: DemoExample) =>
+    guided.examples.filter((e) => e.text === example.text).length > 1;
+  const choices = guided.examples.map((example): Choice => {
+    const at = connected(example.company);
+    return {
+      label:
+        at && shared(example) ? `${example.text} (${at.name})` : example.text,
+      answer: {
+        message: example.text,
+        ...(at ? { company: originOf(at) } : {}),
+      },
+    };
+  });
+  recordOwn(run, undefined, turn.asked, text, false, turn.typed !== null);
   boundHistory(run);
-  return ownAnswer(
-    turn,
-    guided.text,
-    guided.choices.map((c) => ({
-      label: c.label,
-      answer: { message: c.message },
-    })),
-  );
+  return ownAnswer(turn, text, choices);
 }
 
-/** The buttons an answer offers: the examples with these IDs, as they are sent. */
-const buttons = (ids: readonly string[] | undefined, but: DemoExample) =>
+/**
+ * The buttons an answer at `connection` offers: the examples with these
+ * IDs, each sent back with that Company, so it runs where it was offered.
+ */
+const buttons = (
+  ids: readonly string[] | undefined,
+  but: DemoExample,
+  connection: Connection,
+) =>
   (ids ?? []).flatMap((id): Choice[] => {
     const example = demoExampleById(id);
     return example && example.id !== but.id
-      ? [{ label: example.text, answer: { message: example.text } }]
+      ? [
+          {
+            label: example.text,
+            answer: { message: example.text, company: originOf(connection) },
+          },
+        ]
       : [];
   });
 
@@ -182,15 +198,15 @@ export async function demoReply(
       const hints = companyProfile(connection.company!).scopeHints;
       const unsent = !tool
         ? `This example calls ${plan.call}, which this Company doesn't offer here, so the demo sent nothing.`
-        : (notSentReply(
+        : notSentReply(
             result,
             companyName,
             (scope) => hints[scope]?.changes !== "none",
-          ) ?? broaderReply(result, companyName));
+          );
       if (unsent) text = `Protocol demo (no LLM). ${unsent}`;
       else {
         text = `Protocol demo (no LLM). The company answered:\n\n${show(result)}\n\n${tools.my_basket ? "Basket edits and checkout are proposals only until you approve them. Demo quantities are absolute totals, not increments." : `The demo called ${plan.call}, ${plan.args ? "with the example's own values" : "a tool that needs no arguments"}.`} For natural-language reasoning, select a model.`;
-        choices = buttons(plan.next, example);
+        choices = buttons(plan.next, example, connection);
       }
     }
   } else if (!demoChangeKind(plan, tools)) {
@@ -207,7 +223,7 @@ export async function demoReply(
       text = "Protocol demo (no LLM). The demo can't prepare that change here.";
     else if ("say" in prepared) {
       text = `Protocol demo (no LLM). ${prepared.say}`;
-      choices = buttons(prepared.next, example);
+      choices = buttons(prepared.next, example, connection);
     } else {
       try {
         // A dish sold in packs (`x-poppy-pack`): the demo's examples count

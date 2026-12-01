@@ -66,7 +66,8 @@ import { SAYS_REMOVE, yesOrNo } from "./typed-answers";
  *   ask which one to remove for it.
  * - `message`: one of demo mode's scripted examples, sent as the User's
  *   message. Its words are the demo's own (`demo-examples.ts`), and the
- *   chat route takes no others.
+ *   chat route takes no others. With `company`, the Company it runs at:
+ *   the one whose answer offered it, where it is that Company's example.
  * - `approve`, `decline`: the User's decision on the proposal the agent
  *   asked about, at that exact revision (`chat-decisions.ts`).
  * - `wait`: leave that proposal waiting, at that revision: the answer to
@@ -90,7 +91,7 @@ export type Answer =
   | { remove: string[] }
   | { keep: string[] }
   | { swap: { connect: string; remove?: string | undefined } }
-  | { message: string }
+  | { message: string; company?: string | undefined }
   | { approve: ProposalRef }
   | { decline: ProposalRef }
   | { wait: ProposalRef }
@@ -173,15 +174,27 @@ const offeredLine = (language: Language, catalog: readonly Nameable[]) =>
 
 /**
  * An answer as a request carries it: one kind, with one origin, or one to
- * three for a removal. Nothing for anything else, words included.
+ * three for a removal; a demo example's words may come with the origin of
+ * the Company they run at. Nothing for anything else, words included.
  */
 export function readAnswer(value: unknown): Answer | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return undefined;
-  const [[kind, named] = [], ...more] = Object.entries(value);
-  if (more.length) return undefined;
   const origin = (one: unknown): one is string =>
     typeof one === "string" && !!one && one.length <= 2048;
+  // A demo example's words, and the Company it runs at when it says one.
+  if ("message" in value) {
+    const { message, company, ...other } = value as Record<string, unknown>;
+    return typeof message === "string" &&
+      message.trim() &&
+      message.length <= 2000 &&
+      !Object.keys(other).length &&
+      (company === undefined || origin(company))
+      ? { message, ...(company !== undefined ? { company } : {}) }
+      : undefined;
+  }
+  const [[kind, named] = [], ...more] = Object.entries(value);
+  if (more.length) return undefined;
   const fields = (one: unknown) =>
     one && typeof one === "object" && !Array.isArray(one)
       ? (one as Record<string, unknown>)
@@ -247,10 +260,6 @@ export function readAnswer(value: unknown): Answer | undefined {
       : kind === "signout"
         ? { signout: named }
         : { resume: named };
-  if (kind === "message")
-    return typeof named === "string" && named.trim() && named.length <= 2000
-      ? { message: named }
-      : undefined;
   if (kind === "swap") {
     const asked = fields(named);
     const keys = asked ? Object.keys(asked) : [];

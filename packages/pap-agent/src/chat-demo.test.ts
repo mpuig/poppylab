@@ -25,10 +25,13 @@ const tool = (value: unknown, schema: Record<string, unknown> = {}) => ({
   schema,
   execute: vi.fn(async () => value),
 });
-/** The button an answer offers for this example: its words, sent back as they are. */
+/**
+ * The button an answer offers for this example: its words, sent back as
+ * they are, with the Company whose answer offered it.
+ */
 const button = (id: string) => ({
   label: example(id).text,
-  answer: { message: example(id).text },
+  answer: { message: example(id).text, company: "https://company.example" },
 });
 
 it("calls the example's own tool with its own values, and offers what to try next", async () => {

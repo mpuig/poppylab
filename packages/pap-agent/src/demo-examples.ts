@@ -455,32 +455,24 @@ export const demoExampleAt = (message: string, company: string | undefined) =>
     : demoExamplesFor(message).find((example) => example.company === company);
 
 /**
- * Iris's own answer, in demo mode, to a message that is no example: one
- * plain line saying demo mode runs these examples and a model can be asked
- * anything, and as choices the suggested examples of the given Companies
- * (with none connected, the first suggestion of each Company, so the
- * list stays short). Each choice sends its `message` as the User's words,
- * as a suggestion does.
+ * What Iris's own answer, in demo mode, to a message that is no example
+ * offers: as buttons, the suggested examples of the given Companies (with
+ * none connected, the first suggestion of each Company, so the list stays
+ * short). Its line is `demoGuided` in `lines.ts`, in the conversation's
+ * language; each button sends its example's words, as a suggestion does.
  *
  * `offered` are the keys of the Companies the deployment's catalog
  * offers (`company-catalog.ts`): only their examples are offered. With
- * none of them, demo mode has nothing to run, and says so.
+ * none of them, demo mode has nothing to run, and says so (`none`).
  */
 export function demoGuidedReply(
   companies: string[],
   offered?: readonly string[],
-): {
-  text: string;
-  choices: { label: string; message: string }[];
-} {
+): { none: boolean; examples: DemoExample[] } {
   const runnable = offered
     ? SUGGESTED.filter((example) => offered.includes(example.company))
     : SUGGESTED;
-  if (!runnable.length)
-    return {
-      text: "Demo mode runs scripted examples, and none of them is for a company offered here. To ask anything in your own words, choose a model of your own.",
-      choices: [],
-    };
+  if (!runnable.length) return { none: true, examples: [] };
   const shown = companies.length
     ? runnable.filter((example) => companies.includes(example.company))
     : runnable.filter(
@@ -494,12 +486,5 @@ export function demoGuidedReply(
       companies.includes(example.with) &&
       companies.includes(example.company),
   );
-  const choices = [...shown, ...across].map((example) => ({
-    label: example.text,
-    message: example.text,
-  }));
-  return {
-    text: "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
-    choices,
-  };
+  return { none: false, examples: [...shown, ...across] };
 }

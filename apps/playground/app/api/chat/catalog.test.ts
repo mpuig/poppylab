@@ -47,7 +47,7 @@ import {
   type CompanyCatalogEntry,
 } from "@poppy-lab/pap-agent/deployment";
 import { connected, discovered } from "@poppy-lab/pap-agent/testing";
-import { demoGuidedReply } from "@poppy-lab/pap-agent/demo-examples";
+import { say as line } from "@poppy-lab/pap-agent/lines";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
@@ -195,7 +195,7 @@ describe("an app's own catalog of two Companies", () => {
   it("runs none of the lab's demo examples, and says so", async () => {
     await conversation();
     const turn = await say("What’s on the menu?");
-    expect(turn.answer.text).toBe(demoGuidedReply([], []).text);
+    expect(turn.answer.text).toBe(line("en", "demoGuided", { none: true }));
     expect(turn.answer.choices ?? []).toEqual([]);
     const pressed = await post({ answer: { message: "What’s on the menu?" } });
     expect(pressed.status).toBe(400);

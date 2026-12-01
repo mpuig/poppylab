@@ -25,6 +25,8 @@ type DescriptionOverlay = {
   description?: string;
   properties?: Record<string, string | DescriptionOverlay>;
   oneOfByKey?: Record<string, string | DescriptionOverlay>;
+  /** In `oneOfByKey`: the branch's other members, beside the one it is named by. */
+  beside?: Record<string, string>;
 };
 
 const COMPONENT_REFS = new Map<unknown, string>([
@@ -151,13 +153,17 @@ function applyDescriptions(
     const matched = new Set<string>();
     next.oneOf = next.oneOf.map((branch) => {
       if (!isRecord(branch) || !isRecord(branch.properties)) return branch;
-      const keys = Object.keys(branch.properties);
-      if (keys.length !== 1) return branch;
-      const key = keys[0]!;
+      // A branch is named by its first member: `message` may come with
+      // its `company`.
+      const key = Object.keys(branch.properties)[0];
+      if (key === undefined) return branch;
       const child = overlay.oneOfByKey![key];
       if (!child) return branch;
       matched.add(key);
-      return applyDescriptions(branch, { properties: { [key]: child } });
+      const beside = typeof child === "string" ? {} : (child.beside ?? {});
+      return applyDescriptions(branch, {
+        properties: { [key]: child, ...beside },
+      });
     });
     for (const key of Object.keys(overlay.oneOfByKey))
       if (!matched.has(key))
@@ -333,8 +339,14 @@ function buildSchemas(): Record<string, Schema> {
               remove: "Origin URL of the connected Company to remove for it.",
             },
           },
-          message:
-            "Sends one of demo mode's scripted examples, by its exact words, as the user's turn: the guided reply's choices and a demo answer's follow-ups carry it, and the example's own plan runs. Words that are no example are refused (400).",
+          message: {
+            description:
+              "Sends one of demo mode's scripted examples, by its exact words, as the user's turn: the guided reply's choices and a demo answer's follow-ups carry it, and the example's own plan runs. Words that are no example are refused (400).",
+            beside: {
+              company:
+                "Origin URL of the Company the example runs at: the one whose answer offered it. The words have to be that Company's example.",
+            },
+          },
           approve: "Approves the referenced proposal.",
           decline: "Declines the referenced proposal.",
           wait: "Leaves the referenced proposal waiting, at that revision: the answer to the agent asking whether to withdraw it. Nothing is decided or sent.",

@@ -378,6 +378,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Refusé. Je n'ai envoyé aucune approbation à Lantern Noodle Bar, et rien n'a été fait.",
     },
   ],
+  "demoGuided": [
+    {
+      "ca": "El mode demo executa aquests exemples, sense cap model. Per preguntar el que vulguis amb les teves paraules, tria un model propi.",
+      "en": "Demo mode runs these examples, without a model. To ask anything in your own words, choose a model of your own.",
+      "es": "El modo demo ejecuta estos ejemplos, sin un modelo. Para preguntar lo que quieras con tus propias palabras, elige un modelo propio.",
+      "fr": "Le mode démo exécute ces exemples, sans modèle. Pour demander ce que vous voulez avec vos propres mots, choisissez votre propre modèle.",
+    },
+    {
+      "ca": "El mode demo executa exemples guiats, i cap no és per a una empresa de les que s'ofereixen aquí. Per preguntar el que vulguis amb les teves paraules, tria un model propi.",
+      "en": "Demo mode runs scripted examples, and none of them is for a company offered here. To ask anything in your own words, choose a model of your own.",
+      "es": "El modo demo ejecuta ejemplos guiados, y ninguno es para una empresa de las que se ofrecen aquí. Para preguntar lo que quieras con tus propias palabras, elige un modelo propio.",
+      "fr": "Le mode démo exécute des exemples guidés, et aucun n'est destiné à une entreprise proposée ici. Pour demander ce que vous voulez avec vos propres mots, choisissez votre propre modèle.",
+    },
+  ],
   "didYouMean": [
     {
       "ca": "Vols dir Lantern Noodle Bar?",

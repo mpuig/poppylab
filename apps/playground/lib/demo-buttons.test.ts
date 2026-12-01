@@ -69,6 +69,7 @@ import {
   demoGuidedReply,
 } from "@poppy-lab/pap-agent/demo-examples";
 import type { Language } from "@poppy-lab/pap-agent/language";
+import { say } from "@poppy-lab/pap-agent/lines";
 import { loadRun, storage, visitorOf } from "@poppy-lab/pap-agent/runs";
 import * as fernwick from "../../fernwick/src/test-harness";
 import * as harborline from "../../harborline/src/test-harness";
@@ -230,8 +231,12 @@ const NEXT: Record<string, string[]> = {
   "northwind.bag-18-may": ["northwind.bag-na402", "northwind.bag-na118"],
 };
 const textOf = (id: string) => DEMO_EXAMPLES.find((e) => e.id === id)!.text;
-const buttons = (ids: string[]) =>
-  ids.map((id) => ({ label: textOf(id), answer: { message: textOf(id) } }));
+/** The buttons for these examples, each run at the Company that offered it. */
+const buttons = (ids: string[], company: string) =>
+  ids.map((id) => ({
+    label: textOf(id),
+    answer: { message: textOf(id), company },
+  }));
 
 const post = async (
   handler: (r: Request) => Promise<Response>,
@@ -449,7 +454,7 @@ describe("Every guided example, by its button, at the lab's real Companies", () 
           // The follow-ups are buttons, each sending its own example's
           // words, while the demo's answer is the last thing said.
           expect(turn.data.choices ?? [], at).toEqual(
-            question ? [] : buttons(NEXT[example.id] ?? []),
+            question ? [] : buttons(NEXT[example.id] ?? [], company),
           );
           for (const id of NEXT[example.id] ?? [])
             expect(demoExampleAt(textOf(id), key), at).toBeDefined();
@@ -483,7 +488,7 @@ describe("Every guided example, by its button, at the lab's real Companies", () 
       "Protocol demo (no LLM). Which flight should the bag go on? Your flights are NA 402 and NA 118.",
     );
     expect(asked.data.choices).toEqual(
-      buttons(["northwind.bag-na402", "northwind.bag-na118"]),
+      buttons(["northwind.bag-na402", "northwind.bag-na118"], northwind.origin),
     );
     // The page sends the button's answer as it came, naming no Company.
     later();
@@ -505,22 +510,32 @@ describe("Every guided example, by its button, at the lab's real Companies", () 
     expect(again.status).toBe(200);
     expect(again.data.messages.at(-1)).toMatchObject({
       from: "agent",
-      choices: buttons(["northwind.bag-na402", "northwind.bag-na118"]),
+      choices: buttons(
+        ["northwind.bag-na402", "northwind.bag-na118"],
+        northwind.origin,
+      ),
     });
   });
 });
 
 describe("Anything typed in demo mode that is no example", () => {
-  const guided = (keys: string[]) => {
-    const reply = demoGuidedReply(keys);
-    return {
-      text: reply.text,
-      choices: reply.choices.map((c) => ({
-        label: c.label,
-        answer: { message: c.message },
-      })),
-    };
-  };
+  /**
+   * The guided reply with these Companies connected, each button at its
+   * own, in the conversation's language (random characters can read as
+   * one of the four).
+   */
+  const guided = async (keys: string[]) => ({
+    text: say((await held()).run.language ?? "en", "demoGuided", {
+      none: false,
+    }),
+    choices: demoGuidedReply(keys).examples.map((e) => ({
+      label: e.text,
+      answer: {
+        message: e.text,
+        ...(keys.includes(e.company) ? { company: origins[e.company] } : {}),
+      },
+    })),
+  });
   const waiting = async () =>
     Object.keys((await held()).run.connections[0]?.operations ?? {}).length;
 
@@ -543,7 +558,7 @@ describe("Anything typed in demo mode that is no example", () => {
         expect(turn.status, message).toBe(200);
         expect(turn.data, message).toMatchObject({
           mode: "own",
-          ...guided(["lantern"]),
+          ...(await guided(["lantern"])),
         });
         expect(turn.data, message).not.toHaveProperty("from");
         expect(turn.data, message).not.toHaveProperty("question");
@@ -566,7 +581,7 @@ describe("Anything typed in demo mode that is no example", () => {
         const answer = said.data.messages.at(-1)!;
         expect(answer, text).toMatchObject({
           from: "agent",
-          ...guided(["lantern"]),
+          ...(await guided(["lantern"])),
         });
         expect(answer, text).not.toHaveProperty("company");
         expect(net.seen.length, text).toBe(from);
@@ -586,9 +601,123 @@ describe("Anything typed in demo mode that is no example", () => {
       });
       expect(turn.status, message).toBe(200);
       conversation = turn.conversation ?? conversation;
-      expect(turn.data, message).toMatchObject({ mode: "own", ...guided([]) });
+      expect(turn.data, message).toMatchObject({
+        mode: "own",
+        ...(await guided([])),
+      });
     }
     expect(net.seen.length).toBe(from);
     expect((await held()).run.connections).toEqual([]);
   });
+});
+
+describe("A demo button runs at the Company whose answer offered it", () => {
+  const food = lantern.origin;
+  const shop = origins.juniper!;
+  type Button = {
+    label: string;
+    answer: { message: string; company?: string };
+  };
+
+  beforeAll(async () => {
+    await companies();
+    await start("juniper");
+    later();
+    const connect = await post(chat, "/api/chat", {
+      message: "connect with Lantern",
+      provider: "demo",
+      companies: true,
+    });
+    expect(connect.status).toBe(200);
+  });
+
+  it("runs a follow-up at the Company that offered it, with no question which", async () => {
+    later();
+    const read = await post(chat, "/api/chat", {
+      answer: { message: "What are your products?" },
+      company: shop,
+      provider: "demo",
+    });
+    const next = read.data.choices as Button[];
+    expect(next.length).toBeGreaterThan(0);
+    expect(next.map((c) => c.answer.company)).toEqual(next.map(() => shop));
+    // "my orders" is an example at Lantern too, which is connected: the
+    // button still names Juniper, whose answer offered it.
+    const orders = next.find((c) => c.answer.message === "my orders")!;
+    later();
+    const from = net.seen.length;
+    // The page sends a button's answer as it came, naming no Company.
+    const pressed = await post(chat, "/api/chat", {
+      answer: orders.answer,
+      provider: "demo",
+    });
+    expect(pressed.status).toBe(200);
+    expect(pressed.data.mode).toBe("demo");
+    expect(pressed.data.from).toMatchObject({ origin: shop });
+    expect(sentSince(from)).toEqual(SENT["juniper.my-orders"]);
+    expect(net.seen.slice(from).map((r) => r.origin)).not.toContain(food);
+  });
+
+  it("gives the guided reply a button of its own for each Company an example's words are at", async () => {
+    later();
+    const reply = await post(chat, "/api/chat", {
+      message: "⟨placeholder⟩",
+      provider: "demo",
+    });
+    const offered = reply.data.choices as Button[];
+    // No two buttons send the same answer or say the same.
+    const answers = offered.map((c) => JSON.stringify(c.answer));
+    expect(new Set(answers).size).toBe(answers.length);
+    expect(new Set(offered.map((c) => c.label)).size).toBe(offered.length);
+    const orders = offered.filter((c) => c.answer.message === "my orders");
+    expect(orders).toEqual([
+      {
+        label: "my orders (Juniper Market)",
+        answer: { message: "my orders", company: shop },
+      },
+      {
+        label: "my orders (Lantern Noodle Bar)",
+        answer: { message: "my orders", company: food },
+      },
+    ]);
+    later();
+    const pressed = await post(chat, "/api/chat", {
+      answer: orders[1]!.answer,
+      provider: "demo",
+    });
+    expect(pressed.data.from).toMatchObject({ origin: food });
+    // On /api/v1, as it came.
+    later();
+    const answered = await api(`/conversations/${conversation}/answers`, {
+      answer: orders[0]!.answer,
+    });
+    expect(answered.status).toBe(200);
+    expect(answered.data.messages.at(-1)).toMatchObject({
+      from: "agent",
+      company: { origin: shop },
+    });
+  });
+
+  it("refuses a button whose example isn't that Company's", async () => {
+    const refused = await post(chat, "/api/chat", {
+      answer: { message: "What’s on the menu?", company: shop },
+      provider: "demo",
+    });
+    expect(refused.status).toBe(400);
+  });
+});
+
+describe("The guided reply speaks the conversation's language", () => {
+  for (const language of ["es", "ca", "fr"] as const)
+    it(`in ${language}`, async () => {
+      await start("lantern", language);
+      later();
+      const turn = await post(chat, "/api/chat", {
+        message: "⟨placeholder⟩",
+        provider: "demo",
+      });
+      expect(turn.data.language).toBe(language);
+      expect(turn.data.text).toBe(say(language, "demoGuided", { none: false }));
+      expect(turn.data.text).not.toBe(say("en", "demoGuided", { none: false }));
+    });
 });
