@@ -812,7 +812,12 @@ export async function turnConnection(
       answer = await topics.get(key)!;
     }
     if (answer === "offer") return { offer: company, why: "topic" };
-    if (answer === "none") return { none: true };
+    // "None" was asked about this one: with Companies connected, it only
+    // says not to offer it, and never takes the message away from them,
+    // which may serve it ("¿cuánto me queda del presupuesto de
+    // restaurantes?" is the bank's). With none, it is Iris's own turn.
+    if (answer === "none")
+      return run.connections.length ? undefined : { none: true };
     return answer ? { connection: answer } : undefined;
   };
   const [only, ...rest] = run.connections;

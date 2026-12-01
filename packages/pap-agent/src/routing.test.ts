@@ -295,6 +295,35 @@ describe("the Company a message is for, among the lab's", () => {
     },
   );
 
+  it.each([
+    // With one Company connected, a "none" from the question about another
+    // never takes away a message that Company would serve.
+    ["Harborline", "how much is left of my restaurant budget?"],
+    ["Harborline", "¿cuánto me queda del presupuesto de restaurantes?"],
+    ["Harborline", "quant em queda del pressupost per a restaurants?"],
+    ["Harborline", "combien reste-t-il de mon budget restaurant ?"],
+    ["Harborline", "how much did I spend at the restaurant last week?"],
+    ["Lantern", "can I pay there with my bank card?"],
+    ["Lantern", "¿puedo pagar con la tarjeta del banco?"],
+    ["Lantern", "puc pagar amb la targeta del banc?"],
+    ["Lantern", "je peux payer avec la carte de la banque ?"],
+  ])(
+    "keeps a message with the one Company connected, %s, when the question about another says none: %j",
+    async (connectedName, message) => {
+      const run = companies([at(connectedName).url]);
+      asked.length = 0;
+      const routed = await turnConnection(run, message, undefined, {
+        catalog: lab,
+        ask: model(async () => '{"companies": [], "none": true}'),
+      });
+      // The question was about the other one, the kind word's.
+      expect(asked).toHaveLength(1);
+      expect(name(routed)).toBe(
+        lab.find((c) => c.url === at(connectedName).url)!.name,
+      );
+    },
+  );
+
   it("offers one that isn't connected when only the model or a word for its kind points at it, and the model says it is a request for it", async () => {
     // No one asked for Northwind: the model's choice, or "the airline", is
     // offered, and connected only on the User's yes.
@@ -356,7 +385,8 @@ describe("the Company a message is for, among the lab's", () => {
       [harborline, true],
       [lantern, false],
     ]);
-    // The model says it is a note: no offer, and no Company is asked.
+    // The model says it is for no Company: no offer, and the one connected
+    // keeps the message.
     expect(
       name(
         await turnConnection(
@@ -369,7 +399,7 @@ describe("the Company a message is for, among the lab's", () => {
           },
         ),
       ),
-    ).toBe("none");
+    ).toBe("Harborline Bank");
     // Without the model's word, the connected one's turn answers it.
     expect(
       name(
@@ -399,7 +429,7 @@ describe("the Company a message is for, among the lab's", () => {
           }),
         ),
         message,
-      ).toBe("none");
+      ).toBe("Harborline Bank");
       expect(JSON.parse(asked[0]!.prompt).message).toBe(message);
       expect(
         name(
