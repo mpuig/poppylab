@@ -402,7 +402,7 @@ function acknowledged(
  * question's own words and buttons, with the Company and accounts it was
  * kept with.
  */
-function lastAsked(run: Run) {
+function lastQuestion(run: Run) {
   const last = [...(run.transcript ?? [])]
     .reverse()
     .find((entry) => entry.role === "assistant");
@@ -422,7 +422,7 @@ function askAgain(
   words: (labels: string[]) => string | undefined,
 ): Answered {
   const run = turn.conversation;
-  const last = lastAsked(run);
+  const last = lastQuestion(run);
   const choices = last?.choices ?? [];
   const text = choices.length ? words(choices.map((c) => c.label)) : undefined;
   if (!last || !text) return undefined;

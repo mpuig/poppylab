@@ -66,7 +66,6 @@ export async function chooseCompany(
   // What Iris was asked before it asked which Company: this message may
   // say which, and otherwise that request is dropped.
   const waiting = run.waiting;
-  const waitingTyped = !!run.waitingTyped;
   dropRequest(run);
   // The removal Iris asked the User to confirm: this message or button
   // may answer it, and otherwise the question is dropped.

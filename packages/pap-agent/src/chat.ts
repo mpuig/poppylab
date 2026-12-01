@@ -70,11 +70,7 @@ import { publicMode, serving } from "./deployment";
 import { directState } from "./direct-state";
 import { admitFreeTurn, modelProvider, type FreeTurn } from "./free-model";
 import { keepLines } from "./inspector-log";
-import {
-  companyCatalog,
-  nameable,
-  type CatalogCompany,
-} from "./company-catalog";
+import { companyCatalog, type CatalogCompany } from "./company-catalog";
 import {
   hintFor,
   languageHint,
