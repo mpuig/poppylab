@@ -215,19 +215,28 @@ describe("an app's own catalog of two Companies", () => {
     expect(discover).not.toHaveBeenCalled();
   });
 
-  it("connects one the User names exactly, and offers one only a word for its kind points at", async () => {
+  it("connects one the User names in full, and offers one only a word for its kind, or the first word of its name, points at", async () => {
     const run = await conversation();
-    // The reading names it, though the words hold no name of it: offered.
-    connects(["Pawpaw"], "connect words");
-    const offered = await say("placeholder connect words", modelled);
-    expect(offered.answer.text).toBe(
-      "That looks like one for Pawpaw Vet Clinic. Shall I connect it?",
-    );
-    expect(offered.answer.choices[0].answer).toEqual({ connect: vet });
+    // The reading names it, though the words hold no name of it, or only
+    // the word its name begins with: offered.
+    for (const words of [
+      "placeholder connect words",
+      "placeholder connect words Pawpaw",
+    ]) {
+      connects(["Pawpaw"], "connect words");
+      const offered = await say(words, modelled);
+      expect(offered.answer.text).toBe(
+        "That looks like one for Pawpaw Vet Clinic. Shall I connect it?",
+      );
+      expect(offered.answer.choices[0].answer).toEqual({ connect: vet });
+    }
     expect(discover).not.toHaveBeenCalled();
-    // Its exact name in the words: connected.
+    // Its full name in the words: connected.
     connects(["Pawpaw"], "connect words");
-    const turn = await say("placeholder connect words Pawpaw", modelled);
+    const turn = await say(
+      "placeholder connect words Pawpaw Vet Clinic",
+      modelled,
+    );
     expect(turn.answer.text).toMatch(/^I've connected Pawpaw Vet Clinic\./);
     expect(discover).toHaveBeenCalledTimes(1);
     expect(discover.mock.calls[0]![0]).toBe(vet);

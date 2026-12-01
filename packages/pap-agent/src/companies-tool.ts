@@ -103,9 +103,14 @@ const ADDRESS = /:\/\/|[/\\@]|^\S+\.[a-z]{2,}(?::\d+)?$/i;
  * offer of it (`HeldTurn.offer`); or their own typed words, in a message
  * the reading says asks something of a Company, name it or ask to
  * connect it (`Reading.mentions`, a `connect` command), and hold its
- * exact name (`pointsAt`). Never the model's reading alone, and never a
- * word for what a Company sells ("my restaurant budget"): that asks for
- * no Company, and none is connected for it, only offered.
+ * full name (`pointsAt` of its whole names: "Lantern Noodle Bar"). The
+ * one consent every way of connecting a Company shares: the routing
+ * question's offer, a typed command and `connect_company`. Never the
+ * model's reading alone, never on a note or a question about the
+ * conversation, and never a word that only begins a name ("lantern", in
+ * a sentence about a festival) or one for what a Company sells ("my
+ * restaurant budget"): that asks for no Company, and none is connected
+ * for it, only offered.
  */
 export function userAskedFor(
   turn: Pick<HeldTurn, "offer" | "reading" | "written">,
@@ -123,7 +128,7 @@ export function userAskedFor(
       command !== "forget" &&
       command.verb === "connect" &&
       command.companies.includes(origin));
-  return meant && pointsAt(written, company);
+  return meant && pointsAt(written, company, true);
 }
 
 /**

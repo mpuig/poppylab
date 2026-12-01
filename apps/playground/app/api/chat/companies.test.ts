@@ -638,7 +638,7 @@ describe("a conversation too large to store", () => {
       return company;
     });
     // The reading finds a connect command for the catalog's Lantern, which
-    // the User's words name exactly.
+    // the User's words name in full.
     read.mockImplementationOnce(async (question: { prompt: string }) =>
       readingAnswer({
         command: "connect",
@@ -646,7 +646,7 @@ describe("a conversation too large to store", () => {
         because: "connect words",
       }),
     );
-    const turn = await say("placeholder connect words Lantern");
+    const turn = await say("placeholder connect words Lantern Noodle Bar");
     expect(turn.status).toBe(200);
     expect(turn.answer.text).toBe(
       "This conversation holds too much to take Lantern Noodle Bar as well. Remove a company, or start a new conversation to connect Lantern Noodle Bar.",

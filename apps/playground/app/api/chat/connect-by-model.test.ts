@@ -257,7 +257,7 @@ const HAPPENED: Record<Language, string> = {
 
 describe("connecting a Company on the model's word, in the User's language", () => {
   it.each(FOUR)(
-    "connects one the reading finds the User names, its exact name in their words, and the model is told what happened there (%s)",
+    "connects one the reading finds the User names, its full name in their words, and the model is told what happened there (%s)",
     async (language) => {
       const run = await conversation([power]);
       run.language = language;
@@ -267,7 +267,9 @@ describe("connecting a Company on the model's word, in the User's language", () 
         "connect_company",
         { action: "connect", company: "Lantern Noodle Bar" },
       ]);
-      const turn = await say(`placeholder Lantern words (${language})`);
+      const turn = await say(
+        `placeholder Lantern Noodle Bar words (${language})`,
+      );
       expect(turn.status).toBe(200);
       // The model wrote the answer, in the User's language, from this.
       expect(results).toEqual([
@@ -737,7 +739,16 @@ describe("never connecting a Company the User didn't ask for", () => {
       });
       expect(model).not.toHaveBeenCalled();
       expect(run.connections.map((c) => c.url)).toEqual([bank]);
-      expect(discover).not.toHaveBeenCalled();
+      // Lantern isn't discovered. The bank's own discovery may have started
+      // while the routing question ran: it carries nothing of the request.
+      expect(
+        discover.mock.calls.map(([url]) => new URL(url).origin),
+      ).not.toContain(food);
+      expect(
+        transport.mock.calls.some(([, init]) =>
+          JSON.stringify(init ?? {}).includes("placeholder request"),
+        ),
+      ).toBe(false);
       // No answer from the routing question: nothing offered, the bank's
       // turn answers it.
       choose.mockRejectedValueOnce(new Error("down"));
@@ -765,7 +776,7 @@ describe("connecting one more Company than a conversation holds, in any language
     calls(["connect_company", { action: "connect", company: "lantern" }]);
     // The turn goes to a Company of the conversation's, as any model turn.
     routesTo(power);
-    const turn = await say("placeholder Lantern words");
+    const turn = await say("placeholder Lantern Noodle Bar words");
     expect(results[0]).toMatchObject({
       done: "swap_waits_for_the_user",
       note: "The conversation holds as many companies as it can. Nothing was removed or connected: Iris asks the user itself, right after your answer, whether to remove one to make room. Say in one sentence that it is full; never name a button or control.",
@@ -1321,7 +1332,7 @@ describe("a Company only receives what was asked of it", () => {
         },
       ],
     );
-    await say("placeholder Lantern and Fernwick words");
+    await say("placeholder Lantern Noodle Bar and Fernwick words");
     expect(results[0]).toMatchObject({ done: "connected" });
     expect(results[1]).toEqual({
       sent: false,

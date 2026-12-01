@@ -325,10 +325,10 @@ beforeEach(() => {
 });
 
 describe("connect, as the reading finds it in the User's words", () => {
-  it("connects one of the lab's Companies its exact name is in the message for, and says what it offers and what comes next", async () => {
+  it("connects one of the lab's Companies its full name is in the message for, and says what it offers and what comes next", async () => {
     const run = await conversation();
-    const message = "placeholder Lantern words";
-    const turn = await command("connect", message, "Lantern", {
+    const message = "placeholder Lantern Noodle Bar words";
+    const turn = await command("connect", message, "Lantern Noodle Bar", {
       about: ["Lantern"],
     });
     expect(turn.status).toBe(200);
@@ -402,12 +402,9 @@ describe("connect, as the reading finds it in the User's words", () => {
       const run = await conversation();
       const turn = await command(
         "connect",
-        "placeholder Fernwick",
-        "Fernwick",
-        {
-          about: ["Fernwick"],
-          language,
-        },
+        "placeholder Fernwick Power & Light",
+        "Fernwick Power & Light",
+        { about: ["Fernwick"], language },
       );
       expect(
         turn.answer.text.startsWith(
@@ -421,8 +418,8 @@ describe("connect, as the reading finds it in the User's words", () => {
 
   it("connects and then carries on with the rest of the message at that Company", async () => {
     const run = await conversation();
-    const message = "placeholder Lantern, placeholder rest";
-    const turn = await command("connect", message, "Lantern", {
+    const message = "placeholder Lantern Noodle Bar, placeholder rest";
+    const turn = await command("connect", message, "Lantern Noodle Bar", {
       about: ["Lantern"],
       besides: "placeholder rest",
     });
@@ -435,10 +432,11 @@ describe("connect, as the reading finds it in the User's words", () => {
       text: "The model's answer.",
     });
     expect(turn.answer.connections).toHaveLength(2);
-    // The rest was asked of Lantern, its words alone, and nothing of Juniper.
+    // The rest was asked of Lantern, its words alone, and nothing of Juniper
+    // (whose own description and tasks the turn may have read meanwhile).
     expect(lastAsked().at(-1)!.content).toBe("placeholder rest");
-    expect(sent().length).toBeGreaterThan(0);
-    for (const request of sent())
+    expect(sent().some(({ url }) => new URL(url).origin === food)).toBe(true);
+    for (const request of carried())
       expect(new URL(request.url).origin).toBe(food);
     // The page shows the message once, Iris's line, then the answer.
     expect(shown(run)).toEqual([
@@ -491,8 +489,8 @@ describe("connect, as the reading finds it in the User's words", () => {
     const run = await conversation();
     const turn = await command(
       "connect",
-      "placeholder Lantern, Harborline, Northwind and Fernwick",
-      "Lantern, Harborline, Northwind and Fernwick",
+      "placeholder Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light",
+      "Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light",
       { about: ["Lantern", "Harborline", "Northwind", "Fernwick"] },
     );
     expect(turn.answer.text).toBe(
@@ -588,8 +586,8 @@ describe("connect, as the reading finds it in the User's words", () => {
     );
     const turn = await command(
       "connect",
-      "placeholder Lantern, placeholder rest",
-      "Lantern",
+      "placeholder Lantern Noodle Bar, placeholder rest",
+      "Lantern Noodle Bar",
       { about: ["Lantern"], besides: "placeholder rest" },
     );
     expect(turn.answer.text).toBe(
@@ -689,7 +687,50 @@ describe("connect, as the reading finds it in the User's words", () => {
     },
   );
 
-  it("connects the one named exactly, and offers the other the reading names", async () => {
+  it("connects the one named in full, and offers the other the reading names, by the word its name begins with or misspelt", async () => {
+    for (const other of ["Harborline", "Harbrline"]) {
+      const run = await conversation();
+      const turn = await command(
+        "connect",
+        `placeholder Fernwick Power & Light and ${other}`,
+        `Fernwick Power & Light and ${other}`,
+        { about: ["Fernwick", "Harborline"] },
+      );
+      expect(turn.answer.text, other).toMatch(
+        /^I've connected Fernwick Power & Light\..* That looks like one for Harborline Bank\. Shall I connect it\?$/,
+      );
+      expect(turn.answer.choices).toEqual([
+        { label: "Harborline Bank", answer: { connect: bank } },
+      ]);
+      expect(run.connections.map((c) => c.url)).toEqual([shop, power]);
+    }
+  });
+
+  it("offers, and never connects, one the User names only by the word its name begins with; its full name connects it", async () => {
+    const run = await conversation();
+    const short = await command("connect", "placeholder Lantern", "Lantern", {
+      about: ["Lantern"],
+    });
+    expect(short.answer).toMatchObject({
+      text: line("en", "offerConnect", {
+        name: "Lantern Noodle Bar",
+        goOn: false,
+      }),
+      choices: [{ label: "Lantern Noodle Bar", answer: { connect: food } }],
+    });
+    expect(run.connections.map((c) => c.url)).toEqual([shop]);
+    expect(discoveredNew()).toEqual([]);
+    const full = await command(
+      "connect",
+      "placeholder Lantern Noodle Bar",
+      "Lantern Noodle Bar",
+      { about: ["Lantern"] },
+    );
+    expect(full.answer.text).toMatch(/^I've connected Lantern Noodle Bar\./);
+    expect(run.connections.map((c) => c.url)).toEqual([shop, food]);
+  });
+
+  it("connects none when no name is written in full, and offers the first the reading names", async () => {
     const run = await conversation();
     const turn = await command(
       "connect",
@@ -697,13 +738,17 @@ describe("connect, as the reading finds it in the User's words", () => {
       "Fernwick and Harbrline",
       { about: ["Fernwick", "Harborline"] },
     );
-    expect(turn.answer.text).toMatch(
-      /^I've connected Fernwick Power & Light\..* That looks like one for Harborline Bank\. Shall I connect it\?$/,
+    expect(turn.answer.text).toBe(
+      line("en", "offerConnect", {
+        name: "Fernwick Power & Light",
+        goOn: false,
+      }),
     );
     expect(turn.answer.choices).toEqual([
-      { label: "Harborline Bank", answer: { connect: bank } },
+      { label: "Fernwick Power & Light", answer: { connect: power } },
     ]);
-    expect(run.connections.map((c) => c.url)).toEqual([shop, power]);
+    expect(run.connections.map((c) => c.url)).toEqual([shop]);
+    expect(discoveredNew()).toEqual([]);
   });
 
   it.each([
@@ -1317,9 +1362,9 @@ describe("making room for one more Company, at six", () => {
       recordTurn(run, connection, "what's new?", "Nothing new.");
     return run;
   }
-  /** The User asks to connect Juniper, by its name, as the reading finds it. */
+  /** The User asks to connect Juniper, by its full name, as the reading finds it. */
   const connectJuniper = (more: Read = {}) =>
-    command("connect", "placeholder Juniper", "Juniper", {
+    command("connect", "placeholder Juniper Market", "Juniper Market", {
       about: ["Juniper"],
       ...more,
     });
@@ -1878,7 +1923,7 @@ describe("which Company a message is for", () => {
   describe("with a model selected", () => {
     const key = { provider: "anthropic", apiKey: "sk-test-not-a-secret-4242" };
 
-    it("offers a lab Company whose name alone is the message, without the routing question, and connects it when the reading names it", async () => {
+    it("offers a lab Company whose name alone is the message, without the routing question, and connects it when the reading names it and the name is written in full", async () => {
       const run = await conversation([shop, bank, power]);
       recordTurn(run, run.connections[2]!, "my bill", "Your bill is $80.");
       // No reading that names it: offered, its name alone.
@@ -1895,15 +1940,23 @@ describe("which Company a message is for", () => {
         connect: { company: food, name: "Lantern Noodle Bar", asked: "" },
       });
       expect(run.connections).toHaveLength(3);
-      // The reading names it, and its name is the User's: connected, in
-      // Iris's own words, not as the last turn's Company.
-      read.mockImplementationOnce(async (_p: string, q: { prompt: string }) =>
-        readingAnswer({
-          kind: "request",
-          mentions: [companyId(readingSent(q), "Lantern")!],
-        }),
-      );
-      const turn = await say("lantern", key);
+      // The reading names it, but only the word its name begins with is
+      // the User's: still offered, nothing connected.
+      const naming = () =>
+        read.mockImplementationOnce(async (_p: string, q: { prompt: string }) =>
+          readingAnswer({
+            kind: "request",
+            mentions: [companyId(readingSent(q), "Lantern")!],
+          }),
+        );
+      naming();
+      const short = await say("lantern", key);
+      expect(short.answer.text).toBe(offered.answer.text);
+      expect(run.connections).toHaveLength(3);
+      // Its full name, and the reading names it: connected, in Iris's own
+      // words, not as the last turn's Company.
+      naming();
+      const turn = await say("lantern noodle bar", key);
       expect(turn.answer).toMatchObject({
         mode: "own",
         text: expect.stringMatching(/^I've connected Lantern Noodle Bar\./),
@@ -1964,7 +2017,7 @@ describe("which Company a message is for", () => {
           mentions: [companyId(readingSent(q), "Northwind")!],
         }),
       );
-      const turn = await say("placeholder Northwind words", key);
+      const turn = await say("placeholder Northwind Air words", key);
       expect(turn.answer).toMatchObject({
         before:
           "That's one for Northwind Air, so I connected it to this conversation.",
@@ -2037,8 +2090,8 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     model.mockClear();
     const turn = await command(
       "connect",
-      "placeholder Fernwick y Harborline",
-      "Fernwick y Harborline",
+      "placeholder Fernwick Power & Light y Harborline Bank",
+      "Fernwick Power & Light y Harborline Bank",
       { about: ["Fernwick", "Harborline"], language: "es" },
     );
     expect(turn.answer).toMatchObject({ mode: "own" });
@@ -2055,8 +2108,8 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     const run = await conversation([power]);
     const added = await command(
       "connect",
-      "placeholder Harborline",
-      "Harborline",
+      "placeholder Harborline Bank",
+      "Harborline Bank",
       { about: ["Harborline"], language: "es" },
     );
     expect(added.answer.text).toMatch(/^He conectado Harborline Bank\./);
@@ -2066,8 +2119,8 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     await conversation([power]);
     const asked = await command(
       "connect",
-      "placeholder Harborline, placeholder rest",
-      "Harborline",
+      "placeholder Harborline Bank, placeholder rest",
+      "Harborline Bank",
       { about: ["Harborline"], besides: "placeholder rest", language: "es" },
     );
     expect(asked.answer.before).toMatch(/^He conectado Harborline Bank\./);
@@ -2087,8 +2140,8 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
       // Words that show no one language: the reading says none.
       const turn = await command(
         "connect",
-        "placeholder Fernwick",
-        "Fernwick",
+        "placeholder Fernwick Power & Light",
+        "Fernwick Power & Light",
         { about: ["Fernwick"], language: null },
       );
       expect(
@@ -2190,9 +2243,12 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     const run = await conversation([shop]);
     nextReadsAs("es");
     await say("placeholder words", modelled);
-    const turn = await command("connect", "placeholder Fernwick", "Fernwick", {
-      about: ["Fernwick"],
-    });
+    const turn = await command(
+      "connect",
+      "placeholder Fernwick Power & Light",
+      "Fernwick Power & Light",
+      { about: ["Fernwick"] },
+    );
     expect(read.mock.calls.at(-1)![1].prompt).toContain(
       '"language_so_far":"es"',
     );
@@ -2200,8 +2256,8 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     expect(run.language).toBe("es");
     const english = await command(
       "connect",
-      "placeholder Lantern, placeholder rest",
-      "Lantern",
+      "placeholder Lantern Noodle Bar, placeholder rest",
+      "Lantern Noodle Bar",
       { about: ["Lantern"], besides: "placeholder rest", language: "en" },
     );
     expect(english.answer.before).toMatch(/^I've connected Lantern/);
