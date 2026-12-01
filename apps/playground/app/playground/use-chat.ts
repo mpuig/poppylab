@@ -6,11 +6,11 @@
 import type { FormEvent } from "react";
 import { pageSay } from "@/lib/page-lines";
 import { turnstileToken } from "../turnstile";
-import { labCompanies, type Choice, type Message } from "./companies";
+import type { Choice, Message } from "./companies";
 import { accessLost, afterTurn, patchCompany } from "./company-state";
 import { turnMessages } from "./answers";
 import { readAnswer, withDelta, withoutStreamed } from "./answer-events";
-import { signInAnswer, signInOf, typedWithoutModel } from "./typed";
+import { signInOf } from "./typed";
 import {
   applyRetryMessage,
   retryOriginFor,
@@ -60,25 +60,10 @@ export function useChat(
     setTask("");
     // §8.10: in a Direct Conversation, the User's words go to the Company.
     const action = directWith ? "say" : startingDirect ? "start" : undefined;
-    // "Yes" to Iris's question about a sign-in opens the Company's page
-    // now, in this keystroke, as its button does; the server keeps the
-    // words as the User's answer.
-    const signIn = action ? undefined : signInAnswer(message, messages);
-    if (signIn) {
-      setMessages((old) => [...old, { role: "You", text: message }]);
-      void accountAction(
-        "signin",
-        signIn.company,
-        undefined,
-        signIn.access,
-        undefined,
-        undefined,
-        message,
-      );
-      return;
-    }
     // Iris works out which Company the words are for, and asks when it
-    // can't; only a Direct Conversation names its Company.
+    // can't; only a Direct Conversation names its Company. Typed words are
+    // always the model's to read, an answer to Iris's question too: a yes
+    // to a sign-in comes back with the Company's page to open (`signIn`).
     const company = directWith?.origin ?? startingDirect;
     const said: Message[] = [
       { role: "You", text: message, ...(action ? { direct: true } : {}) },
@@ -87,14 +72,7 @@ export function useChat(
     await post(
       { message, ...(action ? { direct: action } : {}), company },
       said,
-      // A command, a scripted example or an answer to Iris's question
-      // needs no model, and waits for no browser check.
-      !action &&
-        !typedWithoutModel(message, {
-          messages,
-          companies,
-          lab: labCompanies,
-        }),
+      !action,
     );
   }
 

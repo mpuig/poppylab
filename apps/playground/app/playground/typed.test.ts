@@ -1,21 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { askOfChoices, pendingItems } from "@poppy-lab/pap-agent/pending";
 import { turnMessages } from "./answers";
-import {
-  harborlineUrl,
-  historyToMessages,
-  labCompanies,
-  lanternUrl,
-} from "./companies";
+import { harborlineUrl, historyToMessages, lanternUrl } from "./companies";
 import type { Message } from "./companies";
 import { companyFromView, type Operation } from "./company-state";
-import {
-  autoGoOn,
-  liveChoices,
-  openQuestion,
-  signInAnswer,
-  typedWithoutModel,
-} from "./typed";
+import { autoGoOn, liveChoices, openQuestion, signInOf } from "./typed";
 
 const lantern = new URL(lanternUrl).origin;
 const harborline = new URL(harborlineUrl).origin;
@@ -29,7 +18,6 @@ const signInQuestion: Message = {
     },
   ],
 };
-const lab = labCompanies.map((c) => ({ url: c.url, name: c.name }));
 const op = (revision = "r1"): Operation => ({
   operation_id: "op_1",
   revision,
@@ -63,32 +51,18 @@ const approvalQuestion = (revision = "r1"): Message => ({
   ],
 });
 
-describe("a typed yes to Iris's question about a sign-in, read on the page", () => {
-  it.each(["yes", "Yes please", "ok", "sign me in", "go ahead"])(
-    "%j opens the sign-in the question named, in the same keystroke",
-    (text) => {
-      expect(signInAnswer(text, [signInQuestion])).toEqual({
-        company: harborline,
-        access: "read",
-      });
-    },
-  );
-
-  it.each([
-    "no",
-    "my account balances",
-    "yes and show my transactions",
-    "sign in to Lantern",
-  ])("%j goes to the server as it is", (text) => {
-    expect(signInAnswer(text, [signInQuestion])).toBeUndefined();
-  });
-
-  it("reads it only while the question is the last thing said", () => {
+describe("Iris's question about a sign-in, as the page has it", () => {
+  it("is the last thing said, and its button opens the sign-in it names", () => {
+    expect(openQuestion([signInQuestion])).toEqual(signInQuestion.choices);
+    expect(signInOf(signInQuestion.choices![0]!)).toEqual({
+      company: harborline,
+      access: "read",
+    });
+    // Not once something follows it.
     const later: Message = { role: "You", text: "my balances" };
-    expect(signInAnswer("yes", [signInQuestion, later])).toBeUndefined();
     expect(openQuestion([signInQuestion, later])).toBeUndefined();
-    // A question about something else is the server's to read.
-    expect(signInAnswer("yes", [approvalQuestion()])).toBeUndefined();
+    // A button that opens nothing.
+    expect(signInOf(approvalQuestion().choices![0]!)).toBeUndefined();
   });
 
   it("reads the question a chat answer brings, as the page shows it", () => {
@@ -106,80 +80,7 @@ describe("a typed yes to Iris's question about a sign-in, read on the page", () 
       text: signInQuestion.text,
       choices: signInQuestion.choices,
     });
-    expect(signInAnswer("yes", shown)).toEqual({
-      company: harborline,
-      access: "read",
-    });
-  });
-});
-
-describe("what needs no model, and so no browser check", () => {
-  const known = (messages: Message[] = [], operations: Operation[] = []) => ({
-    messages,
-    companies: [company(operations)],
-    lab,
-  });
-  it.each([
-    "connect with Harborline",
-    "disconnect from Lantern",
-    "sign out of Lantern",
-  ])("%j is answered by Iris's own rules", (text) => {
-    expect(typedWithoutModel(text, known())).toBe(true);
-  });
-
-  it.each(["What’s on the menu?", "my orders"])(
-    "%j, a demo example typed, is for the selected model: only its button runs the script",
-    (text) => {
-      expect(typedWithoutModel(text, known())).toBe(false);
-    },
-  );
-
-  it("an answer to Iris's question needs none; another message does", () => {
-    const asked = known([approvalQuestion()], [op()]);
-    expect(typedWithoutModel("yes", asked)).toBe(true);
-    expect(typedWithoutModel("no thanks", asked)).toBe(true);
-    expect(typedWithoutModel("what does it cost?", asked)).toBe(false);
-    expect(typedWithoutModel("yes", known([signInQuestion]))).toBe(true);
-    expect(typedWithoutModel("tell me a joke", known())).toBe(false);
-  });
-
-  it("a decline that asks for more besides needs the model, after the decision", () => {
-    const asked = known([approvalQuestion()], [op()]);
-    expect(
-      typedWithoutModel("no, only this week, keep the weekly day", asked),
-    ).toBe(false);
-  });
-
-  it("a decision in so many words needs none; a thanks is the model's reading, and waits for the check", () => {
-    expect(
-      typedWithoutModel("reject the pending change", known([], [op()])),
-    ).toBe(true);
-    expect(typedWithoutModel("thanks!", known())).toBe(false);
-    expect(typedWithoutModel("thanks!", known([], [op()]))).toBe(false);
-  });
-
-  it("a bare yes to a proposal that waits, with no question open, needs none after words that asked nothing: Iris asks about it", () => {
-    const answered: Message = {
-      role: "Agent",
-      text: "Lantern sells them by the portion of six.",
-    };
-    const offered: Message = {
-      role: "Agent",
-      text: "Lantern sells them by the portion of six. Shall I add one?",
-    };
-    expect(typedWithoutModel("yes", known([answered], [op()]))).toBe(true);
-    // A yes to the model's own question is the model's.
-    expect(typedWithoutModel("yes", known([offered], [op()]))).toBe(false);
-    // A Company's words are never the agent's question, as on the server.
-    const theirs: Message = { role: "Company", text: "Anything else?" };
-    expect(typedWithoutModel("yes", known([theirs, answered], [op()]))).toBe(
-      true,
-    );
-    expect(typedWithoutModel("yes", known([answered, theirs], [op()]))).toBe(
-      true,
-    );
-    // A no with no question open answers nothing here.
-    expect(typedWithoutModel("no", known([answered], [op()]))).toBe(false);
+    expect(openQuestion(shown)).toEqual(signInQuestion.choices);
   });
 });
 
