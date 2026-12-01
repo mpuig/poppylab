@@ -664,9 +664,9 @@ describe("never connecting a Company the User didn't ask for", () => {
       ]);
       const turn = await say(message);
       expect(turn.status).toBe(200);
-      const prompts = choose.mock.calls.map(([, q]) =>
-        JSON.parse((q as unknown as { prompt: string }).prompt),
-      );
+      const prompts = (
+        choose.mock.calls as unknown as Array<[string, { prompt: string }]>
+      ).map(([, q]) => JSON.parse(q.prompt));
       expect(prompts.length).toBeGreaterThan(0);
       for (const prompt of prompts) {
         expect(prompt.message).toBe(message);
