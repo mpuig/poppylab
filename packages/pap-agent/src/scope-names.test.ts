@@ -174,6 +174,109 @@ describe("scope identifiers in a model's answer", () => {
       expect(final(run, written), written).toBe(written);
   });
 
+  it("reads as identifiers every scope the lab's Companies publish, and no domain, abbreviation or word", () => {
+    for (const scope of all)
+      expect(listedScopes(lab()), scope).toContain(scope);
+    const run = lab();
+    run.connections[0]!.company!.document.auth = {
+      scopes: Object.fromEntries(
+        ["harborline.com", "e.g", "St.Louis", "Pending", "read", "USD:15"].map(
+          (s) => [s, "x"],
+        ),
+      ),
+    } as never;
+    expect(listedScopes(run)).toEqual(
+      expect.not.arrayContaining([
+        "harborline.com",
+        "e.g",
+        "St.Louis",
+        "Pending",
+        "read",
+        "USD:15",
+      ]),
+    );
+    for (const written of [
+      "Pay at (harborline.com) or by phone.",
+      "Bring a card (e.g) to the counter.",
+      "It ships to (St.Louis) on Monday.",
+    ])
+      expect(final(run, written), written).toBe(written);
+  });
+
+  it.each([
+    // At a line's end, after a sentence: the sentence's space stays, as
+    // the stream sent it, and the paragraph after it goes on.
+    [
+      "I can't propose it yet. (`transfers:request`)\n\nShall I ask for access?",
+      "I can't propose it yet. \n\nShall I ask for access?",
+    ],
+    [
+      "Todavía no puedo. (`transfers:request`)\nPide el permiso.",
+      "Todavía no puedo. \nPide el permiso.",
+    ],
+    // At a paragraph's end, mid-sentence.
+    [
+      "Encara no ho puc proposar per manca de permís (`transfers:request`)\n\nEl demano?",
+      "Encara no ho puc proposar per manca de permís\n\nEl demano?",
+    ],
+    // At the text's end, after a sentence and within one.
+    ["Je ne peux pas encore. (`transfers:request`)", "Je ne peux pas encore. "],
+    ["It needs more access (`transfers:request`)", "It needs more access"],
+  ])(
+    "streams what the answer keeps, at the end of a line, a paragraph or the text: %j",
+    (written, expected) => {
+      const run = lab();
+      expect(final(run, written)).toBe(expected);
+      for (const size of [...SIZES, 4, 6, 8, 9, 10, 13])
+        expect(streamed(run, written, size), String(size)).toBe(expected);
+    },
+  );
+
+  it("joins the stream to the answer for any text and any cut", () => {
+    // Pieces an answer is made of, in any order: parentheticals and list
+    // items of identifiers, prose, code, spaces and line ends.
+    const pieces = [
+      "I can't propose it yet.",
+      " ",
+      "\n",
+      "\n\n",
+      "(`transfers:request`)",
+      " (`orders:read`, `offline_access`)",
+      " (scope: `fdx:TRANSACTIONS`)",
+      "- `orders:read`",
+      "- `poppy:read`: see your basket",
+      "Necesitas `payments:request` para pagar.",
+      "¿Lo pido?",
+      "```\n(`orders:write`)\n```",
+      "Your order (2 dishes) is on its way",
+      "!",
+      "permiso",
+    ];
+    // A fixed seed: the same texts and cuts each run.
+    let seed = 20261201;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const run = lab();
+    for (let i = 0; i < 400; i++) {
+      const count = 1 + Math.floor(next() * 8);
+      const written = Array.from(
+        { length: count },
+        () => pieces[Math.floor(next() * pieces.length)]!,
+      ).join("");
+      const size = 1 + Math.floor(next() * 12);
+      // An answer is words: one of only space is no answer.
+      if (!written.trim()) continue;
+      // Space at the very end is no part of an answer's message, which
+      // ends where its words do (`answer-stream.ts`).
+      expect(
+        streamed(run, written, size).trimEnd(),
+        JSON.stringify([written, size]),
+      ).toBe(final(run, written).trimEnd());
+    }
+  });
+
   it("is plain text in, plain text out with no scopes", () => {
     expect(withoutScopes("Keep (`a:b`).", [])).toBe("Keep (`a:b`).");
     const out: string[] = [];

@@ -6,7 +6,10 @@
  *
  * - a parenthetical that holds only identifiers, perhaps after a label
  *   ("(`transfers:request`)", "(scope: `x`, `y`)"), goes whole, with the
- *   space before it, or after it when it starts a line;
+ *   space before it; or the space after it when it starts a line or
+ *   follows a sentence's end, since a stream sent that sentence's space
+ *   as it ended and nothing is ever taken back (so a line can end in a
+ *   space no client shows or says);
  * - a list item that is only identifiers goes, line and all; one that
  *   starts with one as its label ("- `x`: see your balance") keeps the
  *   rest.
@@ -25,11 +28,15 @@
 import type { Run } from "./runtime";
 
 /**
- * What a scope identifier looks like: words joined by ":", "_" or ".",
- * with no space ("orders:read", "offline_access", "fdx:ACCOUNT_BASIC",
- * "poppy:browser-sign-in"). A plain word or a phrase is no identifier.
+ * What a scope identifier looks like, as Companies write them: a
+ * lowercase namespace and a name after a colon, perhaps one more segment
+ * ("orders:read", "fdx:ACCOUNT_BASIC", "poppy:browser-sign-in"), or a
+ * lowercase name joined by underscores ("offline_access"). A plain word,
+ * a phrase, a domain or an abbreviation ("pending", "USD 15.00",
+ * "harborline.com", "e.g") is none.
  */
-const IDENTIFIER = /^[A-Za-z][A-Za-z0-9-]*(?:[:_.][A-Za-z0-9-]+)+$/;
+const IDENTIFIER =
+  /^(?:[a-z][a-z0-9-]*:[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?|[a-z]+(?:_[a-z]+)+)$/;
 
 /** The identifiers the conversation's Companies list, identifier-shaped. */
 export function listedScopes(run: Pick<Run, "connections">): string[] {
@@ -56,8 +63,8 @@ function patterns(scopes: readonly string[]) {
   const space = "[^\\S\\n]*";
   // One identifier, bare or in backticks of its own, whole.
   const one = `(?:\`(?:${names})\`|(?<![\\w:.\`-])(?:${names})(?![\\w:.\`-]))`;
-  // Several, with commas or a word for "and" or "or" between them.
-  const join = `${space}(?:[,;/]|\\b(?:and|or|y|o|i|et|ou)\\b)${space}`;
+  // Several, with commas, semicolons or slashes between them.
+  const join = `${space}[,;/]${space}`;
   const list = `${one}(?:${join}${one})*`;
   // A label before them: "scope:", "permiso:".
   const label = `(?:[\\p{L}][\\p{L}\\p{M}' -]{0,24}:${space})?`;
@@ -136,8 +143,10 @@ export function withoutScopes(
         // At a line's start, or after a sentence's end, the space after it
         // goes; else the one before, so "permiso (`x`)." is "permiso.".
         if (at === 0) return "";
-        if (!all.slice(at + match.length).trim()) return "";
+        // After a sentence's end, its space stays, wherever the line goes
+        // on: a stream sent it the moment the sentence ended.
         if (before && ENDS.test(all.slice(0, at))) return before;
+        if (!all.slice(at + match.length).trim()) return "";
         return after ? " " : "";
       },
     );
