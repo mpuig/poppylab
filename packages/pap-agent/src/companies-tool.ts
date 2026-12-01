@@ -47,16 +47,30 @@ import { spokenText } from "./spoken";
 export type CompaniesUse = {
   /** The model called it: the turn is about the conversation's Companies. */
   used: boolean;
-  /** Iris's question, with its buttons, to show after the model's answer. */
+  /**
+   * Iris's question about the conversation's Companies (a removal, a swap,
+   * which one), with its buttons, to show after the model's answer.
+   */
   question?: { text: string; spoken: string; choices: Choice[] };
   /**
-   * The question is Iris's offer of a Company the model would have
-   * connected (`offerInstead`): the one offer of the turn, never a second
-   * one after the model's own (`chat.ts`).
+   * Iris's offer of a Company the model would have connected
+   * (`offerInstead`), and the open question a yes answers: asked only when
+   * nothing else is (`chat.ts`), as the turn's one question.
    */
-  offered?: boolean;
+  offer?: {
+    text: string;
+    spoken: string;
+    choices: Choice[];
+    company: Nameable;
+    asking: { company: string; name: string; asked: string };
+  };
   /** A call connected, removed or asked about a Company besides an offer. */
   acted?: boolean;
+  /**
+   * Some of the model's words were streamed before the offer: they are
+   * the answer's, and the offer can't take their place.
+   */
+  streamed?: boolean;
   /** The Inspector's lines, by the Company each was for, kept already. */
   lines: Array<{ company: string; line: string }>;
 };
@@ -207,15 +221,13 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
       name: company.name,
       goOn: !!asked,
     });
-    run.asking = {
-      connect: { company: company.url, name: company.name, asked },
-    };
-    use.question = {
+    use.offer = {
       text: words,
       spoken: spokenText(words, language),
       choices: [choice(run, { connect: originOf(company) }, catalog)],
+      company,
+      asking: { company: company.url, name: company.name, asked },
     };
-    use.offered = true;
     return {
       done: "not_connected",
       companies_now: run.connections.map((c) => ({ name: companyName(c) })),

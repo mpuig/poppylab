@@ -503,6 +503,132 @@ describe("never connecting a Company the User didn't ask for", () => {
     expect(run.connections.map((c) => c.url)).toEqual([bank]);
   });
 
+  /** A model that makes these calls, keeps their results, and writes `text`. */
+  const writes = (
+    text: string,
+    ...made: Array<[string, Record<string, unknown>]>
+  ) =>
+    model.mockImplementationOnce(
+      async (_provider: string, _turns: unknown, tools: Tools) => {
+        for (const [name, input] of made)
+          results.push(await tools[name]!.execute(input));
+        return text;
+      },
+    );
+  const lanternCall: [string, Record<string, unknown>] = [
+    "connect_company",
+    { action: "connect", company: "Lantern Noodle Bar" },
+  ];
+
+  it.each([
+    [
+      "en",
+      "I'd like ramen tonight. Also, what did I say about short answers?",
+      "You told me you prefer short answers, so I'll keep them brief.",
+    ],
+    [
+      "es",
+      "quiero ramen esta noche, ¿y qué te dije de las respuestas cortas?",
+      "Me dijiste que prefieres respuestas cortas.",
+    ],
+    [
+      "ca",
+      "vull ramen aquesta nit; què et vaig dir de les respostes curtes?",
+      "Em vas dir que prefereixes respostes curtes.",
+    ],
+    [
+      "fr",
+      "je veux des ramen ce soir ; et les réponses courtes, je t'ai dit quoi ?",
+      "Tu m'as dit que tu préfères des réponses courtes.",
+    ],
+  ])(
+    "keeps a model's answer that says more than the offer, its only tool the refused connection, and carries the offer as its choice (%s)",
+    async (_language, message, answer) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes(answer, lanternCall);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results[0]).toMatchObject({ done: "not_connected" });
+      expect(turn.answer.text).toBe(answer);
+      expect(turn.answer.question).toBeUndefined();
+      expect(turn.answer.choices).toEqual([
+        { label: "Lantern Noodle Bar", answer: { connect: food } },
+      ]);
+      expect(run.transcript!.at(-1)).toMatchObject({
+        content: answer,
+        choices: [{ answer: { connect: food } }],
+      });
+      expect(run.asking).toMatchObject({ connect: { company: food } });
+    },
+  );
+
+  it.each([
+    ["en", "I'd like ramen tonight, and how much is in checking?"],
+    ["es", "quiero ramen esta noche, ¿y cuánto hay en la corriente?"],
+    ["ca", "vull ramen aquesta nit, i quant tinc al compte corrent?"],
+    ["fr", "je veux des ramen ce soir, et combien sur le compte courant ?"],
+  ])(
+    "asks one question per answer: a sign-in the turn needs comes first and the offer is dropped, the same for the page, the transcript and a reload (%s)",
+    async (_language, message) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes(
+        "Shall I connect Lantern Noodle Bar for the ramen? You need to sign in at the bank first.",
+        lanternCall,
+        ["ask_user_for_access", { need: "sign_in" }],
+      );
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results).toHaveLength(2);
+      // The sign-in is the question; no offer's button anywhere.
+      expect(turn.answer.question).toBeDefined();
+      expect(JSON.stringify(turn.answer.question)).not.toContain(food);
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.asking).toMatchObject({ signin: { company: bank } });
+      expect(JSON.stringify(run.transcript)).not.toContain(
+        `"connect":"${food}"`,
+      );
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    },
+  );
+
+  it.each([
+    ["en", "I'd like ramen tonight; I'm done with the bank in here"],
+    ["es", "quiero ramen esta noche; ya no necesito el banco aquí"],
+    ["ca", "vull ramen aquesta nit; ja no em cal el banc aquí"],
+    ["fr", "je veux des ramen ce soir ; je n'ai plus besoin de la banque ici"],
+  ])(
+    "shows the removal the model asked for as the one question after an offer, with its words and buttons (%s)",
+    async (_language, message) => {
+      const run = await conversation([bank]);
+      routing(true);
+      writes("Okay.", lanternCall, [
+        "connect_company",
+        { action: "remove", company: "Harborline Bank" },
+      ]);
+      const turn = await say(message);
+      expect(turn.status).toBe(200);
+      expect(results).toHaveLength(2);
+      expect(results[1]).toMatchObject({ done: "removal_waits_for_the_user" });
+      // The removal's question, shown and recorded, with its buttons.
+      expect(turn.answer.question.text).toMatch(/Harborline Bank/);
+      expect(
+        turn.answer.question.choices.map(
+          (c: { answer: Record<string, unknown> }) => Object.keys(c.answer)[0],
+        ),
+      ).toEqual(["remove", "keep"]);
+      expect(turn.answer.choices).toBeUndefined();
+      expect(run.transcript!.at(-1)).toMatchObject({
+        content: turn.answer.question.text,
+        choices: turn.answer.question.choices,
+      });
+      expect(run.removing).toBeDefined();
+      expect(run.asking).toBeUndefined();
+      expect(run.connections.map((c) => c.url)).toEqual([bank]);
+    },
+  );
+
   it("connects one the User asks for in their own words", async () => {
     const run = await conversation([bank]);
     calls(["connect_company", { action: "connect", company: "Lantern" }]);

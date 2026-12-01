@@ -17,7 +17,12 @@ import {
   type TurnStream,
 } from "./answer-stream";
 import { withoutTerms } from "./approval-question";
-import { answerQuestion, askAfter, withoutModel } from "./chat-answers";
+import {
+  answerQuestion,
+  askAfter,
+  asksAfter,
+  withoutModel,
+} from "./chat-answers";
 import {
   answerWithState,
   askAboutBrought,
@@ -112,6 +117,9 @@ import {
   wouldSummarize,
 } from "./session-memory";
 import { spokenText } from "./spoken";
+import { sentencesOf } from "./sentences";
+import { mentions } from "./company-names";
+import { asks } from "./typed-answers";
 import {
   accountsIn,
   beginTurn,
@@ -623,17 +631,21 @@ async function reply(
     // What the model would have declined: declined only in place of new
     // terms this turn brought for the same change, else asked about.
     const withdraw = await afterDeclines(turn, caller, use.lines);
-    // Iris's offer of a Company the model would have connected is the one
-    // offer of the turn. When that attempt was all the model did, the offer
-    // is the answer, in place of the model's words; when other tools ran,
-    // the model's words stay, and the offer is their choice, not a second
+    // Iris's offer of a Company the model would have connected is asked
+    // only when nothing else is: a question about the Companies, new
+    // terms, terms to withdraw, a sign-in or an invitation comes first,
+    // and the offer can come in a later turn. Asked, it is the turn's one
+    // offer: in place of the model's words when they add nothing to it
+    // (`offerAlone`), else as those words' choice, never a second
     // question after them.
-    const offer = use.offered ? use.question : undefined;
-    const offerOnly =
-      !!offer &&
-      !use.acted &&
-      [...(called ?? [])].every((name) => name === "connect_company");
-    const modelText = offerOnly ? offer.text : written;
+    const asksFirst =
+      !!use.question ||
+      asksAfter(turn, scope.before!, [{ connection }], withdraw);
+    const replaced =
+      !!use.offer &&
+      !asksFirst &&
+      offerAlone(use, called ?? new Set(), written);
+    const modelText = replaced ? use.offer!.text : written;
     const exact =
       raw !== undefined ? JSON.stringify(raw).slice(0, 20000) : undefined;
     // The agent's question about the proposals this turn brought says
@@ -682,14 +694,17 @@ async function reply(
     if (forgot) keepForgotten(turn, forgot);
     // What waits for the User now, asked in the agent's own words: the
     // removal the model asked for comes first, as the typed one would.
-    if (offer) offerChoices(run, text, offer.choices);
-    const asked = offer ? undefined : use.question;
+    const asked = use.question;
     if (asked) recordAsked(run, undefined, [], asked);
     const question =
-      asked ??
-      (offerOnly
-        ? undefined
-        : askAfter(turn, scope.before!, [{ connection }], withdraw));
+      asked ?? askAfter(turn, scope.before!, [{ connection }], withdraw);
+    // The offer, when nothing else asks: its open question, and its button
+    // with the answer, for a reload and `/api/v1` as for the page.
+    const offer = !question ? use.offer : undefined;
+    if (offer) {
+      run.asking = { connect: offer.asking };
+      offerChoices(run, text, offer.choices);
+    }
     // The turn ended with an answer though the access went during it: what
     // the page showed with the account goes all the same, this turn too.
     const lost = lostAccess(run, connection, scope.knewLost);
@@ -1018,7 +1033,16 @@ async function modelReply(
   let wrote = false;
   const stream = turn.stream;
   // Each sentence checked for an amount with no source before it is sent.
-  const checked = stream ? check.streamed((s) => stream.text(s)) : undefined;
+  // Once Iris offers a Company the model would have connected, the rest
+  // of its words wait for the answer: the offer may take their place, and
+  // a stream never says what the answer won't (`offerAlone`).
+  const checked = stream
+    ? check.streamed((s) => {
+        if (use.offer) return;
+        use.streamed = true;
+        stream.text(s);
+      })
+    : undefined;
   const onText = checked
     ? (piece: string) => {
         wrote = true;
@@ -1147,6 +1171,34 @@ async function modelReply(
     forgot,
     called,
   };
+}
+
+/**
+ * Whether the model's words add nothing to Iris's offer, so the offer can
+ * take their place: the refused connection was all the model did (no
+ * other tool, no other change to the Companies), none of its words were
+ * streamed before the offer, and each of its sentences is about the
+ * Company offered (names it) or asks the User something. An answer from
+ * memory, or about anything else, keeps its words, and the offer is their
+ * choice.
+ */
+function offerAlone(
+  use: CompaniesUse,
+  called: ReadonlySet<string>,
+  written: string,
+) {
+  const offer = use.offer;
+  if (!offer || use.acted || use.streamed) return false;
+  if ([...called].some((name) => name !== "connect_company")) return false;
+  const sentences = sentencesOf(written)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (
+    sentences.length <= 2 &&
+    sentences.every(
+      (sentence) => mentions(sentence, offer.company) || asks(sentence),
+    )
+  );
 }
 
 /** The tools, each noting its name in `called` when the model calls it. */
