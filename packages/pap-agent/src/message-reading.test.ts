@@ -113,7 +113,10 @@ describe("what the reading is sent", () => {
     expect(input).toEqual({
       question: { kind: "retry", options: [{ id: "o1", means: "retry" }] },
       proposals: [],
-      companies: [{ name: "Lantern Noodle Bar" }, { name: "bank.example" }],
+      companies: [
+        { id: "company_1", name: "Lantern Noodle Bar", connected: true },
+        { id: "company_2", name: "bank.example", connected: true },
+      ],
       outcomes: [
         {
           id: "change_1",
@@ -285,7 +288,19 @@ describe("what the reading is sent", () => {
       { which_company: [food, bank] },
     ];
     for (const open of questions) {
-      const { input } = readingInput(waiting, open, catalog, now);
+      // The catalog's other Companies listed too, by the catalog's name.
+      const { input } = readingInput(
+        waiting,
+        open,
+        [...catalog, { url: "https://air.example", name: "Northwind Air" }],
+        now,
+        true,
+      );
+      expect(input.companies.map((c) => c.name)).toEqual([
+        "Lantern Noodle Bar",
+        "bank.example",
+        "Northwind Air",
+      ]);
       expect(input.waiting_request).toBeNull();
       expect(input.question?.kind).toBe(open ? Object.keys(open)[0] : "remove");
       // The hint is never told as the language of the User's words.
@@ -359,8 +374,48 @@ describe("what the reading is sent", () => {
       "x",
     );
     expect(system).toContain(
-      "besides: another request the message makes beyond its answer, copied exactly from the message; never words that restate, soften or give a reason for that same answer.",
+      "besides: another request the message makes beyond its answer or its command, copied exactly from the message; never words that restate, soften or give a reason for that same answer or command.",
     );
+  });
+
+  it("says, in English, what each of the agent's commands is, what kind of message it is, and that an item of an order is no command", () => {
+    const { system } = readingQuestion(
+      readingInput(conversation([]), undefined, [], now).input,
+      "x",
+    );
+    for (const words of [
+      '"connect" or "remove" when the user asks the agent to connect a company to this conversation or to remove one from it, never for an item of an order, a basket or a booking',
+      '"sign_in" or "sign_out" when they ask to sign in or out at a company',
+      '"change_permission" when they ask for the permission to make changes at one',
+      "companies: for a command other than forget, the ids of the companies it is about",
+      "address: for connect, a web address or host the user typed, copied exactly",
+      "mentions: the ids of the companies the message names, a misspelt name included",
+      'kind: "note" when the message only tells the agent something to keep in mind',
+      '"about_conversation" when it asks about this conversation or what was said in it',
+      "follows_on: true when the message only goes on from the agent's last answer",
+    ])
+      expect(system).toContain(words);
+    expect(system).toMatch(/^[\x20-\x7e]+$/);
+  });
+
+  it("lists the catalog's other Companies by the catalog's name, each by an id of the agent's, only on a page that can show several", () => {
+    const lab: Nameable[] = [
+      { url: food, name: "Lantern Noodle Bar" },
+      { url: "https://air.example", name: "Northwind Air" },
+    ];
+    const run = conversation([at(food, HOSTILE.name, [])]);
+    const shown = readingInput(run, undefined, lab, now, true);
+    expect(shown.input.companies).toEqual([
+      { id: "company_1", name: "Lantern Noodle Bar", connected: true },
+      { id: "company_2", name: "Northwind Air", connected: false },
+    ]);
+    expect([...shown.companies]).toEqual([
+      ["company_1", food],
+      ["company_2", "https://air.example"],
+    ]);
+    expect(readingInput(run, undefined, lab, now).input.companies).toEqual([
+      { id: "company_1", name: "Lantern Noodle Bar", connected: true },
+    ]);
   });
 });
 
@@ -391,9 +446,12 @@ describe("the reading's answer, read strictly", () => {
       }),
     ).toEqual({
       language: "fr",
+      kind: null,
       answer: null,
       besides: null,
       command: "forget",
+      mentions: [],
+      follows_on: false,
       outcome: null,
       only_acknowledges: null,
       because: "beta",
@@ -404,9 +462,12 @@ describe("the reading's answer, read strictly", () => {
       ),
     ).toEqual({
       language: "other",
+      kind: null,
       answer: null,
       besides: null,
       command: null,
+      mentions: [],
+      follows_on: false,
       outcome: { about: change("change_1"), kind: "reports", found: "done" },
       only_acknowledges: null,
       because: "beta gamma",
@@ -601,19 +662,172 @@ describe("the reading's answer, read strictly", () => {
     expect(
       read({
         language: "de",
-        command: "sign_out",
+        kind: "chat",
+        command: "log_out",
+        mentions: "company_1",
+        follows_on: "yes",
         only_acknowledges: "yes",
         because: "beta",
       }),
     ).toEqual({
       language: null,
+      kind: null,
       answer: null,
       besides: null,
       command: null,
+      mentions: [],
+      follows_on: false,
       outcome: null,
       only_acknowledges: null,
       because: null,
     });
+  });
+});
+
+describe("the agent's commands, the Companies named and the kind of message, read strictly", () => {
+  const lab: Nameable[] = [
+    { url: food, name: "Lantern Noodle Bar" },
+    { url: "https://air.example", name: "Northwind Air" },
+  ];
+  const run = conversation([at(food, "L", []), at(bank, "B", [])]);
+  const given = readingInput(run, undefined, lab, now, true);
+  // company_1 is Lantern, company_2 the bank, company_3 Northwind.
+  const message = "alpha beta, gamma delta https://shop.example";
+  const read = (answer: unknown, words = message) =>
+    parseReading(
+      JSON.stringify(answer),
+      words,
+      given.input,
+      given.ids,
+      given.options,
+      given.companies,
+    );
+
+  it.each([
+    "connect",
+    "remove",
+    "sign_in",
+    "sign_out",
+    "change_permission",
+    "access",
+  ] as const)(
+    "keeps %s with the Companies it is about, by origin, and the User's words for it",
+    (verb) => {
+      expect(
+        read({
+          command: verb,
+          companies: ["company_3", "company_1"],
+          because: "beta",
+        }),
+      ).toMatchObject({
+        command: {
+          verb,
+          companies: ["https://air.example", food],
+          address: null,
+        },
+        because: "beta",
+      });
+      // About no Company in particular: the one there is, or which.
+      expect(read({ command: verb, because: "beta" })?.command).toEqual({
+        verb,
+        companies: [],
+        address: null,
+      });
+    },
+  );
+
+  it("drops a command that names a Company the input didn't list, or lacks the User's words", () => {
+    for (const companies of [
+      ["company_9"],
+      ["Lantern Noodle Bar"],
+      [food],
+      "company_1",
+      [1],
+    ])
+      expect(
+        read({ command: "connect", companies, because: "beta" })?.command,
+        JSON.stringify(companies),
+      ).toBeNull();
+    for (const because of ["delta gamma", "bet", null])
+      expect(
+        read({ command: "sign_out", companies: ["company_2"], because })
+          ?.command,
+      ).toBeNull();
+  });
+
+  it("keeps an address only as the message typed it, and shaped as one, and only to connect", () => {
+    expect(
+      read({
+        command: "connect",
+        address: "https://shop.example",
+        because: "alpha",
+      })?.command,
+    ).toEqual({
+      verb: "connect",
+      companies: [],
+      address: "https://shop.example",
+    });
+    for (const address of [
+      "https://evil.example",
+      "https://shop.example/elsewhere",
+      "javascript:alert(1)",
+      7,
+    ])
+      expect(
+        read({ command: "connect", address, because: "alpha" })?.command,
+        String(address),
+      ).toEqual({ verb: "connect", companies: [], address: null });
+    expect(
+      read({
+        command: "remove",
+        address: "https://shop.example",
+        because: "alpha",
+      })?.command,
+    ).toMatchObject({ address: null });
+  });
+
+  it("keeps what else the message asks besides a command, only as the message's words", () => {
+    expect(
+      read({
+        command: "connect",
+        companies: ["company_3"],
+        besides: "gamma delta",
+        because: "alpha beta",
+      }),
+    ).toMatchObject({ command: { verb: "connect" }, besides: "gamma delta" });
+    // Words besides that aren't the message's: no command at all.
+    expect(
+      read({
+        command: "connect",
+        companies: ["company_3"],
+        besides: "epsilon",
+        because: "alpha beta",
+      }),
+    ).toMatchObject({ command: null, besides: null });
+  });
+
+  it("keeps no command with an outcome or an acknowledgement, nor with an answer", () => {
+    expect(
+      read({ command: "connect", only_acknowledges: "ok", because: "beta" }),
+    ).toMatchObject({ command: null, only_acknowledges: null });
+  });
+
+  it("keeps the Companies the message names, by origin, each one the input listed", () => {
+    expect(
+      read({ mentions: ["company_3", "company_9", "company_3", food, 2] })
+        ?.mentions,
+    ).toEqual(["https://air.example"]);
+  });
+
+  it("keeps the kind of message and whether it goes on from the last answer, with anything else", () => {
+    for (const kind of ["request", "note", "about_conversation"])
+      expect(read({ kind, follows_on: true })).toMatchObject({
+        kind,
+        follows_on: true,
+      });
+    expect(
+      read({ kind: "note", command: "forget", because: "beta" }),
+    ).toMatchObject({ kind: "note", command: "forget" });
   });
 });
 
