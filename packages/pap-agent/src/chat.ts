@@ -42,6 +42,7 @@ import { severalTurn } from "./chat-several";
 import {
   answerLanguage,
   askedKind,
+  companyTools,
   dropRequest,
   messageKind,
   readingOf,
@@ -52,6 +53,7 @@ import {
   type TurnScope,
 } from "./chat-turn";
 import {
+  accountTool,
   companiesTool,
   newCompaniesUse,
   type CompaniesUse,
@@ -81,6 +83,7 @@ import {
   type Language,
 } from "./language";
 import {
+  asksNothing,
   READING_ASK,
   readingInput,
   startReading,
@@ -533,10 +536,15 @@ async function reply(
     const reads =
       !direct && !pressed && !request.example && provider !== "demo";
     const reading = reads
-      ? readTyped(request.written, run, open, catalog, {
-          provider,
-          modelConfig,
-        })
+      ? readTyped(
+          request.written,
+          run,
+          open,
+          catalog,
+          { provider, modelConfig },
+          // Only a page that shows several Companies can show another.
+          body.companies === true,
+        )
       : undefined;
     const turn: HeldTurn = {
       scope,
@@ -781,9 +789,10 @@ async function reply(
     // What waits for the User now, asked in the agent's own words: the
     // removal the model asked for comes first, as the typed one would.
     const asked = use.question;
-    if (asked) recordAsked(run, undefined, [], asked);
-    const question =
-      asked ?? askAfter(turn, scope.before!, [{ connection }], withdraw);
+    if (asked) recordAsked(run, asked.about, asked.accounts ?? [], asked);
+    const question = asked
+      ? { text: asked.text, spoken: asked.spoken, choices: asked.choices }
+      : askAfter(turn, scope.before!, [{ connection }], withdraw);
     // The offer, when nothing else asks: its open question, and its button
     // with the answer, for a reload and `/api/v1` as for the page.
     const offer = !question ? use.offer : undefined;
@@ -956,8 +965,16 @@ function readTyped(
   open: Run["asking"],
   catalog: readonly CatalogCompany[],
   model: Pick<HeldTurn, "provider" | "modelConfig">,
+  /** The catalog's other Companies are listed, to connect. */
+  offered: boolean,
 ) {
-  const { input, ids, options } = readingInput(run, open, catalog);
+  const { input, ids, options, companies } = readingInput(
+    run,
+    open,
+    catalog,
+    Date.now(),
+    offered,
+  );
   // A late reading's language is waited for only while the conversation
   // has none of its own: once it has one, a reading that doesn't come in
   // its time leaves it as it is, and the turn waits no longer than that.
@@ -977,6 +994,7 @@ function readTyped(
     ids,
     options,
     { timeout: READING_ASK.timeout, languageWait },
+    companies,
   );
   return { answer: reading, language, listed: ids.size > 0 };
 }
@@ -1091,10 +1109,15 @@ async function modelReply(
 }> {
   const { scope, conversation: run } = turn;
   const called = new Set<string>();
-  const companies = connects ? use : undefined;
   const companyName = connection.company!.document.organization.name;
   // The reading's language, for the note and the stream, before any word.
   await readingOf(turn);
+  // A note, or a question about the conversation, asks nothing of a
+  // Company: no tool that reports to one, connects one or changes
+  // anything there is offered, only those that read (`companyTools`).
+  const asksOf = !asksNothing(turn.reading);
+  const companies = connects && asksOf ? use : undefined;
+  const available = companyTools(turn, tools);
   scope.stage = "provider";
   // Each tool's answer as the Company gave it, in the order the model
   // called them, for "Data" as demo mode keeps its one answer. The model
@@ -1104,7 +1127,7 @@ async function modelReply(
   // words, whatever the model goes on to say (`ProposalsFull`).
   const stop: { full?: ProposalsFull } = {};
   const recorded = Object.fromEntries(
-    Object.entries(tools).map(([name, tool]) => [
+    Object.entries(available).map(([name, tool]) => [
       name,
       {
         ...tool,
@@ -1234,6 +1257,9 @@ async function modelReply(
               ...(companies
                 ? { connect_company: companiesTool(turn, companies) }
                 : {}),
+              // A sign-in, a sign-out or a permission the User asks for,
+              // which Iris only ever asks them about.
+              ...(connects ? { ask_account: accountTool(turn, use) } : {}),
               ...(outcome ? { record_outcome: outcome } : {}),
               ...(decline ? { decline_proposal: decline } : {}),
               ...(terms ? { operation_terms: terms } : {}),
@@ -1288,7 +1314,7 @@ async function modelReply(
  * isn't about Lantern Noodle Bar.
  */
 const aboutOffer = (sentence: string, company: Nameable) =>
-  pointsAt(sentence, company) === "name";
+  pointsAt(sentence, company);
 
 /** The model's sentences, each with its space, and the words in it. */
 const sentencesIn = (written: string) =>

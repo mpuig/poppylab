@@ -12,7 +12,7 @@ import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
 import { languageOf, type Language } from "./language";
-import { readLanguage, type Reading } from "./message-reading";
+import { asksNothing, readLanguage, type Reading } from "./message-reading";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -325,6 +325,24 @@ export function turnAddressed(
     chosen: scope.fallback && at.length < 2 ? [] : at.map(originOf),
     ...(aboutCompanies ? { aboutCompanies } : {}),
   };
+}
+
+/**
+ * The Company tools a turn offers the model. A message the reading says
+ * asks nothing of a Company (a note to keep, a question about the
+ * conversation: `asksNothing`) gets only those that only read
+ * (`ApiTool.readOnly`), so a question can still be checked: nothing that
+ * reports to the Company (`report_unsupported_task`), writes to its
+ * agent or proposes a change. Any other message gets them all.
+ */
+export function companyTools<T extends { readOnly?: boolean | undefined }>(
+  turn: Pick<HeldTurn, "reading">,
+  tools: Record<string, T>,
+): Record<string, T> {
+  if (!asksNothing(turn.reading)) return tools;
+  return Object.fromEntries(
+    Object.entries(tools).filter(([, tool]) => tool.readOnly === true),
+  );
 }
 
 /**

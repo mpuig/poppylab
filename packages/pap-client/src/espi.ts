@@ -670,6 +670,8 @@ export function espiTools({
       additionalProperties: false,
     });
     return {
+      // Every ESPI tool here reads (meters, usage, bills, the grant).
+      readOnly: true,
       description,
       schema,
       execute: async (input = {}) => {
