@@ -20,14 +20,14 @@
     "@poppy-lab/pap-client": "workspace:*",
     "@poppy-lab/pap-company": "workspace:*",
     "@poppy-lab/pap-core": "workspace:*",
-    "hono": "^4.13.22"
+    "hono": "^4.13.23"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261125.1",
-    "@types/node": "^24.19.3",
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@types/node": "^24.19.4",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.170.0"
   }
 }
