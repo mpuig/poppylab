@@ -15,3 +15,6 @@ overrides:
   # (AbortSignal bypass, ReDoS); build-time only, pinned to patched lines.
   "glob@>=9.0.0 <14.0.2": ">=14.0.2"
   "minimatch@>=7.0.0 <11.0.1": ">=11.0.1"
+  # ws <8.23.0 answers pings without bound (memory exhaustion); it comes in
+  # through wrangler's miniflare, local and build-time only.
+  "ws@>=8.0.0 <8.23.0": ">=8.23.0"
