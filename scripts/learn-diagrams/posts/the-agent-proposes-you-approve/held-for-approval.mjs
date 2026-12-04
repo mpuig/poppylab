@@ -47,7 +47,7 @@ const spec = {
     },
     {
       kind: "guard",
-      text: pair("Nothing typed in the chat counts", "Chat text never counts"),
+      text: pair("Only Elena's own answer counts", "Only her answer counts"),
     },
     msg(
       "user",
