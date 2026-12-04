@@ -191,8 +191,10 @@ const say = async (
   return { status: response.status, answer: await response.json() };
 };
 
-// Two hours apart, so the hourly limits start again for each test.
-let now = Date.UTC(2026, 11, 1, 0, 0);
+// Two hours apart, so the hourly limits start again for each test. From the
+// next UTC midnight: the chat's per-minute window starts from the real clock
+// when the module loads, and a fake clock behind it would never reset it.
+let now = Math.ceil(Date.now() / 86400000) * 86400000;
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 2 * 3600000 + 1) });
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
