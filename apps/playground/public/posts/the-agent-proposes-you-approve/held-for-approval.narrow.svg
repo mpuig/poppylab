@@ -26,7 +26,7 @@
   <circle cx="32" cy="297" r="4" fill="#f2b705"/>
   <text x="46" y="301.9" font-size="14" font-weight="600" fill="#171a1f">Held until Elena approves</text>
   <rect x="24" y="333.6" width="162.44" height="19" rx="6" fill="#ffffff"/>
-  <text x="28" y="346.6" font-size="13" fill="#5b626c">Chat text never counts</text>
+  <text x="28" y="346.6" font-size="13" fill="#5b626c">Only her answer counts</text>
   <line x1="56" y1="410" x2="172" y2="410" stroke="#0d5c4a" stroke-width="1.5"/>
   <path d="M180 410L172 405.5L172 414.5Z" fill="#0d5c4a"/>
   <rect x="5" y="360" width="150.08" height="46" rx="4" fill="#fff6d6" stroke="#f2b705" stroke-width="1"/>

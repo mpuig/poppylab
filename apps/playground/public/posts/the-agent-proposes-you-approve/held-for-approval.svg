@@ -23,8 +23,8 @@
   <rect x="12" y="245" width="696" height="46" rx="8" fill="#fff6d6" stroke="#f2b705" stroke-width="1"/>
   <circle cx="32" cy="268" r="4" fill="#f2b705"/>
   <text x="46" y="273.25" font-size="15" font-weight="600" fill="#171a1f">Harborline holds the transfer until Elena approves</text>
-  <rect x="24" y="304.5" width="249.92" height="20" rx="6" fill="#ffffff"/>
-  <text x="28" y="318.5" font-size="14" fill="#5b626c">Nothing typed in the chat counts</text>
+  <rect x="24" y="304.5" width="234.8" height="20" rx="6" fill="#ffffff"/>
+  <text x="28" y="318.5" font-size="14" fill="#5b626c">Only Elena's own answer counts</text>
   <line x1="96" y1="365" x2="352" y2="365" stroke="#0d5c4a" stroke-width="1.5"/>
   <path d="M360 365L352 360.5L352 369.5Z" fill="#0d5c4a"/>
   <rect x="50.9" y="332" width="354.2" height="29" rx="4" fill="#fff6d6" stroke="#f2b705" stroke-width="1"/>
