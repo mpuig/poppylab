@@ -9,7 +9,7 @@ import {
 /**
  * The agent proposes, you approve (the sixth post): Elena's $1,000 transfer
  * at Harborline, from the request to the one transfer. Harborline writes the
- * terms and holds the change; only Elena's click on the card approves it, and
+ * terms and holds the change; only Elena's own approval counts, and
  * a retry of the approved request moves nothing twice.
  */
 const spec = {
@@ -97,8 +97,8 @@ const spec = {
 
 export default {
   name: "held-for-approval",
-  alt: "Elena asks Iris in the chat to move $1,000 to savings, and Iris asks Harborline for the transfer. Harborline answers approval_required with its exact terms, a revision and an expiry time, and holds the transfer until Elena approves; nothing she types in the chat counts. Elena approves those terms on the card, Iris sends the same request again with a Poppy-Approval header, and Harborline makes the transfer once. If Iris sends the approved request again, Harborline returns the first result and nothing moves twice.",
+  alt: "Elena asks Iris in the chat to move $1,000 to savings, and Iris asks Harborline for the transfer. Harborline answers approval_required with its exact terms, a revision and an expiry time, and holds the transfer until Elena approves; only her own answer counts, never text from a model or the bank. Elena approves those terms on the card, Iris sends the same request again with a Poppy-Approval header, and Harborline makes the transfer once. If Iris sends the approved request again, Harborline returns the first result and nothing moves twice.",
   caption:
-    "Harborline writes the terms and holds the change; only Elena's click on the card approves it, and the transfer is made once.",
+    "Harborline writes the terms and holds the change; only Elena's own approval counts, and the transfer is made once.",
   draw: (variant) => groundGuards(sequence(spec, variant)),
 };
