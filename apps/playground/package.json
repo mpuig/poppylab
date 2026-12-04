@@ -18,27 +18,27 @@
     "deploy:worker": "OPEN_NEXT_DEPLOY=true wrangler deploy"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "^1.20.18",
+    "@opennextjs/cloudflare": "^1.20.19",
     "@poppy-lab/llm-adapters": "workspace:*",
     "@poppy-lab/pap-agent": "workspace:*",
     "@poppy-lab/pap-client": "workspace:*",
     "@poppy-lab/pap-core": "workspace:*",
     "@simplewebauthn/browser": "14.0.0",
-    "jose": "^6.2.18",
-    "lucide-react": "^1.80.0",
-    "marked": "^18.3.0",
+    "jose": "^6.2.19",
+    "lucide-react": "^1.85.0",
+    "marked": "^18.4.0",
     "next": "^16.4.6",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261125.1",
+    "@cloudflare/workers-types": "^5.20261129.1",
     "@playwright/test": "^1.65.1",
-    "@types/node": "^24.19.3",
-    "@types/react": "^19.3.2",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.170.0"
   }
 }
