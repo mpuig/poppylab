@@ -47,4 +47,3 @@ What the protocol gives you is cryptographic attribution and a clear remedy: eve
 Poppy also never forces you to delegate your highest-risk actions to an agent's approval UI at all. At Harborline Bank, Iris can propose payments to _saved_ recipients under a per-recipient limit, while adding a brand-new external payee is flatly refused through the API. Customers still do that on Harborline's own website. Operations v3 narrows everyday risk substantially, and your company still decides where the hard stop sits.
 
 If you want the full wire format, read [Approvals with Operations](https://poppylab.dev/learn/operations), or step through the live screenshots in [Changing an order](https://poppylab.dev/learn/how-it-works/changing-an-order) and [Moving money](https://poppylab.dev/learn/how-it-works/moving-money).
-

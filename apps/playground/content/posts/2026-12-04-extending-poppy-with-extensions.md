@@ -47,4 +47,3 @@ That is a real risk if individual companies invent private extensions for ordina
 And there is a fallback built in: a company can still publish its own regular API alongside an extension, so a personal agent that does not recognize `poppylab.dev/fdx` or `poppylab.dev/espi` can still work with the company without breaking. What extensions do not solve is industry governance or certification. Getting banks or utilities to agree on one official namespace and keeping it maintained is still committee work, not code.
 
 If you want to see every rule for both sides (including why an agent must verify every extension URL against the company's origin before sending a Session header there), read [Write a domain extension](https://poppylab.dev/learn/write-an-extension), or trace the live requests in [FDX](https://poppylab.dev/learn/extensions/fdx) and [ESPI](https://poppylab.dev/learn/extensions/espi).
-
