@@ -730,6 +730,12 @@ export type CompanyBase = {
   pages?: Record<string, (origin: string) => string>;
   /** Headers for the landing and pages (for example a CSP allowing fonts). */
   pageHeaders?: Record<string, string>;
+  /**
+   * Path prefixes of the Company's own, besides the gateway's, that search
+   * engines are asked to keep out of (`/robots.txt`) and not to index
+   * (`X-Robots-Tag`), such as a standard API's base (`gateway/robots.ts`).
+   */
+  privatePaths?: string[];
   /** Web-font origins the consent page's CSP allows (style and font). */
   fontSources?: { style: string; font: string };
   paths: Record<string, unknown>;

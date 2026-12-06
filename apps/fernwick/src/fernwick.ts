@@ -567,6 +567,8 @@ export const fernwick = {
     "/how-it-works": (origin) => howItWorksPage(origin, agentGuide(origin)),
   },
   pageHeaders,
+  // The ESPI-shaped API, like the gateway's own, is not for search engines.
+  privatePaths: [ESPI_BASE],
 } satisfies CompanyDefinition<State>;
 
 /**

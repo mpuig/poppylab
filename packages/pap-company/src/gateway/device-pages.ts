@@ -43,10 +43,14 @@ export function signInPage(ctx: Ctx, title: string, main: string) {
   const page = ctx.def.consentExpired?.("reopened");
   const sheet = /<main class="sheet">[\s\S]*<\/main>/;
   if (page && sheet.test(page))
-    return page
-      .replace(sheet, () => main)
-      .replace(/<title>[^<·]*/, () => `<title>${escapeHtml(title)} `);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} · ${escapeHtml(ctx.def.name)}</title><style>body{margin:0;font:16px/1.5 system-ui,sans-serif}.sheet{max-width:40rem;margin:10vh auto;padding:0 1.25rem}</style></head><body>${main}</body></html>`;
+    return (
+      page
+        .replace(sheet, () => main)
+        .replace(/<title>[^<·]*/, () => `<title>${escapeHtml(title)} `)
+        // Not for search engines, like every sign-in page (`robots.ts`).
+        .replace(/<head>/, () => `<head><meta name="robots" content="noindex">`)
+    );
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)} · ${escapeHtml(ctx.def.name)}</title><style>body{margin:0;font:16px/1.5 system-ui,sans-serif}.sheet{max-width:40rem;margin:10vh auto;padding:0 1.25rem}</style></head><body>${main}</body></html>`;
 }
 
 /** What the code entry page says when the code wasn't taken. */

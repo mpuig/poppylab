@@ -20,6 +20,13 @@ export const FEEDBACK_URL = "https://github.com/mpuig/poppylab/issues";
 export const ABOUT_AUTHOR: { handle: string; url: string } | undefined =
   LAB_AUTHOR;
 
+/**
+ * The name every post's structured data gives as its author
+ * (`structured-data.ts`), and nothing else on the site shows. Set it to
+ * `undefined` and the posts' data names no author.
+ */
+export const SITE_AUTHOR: string | undefined = "Marc Puig";
+
 /** The feed of posts, linked from the head of every page. */
 export const FEED_PATH = "/posts/rss.xml";
 
@@ -40,11 +47,39 @@ export const SHARE_IMAGES = {
 } as const;
 export type ShareImage = keyof typeof SHARE_IMAGES;
 
+/** An image of the page's own, such as a post's figure, to share it with. */
+export type PageImage = {
+  /** Its address on the site, or an absolute URL. */
+  url: string;
+  width?: number;
+  height?: number;
+  alt: string;
+};
+
 export const absolute = (path: string) => new URL(path, SITE_URL).toString();
+
+/** A share image as a shared link shows it, at its absolute address. */
+export function shareImage(image: ShareImage | PageImage) {
+  if (typeof image !== "string")
+    return {
+      url: absolute(image.url),
+      ...(image.width && image.height
+        ? { width: image.width, height: image.height }
+        : {}),
+      alt: image.alt,
+    };
+  return {
+    url: absolute(`/share/${image}.png`),
+    width: 1200,
+    height: 630,
+    alt: SHARE_IMAGES[image],
+  };
+}
 
 /**
  * A page's tags. `path` is its address on the site; `title` is what a tab
- * and a shared link show, so it already names the site.
+ * and a shared link show, so it already names the site. `image` is one of
+ * the share images, or one of the page's own.
  */
 export function pageMetadata({
   title,
@@ -58,7 +93,7 @@ export function pageMetadata({
   title: string;
   description: string;
   path: string;
-  image?: ShareImage;
+  image?: ShareImage | PageImage;
   type?: "website" | "article";
   /** For an article: the day it was published, `YYYY-MM-DD`. */
   published?: string;
@@ -66,14 +101,7 @@ export function pageMetadata({
   canonical?: string;
 }): Metadata {
   const url = canonical ?? absolute(path);
-  const images = [
-    {
-      url: absolute(`/share/${image}.png`),
-      width: 1200,
-      height: 630,
-      alt: SHARE_IMAGES[image],
-    },
-  ];
+  const images = [shareImage(image)];
   return {
     title,
     description,
@@ -100,7 +128,7 @@ export function pageMetadata({
       card: "summary_large_image",
       title,
       description,
-      images: images.map((i) => i.url),
+      images: images.map(({ url, alt }) => ({ url, alt })),
     },
   };
 }

@@ -1531,6 +1531,8 @@ export const harborline = {
     "/how-it-works": (origin) => howItWorksPage(origin, agentGuide(origin)),
   },
   pageHeaders,
+  // The FDX-shaped API, like the gateway's own, is not for search engines.
+  privatePaths: [FDX_BASE],
   // The consent page loads the same faces: without this its policy blocks them.
   fontSources,
 } satisfies CompanyDefinition<State>;
