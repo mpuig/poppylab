@@ -13,8 +13,8 @@ const WAYS = [
     cards: [
       {
         kind: "agent",
-        title: "Either side asks for a person",
-        sub: "a handoff request; handoff becomes pending",
+        title: "A handoff starts",
+        sub: "the agent asks, or the Company Agent hands off; handoff becomes pending",
       },
       {
         kind: "company",
@@ -90,7 +90,7 @@ function narrow() {
 
 export default {
   name: "two-ways-to-a-person",
-  alt: "Two ways a person comes into a conversation between a Personal Agent and a Company Agent. A person at the company: either side asks for one with a handoff request, and handoff becomes pending; a staff member joins and responder becomes human, and if no one is available the Company Agent says why, as Lantern does with its phone number. The user themself: the company asks for the user with a user_requested event and its reason; only the user can accept, and the agent asks them rather than starting anything on its own; a Direct Conversation opens, the company speaks first and the user's words go as written; and the agent steps aside, its messages to the first conversation refused with direct_conversation_open.",
+  alt: "Two ways a person comes into a conversation between a Personal Agent and a Company Agent. A person at the company: the agent asks for one with a handoff request, or the Company Agent hands off on its own, and handoff becomes pending; a staff member joins and responder becomes human, and if no one is available the Company Agent says why, as Lantern does with its phone number. The user themself: the company asks for the user with a user_requested event and its reason; only the user can accept, and the agent asks them rather than starting anything on its own; a Direct Conversation opens, the company speaks first and the user's words go as written; and the agent steps aside, its messages and handoff requests to the first conversation refused with direct_conversation_open.",
   caption:
     "A handoff brings in a person at the company; a Direct Conversation brings in the user, and their agent steps aside.",
   draw: (variant) => (variant === "wide" ? wide() : narrow()),

@@ -10,7 +10,7 @@ import { arrow, card, chain, rowHeights, svg } from "../../draw.mjs";
 const START = {
   kind: "agent",
   title: "Iris checks what Lantern offers",
-  sub: "its APIs, and /poppy/tasks, read at the start of every Session",
+  sub: "its APIs, its agent, and /poppy/tasks, read at the start of every Session",
 };
 
 const COLUMNS = [
@@ -119,7 +119,7 @@ function narrow() {
 
 export default {
   name: "three-answers",
-  alt: "Iris checks what Lantern Noodle Bar offers: its APIs, and the /poppy/tasks document it reads at the start of every Session. A task gets one of three answers. Offered: an API does it, such as moving an order to another slot, and Iris does it, with an approval when it changes something. Excluded on purpose: /poppy/tasks lists it, such as cancelling an order, and Iris says so and offers Lantern's alternative, moving the order instead. Neither, such as paying with a gift card: Iris tells Elena and reports the task once to /poppy/feedback, describing the task and never her details. Lantern answers with an alternative, gift cards by phone, or with 202 Accepted, and the report appears as sent under Feedback from agents, with the agent and the time.",
+  alt: "Iris checks what Lantern Noodle Bar offers: its APIs, its agent, and the /poppy/tasks document it reads at the start of every Session. A task gets one of three answers. Offered: an API does it, such as moving an order to another slot, and Iris does it, with an approval when it changes something. Excluded on purpose: /poppy/tasks lists it, such as cancelling an order, and Iris says so and offers Lantern's alternative, moving the order instead. Neither, such as paying with a gift card: Iris tells Elena and reports the task once to /poppy/feedback, describing the task and never her details. Lantern answers with an alternative, gift cards by phone, or with 202 Accepted, and the report appears as sent under Feedback from agents, with the agent and the time.",
   caption:
     "A task Lantern offers is done, one it excludes on purpose gets its alternative, and one it never thought of reaches it as a report.",
   draw: (variant) => (variant === "wide" ? wide() : narrow()),
