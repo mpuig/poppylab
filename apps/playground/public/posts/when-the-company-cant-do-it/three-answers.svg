@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 576" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
   <rect x="200" y="1" width="320" height="76" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
   <text x="214" y="27" font-size="15" font-weight="600" fill="#171a1f">Iris checks what Lantern offers</text>
-  <text x="214" y="46" font-size="14" font-weight="400" fill="#5b626c">its APIs, and /poppy/tasks, read at</text>
-  <text x="214" y="64" font-size="14" font-weight="400" fill="#5b626c">the start of every Session</text>
+  <text x="214" y="46" font-size="14" font-weight="400" fill="#5b626c">its APIs, its agent, and /poppy/tasks,</text>
+  <text x="214" y="64" font-size="14" font-weight="400" fill="#5b626c">read at the start of every Session</text>
   <path d="M360 77L360 93Q360 101 352 101L123 101Q115 101 115 109L115 117" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
   <path d="M115 125L110.5 117L119.5 117Z" fill="#0d5c4a"/>
   <rect x="1" y="125" width="228" height="94" rx="6" fill="#ffffff" stroke="#0d5c4a" stroke-width="1.2"/>

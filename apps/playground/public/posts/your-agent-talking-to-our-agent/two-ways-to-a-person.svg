@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 393" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
   <text x="1" y="18" font-size="16" font-weight="600" fill="#171a1f">A person at the company</text>
   <rect x="1" y="34" width="344" height="76" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
-  <text x="15" y="60" font-size="15" font-weight="600" fill="#171a1f">Either side asks for a person</text>
-  <text x="15" y="79" font-size="14" font-weight="400" fill="#5b626c">a handoff request; handoff becomes</text>
-  <text x="15" y="97" font-size="14" font-weight="400" fill="#5b626c">pending</text>
+  <text x="15" y="60" font-size="15" font-weight="600" fill="#171a1f">A handoff starts</text>
+  <text x="15" y="79" font-size="14" font-weight="400" fill="#5b626c">the agent asks, or the Company Agent</text>
+  <text x="15" y="97" font-size="14" font-weight="400" fill="#5b626c">hands off; handoff becomes pending</text>
   <path d="M25 110L25 126" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
   <path d="M25 134L20.5 126L29.5 126Z" fill="#0d5c4a"/>
   <rect x="1" y="134" width="344" height="99" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>

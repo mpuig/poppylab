@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 750.8000000000002" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
   <rect x="1" y="1" width="358" height="69.2" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
   <text x="13" y="24.2" font-size="14" font-weight="600" fill="#171a1f">Iris checks what Lantern offers</text>
-  <text x="13" y="42.2" font-size="13" font-weight="400" fill="#5b626c">its APIs, and /poppy/tasks, read at the start</text>
-  <text x="13" y="59.2" font-size="13" font-weight="400" fill="#5b626c">of every Session</text>
+  <text x="13" y="42.2" font-size="13" font-weight="400" fill="#5b626c">its APIs, its agent, and /poppy/tasks, read at</text>
+  <text x="13" y="59.2" font-size="13" font-weight="400" fill="#5b626c">the start of every Session</text>
   <rect x="29" y="90.2" width="330" height="69.2" rx="6" fill="#ffffff" stroke="#0d5c4a" stroke-width="1.2"/>
   <text x="41" y="113.4" font-size="14" font-weight="600" fill="#171a1f">Offered</text>
   <text x="41" y="131.4" font-size="13" font-weight="400" fill="#5b626c">an API does it, such as moving an order to</text>
