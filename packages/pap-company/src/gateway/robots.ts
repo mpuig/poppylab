@@ -2,10 +2,14 @@
  * What search engines may index. A Company's website (its landing and
  * pages) is public. Its sign-in, consent, device, account and portal pages
  * are not: a fictional bank's login page in search results looks like
- * phishing to people and to the scanners that flag it. So the gateway
- * serves `/robots.txt`, which asks crawlers to keep out of those paths, and
- * tells them not to index any response under them (`X-Robots-Tag`), for a
- * crawler that arrives by a link and reads the page anyway.
+ * phishing to people. So every response under those paths says
+ * `X-Robots-Tag: noindex`.
+ *
+ * robots.txt disallows nothing. A search engine reads that header only on a
+ * page it may fetch, and lists a disallowed address it finds linked anyway.
+ * And agents that honour robots.txt, fetching for a person, must reach what
+ * `poppy.json` points to: the OpenAPI contracts, `/poppy/tasks`, the skills
+ * and the MCP server.
  */
 import type { Hono } from "hono";
 import type { Ctx } from "./context.ts";
@@ -14,7 +18,7 @@ import { MCP_PATH } from "./types.ts";
 
 /**
  * The paths of the gateway and of the portal every Company on it has, as
- * robots.txt prefixes: the OAuth endpoints and the consent page
+ * prefixes no search engine should index: the OAuth endpoints and the consent page
  * (`/oauth/authorize`), the Device Sign-In page, the protocol's own
  * endpoints (`/poppy/browser-session`, feedback, tasks, skills), the MCP
  * server, the customer portal (`/site/login` and the rest) and its account
@@ -39,22 +43,18 @@ export const privatePaths = (ctx: Ctx) => [
 ];
 
 /**
- * Whether a path is one a crawler is asked to keep out of: the same prefix
- * match robots.txt makes, so the file and the header never disagree.
+ * Whether a path is one no search engine should index, by prefix.
  */
 export const isPrivatePath = (paths: string[], path: string) =>
   paths.some((prefix) => path.startsWith(prefix));
 
-/** The file: the website's pages allowed, every private prefix disallowed. */
+/** The file: everything may be fetched; the header keeps pages out of search. */
 export function robotsTxt(ctx: Ctx) {
-  const { def } = ctx;
-  const pages = def.landing ? ["/", ...Object.keys(def.pages ?? {})] : [];
   return [
-    `# ${def.name} is a fictional Company in Poppy Lab. Its website may be`,
-    "# indexed; its sign-in, consent and account pages may not.",
+    `# ${ctx.def.name} is a fictional Company in Poppy Lab. Its sign-in,`,
+    "# consent and account pages carry X-Robots-Tag: noindex.",
     "User-agent: *",
-    ...pages.map((path) => `Allow: ${path}`),
-    ...privatePaths(ctx).map((path) => `Disallow: ${path}`),
+    "Disallow:",
     "",
   ].join("\n");
 }
