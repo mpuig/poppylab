@@ -38,37 +38,19 @@ const authorize = () =>
     code_challenge_method: "S256",
   })}`;
 
-it("serves robots.txt that allows the website and keeps crawlers out of the rest", async () => {
+it("serves robots.txt that lets everyone fetch everything", async () => {
   const x = await website();
   const res = await x.app.request("/robots.txt");
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/plain");
   expect(res.headers.get("x-robots-tag")).toBeNull();
   const lines = (await res.text()).split("\n");
-  expect(lines).toContain("User-agent: *");
-  expect(lines.filter((l) => l.startsWith("Allow:"))).toEqual([
-    "Allow: /",
-    "Allow: /for-agents",
+  // Search engines read noindex only where they may fetch, and agents
+  // fetching for a person must reach the OpenAPI, tasks and skills.
+  expect(lines.filter((l) => !l.startsWith("#") && l)).toEqual([
+    "User-agent: *",
+    "Disallow:",
   ]);
-  expect(lines.filter((l) => l.startsWith("Disallow:"))).toEqual([
-    "Disallow: /oauth/",
-    "Disallow: /device",
-    "Disallow: /poppy/",
-    "Disallow: /mcp",
-    "Disallow: /site/",
-    "Disallow: /account",
-    "Disallow: /api/",
-    "Disallow: /openapi",
-    // The Company's own, after the gateway's.
-    "Disallow: /fdx/v6",
-  ]);
-});
-
-it("allows no page when the Company has no website", async () => {
-  const x = await setup();
-  const text = await (await x.app.request("/robots.txt")).text();
-  expect(text).not.toContain("Allow:");
-  expect(text).toContain("Disallow: /oauth/");
 });
 
 it("marks every sign-in, consent, device and account response noindex", async () => {
