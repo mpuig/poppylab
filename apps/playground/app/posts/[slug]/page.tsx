@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { LEARN_PAGES } from "@/lib/learn";
-import { loadPosts, postDate, renderPost } from "@/lib/posts";
+import { loadPosts, postDate, postImage, renderPost } from "@/lib/posts";
 import { SITE_NAME, pageMetadata } from "@/lib/site";
+import { jsonLd, postData } from "@/lib/structured-data";
 import { SiteBar, SiteFoot } from "../../site-chrome";
 import "../../site.css";
 // Posts render with Learn's renderer, so they need its styles too
@@ -31,7 +32,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title: `${post.title} · ${SITE_NAME}`,
       description: post.subtitle || post.title,
       path: `/posts/${post.slug}`,
-      image: "posts",
+      // The post's own figure, or the posts' share image without one.
+      image: postImage(post) ?? "posts",
       type: "article",
       published: post.date,
       canonical: post.canonical,
@@ -60,6 +62,12 @@ export default async function PostPage({ params }: Props) {
         Skip to content
       </a>
       <SiteBar current="posts" />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd(postData(post, postImage(post) ?? "posts")),
+        }}
+      />
       <main id="main" className="reading">
         <article className="learn-article">
           <h1>{post.title}</h1>

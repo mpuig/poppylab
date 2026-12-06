@@ -280,6 +280,22 @@ const escape = (s: string) =>
 const repoFile = (file: string) => path.join(process.cwd(), "..", "..", file);
 
 /**
+ * A Markdown image's file: its path in the repository and its address on
+ * the site. It must be one of our own files under the playground's public
+ * folder, linked by its path in the repository so GitHub shows it too.
+ */
+export function publicImage(href: string, from = "") {
+  const file = path.posix.normalize(path.posix.join("docs/learn", from, href));
+  if (!file.startsWith(PUBLIC))
+    throw new Error(`Learn image outside ${PUBLIC}: ${href}`);
+  return { file, src: `/${file.slice(PUBLIC.length)}` };
+}
+
+/** The pixel size of an image in the repository, for a PNG or WebP. */
+export const publicImageSize = (file: string) =>
+  imageSize(readFileSync(repoFile(file)));
+
+/**
  * A drawn figure: an SVG file under the playground's public folder, put into
  * the page itself so it takes the page's typeface. A file `name.narrow.svg`
  * beside `name.svg` is the upright drawing for narrow screens; the figure is
@@ -313,8 +329,21 @@ export function svgFigure(file: string, alt: string, caption?: string | null) {
 
 const PROTOCOL_SITE = "https://personalagentprotocol.org/";
 
+/** How a page's Markdown is drawn, besides where it lives. */
+export type RenderOptions = {
+  /**
+   * The first image is the one a reader sees on arrival, so it loads at
+   * once, ahead of the rest, instead of lazily: a post opens with its
+   * figure. A drawn figure is part of the page already, so when the first
+   * image is one, every screenshot stays lazy.
+   */
+  eagerFirstImage?: boolean;
+};
+
 /** The Markdown renderer for a page in `from` (a folder under docs/learn). */
-function markdownIn(from: string) {
+function markdownIn(from: string, options: RenderOptions = {}) {
+  // Taken by the first image drawn, which is the first in the page.
+  let eager = options.eagerFirstImage ?? false;
   return new Marked({
     renderer: {
       heading({ tokens, depth }) {
@@ -335,20 +364,18 @@ function markdownIn(from: string) {
         return `<a href="${escape(target)}"${title ? ` title="${escape(title)}"` : ""}${attributes}>${this.parser.parseInline(tokens)}</a>`;
       },
       // A screenshot or a drawn figure: a figure with the image's title as its
-      // caption. It is one of our own files under the playground's public
-      // folder, linked by its path in the repository so GitHub shows it too.
+      // caption (see `publicImage`).
       image({ href, title, text }) {
-        const file = path.posix.normalize(
-          path.posix.join("docs/learn", from, href),
-        );
-        if (!file.startsWith(PUBLIC))
-          throw new Error(`Learn image outside ${PUBLIC}: ${href}`);
+        const { file, src } = publicImage(href, from);
+        const first = eager;
+        eager = false;
         if (file.endsWith(".svg")) return svgFigure(file, text, title);
-        const size = imageSize(readFileSync(repoFile(file)));
+        const size = publicImageSize(file);
         const box = size
           ? ` width="${size.width}" height="${size.height}"`
           : "";
-        return `<figure class="learn-shot"><img src="/${escape(file.slice(PUBLIC.length))}" alt="${escape(text)}"${box} loading="lazy" decoding="async">${title ? `<figcaption>${escape(title)}</figcaption>` : ""}</figure>\n`;
+        const loading = first ? ' fetchpriority="high"' : ' loading="lazy"';
+        return `<figure class="learn-shot"><img src="${escape(src)}" alt="${escape(text)}"${box}${loading} decoding="async">${title ? `<figcaption>${escape(title)}</figcaption>` : ""}</figure>\n`;
       },
       // An image on a line of its own is the figure, not a paragraph.
       paragraph({ tokens }) {
@@ -438,8 +465,12 @@ const STEPS_HEADING = "Step by step";
  * section. The site shows the steps one at a time; `html` has everything
  * in order, as GitHub shows it.
  */
-export function renderMarkdown(markdown: string, from = "") {
-  const marked = markdownIn(from);
+export function renderMarkdown(
+  markdown: string,
+  from = "",
+  options: RenderOptions = {},
+) {
+  const marked = markdownIn(from, options);
   const tokens = marked.lexer(markdown);
   markLegends(tokens);
   const parse = (part: Token[]) =>

@@ -19,7 +19,7 @@
  * Company website can show next to the agent.
  *
  * The sections live under `gateway/`: `context` (shared state and helpers),
- * `persistence`, `discovery`, `signin`, `device` (§4.3), `tokens`, `sessions`, `tenancy`,
+ * `persistence`, `robots` (what search engines may index), `discovery`, `signin`, `device` (§4.3), `tokens`, `sessions`, `tenancy`,
  * `conversations` (§8, when the Company defines an `agent`), `feedback`
  * (§9.3), `skills` (§9.4, when the Company publishes any),
  * `browser-session` (§6) and `mcp` (section 7, when `poppy.json` lists the
@@ -31,6 +31,7 @@
 import { Hono } from "hono";
 import { createContext } from "./gateway/context.ts";
 import { mountPersistence } from "./gateway/persistence.ts";
+import { mountRobots } from "./gateway/robots.ts";
 import { mountDiscovery } from "./gateway/discovery.ts";
 import { mountSignIn } from "./gateway/signin.ts";
 import { mountDevice } from "./gateway/device.ts";
@@ -74,6 +75,8 @@ export function createCompany<
   const ctx = createContext(def, deploy);
   const app = new Hono();
   mountPersistence(app, ctx);
+  // Before every route too, so every private page gets its header.
+  mountRobots(app, ctx);
   // Before every route a browser could post to, the consent page included.
   mountBrowserGuard(app, ctx);
   mountDiscovery(app, ctx);

@@ -12,6 +12,7 @@ import {
   POSTS_DIR,
   loadPosts,
   postDate,
+  postImage,
   readFrontMatter,
   readPost,
   renderPost,
@@ -219,5 +220,74 @@ describe("rendering", () => {
 
   it("writes the date the same for every reader", () => {
     expect(postDate("2026-12-01")).toBe("1 December 2026");
+  });
+
+  it("loads the first image at once and the rest lazily", () => {
+    const html = renderPost(
+      readPost(
+        "2026-12-01-a.md",
+        post("title: A", [shot, "", shot].join("\n")),
+      ),
+    );
+    const images = html.match(/<img [^>]+>/g)!;
+    expect(images).toHaveLength(2);
+    expect(images[0]).toContain('fetchpriority="high"');
+    expect(images[0]).not.toContain("loading=");
+    expect(images[1]).toContain('loading="lazy"');
+    expect(images[1]).not.toContain("fetchpriority");
+  });
+
+  it("leaves every screenshot lazy after a drawing that opens the post", () => {
+    const html = renderPost(
+      readPost("2026-12-01-a.md", post("title: A", [svg, "", shot].join("\n"))),
+    );
+    expect(html.match(/<img [^>]+>/g)![0]).toContain('loading="lazy"');
+    expect(html).not.toContain("fetchpriority");
+  });
+});
+
+/** Figures the posts already have: a PNG, a WebP and a drawing. */
+const shot = "![A shot](../../public/posts/what-is-poppy/one-request.png)";
+const webp =
+  "![A webp](../../public/posts/what-is-poppy-lab/harborline-approval.webp)";
+const svg =
+  "![A drawing](../../public/posts/what-is-poppy-lab/five-companies.svg)";
+
+describe("the image a shared link shows", () => {
+  it("is the post's first figure, with its size and alt text", () => {
+    expect(
+      postImage(readPost("2026-12-01-a.md", post("title: A", `${shot}\n`))),
+    ).toEqual({
+      url: "/posts/what-is-poppy/one-request.png",
+      width: 1440,
+      height: expect.any(Number),
+      alt: "A shot",
+    });
+    expect(
+      postImage(readPost("2026-12-01-a.md", post("title: A", `${webp}\n`)))
+        ?.url,
+    ).toBe("/posts/what-is-poppy-lab/harborline-approval.webp");
+  });
+
+  it("is none of the post's own when it opens with a drawing or has no image", () => {
+    expect(
+      postImage(
+        readPost("2026-12-01-a.md", post("title: A", `${svg}\n\n${shot}\n`)),
+      ),
+    ).toBeUndefined();
+    expect(postImage(readPost("2026-12-01-a.md", post("title: A")))).toBe(
+      undefined,
+    );
+  });
+
+  it("is a picture for every published post", () => {
+    for (const p of loadPosts()) {
+      const image = postImage(p);
+      expect(image?.url, p.file).toMatch(
+        /^\/posts\/[a-z0-9-]+\/.+\.(png|webp)$/,
+      );
+      expect(image?.width, p.file).toBeGreaterThan(0);
+      expect(image?.alt, p.file).toBeTruthy();
+    }
   });
 });
