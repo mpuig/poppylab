@@ -10,7 +10,7 @@
   <path d="M53 167.4L48.5 159.4L57.5 159.4Z" fill="#0d5c4a"/>
   <rect x="29" y="167.4" width="330" height="69.2" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
   <text x="41" y="190.6" font-size="14" font-weight="600" fill="#171a1f">Iris's code checks the rule</text>
-  <text x="41" y="208.6" font-size="13" font-weight="400" fill="#5b626c">$6 is within $50, so it approves: approver</text>
+  <text x="41" y="208.6" font-size="13" font-weight="400" fill="#5b626c">$43 is within $50, so it approves: approver</text>
   <text x="41" y="225.6" font-size="13" font-weight="400" fill="#5b626c">agent</text>
   <path d="M53 236.6L53 248.6" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
   <path d="M53 256.6L48.5 248.6L57.5 248.6Z" fill="#0d5c4a"/>
