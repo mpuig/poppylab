@@ -83,7 +83,7 @@ const spec = {
     {
       kind: "guard",
       text: pair(
-        "Nothing ties the person who allows to the agent that asked,",
+        "Nothing ties the person who allows to the person who started the request,",
         "Nothing ties who allows to who asked,",
       ),
     },
@@ -99,7 +99,7 @@ const spec = {
 
 export default {
   name: "device-sign-in",
-  alt: "Device Sign-In between Robin, an agent that can't receive a redirect, and Lantern Noodle Bar. The agent asks Lantern for a code, with the scopes it needs, and Lantern returns a device_code, a user_code and a verification_uri. The agent checks that the link's host is Lantern's and keeps the device_code to itself, then shows Robin Lantern's name and domain, the link and the code. Robin signs in on Lantern's own page on another device and allows. Meanwhile the agent polls Lantern's token endpoint with the device_code, and Lantern returns the tokens to whoever holds it. Nothing ties the person who allows to the agent that asked, so Harborline Bank turns Device Sign-In off and offers only Direct Sign-In.",
+  alt: "Device Sign-In between Robin, an agent that can't receive a redirect, and Lantern Noodle Bar. The agent asks Lantern for a code, with the scopes it needs, and Lantern returns a device_code, a user_code and a verification_uri. The agent checks that the link's host is Lantern's and keeps the device_code to itself, then shows Robin Lantern's name and domain, the link and the code. Robin signs in on Lantern's own page on another device and allows. Meanwhile the agent polls Lantern's token endpoint with the device_code, and Lantern returns the tokens to whoever holds it. Nothing ties the person who allows to the person who started the request, so Harborline Bank turns Device Sign-In off and offers only Direct Sign-In.",
   caption:
     "The person signs in on another device and the tokens go to whoever holds the device code, which is why a bank can turn this off.",
   draw: (variant) => groundGuards(sequence(spec, variant)),

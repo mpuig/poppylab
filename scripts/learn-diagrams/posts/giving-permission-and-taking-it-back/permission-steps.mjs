@@ -42,7 +42,7 @@ const NOTES = [
   {
     kind: "frame",
     title: "Narrower than scopes",
-    sub: "At Harborline and Fernwick, Elena also picks which accounts or meters to share. The rest answer 404 on every channel, as if they didn't exist.",
+    sub: "At Harborline and Fernwick, Elena also picks which accounts or meters to share. The rest are hidden on every channel, the APIs answering 404.",
   },
   {
     kind: "frame",
@@ -141,7 +141,7 @@ function narrow() {
 
 export default {
   name: "permission-steps",
-  alt: "Elena's permission at Juniper Market, step by step. Signed out, Iris can ask public questions only, such as what Juniper sells. Elena signs in and allows on Juniper's own page, and Iris gets a token with poppy:read; the consent page says Propose changes: None, and Iris doesn't even send a request to move the delivery. Elena then allows change permission too: poppy:read and poppy:write on one consent screen, replacing the old grant, and each change still waits for her approval. Signing out in Iris, or Disconnect on Juniper's site, ends it: the refresh and access tokens end, Iris drops back to public access, and the delivery already moved stays moved. Sign out in Iris sends POST /oauth/revoke; Disconnect on Juniper's website revokes the grant from the company's side, and Iris's next request fails. At Harborline and Fernwick, Elena also picks which accounts or meters to share, and the rest answer 404 on every channel, as if they didn't exist.",
+  alt: "Elena's permission at Juniper Market, step by step. Signed out, Iris can ask public questions only, such as what Juniper sells. Elena signs in and allows on Juniper's own page, and Iris gets a token with poppy:read; the consent page says Propose changes: None, and Iris doesn't even send a request to move the delivery. Elena then allows change permission too: poppy:read and poppy:write on one consent screen, replacing the old grant, and each change still waits for her approval. Signing out in Iris, or Disconnect on Juniper's site, ends it: the refresh and access tokens end, Iris drops back to public access, and the delivery already moved stays moved. Sign out in Iris sends POST /oauth/revoke; Disconnect on Juniper's website revokes the grant from the company's side, and Iris's next request fails. At Harborline and Fernwick, Elena also picks which accounts or meters to share, and the rest are hidden on every channel, the APIs answering 404 as if they didn't exist.",
   caption:
     "Each step up in permission is the customer's own, on the company's page, and either side can take it back.",
   draw: (variant) => (variant === "wide" ? wide() : narrow()),

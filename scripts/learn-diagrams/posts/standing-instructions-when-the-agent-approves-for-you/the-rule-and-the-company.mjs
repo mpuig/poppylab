@@ -24,7 +24,7 @@ const LANES = [
       {
         kind: "agent",
         title: "Iris's code checks the rule",
-        sub: "$6 is within $50, so it approves: approver agent",
+        sub: "$43 is within $50, so it approves: approver agent",
       },
       {
         kind: "company",
@@ -141,7 +141,7 @@ function narrow() {
 
 export default {
   name: "the-rule-and-the-company",
-  alt: "Elena keeps a standing instruction in Iris: approve changes up to $50 without asking. At Lantern, the terms turn a $37 order into $43, $6 more; Iris's code checks the rule, finds $6 within $50 and approves with approver agent; Lantern makes the change and records it as approved by her agent on a standing instruction. At Harborline, the terms move $25 from checking to savings; Iris's code compares the $25 change, not the balances, and approves with approver agent; Harborline declines with 403 approval_declined, because money moves only when the customer approves; the transfer waits for Elena with Harborline's reason, and Iris doesn't try the rule again; once Elena approves herself, with approver user, Harborline moves the $25 and its site logs both attempts. Outside the rule, Iris asks Elena from the start: for more than $50, a refund, anything past its hourly cap of five changes or $150, or terms it can't read.",
+  alt: "Elena keeps a standing instruction in Iris: approve changes up to $50 without asking. At Lantern, the terms turn a $37 order into $43, $6 more; Iris's code checks the rule, finds the $43 total within $50 and approves with approver agent; Lantern makes the change and records it as approved by her agent on a standing instruction. At Harborline, the terms move $25 from checking to savings; Iris's code compares the $25 change, not the balances, and approves with approver agent; Harborline declines with 403 approval_declined, because money moves only when the customer approves; the transfer waits for Elena with Harborline's reason, and Iris doesn't try the rule again; once Elena approves herself, with approver user, Harborline moves the $25 and its site logs both attempts. Outside the rule, Iris asks Elena from the start: for more than $50, a refund, anything past its hourly cap of five changes or $150, or terms it can't read.",
   caption:
     "The rule lives in the agent and is checked in code, and each company still decides whether it accepts an agent's approval.",
   draw: (variant) => (variant === "wide" ? wide() : narrow()),

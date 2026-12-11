@@ -32,8 +32,8 @@
   <text x="467" y="170" font-size="14" font-weight="400" fill="#5b626c">At Harborline and Fernwick,</text>
   <text x="467" y="188" font-size="14" font-weight="400" fill="#5b626c">Elena also picks which accounts</text>
   <text x="467" y="206" font-size="14" font-weight="400" fill="#5b626c">or meters to share. The rest</text>
-  <text x="467" y="224" font-size="14" font-weight="400" fill="#5b626c">answer 404 on every channel, as</text>
-  <text x="467" y="242" font-size="14" font-weight="400" fill="#5b626c">if they didn't exist.</text>
+  <text x="467" y="224" font-size="14" font-weight="400" fill="#5b626c">are hidden on every channel,</text>
+  <text x="467" y="242" font-size="14" font-weight="400" fill="#5b626c">the APIs answering 404.</text>
   <rect x="453" y="337" width="266" height="130" rx="6" fill="none" stroke="#c9ced5" stroke-width="1" stroke-dasharray="5 4"/>
   <text x="467" y="363" font-size="15" font-weight="600" fill="#171a1f">Ended from either side</text>
   <text x="467" y="382" font-size="14" font-weight="400" fill="#5b626c">Sign out in Iris sends POST</text>

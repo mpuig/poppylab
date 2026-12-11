@@ -38,8 +38,8 @@
   <rect x="306.8" y="450" width="370.4" height="29" rx="4" fill="#ffffff"/>
   <text x="492" y="471" text-anchor="middle" font-size="15" font-weight="500" fill="#171a1f">6 · The tokens, to whoever holds device_code</text>
   <line x1="12" y1="513" x2="708" y2="513" stroke="#e3e6ea" stroke-width="1"/>
-  <rect x="24" y="520.5" width="454.04" height="20" rx="6" fill="#ffffff"/>
-  <text x="28" y="534.5" font-size="14" fill="#5b626c">Nothing ties the person who allows to the agent that asked,</text>
+  <rect x="24" y="520.5" width="559.88" height="20" rx="6" fill="#ffffff"/>
+  <text x="28" y="534.5" font-size="14" fill="#5b626c">Nothing ties the person who allows to the person who started the request,</text>
   <rect x="24" y="543.5" width="567.44" height="20" rx="6" fill="#ffffff"/>
   <text x="28" y="557.5" font-size="14" fill="#5b626c">so Harborline Bank turns Device Sign-In off and offers Direct Sign-In only</text>
 </svg>
