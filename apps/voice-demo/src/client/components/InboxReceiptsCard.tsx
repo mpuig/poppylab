@@ -7,6 +7,9 @@ import {
   Clock,
   KeyRound,
   HelpCircle,
+  Copy,
+  Check,
+  ShieldCheck,
 } from "lucide-react";
 import type { ActionReceipt, PendingItem } from "../../shared/types.ts";
 
@@ -24,6 +27,196 @@ function formatTime(ts: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function formatDateShort(ts: number): string {
+  return new Date(ts).toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+  });
+}
+
+function companyAccent(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes("juniper")) return "#17342b";
+  if (lower.includes("lantern")) return "#c62f1e";
+  if (lower.includes("harborline")) return "#073b5c";
+  if (lower.includes("northwind")) return "#1d6882";
+  if (lower.includes("fernwick")) return "#2c5a41";
+  return "#0d5c4a";
+}
+
+function formatCents(cents: number, currency = "USD"): string {
+  const amount = cents / 100;
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `$${amount.toFixed(2)}`;
+  }
+}
+
+function extractAmount(terms: Record<string, unknown>): string | null {
+  const currency = typeof terms.currency === "string" ? terms.currency : "USD";
+  for (const key of [
+    "total_cents",
+    "amount_cents",
+    "price_cents",
+    "paid_cents",
+    "fee_cents",
+  ]) {
+    const val = terms[key];
+    if (typeof val === "number" && val > 0) {
+      return formatCents(val, currency);
+    }
+  }
+  return null;
+}
+
+const IGNORED_TERM_KEYS = new Set([
+  "currency",
+  "payment",
+  "inventory_version",
+  "booking_version",
+  "idempotency_key",
+  "flight_id",
+  "fare_code",
+  "total_cents",
+  "amount_cents",
+  "price_cents",
+  "paid_cents",
+]);
+
+const FRIENDLY_LABELS: Record<string, string> = {
+  product: "Producto",
+  product_id: "Producto",
+  quantity: "Cantidad",
+  delivery_day: "Entrega",
+  flight_number: "Vuelo",
+  route: "Ruta",
+  departure: "Salida",
+  fare: "Tarifa",
+  cabin: "Cabina",
+  seat: "Asiento",
+  to_seat: "Asiento",
+  checked_bags: "Maletas",
+  plan: "Plan",
+  to_plan: "Nuevo plan",
+  effective_date: "Inicio",
+  autopay_enabled: "Pago automático",
+  alert_threshold_cents: "Alerta mensual",
+  recipient: "Destinatario",
+};
+
+function formatTermDisplay(key: string, val: unknown): string {
+  if (val === null || val === undefined) return "—";
+  if (typeof val === "boolean") return val ? "Activado" : "Desactivado";
+  if (typeof val === "number" && key.endsWith("_cents")) {
+    return formatCents(val);
+  }
+  if (typeof val === "string") {
+    // Format ISO dates nicely
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(val)) {
+      return val.slice(0, 16).replace("T", " · ");
+    }
+    return val;
+  }
+  if (typeof val === "number") return String(val);
+  return JSON.stringify(val);
+}
+
+function compactRef(ref: string): string {
+  if (ref.length <= 14) return ref;
+  return `${ref.slice(0, 9)}…${ref.slice(-4)}`;
+}
+
+function cleanHeadline(rec: ActionReceipt): string {
+  const raw = rec.spoken || rec.summary || rec.result || "";
+  return raw
+    .replace(/\s*No payment or order placed\.?/gi, "")
+    .replace(/\s*Fictional [^.]+\.?/gi, "")
+    .trim();
+}
+
+function ReceiptTicket({ rec }: { rec: ActionReceipt }): React.JSX.Element {
+  const [copied, setCopied] = useState(false);
+  const accent = companyAccent(rec.company.name);
+  const amount = extractAmount(rec.terms);
+  const headline = cleanHeadline(rec);
+
+  const displayTerms = Object.entries(rec.terms)
+    .filter(
+      ([k, v]) => !IGNORED_TERM_KEYS.has(k) && v !== undefined && v !== null,
+    )
+    .slice(0, 4);
+
+  const handleCopy = () => {
+    if (!rec.reference || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(rec.reference).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    });
+  };
+
+  return (
+    <li
+      className="receipt-ticket"
+      style={{ "--receipt-accent": accent } as React.CSSProperties}
+    >
+      <div className="receipt-ticket-head">
+        <div className="receipt-brand-row">
+          <span className="receipt-accent-dot" aria-hidden="true" />
+          <span className="receipt-company">{rec.company.name}</span>
+        </div>
+        {amount ? (
+          <span className="receipt-amount">{amount}</span>
+        ) : (
+          <span className="receipt-verified-tag">
+            <CheckCircle2 size={12} />
+            OK
+          </span>
+        )}
+      </div>
+
+      {headline && <p className="receipt-headline">{headline}</p>}
+
+      {displayTerms.length > 0 && (
+        <dl className="receipt-kv">
+          {displayTerms.map(([k, v]) => (
+            <div key={k} className="receipt-kv-row">
+              <dt>{FRIENDLY_LABELS[k] ?? k.replace(/_/g, " ")}</dt>
+              <dd>{formatTermDisplay(k, v)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      <div className="receipt-perforation" aria-hidden="true" />
+
+      <div className="receipt-footer">
+        <span className="receipt-stamp">
+          <ShieldCheck size={12} />
+          {rec.approver === "agent" ? "Regla auto" : "Aprobado"} ·{" "}
+          {formatDateShort(rec.recordedAt)}, {formatTime(rec.recordedAt)}
+        </span>
+
+        {rec.reference && (
+          <button
+            type="button"
+            className="receipt-ref-btn"
+            onClick={handleCopy}
+            title={`Copiar referencia: ${rec.reference}`}
+          >
+            <span>{compactRef(rec.reference)}</span>
+            {copied ? <Check size={11} /> : <Copy size={11} />}
+          </button>
+        )}
+      </div>
+    </li>
+  );
 }
 
 export function InboxReceiptsCard({
@@ -120,23 +313,7 @@ export function InboxReceiptsCard({
       ) : (
         <ul className="inbox-list">
           {receipts.map((rec) => (
-            <li key={rec.id} className="receipt-item">
-              <div className="receipt-top">
-                <span className="receipt-company">
-                  <CheckCircle2 size={13} />
-                  {rec.company.name}
-                </span>
-                <span className="receipt-time">
-                  {formatTime(rec.recordedAt)}
-                </span>
-              </div>
-              <p className="receipt-text">
-                {rec.result || rec.summary || rec.spoken}
-              </p>
-              {rec.reference && (
-                <span className="receipt-ref">Ref: {rec.reference}</span>
-              )}
-            </li>
+            <ReceiptTicket key={rec.id} rec={rec} />
           ))}
         </ul>
       )}
