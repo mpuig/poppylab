@@ -297,16 +297,16 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: ^2.1.11
-        version: 2.1.11(hono@4.13.22)
+        version: 2.1.11(hono@4.13.23)
       '@simplewebauthn/browser':
         specifier: 14.0.0
         version: 14.0.0
       hono:
         specifier: ^4.13.22
-        version: 4.13.22
+        version: 4.13.23
       lucide-react:
         specifier: ^1.80.0
-        version: 1.82.0(@types/react@19.3.2)(react@19.3.1)
+        version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
       react:
         specifier: ^19.2.4
         version: 19.3.1
@@ -316,13 +316,13 @@ importers:
     devDependencies:
       '@types/node':
         specifier: ^24.19.3
-        version: 24.19.3
+        version: 24.19.4
       '@types/react':
         specifier: ^19.3.2
-        version: 19.3.2
+        version: 19.3.3
       '@types/react-dom':
         specifier: ^19.3.0
-        version: 19.3.0(@types/react@19.3.2)
+        version: 19.3.0(@types/react@19.3.3)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -334,7 +334,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@24.19.3)(vite@8.3.4(@types/node@24.19.3)(esbuild@0.28.2)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@24.19.4)(vite@8.3.4(@types/node@24.19.4)(esbuild@0.28.2)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/llm-adapters:
     dependencies:
