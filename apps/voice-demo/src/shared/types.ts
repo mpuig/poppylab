@@ -109,6 +109,18 @@ export type Choice = {
   answer: Answer;
 };
 
+export type ToolTraceStep = {
+  id: string;
+  tool: string;
+  label: string;
+  status: "running" | "done" | "error";
+  durationMs?: number;
+  input?: unknown;
+  output?: unknown;
+  sources?: Array<{ title: string; url: string }>;
+  nestedSteps?: string[];
+};
+
 export type AgentMessage = {
   id?: string;
   from: "user" | "agent" | "company";
@@ -122,6 +134,9 @@ export type AgentMessage = {
   goOn?: Answer;
   links?: string[];
   proposals?: ProposalRef[];
+  steps?: Array<{ label?: string; summary?: string; detail?: string }>;
+  data?: string;
+  trace?: ToolTraceStep[];
 };
 
 export type ConversationState = {

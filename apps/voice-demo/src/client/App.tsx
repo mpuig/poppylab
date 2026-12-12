@@ -33,6 +33,7 @@ import type {
   ServerConfig,
   SessionTokens,
   SignInLink,
+  ToolTraceStep,
 } from "../shared/types.ts";
 import { LANGUAGES } from "../shared/types.ts";
 import { AuthPanel } from "./components/AuthPanel.tsx";
@@ -160,6 +161,7 @@ export function App(): React.JSX.Element {
   const [refreshingPending, setRefreshingPending] = useState(false);
   const [receipts, setReceipts] = useState<ActionReceipt[]>(loadSavedReceipts);
   const [realtimeMessages, setRealtimeMessages] = useState<AgentMessage[]>([]);
+  const [liveTrace, setLiveTrace] = useState<ToolTraceStep[]>([]);
   const [pendingSignIn, setPendingSignIn] = useState<SignInLink | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [turnBusy, setTurnBusy] = useState(false);
@@ -227,6 +229,7 @@ export function App(): React.JSX.Element {
   const realtimeRef = useRef<RealtimeWebRtcController | null>(null);
   const serverConfigRef = useRef(serverConfig);
   serverConfigRef.current = serverConfig;
+  const pendingTraceRef = useRef<ToolTraceStep[]>([]);
   const lastUserUtteranceRef = useRef("");
   const conversationRef = useRef<ConversationState | null>(null);
   conversationRef.current = conversation;
@@ -456,6 +459,8 @@ export function App(): React.JSX.Element {
     setPendingSignIn(null);
     setStreamingText("");
     setRealtimeMessages([]);
+    setLiveTrace([]);
+    pendingTraceRef.current = [];
     ttsRef.current?.stop();
     try {
       const conv = await clientRef.current.startConversation(companyUrl);
@@ -673,8 +678,83 @@ export function App(): React.JSX.Element {
       name: string,
       args: Record<string, unknown>,
     ): Promise<Record<string, unknown>> => {
+      const startedAt = performance.now();
+      const stepId = `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const makeLabel = () => {
+        if (name === "web_search") {
+          const q =
+            typeof args.query === "string" ? args.query.slice(0, 60) : "";
+          return q ? `Búsqueda web: «${q}»` : "Búsqueda web";
+        }
+        if (name === "ask_poppy_agent") {
+          const comp = typeof args.company === "string" ? args.company : "";
+          const req =
+            typeof args.request === "string" ? args.request.slice(0, 55) : "";
+          return comp
+            ? `Poppy → ${comp}`
+            : req
+              ? `Poppy: «${req}»`
+              : "Consultando Poppy";
+        }
+        if (name === "decide_proposal") {
+          return args.decision === "approve"
+            ? "Aprobar propuesta (Operations v3)"
+            : "Rechazar propuesta";
+        }
+        if (name === "open_company_signin") {
+          const comp = typeof args.company === "string" ? args.company : "";
+          return `Abrir acceso: ${comp || "empresa"}`;
+        }
+        if (name === "get_inbox_and_receipts") {
+          return "Consultar pendientes y recibos";
+        }
+        return name;
+      };
+
+      const initialStep: ToolTraceStep = {
+        id: stepId,
+        tool: name,
+        label: makeLabel(),
+        status: "running",
+        input: args,
+      };
+      pendingTraceRef.current = [...pendingTraceRef.current, initialStep];
+      setLiveTrace([...pendingTraceRef.current]);
+
+      const finishStep = (
+        status: "done" | "error",
+        output: Record<string, unknown>,
+        extra?: {
+          sources?: Array<{ title: string; url: string }>;
+          nestedSteps?: string[];
+        },
+      ): Record<string, unknown> => {
+        const durationMs = Math.round(performance.now() - startedAt);
+        pendingTraceRef.current = pendingTraceRef.current.map((s) =>
+          s.id === stepId
+            ? {
+                ...s,
+                status,
+                durationMs,
+                output,
+                ...(extra?.sources?.length ? { sources: extra.sources } : {}),
+                ...(extra?.nestedSteps?.length
+                  ? { nestedSteps: extra.nestedSteps }
+                  : {}),
+              }
+            : s,
+        );
+        setLiveTrace([...pendingTraceRef.current]);
+        return output;
+      };
+
       const client = clientRef.current;
-      if (!client) return { ok: false, error: "Not connected to Poppy." };
+      if (!client) {
+        return finishStep("error", {
+          ok: false,
+          error: "Not connected to Poppy.",
+        });
+      }
 
       let activeConv = conversationRef.current;
       if (!activeConv) {
@@ -689,7 +769,10 @@ export function App(): React.JSX.Element {
         const companyHint =
           typeof args.company === "string" ? args.company.trim() : "";
         if (!requestText) {
-          return { ok: false, error: "request is required." };
+          return finishStep("error", {
+            ok: false,
+            error: "request is required.",
+          });
         }
 
         // Resolve company origin if a company name was given
@@ -704,7 +787,6 @@ export function App(): React.JSX.Element {
           if (match) {
             companyOrigin = match.origin;
           } else if (activeConv.companies.length === 0) {
-            // Auto-connect the named catalog company (read-only discovery, no sign-in)
             const offered = companiesCatalogRef.current.find(
               (o) =>
                 o.name.toLowerCase().includes(lower) ||
@@ -733,10 +815,6 @@ export function App(): React.JSX.Element {
             () => {},
           );
 
-          // Automatically follow read-only `goOn` or single `connect` / `resume`
-          // choices so the user doesn't have to say "Sí" 3 times just to connect
-          // a public Company or resume after sign-in. (Never auto-approve proposals
-          // or sign-ins!)
           for (let hop = 0; hop < 2; hop += 1) {
             const lastMsg = result.messages[result.messages.length - 1];
             const autoAnswer =
@@ -771,6 +849,10 @@ export function App(): React.JSX.Element {
           const agentReplies = result.messages
             .filter((m) => m.from === "agent")
             .map((m) => m.spoken || m.text);
+          const nestedSteps = result.messages
+            .flatMap((m) => m.steps ?? [])
+            .map((s) => s.summary || s.label || s.detail || "")
+            .filter(Boolean);
           const pendingProposals = result.state.proposals
             .filter((p) => p.state === "proposed")
             .map((p) => ({
@@ -783,17 +865,27 @@ export function App(): React.JSX.Element {
             m.choices?.some((ch) => "signin" in ch.answer),
           );
 
-          return {
-            ok: true,
-            reply: agentReplies.join(" "),
-            signInOpened: Boolean(result.signIn),
-            needsSignIn,
-            pendingProposals,
-            companies: result.state.companies.map((c) => ({
-              name: c.name,
-              signedIn: c.signedIn,
-            })),
-          };
+          return finishStep(
+            "done",
+            {
+              ok: true,
+              reply: agentReplies.join(" "),
+              signInOpened: Boolean(result.signIn),
+              needsSignIn,
+              pendingProposals,
+              companies: result.state.companies.map((c) => ({
+                name: c.name,
+                signedIn: c.signedIn,
+              })),
+            },
+            { nestedSteps },
+          );
+        } catch (err) {
+          return finishStep("error", {
+            ok: false,
+            error:
+              err instanceof Error ? err.message : "Poppy tool call failed.",
+          });
         } finally {
           setTurnBusy(false);
         }
@@ -804,14 +896,18 @@ export function App(): React.JSX.Element {
           args.decision === "approve" || args.decision === "decline"
             ? args.decision
             : null;
-        if (!decision) return { ok: false, error: "Invalid decision." };
+        if (!decision) {
+          return finishStep("error", { ok: false, error: "Invalid decision." });
+        }
         const pending = activeConv.proposals.find(
           (p) => p.state === "proposed",
         );
         if (!pending) {
-          return { ok: false, error: "No pending proposal to decide." };
+          return finishStep("error", {
+            ok: false,
+            error: "No pending proposal to decide.",
+          });
         }
-        // Calibrated Jev guardrail before executing an Operations v3 voice approval
         if (
           decision === "approve" &&
           settingsRef.current.useJev &&
@@ -833,13 +929,13 @@ export function App(): React.JSX.Element {
                 probability?: number;
               };
               if (verdict.enabled && !verdict.approved) {
-                return {
+                return finishStep("error", {
                   ok: false,
                   needs_confirmation: true,
                   probability: verdict.probability,
                   message:
                     "The user's spoken confirmation wasn't explicit enough yet. Ask them clearly to confirm approval.",
-                };
+                });
               }
             }
           } catch {
@@ -855,11 +951,71 @@ export function App(): React.JSX.Element {
           });
           setConversation(res.state);
           conversationRef.current = res.state;
-          return {
+          return finishStep("done", {
             ok: true,
             state: res.proposal.state,
             result: res.proposal.result ?? res.proposal.spoken,
+          });
+        } catch (err) {
+          return finishStep("error", {
+            ok: false,
+            error:
+              err instanceof Error ? err.message : "Proposal decision failed.",
+          });
+        } finally {
+          setTurnBusy(false);
+        }
+      }
+
+      if (name === "web_search") {
+        const query = typeof args.query === "string" ? args.query.trim() : "";
+        if (!query) {
+          return finishStep("error", {
+            ok: false,
+            error: "query is required.",
+          });
+        }
+        setTurnBusy(true);
+        try {
+          const headers: Record<string, string> = {
+            "content-type": "application/json",
           };
+          const key =
+            settingsRef.current.modelProvider === "openai-compatible"
+              ? settingsRef.current.modelApiKey.trim()
+              : "";
+          if (key) headers["x-openai-api-key"] = key;
+
+          const res = await fetch("/api/web-search", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ query, language: languageRef.current }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            answer?: string;
+            sources?: Array<{ title: string; url: string }>;
+            error?: string;
+          };
+          if (!res.ok) {
+            return finishStep("error", {
+              ok: false,
+              error: data.error ?? "Web search failed.",
+            });
+          }
+          return finishStep(
+            "done",
+            {
+              ok: true,
+              answer: data.answer ?? "",
+              sources: data.sources ?? [],
+            },
+            { ...(data.sources ? { sources: data.sources } : {}) },
+          );
+        } catch (err) {
+          return finishStep("error", {
+            ok: false,
+            error: err instanceof Error ? err.message : "Web search failed.",
+          });
         } finally {
           setTurnBusy(false);
         }
@@ -873,7 +1029,7 @@ export function App(): React.JSX.Element {
         } catch {
           // Use cached items
         }
-        return {
+        return finishStep("done", {
           ok: true,
           pending: items.map((i) => ({
             kind: i.kind,
@@ -887,7 +1043,7 @@ export function App(): React.JSX.Element {
             reference: r.reference,
             recordedAt: new Date(r.recordedAt).toISOString(),
           })),
-        };
+        });
       }
 
       if (name === "open_company_signin") {
@@ -903,7 +1059,6 @@ export function App(): React.JSX.Element {
             c.origin.toLowerCase() === lower,
         );
 
-        // If company isn't connected yet, find it in catalog and connect it
         if (!targetCompany && lower) {
           const offered = companiesCatalogRef.current.find(
             (o) =>
@@ -920,10 +1075,10 @@ export function App(): React.JSX.Element {
         }
 
         if (!targetCompany) {
-          return {
+          return finishStep("error", {
             ok: false,
             error: "No matching connected Company found for sign-in.",
-          };
+          });
         }
 
         const link = await client.startSignIn(
@@ -934,16 +1089,16 @@ export function App(): React.JSX.Element {
         setPendingSignIn(link);
         const fullUrl = client.resolveSignInUrl(link.url);
         window.open(fullUrl, "_blank", "noopener,noreferrer");
-        return {
+        return finishStep("done", {
           ok: true,
           company: targetCompany.name,
           access,
           message:
             "One-time sign-in tab opened. Wait for the user to finish signing in.",
-        };
+        });
       }
 
-      return { ok: false, error: `Unknown tool: ${name}` };
+      return finishStep("error", { ok: false, error: `Unknown tool: ${name}` });
     },
     [buildModelChoice, markTurnMessages],
   );
@@ -994,7 +1149,17 @@ export function App(): React.JSX.Element {
         onAssistantDelta: (delta) => setStreamingText((prev) => prev + delta),
         onAssistantTranscript: (text) => {
           setStreamingText("");
-          setRealtimeMessages((prev) => [...prev, { from: "agent", text }]);
+          const attachedTrace = pendingTraceRef.current;
+          pendingTraceRef.current = [];
+          setLiveTrace([]);
+          setRealtimeMessages((prev) => [
+            ...prev,
+            {
+              from: "agent",
+              text,
+              ...(attachedTrace.length > 0 ? { trace: attachedTrace } : {}),
+            },
+          ]);
         },
         onToolCall: handleRealtimeToolCall,
         onError: (msg) => setErrorBanner(msg),
@@ -1584,6 +1749,7 @@ export function App(): React.JSX.Element {
                 }
                 proposals={conversation?.proposals ?? []}
                 partialTranscript={partialTranscript}
+                liveTrace={liveTrace}
                 streamingText={streamingText}
                 pendingSignIn={pendingSignIn}
                 resolveSignInUrl={(url) =>

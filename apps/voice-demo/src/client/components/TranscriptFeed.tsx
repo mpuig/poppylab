@@ -1,10 +1,22 @@
 import React, { useEffect, useRef } from "react";
-import { ExternalLink, Building2, Sparkles, User } from "lucide-react";
+import {
+  ExternalLink,
+  Building2,
+  Sparkles,
+  User,
+  Wrench,
+  Globe,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  ChevronRight,
+} from "lucide-react";
 import type {
   AgentMessage,
   Answer,
   Proposal,
   SignInLink,
+  ToolTraceStep,
 } from "../../shared/types.ts";
 import type { Copy } from "../lib/i18n.ts";
 import { ProposalCard } from "./ProposalCard.tsx";
@@ -14,6 +26,7 @@ type TranscriptFeedProps = {
   messages: AgentMessage[];
   proposals: Proposal[];
   partialTranscript: string;
+  liveTrace: ToolTraceStep[];
   streamingText: string;
   pendingSignIn: SignInLink | null;
   resolveSignInUrl: (url: string) => string;
@@ -27,11 +40,111 @@ type TranscriptFeedProps = {
   onDismissSignIn: () => void;
 };
 
+function formatJsonPreview(value: unknown): string {
+  try {
+    const str = JSON.stringify(value, null, 2);
+    return str.length > 900 ? `${str.slice(0, 900)}\n…` : str;
+  } catch {
+    return String(value);
+  }
+}
+
+function TraceBlock({
+  steps,
+  live = false,
+}: {
+  steps: ToolTraceStep[];
+  live?: boolean;
+}): React.JSX.Element {
+  const totalMs = steps.reduce((acc, s) => acc + (s.durationMs ?? 0), 0);
+  const summaryLabel = live
+    ? (steps[steps.length - 1]?.label ?? "Ejecutando herramienta…")
+    : steps.length === 1
+      ? `${steps[0]!.label}${totalMs > 0 ? ` · ${totalMs} ms` : ""}`
+      : `${steps.length} pasos (${steps.map((s) => s.tool).join(", ")})${totalMs > 0 ? ` · ${totalMs} ms` : ""}`;
+
+  return (
+    <details className={`trace-disclosure ${live ? "live" : ""}`} open={live}>
+      <summary className="trace-summary">
+        {live ? (
+          <Loader2 size={13} className="spin" />
+        ) : steps.some((s) => s.tool === "web_search") ? (
+          <Globe size={13} />
+        ) : (
+          <Wrench size={13} />
+        )}
+        <span className="trace-summary-text">{summaryLabel}</span>
+        <ChevronRight size={13} className="trace-chevron" />
+      </summary>
+      <div className="trace-body">
+        {steps.map((step) => (
+          <div key={step.id} className={`trace-step status-${step.status}`}>
+            <div className="trace-step-head">
+              <span className="trace-tool-pill">
+                {step.status === "running" && (
+                  <Loader2 size={11} className="spin" />
+                )}
+                {step.status === "done" && <CheckCircle2 size={11} />}
+                {step.status === "error" && <AlertCircle size={11} />}
+                {step.tool}
+              </span>
+              <span className="trace-step-label">{step.label}</span>
+              {step.durationMs !== undefined && (
+                <span className="trace-ms">{step.durationMs} ms</span>
+              )}
+            </div>
+
+            {step.nestedSteps && step.nestedSteps.length > 0 && (
+              <ul className="trace-nested">
+                {step.nestedSteps.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
+
+            {step.sources && step.sources.length > 0 && (
+              <div className="trace-sources">
+                {step.sources.map((src, i) => (
+                  <a
+                    key={i}
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="trace-source-link"
+                  >
+                    <ExternalLink size={11} />
+                    <span>{src.title}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {step.input !== undefined && (
+              <div className="trace-io">
+                <span className="trace-io-label">Entrada</span>
+                <pre>{formatJsonPreview(step.input)}</pre>
+              </div>
+            )}
+
+            {step.output !== undefined && (
+              <div className="trace-io">
+                <span className="trace-io-label">Resultado</span>
+                <pre>{formatJsonPreview(step.output)}</pre>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function TranscriptFeed({
   copy,
   messages,
   proposals,
   partialTranscript,
+  liveTrace,
   streamingText,
   pendingSignIn,
   resolveSignInUrl,
@@ -44,7 +157,13 @@ export function TranscriptFeed({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, partialTranscript, streamingText, pendingSignIn]);
+  }, [
+    messages.length,
+    partialTranscript,
+    liveTrace.length,
+    streamingText,
+    pendingSignIn,
+  ]);
 
   const findProposal = (company: string, id: string): Proposal | undefined =>
     proposals.find((p) => p.id === id && p.company.origin === company);
@@ -52,7 +171,12 @@ export function TranscriptFeed({
   // Track which proposals were rendered inline with a message
   const shownProposalKeys = new Set<string>();
 
-  if (messages.length === 0 && !streamingText && !partialTranscript) {
+  if (
+    messages.length === 0 &&
+    !streamingText &&
+    !partialTranscript &&
+    liveTrace.length === 0
+  ) {
     return (
       <div className="transcript-empty">
         <Sparkles size={22} />
@@ -80,6 +204,23 @@ export function TranscriptFeed({
             return found;
           })
           .filter((p): p is Proposal => p !== undefined);
+
+        const traceSteps: ToolTraceStep[] =
+          msg.trace ??
+          (msg.steps && msg.steps.length > 0
+            ? [
+                {
+                  id: `poppy-${idx}`,
+                  tool: msg.company?.name ?? "poppy",
+                  label: `${msg.steps.length} paso${msg.steps.length === 1 ? "" : "s"} en ${msg.company?.name ?? "Poppy"}`,
+                  status: "done",
+                  nestedSteps: msg.steps
+                    .map((s) => s.summary || s.label || s.detail || "")
+                    .filter(Boolean),
+                  ...(msg.data ? { output: msg.data } : {}),
+                },
+              ]
+            : []);
 
         return (
           <div
@@ -116,6 +257,8 @@ export function TranscriptFeed({
                 )}
               </div>
             )}
+
+            {traceSteps.length > 0 && <TraceBlock steps={traceSteps} />}
 
             <div className={`msg-bubble from-${msg.from}`}>
               <p className="msg-text">{msg.text}</p>
@@ -176,6 +319,12 @@ export function TranscriptFeed({
           <div className="msg-bubble from-user partial">
             <p className="msg-text">{partialTranscript}</p>
           </div>
+        </div>
+      )}
+
+      {liveTrace.length > 0 && (
+        <div className="msg-row from-agent">
+          <TraceBlock steps={liveTrace} live />
         </div>
       )}
 
