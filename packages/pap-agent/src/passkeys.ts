@@ -69,17 +69,37 @@ export function relyingParty(requestOrigin: string): RelyingParty {
 }
 
 /**
- * Origins accepted by WebAuthn verification. In public mode only the
- * deployment's own origin is accepted. In local development, same-host
- * sibling origins listed in `PAP_DEV_PASSKEY_ORIGINS` (e.g.
- * `http://localhost:4600` for `apps/voice-demo`) are also accepted.
+ * Origins accepted by WebAuthn verification. In public mode the deployment's
+ * own HTTPS origin is always accepted, plus any explicitly configured HTTPS
+ * subdomains of `rp.id` in `PAP_PASSKEY_ORIGINS` (e.g.
+ * `https://voice.poppylab.dev`). In local development, same-host sibling
+ * origins listed in `PAP_DEV_PASSKEY_ORIGINS` (e.g. `http://localhost:4600`)
+ * are also accepted.
  */
 function allowedOrigins(rp: RelyingParty): string | string[] {
   const snapshot = activeAgentRuntime();
   const wantsPublic =
     snapshot?.publicFlag ??
     (publicMode() || process.env.POPPY_PUBLIC === "true");
-  if (wantsPublic) return rp.origin;
+  if (wantsPublic) {
+    const extra = (process.env.PAP_PASSKEY_ORIGINS ?? "")
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter((s) => {
+        try {
+          const u = new URL(s);
+          return (
+            u.protocol === "https:" &&
+            u.origin === s &&
+            !u.port &&
+            u.hostname.endsWith(`.${rp.id}`)
+          );
+        } catch {
+          return false;
+        }
+      });
+    return extra.length > 0 ? [rp.origin, ...extra] : rp.origin;
+  }
   const extra = (process.env.PAP_DEV_PASSKEY_ORIGINS ?? "")
     .split(/[\s,]+/)
     .map((s) => s.trim())

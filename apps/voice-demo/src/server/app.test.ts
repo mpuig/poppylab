@@ -196,22 +196,38 @@ describe("voice-demo server", () => {
     expect(body.excerpt).not.toContain("bad()");
   });
 
-  it("proxies search and live-probe requests to Poppy Directory", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      expect(String(input)).toContain("/v1/services?q=flights");
-      return Response.json({
-        services: [
-          { name: "Northwind Air", domain: "airline-demo.poppylab.dev" },
-        ],
-        total: 1,
-      });
-    });
+  it("requests PAP 1.0 task discovery without forwarding credentials", async () => {
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(input)).toContain("/v1/discover");
+        expect(init?.method).toBe("POST");
+        expect(new Headers(init?.headers).has("cookie")).toBe(false);
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          intent: "flights",
+          requirements: {
+            protocol: "1.0",
+            channels: ["mcp"],
+            explicitApproval: true,
+          },
+        });
+        return Response.json({
+          services: [
+            { name: "Northwind Air", domain: "airline-demo.poppylab.dev" },
+          ],
+          total: 1,
+        });
+      },
+    );
 
     const app = createApp({ fetchImpl: fetchMock as unknown as typeof fetch });
     const res = await app.request("/api/directory", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query: "flights" }),
+      body: JSON.stringify({
+        query: "flights",
+        channels: ["mcp"],
+        explicitApproval: true,
+      }),
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { mode: string; total: number };

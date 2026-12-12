@@ -91,19 +91,17 @@ export type Copy = {
 export const LANGUAGE_LABELS: Record<Language, string> = {
   es: "Español",
   en: "English",
-  ca: "Català",
-  fr: "Français",
 };
 
 const es: Copy = {
   appName: "Poppy Voice",
-  subtitle: "Cliente externo de voz para Iris (PAP 1.0)",
+  subtitle: "Asistente personal por voz · Poppy Lab",
   settings: "Ajustes",
   signOut: "Cerrar sesión",
   newConversation: "Nueva conversación",
-  authTitle: "Conecta como cliente externo de Poppy",
+  authTitle: "Habla con Iris, tu asistente personal",
   authDescription:
-    "Este voicebot usa el API /api/v1 de Iris con sesiones de dispositivo (Bearer + refresh rotatorio) y enlaces de sign-in de un solo uso.",
+    "Conversa por voz en tiempo real con Iris para buscar servicios compatibles con Poppy, consultar tu información y aprobar acciones de forma segura. Crea una cuenta con tu passkey o inicia sesión con la que ya usas en Poppy Lab.",
   targetServer: "Servidor de Poppy",
   createPasskey: "Crear cuenta con Passkey",
   signInPasskey: "Iniciar sesión con Passkey",
@@ -131,7 +129,7 @@ const es: Copy = {
   voiceHint:
     "Conversación manos libres: habla con naturalidad, Iris responderá frase a frase y puedes interrumpirla en cualquier momento.",
   missingElevenLabsKey:
-    "Añade tu API key de ElevenLabs en Ajustes (o ELEVENLABS_API_KEY en .env.local.local) para activar voz STT/TTS.",
+    "Añade tu clave de API en Ajustes para activar la voz.",
   missingModelKey:
     "Añade tu API key del modelo en Ajustes para conversación libre, o usa el modo Demo.",
   openSettings: "Abrir ajustes",
@@ -144,7 +142,7 @@ const es: Copy = {
   connectCompanyHint:
     "Toca una empresa o pídele a Iris por voz que se conecte:",
   emptyTranscript:
-    "Pulsa «Iniciar conversación continua» o escribe abajo. Puedes decir por ejemplo: «Conéctate con Harborline Bank y dime mi saldo».",
+    "Pulsa «Iniciar conversación continua» y habla con Iris. Puedes decir por ejemplo: «Conéctate con Harborline Bank y dime mi saldo».",
   roleUser: "Tú",
   roleAgent: "Iris",
   roleCompany: "Empresa",
@@ -174,7 +172,7 @@ const es: Copy = {
   sectionElevenLabs: "Voz (ElevenLabs)",
   elevenLabsKeyLabel: "ElevenLabs API key",
   serverKeyConfigured:
-    "Clave configurada en el servidor (.env.local.local). Puedes sobreescribirla aquí si quieres.",
+    "Clave configurada en el servidor. Puedes sobreescribirla aquí si quieres.",
   voiceLabel: "Voz de Iris",
   loadVoices: "Cargar voces",
   ttsModelLabel: "Modelo TTS",
@@ -190,13 +188,13 @@ const es: Copy = {
 
 const en: Copy = {
   appName: "Poppy Voice",
-  subtitle: "External voice client for Iris (PAP 1.0)",
+  subtitle: "Personal voice assistant · Poppy Lab",
   settings: "Settings",
   signOut: "Sign out",
   newConversation: "New conversation",
-  authTitle: "Connect as an external Poppy client",
+  authTitle: "Talk to Iris, your personal assistant",
   authDescription:
-    "This voicebot uses Iris's /api/v1 API with device sessions (Bearer + rotating refresh) and one-time Company sign-in links.",
+    "Have a natural voice conversation with Iris to discover Poppy-compatible services, check your accounts, and approve actions securely. Create an account with a passkey or sign in with the one you already use on Poppy Lab.",
   targetServer: "Poppy server",
   createPasskey: "Create account with Passkey",
   signInPasskey: "Sign in with Passkey",
@@ -224,7 +222,7 @@ const en: Copy = {
   voiceHint:
     "Hands-free conversation: speak naturally, Iris streams spoken replies sentence by sentence and supports barge-in.",
   missingElevenLabsKey:
-    "Add your ElevenLabs API key in Settings (or ELEVENLABS_API_KEY in .env.local.local) to enable STT/TTS voice.",
+    "Add your API key in Settings to enable voice.",
   missingModelKey:
     "Add your LLM API key in Settings for open conversation, or switch to Demo mode.",
   openSettings: "Open settings",
@@ -236,7 +234,7 @@ const en: Copy = {
   signInAction: "Sign in",
   connectCompanyHint: "Tap a Company or ask Iris by voice to connect:",
   emptyTranscript:
-    "Press “Start continuous conversation” or type below. Try saying: “Connect to Harborline Bank and check my balance.”",
+    "Press “Start continuous conversation” and talk to Iris. Try saying: “Connect to Harborline Bank and check my balance.”",
   roleUser: "You",
   roleAgent: "Iris",
   roleCompany: "Company",
@@ -265,7 +263,7 @@ const en: Copy = {
   sectionElevenLabs: "Voice (ElevenLabs)",
   elevenLabsKeyLabel: "ElevenLabs API key",
   serverKeyConfigured:
-    "Key configured on server (.env.local.local). You can override it here if needed.",
+    "Key configured on server. You can override it here if needed.",
   voiceLabel: "Iris voice",
   loadVoices: "Load voices",
   ttsModelLabel: "TTS model",
@@ -279,70 +277,4 @@ const en: Copy = {
   saveSettings: "Save & apply",
 };
 
-const ca: Copy = {
-  ...es,
-  subtitle: "Client extern de veu per a Iris (PAP 1.0)",
-  settings: "Ajustos",
-  signOut: "Tancar sessió",
-  newConversation: "Nova conversa",
-  authTitle: "Connecta com a client extern de Poppy",
-  authDescription:
-    "Aquest voicebot usa l'API /api/v1 d'Iris amb sessions de dispositiu (Bearer + refresh rotatori) i enllaços d'inici de sessió d'un sol ús.",
-  targetServer: "Servidor de Poppy",
-  createPasskey: "Crear compte amb Passkey",
-  signInPasskey: "Iniciar sessió amb Passkey",
-  startContinuous: "Iniciar conversa contínua",
-  stopContinuous: "Pausar veu",
-  muteMic: "Silenciar micro",
-  unmuteMic: "Activar micro",
-  interruptSpeech: "Interrompre",
-  stateIdle: "En pausa",
-  stateListening: "Escoltant… parla quan vulguis",
-  stateCapturing: "Captant la teva veu…",
-  stateTranscribing: "Transcrivint amb ElevenLabs…",
-  stateThinking: "L'Iris està consultant…",
-  stateSpeaking: "L'Iris està parlant (pots interrompre)",
-  stateMuted: "Micròfon silenciat",
-  companiesTitle: "Empreses",
-  approve: "Aprovar",
-  decline: "Rebutjar",
-  send: "Enviar",
-  settingsTitle: "Configuració",
-  close: "Tancar",
-  saveSettings: "Desar i aplicar",
-};
-
-const fr: Copy = {
-  ...en,
-  subtitle: "Client vocal externe pour Iris (PAP 1.0)",
-  settings: "Paramètres",
-  signOut: "Déconnexion",
-  newConversation: "Nouvelle conversation",
-  authTitle: "Connexion en tant que client externe Poppy",
-  authDescription:
-    "Ce voicebot utilise l'API /api/v1 d'Iris avec des sessions d'appareil (Bearer + refresh rotatif) et des liens de connexion à usage unique.",
-  targetServer: "Serveur Poppy",
-  createPasskey: "Créer un compte avec Passkey",
-  signInPasskey: "Se connecter avec Passkey",
-  startContinuous: "Démarrer la conversation continue",
-  stopContinuous: "Mettre la voix en pause",
-  muteMic: "Couper le micro",
-  unmuteMic: "Activer le micro",
-  interruptSpeech: "Interrompre",
-  stateIdle: "En pause",
-  stateListening: "À l'écoute… parlez quand vous voulez",
-  stateCapturing: "Capture de votre voix…",
-  stateTranscribing: "Transcription avec ElevenLabs…",
-  stateThinking: "Iris vérifie…",
-  stateSpeaking: "Iris parle (vous pouvez interrompre)",
-  stateMuted: "Microphone coupé",
-  companiesTitle: "Entreprises",
-  approve: "Approuver",
-  decline: "Refuser",
-  send: "Envoyer",
-  settingsTitle: "Paramètres",
-  close: "Fermer",
-  saveSettings: "Enregistrer",
-};
-
-export const COPY: Record<Language, Copy> = { es, en, ca, fr };
+export const COPY: Record<Language, Copy> = { es, en };

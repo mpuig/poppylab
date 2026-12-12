@@ -24,6 +24,7 @@ import { proposalsAllowed } from "./deployment";
 import { espiConnect } from "./espi-runtime";
 import { fdxConnect, fdxShaped, under } from "./fdx-runtime";
 import { mcpConnect } from "./mcp-runtime";
+import { ucpConnect } from "./ucp-runtime";
 import { openApiConnect } from "./openapi-runtime";
 import type { Connection } from "./run-types";
 import {
@@ -160,10 +161,16 @@ export async function connect(
   api ??= company.document.apis?.find((item) => item.type === "mcp");
   const fdx = fdxEntry(connection);
   const espi = espiEntry(connection);
-  // The domain extension's native tools, with Use FDX or Use ESPI on.
+  const ucp = await ucpConnect(
+    connection,
+    company.document as Record<string, unknown>,
+    trace,
+  );
+  // The domain extension's native tools (Use FDX, Use ESPI, or UCP v1).
   const domainSet = {
     ...(fdx ? fdxConnect(connection, fdx, trace) : {}),
     ...(espi ? espiConnect(connection, espi, trace) : {}),
+    ...(ucp ?? {}),
   };
   const endpoint = conversationEndpoint(company);
   const conversation = endpoint
@@ -191,10 +198,10 @@ export async function connect(
       shown,
     );
   if (!api) {
-    if (endpoint || fdx || espi)
+    if (endpoint || fdx || espi || ucp)
       return offered({ ...conversation, ...domainSet, ...taskTools });
     throw new UserFacingError(
-      "This Company lists no OpenAPI, MCP or conversation endpoint Poppy Lab supports.",
+      "This Company lists no OpenAPI, MCP, UCP or conversation endpoint Poppy Lab supports.",
     );
   }
   const sandbox =

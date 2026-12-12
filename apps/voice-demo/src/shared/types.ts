@@ -1,6 +1,6 @@
-export type Language = "es" | "en" | "ca" | "fr";
+export type Language = "es" | "en";
 
-export const LANGUAGES: readonly Language[] = ["es", "en", "ca", "fr"];
+export const LANGUAGES: readonly Language[] = ["es", "en"];
 
 export type ModelProvider = "openai-compatible" | "anthropic" | "demo";
 

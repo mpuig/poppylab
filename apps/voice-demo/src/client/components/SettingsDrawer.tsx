@@ -28,7 +28,6 @@ export function SettingsDrawer({
   open,
   copy,
   settings,
-  allowedTargets,
   hasServerOpenAiKey,
   hasServerJevKey,
   onClose,
@@ -69,27 +68,6 @@ export function SettingsDrawer({
 
         <form className="drawer-body" onSubmit={handleSubmit}>
           <section className="settings-section">
-            <h3>{copy.sectionPoppy}</h3>
-            <div className="field-group">
-              <label className="field-label" htmlFor="set-target">
-                {copy.targetServer}
-              </label>
-              <select
-                id="set-target"
-                className="input"
-                value={draft.target}
-                onChange={(e) => setDraft({ ...draft, target: e.target.value })}
-              >
-                {allowedTargets.map((origin) => (
-                  <option key={origin} value={origin}>
-                    {origin}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </section>
-
-          <section className="settings-section">
             <h3>Full-Duplex Voice (OpenAI Realtime)</h3>
             <div className="field-group">
               <label className="field-label" htmlFor="set-rt-voice">
@@ -122,11 +100,9 @@ export function SettingsDrawer({
               />
               <span>Enable Jev (calibrated guardrail for voice approvals)</span>
             </label>
-            <p className="field-hint">
-              {hasServerJevKey
-                ? "TYPESAFE_API_KEY detected in .env.local."
-                : "Add TYPESAFE_API_KEY in apps/voice-demo/.env.local to enable Jev."}
-            </p>
+            {hasServerJevKey && (
+              <p className="field-hint">Available on server.</p>
+            )}
           </section>
 
           <section className="settings-section">
@@ -175,8 +151,7 @@ export function SettingsDrawer({
                   {draft.modelProvider === "openai-compatible" &&
                     hasServerOpenAiKey && (
                       <p className="field-hint">
-                        OPENAI_API_KEY configured in .env.local (you can leave
-                        this blank).
+                        Configured on server (you can leave this blank).
                       </p>
                     )}
                 </div>

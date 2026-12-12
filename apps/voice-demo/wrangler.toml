@@ -1,0 +1,15 @@
+name = "poppy-voice-demo"
+main = "src/server/worker.ts"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+routes = [{ pattern = "voice.poppylab.dev", custom_domain = true }]
+workers_dev = false
+
+[assets]
+directory = "dist/client"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+POPPY_BASE_URL = "https://poppylab.dev"
+POPPY_DIRECTORY_URL = "https://search.poppylab.dev"

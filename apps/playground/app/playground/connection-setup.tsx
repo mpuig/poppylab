@@ -1,6 +1,7 @@
 "use client";
 import { useEffect } from "react";
 import { LoaderCircle } from "lucide-react";
+import { DirectoryPicker } from "./directory-picker";
 import { ModelSettings } from "../model-settings";
 import { pageSay } from "@/lib/page-lines";
 import { labCompany } from "./companies";
@@ -27,6 +28,7 @@ export function ConnectionSetup({ p }: { p: Playground }) {
   return (
     <div className="workspace-setup">
       <ModelSettings onChange={p.configureModel} disabled={busy} />
+      {!p.readOnly && (!started || form) && <DirectoryPicker p={p} />}
       {form && (
         <form
           className="setup company-setup"

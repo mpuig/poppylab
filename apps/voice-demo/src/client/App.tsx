@@ -11,7 +11,6 @@ import {
   Settings,
   LogOut,
   Plus,
-  Send,
   VolumeX,
   Building2,
   ExternalLink,
@@ -113,7 +112,7 @@ function loadSavedTokens(): SessionTokens | null {
 }
 
 export function App(): React.JSX.Element {
-  const [language, setLanguage] = useState<Language>("es");
+  const [language, setLanguage] = useState<Language>("en");
   const copy = COPY[language];
 
   const [serverConfig, setServerConfig] = useState<ServerConfig>({
@@ -125,6 +124,7 @@ export function App(): React.JSX.Element {
 
   const [settings, setSettings] = useState<AppSettings>(loadInitialSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   const [account, setAccount] = useState<Account | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -144,8 +144,8 @@ export function App(): React.JSX.Element {
   const [pendingSignIn, setPendingSignIn] = useState<SignInLink | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [turnBusy, setTurnBusy] = useState(false);
+  const [directoryOrigins, setDirectoryOrigins] = useState<string[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [draftInput, setDraftInput] = useState("");
 
   // Voice state
   const [voiceActive, setVoiceActive] = useState(false);
@@ -437,6 +437,7 @@ export function App(): React.JSX.Element {
     pendingTraceRef.current = [];
     try {
       const conv = await clientRef.current.startConversation(companyUrl);
+      setDirectoryOrigins([]);
       setConversation(conv);
     } catch (err) {
       setErrorBanner(
@@ -1054,6 +1055,7 @@ export function App(): React.JSX.Element {
 
       if (name === "search_poppy_directory") {
         setTurnBusy(true);
+        setDirectoryOrigins([]);
         try {
           const res = await fetch("/api/directory", {
             method: "POST",
@@ -1063,6 +1065,8 @@ export function App(): React.JSX.Element {
               ...(typeof args.category === "string"
                 ? { category: args.category }
                 : {}),
+              channels: args.channels,
+              explicitApproval: args.explicitApproval,
               ...(typeof args.probe_url === "string"
                 ? { probe_url: args.probe_url }
                 : {}),
@@ -1081,6 +1085,18 @@ export function App(): React.JSX.Element {
                   : "Poppy Directory lookup failed.",
             });
           }
+          if (Array.isArray(data.services))
+            setDirectoryOrigins(
+              data.services.slice(0, 5).flatMap((item) => {
+                const origin = item?.origin;
+                if (typeof origin !== "string" || !URL.canParse(origin))
+                  return [];
+                const parsed = new URL(origin);
+                return parsed.protocol === "https:" && parsed.origin === origin
+                  ? [origin]
+                  : [];
+              }),
+            );
           return finishStep("done", { ok: true, ...data });
         } catch (err) {
           return finishStep("error", {
@@ -1194,7 +1210,7 @@ export function App(): React.JSX.Element {
 
     if (!hasOpenAiKey) {
       setErrorBanner(
-        "Add OPENAI_API_KEY in .env.local or Settings to start Full-Duplex WebRTC voice.",
+        "Add an OpenAI API key in Settings to start Full-Duplex WebRTC voice.",
       );
       setSettingsOpen(true);
       return;
@@ -1415,14 +1431,6 @@ export function App(): React.JSX.Element {
     }
   }, [voicePhase, copy]);
 
-  const handleFormSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = draftInput.trim();
-    if (!text || turnBusy) return;
-    setDraftInput("");
-    void handleSendText(text);
-  };
-
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -1435,45 +1443,51 @@ export function App(): React.JSX.Element {
         </div>
 
         <div className="topbar-controls">
-          <span className="target-pill" title={settings.target}>
-            {settings.target.replace(/^https?:\/\//, "")}
-          </span>
-
-          <div className="lang-select-wrap">
-            <Globe size={14} />
-            <select
-              aria-label="Language"
-              className="lang-select"
-              value={language}
-              onChange={(e) => setLanguage(e.target.value as Language)}
-            >
-              {LANGUAGES.map((lang) => (
-                <option key={lang} value={lang}>
-                  {LANGUAGE_LABELS[lang]}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setSettingsOpen(true)}
+            className="btn btn-ghost btn-sm"
+            onClick={() => setAboutOpen(true)}
           >
-            <Settings size={15} />
-            <span>{copy.settings}</span>
+            {language === "es" ? "Acerca de este sitio" : "About this site"}
           </button>
 
           {account && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => void handleSignOut()}
-              title={copy.signOut}
-            >
-              <LogOut size={15} />
-              <span className="hide-sm">{copy.signOut}</span>
-            </button>
+            <>
+              <div className="lang-select-wrap">
+                <Globe size={14} />
+                <select
+                  aria-label="Language"
+                  className="lang-select"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value as Language)}
+                >
+                  {LANGUAGES.map((lang) => (
+                    <option key={lang} value={lang}>
+                      {LANGUAGE_LABELS[lang]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings size={15} />
+                <span>{copy.settings}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => void handleSignOut()}
+                title={copy.signOut}
+              >
+                <LogOut size={15} />
+                <span className="hide-sm">{copy.signOut}</span>
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -1552,7 +1566,7 @@ export function App(): React.JSX.Element {
                   <AlertTriangle size={15} />
                   <div>
                     <p>
-                      Set OPENAI_API_KEY in .env.local or Settings to enable
+                      Add an OpenAI API key in Settings to enable
                       Full-Duplex WebRTC voice.
                     </p>
                     <button
@@ -1667,11 +1681,7 @@ export function App(): React.JSX.Element {
                               ? handleSendText(
                                   language === "es"
                                     ? `Conéctate con ${item.name}`
-                                    : language === "ca"
-                                      ? `Connecta amb ${item.name}`
-                                      : language === "fr"
-                                        ? `Connecte-toi à ${item.name}`
-                                        : `Connect to ${item.name}`,
+                                    : `Connect to ${item.name}`,
                                 )
                               : startFreshConversation(item.url))
                           }
@@ -1714,6 +1724,32 @@ export function App(): React.JSX.Element {
               </div>
             )}
 
+            {directoryOrigins.length > 0 && (
+              <div className="catalog-section" style={{ padding: "12px 18px" }}>
+                <div className="catalog-chips">
+                  <strong>{copy.newConversation}:</strong>
+                  {directoryOrigins.map((origin) => (
+                    <button
+                      key={origin}
+                      type="button"
+                      className="catalog-chip"
+                      disabled={turnBusy}
+                      onClick={() => void startFreshConversation(origin)}
+                    >
+                      {origin}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={copy.close}
+                    onClick={() => setDirectoryOrigins([])}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="transcript-scroll">
               <TranscriptFeed
                 copy={copy}
@@ -1741,27 +1777,77 @@ export function App(): React.JSX.Element {
                 onDismissSignIn={() => setPendingSignIn(null)}
               />
             </div>
-
-            <form className="composer" onSubmit={handleFormSubmit}>
-              <input
-                type="text"
-                className="composer-input"
-                value={draftInput}
-                onChange={(e) => setDraftInput(e.target.value)}
-                placeholder={copy.typeFallbackPlaceholder}
-                disabled={turnBusy}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={turnBusy || !draftInput.trim()}
-              >
-                <Send size={15} />
-                <span>{copy.send}</span>
-              </button>
-            </form>
           </section>
         </main>
+      )}
+
+      {aboutOpen && (
+        <div
+          className="drawer-backdrop"
+          onClick={() => setAboutOpen(false)}
+          role="presentation"
+        >
+          <div
+            className="auth-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              language === "es" ? "Acerca de Poppy Voice" : "About Poppy Voice"
+            }
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: 480,
+              margin: "auto",
+              position: "relative",
+              alignSelf: "center",
+            }}
+          >
+            <div className="drawer-header" style={{ padding: 0, border: 0 }}>
+              <h2>
+                {language === "es"
+                  ? "Acerca de Poppy Voice"
+                  : "About Poppy Voice"}
+              </h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setAboutOpen(false)}
+                aria-label={copy.close}
+              >
+                ×
+              </button>
+            </div>
+            <p className="auth-desc" style={{ marginTop: 12 }}>
+              {language === "es"
+                ? "Poppy Voice es un cliente de voz manos libres para Iris, el agente personal de Poppy Lab construido sobre el Personal Agent Protocol (PAP 1.0)."
+                : "Poppy Voice is a hands-free voice client for Iris, the Personal Agent in Poppy Lab built on the Personal Agent Protocol (PAP 1.0)."}
+            </p>
+            <p className="auth-desc">
+              {language === "es"
+                ? "Permite conversar en tiempo real por voz, descubrir empresas compatibles en Poppy Services Search, iniciar sesión de forma segura con passkeys y aprobar acciones concretas antes de que se ejecuten."
+                : "It lets you talk naturally in real time, discover compatible services through Poppy Services Search, sign in securely with passkeys, and review and approve exact action terms before anything runs."}
+            </p>
+            <p className="auth-desc" style={{ marginBottom: 0 }}>
+              <a
+                href="https://poppylab.dev"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: "var(--green)", fontWeight: 600 }}
+              >
+                Poppy Lab (poppylab.dev) ↗
+              </a>{" "}
+              ·{" "}
+              <a
+                href="https://search.poppylab.dev"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: "var(--green)", fontWeight: 600 }}
+              >
+                Poppy Services Search ↗
+              </a>
+            </p>
+          </div>
+        </div>
       )}
 
       <SettingsDrawer
