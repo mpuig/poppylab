@@ -27,16 +27,19 @@ const BOTH = [
   "Revocation",
   "Sessions",
   "OpenAPI",
-  "MCP",
   "Conversations",
   "Handoff",
   "Direct Conversations",
   "Tasks and feedback",
   "Operations v3",
   "Standing instructions",
-  "FDX and ESPI extensions",
+  "FDX at Harborline, ESPI at Fernwick",
 ];
 const COMPANIES_ONLY = [
+  {
+    title: "MCP",
+    sub: "at all five; Iris uses OpenAPI",
+  },
   {
     title: "Browser join",
     sub: "on all five websites; Iris drives no browser",
@@ -47,7 +50,7 @@ const COMPANIES_ONLY = [
   },
   {
     title: "Device Sign-In",
-    sub: "at all but Harborline; the playground uses Direct Sign-In",
+    sub: "at all but Harborline; Iris uses Direct Sign-In",
   },
 ];
 const NEITHER = [
@@ -206,7 +209,7 @@ function draw({ W, cols, size, subSize, pad }) {
 
 export default {
   name: "coverage-map",
-  alt: "What Poppy Lab built against PAP 1.0 and Operations v3. Built in Iris and all five companies: discovery, agent identity, Direct Sign-In, DPoP tokens, revocation, Sessions, OpenAPI, MCP, Conversations, handoff, Direct Conversations, tasks and feedback, Operations v3, standing instructions, and the FDX-shaped and ESPI-shaped extensions. Built on the companies' side only: browser join, on all five websites, while Iris drives no browser; skills, published by all five, which Iris lists without loading; and Device Sign-In, at every company but Harborline, while the playground uses Direct Sign-In. Left out on both sides: Mediated Sign-In, which retires on 17 March 2027; operations on website forms, since joined browsers only read; and several protocol versions, since the companies serve 1.0 only. The official implementation kit's validator checks the live companies, and the lab's own suites cover what it doesn't reach, such as consent pages and the extensions.",
+  alt: "What Poppy Lab built against PAP 1.0 and Operations v3. Built in Iris and all five companies: discovery, agent identity, Direct Sign-In, DPoP tokens, revocation, Sessions, OpenAPI, Conversations, handoff, Direct Conversations, tasks and feedback, Operations v3, standing instructions, and the FDX-shaped extension at Harborline and the ESPI-shaped one at Fernwick. Built on the companies' side only: MCP, at all five, while Iris uses OpenAPI; browser join, on all five websites, while Iris drives no browser; skills, published by all five, which Iris lists without loading; and Device Sign-In, at every company but Harborline, while Iris uses Direct Sign-In. Left out on both sides: Mediated Sign-In, which retires on 17 March 2027; operations on website forms, since joined browsers only read; and several protocol versions, since the companies serve 1.0 only. The official implementation kit's validator checks the live companies, and the lab's own suites cover what it doesn't reach, such as consent pages and the extensions.",
   caption:
     "What works end to end, what only the companies' side has, and what neither side has, as the coverage map records it.",
   draw: (variant) =>
