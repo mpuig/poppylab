@@ -257,7 +257,9 @@ export function createApp(options: AppOptions = {}): Hono {
     return fromEnv || null;
   };
 
-  const getTypeSafeKey = (): string | null => {
+  const getTypeSafeKey = (headerOverride?: string | null): string | null => {
+    const fromHeader = headerOverride?.trim();
+    if (fromHeader) return fromHeader;
     const fromEnv = (
       options.typeSafeApiKey ??
       process.env.TYPESAFE_API_KEY ??
@@ -748,7 +750,7 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // TypeSafe AI Jev: calibrated voice approval guardrail before Operations v3 approval
   app.post("/api/jev/verify-approval", async (c) => {
-    const apiKey = getTypeSafeKey();
+    const apiKey = getTypeSafeKey(c.req.header("x-typesafe-api-key"));
     if (!apiKey) {
       return c.json({ enabled: false, approved: true });
     }

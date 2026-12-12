@@ -7,6 +7,7 @@ export type AppSettings = {
   target: string;
   realtimeVoice: string;
   useJev: boolean;
+  jevApiKey: string;
   modelProvider: ModelProvider;
   modelApiKey: string;
   modelName: string;
@@ -92,16 +93,34 @@ export function SettingsDrawer({
             <label className="checkbox-row">
               <input
                 type="checkbox"
-                checked={draft.useJev && hasServerJevKey}
-                disabled={!hasServerJevKey}
+                checked={draft.useJev}
                 onChange={(e) =>
                   setDraft({ ...draft, useJev: e.target.checked })
                 }
               />
               <span>Enable Jev (calibrated guardrail for voice approvals)</span>
             </label>
-            {hasServerJevKey && (
-              <p className="field-hint">Available on server.</p>
+            {draft.useJev && (
+              <div className="field-group">
+                <label className="field-label" htmlFor="set-jev-key">
+                  TypeSafe AI (Jev) API key
+                </label>
+                <input
+                  id="set-jev-key"
+                  className="input mono"
+                  type="password"
+                  value={draft.jevApiKey}
+                  onChange={(e) =>
+                    setDraft({ ...draft, jevApiKey: e.target.value })
+                  }
+                  placeholder="ts_…"
+                />
+                {hasServerJevKey && (
+                  <p className="field-hint">
+                    Configured on server (you can leave this blank).
+                  </p>
+                )}
+              </div>
             )}
           </section>
 

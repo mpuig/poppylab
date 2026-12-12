@@ -70,7 +70,8 @@ function loadInitialSettings(): AppSettings {
   const defaults: AppSettings = {
     target: "http://localhost:3000",
     realtimeVoice: "marin",
-    useJev: true,
+    useJev: false,
+    jevApiKey: "",
     modelProvider: "openai-compatible",
     modelApiKey: "",
     modelName: "",
@@ -81,14 +82,16 @@ function loadInitialSettings(): AppSettings {
     const parsed = raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
     const merged = { ...defaults, ...parsed };
     if (!merged.realtimeVoice) merged.realtimeVoice = "marin";
-    if (typeof merged.useJev !== "boolean") merged.useJev = true;
+    if (typeof merged.useJev !== "boolean") merged.useJev = false;
     if (merged.rememberKeys) {
       const rawKeys = localStorage.getItem(KEYS_STORAGE_KEY);
       if (rawKeys) {
         const keys = JSON.parse(rawKeys) as {
           modelApiKey?: string;
+          jevApiKey?: string;
         };
         merged.modelApiKey = keys.modelApiKey ?? "";
+        merged.jevApiKey = keys.jevApiKey ?? "";
       }
     }
     return merged;
@@ -894,12 +897,17 @@ export function App(): React.JSX.Element {
         if (
           decision === "approve" &&
           settingsRef.current.useJev &&
-          serverConfigRef.current.hasServerJevKey
+          (serverConfigRef.current.hasServerJevKey ||
+            settingsRef.current.jevApiKey.trim().length > 0)
         ) {
           try {
+            const jevKey = settingsRef.current.jevApiKey.trim();
             const checkRes = await fetch("/api/jev/verify-approval", {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: {
+                "content-type": "application/json",
+                ...(jevKey ? { "x-typesafe-api-key": jevKey } : {}),
+              },
               body: JSON.stringify({
                 userText: lastUserUtteranceRef.current,
                 proposalSummary: pending.spoken,
@@ -1331,6 +1339,7 @@ export function App(): React.JSX.Element {
       const withoutKeys: AppSettings = {
         ...next,
         modelApiKey: "",
+        jevApiKey: "",
       };
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(withoutKeys));
       if (next.rememberKeys) {
@@ -1338,6 +1347,7 @@ export function App(): React.JSX.Element {
           KEYS_STORAGE_KEY,
           JSON.stringify({
             modelApiKey: next.modelApiKey,
+            jevApiKey: next.jevApiKey,
           }),
         );
       } else {
