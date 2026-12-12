@@ -160,9 +160,10 @@ describe("voice-demo server", () => {
       body: JSON.stringify({ language: "es", voice: "marin" }),
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
+    expect(await res.json()).toMatchObject({
       token: "ek_test_realtime_123",
       expiresAt: 1999999999,
+      instructions: expect.stringContaining("<role>"),
     });
   });
 

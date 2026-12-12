@@ -230,7 +230,21 @@ export function App(): React.JSX.Element {
   const serverConfigRef = useRef(serverConfig);
   serverConfigRef.current = serverConfig;
   const pendingTraceRef = useRef<ToolTraceStep[]>([]);
+  const poppyQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const lastUserUtteranceRef = useRef("");
+
+  /**
+   * Serializes Poppy /api/v1 mutations/turns (pi steering/follow-up style) so
+   * speaking while a Poppy call is in flight never triggers a 409 lock error.
+   */
+  const enqueuePoppy = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = poppyQueueRef.current.then(task, task);
+    poppyQueueRef.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }, []);
   const conversationRef = useRef<ConversationState | null>(null);
   conversationRef.current = conversation;
   const pendingItemsRef = useRef<PendingItem[]>([]);
@@ -318,6 +332,28 @@ export function App(): React.JSX.Element {
       ttsRef.current?.stop();
     };
   }, []);
+
+  // Keep gpt-realtime's `<live_state>` synced with Poppy's connected Companies & proposals
+  useEffect(() => {
+    if (!realtimeRef.current || !conversation) return;
+    const companiesLine =
+      conversation.companies.length > 0
+        ? `Connected companies: ${conversation.companies
+            .map(
+              (c) =>
+                `${c.name} (${c.signedIn ? "signed in" : c.signingIn ? "signing in" : "signed out"})`,
+            )
+            .join(", ")}.`
+        : "Connected companies: none yet.";
+    const waiting = conversation.proposals.filter(
+      (p) => p.state === "proposed",
+    );
+    const proposalsLine =
+      waiting.length > 0
+        ? `Pending approvals: ${waiting.map((p) => `${p.company.name}: ${p.spoken}`).join(" | ")}.`
+        : "Pending approvals: none.";
+    realtimeRef.current.updateLiveState(`${companiesLine}\n${proposalsLine}`);
+  }, [conversation, voiceActive]);
 
   // Record verifiable receipts whenever a proposal reaches "succeeded"
   useEffect(() => {
@@ -721,6 +757,23 @@ export function App(): React.JSX.Element {
       pendingTraceRef.current = [...pendingTraceRef.current, initialStep];
       setLiveTrace([...pendingTraceRef.current]);
 
+      const updateStepProgress = (note: string) => {
+        const clean = note.trim();
+        if (!clean) return;
+        pendingTraceRef.current = pendingTraceRef.current.map((s) =>
+          s.id === stepId
+            ? {
+                ...s,
+                nestedSteps: [
+                  ...(s.nestedSteps ?? []).slice(-5),
+                  clean.slice(0, 140),
+                ],
+              }
+            : s,
+        );
+        setLiveTrace([...pendingTraceRef.current]);
+      };
+
       const finishStep = (
         status: "done" | "error",
         output: Record<string, unknown>,
@@ -802,39 +855,52 @@ export function App(): React.JSX.Element {
         }
 
         setTurnBusy(true);
+        const convId = activeConv.id;
         try {
-          const model = buildModelChoice();
-          let result = await client.sendMessageStream(
-            activeConv.id,
-            {
-              text: requestText,
-              ...(companyOrigin ? { company: companyOrigin } : {}),
-              model,
-              language: languageRef.current,
-            },
-            () => {},
-          );
-
-          for (let hop = 0; hop < 2; hop += 1) {
-            const lastMsg = result.messages[result.messages.length - 1];
-            const autoAnswer =
-              lastMsg?.goOn ??
-              (lastMsg?.choices?.length === 1 &&
-              ("connect" in lastMsg.choices[0]!.answer ||
-                "resume" in lastMsg.choices[0]!.answer)
-                ? lastMsg.choices[0]!.answer
-                : undefined);
-            if (!autoAnswer) break;
-            result = await client.answerChoiceStream(
-              result.conversation,
+          const result = await enqueuePoppy(async () => {
+            const model = buildModelChoice();
+            let turnRes = await client.sendMessageStream(
+              convId,
               {
-                answer: autoAnswer,
+                text: requestText,
+                ...(companyOrigin ? { company: companyOrigin } : {}),
                 model,
                 language: languageRef.current,
               },
-              () => {},
+              (ev) => {
+                if (ev.type === "message.delta" && ev.text.trim()) {
+                  updateStepProgress(ev.text);
+                }
+              },
             );
-          }
+
+            for (let hop = 0; hop < 2; hop += 1) {
+              const lastMsg = turnRes.messages[turnRes.messages.length - 1];
+              const autoAnswer =
+                lastMsg?.goOn ??
+                (lastMsg?.choices?.length === 1 &&
+                ("connect" in lastMsg.choices[0]!.answer ||
+                  "resume" in lastMsg.choices[0]!.answer)
+                  ? lastMsg.choices[0]!.answer
+                  : undefined);
+              if (!autoAnswer) break;
+              updateStepProgress("Continuando automáticamente…");
+              turnRes = await client.answerChoiceStream(
+                turnRes.conversation,
+                {
+                  answer: autoAnswer,
+                  model,
+                  language: languageRef.current,
+                },
+                (ev) => {
+                  if (ev.type === "message.delta" && ev.text.trim()) {
+                    updateStepProgress(ev.text);
+                  }
+                },
+              );
+            }
+            return turnRes;
+          });
 
           markTurnMessages(result.messages);
           setConversation(result.state);
@@ -943,12 +1009,15 @@ export function App(): React.JSX.Element {
           }
         }
         setTurnBusy(true);
+        const convId = activeConv.id;
         try {
-          const res = await client.decideProposal(activeConv.id, pending.id, {
-            company: pending.company.origin,
-            revision: pending.revision,
-            decision,
-          });
+          const res = await enqueuePoppy(() =>
+            client.decideProposal(convId, pending.id, {
+              company: pending.company.origin,
+              revision: pending.revision,
+              decision,
+            }),
+          );
           setConversation(res.state);
           conversationRef.current = res.state;
           return finishStep("done", {
@@ -1100,7 +1169,7 @@ export function App(): React.JSX.Element {
 
       return finishStep("error", { ok: false, error: `Unknown tool: ${name}` });
     },
-    [buildModelChoice, markTurnMessages],
+    [buildModelChoice, enqueuePoppy, markTurnMessages],
   );
 
   const handleToggleVoice = useCallback(async () => {

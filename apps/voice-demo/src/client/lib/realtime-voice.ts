@@ -34,6 +34,8 @@ export class RealtimeWebRtcController {
   private rafId: number | null = null;
   private running = false;
   private muted = false;
+  private baseInstructions = "";
+  private lastStateSummary = "";
   private currentUserPartial = "";
   private currentAssistantText = "";
   private callbacks: RealtimeCallbacks;
@@ -65,6 +67,7 @@ export class RealtimeWebRtcController {
     });
     const tokenData = (await tokenRes.json().catch(() => ({}))) as {
       token?: string;
+      instructions?: string;
       error?: string;
     };
     if (!tokenRes.ok || !tokenData.token) {
@@ -72,6 +75,8 @@ export class RealtimeWebRtcController {
         tokenData.error ?? `Realtime session error (${tokenRes.status})`,
       );
     }
+    this.baseInstructions = tokenData.instructions ?? "";
+    this.lastStateSummary = "";
 
     // 2. Open microphone with hardware echo cancellation
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -162,6 +167,34 @@ export class RealtimeWebRtcController {
     this.send({ type: "response.cancel" });
     this.send({ type: "output_audio_buffer.clear" });
     this.callbacks.onAssistantSpeaking(false);
+  }
+
+  /**
+   * Dynamically updates the Realtime session's `<live_state>` section via
+   * `session.update` (inspired by pi's modular prompt sections) so the voice
+   * model always knows connected Companies, sign-in state, and pending proposals.
+   */
+  updateLiveState(summary: string): void {
+    if (
+      !this.running ||
+      !this.dc ||
+      this.dc.readyState !== "open" ||
+      !this.baseInstructions ||
+      summary === this.lastStateSummary
+    ) {
+      return;
+    }
+    this.lastStateSummary = summary;
+    const instructions = summary.trim()
+      ? `${this.baseInstructions}\n\n<live_state>\n${summary.trim()}\n</live_state>`
+      : this.baseInstructions;
+    this.send({
+      type: "session.update",
+      session: {
+        type: "realtime",
+        instructions,
+      },
+    });
   }
 
   /**
