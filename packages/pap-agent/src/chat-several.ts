@@ -31,6 +31,7 @@ import {
   companiesNow,
   turnAddressed,
   turnState,
+  VOICE_STYLE_NOTE,
   type HeldTurn,
 } from "./chat-turn";
 import { languageNote, languageOf } from "./language";
@@ -194,6 +195,7 @@ export async function severalTurn(
           Date.now(),
           !!terms,
         ),
+        turn.voice ? VOICE_STYLE_NOTE : undefined,
         // The language the agent's own lines are in.
         languageNote(turn.reading?.language),
       ]

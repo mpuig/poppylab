@@ -180,13 +180,13 @@ export type LabFootLink = {
   newTab?: true;
 };
 export type LabFootGroup = {
-  id: "lab" | "demos" | "protocol";
+  id: "lab" | "demos" | "services" | "protocol";
   title: string;
   links: LabFootLink[];
 };
 
 /**
- * The three groups of links in every footer, written once: the lab's own
+ * The four groups of links in every footer, written once: the lab's own
  * footer (`SiteFoot` in the playground) and the Companies' (`labFootHtml`)
  * both read this list. `lab` is where the lab's pages are: its address, or
  * "" on the lab's own pages, whose links stay relative.
@@ -195,6 +195,13 @@ export function labFootGroups(
   origin: string,
   lab: string = labSites(origin)[0]!.url,
 ): LabFootGroup[] {
+  const local = /(^|\.)localhost$/.test(new URL(origin).hostname);
+  const voiceUrl = local
+    ? "http://localhost:4600"
+    : "https://voice.poppylab.dev";
+  const searchUrl = local
+    ? "http://localhost:4700"
+    : "https://search.poppylab.dev";
   return [
     {
       id: "lab",
@@ -209,9 +216,17 @@ export function labFootGroups(
     {
       id: "demos",
       title: "Demos",
-      links: labSites(origin)
-        .filter((s) => s.id !== "home" && s.id !== "playground")
-        .map((s) => ({ label: s.label, href: s.url, site: s.id })),
+      links: [
+        ...labSites(origin)
+          .filter((s) => s.id !== "home" && s.id !== "playground")
+          .map((s) => ({ label: s.label, href: s.url, site: s.id })),
+        { label: "Voice Demo", href: voiceUrl },
+      ],
+    },
+    {
+      id: "services",
+      title: "Services",
+      links: [{ label: "Poppy Services Search", href: searchUrl }],
     },
     {
       id: "protocol",
@@ -290,7 +305,7 @@ export function labFootHtml(
  * under the pointer), `--foot-soft` (sentences and links), `--foot-muted`
  * (the signature) and `--foot-rule` (the underline of a link in a sentence).
  */
-export const labFootCss = `.lab-foot{display:grid;grid-template-columns:minmax(0,5fr) repeat(3,minmax(0,2fr));gap:40px clamp(24px,4vw,56px);align-items:start;font-size:15px;line-height:1.6;color:var(--foot-soft)}
+export const labFootCss = `.lab-foot{display:grid;grid-template-columns:minmax(0,4.5fr) repeat(4,minmax(0,1.8fr));gap:40px clamp(20px,3.2vw,44px);align-items:start;font-size:15px;line-height:1.6;color:var(--foot-soft)}
 .lab-foot p{margin:0}
 .lab-foot .lab-foot-name,.lab-foot .lab-foot-title,.lab-foot [aria-current]{color:var(--foot-ink)}
 .lab-foot-about p+p{margin-top:10px;max-width:46ch;line-height:1.55}
@@ -305,7 +320,7 @@ export const labFootCss = `.lab-foot{display:grid;grid-template-columns:minmax(0
 .lab-foot nav a{display:inline-flex;align-items:center;gap:4px;color:inherit;text-decoration:none}
 .lab-foot nav a:hover{color:var(--foot-ink);text-decoration:underline}
 .lab-foot [aria-current]{font-weight:600}
-@media(max-width:960px){.lab-foot{grid-template-columns:repeat(3,minmax(0,1fr))}.lab-foot-about{grid-column:1/-1}}
+@media(max-width:960px){.lab-foot{grid-template-columns:repeat(4,minmax(0,1fr))}.lab-foot-about{grid-column:1/-1}}
 @media(max-width:520px){.lab-foot{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
 

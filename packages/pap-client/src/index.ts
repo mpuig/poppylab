@@ -59,6 +59,13 @@ import { sseRpc } from "./mcp-wire.ts";
 import { sseParser } from "./sse.ts";
 export { sseParser, type SseEvent } from "./sse.ts";
 export { mcpTools, mcpResourcePolicy } from "./mcp.ts";
+export {
+  discoverUcpProfileUrl,
+  discoverUcpService,
+  ucpTools,
+  UCP_EXTENSION,
+  type UcpServiceDiscovery,
+} from "./ucp.ts";
 import { proof, assertion } from "./session.ts";
 import type { JWK } from "jose";
 import ipaddr from "ipaddr.js";

@@ -598,8 +598,10 @@ it("builds a Company's footer in the order of the lab's own, the current site as
         "https://bank-demo.poppylab.dev",
         "https://airline-demo.poppylab.dev",
         "https://energy-demo.poppylab.dev",
+        "https://voice.poppylab.dev",
       ],
     ],
+    ["Services", ["https://search.poppylab.dev"]],
     ["Protocol", [SPEC_URL, DEMOS_URL]],
   ]);
   const foot = labFootHtml(origin, "lantern", {
@@ -633,6 +635,9 @@ it("builds a Company's footer in the order of the lab's own, the current site as
     "Harborline Bank",
     "Northwind Air",
     "Fernwick Power &#38; Light",
+    "Voice Demo",
+    "Services",
+    "Poppy Services Search",
     "Protocol",
     "Specification",
     "Community demos",

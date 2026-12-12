@@ -552,6 +552,7 @@ async function turn(
       read: async () => ({ ...body, companies: true }),
       conversation: id,
       stream: options.stream,
+      voice: options.voice,
     },
     caller,
   );
@@ -609,7 +610,10 @@ const model = (choice: ModelChoice | undefined) => ({
  * How a channel takes a turn's answer besides its result: `stream` is
  * given the model's answer as it is written (`answer-stream.ts`).
  */
-export type TurnOptions = { stream?: TurnStream | undefined };
+export type TurnOptions = {
+  stream?: TurnStream | undefined;
+  voice?: boolean | undefined;
+};
 
 /**
  * The User's message. `company` is the Company the User chose for it, by

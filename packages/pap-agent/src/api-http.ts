@@ -506,10 +506,12 @@ async function turned(
   request: Request,
   run: (options: TurnOptions) => Promise<Result<TurnResult>>,
 ) {
-  if (!wantsEvents(request)) return answer(await run({}));
+  const voice = request.headers.get("poppy-voice") === "1";
+  const base: TurnOptions = voice ? { voice: true } : {};
+  if (!wantsEvents(request)) return answer(await run(base));
   return turnEvents(async (send) => {
     const said = answerStream(send);
-    const result = await run({ stream: said.stream });
+    const result = await run({ ...base, stream: said.stream });
     if (!result.ok)
       return {
         last: {

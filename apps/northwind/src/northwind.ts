@@ -28,6 +28,11 @@ import {
   type SeedBooking,
 } from "./data.ts";
 import {
+  datesInWindow,
+  dynamicFlightsFor,
+  resolveFlight,
+} from "./dynamic-schedule.ts";
+import {
   consentExpiredPage,
   consentPage,
   fontSources,
@@ -94,8 +99,7 @@ const BAGGAGE_REFUND_CUTOFF_MS = 24 * 60 * 60 * 1000;
 const SAVER_TAX_REFUND_CENTS = 4200;
 const FLEX_CANCELLATION_FEE_CENTS = 5000;
 const dateOf = (iso: string) => iso.slice(0, 10);
-const flightById = (id: string) =>
-  flightSchedule.find((flight) => flight.id === id);
+const flightById = (id: string) => resolveFlight(id);
 const airportByCode = (code: string) =>
   airports.find((airport) => airport.code === code);
 /** The inventory count that a passenger in this cabin takes a seat from. */
@@ -282,9 +286,30 @@ function seedBooking(seed: SeedBooking): Booking {
     status: "confirmed",
   };
 }
+function ensureInventory(
+  id: string,
+  inventory: Record<string, FlightInventory>,
+): FlightInventory | undefined {
+  if (inventory[id]) return inventory[id];
+  const flight = flightById(id);
+  if (!flight) return undefined;
+  const created: FlightInventory = {
+    version: 1,
+    economy_cents: flight.economy_cents,
+    business_cents: flight.business_cents,
+    economy_available: 18,
+    business_available: 4,
+    available_seats: [...initialSeats],
+    status: flight.status,
+    gate: flight.gate,
+  };
+  inventory[id] = created;
+  return created;
+}
+
 function flightView(id: string, inventory: Record<string, FlightInventory>) {
   const flight = flightById(id),
-    stock = inventory[id];
+    stock = ensureInventory(id, inventory);
   if (!flight || !stock) return undefined;
   return {
     id: flight.id,
@@ -397,10 +422,11 @@ const query = (
   name: string,
   description: string,
   schema: Record<string, unknown>,
+  required = true,
 ) => ({
   name,
   in: "query",
-  required: true,
+  required,
   description,
   schema,
 });
@@ -422,6 +448,7 @@ const post = (
    * exact terms.
    */
   titles: Record<string, string | Record<string, string>>,
+  parameters: unknown[] = [bookingRef],
 ) => ({
   post: {
     operationId,
@@ -430,7 +457,7 @@ const post = (
     "x-poppy-scopes": scopes,
     "x-poppy-proposal": true,
     security: [{ dpop: scopes }],
-    parameters: [bookingRef],
+    parameters,
     requestBody: {
       required: true,
       content: { "application/json": { schema } },
@@ -450,9 +477,13 @@ const post = (
 });
 
 export const northwindPaths = {
+  "/api/airports": publicGet(
+    "list_airports",
+    "List all fictional Northwind Air airports, cities and network schedule coverage.",
+  ),
   "/api/flights/search": publicGet(
     "search_flights",
-    "Search fictional scheduled flights by origin, destination and departure date.",
+    "Search fictional scheduled flights between any two Northwind airports on any date within the next year.",
     [
       query("origin", "Fictional three-letter airport code.", {
         type: "string",
@@ -470,7 +501,7 @@ export const northwindPaths = {
   ),
   "/api/flights/cheapest-dates": publicGet(
     "cheapest_dates",
-    "Suggest the lowest fictional fare dates for a route and month.",
+    "Suggest the lowest fictional fare dates for any route in a month (or the next 30 days if month is omitted).",
     [
       query("origin", "Fictional three-letter airport code.", {
         type: "string",
@@ -480,11 +511,16 @@ export const northwindPaths = {
         type: "string",
         enum: airports.map((airport) => airport.code),
       }),
-      query("month", "Month in YYYY-MM format.", {
-        type: "string",
-        minLength: 7,
-        maxLength: 7,
-      }),
+      query(
+        "month",
+        "Optional month in YYYY-MM format; defaults to the next 30 days.",
+        {
+          type: "string",
+          minLength: 7,
+          maxLength: 7,
+        },
+        false,
+      ),
     ],
   ),
   "/api/flights/status": publicGet(
@@ -527,11 +563,63 @@ export const northwindPaths = {
       }),
     ],
   ),
-  "/api/account/bookings": accountGet(
-    "upcoming_trips",
-    "Read the signed-in customer's upcoming fictional trips.",
-    ["bookings:read"],
-  ),
+  "/api/account/bookings": {
+    ...accountGet(
+      "upcoming_trips",
+      "Read the signed-in customer's upcoming fictional trips.",
+      ["bookings:read"],
+    ),
+    ...post(
+      "create_booking",
+      "Book a fictional flight for the signed-in customer with an explicit fare, optional seat and optional extra checked bags (requires approval).",
+      ["bookings:read", "bookings:change"],
+      {
+        type: "object",
+        properties: {
+          flight_id: {
+            type: "string",
+            maxLength: 64,
+            description:
+              "Flight ID returned by search_flights or cheapest_dates.",
+          },
+          fare: {
+            type: "string",
+            enum: ["SAVER", "FLEX", "AURORA"],
+            description: "Fare brand (defaults to FLEX).",
+          },
+          seat: {
+            type: "string",
+            minLength: 2,
+            maxLength: 3,
+            description: "Optional standard seat, for example 14A.",
+          },
+          checked_bags: {
+            type: "integer",
+            minimum: 0,
+            maximum: 3,
+            description:
+              "Optional extra checked bags beyond the fare allowance.",
+          },
+        },
+        required: ["flight_id"],
+        additionalProperties: false,
+      },
+      {
+        flight_number: "Flight",
+        route: "Route",
+        departure: "Departure",
+        arrival: "Arrival",
+        fare: "Fare",
+        cabin: "Cabin",
+        seat: "Seat",
+        checked_bags: "Checked bags",
+        total_cents: "Total price",
+        cancellation: "Cancellation terms",
+        payment: "Payment",
+      },
+      [],
+    ),
+  },
   "/api/account/bookings/{booking_reference}": accountGet(
     "booking_details",
     "Read one fictional booking, its passengers, itinerary, fare, seats, bags and offers.",
@@ -693,20 +781,22 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     }),
   );
 
+  app.get("/api/airports", (c) =>
+    c.json({
+      airports,
+      schedule_window:
+        "Daily direct flights operate between every pair of airports for the next 12 months.",
+      note: FICTION_NOTICE,
+    }),
+  );
+
   const searchFlights = (origin: string, destination: string, date: string) => {
-    const direct = flightSchedule
-      .filter(
-        (flight) =>
-          flight.origin === origin &&
-          flight.destination === destination &&
-          dateOf(flight.departure) === date,
-      )
-      .map((flight) => ({
-        itinerary_id: `itin_${flight.id}`,
-        segments: [flightView(flight.id, inventory)],
-        from_cents: inventory[flight.id]!.economy_cents,
-        currency: "USD",
-      }));
+    const seededDirect = flightSchedule.filter(
+      (flight) =>
+        flight.origin === origin &&
+        flight.destination === destination &&
+        dateOf(flight.departure) === date,
+    );
     const connection =
       origin === "PAU" && destination === "NTH" && date === "2027-05-18"
         ? [
@@ -723,6 +813,19 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
             },
           ]
         : [];
+    const directSource =
+      seededDirect.length > 0 || connection.length > 0
+        ? seededDirect
+        : dynamicFlightsFor(origin, destination, date);
+    const direct = directSource.map((flight) => {
+      const stock = ensureInventory(flight.id, inventory)!;
+      return {
+        itinerary_id: `itin_${flight.id}`,
+        segments: [flightView(flight.id, inventory)],
+        from_cents: stock.economy_cents,
+        currency: "USD",
+      };
+    });
     return [...direct, ...connection];
   };
   app.get("/api/flights/search", (c) => {
@@ -757,22 +860,50 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     const origin = c.req.query("origin"),
       destination = c.req.query("destination"),
       month = c.req.query("month");
-    if (!origin || !destination || !month)
-      return c.json({ error: "origin_destination_and_month_required" }, 400);
-    const dates = flightSchedule
+    if (!origin || !destination)
+      return c.json({ error: "origin_and_destination_required" }, 400);
+    const seeded = flightSchedule
       .filter(
         (flight) =>
           flight.origin === origin &&
           flight.destination === destination &&
-          dateOf(flight.departure).startsWith(month),
+          (!month || dateOf(flight.departure).startsWith(month)),
       )
       .map((flight) => ({
         date: dateOf(flight.departure),
-        from_cents: inventory[flight.id]!.economy_cents,
+        from_cents: ensureInventory(flight.id, inventory)!.economy_cents,
         currency: "USD",
         flight_id: flight.id,
-      }))
-      .sort((a, b) => a.from_cents - b.from_cents);
+      }));
+    if (seeded.length > 0 && month) {
+      return c.json({
+        dates: seeded.sort((a, b) => a.from_cents - b.from_cents),
+        note: FICTION_NOTICE,
+      });
+    }
+    const seededDates = new Set(seeded.map((d) => d.date));
+    const dynamic = datesInWindow(month)
+      .filter((d) => !seededDates.has(d))
+      .flatMap((d) => {
+        const flights = dynamicFlightsFor(origin, destination, d);
+        const cheapest = flights.sort(
+          (a, b) => a.economy_cents - b.economy_cents,
+        )[0];
+        if (!cheapest) return [];
+        return [
+          {
+            date: d,
+            from_cents: ensureInventory(cheapest.id, inventory)!.economy_cents,
+            currency: "USD",
+            flight_id: cheapest.id,
+          },
+        ];
+      });
+    const dates = [...seeded, ...dynamic]
+      .sort(
+        (a, b) => a.from_cents - b.from_cents || a.date.localeCompare(b.date),
+      )
+      .slice(0, 12);
     return c.json({ dates, note: FICTION_NOTICE });
   });
   app.get("/api/flights/status", (c) => {
@@ -854,6 +985,150 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       return { error: c.json({ error: "booking_not_active" }, 409) };
     return { booking };
   };
+
+  app.post("/api/account/bookings", async (c) => {
+    const who = account(ctx.sessionFor(c));
+    const customer = northwindPersona(who);
+    if (!customer) return c.json({ error: "account_not_found" }, 404);
+    const input = await body(c);
+    const flightId = input?.flight_id;
+    const fareRaw = input?.fare ?? "FLEX";
+    const seatRaw = input?.seat;
+    const extraBagsRaw = input?.checked_bags ?? 0;
+
+    if (typeof flightId !== "string" || !flightId.trim()) {
+      return c.json({ error: "flight_id_required" }, 400);
+    }
+    if (fareRaw !== "SAVER" && fareRaw !== "FLEX" && fareRaw !== "AURORA") {
+      return c.json({ error: "invalid_fare" }, 400);
+    }
+    if (
+      typeof extraBagsRaw !== "number" ||
+      !Number.isInteger(extraBagsRaw) ||
+      extraBagsRaw < 0 ||
+      extraBagsRaw > 3
+    ) {
+      return c.json({ error: "invalid_checked_bags" }, 400);
+    }
+    const flight = flightById(flightId);
+    const stock = ensureInventory(flightId, inventory);
+    if (!flight || !stock) {
+      return c.json({ error: "flight_not_found" }, 404);
+    }
+
+    const fareInfo = fareBrands[fareRaw];
+    const cabin: "Economy" | "Business" =
+      fareRaw === "AURORA" ? "Business" : "Economy";
+    if (stock[seatsLeft(cabin)] <= 0) {
+      return c.json({ error: "cabin_sold_out" }, 409);
+    }
+
+    let chosenSeat: string;
+    if (seatRaw !== undefined) {
+      if (typeof seatRaw !== "string" || !/^[1-9][0-9]?[A-F]$/.test(seatRaw)) {
+        return c.json({ error: "invalid_seat_request" }, 400);
+      }
+      if (!stock.available_seats.includes(seatRaw)) {
+        return c.json({ error: "seat_unavailable" }, 409);
+      }
+      chosenSeat = seatRaw;
+    } else {
+      chosenSeat = stock.available_seats[0] ?? "14A";
+    }
+
+    const farePriceCents =
+      fareRaw === "AURORA"
+        ? stock.business_cents
+        : fareRaw === "FLEX"
+          ? stock.economy_cents + 9600
+          : stock.economy_cents;
+    const extraBaggageCents = extraBagsRaw * 4500;
+    const totalCents = farePriceCents + extraBaggageCents;
+    const totalBags = fareInfo.checked_bags + extraBagsRaw;
+    const originCity = airportByCode(flight.origin)?.city ?? flight.origin;
+    const destCity =
+      airportByCode(flight.destination)?.city ?? flight.destination;
+
+    const terms = {
+      flight_id: flight.id,
+      flight_number: flight.number,
+      route: `${originCity} (${flight.origin}) -> ${destCity} (${flight.destination})`,
+      departure: flight.departure,
+      arrival: flight.arrival,
+      fare: fareInfo.name,
+      fare_code: fareRaw,
+      cabin,
+      seat: chosenSeat,
+      checked_bags: totalBags,
+      total_cents: totalCents,
+      currency: "USD",
+      inventory_version: stock.version,
+      cancellation: fareInfo.cancellation,
+      payment: "Simulated charge; fictional booking only",
+    };
+
+    return ctx.gate(c, {
+      key: `book:${who}:${flight.id}:${fareRaw}:${chosenSeat}:${totalBags}`,
+      terms,
+      summary: `Book ${flight.number} from ${originCity} to ${destCity} on ${dateOf(flight.departure)} (${fareInfo.name}, seat ${chosenSeat}, ${totalBags} checked ${totalBags === 1 ? "bag" : "bags"}) for ${usd(totalCents)}. ${fareInfo.cancellation} ${FICTION_NOTICE}`,
+      perform: () => {
+        const list = bookingsFor(who);
+        const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let ref = "";
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          let code = "NW";
+          let seed =
+            list.length * 131 +
+            flight.id.length * 37 +
+            attempt * 17 +
+            stock.version;
+          for (let i = 0; i < 4; i += 1) {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            code += alphabet[seed % alphabet.length];
+          }
+          if (!list.some((b) => b.reference === code)) {
+            ref = code;
+            break;
+          }
+        }
+        const surname = customer.name.split(" ").slice(-1)[0] ?? customer.name;
+        const seatIdx = stock.available_seats.indexOf(chosenSeat);
+        if (seatIdx >= 0) stock.available_seats.splice(seatIdx, 1);
+        stock[seatsLeft(cabin)] = Math.max(0, stock[seatsLeft(cabin)] - 1);
+        stock.version += 1;
+
+        const created: Booking = {
+          reference: ref || `NW${String(1000 + list.length).slice(-4)}`,
+          surname,
+          passenger: { id: `psg_${who}`, name: customer.name },
+          flight_ids: [flight.id],
+          fare: fareRaw,
+          paid_cents: totalCents,
+          fare_paid_cents: farePriceCents,
+          baggage_paid_cents: extraBaggageCents
+            ? { [flight.id]: extraBaggageCents }
+            : {},
+          upgrade_paid_cents: {},
+          seats: { [flight.id]: chosenSeat },
+          baggage: { [flight.id]: totalBags },
+          preference: {
+            passenger_id: `psg_${who}`,
+            meal: "standard",
+            assistance: "none",
+            version: 1,
+          },
+          cabins: { [flight.id]: cabin },
+          version: 1,
+          status: "confirmed",
+        };
+        list.push(created);
+        return {
+          summary: `Booked ${flight.number} (${originCity} to ${destCity}) — reference ${created.reference} for ${usd(totalCents)}. ${FICTION_NOTICE}`,
+          data: bookingView(created, inventory),
+        };
+      },
+    });
+  });
 
   app.post("/api/account/bookings/:booking_reference/seat", async (c) => {
     const found = findMutable(c);
@@ -1398,6 +1673,8 @@ export const northwind = {
         return ["profile:read"];
     }
     if (method === "POST") {
+      if (path === "/api/account/bookings")
+        return ["bookings:read", "bookings:change"];
       if (/^\/api\/account\/bookings\/[^/]+\/seat$/.test(path))
         return ["bookings:read", "preferences:write"];
       if (/^\/api\/account\/bookings\/[^/]+\/preferences$/.test(path))

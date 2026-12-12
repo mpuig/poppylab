@@ -145,13 +145,31 @@ const auth = (required: FernwickScope[]) => ({
   security: [{ dpop: required }],
 });
 export const accountPaths: Record<string, unknown> = {
+  "/api/plans": {
+    get: {
+      operationId: "list_plans",
+      summary:
+        "List all fictional Fernwick Power & Light electricity rate plans (flat and time-of-use), their prices in US cents per kWh by local hour, and solar export credit. Public; no sign-in needed.",
+      "x-poppy-scopes": [],
+      responses: { "200": response("Electricity rate plans") },
+    },
+  },
   "/api/account/account": {
     get: {
       operationId: "account",
       summary:
-        "The fictional customer's service address and the meters shared with this grant, each with its rate plan (flat or time-of-use), any plan change scheduled for the next bill cycle, and the plans' prices by local hour (Pacific time). Read this before proposing a plan change.",
+        "The fictional customer's service address, autopay setting, and the meters shared with this grant, each with its rate plan (flat or time-of-use), any plan change scheduled for the next bill cycle, and the plans' prices by local hour (Pacific time). Read this before proposing a plan change.",
       ...auth(["account:read"]),
       responses: { "200": response("Account, meters and plans") },
+    },
+  },
+  "/api/account/usage": {
+    get: {
+      operationId: "usage_summary",
+      summary:
+        "Plain-JSON energy usage summary for each shared meter: last closed month's kWh delivered, solar sent to grid, billed total in cents, and an estimated comparison against the other rate plan (flat vs time-of-use).",
+      ...auth(["account:read"]),
+      responses: { "200": response("Usage summary and plan comparison") },
     },
   },
   "/api/account/bills": {
@@ -216,6 +234,53 @@ export const accountPaths: Record<string, unknown> = {
       },
     },
   },
+  "/api/account/autopay": {
+    post: {
+      operationId: "set_autopay",
+      summary:
+        "Propose enabling or disabling simulated automatic bill payment and an optional monthly bill alert threshold in US cents. Requires Operations v3 approval.",
+      ...auth(["account:read", "plan:write"]),
+      "x-poppy-proposal": true,
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["enabled", "idempotency_key"],
+              properties: {
+                enabled: { type: "boolean" },
+                alert_threshold_cents: {
+                  type: "integer",
+                  minimum: 1000,
+                  maximum: 500000,
+                  description:
+                    "Optional monthly bill alert threshold in US cents (e.g. 15000 for $150.00).",
+                },
+                idempotency_key: {
+                  type: "string",
+                  minLength: 8,
+                  maxLength: 80,
+                  pattern: "^[A-Za-z0-9_-]+$",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": response("Autopay setting updated after approval"),
+        "400": response("Invalid request body"),
+        "403": approvalRequiredResponse("approval_required with exact terms", {
+          autopay_enabled: "Autopay",
+          previous_enabled: "Previously",
+          alert_threshold_cents: "Monthly alert threshold",
+          payment: "Billing",
+        }),
+      },
+    },
+  },
 };
 
 const routeScopes = ({
@@ -266,7 +331,9 @@ const routeScopes = ({
   }
   if (
     isGet &&
-    (path === "/api/account/account" || path === "/api/account/bills")
+    (path === "/api/account/account" ||
+      path === "/api/account/bills" ||
+      path === "/api/account/usage")
   )
     return ["account:read"];
   // Fail closed: plan changes and any unmatched account route need write scope.
@@ -309,6 +376,16 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
   ctx.converse(fernwickAgent({ customerFor }));
   mountEspi(app, ctx, { customerFor });
 
+  app.get("/api/plans", (c) =>
+    c.json({
+      plans: planCatalogue(),
+      export_credit_cents_per_kwh: EXPORT_CREDIT_PER_WH,
+      local_time: "Pacific time (UTC−8, UTC−7 with daylight saving)",
+      currency: "USD",
+      note: FICTION_NOTICE,
+    }),
+  );
+
   app.get("/api/account/account", (c) => {
     const { customer, meters } = reachOf(c);
     const now = nowSeconds();
@@ -318,6 +395,7 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
         name: customer.seed.name,
         account_number: customer.seed.accountNumber,
       },
+      autopay: customer.customer.autopay ?? { enabled: false },
       service_address: {
         line: addressLine(customer.seed.address),
         ...customer.seed.address,
@@ -328,6 +406,105 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       local_time: "Pacific time (UTC−8, UTC−7 with daylight saving)",
       currency: "USD",
       note: FICTION_NOTICE,
+    });
+  });
+
+  app.get("/api/account/usage", (c) => {
+    const { meters } = reachOf(c);
+    const now = nowSeconds();
+    const summary = meters.map((meter) => {
+      const status = planStatus(meter, now);
+      const bills = billsFor(meter.seed, meter.history, now);
+      const latest = bills.at(-1);
+      const otherPlan = planIds.find((id) => id !== status.current);
+      const comparison =
+        latest && otherPlan ? estimate(meter, otherPlan, now) : undefined;
+      return {
+        usage_point_id: meter.seed.id,
+        label: meter.seed.label,
+        current_plan: status.current,
+        current_plan_name: plans[status.current].name,
+        ...(latest
+          ? {
+              last_bill_month: latest.id,
+              last_bill_kwh: kwhText(latest.deliveredWh),
+              ...(latest.receivedWh
+                ? { sent_to_grid_kwh: kwhText(latest.receivedWh) }
+                : {}),
+              last_bill_total_cents: cents(latest.total),
+              currency: "USD",
+              ...(comparison && otherPlan
+                ? {
+                    alternative_plan: otherPlan,
+                    alternative_plan_name: plans[otherPlan].name,
+                    alternative_bill_cents: cents(
+                      comparison.basis.total + comparison.difference,
+                    ),
+                    estimated_monthly_savings_cents: cents(
+                      -comparison.difference,
+                    ),
+                  }
+                : {}),
+            }
+          : {}),
+      };
+    });
+    return c.json({ meters: summary, note: FICTION_NOTICE });
+  });
+
+  app.post("/api/account/autopay", async (c) => {
+    const { customer } = reachOf(c);
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    if (!object(raw)) return c.json({ error: "invalid_body" }, 400);
+    const enabled = raw.enabled;
+    const key = idempotencyKey(raw.idempotency_key);
+    const threshold = raw.alert_threshold_cents;
+    if (typeof enabled !== "boolean" || !key) {
+      return c.json({ error: "enabled_and_idempotency_key_required" }, 400);
+    }
+    if (
+      threshold !== undefined &&
+      (typeof threshold !== "number" ||
+        !Number.isInteger(threshold) ||
+        threshold < 1000 ||
+        threshold > 500000)
+    ) {
+      return c.json({ error: "invalid_alert_threshold_cents" }, 400);
+    }
+
+    const previous = customer.customer.autopay?.enabled ?? false;
+    const actionKey = `autopay:${customer.seed.id}:${key}`;
+    const terms = {
+      autopay_enabled: enabled,
+      previous_enabled: previous,
+      ...(threshold !== undefined ? { alert_threshold_cents: threshold } : {}),
+      currency: "USD",
+      payment: "Simulated autopay preference; no real billing",
+    };
+
+    return ctx.gate(c, {
+      key: actionKey,
+      terms,
+      summary: `${enabled ? "Enable" : "Disable"} simulated autopay on Fernwick account ${customer.seed.accountNumber}${threshold !== undefined ? ` with a $${(threshold / 100).toFixed(2)} monthly alert threshold` : ""}. ${FICTION_NOTICE}`,
+      perform: () => {
+        const updated = {
+          enabled,
+          ...(threshold !== undefined
+            ? { alert_threshold_cents: threshold }
+            : {}),
+          updated_at: new Date().toISOString(),
+        };
+        customer.customer.autopay = updated;
+        return {
+          summary: `Simulated autopay ${enabled ? "enabled" : "disabled"} on ${customer.seed.accountNumber}. ${FICTION_NOTICE}`,
+          data: { autopay: updated, note: FICTION_NOTICE },
+        };
+      },
     });
   });
   app.get("/api/account/bills", (c) => {

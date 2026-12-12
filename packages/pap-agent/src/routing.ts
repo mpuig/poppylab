@@ -39,6 +39,7 @@
  * User's task needs from the others.
  */
 import { agentName } from "./agent";
+import { jevAvailable, jevRouteCompany } from "./jev";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { namedBy, namedFully, pointsAt } from "./company-names";
 import {
@@ -595,8 +596,33 @@ export async function turnConnection(
   const last = lastTurnCompany(run);
   // The Companies the last turn's task used together, when several.
   const task = lastTask(run);
+  const jevChosen =
+    jevAvailable() && (rest.length || others.length)
+      ? await jevRouteCompany({
+          message,
+          companies: [
+            ...connected.map((c) => ({
+              origin: c.origin,
+              name: c.name,
+              kind: catalog.find((l) => originOf(l) === c.origin)?.words?.[0],
+              connected: true,
+              tools: c.tools.map((t) => t.name),
+            })),
+            ...others.map((c) => ({
+              origin: originOf(c),
+              name: c.name,
+              kind: c.words?.[0],
+              connected: false,
+            })),
+          ],
+          connectedCount: connected.length,
+          lastCompany: last ? originOf(last) : null,
+          timeoutMs: Math.min(how.timeout ?? MODEL_CHOICE_MS, 3000),
+        })
+      : undefined;
   const chosen =
-    how.ask && (rest.length || others.length)
+    jevChosen?.chosen ??
+    (how.ask && (rest.length || others.length)
       ? await modelChoice(
           how.ask,
           modelQuestion(message, connected, catalog, last, task),
@@ -604,7 +630,7 @@ export async function turnConnection(
           connected.map((c) => c.origin),
           how.timeout ?? MODEL_CHOICE_MS,
         )
-      : undefined;
+      : undefined);
   // The Companies the message names exactly, the connected ones first: a
   // Company outside the catalog by its whole name only.
   const namedConnected = run.connections.filter((c) =>

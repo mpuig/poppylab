@@ -20,6 +20,7 @@ import {
   answerLanguage,
   ownAnswer,
   readingOf,
+  VOICE_STYLE_NOTE,
   type HeldTurn,
 } from "./chat-turn";
 import { forgetTool, keepForgotten, type Forgot } from "./forget-tool";
@@ -69,7 +70,11 @@ export async function ownTurn(turn: HeldTurn): Promise<Reply> {
     scope.trace,
     (context) => {
       scope.context = context;
-      const told = [OWN_TURN_NOTE, languageNote(turn.reading?.language)]
+      const told = [
+        OWN_TURN_NOTE,
+        turn.voice ? VOICE_STYLE_NOTE : undefined,
+        languageNote(turn.reading?.language),
+      ]
         .filter(Boolean)
         .join("\n\n");
       check.sources.push(told, ...context.map(({ content }) => content));

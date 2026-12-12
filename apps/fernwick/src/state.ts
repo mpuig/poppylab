@@ -25,10 +25,16 @@ export type MeterState = {
   plans: Array<{ plan: PlanId; from: number }>;
   version: number;
 };
+export type AutopaySetting = {
+  enabled: boolean;
+  alert_threshold_cents?: number;
+  updated_at: string;
+};
 export type CustomerState = {
   id: string;
   meters: Record<string, MeterState>;
   changes: PlanChange[];
+  autopay?: AutopaySetting;
 };
 export type State = { customers?: Record<string, CustomerState> };
 

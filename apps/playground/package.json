@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "PAP_ALLOW_PRIVATE_NETWORK=true next dev -p 3000",
+    "dev": "PAP_ALLOW_PRIVATE_NETWORK=true PAP_DEV_PASSKEY_ORIGINS=http://localhost:4600 next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json",

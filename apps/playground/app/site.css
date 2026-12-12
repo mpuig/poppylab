@@ -1319,8 +1319,8 @@ body:has(.site) {
   color: var(--ink-soft);
   padding: 56px max((100% - 1120px) / 2, var(--gutter)) 56px;
   display: grid;
-  grid-template-columns: minmax(0, 5fr) repeat(3, minmax(0, 2fr));
-  gap: 40px clamp(24px, 4vw, 56px);
+  grid-template-columns: minmax(0, 4.5fr) repeat(4, minmax(0, 1.8fr));
+  gap: 40px clamp(20px, 3.2vw, 44px);
   align-items: start;
   font-size: 15px;
 }
@@ -1392,7 +1392,7 @@ body:has(.site) {
     grid-template-columns: minmax(0, 1fr);
   }
   .foot {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .foot-about {
     grid-column: 1 / -1;
