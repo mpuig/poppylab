@@ -35,9 +35,9 @@ export type Addressed = {
   aboutCompanies?: () => boolean;
 };
 
-/** The Companies these words name by name, never by a word for their kind. */
+/** The Companies these words name, by name only (`pointsAt`). */
 const namedIn = (text: string, companies: readonly Nameable[]) =>
-  companies.filter((c) => pointsAt(text, c) === "name");
+  companies.filter((c) => pointsAt(text, c));
 
 const names = (companies: readonly Nameable[]) =>
   [...new Set(companies.map((c) => c.name))].join(", ");

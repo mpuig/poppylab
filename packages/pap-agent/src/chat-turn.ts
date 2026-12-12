@@ -12,7 +12,7 @@ import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
 import { languageOf, type Language } from "./language";
-import { readLanguage, type Reading } from "./message-reading";
+import { asksNothing, readLanguage, type Reading } from "./message-reading";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -153,6 +153,18 @@ export type HeldTurn = {
    * no reading was asked.
    */
   read?: () => Promise<Reading | null | undefined>;
+  /**
+   * The turn has its Company, and reads the agent's own commands in the
+   * User's words once that Company's discovery has started
+   * (`typedCommands`), so the two overlap.
+   */
+  commands?: true;
+  /**
+   * Starts the discovery and Session of the conversation's only Company
+   * while the routing question is asked (`chat.ts`): nothing of the
+   * User's request goes with them.
+   */
+  prepare?: (at: Connection) => void;
   /** Whether the reading lists a change whose outcome it could name. */
   outcomesListed?: boolean;
   /** The question of Iris's that was open when the message came. */
@@ -329,16 +341,41 @@ export function turnAddressed(
   aboutCompanies?: () => boolean,
 ): Addressed {
   const { conversation: run, catalog, scope } = turn;
+  // Read when a tool is called, not when the Company's tools are made: a
+  // discovery started before the routing question answered is asked of
+  // the request and the choice the turn settles on.
   return {
-    asked: turn.asked,
+    get asked() {
+      return turn.asked;
+    },
     companies: () =>
       namePool({
         connected: run.connections.map((c) => nameable(c, catalog)),
         catalog,
       }),
-    chosen: scope.fallback && at.length < 2 ? [] : at.map(originOf),
+    get chosen() {
+      return scope.fallback && at.length < 2 ? [] : at.map(originOf);
+    },
     ...(aboutCompanies ? { aboutCompanies } : {}),
   };
+}
+
+/**
+ * The Company tools a turn offers the model. A message the reading says
+ * asks nothing of a Company (a note to keep, a question about the
+ * conversation: `asksNothing`) gets only those that only read
+ * (`ApiTool.readOnly`), so a question can still be checked: nothing that
+ * reports to the Company (`report_unsupported_task`), writes to its
+ * agent or proposes a change. Any other message gets them all.
+ */
+export function companyTools<T extends { readOnly?: boolean | undefined }>(
+  turn: Pick<HeldTurn, "reading">,
+  tools: Record<string, T>,
+): Record<string, T> {
+  if (!asksNothing(turn.reading)) return tools;
+  return Object.fromEntries(
+    Object.entries(tools).filter(([, tool]) => tool.readOnly === true),
+  );
 }
 
 /**

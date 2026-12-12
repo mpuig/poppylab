@@ -16,6 +16,11 @@ export type ApiTool = {
   description: string;
   schema: Record<string, unknown>;
   execute: (input?: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * The tool only reads: it proposes, sends or changes nothing at the
+   * Company. A turn that asks nothing of a Company is offered these alone.
+   */
+  readOnly?: boolean | undefined;
 };
 /**
  * A call whose arguments the tool's own schema rejects. Nothing was sent to
@@ -676,6 +681,8 @@ export function openApiTools(
           required.every((k) => Object.hasOwn(input, k)) &&
           Object.entries(input).every(([k, v]) => valid(v, schema[k]!));
         tools[id] = {
+          // A GET only reads; a POST is a proposal.
+          ...(method === "get" ? { readOnly: true } : {}),
           description: `${String(op.summary ?? id).slice(0, 400)}${recurring ? ` ${RECURRING_NOTE}` : ""}${packs.length ? ` ${packNote(packs)}` : ""}${method === "post" ? " Proposal only. User must approve in the playground; never claim execution." : ""}`,
           schema: {
             type: "object",

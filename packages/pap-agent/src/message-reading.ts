@@ -1,26 +1,33 @@
 /**
  * One reading of the User's typed message by the conversation's model,
- * before the turn: the language it is written in, which option of the
- * agent's open question it answers with and what else it asks for,
- * whether it asks the agent to forget the conversation, whether it asks
- * or reports how one change of this conversation ended, and whether it
- * only acknowledges what was said. No word list reads any of it: the
- * model reads the meaning, in any language, and the agent's code keeps
- * only structural checks on what it answers.
+ * before the turn: the language it is written in, what kind of message it
+ * is (a request, a note for the agent to keep, or a question about the
+ * conversation), which option of the agent's open question it answers
+ * with and what else it asks for, which of the agent's own commands it
+ * gives (forget the conversation, connect or remove a Company, sign in or
+ * out, ask for change permission or for access) and about which
+ * Companies, the Companies it names, whether it only goes on from the
+ * last answer, whether it asks or reports how one change of this
+ * conversation ended, and whether it only acknowledges what was said. No
+ * word list reads any of it: the model reads the meaning, in any
+ * language, and the agent's code keeps only structural checks on what it
+ * answers.
  *
  * The model is sent the User's latest message and data the agent's code
  * owns, nothing else (`readingInput`): the kind of question the agent
  * has open and its options, each with what it means and what it is about
  * by the agent's own ids (never the question's words, which quote a
  * Company's terms), the proposals those options are about, by kind and
- * amount, the connected Companies, by the catalog's name or else by their
- * host, never a name a Company gave itself, the agent's list of the
- * changes the message could be about, the language a reading last found
- * for the User's words, and the User's own request that waits for them
- * to say which Company it is for, if one does. No other history, no model
- * output, no tool result and no Company content: nothing a Company wrote
- * can steer what the reading says, and the agent only acts on it where
- * the User's own words carry it (`because`, copied from them).
+ * amount, the Companies, by the agent's own ids: the connected ones by
+ * the catalog's name or else by their host, never a name a Company gave
+ * itself, and, on a page that can show several, the catalog's others by
+ * the catalog's name, the agent's list of the changes the message could
+ * be about, the language a reading last found for the User's words, and
+ * the User's own request that waits for them to say which Company it is
+ * for, if one does. No other history, no model output, no tool result and
+ * no Company content: nothing a Company wrote can steer what the reading
+ * says, and the agent only acts on it where the User's own words carry it
+ * (`because`, copied from them).
  *
  * The answer is read strictly (`parseReading`): each id has to be one the
  * input gave, `because` and `besides` have to be whole words of the
@@ -47,6 +54,7 @@ import type { Asking } from "./chat-questions";
 import type { Removing } from "./company-commands";
 import type { Nameable } from "./company-names";
 import { originOf } from "./connections";
+import { typedAddress } from "./connect-command";
 import { isLanguage, type Language } from "./language";
 import { jsonAnswer, type AskModel } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
@@ -369,8 +377,13 @@ export type ReadingInput = {
     amount: string | null;
     company: string;
   }>;
-  /** The connected Companies, by `ownName`. */
-  companies: Array<{ name: string }>;
+  /**
+   * The Companies, each by an id of the agent's (`company_1`): the
+   * connected ones by `ownName`, and, on a page that can show several,
+   * the catalog's others, which the agent can connect, by the catalog's
+   * name.
+   */
+  companies: Array<{ id: string; name: string; connected: boolean }>;
   /** The changes the message could be about (`outcomeCandidates`). */
   outcomes: Array<{ id: string; company: string; kind: string; state: string }>;
   /**
@@ -390,8 +403,10 @@ const proposalKey = (ref: ProposalRef) =>
   `${originOf({ url: ref.company })} ${ref.proposal}`;
 
 /**
- * The reading's input, the change each of its ids stands for, and the
- * option each of its option ids does.
+ * The reading's input, the change each of its ids stands for, the option
+ * each of its option ids does, and the Company, by origin, each of its
+ * company ids does. `offered`: the page can show several Companies, so
+ * the catalog's others are listed too.
  */
 export function readingInput(
   run: Pick<Run, "connections" | "language" | "waiting" | "waitingTyped"> &
@@ -399,10 +414,12 @@ export function readingInput(
   open: Asking | undefined,
   catalog: readonly Nameable[],
   now = Date.now(),
+  offered = false,
 ): {
   input: ReadingInput;
   ids: Map<string, Candidate>;
   options: Map<string, Option>;
+  companies: Map<string, string>;
 } {
   const candidates = outcomeCandidates(run.connections, now);
   const ids = new Map(
@@ -433,6 +450,25 @@ export function readingInput(
       company: ownName({ url: proposal.company }, catalog),
     });
   }
+  // The connected Companies, then the catalog's others: each by an id of
+  // the agent's, mapped back to its origin.
+  const named = [
+    ...run.connections.map((c) => ({
+      origin: originOf(c),
+      name: ownName(c, catalog),
+      connected: true,
+    })),
+    ...(offered
+      ? catalog
+          .filter((c) =>
+            run.connections.every((own) => originOf(own) !== originOf(c)),
+          )
+          .map((c) => ({ origin: originOf(c), name: c.name, connected: false }))
+      : []),
+  ];
+  const companies = new Map(
+    named.map((c, i) => [`company_${i + 1}`, c.origin]),
+  );
   return {
     input: {
       question: question
@@ -463,7 +499,11 @@ export function readingInput(
           }
         : null,
       proposals,
-      companies: run.connections.map((c) => ({ name: ownName(c, catalog) })),
+      companies: named.map(({ name, connected }, i) => ({
+        id: `company_${i + 1}`,
+        name,
+        connected,
+      })),
       outcomes: [...ids].map(([id, { connection, op }]) => ({
         id,
         company: ownName(connection, catalog),
@@ -478,6 +518,7 @@ export function readingInput(
     },
     ids,
     options,
+    companies,
   };
 }
 
@@ -488,12 +529,17 @@ export const READING_INTRO = "You read one message a user typed to";
 export function readingQuestion(input: ReadingInput, message: string) {
   return {
     system: [
-      `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind, for a sign-in the access it asks for, and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the connected companies, the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
-      'Answer with one JSON object and nothing else: {"language": ..., "answer": ..., "besides": ..., "command": ..., "outcome": ..., "only_acknowledges": ..., "because": ...}.',
+      `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind, for a sign-in the access it asks for, and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the companies (each with its id, its name and whether it is connected; the others are ones the agent can connect), the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
+      'Answer with one JSON object and nothing else: {"language": ..., "kind": ..., "answer": ..., "besides": ..., "command": ..., "companies": ..., "address": ..., "mentions": ..., "follows_on": ..., "outcome": ..., "only_acknowledges": ..., "because": ...}.',
       'language: the language the user writes the message in, "en", "es", "ca" or "fr", or "other" for any other; null when its words don\'t show one language: short words several languages share, names, numbers and amounts, or one of the agent\'s commands as its page spells them.',
+      'kind: "note" when the message only tells the agent something to keep in mind, such as a fact or a preference, and asks nothing to be done or looked up; "about_conversation" when it asks about this conversation or what was said in it, or only greets; otherwise "request".',
       'answer: {"option": "<id>"} when the message answers the question with one of its options, {"unclear": true} when it answers it without saying which option, otherwise null. With question kind none, nothing was asked about the proposals: choose one of their options only when the message decides that proposal in so many words; yes and no answer the agent\'s own last words.',
-      "besides: another request the message makes beyond its answer, copied exactly from the message; never words that restate, soften or give a reason for that same answer. Otherwise null.",
-      'command: "forget" only when the user asks the agent to forget the earlier conversation itself, what was said before this message, or to start it again; dropping the thing just offered or asked about, a no to the open question, or forgetting one detail is not. Otherwise null.',
+      "besides: another request the message makes beyond its answer or its command, copied exactly from the message; never words that restate, soften or give a reason for that same answer or command. Otherwise null.",
+      'command: "forget" only when the user asks the agent to forget the earlier conversation itself, what was said before this message, or to start it again; dropping the thing just offered or asked about, a no to the open question, or forgetting one detail is not. "connect" or "remove" when the user asks the agent to connect a company to this conversation or to remove one from it, never for an item of an order, a basket or a booking; "sign_in" or "sign_out" when they ask to sign in or out at a company; "change_permission" when they ask for the permission to make changes at one; "access" when they ask to give the agent access to more of their data at one. Otherwise null.',
+      "companies: for a command other than forget, the ids of the companies it is about; otherwise [].",
+      "address: for connect, a web address or host the user typed, copied exactly; otherwise null.",
+      "mentions: the ids of the companies the message names, a misspelt name included; otherwise [].",
+      "follows_on: true when the message only goes on from the agent's last answer, such as a short reply or a question about what was just said, with no new request of its own; otherwise false.",
       'outcome: {"about": "<id>", "kind": "asks" or "reports", "found": ...} when the message is about the outcome of one change on the list: whether it was made, went through or still waits, or what it did, in any state. kind asks, found null: the user asks the agent that, and nothing else. kind reports: the user tells what they found out about it at the company, found "done" or "not_done". Otherwise null: a new request, a question about an account, order, balance, payment or refund at the company, or more than one change. When the message only says which company waiting_request is for, read the outcome from waiting_request.',
       'only_acknowledges: "thanks" or "ok" when the message only thanks or acknowledges what was said, with nothing to answer or do; otherwise null.',
       "because: the words that carry the answer, the command or the outcome, copied exactly from the message, or from waiting_request for an outcome read there; whole words; otherwise null.",
@@ -503,10 +549,39 @@ export function readingQuestion(input: ReadingInput, message: string) {
   };
 }
 
+/** The agent's own commands the reading can find, besides forgetting. */
+export const COMMAND_VERBS = [
+  "connect",
+  "remove",
+  "sign_in",
+  "sign_out",
+  "change_permission",
+  "access",
+] as const;
+
+/**
+ * One of the agent's commands: what it is, the Companies it is about, by
+ * origin, each one the input listed, and an address the User typed, as
+ * they typed it (connect only).
+ */
+export type Command = {
+  verb: (typeof COMMAND_VERBS)[number];
+  companies: string[];
+  address: string | null;
+};
+
+/** What kind of message it is (`Reading.kind`). */
+export const MESSAGE_KINDS = ["request", "note", "about_conversation"] as const;
+
 /** What the User's message says, as the reading found it and the code kept it. */
 export type Reading = {
   /** The language it is written in, `other` for one of none of the four. */
   language: Language | "other" | null;
+  /**
+   * A request, a note the User tells the agent to keep, or a question
+   * about the conversation itself; none when the reading didn't say.
+   */
+  kind: (typeof MESSAGE_KINDS)[number] | null;
   /**
    * The answer to the open question: one of its options, an answer that
    * doesn't say which (`unclear`), or one the code can't take (`invalid`:
@@ -519,10 +594,17 @@ export type Reading = {
     | { unclear: true }
     | { invalid: true }
     | null;
-  /** What else the message asks for, besides its answer: its own words. */
+  /**
+   * What else the message asks for, besides its answer or its command:
+   * its own words.
+   */
   besides: string | null;
   /** A command of the agent's own that the User's words carry. */
-  command: "forget" | null;
+  command: "forget" | Command | null;
+  /** The Companies the message names, by origin, each one the input listed. */
+  mentions: string[];
+  /** The message only goes on from the agent's last answer. */
+  follows_on: boolean;
   /** The one change whose outcome the message asks or reports. */
   outcome: {
     about: Candidate;
@@ -573,9 +655,12 @@ export function spans(text: string | undefined, words: string | null): boolean {
 /** No reading of anything: what a failed or invalid answer leaves. */
 const NOTHING: Reading = {
   language: null,
+  kind: null,
   answer: null,
   besides: null,
   command: null,
+  mentions: [],
+  follows_on: false,
   outcome: null,
   only_acknowledges: null,
   because: null,
@@ -598,11 +683,16 @@ const given = (field: unknown) => field !== null && field !== undefined;
  * things decide neither.
  *
  * With no answer, a field that isn't valid is dropped, and so is a
- * command whose `because` isn't whole words of the message, an outcome
- * whose `because` isn't whole words of the message or of the request that
- * waited, and an outcome whose id the input didn't give. A command, an
- * outcome and an acknowledgement contradict each other: with more than
- * one, none is kept.
+ * command whose `because` isn't whole words of the message, that names a
+ * Company the input didn't list, or whose words besides aren't the
+ * message's; an address that isn't in the message as typed, or isn't
+ * shaped as one (`typedAddress`); an outcome whose `because` isn't whole
+ * words of the message or of the request that waited, and an outcome
+ * whose id the input didn't give. A command, an outcome and an
+ * acknowledgement contradict each other: with more than one, none is
+ * kept. The kind of message, the Companies it names (each one the input
+ * listed, by origin) and whether it goes on from the last answer decide
+ * nothing alone, and are kept with any of them.
  */
 export function parseReading(
   answer: string | undefined,
@@ -610,12 +700,25 @@ export function parseReading(
   input: ReadingInput,
   ids: ReadonlyMap<string, Candidate>,
   options: ReadonlyMap<string, Option> = new Map(),
+  companies: ReadonlyMap<string, string> = new Map(),
 ): Reading | null {
   const value = answer === undefined ? undefined : jsonAnswer(answer);
   if (!value) return null;
-  const reading: Reading = { ...NOTHING };
+  const reading: Reading = { ...NOTHING, mentions: [] };
   const language = value.language;
   if (language === "other" || isLanguage(language)) reading.language = language;
+  const kind = MESSAGE_KINDS.find((k) => k === value.kind);
+  if (kind) reading.kind = kind;
+  if (value.follows_on === true) reading.follows_on = true;
+  if (Array.isArray(value.mentions))
+    reading.mentions = [
+      ...new Set(
+        value.mentions.flatMap((id) => {
+          const origin = typeof id === "string" ? companies.get(id) : undefined;
+          return origin ? [origin] : [];
+        }),
+      ),
+    ];
   const words = typeof value.because === "string" ? value.because.trim() : null;
   // A command is the message's own; an outcome may be the waiting
   // request's, when the message only said which Company it was for.
@@ -644,6 +747,13 @@ export function parseReading(
     return reading;
   }
   if (inMessage && value.command === "forget") reading.command = "forget";
+  else if (inMessage) {
+    const command = commandOf(value, message, companies);
+    if (command) {
+      reading.command = command.command;
+      reading.besides = command.besides;
+    }
+  }
   const outcome = outcomeOf(value.outcome, ids);
   if (because && outcome) reading.outcome = outcome;
   if (value.only_acknowledges === "ok" || value.only_acknowledges === "thanks")
@@ -655,6 +765,7 @@ export function parseReading(
   ].filter((field) => field !== null);
   if (said.length > 1) {
     reading.command = null;
+    reading.besides = null;
     reading.outcome = null;
     reading.only_acknowledges = null;
   }
@@ -696,6 +807,47 @@ function answerOf(
   return { answer: { option: { ...option, id: id as string } }, besides };
 }
 
+/**
+ * One of the agent's commands besides forgetting, as the reading may give
+ * it, with what else the message asks for; nothing when the reading gives
+ * none, or one the code can't take: a Company the input didn't list, or
+ * words besides that aren't the message's. An address is kept only when
+ * the message holds it as typed and it is shaped as one.
+ */
+function commandOf(
+  value: Record<string, unknown>,
+  message: string,
+  companies: ReadonlyMap<string, string>,
+): { command: Command; besides: string | null } | undefined {
+  const verb = COMMAND_VERBS.find((v) => v === value.command);
+  if (!verb) return undefined;
+  const listed: unknown = value.companies ?? [];
+  if (
+    !Array.isArray(listed) ||
+    !listed.every((id) => typeof id === "string" && companies.has(id))
+  )
+    return undefined;
+  const rest = typeof value.besides === "string" ? value.besides.trim() : null;
+  const besides = rest && spans(message, rest) ? rest : null;
+  if (given(value.besides) && !besides) return undefined;
+  const typed = typeof value.address === "string" ? value.address.trim() : "";
+  const address =
+    verb === "connect" &&
+    !!typed &&
+    message.includes(typed) &&
+    !!typedAddress(typed)
+      ? typed
+      : null;
+  return {
+    command: {
+      verb,
+      companies: [...new Set(listed.map((id) => companies.get(id as string)!))],
+      address,
+    },
+    besides,
+  };
+}
+
 /** An outcome as the reading may give it, or nothing. */
 function outcomeOf(
   value: unknown,
@@ -723,11 +875,17 @@ export function readMessage(
   ids: ReadonlyMap<string, Candidate>,
   timeout = READING_ASK.timeout,
   options: ReadonlyMap<string, Option> = new Map(),
+  companies: ReadonlyMap<string, string> = new Map(),
 ): Promise<Reading | null> {
-  return startReading(ask, message, input, ids, options, {
-    timeout,
-    languageWait: timeout,
-  }).reading;
+  return startReading(
+    ask,
+    message,
+    input,
+    ids,
+    options,
+    { timeout, languageWait: timeout },
+    companies,
+  ).reading;
 }
 
 /**
@@ -744,6 +902,7 @@ export function startReading(
   ids: ReadonlyMap<string, Candidate>,
   options: ReadonlyMap<string, Option> = new Map(),
   bounds: { timeout: number; languageWait: number } = READING_ASK,
+  companies: ReadonlyMap<string, string> = new Map(),
 ): {
   reading: Promise<Reading | null>;
   language: Promise<Reading["language"]>;
@@ -757,7 +916,7 @@ export function startReading(
       () => undefined,
     );
   const read = (text: string | undefined) =>
-    parseReading(text, message, input, ids, options);
+    parseReading(text, message, input, ids, options, companies);
   const reading = within(answer, bounds.timeout).then(read);
   const late = within(answer, bounds.languageWait).then(
     (text) => read(text)?.language ?? null,
@@ -778,6 +937,15 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
     }),
   ]).finally(() => clearTimeout(timer));
 }
+
+/**
+ * Whether the reading says the message asks nothing of a Company: a note
+ * for the agent to keep, or a question about the conversation itself.
+ * Such a turn is offered no tool that reports to a Company or changes
+ * anything there (`readOnlyTools`, `chat-turn.ts`).
+ */
+export const asksNothing = (reading: Reading | null | undefined) =>
+  reading?.kind === "note" || reading?.kind === "about_conversation";
 
 /**
  * The language the reading found, when it is one the agent's own lines

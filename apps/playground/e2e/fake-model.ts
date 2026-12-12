@@ -9,11 +9,12 @@
  * It knows the scenario's messages and nothing else. A request is one of:
  *
  * - Iris's routing question ("which Company is this message for?"): the
- *   Company the message names, else the last turn's, else `unsure`.
+ *   Company of the catalog the message names, else the last turn's, else
+ *   unsure.
  * - The reading of the User's message (`message-reading.ts`): every
  *   message of the scenario is the User's Spanish; a "sí" while Iris's
  *   question is open answers it with its option that goes ahead, and any
- *   other message reads as nothing more.
+ *   other message is a request that names the Companies it names.
  * - A turn: the rule whose words the User's message has, by how many
  *   tool results the turn has had so far: a tool call to make, then the
  *   answer.
@@ -49,18 +50,20 @@ const plain = (text: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 
-/** The routing question's answer: one origin, or `unsure`. */
+/** Whether the scenario's message says this Company's name, by its first word. */
+const says = (message: string, name: string) =>
+  plain(message).includes(plain(name).split(" ")[0]!);
+
+/** The routing question's answer: one origin, or unsure. */
 function route(prompt: string): string {
   const data = JSON.parse(prompt) as {
-    companies: Array<{ origin: string; name: string }>;
+    catalog: Array<{ origin: string; name: string }>;
     last_turn_company: string | null;
     message: string;
   };
-  const message = plain(data.message);
-  const named = data.companies.find((c) =>
-    message.includes(plain(c.name).split(" ")[0]!),
-  );
-  return named?.origin ?? data.last_turn_company ?? "unsure";
+  const named = data.catalog.find((c) => says(data.message, c.name));
+  const origin = named?.origin ?? data.last_turn_company;
+  return JSON.stringify({ companies: origin ? [origin] : [] });
 }
 
 /** The options a "sí" of the scenario's picks, by what they mean. */
@@ -74,6 +77,7 @@ const YES = ["approve", "resume", "sign_in", "connect", "accept_invitation"];
 function reading(prompt: string): string {
   const data = JSON.parse(prompt) as {
     question: { options: Array<{ id: string; means: string }> } | null;
+    companies: Array<{ id: string; name: string }>;
     message: string;
   };
   const option =
@@ -82,7 +86,13 @@ function reading(prompt: string): string {
       : undefined;
   return JSON.stringify({
     language: "es",
+    // Every other message of the scenario is a request, of the Company
+    // it names.
+    kind: "request",
     answer: option ? { option: option.id } : null,
+    mentions: data.companies
+      .filter((c) => says(data.message, c.name))
+      .map((c) => c.id),
     because: option ? data.message.trim() : null,
   });
 }

@@ -32,9 +32,9 @@
   <rect x="1" y="476.8" width="358" height="103.2" rx="6" fill="none" stroke="#c9ced5" stroke-width="1" stroke-dasharray="5 4"/>
   <text x="13" y="500" font-size="14" font-weight="600" fill="#171a1f">Narrower than scopes</text>
   <text x="13" y="518" font-size="13" font-weight="400" fill="#5b626c">At Harborline and Fernwick, Elena also picks</text>
-  <text x="13" y="535" font-size="13" font-weight="400" fill="#5b626c">which accounts or meters to share. The rest</text>
-  <text x="13" y="552" font-size="13" font-weight="400" fill="#5b626c">answer 404 on every channel, as if they didn't</text>
-  <text x="13" y="569" font-size="13" font-weight="400" fill="#5b626c">exist.</text>
+  <text x="13" y="535" font-size="13" font-weight="400" fill="#5b626c">which accounts or meters to share. The rest are</text>
+  <text x="13" y="552" font-size="13" font-weight="400" fill="#5b626c">hidden on every channel, the APIs answering</text>
+  <text x="13" y="569" font-size="13" font-weight="400" fill="#5b626c">404.</text>
   <rect x="1" y="590" width="358" height="103.2" rx="6" fill="none" stroke="#c9ced5" stroke-width="1" stroke-dasharray="5 4"/>
   <text x="13" y="613.2" font-size="14" font-weight="600" fill="#171a1f">Ended from either side</text>
   <text x="13" y="631.2" font-size="13" font-weight="400" fill="#5b626c">Sign out in Iris sends POST /oauth/revoke.</text>

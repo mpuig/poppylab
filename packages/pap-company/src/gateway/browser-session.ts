@@ -79,7 +79,7 @@ const sessionCookie = (ctx: Ctx) => `${ctx.cookiePrefix}poppy_session`;
 
 /** A small page of the gateway's own; it loads nothing and runs nothing. */
 const shell = (ctx: Ctx, title: string, body: string) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} · ${escapeHtml(ctx.def.name)}</title><style>:root{color-scheme:light dark}body{margin:0;font:16px/1.5 system-ui,sans-serif}main{max-width:34rem;margin:14vh auto;padding:0 1.25rem}h1{font-size:1.375rem;line-height:1.3;margin:0 0 .75rem}p,form{margin:0 0 1rem}button{font:inherit;padding:.5rem 1.1rem;cursor:pointer}.note{font-size:.875rem;opacity:.75}</style></head><body><main>${body}</main></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)} · ${escapeHtml(ctx.def.name)}</title><style>:root{color-scheme:light dark}body{margin:0;font:16px/1.5 system-ui,sans-serif}main{max-width:34rem;margin:14vh auto;padding:0 1.25rem}h1{font-size:1.375rem;line-height:1.3;margin:0 0 .75rem}p,form{margin:0 0 1rem}button{font:inherit;padding:.5rem 1.1rem;cursor:pointer}.note{font-size:.875rem;opacity:.75}</style></head><body><main>${body}</main></body></html>`;
 /**
  * §6, step 1: not stored by caches, not framed, and no reference kept by a
  * page that opened it (the values the guides suggest). The policy lets a

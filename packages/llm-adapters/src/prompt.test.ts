@@ -150,8 +150,18 @@ describe("the model's instructions", () => {
     // only a company the user asked for (`companies-tool.ts` holds it in
     // code) took what four tightened voice and tool rules left. The
     // principle for a waiting change kept the room of the rule it took
-    // the place of.
+    // the place of. That a note asks nothing of a company, folded into the
+    // feedback rule, took what three tightened voice and tool rules left.
     expect(systemPrompt("Iris").length).toBeLessThan(6850);
+  });
+
+  it("say that a note or a question about the conversation asks nothing of a company, within an existing rule", () => {
+    // Code holds it too: such a turn is offered no tool that reports to a
+    // Company, connects one or changes anything there (`companyTools` in
+    // pap-agent).
+    expect(SAFETY.feedback).toContain(
+      "A note or a question about the conversation asks nothing of a company.",
+    );
   });
 
   it("keep the tool rules the prompt had", () => {

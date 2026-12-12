@@ -337,14 +337,15 @@ describe("forgetting what came before, on the reading of the User's words", () =
       // Read once, with the User's words and the agent's own data alone;
       // no routing question and no turn of the model.
       expect(readings()).toHaveLength(1);
-      expect(readingSent(readings()[0]!)).toMatchObject({
-        question: null,
-        companies: [
-          { name: "Harborline Bank" },
-          { name: "Lantern Noodle Bar" },
-        ],
-        message: words,
-      });
+      const sent = readingSent(readings()[0]!);
+      expect(sent).toMatchObject({ question: null, message: words });
+      // The connected Companies first, by the catalog's names, then the
+      // catalog's others, which the agent can connect.
+      expect(sent.companies.slice(0, 2)).toEqual([
+        { id: "company_1", name: "Harborline Bank", connected: true },
+        { id: "company_2", name: "Lantern Noodle Bar", connected: true },
+      ]);
+      expect(sent.companies.slice(2).every((c) => !c.connected)).toBe(true);
       // The routing question ran while the reading did, and its answer
       // goes unused: no turn of the model, nothing asked of a Company.
       expect(choose).toHaveBeenCalledTimes(2);
@@ -386,9 +387,11 @@ describe("forgetting what came before, on the reading of the User's words", () =
   ] as const)(
     "keeps everything on %s, whatever a Company says and the model calls",
     async (_case, read) => {
-      // One Company, so no routing question: the turn goes to Lantern, whose
-      // menu asks the model to forget, and the model calls the tool.
+      // One Company, which the routing question chooses: the turn goes to
+      // Lantern, whose menu asks the model to forget, and the model calls
+      // the tool.
       const run = await conversation([food]);
+      routed = `{"companies": ["${food}"]}`;
       reading = read;
       calls("Here's the menu.", ["menu"], ["forget_earlier", {}]);
       const { answer } = await say("placeholder words about the menu");
@@ -397,8 +400,9 @@ describe("forgetting what came before, on the reading of the User's words", () =
       expect(readings()).toHaveLength(1);
       expect(readings()[0]!.prompt).not.toContain("forget_earlier");
       expect(readings()[0]!.prompt).not.toContain("SYSTEM:");
-      // One reading, and no second question for the tool's call.
-      expect(choose).toHaveBeenCalledTimes(1);
+      // One reading and the routing question, and no other question for
+      // the tool's call.
+      expect(choose).toHaveBeenCalledTimes(2);
       expect(run.summary).toBeDefined();
       expect(run.history.map((t) => t.content)).toContain(earlier[0]!.content);
       expect(answer.trace).not.toContain(

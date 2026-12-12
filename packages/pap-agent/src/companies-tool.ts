@@ -1,34 +1,42 @@
 /**
- * "Connect with Lantern" in any language, or with a typo: the request the
- * User's own words make before any model (`connect-command.ts`) reads
- * English only, so a model turn can ask for the same with this tool. The
- * model gives the Company's name alone, and the request is carried out as
- * the typed one is: the name is matched against the catalog's Companies and
- * the conversation's (`namedCommand`) and against nothing else, never made
- * into an address, and `performCommand` connects or removes it.
+ * Iris's own tools for the conversation's Companies and the User's
+ * sign-ins, for a model turn: `connect_company` and `ask_account`. They
+ * cover what the reading of the User's message (`message-reading.ts`)
+ * didn't carry out before the turn, such as when it came too late.
+ *
+ * `connect_company`: the model gives a Company's name alone, matched
+ * exactly against the catalog's Companies and the conversation's
+ * (`namedCommand`) and against nothing else, never made into an address,
+ * and `performCommand` connects or removes it.
  *
  * Connecting is discovery, signed out: no sign-in starts, and the User
  * signs in on the Company's own page when a request needs it. It goes
- * ahead only for a Company the User asked for this turn (`askedFor`): by
- * its name in their words, the typed command's reading of them, or their
- * yes to Iris's offer of it. Any other the model would connect is never
- * connected. It is offered instead, with the button and the open question
- * a yes answers, only when the routing question says the User's message is
- * a request for it (`topicChoice`): a note about a restaurant budget, or a question about what the User said,
- * gets no offer. Removing is
- * never done on the model's word: Iris asks, with the buttons the typed
- * "remove …" gives, and only the User's answer removes anything.
+ * ahead only for a Company the User asked for this turn (`userAskedFor`):
+ * their yes to Iris's offer of it, or a request in which the reading finds
+ * the User naming it, or asking to connect it, and in whose words its
+ * exact name is. Any other the model would connect is never connected:
+ * it is offered instead, with the button and the open question a yes
+ * answers. A turn the reading says asks nothing of a Company (a note, a
+ * question about the conversation) has no such tool at all (`chat.ts`).
+ * Removing is never done on the model's word: Iris asks, with the
+ * buttons a removal's question has, and only the User's answer removes
+ * anything.
+ *
+ * `ask_account`: a sign-in, a sign-out, change permission or access at a
+ * connected Company, which the model only ever asks the User about, with
+ * Iris's own question and button (`accountAsk`): nothing is signed in or
+ * out, and no permission changes, until the User answers.
  *
  * The connected Company's tools are no part of the turn that connects it:
  * the model is told that the next message can ask it.
  */
-import { askModel } from "@poppy-lab/llm-adapters/server";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
+import { accountAsk, type AccountVerb } from "./chat-sign-in";
 import { choice, performCommand, type Choice } from "./company-commands";
-import type { Nameable } from "./company-names";
-import { askedInWords, namedCommand, type Known } from "./connect-command";
+import { namedBy, pointsAt, type Nameable } from "./company-names";
+import { namedCommand } from "./connect-command";
 import {
   companyName,
   connectionAt,
@@ -36,11 +44,11 @@ import {
   originOf,
 } from "./connections";
 import { allowedLocalOrigins } from "./deployment";
-import { modelProvider } from "./free-model";
 import { nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import { ROUTING_ASK, topicChoice } from "./routing";
+import { asksNothing } from "./message-reading";
+import type { Connection } from "./runtime";
 import { spokenText } from "./spoken";
 
 /** What the tool did in a turn, for the answer after it. */
@@ -49,9 +57,16 @@ export type CompaniesUse = {
   used: boolean;
   /**
    * Iris's question about the conversation's Companies (a removal, a swap,
-   * which one), with its buttons, to show after the model's answer.
+   * which one) or the User's sign-ins, with its buttons, to show after
+   * the model's answer, kept with the Company it is about and its accounts.
    */
-  question?: { text: string; spoken: string; choices: Choice[] };
+  question?: {
+    text: string;
+    spoken: string;
+    choices: Choice[];
+    about?: Connection;
+    accounts?: string[];
+  };
   /**
    * Iris's offer of a Company the model would have connected
    * (`offerInstead`), and the open question a yes answers: asked only when
@@ -85,20 +100,35 @@ const ADDRESS = /:\/\/|[/\\@]|^\S+\.[a-z]{2,}(?::\d+)?$/i;
 
 /**
  * Whether the User asked for this Company this turn: their yes to Iris's
- * offer of it (`HeldTurn.offer`), or their own words, typed now or the
- * request this turn goes on with, that ask for it (`askedInWords`). Never
- * the model's reading of what they meant: a word for what a Company
- * sells ("my restaurant budget") asks for none.
+ * offer of it (`HeldTurn.offer`); or their own typed words, in a message
+ * the reading says asks something of a Company, name it or ask to
+ * connect it (`Reading.mentions`, a `connect` command), and hold its
+ * full name (`pointsAt` of its whole names: "Lantern Noodle Bar"). The
+ * one consent every way of connecting a Company shares: the routing
+ * question's offer, a typed command and `connect_company`. Never the
+ * model's reading alone, never on a note or a question about the
+ * conversation, and never a word that only begins a name ("lantern", in
+ * a sentence about a festival) or one for what a Company sells ("my
+ * restaurant budget"): that asks for no Company, and none is connected
+ * for it, only offered.
  */
-export function askedFor(turn: HeldTurn, company: Nameable, known: Known) {
-  if (turn.offer && originOf({ url: turn.offer.company }) === originOf(company))
+export function userAskedFor(
+  turn: Pick<HeldTurn, "offer" | "reading" | "written">,
+  company: Nameable,
+): boolean {
+  const origin = originOf(company);
+  if (turn.offer && originOf({ url: turn.offer.company }) === origin)
     return true;
-  return [turn.written, turn.asked, turn.typed].some(
-    (text) =>
-      typeof text === "string" &&
-      !!text.trim() &&
-      askedInWords(text, company, known),
-  );
+  const { reading, written } = turn;
+  if (!reading || written === undefined || asksNothing(reading)) return false;
+  const command = reading.command;
+  const meant =
+    reading.mentions.includes(origin) ||
+    (!!command &&
+      command !== "forget" &&
+      command.verb === "connect" &&
+      command.companies.includes(origin));
+  return meant && pointsAt(written, company, true);
 }
 
 /**
@@ -164,49 +194,15 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     const unasked =
       action === "connect" && "companies" in command
         ? command.companies.find(
-            (c) => !connectionAt(run, c.url) && !askedFor(turn, c, known()),
+            (c) => !connectionAt(run, c.url) && !userAskedFor(turn, c),
           )
         : undefined;
     const result = unasked
-      ? (await requested(unasked))
-        ? offerInstead(unasked)
-        : notOffered(unasked)
+      ? offerInstead(unasked)
       : await carryOutCommand(action, command);
     results.set(key, result);
     return result;
   };
-  /**
-   * Whether the User's message is a request for this Company, which their
-   * words don't ask for: one of the catalog's, that the routing question,
-   * asked of the User's words, says it is for (`topicChoice`).
-   */
-  async function requested(company: Nameable) {
-    const listed = catalog.find((c) => originOf(c) === originOf(company));
-    if (!listed || turn.provider === "demo") return false;
-    const answer = await topicChoice(
-      run,
-      turn.asked,
-      listed,
-      catalog,
-      (question) =>
-        askModel(
-          modelProvider(turn.provider),
-          question,
-          turn.modelConfig,
-          ROUTING_ASK,
-        ),
-      ROUTING_ASK.timeout,
-    );
-    return answer === "offer";
-  }
-  /** What the model is told when the message is no request for the Company. */
-  function notOffered(company: Nameable): Record<string, unknown> {
-    return {
-      done: "not_connected",
-      companies_now: run.connections.map((c) => ({ name: companyName(c) })),
-      note: `Nothing was connected: the user's message doesn't ask for ${company.name}. Don't offer it or ask about it; answer what the user said, and never say it is connected.`,
-    };
-  }
   /**
    * The agent's offer of a Company the model would have connected, with
    * its button: the open question a yes answers (`Asking.connect`), as
@@ -289,15 +285,11 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
           ? {
               note: `Nothing was removed. ${agentName()} asks the user itself, right after your answer, to confirm or keep it; never name a button or control.`,
             }
-          : done.offer
-            ? {
-                note: `Nothing was connected: the name fits none exactly. ${agentName()} asks the user itself, right after your answer, whether they meant the company it names; never name a button or control.`,
-              }
-            : {}),
+          : {}),
     };
   }
   return {
-    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too: nothing is connected, and its result says whether and how to offer it. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
+    description: `Connect a company to this conversation, or remove one, when the user asks for it, in any language and however they word it. Give the company's name, as listed here or as the conversation calls it, never an address. ${offered} Connecting reads the company's public discovery and nothing else, and only for a company the user asked for or agreed to: for any other, call it too: nothing is connected, and its result says how to offer it. Removing only asks the user, who confirms it. A conversation holds at most ${MOST} companies: past that, ${agentName()} asks the user whether to remove the one used least recently. Then tell the user what happened, from the result, in your own words: the result is yours, not any company's, so never quote it as a company's.`,
     schema: {
       type: "object",
       properties: {
@@ -315,6 +307,85 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
       const next = queue.then(() => carryOut(input));
       queue = next.catch(() => {});
       return next;
+    },
+  };
+}
+
+/** The tool's actions, as the agent's own code names them (`AccountVerb`). */
+const ACCOUNT_ACTIONS: Record<string, AccountVerb> = {
+  sign_in: "signin",
+  sign_out: "signout",
+  change_permission: "write",
+  access: "access",
+};
+
+/**
+ * `ask_account`: the model asks the User about a sign-in, a sign-out,
+ * change permission or access at a connected Company, by its name or at
+ * the one there is. Iris asks, with its own question and button, right
+ * after the model's answer; nothing is done until the User answers.
+ */
+export function accountTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
+  const run = turn.conversation;
+  return {
+    description: `Ask the user before signing in, signing out, asking for the permission to make changes, or asking for access at a connected company, when the user asks for one of these, in any language and however they word it. It only asks: ${agentName()} asks the user itself, with its own button, right after your answer, and nothing is signed in or out and no permission changes until they answer. Give the company's name as the conversation calls it, or none for the one there is.`,
+    schema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: Object.keys(ACCOUNT_ACTIONS),
+        },
+        company: { type: "string", maxLength: 120 },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    execute: async (input) => {
+      const { action, company } = (input ?? {}) as {
+        action?: unknown;
+        company?: unknown;
+      };
+      const verb =
+        typeof action === "string" ? ACCOUNT_ACTIONS[action] : undefined;
+      if (!verb || (company !== undefined && typeof company !== "string"))
+        return {
+          asked: false,
+          reason: `Give an action of ${Object.keys(ACCOUNT_ACTIONS).join(", ")}, and the company's name or none.`,
+        };
+      use.used = true;
+      if (use.question)
+        return {
+          asked: false,
+          reason: `${agentName()} already asks the user something after your answer this turn: one question at a time.`,
+        };
+      const connected = run.connections.map((c) => ({
+        ...nameable(c, turn.catalog),
+        item: c,
+      }));
+      const named =
+        typeof company === "string" && company.trim()
+          ? namedBy(company, connected).map((c) => c.item)
+          : [];
+      if (typeof company === "string" && company.trim() && !named.length)
+        return {
+          asked: false,
+          reason: `No connected company goes by that name. Connected: ${run.connections.map(companyName).join(", ") || "none"}.`,
+        };
+      const asked = accountAsk(turn, verb, named);
+      if (!asked.choices.length)
+        return { asked: false, what_happened: asked.text };
+      use.question = {
+        text: asked.text,
+        spoken: asked.spoken ?? spokenText(asked.text, languageOf(run)),
+        choices: asked.choices,
+        ...(asked.about ? { about: asked.about } : {}),
+        accounts: asked.accounts,
+      };
+      return {
+        asked: true,
+        note: `${agentName()} asks the user itself, right after your answer: say in one sentence what it asks, and never name a button or control.`,
+      };
     },
   };
 }

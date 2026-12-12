@@ -3,6 +3,7 @@ import { FlowDiagram } from "./flow-diagram";
 import { SequenceFigure } from "./sequence-figure";
 import { SPEC_URL, SiteBar, SiteFoot, companies, connect } from "./site-chrome";
 import { specLink } from "./spec-ref";
+import { jsonLd, websiteData } from "@/lib/structured-data";
 import "./site.css";
 
 /** From "no agents" to "the agent is you": Poppy is the three steps between. */
@@ -110,6 +111,10 @@ export default function Home() {
         Skip to content
       </a>
       <SiteBar />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLd(websiteData()) }}
+      />
 
       <main id="main">
         <section className="hero" aria-labelledby="hero-title">

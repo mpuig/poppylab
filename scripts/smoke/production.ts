@@ -410,6 +410,15 @@ class Visitor {
       provider: "demo",
     });
   }
+
+  /** One of Iris's buttons, pressed: its answer, in place of a message. */
+  press(t: Timer, answer: Record<string, unknown>) {
+    return this.post(t, "/api/chat", {
+      answer,
+      companies: true,
+      provider: "demo",
+    });
+  }
 }
 
 /** Fails unless the answer is a demo answer from `company`, not an error. */
@@ -477,17 +486,21 @@ async function checkPlayground() {
     return;
   }
   const two = new Visitor();
+  // Each connected with the catalog's button for it: demo mode reads no
+  // typed words, so a typed "connect with" is no command there.
   const connected = await check(
-    "Two Companies: “connect with Harborline and Lantern”",
+    "Two Companies: Harborline and Lantern, each by its connect button",
     async (t) => {
-      const { status, body } = await two.chat(
-        t,
-        "connect with Harborline and Lantern",
-      );
-      if (status !== 200 || body.error)
-        throw new Error(`Answered ${status}: ${body.error ?? "no answer"}`);
-      if (!two.conversation) throw new Error("No conversation was started");
-      const origins = body.connections?.map((c) => c.origin) ?? [];
+      let origins: string[] = [];
+      for (const company of [harborline, lantern]) {
+        const { status, body } = await two.press(t, {
+          connect: company.origin,
+        });
+        if (status !== 200 || body.error)
+          throw new Error(`Answered ${status}: ${body.error ?? "no answer"}`);
+        if (!two.conversation) throw new Error("No conversation was started");
+        origins = body.connections?.map((c) => c.origin) ?? [];
+      }
       for (const company of [harborline, lantern])
         if (!origins.includes(company.origin))
           throw new Error(`${company.name} wasn't connected`);

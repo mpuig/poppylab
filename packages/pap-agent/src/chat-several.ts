@@ -26,6 +26,7 @@ import { askAfter } from "./chat-answers";
 import { answerWithState, before, freshProposals } from "./chat-decisions";
 import {
   answerLanguage,
+  companyTools,
   readingOf,
   companiesNow,
   turnAddressed,
@@ -88,6 +89,9 @@ export async function severalTurn(
       throw error;
     }
     part.connection.offered = offeredTools(part.tools);
+    // A note, or a question about the conversation, is offered only the
+    // tools that read (`companyTools`).
+    part.tools = companyTools(turn, part.tools);
   }
   conversation.calls++;
   const calls: Call[] = [];

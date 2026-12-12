@@ -37,7 +37,6 @@
  * It also says which messages need no model (`withoutModel`).
  */
 import { hasNeed, takeNeed } from "./account-needs";
-import { accountCommand } from "./account-command";
 import type { ProposalRef } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
 import {
@@ -47,9 +46,8 @@ import {
   readingOf,
   type HeldTurn,
 } from "./chat-turn";
-import { pointsAt, type Nameable } from "./company-names";
+import { pointsAt } from "./company-names";
 import { choice } from "./company-commands";
-import { connectCommand } from "./connect-command";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
@@ -65,7 +63,6 @@ import {
   type Option,
 } from "./message-reading";
 import type { Connection, Operation, Run } from "./runtime";
-import { pointsBack } from "./routing";
 import { spokenText } from "./spoken";
 import { recordAsked, recordOwn } from "./transcript";
 import type { Caller, Reply } from "./web";
@@ -97,7 +94,7 @@ import {
   type Asking,
   type Question,
 } from "./chat-questions";
-import { accountWords, openSignIn, signOut } from "./chat-sign-in";
+import { openSignIn, signOut, type AccountVerb } from "./chat-sign-in";
 
 /**
  * What the agent asks once a turn has answered, if anything waits for the
@@ -323,35 +320,25 @@ export async function answerQuestion(
     const answered = await answerOpen(turn, request, asked, caller, said);
     if (answered) return answered.answered;
   }
-  // "sign out of Harborline", "request change permission", "dame acceso":
-  // one of the agent's own commands, typed.
-  if (body.companies === true) {
-    const command = accountCommand(
-      written,
-      run.connections.map((c) => nameable(c, turn.catalog)),
-    );
-    if (command) await readingOf(turn);
-    // "request change permission" while the agent asks for just that, at
-    // that Company: an answer to its question, as its button is.
-    if (
-      command &&
-      open &&
-      "signin" in open &&
-      command.verb !== "signout" &&
-      command.named.every(
-        (n) => originOf(n) === originOf({ url: open.signin.company }),
-      )
+  // A sign-in, change permission or access, as the reading found the
+  // words, while the agent asks for a sign-in at that Company: an answer
+  // to its question, as its button is. Any other of the agent's commands
+  // is asked about where the Company is chosen (`chooseCompany`).
+  const command = asked && reads ? accountCommandOf(turn) : undefined;
+  if (
+    body.companies === true &&
+    command &&
+    command.verb !== "signout" &&
+    open &&
+    "signin" in open &&
+    command.named.every(
+      (c) => originOf(c) === originOf({ url: open.signin.company }),
     )
-      return openSignIn(turn, caller, open.signin, said);
-    if (command) {
-      dropResume(run, open);
-      return accountWords(turn, command, said);
-    }
-  }
+  )
+    return openSignIn(turn, caller, open.signin, said);
   // No model reads the words (demo mode): a question is answered by its
-  // buttons, shown again. One of the demo's examples, or of the agent's
-  // own commands, goes on as one.
-  if (asked && !reads && !commandOrExample(turn, request)) {
+  // buttons, shown again. One of the demo's examples goes on as one.
+  if (asked && !reads && !demoExamplesFor(written).length) {
     const again = askAgain(turn, asked, said, (choices) =>
       choices.length ? say(languageOf(run), "typedInDemo") : undefined,
     );
@@ -370,19 +357,41 @@ export async function answerQuestion(
   return undefined;
 }
 
-/** Whether typed words are one of the demo's examples, or of the agent's commands. */
-function commandOrExample(turn: HeldTurn, request: ChatRequest) {
-  const { written, body } = request;
-  if (demoExamplesFor(written).length) return true;
-  if (body.companies !== true) return false;
-  const connected = turn.conversation.connections.map((c) =>
-    nameable(c, turn.catalog),
-  );
-  return (
-    !!accountCommand(written, connected) ||
-    !!connectCommand(written, { connected, catalog: turn.catalog })
-  );
+/**
+ * One of the agent's account commands the reading found in the User's
+ * own typed words (sign in, sign out, change permission, access), with
+ * the connected Companies it is about; nothing for any other message, or
+ * for a request that waited and that this message only goes on with.
+ */
+export function accountCommandOf(
+  turn: HeldTurn,
+): { verb: AccountVerb; named: Connection[] } | undefined {
+  const command = turn.reading?.command;
+  if (
+    !command ||
+    command === "forget" ||
+    turn.written === undefined ||
+    turn.asked !== turn.message
+  )
+    return undefined;
+  const verb = ACCOUNT_VERBS[command.verb as keyof typeof ACCOUNT_VERBS];
+  if (!verb) return undefined;
+  const run = turn.conversation;
+  return {
+    verb,
+    named: command.companies.flatMap(
+      (origin) => connectionAt(run, origin) ?? [],
+    ),
+  };
 }
+
+/** The reading's account commands, as the agent's own code names them. */
+const ACCOUNT_VERBS = {
+  sign_in: "signin",
+  sign_out: "signout",
+  change_permission: "write",
+  access: "access",
+} as const satisfies Record<string, AccountVerb>;
 
 /**
  * What the reading decides before the turn asks anything of a Company or
@@ -924,7 +933,7 @@ function askTogetherAgain(
   const also = open.also.flatMap((origin) => connectionAt(run, origin) ?? []);
   const waiting = run.waiting;
   if (!at || !also.length || !waiting) return undefined;
-  if (!goesOnTogether(run, open, written, catalog)) return undefined;
+  if (!goesOnTogether(turn, open, written)) return undefined;
   const words = say(languageOf(run), "lookThereTooFor", {
     names: also.map(companyName),
   });
@@ -942,17 +951,17 @@ function askTogetherAgain(
 
 /**
  * Whether a reply to "Shall I look at Harborline Bank as well?" only goes
- * on from the request that waits (`pointsBack`): a few words that point
- * back at it, and name no Company but the ones the question offered. "¿y
- * en Lantern?" names another, connected or the catalog's: a new request.
+ * on from the request that waits, as the reading found it (`follows_on`),
+ * and names no Company but the ones the question offered: one that names
+ * another, connected or the catalog's, is a new request.
  */
 function goesOnTogether(
-  run: Run,
+  turn: HeldTurn,
   open: Extract<Asking, { together: unknown }>["together"],
   written: string,
-  catalog: readonly Nameable[],
 ) {
-  if (!run.waiting || !pointsBack(written)) return false;
+  const { conversation: run, catalog } = turn;
+  if (!run.waiting || !turn.reading?.follows_on) return false;
   const offered = new Set(
     [open.at, ...open.also].map((url) => originOf({ url })),
   );

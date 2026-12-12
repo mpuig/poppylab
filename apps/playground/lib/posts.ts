@@ -7,9 +7,10 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { renderMarkdown } from "./learn";
+import { marked, type Tokens } from "marked";
+import { publicImage, publicImageSize, renderMarkdown } from "./learn";
 import { POSTS_DIR, POST_FILE as FILE, postFiles } from "./post-files";
-import { absolute } from "./site";
+import { absolute, type PageImage } from "./site";
 
 export { POSTS_DIR };
 
@@ -140,9 +141,34 @@ export function loadPosts(dir = POSTS_DIR): Post[] {
   return posts;
 }
 
-/** A post's HTML, from the same renderer as Learn's pages. */
+/**
+ * A post's HTML, from the same renderer as Learn's pages. Its first image
+ * opens the post, so it loads at once rather than lazily.
+ */
 export function renderPost(post: Post) {
-  return renderMarkdown(post.body.replace(/^\s*# .+\n/, ""), FROM_LEARN).html;
+  return renderMarkdown(post.body.replace(/^\s*# .+\n/, ""), FROM_LEARN, {
+    eagerFirstImage: true,
+  }).html;
+}
+
+/** The kinds of image a shared link shows; a drawing (SVG) is not one. */
+const RASTER = /\.(png|webp|jpe?g)$/i;
+
+/**
+ * The image a shared link to the post shows: its first figure, with its
+ * size and alt text, when that figure is a picture a link preview can show.
+ * A post that opens with a drawing, or has no image, has none of its own.
+ */
+export function postImage(post: Post): PageImage | undefined {
+  let first: Tokens.Image | undefined;
+  marked.walkTokens(marked.lexer(post.body), (token) => {
+    if (!first && token.type === "image") first = token as Tokens.Image;
+  });
+  if (!first) return undefined;
+  const { file, src } = publicImage(first.href, FROM_LEARN);
+  if (!RASTER.test(file)) return undefined;
+  const size = publicImageSize(file);
+  return { url: src, ...(size ?? {}), alt: first.text };
 }
 
 /** "27 November 2026", the same for every reader. */

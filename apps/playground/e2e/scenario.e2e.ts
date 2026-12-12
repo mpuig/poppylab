@@ -1,10 +1,10 @@
 /**
  * One long conversation in the playground, in Spanish, as a person has it:
  *
- * 1. Fernwick: a question connects it; sign in as Elena, read only, then
+ * 1. Fernwick: a question with its full name connects it; sign in as Elena, read only, then
  *    give change permission from the guide's suggestion; ask for the plan
  *    switch; approve it by typing "sí".
- * 2. Lantern: a question connects it and is asked there; sign in read
+ * 2. Lantern: a question with its full name connects it and is asked there; sign in read
  *    only; ask for an order change that needs change permission; give it
  *    from Iris's question; go on with "sí"; approve on the card, from the
  *    keyboard.
@@ -170,11 +170,11 @@ test("one long conversation keeps everything where it arose", async ({
 
   // 1. Fernwick ---------------------------------------------------------
   const fernwick: string[] = [];
-  await send(page, "¿Qué tarifas tiene Fernwick?");
+  await send(page, "¿Qué tarifas tiene Fernwick Power & Light?");
   // Iris connects it and says so, then answers, with its agent's own words
   // folded under the answer; the guide's sign-in follows.
   fernwick.push(
-    "you: ¿Qué tarifas tiene Fernwick?",
+    "you: ¿Qué tarifas tiene Fernwick Power & Light?",
     "iris",
     "iris",
     "company folded",
@@ -234,13 +234,13 @@ test("one long conversation keeps everything where it arose", async ({
 
   // 2. Lantern ----------------------------------------------------------
   const lantern: string[] = [];
-  await send(page, "¿Qué hay en el menú de Lantern?");
+  await send(page, "¿Qué hay en el menú de Lantern Noodle Bar?");
   // With Fernwick connected, Iris connects Lantern, says so, and asks the
   // question there: Iris answers, its agent's words folded under it. This
   // turn, shown signed out at Lantern while Fernwick is signed in, has to
   // stay where it is through the sign-in that follows.
   lantern.push(
-    "you: ¿Qué hay en el menú de Lantern?",
+    "you: ¿Qué hay en el menú de Lantern Noodle Bar?",
     "iris",
     "iris",
     "company folded",

@@ -2,7 +2,9 @@ import { askModel } from "@poppy-lab/llm-adapters/server";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
 import { severalTurn } from "./chat-several";
-import { readFirst } from "./chat-answers";
+import { accountCommandOf, readFirst } from "./chat-answers";
+import { accountWords } from "./chat-sign-in";
+import { userAskedFor } from "./companies-tool";
 import {
   dropRequest,
   holdRequest,
@@ -23,7 +25,7 @@ import {
   type Answer,
   type Performed,
 } from "./company-commands";
-import { connectCommand, type ConnectCommand } from "./connect-command";
+import { namePool, typedAddress, type ConnectCommand } from "./connect-command";
 import {
   companyName as nameOf,
   connectionAt,
@@ -32,6 +34,7 @@ import {
   originOf,
 } from "./connections";
 import type { Nameable } from "./company-names";
+import { asksNothing } from "./message-reading";
 import { demoGuided } from "./chat-demo";
 import { demoExamplesFor } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
@@ -59,7 +62,6 @@ export async function chooseCompany(
 ): Promise<Reply | undefined> {
   const { scope, conversation: run, catalog, provider, message } = turn;
   const { body, direct, pressed } = request;
-  const { trace, did } = scope;
   const own = (text: string, choices?: Parameters<typeof ownAnswer>[2]) =>
     ownAnswer(turn, text, choices);
   const hint = body.company ?? body.url;
@@ -118,9 +120,6 @@ export async function chooseCompany(
     recordOwn(run, undefined, message, words, false);
     return own(words);
   }
-  // The User's own words can connect a Company or remove one. They are
-  // read here, before any model or rule of the demo, and nothing else
-  // is ever read for it: not Company content, not a model's answer.
   // What the User answers about a removal: a button, by origin, or their
   // words while Iris's question is open, as the reading found them
   // (`chat-answers.ts`, which answered the agent's other questions too).
@@ -170,8 +169,8 @@ export async function chooseCompany(
     !!removing &&
     !swapping &&
     answers(removing, decided.remove);
-  // A button's answer is carried out as the same request typed in
-  // words only ever meant for it, with the Companies it names.
+  // A button's answer, or the User's answer to Iris's question about a
+  // removal, is carried out with the Companies it names.
   const command: ConnectCommand | undefined =
     decided && "swap" in decided
       ? undefined
@@ -193,35 +192,11 @@ export async function chooseCompany(
               companies: companiesAt(run, decided.remove),
               rest: (confirmed && removing?.rest) || "",
             }
-        : body.companies === true
-          ? connectCommand(message, {
-              connected: run.connections.map((c) => nameable(c, catalog)),
-              catalog,
-            })
-          : undefined;
-  if (!pressed && command) await readingOf(turn);
+        : undefined;
   // What Iris did about the Companies, said as its own line. When the
   // message asks for something else as well, the turn carries on with
   // that, and the line is shown first.
-  const performed = (done: Performed) => {
-    if (done.ask) run.removing = done.ask;
-    if (done.offer) run.asking = { connect: done.offer };
-    trace.push(...done.trace);
-    Object.assign(did, {
-      changed: done.changed,
-      ...(done.left ? { left: done.left } : {}),
-      kept: trace.length,
-    });
-    recordOwn(run, done.about, message, done.say, done.told);
-    boundHistory(run);
-    if (!done.rest) return own(done.say, done.choices);
-    // After the line about the free model, when the turn has one.
-    did.before = did.before ? `${did.before} ${done.say}` : done.say;
-    turn.asked = done.rest;
-    turn.typed = null;
-    scope.connection = done.at;
-    return undefined;
-  };
+  const performed = (done: Performed) => performedFor(turn, done);
   if (turn.offer) {
     // Yes to Iris's question whether a Company is the one meant: one that
     // is connected already is asked the request, or its name.
@@ -414,7 +389,13 @@ export async function chooseCompany(
       ),
     );
   }
-  const route = await turnConnection(run, asked, chose, {
+  // With one Company connected, its discovery and Session start now,
+  // while the routing question is asked (`HeldTurn.prepare`): its answer
+  // only decides whether to offer another, or to go elsewhere.
+  if (run.connections.length === 1) turn.prepare?.(run.connections[0]!);
+  // The routing question, asked now: the reading of the User's words runs
+  // alongside it, and is waited for only where it decides something.
+  const routing = turnConnection(run, asked, chose, {
     // Only a page that shows several Companies can show another.
     ...(body.companies === true ? { catalog } : {}),
     ask: (question) =>
@@ -424,7 +405,20 @@ export async function chooseCompany(
         turn.modelConfig,
         ROUTING_ASK,
       ),
+    reading: () => readingOf(turn),
   });
+  const route = await routing;
+  // One of the agent's own commands, as the reading found it in the
+  // User's typed words (`typedCommands`). For a Company chosen, the turn
+  // reads it once the Company's discovery has started (`chat.ts`), so the
+  // two overlap; for anything else, here, before Iris answers or asks.
+  if (body.companies === true && turn.read) {
+    if ("connection" in route) turn.commands = true;
+    else {
+      const commanded = await typedCommands(turn);
+      if (commanded || scope.connection) return commanded;
+    }
+  }
   // What the reading decides, which ran while the routing question did:
   // a forget or a thanks, before Iris answers or asks anything here. A
   // Company chosen goes on, and the turn decides it there (`chat.ts`).
@@ -433,74 +427,38 @@ export async function chooseCompany(
   // About no Company (a greeting, a note to keep, a request to forget):
   // the model answers with Iris's own tools, before any "which Company?".
   if ("none" in route) return await ownTurn(turn);
-  if ("connect" in route) {
-    // A request clearly for one of the catalog's Companies, which isn't
-    // connected: Iris connects it, as "connect with" it does, and
-    // asks the request there. At as many Companies as a conversation
-    // works with, it asks whether to remove the one used least recently
-    // to make room, and the request waits with the question.
-    scope.stage = "connect";
-    // A message that was its name alone asks nothing more of it.
-    return performed(
-      await connectFor(
-        run,
-        route.connect,
-        route.alone ? "" : asked,
-        [...allowedLocalOrigins()],
-        catalog,
-      ),
-    );
-  }
   if ("offer" in route) {
-    // A Company looks like the one: Iris asks once whether it is, and the
-    // request waits with the question. A name typed with a typo asks
-    // nothing more of it. One that is connected is asked by its button
-    // (`company`), any other connected by "connect".
-    const goOn = route.why !== "typo";
-    const words =
-      route.why === "typo"
-        ? say(languageOf(run), "didYouMean", { name: route.offer.name })
-        : route.why === "slip"
-          ? say(languageOf(run), "didYouMeanConnect", {
-              name: route.offer.name,
-            })
-          : say(languageOf(run), "offerConnect", {
-              name: route.offer.name,
-              goOn,
-            });
-    const origin = originOf(route.offer);
-    const already = connectionAt(run, origin);
+    // One of the catalog's that isn't connected looks like the one. The
+    // User's own words for it, its exact name in a request the reading
+    // says is about it, connect it, as "connect with" it does, and the
+    // request is asked there. Otherwise Iris asks once whether to, and
+    // the request waits with the question. A message that was its name
+    // alone asks nothing more of it.
+    await readingOf(turn);
+    const company = route.offer;
+    const rest = route.alone ? "" : asked;
+    if (userAskedFor(turn, company)) {
+      scope.stage = "connect";
+      return performed(
+        await connectFor(
+          run,
+          company,
+          rest,
+          [...allowedLocalOrigins()],
+          catalog,
+        ),
+      );
+    }
+    const words = say(languageOf(run), "offerConnect", {
+      name: company.name,
+      goOn: !!rest,
+    });
     run.asking = {
-      connect: {
-        company: route.offer.url,
-        name: route.offer.name,
-        asked: goOn ? asked : "",
-      },
+      connect: { company: company.url, name: company.name, asked: rest },
     };
-    if (already) holdRequest(run, nameOf(already), false);
     recordOwn(run, undefined, asked, words, words, typed !== null);
     boundHistory(run);
-    return own(words, [
-      choice(run, already ? { company: origin } : { connect: origin }, catalog),
-    ]);
-  }
-  if ("suggest" in route) {
-    // The model chose one Company, and words of the request only others
-    // publish: Iris asks once whether to look there too, and the request
-    // waits. Nothing is sent anywhere until the User answers.
-    const { at, also } = route.suggest;
-    const words = say(languageOf(run), "lookThereToo", {
-      names: also.map(nameOf),
-    });
-    const all = [...also, at].map(originOf);
-    holdRequest(run, asked, typedBy(turn, asked));
-    run.asking = { together: { at: originOf(at), also: also.map(originOf) } };
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    boundHistory(run);
-    return own(words, [
-      choice(run, { together: all }, catalog),
-      choice(run, { company: originOf(at) }, catalog),
-    ]);
+    return own(words, [choice(run, { connect: originOf(company) }, catalog)]);
   }
   if (!run.connections.length) {
     const words = say(languageOf(run), "noCompanyToAsk", {
@@ -557,4 +515,128 @@ export async function chooseCompany(
   if (route.fallback) scope.fallback = true;
   turn.also = route.also ?? [];
   return undefined;
+}
+
+/**
+ * What Iris did about the conversation's Companies, said as its own line.
+ * When the message asks for something else as well, the turn carries on
+ * with that, at the Company it settled (`scope.connection`), and the line
+ * is shown first: no reply then.
+ */
+function performedFor(turn: HeldTurn, done: Performed): Reply | undefined {
+  const { conversation: run, scope, message } = turn;
+  const { trace, did } = scope;
+  if (done.ask) run.removing = done.ask;
+  if (done.offer) run.asking = { connect: done.offer };
+  trace.push(...done.trace);
+  Object.assign(did, {
+    changed: done.changed,
+    ...(done.left ? { left: done.left } : {}),
+    kept: trace.length,
+  });
+  recordOwn(run, done.about, message, done.say, done.told);
+  boundHistory(run);
+  if (!done.rest) return ownAnswer(turn, done.say, done.choices);
+  // After the line about the free model, when the turn has one.
+  did.before = did.before ? `${did.before} ${done.say}` : done.say;
+  turn.asked = done.rest;
+  turn.typed = null;
+  scope.connection = done.at;
+  return undefined;
+}
+
+/**
+ * One of the agent's own commands, as the reading found it in the User's
+ * typed words, carried out with its guardrails: a sign-in, a sign-out,
+ * change permission or access is only ever asked about (`accountWords`);
+ * a removal too; a Company to connect is connected only by the User's own
+ * words for it, its exact name or an address they typed, and offered
+ * otherwise (`companyCommand`). Iris's answer, or none: no command, or one
+ * whose rest goes on at the Company it set (`scope.connection`).
+ */
+export async function typedCommands(
+  turn: HeldTurn,
+): Promise<Reply | undefined> {
+  await readingOf(turn);
+  const account = accountCommandOf(turn);
+  if (account)
+    return accountWords(turn, account.verb, account.named, turn.message).reply;
+  const command = companyCommand(turn);
+  if (!command) return undefined;
+  turn.scope.stage = "connect";
+  return performedFor(
+    turn,
+    await performCommand(turn.conversation, command, turn.catalog, [
+      ...allowedLocalOrigins(),
+    ]),
+  );
+}
+
+/**
+ * A request to connect or remove Companies, as the reading found it in
+ * the User's own typed words, carried out by the agent's code with its
+ * guardrails: a removal is never `sure`, so Iris only asks; a Company is
+ * connected only on the User's consent: its full name in their message
+ * (`userAskedFor`) or an address they typed (`typedAddress`), never on a
+ * note or a question about the conversation, and any other
+ * the reading says they meant is offered, with the rest of the message
+ * waiting on the answer. Nothing for any other message, or for a request
+ * that waited and that this message only goes on with.
+ */
+function companyCommand(turn: HeldTurn): ConnectCommand | undefined {
+  const { conversation: run, catalog, reading, written } = turn;
+  const command = reading?.command;
+  if (
+    !command ||
+    command === "forget" ||
+    written === undefined ||
+    turn.asked !== turn.message ||
+    (command.verb !== "connect" && command.verb !== "remove")
+  )
+    return undefined;
+  const rest = reading.besides ?? "";
+  const named = command.companies.flatMap((origin): Nameable[] => {
+    const at = connectionAt(run, origin);
+    if (at) return [nameable(at, catalog)];
+    const listed = catalog.find((c) => originOf(c) === origin);
+    return listed ? [listed] : [];
+  });
+  if (command.verb === "remove")
+    return named.length
+      ? { verb: "remove", sure: false, companies: named, rest }
+      : { verb: "remove", sure: false, unknown: "" };
+  // A note, or a question about the conversation, never connects a
+  // Company, whatever command the reading found in it: the turn goes on
+  // as the message it is.
+  if (asksNothing(reading)) return undefined;
+  // An address the User typed: connected as the page's field for an
+  // address connects it, by discovery. One of the Companies known goes
+  // by its own name.
+  const typed = command.address ? typedAddress(command.address) : undefined;
+  const at =
+    typed &&
+    (namePool({
+      connected: run.connections.map((c) => nameable(c, catalog)),
+      catalog,
+    }).find((c) => originOf(c) === originOf(typed)) ??
+      typed);
+  // Connected one by one only on the User's consent (`userAskedFor`):
+  // its full name in their words.
+  const exact = named.filter(
+    (c) => !!connectionAt(run, c.url) || userAskedFor(turn, c),
+  );
+  const unsure = named.filter((c) => !exact.includes(c));
+  const companies = [
+    ...exact,
+    ...(at && !exact.some((c) => originOf(c) === originOf(at)) ? [at] : []),
+  ];
+  if (!companies.length && !unsure.length)
+    return { verb: "connect", sure: true, unknown: "" };
+  return {
+    verb: "connect",
+    sure: true,
+    companies,
+    rest,
+    ...(unsure[0] ? { offer: unsure[0] } : {}),
+  };
 }

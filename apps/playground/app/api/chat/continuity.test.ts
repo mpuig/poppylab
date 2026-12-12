@@ -686,7 +686,15 @@ describe("a question about how a change ended", () => {
           company: "Lantern Noodle Bar",
         },
       ],
-      companies: [{ name: "Lantern Noodle Bar" }],
+      // The connected Company, then the catalog's others, by the catalog's
+      // names and the agent's own ids.
+      companies: [
+        { id: "company_1", name: "Lantern Noodle Bar", connected: true },
+        { id: "company_2", name: "Juniper Market", connected: false },
+        { id: "company_3", name: "Harborline Bank", connected: false },
+        { id: "company_4", name: "Northwind Air", connected: false },
+        { id: "company_5", name: "Fernwick Power & Light", connected: false },
+      ],
       outcomes: [
         {
           id: "change_1",
@@ -1016,21 +1024,39 @@ describe("a question about how a change ended", () => {
 });
 
 describe("a reply to Iris asking whether to look at another Company too", () => {
-  const message =
-    "mira cuánto debo de luz y si me llega con la corriente. solo consulta, no pagues nada";
-  /** The model chose the bill's Company alone; the bank's words are in it. */
+  const message = "placeholder request about the bill and the account";
+  /**
+   * Iris asked whether to look at the bank too, for the request that
+   * waits, which the model put at the bill's Company alone: the question
+   * open, as an earlier turn left it.
+   */
   async function asked(...more: string[]) {
     const run = await conversation(power, bank, ...more);
-    run.connections[0]!.company!.document.apis![0]!.description =
-      "Electricity bills, usage and meter readings";
-    run.connections[1]!.company!.document.apis![0]!.description =
-      "Accounts, balances, checking and savings, transfers and bill payments";
+    run.waiting = message;
+    run.waitingTyped = true;
+    run.asking = { together: { at: power, also: [bank] } };
+    run.transcript = [
+      { role: "user", content: message },
+      {
+        role: "assistant",
+        content: "¿Miro también en Harborline Bank?",
+        choices: [
+          {
+            label: "Mirar en Harborline Bank y Fernwick Power & Light",
+            answer: { together: [bank, power] },
+          },
+          { label: "Fernwick Power & Light", answer: { company: power } },
+        ],
+      },
+    ];
     await seedRun("c".repeat(43), id, run);
-    choose.mockResolvedValue(power);
-    const question = await say(message);
-    expect(question.answer.text).toBe("¿Miro también en Harborline Bank?");
     return run;
   }
+  /** The reading of the next message: it only goes on from the request. */
+  const goesOn = () =>
+    read.mockImplementationOnce(async () =>
+      readingAnswer({ language: "es", follows_on: true }),
+    );
   const sentTo = (origin: string) =>
     transport.mock.calls.filter(
       ([url]) => new URL(url).origin === origin && /\/api\//.test(url),
@@ -1039,7 +1065,8 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
   it("asks again, briefly, when the reply needs what it offered, and never becomes a turn at one", async () => {
     await asked();
     transport.mockClear();
-    const reply = await say("cuanto me sobraria exacto?");
+    goesOn();
+    const reply = await say("placeholder follow-on words");
     expect(reply.answer).toMatchObject({
       mode: "own",
       text: "Para eso tengo que mirar también en Harborline Bank. ¿Lo hago?",
@@ -1061,7 +1088,7 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
       "Fernwick Power & Light",
     ]);
     expect(given().turns.at(-1)!.content).toBe(
-      `${message}\ncuanto me sobraria exacto?`,
+      `${message}\nplaceholder follow-on words`,
     );
   });
 
@@ -1069,7 +1096,8 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
     await asked();
     choose.mockResolvedValue(bank);
     model.mockResolvedValueOnce("Tienes 12.345,00 USD.");
-    const other = await say("¿cuál es mi saldo de ahorros?");
+    // The reading says nothing goes on: a new request.
+    const other = await say("placeholder new request");
     expect(other.answer.mode).not.toBe("own");
   });
 
@@ -1082,29 +1110,36 @@ describe("a reply to Iris asking whether to look at another Company too", () => 
       await asked(...more);
       choose.mockResolvedValue(food);
       model.mockResolvedValue("Hay ramen.");
-      const other = await say("¿y en Lantern?");
+      // Though the reading says it goes on, it names Lantern exactly.
+      goesOn();
+      const other = await say("placeholder follow-on words at Lantern");
       expect(other.answer.text).not.toMatch(/^Para eso tengo que mirar/);
       expect(other.answer.text).not.toBe("¿Miro también en Harborline Bank?");
     },
   );
 });
 
-describe("a connect command typed with slips", () => {
-  it("asks whether to connect the Company it is a guess of, and a yes connects it", async () => {
+describe("a misspelt name, which the routing question matches", () => {
+  it("offers the Company it says, and a yes connects it and goes on with the request", async () => {
     const run = await conversation();
-    const asked = await say("conectate cn fernwik");
+    // The routing model, which sees the catalog's names, answers with
+    // Fernwick for a name with a letter missing: no code reads the typo.
+    choose.mockResolvedValue(JSON.stringify({ companies: [power] }));
+    const asked = await say("placeholder words fernwik");
     expect(asked.answer).toMatchObject({
       mode: "own",
-      text: "¿Quieres que conecte Fernwick Power & Light?",
+      text: "Parece una gestión de Fernwick Power & Light. ¿La conecto y sigo con tu petición?",
       choices: [{ answer: { connect: power } }],
     });
     expect(run.connections).toEqual([]);
     expect(discover).not.toHaveBeenCalled();
     answers("connect");
+    model.mockResolvedValueOnce("Tu factura es de 183,78 USD.");
     const yes = await say("sí");
-    expect(yes.answer.text).toMatch(/^He conectado Fernwick Power & Light\./);
-    expect(model).not.toHaveBeenCalled();
-    expect(choose).not.toHaveBeenCalled();
+    expect(yes.answer.before).toMatch(/^He conectado Fernwick Power & Light\./);
+    expect(discover).toHaveBeenCalledWith(power, expect.anything());
+    // The request that waited is asked there, not the yes.
+    expect(given().turns.at(-1)!.content).toBe("placeholder words fernwik");
   });
 });
 
@@ -1129,11 +1164,18 @@ describe("a follow-up to a task across two Companies", () => {
     ]);
     return run;
   }
+  /** A message the reading says only goes on from the last answer. */
+  const followOn = () => {
+    read.mockImplementationOnce(async () =>
+      readingAnswer({ language: "es", follows_on: true }),
+    );
+    return say("placeholder follow-on words");
+  };
 
   it("goes on with both, with what the last turn found, though the model choosing is unsure", async () => {
     await readTogether();
     model.mockResolvedValueOnce("Te sobrarían 12.161,22 USD.");
-    const next = await say("cuanto me sobraria exacto?");
+    const next = await followOn();
     expect(next.answer.mode).not.toBe("own");
     expect(next.answer.using.map((c: { name: string }) => c.name)).toEqual([
       "Fernwick Power & Light",
@@ -1191,7 +1233,7 @@ describe("a follow-up to a task across two Companies", () => {
         return `Te sobrarían ${sum.result.replace(".", ",")} USD.`;
       }),
     );
-    const next = await say("cuanto me sobraria exacto?");
+    const next = await followOn();
     expect(instruction).toEqual({
       instruction: expect.stringMatching(
         /^\(The agent's check, not the user's words: your answer states 12\.164,22 USD, which no message, tool result or calculation of this turn holds\. Work out every amount you derive with calculate/,
@@ -1210,7 +1252,7 @@ describe("a follow-up to a task across two Companies", () => {
     model.mockImplementationOnce(
       inItsHead(async () => "Te sobrarían 12.164,22 USD."),
     );
-    const next = await say("cuanto me sobraria exacto?");
+    const next = await followOn();
     expect(next.answer.text).toBe(
       "No he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
     );
@@ -1218,7 +1260,7 @@ describe("a follow-up to a task across two Companies", () => {
     // line after it.
     await readTogether();
     model.mockImplementationOnce(inItsHead());
-    const plain = await say("cuanto me sobraria exacto?");
+    const plain = await followOn();
     expect(plain.answer.text).toBe(
       "La factura es de 183,78 USD. Te alcanza de sobra.\n\nNo he podido calcular una de las cifras con seguridad, así que la he dejado fuera. Pídemelo de nuevo y la calcularé.",
     );
@@ -1259,9 +1301,13 @@ describe("a follow-up to a task across two Companies", () => {
     model.mockResolvedValue("Hay ramen.");
     const menu = await say("y el menú?");
     expect(menu.answer).not.toHaveProperty("using");
-    // Nor a third added to them when the model puts it at Lantern.
+    // Nor a third added to them when the model puts it at Lantern, though
+    // the reading says the message goes on from the last answer.
     await readTogether();
     choose.mockResolvedValueOnce(food);
+    read.mockImplementationOnce(async () =>
+      readingAnswer({ language: "es", follows_on: true }),
+    );
     const there = await say("y el menú?");
     expect(there.answer).not.toHaveProperty("using");
     expect(there.answer.from.name).toBe("Lantern Noodle Bar");
@@ -1408,9 +1454,12 @@ describe("how many calls of the model a turn makes, and when", () => {
     };
   };
 
-  // Before this change, as the code was: the outcome question ran only with
-  // a change listed and no question open; nothing read a message that the
-  // agent's code answers. Now the reading reads every typed message once.
+  // Before the reading, as the code was: the outcome question ran only
+  // with a change listed and no question open; nothing read a message
+  // that the agent's code answers. Now the reading reads every typed
+  // message once, and the routing question runs whenever there is a
+  // choice to make: with one Company too, while the catalog has others
+  // it could offer.
   it.each([
     {
       turn: "one Company, no change listed",
@@ -1418,7 +1467,7 @@ describe("how many calls of the model a turn makes, and when", () => {
       setUp: () => {},
       message: "placeholder question",
       before: { asks: 0, routes: 0, turns: 1 },
-      after: { reads: 1, routes: 0, turns: 1 },
+      after: { reads: 1, routes: 1, turns: 1 },
     },
     {
       turn: "several Companies, no change listed",
@@ -1435,7 +1484,7 @@ describe("how many calls of the model a turn makes, and when", () => {
       setUp: waits,
       message: "placeholder question",
       before: { asks: 1, routes: 0, turns: 1 },
-      after: { reads: 1, routes: 0, turns: 1 },
+      after: { reads: 1, routes: 1, turns: 1 },
     },
     {
       turn: "answered by the agent's code, no question open",
