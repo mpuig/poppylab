@@ -165,4 +165,57 @@ describe("voice-demo server", () => {
       sources: [{ title: "XRates", url: "https://xrates.example/eur-usd" }],
     });
   });
+
+  it("reads public HTTPS webpages and blocks private URLs at /api/web-read", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          "<html><head><title>News Story</title></head><body><script>bad()</script><article><p>This is a full news article paragraph with real details.</p></article></body></html>",
+          { status: 200, headers: { "content-type": "text/html" } },
+        ),
+    );
+
+    const app = createApp({ fetchImpl: fetchMock as unknown as typeof fetch });
+
+    const blocked = await app.request("/api/web-read", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "http://127.0.0.1:3000/secret" }),
+    });
+    expect(blocked.status).toBe(400);
+
+    const ok = await app.request("/api/web-read", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://news.example/story" }),
+    });
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { title: string; excerpt: string };
+    expect(body.title).toBe("News Story");
+    expect(body.excerpt).toContain("full news article paragraph");
+    expect(body.excerpt).not.toContain("bad()");
+  });
+
+  it("proxies search and live-probe requests to Poppy Directory", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toContain("/v1/services?q=flights");
+      return Response.json({
+        services: [
+          { name: "Northwind Air", domain: "airline-demo.poppylab.dev" },
+        ],
+        total: 1,
+      });
+    });
+
+    const app = createApp({ fetchImpl: fetchMock as unknown as typeof fetch });
+    const res = await app.request("/api/directory", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "flights" }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { mode: string; total: number };
+    expect(body.mode).toBe("search");
+    expect(body.total).toBe(1);
+  });
 });

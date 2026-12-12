@@ -14,6 +14,63 @@ const OPENAI_REALTIME_SECRETS_URL =
   "https://api.openai.com/v1/realtime/client_secrets";
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 const JEV_SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone";
+const DEFAULT_DIRECTORY_URL = "http://localhost:4700";
+
+function isPublicHttpsUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function extractReadableHtml(html: string): { title: string; text: string } {
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const decode = (s: string) =>
+    s
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/&#(\d+);/g, (_, n: string) =>
+        String.fromCharCode(Number(n) || 32),
+      );
+  const title = titleMatch
+    ? decode(titleMatch[1] ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+
+  const cleaned = html
+    .replace(
+      /<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi,
+      " ",
+    )
+    .replace(/<[^>]+>/g, "\n");
+
+  const lines = decode(cleaned)
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l.length >= 25);
+
+  const text = lines.join("\n").slice(0, 6000);
+  return { title, text };
+}
 
 export type AppOptions = {
   clientDir?: string;
@@ -414,7 +471,8 @@ export function createApp(options: AppOptions = {}): Hono {
       "",
       "<rules>",
       "- ALWAYS call ask_poppy_agent for any real Company data or action (products, airports, flights, dates, bookings, orders, balances, bills, changes). NEVER invent facts, categories, prices, schedules, or references.",
-      "- Use web_search for live real-world general info outside Poppy (weather, exchange rates, news, public facts).",
+      "- Use web_search for live real-world general info outside Poppy (weather, exchange rates, news, public facts), and call read_webpage on a source URL whenever the user asks to read the full article or wants deeper details.",
+      "- Use search_poppy_directory to discover PAP 1.0 services in the Poppy Directory or live-probe any domain for /.well-known/poppy.json.",
       "- Use get_inbox_and_receipts when the user asks what is pending or asks about past receipts/references.",
       "- When sign-in is needed, ask briefly once; when they agree, call open_company_signin (use access='write' for bookings, payments, transfers, or changes) and tell them you'll continue automatically once they finish.",
       "- When a pending Operations v3 proposal arrives, state key terms and total cost in one sentence and ask for explicit confirmation. Only call decide_proposal after clear confirmation.",
@@ -496,6 +554,49 @@ export function createApp(options: AppOptions = {}): Hono {
                 },
               },
               required: ["query"],
+            },
+          },
+          {
+            type: "function",
+            name: "read_webpage",
+            description:
+              "Fetch and read the full text of a public HTTPS webpage or news article (for example, a source URL returned by web_search when the user asks to read the article or wants full details).",
+            parameters: {
+              type: "object",
+              properties: {
+                url: {
+                  type: "string",
+                  description:
+                    "Public HTTPS URL of the page or article to read.",
+                },
+              },
+              required: ["url"],
+            },
+          },
+          {
+            type: "function",
+            name: "search_poppy_directory",
+            description:
+              "Search the Poppy Services Directory for PAP 1.0 services by keyword or category, or live-probe any domain (probe_url) to check whether it publishes /.well-known/poppy.json.",
+            parameters: {
+              type: "object",
+              properties: {
+                query: {
+                  type: "string",
+                  description:
+                    "Search keyword or natural-language query (e.g. 'flights', 'bank', 'groceries').",
+                },
+                category: {
+                  type: "string",
+                  description:
+                    "Optional category filter (airline, banking, grocery, food, energy, shopping, health, travel, other).",
+                },
+                probe_url: {
+                  type: "string",
+                  description:
+                    "Optional domain or URL to live-probe for /.well-known/poppy.json.",
+                },
+              },
             },
           },
           {
@@ -799,6 +900,140 @@ export function createApp(options: AppOptions = {}): Hono {
       const message =
         err instanceof Error ? err.message : "Web search request failed.";
       return c.json({ code: "web_search_unreachable", error: message }, 502);
+    }
+  });
+
+  // Fetch and extract readable text from a public HTTPS webpage
+  app.post("/api/web-read", async (c) => {
+    let payload: { url?: unknown };
+    try {
+      payload = (await c.req.json()) as { url?: unknown };
+    } catch {
+      return c.json(
+        { code: "invalid_request", error: "Invalid JSON body." },
+        400,
+      );
+    }
+
+    const rawUrl = typeof payload.url === "string" ? payload.url.trim() : "";
+    const parsed = isPublicHttpsUrl(rawUrl);
+    if (!parsed) {
+      return c.json(
+        {
+          code: "invalid_url",
+          error: "A public HTTPS URL is required.",
+        },
+        400,
+      );
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const upstream = await fetchFn(parsed.toString(), {
+        method: "GET",
+        headers: {
+          accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
+          "user-agent": "PoppyVoiceReader/0.1",
+        },
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok) {
+        return c.json(
+          {
+            code: "web_read_error",
+            error: `Could not read page (HTTP ${upstream.status}).`,
+          },
+          502,
+        );
+      }
+
+      const rawText = (await upstream.text()).slice(0, 500_000);
+      const contentType = upstream.headers.get("content-type") ?? "";
+      const extracted = contentType.includes("text/plain")
+        ? { title: parsed.hostname, text: rawText.slice(0, 6000) }
+        : extractReadableHtml(rawText);
+
+      return c.json({
+        url: parsed.toString(),
+        title: extracted.title || parsed.hostname,
+        excerpt: extracted.text,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Could not fetch webpage.";
+      return c.json({ code: "web_read_unreachable", error: message }, 502);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // Poppy Services Directory proxy (search or live-probe /.well-known/poppy.json)
+  app.post("/api/directory", async (c) => {
+    const directoryBase = (
+      process.env.POPPY_DIRECTORY_URL ?? DEFAULT_DIRECTORY_URL
+    ).replace(/\/$/, "");
+
+    let payload: { query?: unknown; category?: unknown; probe_url?: unknown };
+    try {
+      payload = (await c.req.json()) as typeof payload;
+    } catch {
+      payload = {};
+    }
+
+    const probeUrl =
+      typeof payload.probe_url === "string" ? payload.probe_url.trim() : "";
+
+    try {
+      if (probeUrl) {
+        const res = await fetchFn(`${directoryBase}/v1/probe`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url: probeUrl }),
+          signal: c.req.raw.signal,
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+        return c.json({ mode: "probe", ...data }, res.ok ? 200 : 422);
+      }
+
+      const params = new URLSearchParams();
+      if (typeof payload.query === "string" && payload.query.trim()) {
+        params.set("q", payload.query.trim());
+      }
+      if (typeof payload.category === "string" && payload.category.trim()) {
+        params.set("category", payload.category.trim());
+      }
+      const res = await fetchFn(
+        `${directoryBase}/v1/services?${params.toString()}`,
+        { signal: c.req.raw.signal },
+      );
+      const data = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      if (!res.ok) {
+        return c.json(
+          { code: "directory_error", error: "Poppy Directory request failed." },
+          502,
+        );
+      }
+      return c.json({ mode: "search", ...data });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Poppy Directory is not reachable.";
+      return c.json(
+        {
+          code: "directory_unreachable",
+          error: `Could not reach Poppy Directory at ${directoryBase}: ${message}`,
+        },
+        502,
+      );
     }
   });
 

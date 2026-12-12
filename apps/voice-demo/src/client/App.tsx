@@ -620,6 +620,24 @@ export function App(): React.JSX.Element {
             typeof args.query === "string" ? args.query.slice(0, 60) : "";
           return q ? `Web search: "${q}"` : "Web search";
         }
+        if (name === "read_webpage") {
+          const u = typeof args.url === "string" ? args.url : "";
+          try {
+            return `Read page: ${new URL(u).hostname}`;
+          } catch {
+            return "Read webpage";
+          }
+        }
+        if (name === "search_poppy_directory") {
+          const probe =
+            typeof args.probe_url === "string" ? args.probe_url.trim() : "";
+          const q = typeof args.query === "string" ? args.query.trim() : "";
+          return probe
+            ? `Probe poppy.json: ${probe}`
+            : q
+              ? `Poppy Directory: "${q}"`
+              : "Poppy Directory";
+        }
         if (name === "ask_poppy_agent") {
           const comp = typeof args.company === "string" ? args.company : "";
           const req =
@@ -982,6 +1000,95 @@ export function App(): React.JSX.Element {
           return finishStep("error", {
             ok: false,
             error: err instanceof Error ? err.message : "Web search failed.",
+          });
+        } finally {
+          setTurnBusy(false);
+        }
+      }
+
+      if (name === "read_webpage") {
+        const url = typeof args.url === "string" ? args.url.trim() : "";
+        if (!url) {
+          return finishStep("error", { ok: false, error: "url is required." });
+        }
+        setTurnBusy(true);
+        try {
+          const res = await fetch("/api/web-read", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ url }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            url?: string;
+            title?: string;
+            excerpt?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            return finishStep("error", {
+              ok: false,
+              error: data.error ?? "Could not read webpage.",
+            });
+          }
+          return finishStep(
+            "done",
+            {
+              ok: true,
+              title: data.title ?? url,
+              excerpt: data.excerpt ?? "",
+            },
+            {
+              sources: [{ title: data.title ?? url, url: data.url ?? url }],
+            },
+          );
+        } catch (err) {
+          return finishStep("error", {
+            ok: false,
+            error:
+              err instanceof Error ? err.message : "Could not read webpage.",
+          });
+        } finally {
+          setTurnBusy(false);
+        }
+      }
+
+      if (name === "search_poppy_directory") {
+        setTurnBusy(true);
+        try {
+          const res = await fetch("/api/directory", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              ...(typeof args.query === "string" ? { query: args.query } : {}),
+              ...(typeof args.category === "string"
+                ? { category: args.category }
+                : {}),
+              ...(typeof args.probe_url === "string"
+                ? { probe_url: args.probe_url }
+                : {}),
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as Record<
+            string,
+            unknown
+          >;
+          if (!res.ok) {
+            return finishStep("error", {
+              ok: false,
+              error:
+                typeof data.error === "string"
+                  ? data.error
+                  : "Poppy Directory lookup failed.",
+            });
+          }
+          return finishStep("done", { ok: true, ...data });
+        } catch (err) {
+          return finishStep("error", {
+            ok: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : "Could not reach Poppy Directory.",
           });
         } finally {
           setTurnBusy(false);
