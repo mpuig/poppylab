@@ -10,7 +10,6 @@ const DEFAULT_ALLOWED_TARGETS = [
   "https://poppylab.dev",
 ];
 
-const ELEVENLABS_BASE = "https://api.elevenlabs.io/v1";
 const OPENAI_REALTIME_SECRETS_URL =
   "https://api.openai.com/v1/realtime/client_secrets";
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
@@ -20,7 +19,6 @@ export type AppOptions = {
   clientDir?: string;
   defaultTarget?: string;
   allowedTargets?: string[];
-  elevenLabsApiKey?: string;
   openAiApiKey?: string;
   typeSafeApiKey?: string;
   fetchImpl?: typeof fetch;
@@ -133,7 +131,7 @@ function proxyLocalWithHost(
 
 function indexHtml(): string {
   return `<!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -185,17 +183,6 @@ export function createApp(options: AppOptions = {}): Hono {
       ? configuredDefault
       : (allowedTargets[0] ?? "http://localhost:3000");
 
-  const getElevenLabsKey = (headerKey: string | undefined): string | null => {
-    const fromHeader = headerKey?.trim();
-    if (fromHeader) return fromHeader;
-    const fromEnv = (
-      options.elevenLabsApiKey ??
-      process.env.ELEVENLABS_API_KEY ??
-      ""
-    ).trim();
-    return fromEnv || null;
-  };
-
   const getOpenAiKey = (headerKey: string | undefined): string | null => {
     const fromHeader = headerKey?.trim();
     if (fromHeader) return fromHeader;
@@ -217,11 +204,6 @@ export function createApp(options: AppOptions = {}): Hono {
   };
 
   app.get("/api/config", (c) => {
-    const elKey = (
-      options.elevenLabsApiKey ??
-      process.env.ELEVENLABS_API_KEY ??
-      ""
-    ).trim();
     const oaiKey = (
       options.openAiApiKey ??
       process.env.OPENAI_API_KEY ??
@@ -231,7 +213,6 @@ export function createApp(options: AppOptions = {}): Hono {
     return c.json({
       defaultTarget,
       allowedTargets,
-      hasServerElevenLabsKey: elKey.length > 0,
       hasServerOpenAiKey: oaiKey.length > 0,
       hasServerJevKey: jevKey !== null,
     });
@@ -370,307 +351,6 @@ export function createApp(options: AppOptions = {}): Hono {
     }
   });
 
-  // ElevenLabs Voices list
-  app.get("/api/elevenlabs/voices", async (c) => {
-    const apiKey = getElevenLabsKey(c.req.header("x-elevenlabs-api-key"));
-    if (!apiKey) {
-      return c.json(
-        {
-          code: "missing_elevenlabs_key",
-          error: "ElevenLabs API key is not configured.",
-        },
-        400,
-      );
-    }
-
-    try {
-      const upstream = await fetchFn(`${ELEVENLABS_BASE}/voices`, {
-        headers: { "xi-api-key": apiKey },
-        signal: c.req.raw.signal,
-      });
-      if (!upstream.ok) {
-        const detail = await upstream.text().catch(() => "");
-        return c.json(
-          {
-            code: "elevenlabs_error",
-            error: `ElevenLabs voices failed (${upstream.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`,
-          },
-          upstream.status === 401 ? 401 : 502,
-        );
-      }
-      const data = (await upstream.json()) as {
-        voices?: Array<{
-          voice_id: string;
-          name: string;
-          category?: string;
-          labels?: Record<string, string>;
-          preview_url?: string;
-        }>;
-      };
-      const voices = (data.voices ?? []).map((v) => ({
-        voice_id: v.voice_id,
-        name: v.name,
-        category: v.category,
-        labels: v.labels,
-        preview_url: v.preview_url,
-      }));
-      return c.json({ voices });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "ElevenLabs request failed.";
-      return c.json({ code: "elevenlabs_unreachable", error: message }, 502);
-    }
-  });
-
-  // ElevenLabs Text-to-Speech (streaming audio/mpeg)
-  app.post("/api/elevenlabs/tts", async (c) => {
-    const apiKey = getElevenLabsKey(c.req.header("x-elevenlabs-api-key"));
-    if (!apiKey) {
-      return c.json(
-        {
-          code: "missing_elevenlabs_key",
-          error: "ElevenLabs API key is not configured.",
-        },
-        400,
-      );
-    }
-
-    let payload: {
-      text?: unknown;
-      voiceId?: unknown;
-      modelId?: unknown;
-      languageCode?: unknown;
-      format?: unknown;
-    };
-    try {
-      payload = await c.req.json();
-    } catch {
-      return c.json(
-        { code: "invalid_request", error: "Invalid JSON body." },
-        400,
-      );
-    }
-
-    const text = typeof payload.text === "string" ? payload.text.trim() : "";
-    const voiceId =
-      typeof payload.voiceId === "string" &&
-      /^[A-Za-z0-9_-]{8,64}$/.test(payload.voiceId)
-        ? payload.voiceId
-        : "gD1IexrzCvsXPHUuT0s3"; // Sara Martin (Spanish default)
-    const modelId =
-      typeof payload.modelId === "string" && payload.modelId.trim()
-        ? payload.modelId.trim()
-        : "eleven_flash_v2_5";
-    const languageCode =
-      typeof payload.languageCode === "string" &&
-      /^[a-z]{2}$/.test(payload.languageCode)
-        ? payload.languageCode
-        : undefined;
-    const isPcm = payload.format === "pcm";
-
-    if (!text) {
-      return c.json(
-        { code: "invalid_request", error: "text must be a non-empty string." },
-        400,
-      );
-    }
-
-    const body: Record<string, unknown> = {
-      text: text.slice(0, 2500),
-      model_id: modelId,
-      voice_settings: {
-        stability: 0.45,
-        similarity_boost: 0.78,
-      },
-    };
-    // eleven_flash_v2_5 supports language_code enforcement
-    if (languageCode && modelId === "eleven_flash_v2_5") {
-      body.language_code = languageCode;
-    }
-
-    const outputFormat = isPcm ? "pcm_24000" : "mp3_44100_128";
-    const acceptHeader = isPcm ? "application/octet-stream" : "audio/mpeg";
-
-    try {
-      const upstream = await fetchFn(
-        `${ELEVENLABS_BASE}/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=${outputFormat}&optimize_streaming_latency=3`,
-        {
-          method: "POST",
-          headers: {
-            "xi-api-key": apiKey,
-            "content-type": "application/json",
-            accept: acceptHeader,
-          },
-          body: JSON.stringify(body),
-          signal: c.req.raw.signal,
-        },
-      );
-
-      if (!upstream.ok) {
-        const detail = await upstream.text().catch(() => "");
-        return c.json(
-          {
-            code: "elevenlabs_tts_error",
-            error: `ElevenLabs TTS failed (${upstream.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`,
-          },
-          upstream.status === 401 ? 401 : 502,
-        );
-      }
-
-      return new Response(upstream.body, {
-        status: 200,
-        headers: {
-          "content-type": isPcm
-            ? "audio/pcm; rate=24000"
-            : (upstream.headers.get("content-type") ?? "audio/mpeg"),
-          "cache-control": "no-store",
-        },
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "ElevenLabs TTS failed.";
-      return c.json({ code: "elevenlabs_unreachable", error: message }, 502);
-    }
-  });
-
-  // ElevenLabs single-use token for Realtime Scribe WebSocket STT
-  app.post("/api/elevenlabs/stt-token", async (c) => {
-    const apiKey = getElevenLabsKey(c.req.header("x-elevenlabs-api-key"));
-    if (!apiKey) {
-      return c.json(
-        {
-          code: "missing_elevenlabs_key",
-          error: "ElevenLabs API key is not configured.",
-        },
-        400,
-      );
-    }
-
-    try {
-      const upstream = await fetchFn(
-        `${ELEVENLABS_BASE}/single-use-token/realtime_scribe`,
-        {
-          method: "POST",
-          headers: { "xi-api-key": apiKey },
-          signal: c.req.raw.signal,
-        },
-      );
-      if (!upstream.ok) {
-        const detail = await upstream.text().catch(() => "");
-        return c.json(
-          {
-            code: "elevenlabs_token_error",
-            error: `ElevenLabs realtime token failed (${upstream.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`,
-          },
-          upstream.status === 401 ? 401 : 502,
-        );
-      }
-      const data = (await upstream.json()) as { token?: string };
-      if (!data.token) {
-        return c.json(
-          {
-            code: "elevenlabs_token_error",
-            error: "ElevenLabs did not return a realtime token.",
-          },
-          502,
-        );
-      }
-      return c.json({ token: data.token }, 200, {
-        "cache-control": "no-store",
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "ElevenLabs token request failed.";
-      return c.json({ code: "elevenlabs_unreachable", error: message }, 502);
-    }
-  });
-
-  // ElevenLabs Speech-to-Text (Scribe)
-  app.post("/api/elevenlabs/stt", async (c) => {
-    const apiKey = getElevenLabsKey(c.req.header("x-elevenlabs-api-key"));
-    if (!apiKey) {
-      return c.json(
-        {
-          code: "missing_elevenlabs_key",
-          error: "ElevenLabs API key is not configured.",
-        },
-        400,
-      );
-    }
-
-    let formData: FormData;
-    try {
-      formData = await c.req.formData();
-    } catch {
-      return c.json(
-        { code: "invalid_request", error: "Expected multipart/form-data." },
-        400,
-      );
-    }
-
-    const file = formData.get("file");
-    if (!(file instanceof File) || file.size === 0) {
-      return c.json(
-        { code: "invalid_request", error: "Audio file is required." },
-        400,
-      );
-    }
-
-    const modelIdRaw = formData.get("model_id");
-    const modelId =
-      typeof modelIdRaw === "string" && modelIdRaw.trim()
-        ? modelIdRaw.trim()
-        : "scribe_v1";
-
-    const langRaw = formData.get("language_code");
-    const languageCode =
-      typeof langRaw === "string" && /^[a-z]{2,3}$/.test(langRaw.trim())
-        ? langRaw.trim()
-        : undefined;
-
-    const outbound = new FormData();
-    outbound.append("file", file, file.name || "audio.webm");
-    outbound.append("model_id", modelId);
-    if (languageCode) {
-      outbound.append("language_code", languageCode);
-    }
-
-    try {
-      const upstream = await fetchFn(`${ELEVENLABS_BASE}/speech-to-text`, {
-        method: "POST",
-        headers: {
-          "xi-api-key": apiKey,
-        },
-        body: outbound,
-        signal: c.req.raw.signal,
-      });
-
-      if (!upstream.ok) {
-        const detail = await upstream.text().catch(() => "");
-        return c.json(
-          {
-            code: "elevenlabs_stt_error",
-            error: `ElevenLabs STT failed (${upstream.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`,
-          },
-          upstream.status === 401 ? 401 : 502,
-        );
-      }
-
-      const data = (await upstream.json()) as {
-        text?: string;
-        language_code?: string;
-      };
-      return c.json({
-        text: (data.text ?? "").trim(),
-        language_code: data.language_code,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "ElevenLabs STT failed.";
-      return c.json({ code: "elevenlabs_unreachable", error: message }, 502);
-    }
-  });
-
   // OpenAI Realtime WebRTC ephemeral session token (full-duplex native voice)
   app.post("/api/realtime/session", async (c) => {
     const apiKey = getOpenAiKey(c.req.header("x-openai-api-key"));
@@ -708,11 +388,11 @@ export function createApp(options: AppOptions = {}): Hono {
 
     const langDirective =
       lang === "es"
-        ? "Habla en español de España natural y directo (usa pretérito perfecto compuesto como 'ya te he abierto', 'he mirado', 'vale', 'genial'; evita expresiones latinoamericanas como 'ya abrí', 'checar', 'acá', 'platicar', 'ustedes')."
+        ? "Speak in natural Peninsular Spanish (Spain): use compound past tenses and Spain vocabulary (e.g. 'ya te he abierto', 'he mirado', 'vale', 'genial'; avoid Latin American forms like 'ya abri', 'checar', 'aca', 'platicar', 'ustedes')."
         : lang === "ca"
-          ? "Parla en català central natural, directe i concís."
+          ? "Speak in natural Central Catalan, direct and concise."
           : lang === "fr"
-            ? "Parle en français métropolitain naturel, direct et concis."
+            ? "Speak in natural Metropolitan French, direct and concise."
             : "Speak in natural, direct, concise English.";
 
     const instructions = [
@@ -725,7 +405,7 @@ export function createApp(options: AppOptions = {}): Hono {
       "- Act first, talk second: check tools before guessing or asking unnecessary permission.",
       "- Be concise and zero-fluff: 1 short spoken sentence whenever possible (at most 2). Never repeat what the user just said, no filler apologies, no markdown or raw URLs.",
       "- Guide cleanly to the next concrete step with at most one short question when a decision is needed.",
-      "- Before a tool call that may take a second, give a brief natural cue ('Un segundo, lo miro' / 'Checking now').",
+      "- Before a tool call that may take a second, give a brief natural cue in the user's language (e.g. 'Checking now').",
       "</style>",
       "",
       "<companies>",

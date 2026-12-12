@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 
 describe("voice-demo server", () => {
-  it("reports config without leaking ElevenLabs key", async () => {
+  it("reports config without leaking API keys", async () => {
     const app = createApp({
       defaultTarget: "http://localhost:3000",
-      elevenLabsApiKey: "sk_test_secret",
+      openAiApiKey: "sk_test_secret",
+      typeSafeApiKey: "ts_test_secret",
     });
 
     const res = await app.request("/api/config");
@@ -13,12 +14,15 @@ describe("voice-demo server", () => {
     const body = (await res.json()) as {
       defaultTarget: string;
       allowedTargets: string[];
-      hasServerElevenLabsKey: boolean;
+      hasServerOpenAiKey: boolean;
+      hasServerJevKey: boolean;
     };
     expect(body.defaultTarget).toBe("http://localhost:3000");
     expect(body.allowedTargets).toContain("https://poppylab.dev");
-    expect(body.hasServerElevenLabsKey).toBe(true);
+    expect(body.hasServerOpenAiKey).toBe(true);
+    expect(body.hasServerJevKey).toBe(true);
     expect(JSON.stringify(body)).not.toContain("sk_test_secret");
+    expect(JSON.stringify(body)).not.toContain("ts_test_secret");
   });
 
   it("rejects non-allowlisted Poppy targets", async () => {
@@ -64,78 +68,6 @@ describe("voice-demo server", () => {
     expect(calledUrl).toBe("https://poppylab.dev/api/v1/conversations");
   });
 
-  it("validates ElevenLabs TTS input and proxies audio stream", async () => {
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        expect(String(input)).toContain(
-          "/text-to-speech/gD1IexrzCvsXPHUuT0s3/stream",
-        );
-        const headers = new Headers(init?.headers);
-        expect(headers.get("xi-api-key")).toBe("sk_header_key");
-        return new Response(new Uint8Array([1, 2, 3]), {
-          status: 200,
-          headers: { "content-type": "audio/mpeg" },
-        });
-      },
-    );
-
-    const app = createApp({
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
-
-    const missingKey = await app.request("/api/elevenlabs/tts", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "Hola" }),
-    });
-    expect(missingKey.status).toBe(400);
-
-    const okRes = await app.request("/api/elevenlabs/tts", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-elevenlabs-api-key": "sk_header_key",
-      },
-      body: JSON.stringify({
-        text: "Hola desde Iris",
-        languageCode: "es",
-      }),
-    });
-    expect(okRes.status).toBe(200);
-    expect(okRes.headers.get("content-type")).toBe("audio/mpeg");
-  });
-
-  it("supports PCM 24kHz streaming TTS and mints single-use Realtime STT tokens", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/single-use-token/realtime_scribe")) {
-        return Response.json({ token: "sut_test_123" }, { status: 200 });
-      }
-      expect(url).toContain("output_format=pcm_24000");
-      expect(url).toContain("optimize_streaming_latency=3");
-      return new Response(new Uint8Array([0, 0, 1, 0]), { status: 200 });
-    });
-
-    const app = createApp({
-      elevenLabsApiKey: "sk_server_key",
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
-
-    const pcmRes = await app.request("/api/elevenlabs/tts", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "Hola", format: "pcm", languageCode: "es" }),
-    });
-    expect(pcmRes.status).toBe(200);
-    expect(pcmRes.headers.get("content-type")).toBe("audio/pcm; rate=24000");
-
-    const tokRes = await app.request("/api/elevenlabs/stt-token", {
-      method: "POST",
-    });
-    expect(tokRes.status).toBe(200);
-    expect(await tokRes.json()).toEqual({ token: "sut_test_123" });
-  });
-
   it("mints OpenAI Realtime WebRTC session secrets without leaking API key", async () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -167,37 +99,18 @@ describe("voice-demo server", () => {
     });
   });
 
-  it("evaluates Jev semantic end-of-turn and calibrated approval verification", async () => {
-    const fetchMock = vi.fn(
-      async (_input: RequestInfo | URL, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body)) as {
-          questions: Record<string, unknown>;
-        };
-        if ("complete" in body.questions) {
-          return Response.json({
-            model: "jev-1.14.0",
-            answers: { complete: { type: "noul", noul: 0.91 } },
-          });
-        }
-        return Response.json({
-          model: "jev-1.14.0",
-          answers: { explicit_approval: { type: "noul", noul: 0.35 } },
-        });
-      },
+  it("evaluates Jev calibrated approval verification", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        model: "jev-1.14.0",
+        answers: { explicit_approval: { type: "noul", noul: 0.35 } },
+      }),
     );
 
     const app = createApp({
       typeSafeApiKey: "ts_test_key",
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-
-    const turnEnd = await app.request("/api/jev/turn-end", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "El de las 9:45", language: "es" }),
-    });
-    expect(turnEnd.status).toBe(200);
-    expect(await turnEnd.json()).toEqual({ enabled: true, complete: 0.91 });
 
     const verify = await app.request("/api/jev/verify-approval", {
       method: "POST",

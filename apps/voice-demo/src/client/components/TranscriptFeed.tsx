@@ -58,10 +58,10 @@ function TraceBlock({
 }): React.JSX.Element {
   const totalMs = steps.reduce((acc, s) => acc + (s.durationMs ?? 0), 0);
   const summaryLabel = live
-    ? (steps[steps.length - 1]?.label ?? "Ejecutando herramienta…")
+    ? (steps[steps.length - 1]?.label ?? "Running tool…")
     : steps.length === 1
       ? `${steps[0]!.label}${totalMs > 0 ? ` · ${totalMs} ms` : ""}`
-      : `${steps.length} pasos (${steps.map((s) => s.tool).join(", ")})${totalMs > 0 ? ` · ${totalMs} ms` : ""}`;
+      : `${steps.length} steps (${steps.map((s) => s.tool).join(", ")})${totalMs > 0 ? ` · ${totalMs} ms` : ""}`;
 
   return (
     <details className={`trace-disclosure ${live ? "live" : ""}`} open={live}>
@@ -121,14 +121,14 @@ function TraceBlock({
 
             {step.input !== undefined && (
               <div className="trace-io">
-                <span className="trace-io-label">Entrada</span>
+                <span className="trace-io-label">Input</span>
                 <pre>{formatJsonPreview(step.input)}</pre>
               </div>
             )}
 
             {step.output !== undefined && (
               <div className="trace-io">
-                <span className="trace-io-label">Resultado</span>
+                <span className="trace-io-label">Output</span>
                 <pre>{formatJsonPreview(step.output)}</pre>
               </div>
             )}
@@ -212,7 +212,7 @@ export function TranscriptFeed({
                 {
                   id: `poppy-${idx}`,
                   tool: msg.company?.name ?? "poppy",
-                  label: `${msg.steps.length} paso${msg.steps.length === 1 ? "" : "s"} en ${msg.company?.name ?? "Poppy"}`,
+                  label: `${msg.steps.length} step${msg.steps.length === 1 ? "" : "s"} at ${msg.company?.name ?? "Poppy"}`,
                   status: "done",
                   nestedSteps: msg.steps
                     .map((s) => s.summary || s.label || s.detail || "")

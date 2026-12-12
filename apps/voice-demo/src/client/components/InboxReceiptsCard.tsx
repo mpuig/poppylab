@@ -91,29 +91,29 @@ const IGNORED_TERM_KEYS = new Set([
 ]);
 
 const FRIENDLY_LABELS: Record<string, string> = {
-  product: "Producto",
-  product_id: "Producto",
-  quantity: "Cantidad",
-  delivery_day: "Entrega",
-  flight_number: "Vuelo",
-  route: "Ruta",
-  departure: "Salida",
-  fare: "Tarifa",
-  cabin: "Cabina",
-  seat: "Asiento",
-  to_seat: "Asiento",
-  checked_bags: "Maletas",
+  product: "Product",
+  product_id: "Product",
+  quantity: "Quantity",
+  delivery_day: "Delivery",
+  flight_number: "Flight",
+  route: "Route",
+  departure: "Departure",
+  fare: "Fare",
+  cabin: "Cabin",
+  seat: "Seat",
+  to_seat: "Seat",
+  checked_bags: "Checked bags",
   plan: "Plan",
-  to_plan: "Nuevo plan",
-  effective_date: "Inicio",
-  autopay_enabled: "Pago automático",
-  alert_threshold_cents: "Alerta mensual",
-  recipient: "Destinatario",
+  to_plan: "New plan",
+  effective_date: "Starts on",
+  autopay_enabled: "Autopay",
+  alert_threshold_cents: "Monthly alert",
+  recipient: "Recipient",
 };
 
 function formatTermDisplay(key: string, val: unknown): string {
   if (val === null || val === undefined) return "—";
-  if (typeof val === "boolean") return val ? "Activado" : "Desactivado";
+  if (typeof val === "boolean") return val ? "Enabled" : "Disabled";
   if (typeof val === "number" && key.endsWith("_cents")) {
     return formatCents(val);
   }
@@ -199,7 +199,7 @@ function ReceiptTicket({ rec }: { rec: ActionReceipt }): React.JSX.Element {
       <div className="receipt-footer">
         <span className="receipt-stamp">
           <ShieldCheck size={12} />
-          {rec.approver === "agent" ? "Regla auto" : "Aprobado"} ·{" "}
+          {rec.approver === "agent" ? "Standing rule" : "Approved"} ·{" "}
           {formatDateShort(rec.recordedAt)}, {formatTime(rec.recordedAt)}
         </span>
 
@@ -208,7 +208,7 @@ function ReceiptTicket({ rec }: { rec: ActionReceipt }): React.JSX.Element {
             type="button"
             className="receipt-ref-btn"
             onClick={handleCopy}
-            title={`Copiar referencia: ${rec.reference}`}
+            title={`Copy reference: ${rec.reference}`}
           >
             <span>{compactRef(rec.reference)}</span>
             {copied ? <Check size={11} /> : <Copy size={11} />}
@@ -241,7 +241,7 @@ export function InboxReceiptsCard({
             onClick={() => setTab("pending")}
           >
             <Inbox size={14} />
-            <span>Pendientes</span>
+            <span>Pending</span>
             {pending.length > 0 && (
               <span className="count-badge">{pending.length}</span>
             )}
@@ -254,7 +254,7 @@ export function InboxReceiptsCard({
             onClick={() => setTab("receipts")}
           >
             <ReceiptText size={14} />
-            <span>Recibos</span>
+            <span>Receipts</span>
             {receipts.length > 0 && (
               <span className="count-badge muted">{receipts.length}</span>
             )}
@@ -267,8 +267,8 @@ export function InboxReceiptsCard({
             className="icon-btn"
             onClick={onRefreshPending}
             disabled={refreshing}
-            title="Actualizar pendientes"
-            aria-label="Actualizar pendientes"
+            title="Refresh pending items"
+            aria-label="Refresh pending items"
           >
             <RefreshCw size={14} className={refreshing ? "spin" : ""} />
           </button>
@@ -277,7 +277,7 @@ export function InboxReceiptsCard({
 
       {tab === "pending" ? (
         pending.length === 0 ? (
-          <p className="inbox-empty">No tienes nada pendiente ahora mismo.</p>
+          <p className="inbox-empty">Nothing waiting for you right now.</p>
         ) : (
           <ul className="inbox-list">
             {pending.map((item, idx) => {
@@ -307,8 +307,8 @@ export function InboxReceiptsCard({
         )
       ) : receipts.length === 0 ? (
         <p className="inbox-empty">
-          Aquí aparecerán los recibos verificables de tus reservas, pedidos y
-          cambios aprobados.
+          Approved bookings, orders, and changes will appear here as verifiable
+          receipts.
         </p>
       ) : (
         <ul className="inbox-list">

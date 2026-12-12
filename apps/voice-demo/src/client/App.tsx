@@ -24,7 +24,6 @@ import type {
   AgentMessage,
   Answer,
   ConversationState,
-  ElevenLabsVoice,
   Language,
   ModelChoice,
   OfferedCompany,
@@ -50,11 +49,6 @@ import {
   PoppyApiError,
   PoppyExternalClient,
 } from "./lib/poppy-client.ts";
-import {
-  ContinuousVoiceController,
-  ElevenLabsTtsQueue,
-  fetchElevenLabsVoices,
-} from "./lib/voice-engine.ts";
 import { RealtimeWebRtcController } from "./lib/realtime-voice.ts";
 
 const SETTINGS_STORAGE_KEY = "poppy_voice_settings_v1";
@@ -73,42 +67,28 @@ function loadSavedReceipts(): ActionReceipt[] {
   }
 }
 
-const DEFAULT_SPANISH_VOICE_ID = "gD1IexrzCvsXPHUuT0s3";
-
 function loadInitialSettings(): AppSettings {
   const defaults: AppSettings = {
     target: "http://localhost:3000",
-    voiceMode: "realtime",
     realtimeVoice: "marin",
     useJev: true,
-    elevenLabsApiKey: "",
-    voiceId: DEFAULT_SPANISH_VOICE_ID,
-    ttsModelId: "eleven_flash_v2_5",
     modelProvider: "openai-compatible",
     modelApiKey: "",
     modelName: "",
-    vadSensitivity: 0.55,
     rememberKeys: false,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
     const merged = { ...defaults, ...parsed };
-    // Migrate previous English default voice to Spanish native voice
-    if (merged.voiceId === "EXAVITQu4vr4xnSDxMaL") {
-      merged.voiceId = DEFAULT_SPANISH_VOICE_ID;
-    }
-    if (!merged.voiceMode) merged.voiceMode = "realtime";
     if (!merged.realtimeVoice) merged.realtimeVoice = "marin";
     if (typeof merged.useJev !== "boolean") merged.useJev = true;
     if (merged.rememberKeys) {
       const rawKeys = localStorage.getItem(KEYS_STORAGE_KEY);
       if (rawKeys) {
         const keys = JSON.parse(rawKeys) as {
-          elevenLabsApiKey?: string;
           modelApiKey?: string;
         };
-        merged.elevenLabsApiKey = keys.elevenLabsApiKey ?? "";
         merged.modelApiKey = keys.modelApiKey ?? "";
       }
     }
@@ -139,7 +119,6 @@ export function App(): React.JSX.Element {
   const [serverConfig, setServerConfig] = useState<ServerConfig>({
     defaultTarget: "http://localhost:3000",
     allowedTargets: ["http://localhost:3000", "https://poppylab.dev"],
-    hasServerElevenLabsKey: false,
     hasServerOpenAiKey: false,
     hasServerJevKey: false,
   });
@@ -176,24 +155,11 @@ export function App(): React.JSX.Element {
   const [speaking, setSpeaking] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
-  // ElevenLabs voices
-  const [voices, setVoices] = useState<ElevenLabsVoice[]>([]);
-  const [loadingVoices, setLoadingVoices] = useState(false);
-  const [voicesError, setVoicesError] = useState<string | null>(null);
-
   // Mutable refs for real-time audio callbacks
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const languageRef = useRef(language);
   languageRef.current = language;
-  const speakingRef = useRef(speaking);
-  speakingRef.current = speaking;
-  const busyRef = useRef(false);
-  busyRef.current = turnBusy;
-  const mutedRef = useRef(micMuted);
-  mutedRef.current = micMuted;
-  const voiceActiveRef = useRef(voiceActive);
-  voiceActiveRef.current = voiceActive;
 
   const clientRef = useRef<PoppyExternalClient | null>(null);
   if (!clientRef.current) {
@@ -211,21 +177,6 @@ export function App(): React.JSX.Element {
     });
   }
 
-  const ttsRef = useRef<ElevenLabsTtsQueue | null>(null);
-  if (!ttsRef.current) {
-    ttsRef.current = new ElevenLabsTtsQueue(
-      () => ({
-        apiKey: settingsRef.current.elevenLabsApiKey,
-        voiceId: settingsRef.current.voiceId,
-        ttsModelId: settingsRef.current.ttsModelId,
-        language: languageRef.current,
-      }),
-      (isSpk) => setSpeaking(isSpk),
-      (msg) => setErrorBanner(msg),
-    );
-  }
-
-  const vadRef = useRef<ContinuousVoiceController | null>(null);
   const realtimeRef = useRef<RealtimeWebRtcController | null>(null);
   const serverConfigRef = useRef(serverConfig);
   serverConfigRef.current = serverConfig;
@@ -285,13 +236,6 @@ export function App(): React.JSX.Element {
     clientRef.current?.setTarget(settings.target);
   }, [settings.target]);
 
-  // Reconnect Realtime Scribe if user switches language while voice is active
-  useEffect(() => {
-    if (voiceActive && vadRef.current) {
-      void vadRef.current.updateLanguage();
-    }
-  }, [language, voiceActive]);
-
   // Load server config & restore session on mount
   useEffect(() => {
     let cancelled = false;
@@ -327,9 +271,7 @@ export function App(): React.JSX.Element {
 
     return () => {
       cancelled = true;
-      vadRef.current?.stop();
       realtimeRef.current?.stop();
-      ttsRef.current?.stop();
     };
   }, []);
 
@@ -480,10 +422,6 @@ export function App(): React.JSX.Element {
     };
   }, [serverConfig.hasServerOpenAiKey]);
 
-  const hasElevenLabsKey =
-    serverConfig.hasServerElevenLabsKey ||
-    settings.elevenLabsApiKey.trim().length > 0;
-
   const hasOpenAiKey =
     serverConfig.hasServerOpenAiKey ||
     (settings.modelProvider === "openai-compatible" &&
@@ -497,7 +435,6 @@ export function App(): React.JSX.Element {
     setRealtimeMessages([]);
     setLiveTrace([]);
     pendingTraceRef.current = [];
-    ttsRef.current?.stop();
     try {
       const conv = await clientRef.current.startConversation(companyUrl);
       setConversation(conv);
@@ -521,8 +458,6 @@ export function App(): React.JSX.Element {
       setTurnBusy(true);
       setErrorBanner(null);
       setStreamingText("");
-      ttsRef.current?.stop();
-      let streamedAnySpoken = false;
 
       try {
         const model = buildModelChoice();
@@ -536,24 +471,12 @@ export function App(): React.JSX.Element {
           (ev) => {
             if (ev.type === "message.delta") {
               setStreamingText((prev) => prev + ev.text);
-              if (ev.spoken.trim() && hasElevenLabsKey) {
-                streamedAnySpoken = true;
-                ttsRef.current?.enqueue(ev.spoken);
-              }
             }
           },
         );
         setStreamingText("");
         markTurnMessages(result.messages);
         setConversation(result.state);
-
-        if (!streamedAnySpoken && hasElevenLabsKey) {
-          for (const m of result.messages) {
-            if (m.from === "agent" && m.spoken?.trim()) {
-              ttsRef.current?.enqueue(m.spoken);
-            }
-          }
-        }
 
         if (result.signIn) {
           setPendingSignIn(result.signIn);
@@ -578,7 +501,7 @@ export function App(): React.JSX.Element {
         setTurnBusy(false);
       }
     },
-    [buildModelChoice, hasElevenLabsKey],
+    [buildModelChoice, markTurnMessages],
   );
 
   // Subscribe to background conversation SSE events
@@ -599,17 +522,6 @@ export function App(): React.JSX.Element {
         }
         if (ev.type === "message") {
           const fromOwnTurn = wasRecentTurnMessage(ev.message);
-          if (
-            !fromOwnTurn &&
-            !busyRef.current &&
-            !realtimeRef.current &&
-            ev.message.from === "agent" &&
-            ev.message.spoken?.trim() &&
-            hasElevenLabsKey &&
-            voiceActiveRef.current
-          ) {
-            ttsRef.current?.enqueue(ev.message.spoken);
-          }
           if (!fromOwnTurn && ev.message.goOn) {
             void runAnswerChoice(convId, ev.message.goOn);
           }
@@ -622,7 +534,7 @@ export function App(): React.JSX.Element {
       },
     );
     return unsubscribe;
-  }, [account, conversation?.id, hasElevenLabsKey, runAnswerChoice]);
+  }, [account, conversation?.id, runAnswerChoice, wasRecentTurnMessage]);
 
   const handleSendText = useCallback(
     async (text: string) => {
@@ -646,8 +558,6 @@ export function App(): React.JSX.Element {
       setTurnBusy(true);
       setErrorBanner(null);
       setStreamingText("");
-      ttsRef.current?.stop();
-      let streamedAnySpoken = false;
 
       try {
         const model = buildModelChoice();
@@ -661,10 +571,6 @@ export function App(): React.JSX.Element {
           (ev) => {
             if (ev.type === "message.delta") {
               setStreamingText((prev) => prev + ev.text);
-              if (ev.spoken.trim() && hasElevenLabsKey) {
-                streamedAnySpoken = true;
-                ttsRef.current?.enqueue(ev.spoken);
-              }
             }
           },
         );
@@ -672,14 +578,6 @@ export function App(): React.JSX.Element {
         setStreamingText("");
         markTurnMessages(result.messages);
         setConversation(result.state);
-
-        if (!streamedAnySpoken && hasElevenLabsKey) {
-          for (const m of result.messages) {
-            if (m.from === "agent" && m.spoken?.trim()) {
-              ttsRef.current?.enqueue(m.spoken);
-            }
-          }
-        }
 
         if (result.signIn) {
           setPendingSignIn(result.signIn);
@@ -704,7 +602,7 @@ export function App(): React.JSX.Element {
         setTurnBusy(false);
       }
     },
-    [buildModelChoice, conversation, hasElevenLabsKey, runAnswerChoice],
+    [buildModelChoice, conversation, markTurnMessages, runAnswerChoice],
   );
 
   sendTextRef.current = handleSendText;
@@ -720,7 +618,7 @@ export function App(): React.JSX.Element {
         if (name === "web_search") {
           const q =
             typeof args.query === "string" ? args.query.slice(0, 60) : "";
-          return q ? `Búsqueda web: «${q}»` : "Búsqueda web";
+          return q ? `Web search: "${q}"` : "Web search";
         }
         if (name === "ask_poppy_agent") {
           const comp = typeof args.company === "string" ? args.company : "";
@@ -729,20 +627,20 @@ export function App(): React.JSX.Element {
           return comp
             ? `Poppy → ${comp}`
             : req
-              ? `Poppy: «${req}»`
-              : "Consultando Poppy";
+              ? `Poppy: "${req}"`
+              : "Calling Poppy";
         }
         if (name === "decide_proposal") {
           return args.decision === "approve"
-            ? "Aprobar propuesta (Operations v3)"
-            : "Rechazar propuesta";
+            ? "Approve proposal (Operations v3)"
+            : "Decline proposal";
         }
         if (name === "open_company_signin") {
           const comp = typeof args.company === "string" ? args.company : "";
-          return `Abrir acceso: ${comp || "empresa"}`;
+          return `Open sign-in: ${comp || "company"}`;
         }
         if (name === "get_inbox_and_receipts") {
-          return "Consultar pendientes y recibos";
+          return "Check pending inbox & receipts";
         }
         return name;
       };
@@ -884,7 +782,7 @@ export function App(): React.JSX.Element {
                   ? lastMsg.choices[0]!.answer
                   : undefined);
               if (!autoAnswer) break;
-              updateStepProgress("Continuando automáticamente…");
+              updateStepProgress("Continuing automatically…");
               turnRes = await client.answerChoiceStream(
                 turnRes.conversation,
                 {
@@ -1174,11 +1072,8 @@ export function App(): React.JSX.Element {
 
   const handleToggleVoice = useCallback(async () => {
     if (voiceActive) {
-      vadRef.current?.stop();
-      vadRef.current = null;
       realtimeRef.current?.stop();
       realtimeRef.current = null;
-      ttsRef.current?.stop();
       setVoiceActive(false);
       setCapturing(false);
       setSpeaking(false);
@@ -1190,113 +1085,60 @@ export function App(): React.JSX.Element {
 
     setErrorBanner(null);
 
-    if (settingsRef.current.voiceMode === "realtime") {
-      if (!hasOpenAiKey) {
-        setErrorBanner(
-          "Añade tu OPENAI_API_KEY en .env.local o en Ajustes para usar Full-Duplex WebRTC.",
-        );
-        setSettingsOpen(true);
-        return;
-      }
-
-      const rt = new RealtimeWebRtcController({
-        getOpenAiKey: () =>
-          settingsRef.current.modelProvider === "openai-compatible"
-            ? settingsRef.current.modelApiKey
-            : "",
-        getLanguage: () => languageRef.current,
-        getVoice: () => settingsRef.current.realtimeVoice || "marin",
-        onLevel: (rms) => setMicLevel(rms),
-        onUserSpeaking: (isCap) => setCapturing(isCap),
-        onAssistantSpeaking: (isSpk) => setSpeaking(isSpk),
-        onUserPartialTranscript: (text) => setPartialTranscript(text),
-        onUserTranscript: (text) => {
-          lastUserUtteranceRef.current = text;
-          setPartialTranscript("");
-          setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
-        },
-        onAssistantDelta: (delta) => setStreamingText((prev) => prev + delta),
-        onAssistantTranscript: (text) => {
-          setStreamingText("");
-          const attachedTrace = pendingTraceRef.current;
-          pendingTraceRef.current = [];
-          setLiveTrace([]);
-          setRealtimeMessages((prev) => [
-            ...prev,
-            {
-              from: "agent",
-              text,
-              ...(attachedTrace.length > 0 ? { trace: attachedTrace } : {}),
-            },
-          ]);
-        },
-        onToolCall: handleRealtimeToolCall,
-        onError: (msg) => setErrorBanner(msg),
-      });
-
-      try {
-        await rt.start();
-        realtimeRef.current = rt;
-        setVoiceActive(true);
-        setMicMuted(false);
-      } catch (err) {
-        setErrorBanner(
-          err instanceof Error ? err.message : "WebRTC Realtime failed.",
-        );
-      }
-      return;
-    }
-
-    if (!hasElevenLabsKey) {
-      setErrorBanner(copy.missingElevenLabsKey);
+    if (!hasOpenAiKey) {
+      setErrorBanner(
+        "Add OPENAI_API_KEY in .env.local or Settings to start Full-Duplex WebRTC voice.",
+      );
       setSettingsOpen(true);
       return;
     }
 
-    // Unlock Web Audio playback inside the user gesture
-    ttsRef.current?.unlock();
-
-    const controller = new ContinuousVoiceController({
-      getApiKey: () => settingsRef.current.elevenLabsApiKey,
+    const rt = new RealtimeWebRtcController({
+      getOpenAiKey: () =>
+        settingsRef.current.modelProvider === "openai-compatible"
+          ? settingsRef.current.modelApiKey
+          : "",
       getLanguage: () => languageRef.current,
-      getSensitivity: () => settingsRef.current.vadSensitivity,
-      isJevEnabled: () =>
-        settingsRef.current.useJev && serverConfigRef.current.hasServerJevKey,
-      isAssistantSpeaking: () => speakingRef.current,
-      isBusy: () => busyRef.current,
-      isMuted: () => mutedRef.current,
+      getVoice: () => settingsRef.current.realtimeVoice || "marin",
       onLevel: (rms) => setMicLevel(rms),
-      onSpeechStateChange: (isCap) => setCapturing(isCap),
-      onBargeIn: () => {
-        ttsRef.current?.stop();
-      },
-      onPartialTranscript: (text) => setPartialTranscript(text),
-      onCommittedTranscript: (transcript) => {
+      onUserSpeaking: (isCap) => setCapturing(isCap),
+      onAssistantSpeaking: (isSpk) => setSpeaking(isSpk),
+      onUserPartialTranscript: (text) => setPartialTranscript(text),
+      onUserTranscript: (text) => {
+        lastUserUtteranceRef.current = text;
         setPartialTranscript("");
-        if (transcript) {
-          void sendTextRef.current(transcript);
-        }
+        setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
       },
+      onAssistantDelta: (delta) => setStreamingText((prev) => prev + delta),
+      onAssistantTranscript: (text) => {
+        setStreamingText("");
+        const attachedTrace = pendingTraceRef.current;
+        pendingTraceRef.current = [];
+        setLiveTrace([]);
+        setRealtimeMessages((prev) => [
+          ...prev,
+          {
+            from: "agent",
+            text,
+            ...(attachedTrace.length > 0 ? { trace: attachedTrace } : {}),
+          },
+        ]);
+      },
+      onToolCall: handleRealtimeToolCall,
       onError: (msg) => setErrorBanner(msg),
     });
 
     try {
-      await controller.start();
-      vadRef.current = controller;
+      await rt.start();
+      realtimeRef.current = rt;
       setVoiceActive(true);
       setMicMuted(false);
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Microphone access failed.",
+        err instanceof Error ? err.message : "WebRTC Realtime failed.",
       );
     }
-  }, [
-    copy.missingElevenLabsKey,
-    handleRealtimeToolCall,
-    hasElevenLabsKey,
-    hasOpenAiKey,
-    voiceActive,
-  ]);
+  }, [handleRealtimeToolCall, hasOpenAiKey, voiceActive]);
 
   const handleCreatePasskey = async (label: string) => {
     if (!clientRef.current) return;
@@ -1349,11 +1191,8 @@ export function App(): React.JSX.Element {
   };
 
   const handleSignOut = async () => {
-    vadRef.current?.stop();
-    vadRef.current = null;
     realtimeRef.current?.stop();
     realtimeRef.current = null;
-    ttsRef.current?.stop();
     setVoiceActive(false);
     await clientRef.current?.signOut().catch(() => {});
     setAccount(null);
@@ -1368,7 +1207,6 @@ export function App(): React.JSX.Element {
     try {
       const withoutKeys: AppSettings = {
         ...next,
-        elevenLabsApiKey: "",
         modelApiKey: "",
       };
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(withoutKeys));
@@ -1376,7 +1214,6 @@ export function App(): React.JSX.Element {
         localStorage.setItem(
           KEYS_STORAGE_KEY,
           JSON.stringify({
-            elevenLabsApiKey: next.elevenLabsApiKey,
             modelApiKey: next.modelApiKey,
           }),
         );
@@ -1389,21 +1226,6 @@ export function App(): React.JSX.Element {
 
     if (targetChanged && account) {
       void handleSignOut();
-    }
-  };
-
-  const handleLoadVoices = async (apiKey: string) => {
-    setLoadingVoices(true);
-    setVoicesError(null);
-    try {
-      const list = await fetchElevenLabsVoices(apiKey);
-      setVoices(list);
-    } catch (err) {
-      setVoicesError(
-        err instanceof Error ? err.message : "Could not load voices.",
-      );
-    } finally {
-      setLoadingVoices(false);
     }
   };
 
@@ -1608,13 +1430,7 @@ export function App(): React.JSX.Element {
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => {
-                          if (realtimeRef.current) {
-                            realtimeRef.current.interrupt();
-                          } else {
-                            ttsRef.current?.stop();
-                          }
-                        }}
+                        onClick={() => realtimeRef.current?.interrupt()}
                       >
                         <VolumeX size={14} />
                         {copy.interruptSpeech}
@@ -1624,29 +1440,13 @@ export function App(): React.JSX.Element {
                 )}
               </div>
 
-              {settings.voiceMode === "elevenlabs" && !hasElevenLabsKey && (
-                <div className="notice-amber compact">
-                  <AlertTriangle size={15} />
-                  <div>
-                    <p>{copy.missingElevenLabsKey}</p>
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      {copy.openSettings}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {settings.voiceMode === "realtime" && !hasOpenAiKey && (
+              {!hasOpenAiKey && (
                 <div className="notice-amber compact">
                   <AlertTriangle size={15} />
                   <div>
                     <p>
-                      Configura OPENAI_API_KEY en .env.local o en Ajustes para
-                      activar Full-Duplex WebRTC.
+                      Set OPENAI_API_KEY in .env.local or Settings to enable
+                      Full-Duplex WebRTC voice.
                     </p>
                     <button
                       type="button"
@@ -1811,7 +1611,6 @@ export function App(): React.JSX.Element {
               <TranscriptFeed
                 copy={copy}
                 messages={
-                  settings.voiceMode === "realtime" &&
                   realtimeMessages.length > 0
                     ? realtimeMessages
                     : (conversation?.messages ?? [])
@@ -1863,13 +1662,9 @@ export function App(): React.JSX.Element {
         copy={copy}
         settings={settings}
         allowedTargets={serverConfig.allowedTargets}
-        hasServerElevenLabsKey={serverConfig.hasServerElevenLabsKey}
+        hasServerOpenAiKey={serverConfig.hasServerOpenAiKey}
         hasServerJevKey={serverConfig.hasServerJevKey}
-        voices={voices}
-        loadingVoices={loadingVoices}
-        voicesError={voicesError}
         onClose={() => setSettingsOpen(false)}
-        onLoadVoices={(key) => void handleLoadVoices(key)}
         onSave={handleSaveSettings}
       />
     </div>

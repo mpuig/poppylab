@@ -201,16 +201,6 @@ export type AgentEvent =
   | { type: "conversation.ended"; keptUntil?: number }
   | { type: "session.ended"; code: "session_revoked" | "invalid_token" };
 
-export type ElevenLabsVoice = {
-  voice_id: string;
-  name: string;
-  category?: string;
-  labels?: Record<string, string>;
-  preview_url?: string;
-};
-
-export type VoiceMode = "realtime" | "elevenlabs";
-
 export type PendingItem = {
   conversation: string;
   kind: "proposal" | "signin" | "question";
@@ -238,7 +228,6 @@ export type ActionReceipt = {
 export type ServerConfig = {
   defaultTarget: string;
   allowedTargets: string[];
-  hasServerElevenLabsKey: boolean;
   hasServerOpenAiKey: boolean;
   hasServerJevKey: boolean;
 };
