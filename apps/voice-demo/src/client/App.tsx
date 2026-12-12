@@ -1566,8 +1566,8 @@ export function App(): React.JSX.Element {
                   <AlertTriangle size={15} />
                   <div>
                     <p>
-                      Add an OpenAI API key in Settings to enable
-                      Full-Duplex WebRTC voice.
+                      Add an OpenAI API key in Settings to enable Full-Duplex
+                      WebRTC voice.
                     </p>
                     <button
                       type="button"

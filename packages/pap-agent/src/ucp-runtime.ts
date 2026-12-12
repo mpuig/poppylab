@@ -24,7 +24,9 @@ export async function ucpConnect(
 
   const service = await discoverUcpService(profileUrl);
   if (!service) {
-    trace.push(`Extension ${UCP_EXTENSION} v1 · profile ${profileUrl} had no reachable MCP endpoint`);
+    trace.push(
+      `Extension ${UCP_EXTENSION} v1 · profile ${profileUrl} had no reachable MCP endpoint`,
+    );
     return null;
   }
 

@@ -128,8 +128,7 @@ const es: Copy = {
   stateMuted: "Micrófono silenciado",
   voiceHint:
     "Conversación manos libres: habla con naturalidad, Iris responderá frase a frase y puedes interrumpirla en cualquier momento.",
-  missingElevenLabsKey:
-    "Añade tu clave de API en Ajustes para activar la voz.",
+  missingElevenLabsKey: "Añade tu clave de API en Ajustes para activar la voz.",
   missingModelKey:
     "Añade tu API key del modelo en Ajustes para conversación libre, o usa el modo Demo.",
   openSettings: "Abrir ajustes",
@@ -221,8 +220,7 @@ const en: Copy = {
   stateMuted: "Microphone muted",
   voiceHint:
     "Hands-free conversation: speak naturally, Iris streams spoken replies sentence by sentence and supports barge-in.",
-  missingElevenLabsKey:
-    "Add your API key in Settings to enable voice.",
+  missingElevenLabsKey: "Add your API key in Settings to enable voice.",
   missingModelKey:
     "Add your LLM API key in Settings for open conversation, or switch to Demo mode.",
   openSettings: "Open settings",

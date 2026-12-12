@@ -196,8 +196,12 @@ export function labFootGroups(
   lab: string = labSites(origin)[0]!.url,
 ): LabFootGroup[] {
   const local = /(^|\.)localhost$/.test(new URL(origin).hostname);
-  const voiceUrl = local ? "http://localhost:4600" : "https://voice.poppylab.dev";
-  const searchUrl = local ? "http://localhost:4700" : "https://search.poppylab.dev";
+  const voiceUrl = local
+    ? "http://localhost:4600"
+    : "https://voice.poppylab.dev";
+  const searchUrl = local
+    ? "http://localhost:4700"
+    : "https://search.poppylab.dev";
   return [
     {
       id: "lab",

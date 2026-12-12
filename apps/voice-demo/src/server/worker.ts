@@ -28,7 +28,9 @@ export default {
     const app = createApp({
       defaultTarget,
       allowedTargets: [defaultTarget],
-      ...(env.POPPY_DIRECTORY_URL ? { directoryUrl: env.POPPY_DIRECTORY_URL } : {}),
+      ...(env.POPPY_DIRECTORY_URL
+        ? { directoryUrl: env.POPPY_DIRECTORY_URL }
+        : {}),
       ...(env.OPENAI_API_KEY ? { openAiApiKey: env.OPENAI_API_KEY } : {}),
       ...(env.TYPESAFE_API_KEY ? { typeSafeApiKey: env.TYPESAFE_API_KEY } : {}),
       serveStaticAssets: false,

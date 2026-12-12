@@ -53,7 +53,11 @@ export function discoverUcpProfileUrl(
   const agent = isObj(document.agent) ? document.agent : null;
   const protocols = Array.isArray(agent?.protocols) ? agent.protocols : [];
   for (const entry of protocols) {
-    if (isObj(entry) && entry.type === "ucp" && isPublicHttpsUrl(entry.endpoint)) {
+    if (
+      isObj(entry) &&
+      entry.type === "ucp" &&
+      isPublicHttpsUrl(entry.endpoint)
+    ) {
       return entry.endpoint;
     }
   }
@@ -225,7 +229,8 @@ export function ucpTools(options: {
         properties: {
           query: {
             type: "string",
-            description: "Product search query (e.g. 'espresso', 'running shoes').",
+            description:
+              "Product search query (e.g. 'espresso', 'running shoes').",
           },
           limit: {
             type: "integer",
@@ -233,21 +238,25 @@ export function ucpTools(options: {
           },
           country: {
             type: "string",
-            description: "Optional ISO 3166-1 alpha-2 country code (e.g. 'ES', 'US').",
+            description:
+              "Optional ISO 3166-1 alpha-2 country code (e.g. 'ES', 'US').",
           },
         },
         required: ["query"],
       },
       execute: async (input) => {
         const query =
-          typeof input?.query === "string" ? input.query.trim().slice(0, 200) : "";
+          typeof input?.query === "string"
+            ? input.query.trim().slice(0, 200)
+            : "";
         if (!query) return { error: "query is required" };
         const limit =
           typeof input?.limit === "number" && Number.isFinite(input.limit)
             ? Math.min(10, Math.max(1, Math.trunc(input.limit)))
             : 6;
         const country =
-          typeof input?.country === "string" && /^[A-Za-z]{2}$/.test(input.country)
+          typeof input?.country === "string" &&
+          /^[A-Za-z]{2}$/.test(input.country)
             ? input.country.toUpperCase()
             : undefined;
         return callUcpMcpTool(
@@ -313,7 +322,9 @@ export function ucpTools(options: {
       },
       execute: async (input) => {
         const query =
-          typeof input?.query === "string" ? input.query.trim().slice(0, 1000) : "";
+          typeof input?.query === "string"
+            ? input.query.trim().slice(0, 1000)
+            : "";
         if (!query) return { error: "query is required" };
         return callUcpMcpTool(
           service.mcpEndpoint,
@@ -336,7 +347,8 @@ export function ucpTools(options: {
         properties: {
           line_items: {
             type: "array",
-            description: "Items to add: [{ id: variant_or_product_id, quantity: 1 }].",
+            description:
+              "Items to add: [{ id: variant_or_product_id, quantity: 1 }].",
             items: {
               type: "object",
               properties: {
@@ -350,7 +362,9 @@ export function ucpTools(options: {
         required: ["line_items"],
       },
       execute: async (input) => {
-        const rawItems = Array.isArray(input?.line_items) ? input.line_items : [];
+        const rawItems = Array.isArray(input?.line_items)
+          ? input.line_items
+          : [];
         const line_items = rawItems
           .filter(
             (item): item is { id: string; quantity: number } =>
@@ -366,7 +380,9 @@ export function ucpTools(options: {
             quantity: Math.trunc(item.quantity),
           }));
         if (line_items.length === 0) {
-          return { error: "At least one valid line item (id, quantity) is required." };
+          return {
+            error: "At least one valid line item (id, quantity) is required.",
+          };
         }
         return callUcpMcpTool(
           service.mcpEndpoint,
