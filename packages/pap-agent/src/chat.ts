@@ -48,6 +48,7 @@ import {
   companiesNow,
   turnAddressed,
   turnState,
+  VOICE_STYLE_NOTE,
   type HeldTurn,
   type TurnScope,
 } from "./chat-turn";
@@ -181,6 +182,8 @@ export type ChatInput = {
   conversation?: string | undefined;
   /** Where the model's answer goes as it is written, for a client that streams it. */
   stream?: TurnStream | undefined;
+  /** Live spoken voice client: ask the model for concise conversational prose. */
+  voice?: boolean | undefined;
 };
 /** The answer, and the conversation it was in (new or the one named). */
 export type ChatTurn = Reply & {
@@ -554,6 +557,7 @@ async function reply(
       typed: undefined,
       also: [],
       stream: input.stream,
+      voice: input.voice,
       ...(freeRefused ? { freeRefused: true as const } : {}),
     };
     heldTurn = turn;
@@ -1207,6 +1211,7 @@ async function modelReply(
           profile: companyProfile(connection.company!),
         }),
         operationsNote([connection], Date.now(), !!terms),
+        turn.voice ? VOICE_STYLE_NOTE : undefined,
         languageNote(turn.reading?.language),
       ]
         .filter(Boolean)

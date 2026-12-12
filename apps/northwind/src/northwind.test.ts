@@ -939,7 +939,7 @@ it("serves a detailed OpenAPI contract suitable for Iris", async () => {
   await setup();
   const spec = (await inject("/openapi.json")).json();
   expect(spec.info).toEqual({ title: "Northwind Air", version: "1.0.0" });
-  expect(Object.keys(spec.paths)).toHaveLength(15);
+  expect(Object.keys(spec.paths)).toHaveLength(16);
   const change =
     spec.paths["/api/account/bookings/{booking_reference}/change-flight"].post;
   expect(change.operationId).toBe("change_flight");
@@ -998,12 +998,14 @@ it("serves a detailed OpenAPI contract suitable for Iris", async () => {
   });
   expect(Object.keys(tools).sort()).toEqual(
     [
+      "list_airports",
       "search_flights",
       "cheapest_dates",
       "flight_status",
       "travel_information",
       "booking_lookup",
       "upcoming_trips",
+      "create_booking",
       "booking_details",
       "loyalty_account",
       "passenger_preferences",

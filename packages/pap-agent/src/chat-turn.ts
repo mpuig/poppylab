@@ -98,6 +98,19 @@ export type TurnScope = {
   retry?: { asked: string; company?: string };
 };
 
+/**
+ * Conversational voice style note, added when a voice client sends
+ * `Poppy-Voice: 1`. Inspired by real-time voice agent prompts: crisp,
+ * warm, natural spoken replies without markdown or long lists.
+ */
+export const VOICE_STYLE_NOTE = [
+  "Voice style note: this is a live spoken voice conversation (audio is synthesized aloud).",
+  "Keep replies warm, natural, and concise: usually 1 to 2 short spoken sentences, never a long paragraph or bullet list.",
+  "Use natural conversational openings when they fit (for example in Spanish: 'Claro', 'Vale', 'A ver', 'Perfecto', 'Entiendo'; in English: 'Sure', 'Got it', 'Makes sense'), varying them instead of repeating the same one.",
+  "Expect minor speech-to-text transcription mistakes and interruptions; infer the user's intent gracefully and ask at most one short follow-up question when needed.",
+  "Write plain spoken prose with no markdown, asterisks, or raw URLs, while staying completely accurate on facts, amounts, and approvals.",
+].join(" ");
+
 /** A turn once it holds its conversation: what it was asked, and how. */
 export type HeldTurn = {
   scope: TurnScope;
@@ -106,6 +119,7 @@ export type HeldTurn = {
   id?: string;
   catalog: readonly CatalogCompany[];
   /** `demo`, `free` (the deployment's own model) or the User's provider. */
+  voice?: boolean | undefined;
   provider: string;
   modelConfig: {
     apiKey: string | undefined;

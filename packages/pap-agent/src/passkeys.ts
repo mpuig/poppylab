@@ -68,6 +68,25 @@ export function relyingParty(requestOrigin: string): RelyingParty {
   return { id: new URL(origin).hostname, origin };
 }
 
+/**
+ * Origins accepted by WebAuthn verification. In public mode only the
+ * deployment's own origin is accepted. In local development, same-host
+ * sibling origins listed in `PAP_DEV_PASSKEY_ORIGINS` (e.g.
+ * `http://localhost:4600` for `apps/voice-demo`) are also accepted.
+ */
+function allowedOrigins(rp: RelyingParty): string | string[] {
+  const snapshot = activeAgentRuntime();
+  const wantsPublic =
+    snapshot?.publicFlag ??
+    (publicMode() || process.env.POPPY_PUBLIC === "true");
+  if (wantsPublic) return rp.origin;
+  const extra = (process.env.PAP_DEV_PASSKEY_ORIGINS ?? "")
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith(`http://${rp.id}:`));
+  return extra.length > 0 ? [rp.origin, ...extra] : rp.origin;
+}
+
 /** A ceremony waits at most this long for the authenticator. */
 const CEREMONY_MS = 5 * 60000;
 type Ceremony = {
@@ -262,7 +281,7 @@ async function registered(
     const verified = await verifyRegistrationResponse({
       response: credential as RegistrationResponseJSON,
       expectedChallenge: ceremony.challenge,
-      expectedOrigin: rp.origin,
+      expectedOrigin: allowedOrigins(rp),
       expectedRPID: rp.id,
       requireUserVerification: true,
       supportedAlgorithmIDs: ALGORITHMS,
@@ -485,7 +504,7 @@ async function asserted(
     const verified = await verifyAuthenticationResponse({
       response: credential,
       expectedChallenge: challenge,
-      expectedOrigin: rp.origin,
+      expectedOrigin: allowedOrigins(rp),
       expectedRPID: rp.id,
       requireUserVerification: true,
       credential: {

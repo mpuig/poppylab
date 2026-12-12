@@ -51,6 +51,62 @@ export const catalogue = [
     unit: "250g bag",
     stock: 12,
   },
+  {
+    id: "sourdough",
+    name: "Country sourdough loaf",
+    price: 550,
+    unit: "loaf",
+    stock: 16,
+  },
+  {
+    id: "oat_milk",
+    name: "Barista oat milk",
+    price: 380,
+    unit: "1L carton",
+    stock: 28,
+  },
+  {
+    id: "eggs",
+    name: "Free-range eggs",
+    price: 620,
+    unit: "dozen",
+    stock: 20,
+  },
+  {
+    id: "tomatoes",
+    name: "Vine-ripened tomatoes",
+    price: 410,
+    unit: "500g punnet",
+    stock: 25,
+  },
+  {
+    id: "avocados",
+    name: "Hass avocados",
+    price: 525,
+    unit: "pack of 3",
+    stock: 19,
+  },
+  {
+    id: "olive_oil",
+    name: "Cold-pressed extra virgin olive oil",
+    price: 1250,
+    unit: "500ml bottle",
+    stock: 15,
+  },
+  {
+    id: "pasta",
+    name: "Bronze-die rigatoni",
+    price: 340,
+    unit: "500g pack",
+    stock: 40,
+  },
+  {
+    id: "cheddar",
+    name: "Aged farmhouse cheddar",
+    price: 690,
+    unit: "250g block",
+    stock: 14,
+  },
 ];
 type Customer = ServiceCustomer & {
   day: string;
