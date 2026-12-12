@@ -24,6 +24,7 @@
     "dev:harborline": "pnpm --filter @poppy-lab/harborline dev",
     "dev:northwind": "pnpm --filter @poppy-lab/northwind dev",
     "dev:fernwick": "pnpm --filter @poppy-lab/fernwick dev",
+    "dev:voice": "pnpm --filter @poppy-lab/voice-demo dev",
     "spec:drift": "node scripts/spec-drift.mjs",
     "smoke:production": "pnpm --filter @poppy-lab/juniper exec tsx --tsconfig ../../scripts/smoke/tsconfig.json ../../scripts/smoke/production.ts",
     "phrases": "pnpm --filter @poppy-lab/juniper exec tsx --tsconfig ../../scripts/model-phrases/tsconfig.json ../../scripts/model-phrases/run.ts",
