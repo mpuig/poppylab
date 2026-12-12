@@ -1,7 +1,7 @@
 ---
 title: Connecting Iris to live stores with Poppy + UCP
 subtitle: How one small adapter in pap-client lets Iris search real product catalogs, ask store policies, and prepare guest carts across thousands of UCP stores.
-date: 2026-12-14
+date: 2026-12-12
 tags: [ucp, extensions, ecommerce, personal-agent-protocol]
 learn: /learn/extensions
 ---
