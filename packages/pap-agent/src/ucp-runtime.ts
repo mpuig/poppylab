@@ -22,11 +22,10 @@ export async function ucpConnect(
   const profileUrl = discoverUcpProfileUrl(document, origin);
   if (!profileUrl) return null;
 
-  const service = await discoverUcpService(profileUrl);
+  const service = await discoverUcpService(profileUrl, fetch, (line) =>
+    trace.push(line),
+  );
   if (!service) {
-    trace.push(
-      `Extension ${UCP_EXTENSION} v1 · profile ${profileUrl} had no reachable MCP endpoint`,
-    );
     return null;
   }
 

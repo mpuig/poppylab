@@ -85,6 +85,7 @@ export type UcpServiceDiscovery = {
 export async function discoverUcpService(
   profileUrl: string,
   fetchImpl: typeof fetch = fetch,
+  trace?: (line: string) => void,
 ): Promise<UcpServiceDiscovery | null> {
   if (!isPublicHttpsUrl(profileUrl)) return null;
   const controller = new AbortController();
@@ -92,12 +93,22 @@ export async function discoverUcpService(
   try {
     const res = await fetchImpl(profileUrl, {
       method: "GET",
-      headers: { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        "user-agent": "Poppy-Lab/0.1",
+      },
+      redirect: "follow",
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      trace?.(`UCP profile ${profileUrl} returned HTTP ${res.status}`);
+      return null;
+    }
     const raw = (await res.json().catch(() => null)) as unknown;
-    if (!isObj(raw) || !isObj(raw.ucp)) return null;
+    if (!isObj(raw) || !isObj(raw.ucp)) {
+      trace?.(`UCP profile ${profileUrl} did not contain a ucp object`);
+      return null;
+    }
     const ucp = raw.ucp;
     const version =
       typeof ucp.version === "string" && ucp.version.trim()
@@ -120,14 +131,20 @@ export async function discoverUcpService(
       }
       if (mcpEndpoint) break;
     }
-    if (!mcpEndpoint) return null;
+    if (!mcpEndpoint) {
+      trace?.(`UCP profile ${profileUrl} had no HTTPS MCP transport`);
+      return null;
+    }
 
     const capabilities = isObj(ucp.capabilities)
       ? Object.keys(ucp.capabilities)
       : [];
 
     return { profileUrl, version, mcpEndpoint, capabilities };
-  } catch {
+  } catch (err) {
+    trace?.(
+      `UCP profile ${profileUrl} fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   } finally {
     clearTimeout(timer);
@@ -159,6 +176,7 @@ async function callUcpMcpTool(
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
+        "user-agent": "Poppy-Lab/0.1",
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
