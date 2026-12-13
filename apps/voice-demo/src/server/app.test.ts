@@ -143,6 +143,48 @@ describe("voice-demo server", () => {
     expect(await response.json()).toEqual({ enabled: true, complete: 0.9 });
   });
 
+  it("sends the transcript tail for turn-end detection without splitting a surrogate pair", async () => {
+    const tail = "I actually need to add one more thing, which is";
+    const windowTail = "x".repeat(499 - tail.length) + tail;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.state.transcript).toBe(windowTail);
+      return Response.json({ answers: { complete: { noul: 0.1 } } });
+    });
+    const app = createApp({ typeSafeApiKey: "server", fetchImpl });
+    const response = await app.request("/api/jev/turn-end", {
+      method: "POST",
+      body: JSON.stringify({ text: `${"Done. ".repeat(90)}🙂${windowTail}` }),
+    });
+    expect(await response.json()).toEqual({ enabled: true, complete: 0.1 });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each(["userText", "proposalSummary"])(
+    "rejects oversized %s rather than validating a prefix",
+    async (field) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        Response.json({ answers: { explicit_approval: { noul: 0.99 } } }),
+      );
+      const app = createApp({ typeSafeApiKey: "server", fetchImpl });
+      const response = await app.request("/api/jev/verify-approval", {
+        method: "POST",
+        body: JSON.stringify({
+          userText: "I approve moving my recurring delivery to Saturday.",
+          proposalSummary:
+            "Move the delivery from Tuesday to Saturday at no charge.",
+          [field]: `${"I approve moving my recurring delivery to Saturday. ".repeat(11)}Wait, not this one.`,
+        }),
+      });
+      expect(await response.json()).toEqual({
+        enabled: true,
+        approved: false,
+        probability: 0,
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([502, 200])(
     "never returns an approved verdict for a failed or malformed upstream (%s)",
     async (status) => {
