@@ -86,10 +86,6 @@ export function Workspace() {
       .then(setAccount)
       .catch(() => setAccount(null));
   }, []);
-  const accountChanged = (next: AccountView | null) => {
-    setAccount(next);
-    p.reloadConversation();
-  };
   // The account is the first thing in the Identity view.
   const openAccount = () => setView("identity");
   const lead =
@@ -240,7 +236,11 @@ export function Workspace() {
         )}
         {view === "identity" && (
           <>
-            <AccountPanel account={account} onChange={accountChanged} />
+            <AccountPanel
+              account={account}
+              onChange={setAccount}
+              onAccessChanged={p.reloadConversation}
+            />
             <IdentityPanel />
           </>
         )}

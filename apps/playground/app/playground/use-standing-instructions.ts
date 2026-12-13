@@ -22,10 +22,12 @@ import {
 import type { Operation } from "./company-state";
 import { instructionsFrom, pickAutoApproval } from "./playground-state";
 import type { AccountActions } from "./use-account-actions";
+import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
 
 export function useStandingInstructions(
   s: PlaygroundStore,
+  { conversationWork, conversationVersion }: ConversationLifecycle,
   { accountRequest, showOperations, accountAction }: AccountActions,
 ) {
   const {
@@ -58,14 +60,16 @@ export function useStandingInstructions(
    * account signed in.
    */
   async function readInstructions(id: string) {
+    if (id !== current.current) return;
+    const { isCurrent } = conversationWork();
     try {
       const response = await fetch(
         `/api/v1/conversations/${id}/standing-instructions`,
         { headers: { Accept: "application/json" } },
       );
-      if (!response.ok || id !== current.current) return;
+      if (!response.ok || !isCurrent()) return;
       const data = await response.json();
-      if (id === current.current)
+      if (isCurrent())
         setInstructionsShown(instructionsFrom(data.instructions));
     } catch {
       // Read again with the next change; none applies meanwhile.
@@ -81,7 +85,7 @@ export function useStandingInstructions(
     }
     void readInstructions(conversation);
     // readInstructions reads the conversation from a ref and only sets state.
-  }, [conversation, missing, signIns]);
+  }, [conversation, missing, signIns, conversationVersion]);
   // An instruction this browser kept before the agent kept them goes to the
   // agent once, unconfirmed, and the browser's copy goes.
   useEffect(() => {
@@ -90,6 +94,7 @@ export function useStandingInstructions(
       forgetBrowserInstructions();
       return;
     }
+    const { isCurrent } = conversationWork();
     void fetch("/api/conversations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -101,7 +106,8 @@ export function useStandingInstructions(
       .then((response) => {
         if (!response.ok) return;
         forgetBrowserInstructions();
-        if (current.current) void readInstructions(current.current);
+        if (isCurrent() && current.current)
+          void readInstructions(current.current);
       })
       .catch(() => {});
     // Once, when the page opens.
@@ -113,6 +119,7 @@ export function useStandingInstructions(
   async function setLimit(origin: string, next: Instruction | null) {
     const id = current.current;
     if (!id || busy || ended || missing) return;
+    const { isCurrent } = conversationWork();
     setAccountBusy(true);
     setInstructionError(undefined);
     try {
@@ -125,6 +132,7 @@ export function useStandingInstructions(
         },
       );
       const data = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok) {
         setInstructionError({
           origin,
@@ -135,15 +143,15 @@ export function useStandingInstructions(
         });
         return;
       }
-      if (id === current.current)
-        setInstructionsShown(instructionsFrom(data.instructions));
+      setInstructionsShown(instructionsFrom(data.instructions));
     } catch {
+      if (!isCurrent()) return;
       setInstructionError({
         origin,
         text: pageSay(language, "instructionNotSaved"),
       });
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
 
@@ -159,6 +167,7 @@ export function useStandingInstructions(
     op: Operation,
     allowance?: Allowance,
   ) {
+    const { isCurrent } = conversationWork();
     setAccountBusy(true);
     try {
       const response = await fetch(
@@ -172,12 +181,13 @@ export function useStandingInstructions(
         }),
       );
       const data = await response.json();
+      if (!isCurrent()) return;
       addTrace(data.trace, refOf(origin));
       if (response.ok) showOperations(origin, data.operation);
     } catch {
       // Nothing to say: no approval was asked for.
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
   // A fixed check against the exact terms; each revision is tried once, at

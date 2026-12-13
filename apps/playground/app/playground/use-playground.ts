@@ -54,7 +54,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
   });
   const companyActions = useCompanies(s, lifecycle, account, options);
   const extras = useCompanyExtras(s, lifecycle, account);
-  const { setLimit } = useStandingInstructions(s, account);
+  const { setLimit } = useStandingInstructions(s, lifecycle, account);
   const chat = useChat(s, lifecycle, account);
 
   return {

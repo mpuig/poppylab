@@ -242,6 +242,35 @@ describe("the poll", () => {
     }
   });
 
+  it.each([signedIn, { missing: true }])(
+    "ignores a check from before an account change at the same conversation address (%j)",
+    async (data) => {
+      let answer!: (response: Response) => void;
+      const fetcher = vi.fn(
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      );
+      const onMissing = vi.fn();
+      const onSettled = vi.fn();
+      let current = true;
+      const poll = consentPoll({
+        conversation: () => "run_consent_poll_01",
+        isCurrent: () => current,
+        waits: () => [wait],
+        onMissing,
+        onSettled,
+        fetcher,
+      });
+      const old = poll.check();
+      current = false;
+      answer(json(data));
+      await old;
+      await poll.check();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(onMissing).not.toHaveBeenCalled();
+      expect(onSettled).not.toHaveBeenCalled();
+    },
+  );
+
   it("tells nothing once stopped", async () => {
     let answer!: (r: Response) => void;
     const { p, settled } = poll([

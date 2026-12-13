@@ -32,7 +32,13 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useAccountActions(
   s: PlaygroundStore,
-  { adopt, markMissing, takeConversation }: ConversationLifecycle,
+  {
+    conversationWork,
+    conversationVersion,
+    markMissing,
+    restore,
+    takeConversation,
+  }: ConversationLifecycle,
   /** What a later hook does, called from this render's callbacks. */
   later: {
     post: (
@@ -73,7 +79,8 @@ export function useAccountActions(
     .filter((c) => c.signingIn)
     .map((c) => `${c.origin}:${c.signingIn!.baseline}`)
     .join();
-  useConsentPoll(signingKey, {
+  useConsentPoll(signingKey && `${conversationVersion}:${signingKey}`, {
+    isCurrent: conversationWork().isCurrent,
     conversation: () => current.current,
     // Read from the Companies as the page shows them now: an update
     // function runs later, so it can't tell this callback anything.
@@ -234,6 +241,18 @@ export function useAccountActions(
     body: JSON.stringify({ ...body, company: origin }),
   });
 
+  // An account action can start a conversation if the one it named is gone.
+  // Read its Companies before applying the action's more limited reply.
+  async function adoptAccountResponse(
+    response: Response,
+    { adopt }: ReturnType<ConversationLifecycle["conversationWork"]>,
+  ) {
+    if (adopt(response) && current.current) {
+      setAccountBusy(true);
+      await restore(current.current);
+    }
+  }
+
   async function accountAction(
     action: string,
     origin: string,
@@ -252,6 +271,8 @@ export function useAccountActions(
     if (busy || ended || missing) return;
     const company = companies.find((c) => c.origin === origin);
     if (!company) return;
+    const work = conversationWork();
+    const { isCurrent } = work;
     // One tab for each Company, so two sign-ins can be under way at once.
     // Opened now, in the click or keystroke: a browser opens one only then.
     const tab = `company-signin-${new URL(origin).host}`;
@@ -283,8 +304,11 @@ export function useAccountActions(
           ...(said !== undefined && popup ? { said } : {}),
         }),
       );
-      adopt(response);
+      if (!isCurrent()) return;
       const data = await response.json();
+      if (!isCurrent()) return;
+      await adoptAccountResponse(response, work);
+      if (!isCurrent()) return;
       answer = { status: response.status, operation: data.operation };
       // The route's lines for the log: how an approval went, a sign-out.
       if (action !== "signout") addTrace(data.trace, refOf(origin));
@@ -363,6 +387,7 @@ export function useAccountActions(
       if (action === "approve" && Array.isArray(data.history))
         setMessages(historyToMessages(data.history));
     } catch (caught) {
+      if (!isCurrent()) return;
       popup?.close();
       const text =
         caught instanceof Error && caught.message
@@ -374,8 +399,10 @@ export function useAccountActions(
       else setError(text);
     } finally {
       // Before the page is idle again, so the next decision already sees it.
-      answered?.(answer);
-      setAccountBusy(false);
+      if (isCurrent()) {
+        answered?.(answer);
+        setAccountBusy(false);
+      }
     }
   }
 
@@ -384,6 +411,7 @@ export function useAccountActions(
     lostAt,
     openStartedSignIn,
     accountRequest,
+    adoptAccountResponse,
     accountAction,
   };
 }
