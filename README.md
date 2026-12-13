@@ -1,169 +1,115 @@
 # Poppy Lab
 
-**An open-source test bench for [Personal Agent Protocol 1.0](https://personalagentprotocol.org)** — featuring **Iris**, a Personal Agent you can run with a free built-in model or your own LLM key, and five independent fictional Companies it can discover, sign in to, and transact with.
-
 [![CI](https://github.com/mpuig/poppylab/actions/workflows/check.yml/badge.svg)](https://github.com/mpuig/poppylab/actions/workflows/check.yml)
 [![Spec Drift](https://github.com/mpuig/poppylab/actions/workflows/spec-drift.yml/badge.svg)](https://github.com/mpuig/poppylab/actions/workflows/spec-drift.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Live Demo](https://img.shields.io/badge/demo-poppylab.dev-0d5c4a.svg)](https://poppylab.dev/playground)
 
-**[Live Playground](https://poppylab.dev/playground)** · **[Learn the Protocol](https://poppylab.dev/learn)** · **[Developer Guide](https://poppylab.dev/developers)** · **[Agent API Reference](https://poppylab.dev/developers/api)** · **[Validator Results](docs/learn/validator.md)**
+Poppy Lab is an open-source test bench for [Personal Agent Protocol 1.0](https://personalagentprotocol.org). Follow **Iris**, a personal agent, as it discovers a service, requests access, and proposes a change for your approval. The Inspector shows the protocol requests behind each step.
+
+[Live playground](https://poppylab.dev/playground) · [Learn the protocol](https://poppylab.dev/learn) · [Developer guide](https://poppylab.dev/developers) · [API reference](https://poppylab.dev/developers/api) · [Validator results](docs/learn/validator.md)
 
 <p align="center">
-  <img src="apps/playground/public/posts/what-is-poppy-lab/harborline-approval.webp" alt="Poppy Lab approval card showing a simulated $500 transfer at Harborline Bank waiting for explicit user approval" width="560" />
+  <img src="apps/playground/public/posts/what-is-poppy-lab/harborline-approval.webp" alt="Iris waiting for approval of a simulated $500 transfer at Harborline Bank" width="560" />
 </p>
 
-> [!NOTE]
-> **Independent & fictional.** Poppy Lab is an independent project and is not affiliated with or endorsed by the Personal Agent Protocol authors ("Personal Agent Protocol" and "Poppy" are their names). All five Companies are fictional: nothing is sold, charged, shipped, or transferred. Never enter real banking, payment, passenger, or account credentials anywhere in the demo.
+## Try it without an API key
 
----
+1. Open the [playground](https://poppylab.dev/playground), select **Demo mode**, and choose **Juniper Market**.
+2. Sign in as **Elena**, allow read access, and ask `my deliveries`.
+3. Select **Request change permission**, allow proposals, then ask `Move my recurring delivery to Saturday.`
+4. Find `approval_required` in the Inspector. The delivery day hasn’t changed yet. Review the terms and approve or decline on the card.
 
-## Live Demo & Five Fictional Companies
+The five lab Companies are fictional. Use the demo accounts, never real credentials or payment details.
 
-Try Iris immediately at **[poppylab.dev/playground](https://poppylab.dev/playground)** — no account or API key required — or inspect any of the five standalone Companies directly:
+## Quick start
 
-| Company                    | Live site                                                      | Local dev                         | What it demonstrates                                                      | Domain extension                                               |
-| -------------------------- | -------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| **Juniper Market**         | [grocery-demo.poppylab.dev](https://grocery-demo.poppylab.dev) | `http://juniper.localhost:4100`   | Grocery orders, recurring delivery changes, full customer portal          | —                                                              |
-| **Lantern Noodle Bar**     | [food-demo.poppylab.dev](https://food-demo.poppylab.dev)       | `http://noodles.localhost:4200`   | Scheduled orders, Company-agent refund proposals (`§8`)                   | —                                                              |
-| **Harborline Bank**        | [bank-demo.poppylab.dev](https://bank-demo.poppylab.dev)       | `http://harbor.localhost:4300`    | Accounts, transfers, bill payments, narrow banking scopes                 | `poppylab.dev/fdx` (read-only FDX-shaped, uncertified)         |
-| **Northwind Air**          | [airline-demo.poppylab.dev](https://airline-demo.poppylab.dev) | `http://northwind.localhost:4400` | Flight search, loyalty, approval-gated upgrades & stale-revision handling | —                                                              |
-| **Fernwick Power & Light** | [energy-demo.poppylab.dev](https://energy-demo.poppylab.dev)   | `http://fernwick.localhost:4500`  | Hourly meter readings, bills, rate-plan switches, cross-company bill pay  | `poppylab.dev/espi` (read-only NAESB ESPI-shaped, uncertified) |
-
-Also live on **[poppylab.dev](https://poppylab.dev)**:
-
-- **[/](https://poppylab.dev)** — Plain-language introduction to Personal Agent Protocol and its benefits.
-- **[/learn](https://poppylab.dev/learn)** — Interactive walkthroughs, request-by-request traces, protocol comparisons, and implementation guides.
-- **[/developers](https://poppylab.dev/developers)** — Endpoints, scopes, OpenAPI spec ([`/api/v1/openapi.json`](packages/pap-agent/openapi.json)), and native-client guide.
-- **[/playground](https://poppylab.dev/playground)** — Iris with live protocol Inspector and multi-company chat.
-
----
-
-## What Poppy Lab Implements
-
-Built against **Personal Agent Protocol 1.0** and **Operations v3** (the same codebase runs on Cloudflare Workers and Node.js):
-
-- **Discovery, Identity & Versions (`§3`, `§4.1`):** `/.well-known/poppy.json` 1.0 with `supported_versions`, per-request extension negotiation, OAuth protected-resource & authorization-server metadata, and HTTPS `client_id` metadata + JWKS (`ES256` / `PS384`).
-- **Sessions & DPoP (`§5`):** Delegated `ES256` `Poppy-Session` and `Poppy-Version: 1.0` headers on every request, `session_ended` handling, DPoP-bound access tokens, sender-constrained refresh, and revocation.
-- **Direct & Device Sign-In (`§4.2`, `§4.3`):** Pushed Authorization Requests (PAR) with `prompt=consent` on each Company's own consent page — read-only first, with step-up consent to propose changes — plus device-code sign-in where offered.
-- **Browser Session Joining & Tools (`§6`, `§7`, `§9`):** Read-only browser session joining, OpenAPI tools, Streamable HTTP MCP tools, and per-session excluded tasks (`§9`).
-- **Operations v3 Approvals:** State-changing actions return `approval_required` with authoritative server-computed terms and a revision token. Changes execute at most once only after the user approves via `Poppy-Approval` (or under an explicit standing instruction limit).
-- **Company-Agent Conversations (`§8`):** Each Company runs a deterministic agent that exchanges structured `data`, requests sign-in via authorization events, raises Operations v3 proposals inside messages, and supports human handoff (`§8.9`) and Direct Conversations (`§8.10`). See [docs/conversations.md](docs/conversations.md).
-- **Multi-Company Conversations:** Connect up to six Companies in one conversation (all five lab Companies and one more by its address) and use up to three in one turn (for example, _"Pay my Fernwick bill from checking"_ across Fernwick and Harborline), each with isolated Sessions, grants, and proposals. Past six, Iris offers to remove the one used least recently to make room, and removes nothing without your answer.
-- **Channel-Neutral Agent API (`/api/v1`):** OpenAPI 3.1 HTTP API with Server-Sent Events (`/events`), passkey-backed multi-device agent accounts, rotating app tokens, and one-time Company sign-in links for native clients.
-- **Inspector & Validator:** Every step in the playground Inspector maps to its spec section and exports a sanitized interop trace. On 26 November 2026, all five Companies passed the official Company implementation kit validator with zero failures ([results](docs/learn/validator.md); passing is not a certification).
-
----
-
-## Quick Start
-
-### Prerequisites
-
-- **Node.js** `>= 22.18`
-- **pnpm** `>= 11`
-
-### Run locally
+Requires Node.js 22.18+ and pnpm 11+.
 
 ```sh
+git clone https://github.com/mpuig/poppylab.git
+cd poppylab
 pnpm install
 pnpm dev
 ```
 
-Open **[http://localhost:3000/playground](http://localhost:3000/playground)** and pick any Company (sign in as fictional test customers **Elena** or **Robin**; changes appear on the Company's `/account` portal within two seconds).
+Open [localhost:3000/playground](http://localhost:3000/playground). `pnpm dev` starts the playground and all five Companies.
 
-### Model modes
+- **Demo mode** runs [guided examples](docs/chat-workspace.md#demo-mode) without a model or `.env` file.
+- **Free model** accepts your own wording on [poppylab.dev](https://poppylab.dev/playground) via Cloudflare Workers AI, subject to [usage limits](docs/chat-workspace.md#the-free-model).
+- **Your own model:** enter an OpenAI-compatible or Anthropic key in **Model settings**. For local configuration, see [`.env.example`](apps/playground/.env.example).
 
-| Mode               | Where it runs        | Key required? | Behavior                                                                                                                                                                                                                                                                                                                         |
-| ------------------ | -------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Free model**     | `poppylab.dev`       | No            | Built-in Cloudflare Workers AI model behind Cloudflare Turnstile, subject to per-visitor, per-network, and daily Neuron caps ([details](docs/chat-workspace.md#the-free-model)).                                                                                                                                                 |
-| **Demo mode**      | Local dev & fallback | No            | Deterministic rules execute scripted tasks across all five Companies (including FDX/ESPI reads, approval-gated changes, and the Fernwick + Harborline two-company bill payment).                                                                                                                                                 |
-| **Your own model** | Anywhere             | Yes           | Paste an OpenAI-compatible or Anthropic key in **Model settings** (kept in the page's memory unless you tick **Remember the key on this device**), or locally copy `apps/playground/.env.example` to `apps/playground/.env.local` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, or `OLLAMA_BASE_URL`). |
+## Search and voice
 
----
+**Directory search** finds Companies by name or task, such as `flights`. In the playground, choose **Search directory** and select a result to fill in its address. Check the domain before connecting. External services may be real.
 
-## Workspace Architecture
+The [voice client](apps/voice-demo/README.md) uses OpenAI Realtime over WebRTC and connects to Iris through `/api/v1`. It also supports **live web search** and reading public pages. Payments require on-screen approval. See [spoken approval rules and optional Jev checks](apps/voice-demo/README.md#voice-approval-and-experimental-turn-end).
 
-```text
-apps/playground  ──▶ pap-agent   ──▶ pap-client / llm-adapters ──▶ pap-core
-apps/{5 sites}   ──▶ pap-company ──▶ pap-client                ──▶ pap-core
-```
-
-| Path                                             | Description                                                                                                                                                                                              |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`apps/playground`](apps/playground)             | Next.js web channel (OpenNext on Cloudflare Workers or Node): home page, `/learn`, `/developers`, `/playground`, `/api/v1`, and Durable Object visitor/account storage.                                  |
-| [`apps/juniper`](apps/juniper)                   | Juniper Market — grocery Company and customer portal.                                                                                                                                                    |
-| [`apps/lantern`](apps/lantern)                   | Lantern Noodle Bar — restaurant Company with refund proposals.                                                                                                                                           |
-| [`apps/harborline`](apps/harborline)             | Harborline Bank — fictional banking Company with narrow scopes and `poppylab.dev/fdx`.                                                                                                                   |
-| [`apps/northwind`](apps/northwind)               | Northwind Air — airline Company with booking changes and stale-revision handling.                                                                                                                        |
-| [`apps/fernwick`](apps/fernwick)                 | Fernwick Power & Light — electricity utility with `poppylab.dev/espi` Atom XML readings.                                                                                                                 |
-| [`packages/pap-agent`](packages/pap-agent)       | Personal Agent core (conversations, routing, approvals, passkey accounts, SSE) and OpenAPI 3.1 contract ([`openapi.json`](packages/pap-agent/openapi.json)). See [docs/pap-agent.md](docs/pap-agent.md). |
-| [`packages/pap-company`](packages/pap-company)   | Hono Company gateway (discovery, PAR sign-in, DPoP tokens, Sessions, conversations, Operations v3, per-visitor tenancy) powering all five Companies.                                                     |
-| [`packages/pap-client`](packages/pap-client)     | Discovery, SSRF-safe transport, Session/DPoP cryptography, and tool builders for OpenAPI, MCP, FDX, and ESPI.                                                                                            |
-| [`packages/pap-core`](packages/pap-core)         | Personal Agent Protocol 1.0 schemas, shared types, spec anchor links, and shared Company UI components.                                                                                                  |
-| [`packages/llm-adapters`](packages/llm-adapters) | Provider-neutral model adapter (Workers AI, OpenAI-compatible, Anthropic, Google, Ollama).                                                                                                               |
-
----
-
-## Verification & Scripts
+With `pnpm dev` running, start the voice client in another terminal:
 
 ```sh
-pnpm lint                  # ESLint across apps, packages, and scripts
-pnpm format:check          # Prettier formatting check
-pnpm typecheck             # TypeScript checks across all workspaces + smoke scripts
-pnpm test                  # Vitest unit & integration test suites
-pnpm scenarios             # End-to-end multi-company protocol scenarios
-pnpm e2e                   # One long conversation in Chromium (Playwright); not part of pnpm test
-pnpm learn:diagrams:check  # Verify generated Learn & Post SVG diagrams are up to date
-pnpm spec:drift            # Check pinned spec/1.0/ against personalagentprotocol.org
-pnpm build                 # Build all apps and packages
+cp apps/voice-demo/.env.example apps/voice-demo/.env.local
+# Set OPENAI_API_KEY in apps/voice-demo/.env.local
+pnpm dev:voice
 ```
 
----
+Open [localhost:4600](http://localhost:4600).
 
-## Security & Isolation
+## Demo Companies
 
-- **Secrets stay below the model:** API keys, OAuth tokens, DPoP keys, Session tokens, and one-time codes never enter model prompts, Company requests, logs, or Worker bundles (`build:worker` fails if a local secret leaks into the bundle). A visitor's model key stays in the page's memory unless they choose to remember it on that device.
-- **Approvals stay bound to the account:** standing instructions are kept on the server for the Company account they were set for, and approve nothing at another account's sign-in until the User confirms them again; the hourly limits on agent approvals are counted on the server too.
-- **Per-visitor & per-tenant isolation:** On Workers, each visitor's state lives in its own Durable Object sealed at rest (`POPPY_STATE_KEY`), and each Company isolates fictional customer state per agent user with per-visitor, per-IP, and global rate limits.
-- **Strict transport guards:** Outbound Company fetches enforce SSRF protections, redirect checks, and `global_fetch_strictly_public` on Workers.
-- See **[poppylab.dev/privacy](https://poppylab.dev/privacy)** for full data-retention details.
+| Company                                                    | Local address                     | Example                               |
+| ---------------------------------------------------------- | --------------------------------- | ------------------------------------- |
+| [Juniper Market](https://grocery-demo.poppylab.dev)        | `http://juniper.localhost:4100`   | Reschedule a recurring delivery       |
+| [Lantern Noodle Bar](https://food-demo.poppylab.dev)       | `http://noodles.localhost:4200`   | Review a refund proposal              |
+| [Harborline Bank](https://bank-demo.poppylab.dev)          | `http://harbor.localhost:4300`    | Pay a bill from checking              |
+| [Northwind Air](https://airline-demo.poppylab.dev)         | `http://northwind.localhost:4400` | Search flights and request an upgrade |
+| [Fernwick Power & Light](https://energy-demo.poppylab.dev) | `http://fernwick.localhost:4500`  | Compare hourly meter readings         |
 
----
+To try [two Companies in one request](docs/chat-workspace.md#several-companies-in-one-turn), connect Fernwick and Harborline and ask `Pay my Fernwick bill from checking.`
 
-## Deployment (Cloudflare Workers)
+## How it works
 
-Poppy Lab deploys as six Cloudflare Workers via Wrangler (see [docs/portable-runtime.md](docs/portable-runtime.md)):
+- **Discovery and access.** The [protocol client](packages/pap-client) discovers Company endpoints and handles signed Sessions, OAuth, and DPoP-bound tokens. Sign-in starts with read access. Permission to propose changes is separate from approval.
+- **Approvals.** Under [Operations v3](spec/1.0/extensions-operations.md), the Company supplies the terms and revision. Iris asks for approval unless an account-specific standing instruction covers the change. If the outcome is unknown, retry the same approval instead of requesting a new change.
+- **Privacy.** Direct Conversation messages stay out of model prompts. If an account changes during an unresolved approval, Iris can still check the outcome without exposing the previous account’s details to the model. See [data retention](https://poppylab.dev/privacy).
+
+## Repository
+
+| Path                                           | Purpose                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [apps/playground](apps/playground)             | Next.js playground, Inspector, docs, and `/api/v1`                                          |
+| [apps/voice-demo](apps/voice-demo)             | Standalone voice client                                                                     |
+| [packages/pap-agent](packages/pap-agent)       | Iris, conversations, approvals, and the [OpenAPI contract](packages/pap-agent/openapi.json) |
+| [packages/pap-company](packages/pap-company)   | Shared gateway and visitor isolation for the five [Company apps](apps)                      |
+| [packages/pap-client](packages/pap-client)     | Protocol transport, discovery, OpenAPI and MCP tools                                        |
+| [packages/pap-core](packages/pap-core)         | Shared schemas, types, and specification references                                         |
+| [packages/llm-adapters](packages/llm-adapters) | Model provider integrations                                                                 |
+
+## Development
+
+Before opening a pull request, run:
 
 ```sh
-# Deploy the five fictional Companies
-for app in juniper lantern harborline northwind fernwick; do
-  pnpm --filter "@poppy-lab/$app" run deploy
-done
-
-# Build and deploy Poppy Lab (playground + /api/v1)
-pnpm --filter @poppy-lab/playground build:worker
-pnpm --filter @poppy-lab/playground check:worker-size   # CI's budget: 2,230 KiB compressed
-pnpm --filter @poppy-lab/playground deploy:worker
+pnpm lint
+pnpm format:check
+pnpm learn:diagrams:check
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-Required Wrangler secrets on `apps/playground`:
+Additional checks:
 
-- `POPPY_IDENTITY` — JSON agent signing key pair.
-- `POPPY_STATE_KEY` — 32 random bytes (base64url) sealing per-visitor and account Durable Object state at rest.
-- `TURNSTILE_SECRET_KEY` — Cloudflare Turnstile secret guarding the Workers AI (`AI` binding) free model (capped by `FREE_MODEL_DAILY_NEURONS`).
+```sh
+pnpm scenarios                              # Protocol scenarios
+pnpm e2e                                    # Chromium walkthrough with Playwright
+pnpm --filter @poppy-lab/lantern check:storage # Local Durable Object restart and recovery
+pnpm spec:drift                             # Compare the pinned spec with upstream
+```
 
----
-
-## Documentation & Contributing
-
-- **Learn guides:** [`docs/learn/`](docs/learn/README.md) (rendered directly to [poppylab.dev/learn](https://poppylab.dev/learn)).
-- **Architecture & design notes:** [`docs/`](docs/README.md), [`docs/poppy-1.0.md`](docs/poppy-1.0.md), [`docs/coverage.md`](docs/coverage.md), [`DESIGN.md`](DESIGN.md), and [`PRODUCT.md`](PRODUCT.md).
-- **Contributions:** Issues and pull requests are welcome. Please run `pnpm lint`, `pnpm format:check`, `pnpm learn:diagrams:check`, `pnpm typecheck`, `pnpm test`, and `pnpm build` before opening a PR, as CI does.
-
----
+See the [documentation index](docs/README.md) for implementation notes and the [Cloudflare deployment guide](docs/portable-runtime.md#deployment-notes-when-ready) for hosting. Pushing to `main` does not deploy the lab. Run [production checks](.github/workflows/production-checks.yml) after deployment.
 
 ## License
 
-Licensed under the **Apache License 2.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+[Apache 2.0](LICENSE) · [NOTICE](NOTICE)
 
-The pinned Personal Agent Protocol 1.0 specification files under [`spec/1.0/`](spec/1.0/) belong to the protocol authors and are distributed under the same license.
+Poppy Lab is independent of the Personal Agent Protocol authors. The [pinned specification](spec/1.0/) belongs to its authors and is distributed under the same license.
