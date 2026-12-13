@@ -133,7 +133,7 @@ it("refuses whole-trip cancellation and past-leg mutations on approval, without 
   const trip = `${bookingsPath}/NW7K2P`;
   const pastId = "flt_na402_20270518";
   const futureId = "flt_na118_20270518";
-  const replacement = dynamicFlightsFor("PAU", "CDB", "2027-05-19")[0]!;
+  const replacement = dynamicFlightsFor("PAU", "CDB", "2027-05-18")[0]!;
   const attempts = [
     ["cancel", {}],
     ["seat", { flight_id: pastId, seat: "14A" }],
