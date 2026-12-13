@@ -164,6 +164,7 @@ export type Shown = {
    */
   steps?: AgentStep[];
   turn?: readonly Connection[];
+  continuingTopic?: Turn["continuingTopic"];
   /** The demo's rules answered, not a model. */
   demo?: boolean;
   /** The Company's exact answer, as the page got it for "Data". */
@@ -357,6 +358,13 @@ export function endTurn(run: Run, tag: symbol, now = Date.now()) {
   return shownEntries(run, added, now);
 }
 
+const transcriptOf = (run: Pick<Run, "transcript" | "history">) =>
+  run.transcript ??
+  run.history.map(({ continuingTopic, ...entry }) => {
+    void continuingTopic;
+    return entry;
+  });
+
 /**
  * Adds entries to the transcript the page shows, and not to the model's.
  * `connection` is the Company the turn was with, and `accounts` the
@@ -374,7 +382,7 @@ function show(
   const kind = turnKinds.get(run);
   run.transcript = bounded([
     // A question is answered, or passed by, once anything follows it.
-    ...(run.transcript ?? run.history).map(withoutChoices),
+    ...transcriptOf(run).map(withoutChoices),
     ...entries.map((entry) => ({
       ...clipped(entry),
       // Each of the agent's entries says which language it was said in, so
@@ -453,7 +461,7 @@ export const shownTranscript = (
     "transcript" | "history" | "connections" | "former" | "language"
   >,
   now = Date.now(),
-) => shownEntries(run, run.transcript ?? run.history, now);
+) => shownEntries(run, transcriptOf(run), now);
 
 /**
  * Whether a question to go on can still be answered with its button: the
@@ -884,9 +892,15 @@ export function recordTurn(
     run,
     connection,
     accounts,
-    shown.turn && shown.turn.length > 1
-      ? { ...user, using: shown.turn.map(originOf) }
-      : user,
+    {
+      ...user,
+      ...(shown.turn && shown.turn.length > 1
+        ? { using: shown.turn.map(originOf) }
+        : {}),
+      ...(shown.continuingTopic !== undefined
+        ? { continuingTopic: shown.continuingTopic }
+        : {}),
+    },
     { role: "assistant", content: shown.told ?? answer },
   );
 }

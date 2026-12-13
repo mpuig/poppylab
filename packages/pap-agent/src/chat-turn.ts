@@ -18,8 +18,11 @@ import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
+import { readContinuingTopic } from "./task-routing-context";
 import {
   offerChoices,
+  recordTurn,
+  type Shown,
   type ReadKind,
   type TranscriptEntry,
 } from "./transcript";
@@ -312,6 +315,28 @@ export const readingOf = (
   turn: Pick<HeldTurn, "read" | "reading">,
 ): Promise<Reading | null | undefined> =>
   turn.read ? turn.read() : Promise.resolve(turn.reading);
+
+/** Record the typed request's routing evidence, never a reading of different words. */
+export function recordCompanyTurn(
+  turn: HeldTurn,
+  connection: Connection,
+  answer: string,
+  shown: Omit<Shown, "continuingTopic"> = {},
+) {
+  const continuingTopic =
+    turn.written === turn.asked && turn.typed === undefined
+      ? readContinuingTopic(
+          turn.conversation,
+          (shown.turn ?? [connection]).map(originOf),
+          turn.asked,
+          turn.reading,
+        )
+      : undefined;
+  recordTurn(turn.conversation, connection, turn.asked, answer, {
+    ...shown,
+    continuingTopic,
+  });
+}
 
 /**
  * The language the turn's answer is said in (`spokenText`), when it is

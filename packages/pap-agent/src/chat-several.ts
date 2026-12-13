@@ -20,7 +20,7 @@ import {
   type Call,
   type Part,
 } from "./several";
-import { recordTurn, turnAccounts } from "./transcript";
+import { turnAccounts } from "./transcript";
 import { withoutTerms } from "./approval-question";
 import { askAfter } from "./chat-answers";
 import { answerWithState, before, freshProposals } from "./chat-decisions";
@@ -29,6 +29,7 @@ import {
   companyTools,
   readingOf,
   companiesNow,
+  recordCompanyTurn,
   turnAddressed,
   turnState,
   VOICE_STYLE_NOTE,
@@ -303,7 +304,7 @@ function severalAnswer(
   // Said in the language the answer is in, and kept with it.
   const spokenIn = answerLanguage(turn);
   const spoken = spokenText(text, spokenIn);
-  recordTurn(conversation, at, turn.asked, text, {
+  recordCompanyTurn(turn, at, text, {
     spokenIn: spokenIn ?? null,
     company: content,
     steps,

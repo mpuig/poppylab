@@ -1,4 +1,5 @@
-import { MAX_TURN_COMPANIES } from "./connections";
+import { MAX_TURN_COMPANIES, originOf } from "./connections";
+import type { Reading } from "./message-reading";
 import type { Run, Turn } from "./run-types";
 
 const HISTORY_LIMIT = 12;
@@ -65,16 +66,18 @@ export function taskControlOf(content: string): TaskControl | undefined {
   return undefined;
 }
 
-/** Bare continuations whose object or action needs an earlier request. */
-export function isBareTaskFollowUp(message: string): boolean {
-  const words = message
+const normalized = (message: string) =>
+  message
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
     .trim()
     .replace(/^[¿¡]+|[.!?…]+$/gu, "")
     .replace(/\s+/gu, " ");
-  const request = words
+
+/** Bare continuations whose object or action needs an earlier request. */
+export function isBareTaskFollowUp(message: string): boolean {
+  const request = normalized(message)
     .replace(
       /^(?:(?:yes|ok(?:ay)?|sure|please|then|so|si|vale|pues|entonces|por favor)[, ]+)+/u,
       "",
@@ -91,6 +94,33 @@ export function isBareTaskFollowUp(message: string): boolean {
   );
 }
 
+const temporalFragments = new Set([
+  "today",
+  "yesterday",
+  "tomorrow",
+  "last night",
+  "last week",
+  "last month",
+  "hoy",
+  "ayer",
+  "anteayer",
+  "manana",
+  "anoche",
+  "la semana pasada",
+  "el mes pasado",
+]);
+
+/** Without routing evidence, only inherit for wording that supplies no new task. */
+function implicitFollowUp(message: string): boolean {
+  if (message.length > 120) return false;
+  const words = normalized(message);
+  const detail = words.replace(
+    /^(?:and |what about |how about |que tal |y el de |y la de |y )/u,
+    "",
+  );
+  return isBareTaskFollowUp(message) || temporalFragments.has(detail);
+}
+
 export const isTaskCorrection = (message: string) =>
   /^(?:(?:no|actually|rather|en realidad|mejor|perdón|perdon)\s*[,;:]|(?:actually|instead|mejor)\s)/iu.test(
     message.trim(),
@@ -101,6 +131,35 @@ const sameTask = (a: RoutingTask, b: RoutingTask) =>
   a.topic === b.topic &&
   a.companies.length === b.companies.length &&
   a.companies.every((origin, index) => origin === b.companies[index]);
+
+/** Preserve the reading only when routing kept the same ordered task group. */
+export function readContinuingTopic(
+  run: Pick<Run, "connections" | "history" | "transcript">,
+  companies: readonly string[],
+  message: string,
+  reading: Reading | null | undefined,
+): Topic | undefined {
+  if (
+    reading?.follows_on !== true ||
+    reading.kind !== "request" ||
+    reading.answer ||
+    reading.command ||
+    reading.outcome ||
+    reading.mentions.some((origin) => !companies.includes(origin))
+  )
+    return undefined;
+  const { active } = taskRoutingContext(
+    run.history,
+    new Set(run.connections.map(originOf)),
+    run.transcript,
+  );
+  const topic = topicOf(message);
+  return active &&
+    (topic === "other" || topic === active.topic) &&
+    sameTask(active, { companies, topic: active.topic })
+    ? active.topic
+    : undefined;
+}
 
 export function resumeTask(
   context: TaskRoutingContext,
@@ -236,10 +295,13 @@ export function taskRoutingContext(
     if (
       topic === "other" &&
       previous &&
-      isTaskCorrection(turn.content) &&
-      sameTask({ ...task, topic: previous.topic }, previous)
+      sameTask({ companies, topic: previous.topic }, previous) &&
+      (isTaskCorrection(turn.content) ||
+        (turn.continuingTopic === undefined
+          ? implicitFollowUp(turn.content)
+          : turn.continuingTopic === previous.topic))
     )
-      task.topic = previous.topic;
+      continue;
     activate(task);
   }
   return context;

@@ -30,6 +30,7 @@ import {
   askedKind,
   dropRequest,
   messageKind,
+  recordCompanyTurn,
   companiesNow,
   turnAddressed,
   turnState,
@@ -95,7 +96,6 @@ import {
   recordAsked,
   recordDirect,
   recordOwnTurn,
-  recordTurn,
   shownTranscript,
   turnAccounts,
 } from "./transcript";
@@ -765,7 +765,7 @@ async function reply(
         spokenIn: spokenIn ?? null,
       });
     else
-      recordTurn(run, connection, turn.asked, text, {
+      recordCompanyTurn(turn, connection, text, {
         company: shown,
         trace,
         demo: turn.provider === "demo",
