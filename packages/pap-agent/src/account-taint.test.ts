@@ -15,7 +15,6 @@ import { describe, expect, it } from "vitest";
 import { addConnection } from "./connections";
 import { keepLines } from "./inspector-log";
 import {
-  inheritOperationAccounts,
   noteOperationAccounts,
   operationAccounts,
   recordOperation,
@@ -261,7 +260,7 @@ function simulate(seed: number, legacy: boolean, forget = false) {
       } else {
         // New terms in answer to the approval, under this ID or another.
         const request = op.request!;
-        const next = recordOperation(
+        recordOperation(
           c,
           {
             operation_id: how < 0.9 ? op.operation_id : `op_n${i}`,
@@ -271,9 +270,8 @@ function simulate(seed: number, legacy: boolean, forget = false) {
             expires_at: new Date(Date.now() + 600000).toISOString(),
           },
           request,
-          true,
+          { answers: op },
         );
-        inheritOperationAccounts(c, op.operation_id, next.operation_id);
       }
       keepLines(run, c, [text("l", taint)], Date.now(), true, others);
       steps.push(`approve ${name} ${op.operation_id} → ${op.state}`);

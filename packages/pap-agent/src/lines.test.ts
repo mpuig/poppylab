@@ -10,7 +10,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { LANGUAGES } from "./language";
 import { LINES, say, type LineKey, type LineParams } from "./lines";
-import { outcomeUnknown } from "./operation-store";
+import { outcomeUnknown } from "./operation-model-result";
 
 const lantern = { name: "Lantern Noodle Bar" };
 const two = { names: ["Lantern Noodle Bar", "Harborline Bank"] };

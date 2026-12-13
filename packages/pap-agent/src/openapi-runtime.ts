@@ -11,13 +11,13 @@ import {
 import { proposalsAllowed } from "./deployment";
 import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
+import { recordOperation, UnchangedProposal } from "./operation-store";
 import {
-  APPROVAL_NOTE,
+  approvalRequired,
   outcomeUnknown,
-  recordOperation,
-  UnchangedProposal,
+  succeededReplay,
   unchangedResult,
-} from "./operation-store";
+} from "./operation-model-result";
 import { refusedLine } from "./protocol-log";
 import { termLabelRoutes, termLabelsAt } from "./term-labels";
 import type { Connection } from "./run-types";
@@ -146,9 +146,7 @@ export async function openApiConnect(
             connection,
             error.operation,
             { url: target, body },
-            false,
-            // The Company's names for these terms' fields, as it describes them.
-            termLabelsAt(labelRoutes, target, method),
+            { labels: termLabelsAt(labelRoutes, target, method) },
           );
         } catch (refused) {
           // Terms whose before is their after: no card, and the model is
@@ -162,18 +160,20 @@ export async function openApiConnect(
           trace.push(
             "Approval already sent · outcome not known yet · nothing new proposed",
           );
-          return outcomeUnknown(op);
+          return outcomeUnknown(
+            op,
+            !op.direct && op.account === connection.companyAccount,
+          );
+        }
+        if (op.state === "succeeded") {
+          trace.push("Operation already completed · nothing new proposed");
+          return succeededReplay(op);
         }
         trace.push("Approval required · nothing performed");
-        // The summary is optional: the terms always say what is waiting.
-        return {
-          status: "approval_required",
-          operation_id: op.operation_id,
-          ...(op.summary ? { summary: op.summary } : {}),
-          terms: op.terms,
-          expires_at: op.expires_at,
-          note: APPROVAL_NOTE,
-        };
+        return approvalRequired(
+          op,
+          !op.direct && op.account === connection.companyAccount,
+        );
       }
     },
   });

@@ -85,3 +85,18 @@ it("records an operation as proposed with its replayable request, bounded per ru
     ),
   ).toThrow();
 });
+
+it("compares nested object keys by code unit, with array order still significant", () => {
+  const terms = { nested: [{ é: 1, "e\u0301": 2 }, "end"] };
+  const previous: Operation = { ...remote, terms, state: "proposed" };
+  const reordered = { nested: [{ "e\u0301": 2, é: 1 }, "end"] };
+  expect(
+    validateOperation({ ...remote, terms: reordered }, previous).terms,
+  ).toEqual(terms);
+  expect(() =>
+    validateOperation(
+      { ...remote, terms: { nested: [...reordered.nested].reverse() } },
+      previous,
+    ),
+  ).toThrow("immutable");
+});

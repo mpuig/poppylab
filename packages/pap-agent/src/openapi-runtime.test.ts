@@ -249,8 +249,30 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
       // The card keeps the one action it had: Retry, with the same approval.
       expect(r.operations).toEqual({ op_1: stored });
     }
+    stored.direct = true;
+    refuse(operation);
+    expect(await tools.place_order!.execute({})).toEqual({
+      status: "outcome_unknown",
+      operation_id: "op_1",
+      note: expect.stringContaining("outcome is unknown"),
+    });
+    // Once resolved, a repeat of the same response must not reopen approval.
+    stored.state = "succeeded";
+    stored.result = { summary: "Private Company detail" };
+    delete stored.request;
+    const before = structuredClone(stored);
+    refuse(operation);
+    expect(await tools.place_order!.execute({})).toEqual({
+      status: "outcome_known",
+      operation_id: "op_1",
+      note: expect.stringContaining("Nothing new was proposed or approved"),
+    });
+    expect(r.operations!.op_1).toBe(stored);
+    expect(stored).toEqual(before);
+    expect(trace.at(-1)).toContain("already completed");
     expect(trace.filter((line) => line.includes("Approval"))).toEqual([
       "Approval required · nothing performed",
+      "Approval already sent · outcome not known yet · nothing new proposed",
       "Approval already sent · outcome not known yet · nothing new proposed",
       "Approval already sent · outcome not known yet · nothing new proposed",
     ]);

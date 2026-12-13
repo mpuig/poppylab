@@ -6,7 +6,8 @@ import { accountRecovery } from "./account-recovery";
 import type { AccountRequest } from "./account-request";
 import { allowanceReason, BUDGET_FACTOR, MAX_PER_HOUR } from "./auto-approval";
 import { applyingLine, notAppliedLine } from "./inspector-log";
-import { inheritOperationAccounts, operationAccounts } from "./operation-store";
+import { operationAccounts, storedOperation } from "./operation-store";
+import { transitionOperation } from "./operation-transitions";
 import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import { recordOperation, sendApproval, type Operation } from "./runtime";
@@ -23,28 +24,6 @@ import { languageOf } from "./language";
 import { say } from "./lines";
 import { recordOutcome, settleQuestion, shownTranscript } from "./transcript";
 import { json } from "./web";
-
-/**
- * An approval was sent and nothing was performed, and the terms wait for
- * the User. The sentence stays with the operation, where its card shows it
- * until the operation changes, and not in a message above the transcript
- * that the next action clears.
- */
-function notPerformed(
-  op: Operation,
-  why: NonNullable<Operation["notPerformed"]>,
-  summary: string,
-) {
-  op.notPerformed = why;
-  op.result = { summary };
-  return summary;
-}
-/** Drops that sentence: the terms no longer wait, or a new approval is out. */
-function forgetRefusal(op: Operation) {
-  if (!op.notPerformed) return;
-  delete op.notPerformed;
-  delete op.result;
-}
 
 /**
  * A decision on an operation whose outcome is known: there is no approval
@@ -162,27 +141,14 @@ function settle(request: AccountRequest, op: Operation) {
   if (outcome !== "done" && outcome !== "not_done") throw new Error();
   if (op.state !== "uncertain") return outcomeKnown(op, "settle");
   const name = companyName(connection);
-  const at = Date.now();
-  op.userSaid = { outcome, at };
-  op.changed = at;
-  delete op.request;
-  delete op.notPerformed;
-  if (outcome === "done") {
-    op.state = "succeeded";
-    op.approvedBy = {
-      approver: op.approval?.approver ?? "user",
-      ...(op.approval?.reference ? { reference: op.approval.reference } : {}),
-    };
-    op.result = {
-      summary: `You checked and said this was done. ${name} didn't confirm it here.`,
-    };
-  } else {
-    op.state = "expired";
-    delete op.approval;
-    op.result = {
-      summary: `You checked and said this wasn't done. Its approval won't be sent again; ask ${name} for the change again if you still want it.`,
-    };
-  }
+  transitionOperation(op, {
+    kind: "settled",
+    outcome,
+    summary:
+      outcome === "done"
+        ? `You checked and said this was done. ${name} didn't confirm it here.`
+        : `You checked and said this wasn't done. Its approval won't be sent again; ask ${name} for the change again if you still want it.`,
+  });
   recordOutcome(
     run,
     connection,
@@ -238,7 +204,7 @@ type AgentPlace = { place?: string; keep: boolean };
 
 async function decideOn(request: AccountRequest, hour: AgentPlace) {
   const { run, connection, body, trace, said, written } = request;
-  const op = connection.operations?.[body.id ?? ""];
+  const op = storedOperation(connection, body.id ?? "");
   if (!op)
     return json(
       {
@@ -291,8 +257,8 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
           ? allowanceReason(body.allowance, instruction)
           : undefined));
     const lines: string[] = [];
-    if (reason && op.notApplied !== reason) {
-      op.notApplied = reason;
+    if (op.state === "proposed" && reason && op.notApplied !== reason) {
+      transitionOperation(op, { kind: "instruction_not_applied", reason });
       lines.push(...said(notAppliedLine(reason)));
     }
     return json(
@@ -328,11 +294,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     return ranOut(op) ? noLongerWaits(op) : outcomeKnown(op, body.action);
   // Declining is local: the Company kept nothing to cancel (Operations v3).
   if (body.action === "decline") {
-    op.state = "declined";
-    op.changed = Date.now();
-    op.result = { summary: "Declined. No approval was sent to the Company." };
-    delete op.notPerformed;
-    delete op.request;
+    transitionOperation(op, { kind: "declined" });
     return json(
       {
         operation: shownOperation(op),
@@ -347,8 +309,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     throw new ProtocolError(403, "insufficient_scope");
   // Terms whose time ran out while they waited.
   if (body.action === "approve" && Date.parse(op.expires_at) <= Date.now()) {
-    op.state = "expired";
-    forgetRefusal(op);
+    transitionOperation(op, { kind: "expired" });
     return noLongerWaits(op);
   }
   // Operations v3 §5, agent approval: only on the User's own instruction,
@@ -403,7 +364,10 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       // Inspector says that as it does when the page sees it, once.
       const held = limit ? allowanceReason(limit, instruction!) : undefined;
       if (held && op.notApplied !== held) {
-        op.notApplied = held;
+        transitionOperation(op, {
+          kind: "instruction_not_applied",
+          reason: held,
+        });
         said(notAppliedLine(held));
       }
       return json(
@@ -421,8 +385,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   }
   // This approval gets its own answer, and however the Company answers
   // it, this operation is the one something happened to last.
-  forgetRefusal(op);
-  op.changed = Date.now();
+  transitionOperation(op, { kind: "send" });
   // The request that carries the approval, for the page's log: its method
   // and path, as a tool's own line names it. Read now, since an answer
   // that ends the operation forgets the request.
@@ -442,6 +405,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     );
   };
   request.operationRequested = true;
+  let completedSummary: string;
   try {
     // How the User answered: in words in the chat, or with a button.
     const input = body.input === "typed" ? "typed" : "tap";
@@ -449,19 +413,16 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       summary?: unknown;
     } | null;
     hour.keep = true;
-    op.state = "succeeded";
-    op.result = {
-      summary:
-        typeof result?.summary === "string"
-          ? result.summary.slice(0, 2000)
-          : "The Company performed the approved operation.",
-    };
-    op.approvedBy = {
+    completedSummary =
+      typeof result?.summary === "string"
+        ? result.summary.slice(0, 2000)
+        : "The Company performed the approved operation.";
+    transitionOperation(op, {
+      kind: "performed",
       approver,
       ...(rule ? { rule } : {}),
-      ...(op.approval?.reference ? { reference: op.approval.reference } : {}),
-    };
-    delete op.request;
+      summary: completedSummary,
+    });
   } catch (error) {
     if (
       error instanceof ProtocolError &&
@@ -471,17 +432,11 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       if (approver === "agent") {
         // §6: the Company won't take Iris's approval. Nothing was done;
         // the User decides now, with an approval of their own.
-        op.agentDeclined = {
-          ...(error.declined?.reason
-            ? { reason: error.declined.reason.slice(0, 300) }
-            : {}),
-        };
-        delete op.approval;
-        // A declined retry is a known outcome too (§7). With no approval
-        // left to resend, it goes back to waiting for the User's Approve,
-        // without what an earlier retry left about an unknown outcome.
-        op.state = "proposed";
-        delete op.result;
+        const reason = error.declined?.reason?.slice(0, 300);
+        transitionOperation(op, {
+          kind: "agent_declined",
+          ...(reason ? { reason } : {}),
+        });
         recordOutcome(
           run,
           connection,
@@ -501,17 +456,14 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         );
       }
       // Operations v3 §6: nothing performed; never send this approval again.
-      op.state = "refused";
-      op.result = {
-        summary: `${connection.company?.document.organization.name ?? "The Company"} declined this approval and did nothing.${statedReason(error.declined?.reason)}`,
-      };
-      delete op.request;
+      const summary = `${connection.company?.document.organization.name ?? "The Company"} declined this approval and did nothing.${statedReason(error.declined?.reason)}`;
+      transitionOperation(op, { kind: "company_refused", summary });
       recordOutcome(
         run,
         connection,
         op,
         "declined",
-        `Company declined the approval; nothing was performed. ${op.result.summary}`,
+        `Company declined the approval; nothing was performed. ${summary}`,
       );
       return json(
         {
@@ -548,10 +500,12 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         // uncertain (recordOperation), so the note points to a new one.
         const company = connection.company?.document.organization.name;
         // §5: when the terms come back, Iris's rule doesn't approve them.
-        if (approver === "agent") op.agentSuperseded = true;
-        op.result = {
-          summary: `${company ?? "The Company"} answered the retry with new terms instead of a result. That doesn't say whether the approval sent first was performed, so the new terms aren't offered for approval. Check ${company ? `${company}'s` : "the Company's"} own records to see whether the change was made, such as by asking ${agentName()} to read your account. If it wasn't, ask for the change in a new conversation to get terms you can approve.`,
-        };
+        const summary = `${company ?? "The Company"} answered the retry with new terms instead of a result. That doesn't say whether the approval sent first was performed, so the new terms aren't offered for approval. Check ${company ? `${company}'s` : "the Company's"} own records to see whether the change was made, such as by asking ${agentName()} to read your account. If it wasn't, ask for the change in a new conversation to get terms you can approve.`;
+        transitionOperation(op, {
+          kind: "retry_unresolved",
+          approver,
+          summary,
+        });
         return json(
           {
             // Not `outcome_unknown`, for which the page shows its own
@@ -559,7 +513,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
             code: "new_terms_after_retry",
             next: "status",
             operation: shownOperation(op),
-            error: op.result.summary,
+            error: summary,
             trace: said(
               "Retry answered with new terms · outcome still unknown",
             ),
@@ -572,42 +526,32 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         // an unknown outcome (the same revision; nothing was performed).
         // Only for the operation approved: another one's approval, if it
         // is out with an unknown outcome, isn't answered by this (§7).
-        next = recordOperation(
-          connection,
-          error.operation,
-          op.request!,
-          named.operation_id === op.operation_id,
-          // The same endpoint's terms: named as the Company named them.
-          op.labels,
-        );
-        // That other operation offers nothing to approve: a refusal, below.
-        if (next.state === "uncertain") next = undefined;
-        // The new terms answer the request the approved ones were for.
-        else
-          inheritOperationAccounts(
-            connection,
-            op.operation_id,
-            next.operation_id,
-          );
+        next = recordOperation(connection, error.operation, op.request!, {
+          answers: op,
+        });
+        // A completed or unresolved operation offers nothing to approve.
+        if (next.state !== "proposed") next = undefined;
       } catch {
         // Terms Poppy can't show or that have expired: a refusal, below.
       }
     }
     if (next) {
-      // §8.10: terms that answer an approval sent to the User's Direct
-      // Conversation were proposed there too.
-      if (op.direct) next.direct = true;
       const sameOperation = next.operation_id === op.operation_id;
       if (sameOperation && next.revision === op.revision) {
         // §6 forbids this answer, so the approval is never sent again in
         // a loop. The Company performed nothing and the outcome is known
         // (§7): the terms wait for the User, who may approve them anew.
-        delete next.approval;
         const again =
           "The Company asked for approval of the same terms again instead of performing them. Nothing was performed. Approve them again yourself if you still want this, or decline.";
         // After Iris's approval the card has its own note for this.
-        if (approver === "agent") next.agentDeclined = {};
-        else notPerformed(next, "refused", again);
+        if (approver === "agent")
+          transitionOperation(next, { kind: "agent_declined" });
+        else
+          transitionOperation(next, {
+            kind: "waits",
+            why: "refused",
+            summary: again,
+          });
         return json(
           {
             code: "approval_not_accepted",
@@ -623,29 +567,19 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       }
       const company =
         connection.company?.document.organization.name ?? "The Company";
-      // §5: new terms in answer to Iris's approval are never approved on
-      // the same instruction, even when it covers them. The User decides.
-      if (approver === "agent") next.agentSuperseded = true;
       if (!sameOperation) {
-        // Operations v3 §4 keeps the ID when terms change, but a Company
-        // may answer with another one. The approved terms are then over:
-        // the Company refused their approval and offers these instead.
-        // What it told Iris about the action goes with the new terms.
-        if (op.agentDeclined) next.agentDeclined = op.agentDeclined;
-        if (op.agentSuperseded) next.agentSuperseded = true;
-        op.state = "superseded";
-        op.result = {
+        // §4 normally keeps the ID. A new ID retires the approved terms.
+        transitionOperation(op, {
+          kind: "superseded",
           summary: `${company} offered new terms instead of performing these, so they can no longer be approved.`,
-        };
-        // Never sent again.
-        delete op.request;
-        delete op.approval;
+        });
       }
-      // The new terms say what they answer. After Iris's approval the
-      // card has its own note for that, so only the reason is kept.
       const changed = `${company} returned these new terms instead of performing the ones ${approver === "agent" ? `${agentName()} approved on your standing instruction` : "you approved"}. Nothing was performed. Approve them if you still want this, or decline.`;
-      if (approver === "agent") next.notPerformed = "new_terms";
-      else notPerformed(next, "new_terms", changed);
+      transitionOperation(next, {
+        kind: "replacement",
+        approver,
+        summary: changed,
+      });
       return json(
         {
           code: "terms_changed",
@@ -668,11 +602,18 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     if (refusal === "direct_conversation_open") {
       // §8.10: the conversation takes messages again once the User leaves
       // the Direct Conversation, so the operation waits as it was.
-      const waits = notPerformed(
-        op,
-        "refused",
-        "The Company says a direct conversation with you is still open, and it takes no approval in this one until that ends. Nothing was performed. Leave the direct conversation, then try again.",
-      );
+      const waits =
+        op.state === "uncertain"
+          ? "The Company says a direct conversation with you is still open and refused this retry. That doesn't say whether the original approval was performed. Leave the direct conversation before retrying the same approval."
+          : "The Company says a direct conversation with you is still open, and it takes no approval in this one until that ends. Nothing was performed. Leave the direct conversation, then try again.";
+      if (op.state === "uncertain")
+        transitionOperation(op, { kind: "retry_unresolved", summary: waits });
+      else
+        transitionOperation(op, {
+          kind: "waits",
+          why: "refused",
+          summary: waits,
+        });
       return json(
         {
           code: refusal,
@@ -691,20 +632,15 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       // The Company no longer has it. Only a first send is known then.
       (refusal === "conversation_not_found" && body.action === "approve")
     ) {
-      op.state = "expired";
-      op.result = {
-        summary:
-          "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.",
-      };
-      // Never sent again: new terms get a new approval.
-      delete op.request;
-      delete op.approval;
+      const summary =
+        "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.";
+      transitionOperation(op, { kind: "expired", summary });
       return json(
         {
           code: refusal,
           next: "status",
           operation: shownOperation(op),
-          error: op.result.summary,
+          error: summary,
           trace: refusedTrace(error),
         },
         { status: 409, headers: { "Cache-Control": "no-store" } },
@@ -722,7 +658,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       refusal === "cursor_expired"
     ) {
       // Lost response, timeout, 503 in progress: the outcome is unknown.
-      op.state = "uncertain";
+      transitionOperation(op, { kind: "unknown" });
       // It may have been performed, so it keeps its place in the hour.
       hour.keep = true;
     } else if (body.action === "approve" && !accountRecovery(error)) {
@@ -738,11 +674,12 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       // The Company's status and error code, never its own words. A code
       // of its own, such as insufficient_funds, says what to fix, and the
       // balance or the limit it gave says by how much.
-      const refused = notPerformed(
-        op,
-        "refused",
-        `${connection.company?.document.organization.name ?? "The Company"} refused this request (HTTP ${error.status}${code ? `, ${code}` : ""}${facts ? `; ${facts}` : ""}). Nothing was performed. The terms still wait for you: approve them again once what stopped it is sorted out, or ask for the change again to get fresh terms.`,
-      );
+      const refused = `${connection.company?.document.organization.name ?? "The Company"} refused this request (HTTP ${error.status}${code ? `, ${code}` : ""}${facts ? `; ${facts}` : ""}). Nothing was performed. The terms still wait for you: approve them again once what stopped it is sorted out, or ask for the change again to get fresh terms.`;
+      transitionOperation(op, {
+        kind: "waits",
+        why: "refused",
+        summary: refused,
+      });
       return json(
         {
           code: "not_performed",
@@ -761,7 +698,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     connection,
     op,
     "performed",
-    `Company operation succeeded: ${op.result.summary}`,
+    `Company operation succeeded: ${completedSummary}`,
   );
   // Iris's question about it, asked a moment ago, was answered by the
   // User's standing instruction: it no longer asks, it says what Iris did.

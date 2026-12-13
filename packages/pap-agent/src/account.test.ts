@@ -1,3 +1,4 @@
+import { ProtocolError } from "@poppy-lab/pap-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const runtimeMocks = vi.hoisted(() => ({
@@ -310,6 +311,52 @@ describe("accountAction persistence failure handling", () => {
       code: "conversation_not_saved",
       operationState: "uncertain",
     });
+  });
+
+  it("does not offer a completed operation returned in answer to another approval", async () => {
+    configureBackend(copyingBackend());
+    const visitor = "visitor_stale_replacement";
+    const held = await createRun(visitor, COMPANY);
+    const connection = held.run.connections[0]!;
+    connection.company = discovered(COMPANY, "Lantern Noodle Bar");
+    connection.accountToken = "refresh_test";
+    connection.scopes = "poppy:read poppy:write";
+    const remote = {
+      operation_id: "op_done",
+      revision: "r1",
+      terms: { item: "ramen" },
+      expires_at: "2030-01-01T00:00:00Z",
+    };
+    connection.operations = {
+      op_1: proposal(),
+      op_done: {
+        ...remote,
+        state: "succeeded",
+        result: { summary: "Already done" },
+      },
+    };
+    await releaseRun(visitor, held);
+    runtimeMocks.sendApproval.mockRejectedValueOnce(
+      new ProtocolError(403, "approval_required", undefined, undefined, remote),
+    );
+    const approve = (id: string) =>
+      accountAction(
+        {
+          conversation: held.id,
+          shown: COMPANY,
+          read: async () => ({ action: "approve", id, revision: "r1" }),
+        },
+        makeCaller(visitor),
+      );
+    expect((await approve("op_1")).body).toMatchObject({
+      code: "not_performed",
+      operation: { operation_id: "op_1" },
+    });
+    expect((await approve("op_done")).body).toMatchObject({
+      code: "outcome_known",
+      operation: { state: "succeeded", result: { summary: "Already done" } },
+    });
+    expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
   });
 
   it("refuses remove with 409 approval_unsettled telling a signed-out User to sign in first", async () => {
