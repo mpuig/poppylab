@@ -713,7 +713,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     if (
       !object(body) ||
       Object.keys(body).some(
-        (k) => !["usage_point_id", "reading_kwh", "idempotency_key"].includes(k),
+        (k) =>
+          !["usage_point_id", "reading_kwh", "idempotency_key"].includes(k),
       )
     )
       return c.json({ error: "invalid_meter_reading" }, 400);
@@ -830,8 +831,7 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     )
       return c.json({ error: "invalid_case" }, 400);
     const topic = allowedTopics.find((t) => t === body.topic);
-    const summary =
-      typeof body.summary === "string" ? body.summary.trim() : "";
+    const summary = typeof body.summary === "string" ? body.summary.trim() : "";
     const key = idempotencyKey(body.idempotency_key);
     if (!topic || summary.length < 5 || summary.length > 300 || !key)
       return c.json({ error: "invalid_case" }, 400);

@@ -166,7 +166,9 @@ describe("Fernwick public plans, usage summary & autopay", () => {
     expect(created.id).toMatch(/^CASE-/);
     expect(created.priority).toBe("high");
 
-    const listed = (await x.call(token, "GET", "/api/account/cases")).json() as {
+    const listed = (
+      await x.call(token, "GET", "/api/account/cases")
+    ).json() as {
       cases: Array<{ id: string }>;
     };
     expect(listed.cases.map((c) => c.id)).toContain(created.id);
