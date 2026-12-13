@@ -23,7 +23,7 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useChat(
   s: PlaygroundStore,
-  { adopt, restore, takeConversation }: ConversationLifecycle,
+  { conversationWork, restore, takeConversation }: ConversationLifecycle,
   { showOperations, lostAt, openStartedSignIn, accountAction }: AccountActions,
 ) {
   const {
@@ -141,6 +141,7 @@ export function useChat(
     /** The turn may be asked of a model, not only of Iris's own rules. */
     model = true,
   ) {
+    const { isCurrent, adopt } = conversationWork();
     setSending(true);
     setError("");
     setBarNote("");
@@ -151,6 +152,7 @@ export function useChat(
         modelConfig.provider === "free" && !request.direct && model
           ? await turnstileToken()
           : undefined;
+      if (!isCurrent()) return;
       const sent = await fetch("/api/chat", {
         method: "POST",
         headers: {
@@ -176,9 +178,11 @@ export function useChat(
           language: deviceLanguage(),
         }),
       });
-      const response = await readAnswer(sent, (delta) =>
-        setMessages((old) => withDelta(old, delta)),
-      );
+      if (!isCurrent()) return;
+      const response = await readAnswer(sent, (delta) => {
+        if (isCurrent()) setMessages((old) => withDelta(old, delta));
+      });
+      if (!isCurrent()) return;
       if (!response) {
         // The stream stopped before the turn's answer: what was written of
         // it goes, and the conversation is read again as the server keeps
@@ -196,8 +200,9 @@ export function useChat(
           ]);
         return;
       }
-      const moved = adopt(response);
       const data = (await response.json()) as ChatReply;
+      if (!isCurrent()) return;
+      const moved = adopt(response);
       if (data.code === "conversation_ended") {
         // Nothing was sent. The words go back to the box, and not into a
         // conversation that is over.
@@ -211,6 +216,7 @@ export function useChat(
       // The request was answered in another conversation than the one the
       // page showed: show that one as the server keeps it.
       if (moved && current.current) {
+        setSending(true);
         await restore(current.current);
         return;
       }
@@ -274,6 +280,7 @@ export function useChat(
       }
       if (request.direct === "start") setStartingDirect(undefined);
     } catch (caught) {
+      if (!isCurrent()) return;
       setMessages((old) => [
         ...withoutStreamed(old),
         {
@@ -286,7 +293,7 @@ export function useChat(
         },
       ]);
     } finally {
-      setSending(false);
+      if (isCurrent()) setSending(false);
     }
   }
 

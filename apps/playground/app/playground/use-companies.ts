@@ -12,8 +12,8 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useCompanies(
   s: PlaygroundStore,
-  { adopt, restore, takeConversation }: ConversationLifecycle,
-  { accountRequest, showOperations }: AccountActions,
+  { conversationWork, restore, takeConversation }: ConversationLifecycle,
+  { accountRequest, adoptAccountResponse, showOperations }: AccountActions,
   options: { onConnected?: () => void },
 ) {
   const {
@@ -55,6 +55,8 @@ export function useCompanies(
    */
   async function removeCompany(origin: string) {
     if (busy || ended || missing) return;
+    const work = conversationWork();
+    const { isCurrent } = work;
     setAccountBusy(true);
     setRemoveError(undefined);
     setBarNote("");
@@ -64,8 +66,11 @@ export function useCompanies(
         "/api/account",
         accountRequest(origin, { action: "remove" }),
       );
-      adopt(response);
+      if (!isCurrent()) return;
       const data = await response.json();
+      if (!isCurrent()) return;
+      await adoptAccountResponse(response, work);
+      if (!isCurrent()) return;
       if (!response.ok) {
         if (Array.isArray(data.operations))
           showOperations(origin, ...data.operations);
@@ -88,12 +93,13 @@ export function useCompanies(
           .join(" "),
       );
     } catch {
+      if (!isCurrent()) return;
       setRemoveError({
         origin,
         text: pageSay(language, "couldntRemove", { name: nameAt(origin) }),
       });
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
 
@@ -111,6 +117,7 @@ export function useCompanies(
     if (busy) return;
     if (current.current && !ended) return addCompany(url);
     setCompanyUrl(url);
+    const { isCurrent, adopt } = conversationWork();
     setDiscovering(true);
     setError("");
     setAddError("");
@@ -130,27 +137,28 @@ export function useCompanies(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: url.trim() }),
       });
-      if (response.ok) {
-        current.current = undefined;
-        adopt(response);
-      }
+      if (!isCurrent()) return;
       const data = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok) {
         setFailedTrace(data.trace ?? []);
         throw new Error(data.error ?? pageSay(language, "couldNotConnect"));
       }
+      if (adopt(response)) setDiscovering(true);
       if (current.current) await restore(current.current);
+      if (!isCurrent()) return;
       setAddressOpen(false);
       setLastTurn(originOf(data.requestedUrl));
       options.onConnected?.();
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(
         caught instanceof Error
           ? caught.message
           : pageSay(language, "discoveryFailed"),
       );
     } finally {
-      setDiscovering(false);
+      if (isCurrent()) setDiscovering(false);
     }
   }
 
@@ -176,6 +184,7 @@ export function useCompanies(
       return;
     }
     setCompanyUrl(url);
+    const { isCurrent, adopt } = conversationWork();
     setDiscovering(true);
     try {
       const response = await fetch("/api/discover", {
@@ -183,8 +192,11 @@ export function useCompanies(
         headers: { "Content-Type": "application/json", ...named() },
         body: JSON.stringify({ url: url.trim() }),
       });
-      const moved = adopt(response);
+      if (!isCurrent()) return;
       const data = await response.json();
+      if (!isCurrent()) return;
+      const moved = adopt(response);
+      if (moved) setDiscovering(true);
       if (!response.ok) {
         if (data.code === "conversation_ended") return;
         setFailedTrace(data.trace ?? []);
@@ -194,17 +206,19 @@ export function useCompanies(
       // The conversation's Companies as the server now holds them; its
       // words stay as they are, unless the page was moved to another one.
       if (current.current) await restore(current.current, moved);
+      if (!isCurrent()) return;
       setAddressOpen(false);
       setLastTurn(originOf(data.requestedUrl));
       options.onConnected?.();
     } catch (caught) {
+      if (!isCurrent()) return;
       setAddError(
         caught instanceof Error && caught.message
           ? caught.message
           : pageSay(language, "discoveryFailed"),
       );
     } finally {
-      setDiscovering(false);
+      if (isCurrent()) setDiscovering(false);
     }
   }
 

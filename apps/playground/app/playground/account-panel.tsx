@@ -46,12 +46,15 @@ export async function removePasskeyAndRefresh(
   id: string,
   onChange: (account: AccountView | null) => void,
   refreshSessions: () => void,
+  onAccessChanged: () => void,
   io: {
     remove: typeof removePasskey;
     read: typeof readAccount;
   } = { remove: removePasskey, read: readAccount },
 ) {
   const updated = await io.remove(id);
+  // Removing this device's passkey can clear its cookie before the reread.
+  onAccessChanged();
   const next = await io.read().catch(() => updated);
   onChange(next);
   if (next) refreshSessions();
@@ -66,9 +69,11 @@ export async function removePasskeyAndRefresh(
 export function AccountPanel({
   account,
   onChange,
+  onAccessChanged,
 }: {
   account: AccountView | null | undefined;
   onChange: (account: AccountView | null) => void;
+  onAccessChanged: () => void;
 }) {
   const [label, setLabel] = useState("");
   const [working, setWorking] = useState<string | null>(null);
@@ -111,6 +116,11 @@ export function AccountPanel({
     }
   }
 
+  const accountChanged = (next: AccountView | null) => {
+    onAccessChanged();
+    onChange(next);
+  };
+
   if (account === undefined) return <p className="quiet">Loading…</p>;
 
   if (!account)
@@ -146,7 +156,7 @@ export function AccountPanel({
                 disabled={!!working}
                 onClick={() =>
                   void act("Creating the account", async () => {
-                    onChange(await createAccount(label));
+                    accountChanged(await createAccount(label));
                     setLabel("");
                   })
                 }
@@ -160,7 +170,9 @@ export function AccountPanel({
                 className="ghost-button"
                 disabled={!!working}
                 onClick={() =>
-                  void act("Signing in", async () => onChange(await signIn()))
+                  void act("Signing in", async () =>
+                    accountChanged(await signIn()),
+                  )
                 }
               >
                 {working === "Signing in"
@@ -207,7 +219,7 @@ export function AccountPanel({
               onClick={() =>
                 void act("Signing out", async () => {
                   await signOut();
-                  onChange(null);
+                  accountChanged(null);
                 })
               }
             >
@@ -232,7 +244,7 @@ export function AccountPanel({
             onClick={() =>
               void act("Bringing them in", async () => {
                 const done = await bringConversations();
-                onChange(done.account);
+                accountChanged(done.account);
                 setStatus(broughtSentence(done.moved, done.skipped));
               })
             }
@@ -269,7 +281,12 @@ export function AccountPanel({
                 disabled={!!working}
                 onClick={() =>
                   void act("Removing the passkey", () =>
-                    removePasskeyAndRefresh(passkey.id, onChange, loadSessions),
+                    removePasskeyAndRefresh(
+                      passkey.id,
+                      onChange,
+                      loadSessions,
+                      onAccessChanged,
+                    ),
                   )
                 }
               >
@@ -293,7 +310,7 @@ export function AccountPanel({
                   // is made: a prompt closed now starts again from Add.
                   const grant = adding;
                   setAdding(null);
-                  onChange(await addPasskey(grant));
+                  accountChanged(await addPasskey(grant));
                   setStatus("Passkey added. You can sign in with either one.");
                 })
               }
@@ -361,8 +378,11 @@ export function AccountPanel({
                   onClick={() =>
                     void act("Signing the device out", async () => {
                       await revokeSession(session.id);
-                      loadSessions();
-                      setStatus(`${session.device} is signed out.`);
+                      if (session.current) accountChanged(null);
+                      else {
+                        loadSessions();
+                        setStatus(`${session.device} is signed out.`);
+                      }
                     })
                   }
                 >
@@ -385,7 +405,7 @@ export function AccountPanel({
                 void act("Signing out everywhere", async () => {
                   await revokeAll();
                   setEverywhere(false);
-                  onChange(null);
+                  accountChanged(null);
                 })
               }
             >

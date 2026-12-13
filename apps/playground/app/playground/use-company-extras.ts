@@ -20,8 +20,8 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useCompanyExtras(
   s: PlaygroundStore,
-  { adopt, takeConversation }: ConversationLifecycle,
-  { accountRequest, lostAt }: AccountActions,
+  { conversationWork, takeConversation }: ConversationLifecycle,
+  { accountRequest, adoptAccountResponse, lostAt }: AccountActions,
 ) {
   const {
     ended,
@@ -46,6 +46,8 @@ export function useCompanyExtras(
     const extension = company && extensionOf(company);
     if (busy || ended || missing || !extension) return;
     const { key, label } = extension;
+    const work = conversationWork();
+    const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
@@ -53,8 +55,11 @@ export function useCompanyExtras(
         "/api/account",
         accountRequest(origin, { action: key, enabled }),
       );
-      adopt(response);
+      if (!isCurrent()) return;
       const data = await response.json();
+      if (!isCurrent()) return;
+      await adoptAccountResponse(response, work);
+      if (!isCurrent()) return;
       addTrace(data.trace, refOf(origin));
       if (!response.ok) throw new Error(data.error);
       // The new Session hasn't read its tasks yet.
@@ -66,24 +71,33 @@ export function useCompanyExtras(
         }),
       );
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(
         caught instanceof Error && caught.message
           ? caught.message
           : pageSay(language, "couldNotChangeUse", { label }),
       );
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
 
   /** A grant action of the User's at one Company: read or revoke it. */
-  const grantCall = async (origin: string, action: string) => {
+  const grantCall = async (
+    origin: string,
+    action: string,
+    work: ReturnType<ConversationLifecycle["conversationWork"]>,
+  ) => {
+    const { isCurrent } = work;
     const response = await fetch(
       "/api/account",
       accountRequest(origin, { action }),
     );
-    adopt(response);
-    return { response, data: await response.json() };
+    if (!isCurrent()) return;
+    const data = await response.json();
+    if (!isCurrent()) return;
+    await adoptAccountResponse(response, work);
+    return { response, data };
   };
 
   // Each grant's status and what it shares, read once for each id.
@@ -97,9 +111,13 @@ export function useCompanyExtras(
     const grants = GRANTS[extension.key];
     const id = c.grantId!;
     grantRead.current.set(c.origin, id);
+    const work = conversationWork();
+    const { isCurrent } = work;
     setAccountBusy(true);
-    void grantCall(c.origin, grants.read)
-      .then(({ response, data }) => {
+    void grantCall(c.origin, grants.read, work)
+      .then((reply) => {
+        if (!reply || !isCurrent()) return;
+        const { response, data } = reply;
         addTrace(data.trace, refOf(c.origin));
         if (data.code === "account_unavailable") {
           lostAt(c.origin, data);
@@ -117,14 +135,17 @@ export function useCompanyExtras(
           }),
         );
       })
-      .catch(() =>
+      .catch(() => {
+        if (!isCurrent()) return;
         setCompanies((all) =>
           patchCompany(all, c.origin, {
             grantRecord: { id, unavailable: true },
           }),
-        ),
-      )
-      .finally(() => setAccountBusy(false));
+        );
+      })
+      .finally(() => {
+        if (isCurrent()) setAccountBusy(false);
+      });
     // grantCall is recreated each render and reads current state.
   }, [companies, busy, ended, missing]);
 
@@ -146,10 +167,14 @@ export function useCompanyExtras(
     )
       return;
     const grants = GRANTS[extension.key];
+    const work = conversationWork();
+    const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
-      const { response, data } = await grantCall(origin, grants.revoke);
+      const reply = await grantCall(origin, grants.revoke, work);
+      if (!reply || !isCurrent()) return;
+      const { response, data } = reply;
       if (data.code === "account_unavailable") {
         lostAt(origin, data);
         takeConversation(data);
@@ -168,13 +193,14 @@ export function useCompanyExtras(
       takeConversation(data);
       addTrace(data.trace, refOf(origin));
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(
         caught instanceof Error && caught.message
           ? caught.message
           : pageSay(language, "couldNotRevoke", { grant: extension.key }),
       );
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
 
@@ -183,6 +209,8 @@ export function useCompanyExtras(
     const company = companies.find((c) => c.origin === origin);
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
+    const work = conversationWork();
+    const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
@@ -190,8 +218,11 @@ export function useCompanyExtras(
         "/api/account",
         accountRequest(origin, { action: "fdx_statements" }),
       );
-      adopt(response);
+      if (!isCurrent()) return;
       const data = await response.json();
+      if (!isCurrent()) return;
+      await adoptAccountResponse(response, work);
+      if (!isCurrent()) return;
       addTrace(data.trace, refOf(origin));
       if (!response.ok || !Array.isArray(data.accounts))
         throw new Error(data.error);
@@ -199,13 +230,14 @@ export function useCompanyExtras(
         patchCompany(all, origin, { statements: data.accounts }),
       );
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(
         caught instanceof Error && caught.message
           ? caught.message
           : pageSay(language, "couldNotList"),
       );
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
   /**
@@ -220,6 +252,8 @@ export function useCompanyExtras(
     const company = companies.find((c) => c.origin === origin);
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
+    const work = conversationWork();
+    const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
@@ -231,16 +265,22 @@ export function useCompanyExtras(
           statementId,
         }),
       );
-      adopt(response);
+      if (!isCurrent()) return;
       if (
         !response.ok ||
         response.headers.get("content-type") !== "application/pdf"
       ) {
         const data = await response.json().catch(() => ({}));
+        if (!isCurrent()) return;
+        await adoptAccountResponse(response, work);
+        if (!isCurrent()) return;
         addTrace(data.trace, refOf(origin));
         throw new Error(data.error);
       }
       const file = await response.blob();
+      if (!isCurrent()) return;
+      await adoptAccountResponse(response, work);
+      if (!isCurrent()) return;
       const name =
         /filename="([A-Za-z0-9._-]+)"/.exec(
           response.headers.get("content-disposition") ?? "",
@@ -256,13 +296,14 @@ export function useCompanyExtras(
       // words.
       addTrace([statementLine(statementId, file.size)], refOf(origin));
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(
         caught instanceof Error && caught.message
           ? caught.message
           : pageSay(language, "couldNotDownload"),
       );
     } finally {
-      setAccountBusy(false);
+      if (isCurrent()) setAccountBusy(false);
     }
   }
 

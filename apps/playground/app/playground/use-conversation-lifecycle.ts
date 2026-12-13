@@ -46,6 +46,9 @@ export function useConversationLifecycle(
     setCardError,
     setChatLog,
     setStartingDirect,
+    setSending,
+    setDiscovering,
+    setAccountBusy,
     setHeldBack,
     setInstructionsShown,
     setInstructionError,
@@ -54,36 +57,46 @@ export function useConversationLifecycle(
   } = s;
   /** The `?company=` link was followed once (effects run twice in development). */
   const arrived = useRef(false);
-  /**
-   * Takes the conversation the server names and puts it in the address. A
-   * request the server refused because this page's conversation has ended
-   * names none: the page then shows it as ended. Says whether the page was
-   * moved from another conversation it showed.
-   */
-  const adopt = (response: Response) => {
-    if (current.current && response.headers.get(ENDED) === current.current)
-      void noticeEnded();
-    const id = response.headers.get(CONVERSATION);
-    if (!id || id === current.current) return false;
-    const moved = !!current.current;
-    current.current = id;
-    setConversation(id);
-    setEnded(undefined);
-    setMissing(false);
-    window.history.replaceState(null, "", `/playground/${id}`);
-    return moved;
-  };
+  // An account change can keep the same address; the id alone cannot tell
+  // whether pending work still belongs to the conversation as now shown.
+  const generation = useRef(0);
+  function conversationWork() {
+    let started = generation.current;
+    const isCurrent = () => started === generation.current;
+    function adopt(response: Response) {
+      if (!isCurrent()) return false;
+      if (current.current && response.headers.get(ENDED) === current.current)
+        void noticeEnded();
+      const id = response.headers.get(CONVERSATION);
+      if (!id || id === current.current) return false;
+      const moved = !!current.current;
+      if (moved) clearConversation();
+      // The request that named the new conversation may finish showing it.
+      // Other work started before the change may not.
+      started = ++generation.current;
+      current.current = id;
+      setConversation(id);
+      setEnded(undefined);
+      setMissing(false);
+      window.history.replaceState(null, "", `/playground/${id}`);
+      return moved;
+    }
+    return { isCurrent, adopt };
+  }
 
-  /**
-   * The conversation this page showed is no longer available to this browser
-   * (for example, after signing out of the account that owns it): clear
-   * everything shown for it so no stale transcript or controls stay behind.
-   */
   function markMissing() {
+    generation.current++;
     current.current = undefined;
     setConversation(undefined);
-    setEnded(undefined);
     setMissing(true);
+    clearConversation();
+  }
+
+  function clearConversation() {
+    setEnded(undefined);
+    setSending(false);
+    setDiscovering(false);
+    setAccountBusy(false);
     setPanel(undefined);
     setAddressOpen(false);
     setCompanies([]);
@@ -114,10 +127,11 @@ export function useConversationLifecycle(
    * conversation all read it.
    */
   async function restore(id: string, words = true) {
-    const data = await fetch(`/api/account?conversation=${id}`).then((r) =>
-      r.json(),
-    );
-    if (id !== current.current) return;
+    const { isCurrent } = conversationWork();
+    const response = await fetch(`/api/account?conversation=${id}`);
+    if (!response.ok || !isCurrent()) return;
+    const data = await response.json();
+    if (!isCurrent() || id !== current.current) return;
     if (data.missing) {
       markMissing();
       return;
@@ -175,15 +189,18 @@ export function useConversationLifecycle(
    * ended it shows what History shows: read-only, signed out, each
    * proposal as it ended. What is on screen stays where it is.
    */
-  const asking = useRef(false);
+  const asking = useRef<number | undefined>(undefined);
   async function noticeEnded() {
     const id = current.current;
-    if (!id || asking.current) return;
-    asking.current = true;
+    const version = generation.current;
+    if (!id || asking.current === version) return;
+    asking.current = version;
+    const { isCurrent } = conversationWork();
     try {
       const response = await fetch(`/api/account?conversation=${id}`);
+      if (!response.ok || !isCurrent()) return;
       const data = await response.json();
-      if (id !== current.current) return;
+      if (!isCurrent()) return;
       if (data.missing) {
         markMissing();
         return;
@@ -204,7 +221,7 @@ export function useConversationLifecycle(
     } catch {
       // Asked again the next time the page is looked at.
     } finally {
-      asking.current = false;
+      if (asking.current === version) asking.current = undefined;
     }
   }
   // Asked when the page is looked at again, before anything is typed. A
@@ -269,12 +286,20 @@ export function useConversationLifecycle(
    * again, as the account or the visitor now sees it.
    */
   function reloadConversation() {
+    generation.current++;
+    clearConversation();
     const id = conversationInAddress();
-    if (!id) return;
     current.current = id;
     setConversation(id);
     setMissing(false);
-    void restore(id).catch(() => {});
+    if (!id) return;
+    const { isCurrent } = conversationWork();
+    setAccountBusy(true);
+    void restore(id)
+      .catch(() => {})
+      .finally(() => {
+        if (isCurrent()) setAccountBusy(false);
+      });
   }
 
   /**
@@ -289,7 +314,8 @@ export function useConversationLifecycle(
   };
 
   return {
-    adopt,
+    conversationWork,
+    conversationVersion: generation.current,
     markMissing,
     restore,
     takeConversation,

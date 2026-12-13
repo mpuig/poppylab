@@ -192,6 +192,8 @@ export type ConsentSettled = {
  */
 export function consentPoll(options: {
   conversation: () => string | undefined;
+  /** Whether the page still shows the scope this poll was started for. */
+  isCurrent?: () => boolean;
   /** The sign-ins under way, as the page shows them now. */
   waits: () => SignInWait[];
   onMissing: () => void;
@@ -214,7 +216,13 @@ export function consentPoll(options: {
     phases: (): ReadonlyMap<string, ConsentPhase> => new Map(phases),
     async check() {
       const conversation = options.conversation();
-      if (checking || stopped || !conversation) return;
+      if (
+        checking ||
+        stopped ||
+        !conversation ||
+        options.isCurrent?.() === false
+      )
+        return;
       checking = true;
       for (const w of options.waits()) phases.set(w.origin, "checking");
       const controller = (out = new AbortController());
@@ -225,7 +233,7 @@ export function consentPoll(options: {
           options.timeout,
           controller,
         );
-        if (stopped) return;
+        if (stopped || options.isCurrent?.() === false) return;
         if (check.kind === "missing") {
           options.onMissing();
           return;
@@ -267,6 +275,7 @@ export function useConsentPoll(
   useEffect(() => {
     if (!key) return;
     const poll = consentPoll({
+      isCurrent: () => options.isCurrent?.() ?? true,
       conversation: () => latest.current.conversation(),
       waits: () => latest.current.waits(),
       onMissing: () => latest.current.onMissing(),
