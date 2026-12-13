@@ -1,4 +1,4 @@
-export type VoiceMode = "vad" | "jev";
+export type VoiceMode = "vad" | "jev" | "parallel";
 
 export type VoiceLabTurn = {
   mode: VoiceMode;

@@ -54,7 +54,7 @@ import {
 } from "./lib/realtime-voice.ts";
 import { checkJev } from "./lib/jev.ts";
 import { repeatLocally } from "./lib/local-repeat.ts";
-import { VoiceLabCapture } from "./lib/voice-lab.ts";
+import { VoiceLabCapture, type VoiceMode } from "./lib/voice-lab.ts";
 import {
   canAutoContinue,
   canSendConversationMessage,
@@ -75,6 +75,12 @@ const KEYS_STORAGE_KEY = "poppy_voice_keys_v1";
 const TOKENS_SESSION_KEY = "poppy_voice_tokens_v1";
 const RECEIPTS_STORAGE_KEY = "poppy_voice_receipts_v1";
 
+const VOICE_MODE_LABELS: Record<VoiceMode, string> = {
+  vad: "VAD (A)",
+  jev: "Jev (B)",
+  parallel: "Parallel Jev (experimental)",
+};
+
 function loadSavedReceipts(): ActionReceipt[] {
   try {
     const raw = localStorage.getItem(RECEIPTS_STORAGE_KEY);
@@ -92,6 +98,7 @@ function loadInitialSettings(): AppSettings {
     realtimeVoice: "marin",
     useJev: false,
     jevTurnEnd: false,
+    jevParallel: false,
     jevApiKey: "",
     modelProvider: "openai-compatible",
     modelApiKey: "",
@@ -104,7 +111,8 @@ function loadInitialSettings(): AppSettings {
     const merged = { ...defaults, ...parsed };
     if (!merged.realtimeVoice) merged.realtimeVoice = "marin";
     if (typeof merged.useJev !== "boolean") merged.useJev = false;
-    if (typeof merged.jevTurnEnd !== "boolean") merged.jevTurnEnd = false;
+    merged.jevParallel = merged.jevParallel === true;
+    merged.jevTurnEnd = !merged.jevParallel && merged.jevTurnEnd === true;
     if (merged.rememberKeys) {
       const rawKeys = localStorage.getItem(KEYS_STORAGE_KEY);
       if (rawKeys) {
@@ -1344,6 +1352,7 @@ export function App(): React.JSX.Element {
       getLanguage: () => languageRef.current,
       getVoice: () => settingsRef.current.realtimeVoice || "marin",
       jevTurnEnd: settingsRef.current.jevTurnEnd,
+      jevParallel: settingsRef.current.jevParallel,
       checkTurnEnd: async (text, signal) => {
         const result = await checkJev(
           "turn-end",
@@ -1590,15 +1599,17 @@ export function App(): React.JSX.Element {
     [realtimeMessages],
   );
   const voiceMode =
-    realtimeRef.current?.mode ?? (settings.jevTurnEnd ? "jev" : "vad");
+    realtimeRef.current?.mode ??
+    (settings.jevParallel ? "parallel" : settings.jevTurnEnd ? "jev" : "vad");
+  const waitingForTurnEnd = voiceMode === "jev" && gateWaiting;
   const voicePhase: VoicePhase = useMemo(() => {
     if (!voiceActive) return "idle";
     if (micMuted) return "muted";
     if (capturing) return "capturing";
-    if ((turnBusy || gateWaiting) && !speaking) return "thinking";
+    if ((turnBusy || waitingForTurnEnd) && !speaking) return "thinking";
     if (speaking) return "speaking";
     return "listening";
-  }, [voiceActive, micMuted, capturing, turnBusy, gateWaiting, speaking]);
+  }, [voiceActive, micMuted, capturing, turnBusy, waitingForTurnEnd, speaking]);
 
   const voiceStatusLabel = useMemo(() => {
     switch (voicePhase) {
@@ -1780,7 +1791,7 @@ export function App(): React.JSX.Element {
 
               <div className="voice-hint" role="status">
                 {voiceActive &&
-                  gateWaiting &&
+                  waitingForTurnEnd &&
                   (language === "es"
                     ? "Jev: esperando el final del turno."
                     : "Jev: waiting for the turn to finish.")}
@@ -1799,7 +1810,7 @@ export function App(): React.JSX.Element {
               <details className="voice-hint">
                 <summary>
                   {language === "es" ? "Laboratorio de voz" : "Voice lab"} ·{" "}
-                  {voiceMode === "jev" ? "Jev (B)" : "VAD (A)"}
+                  {VOICE_MODE_LABELS[voiceMode]}
                 </summary>
                 <label>
                   <input
