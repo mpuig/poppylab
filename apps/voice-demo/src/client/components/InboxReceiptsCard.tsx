@@ -18,6 +18,7 @@ type InboxReceiptsCardProps = {
   receipts: ActionReceipt[];
   activeConversationId: string | undefined;
   refreshing: boolean;
+  pendingRefreshFailed: boolean;
   onRefreshPending: () => void;
   onOpenConversation: (conversationId: string) => void;
 };
@@ -224,6 +225,7 @@ export function InboxReceiptsCard({
   receipts,
   activeConversationId,
   refreshing,
+  pendingRefreshFailed,
   onRefreshPending,
   onOpenConversation,
 }: InboxReceiptsCardProps): React.JSX.Element {
@@ -277,7 +279,13 @@ export function InboxReceiptsCard({
 
       {tab === "pending" ? (
         pending.length === 0 ? (
-          <p className="inbox-empty">Nothing waiting for you right now.</p>
+          <p className="inbox-empty">
+            {refreshing
+              ? "Checking for pending items…"
+              : pendingRefreshFailed
+                ? "Could not refresh pending items. Try refreshing again."
+                : "Nothing waiting for you right now."}
+          </p>
         ) : (
           <ul className="inbox-list">
             {pending.map((item, idx) => {
