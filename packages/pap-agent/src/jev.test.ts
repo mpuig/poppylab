@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { jevAvailable, jevRouteCompany, jevSystemOne } from "./jev";
+import {
+  jevAvailable,
+  jevRouteCompany,
+  jevSemanticClassifier,
+  jevSystemOne,
+} from "./jev";
+import type { SemanticClassifier } from "./semantic-classifier";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -67,7 +73,7 @@ describe("Jev System One client", () => {
         named: [],
         lastTaskWasMultiple: false,
       },
-      fetchMock as unknown as typeof fetch,
+      jevSemanticClassifier(fetchMock),
     );
 
     expect(routed).toEqual({ chosen: "http://northwind.localhost:4400" });
@@ -111,9 +117,79 @@ describe("Jev System One client", () => {
         named: [],
         lastTaskWasMultiple: false,
       },
-      fetchMock as unknown as typeof fetch,
+      jevSemanticClassifier(fetchMock),
     );
 
     expect(routed).toBeUndefined();
+  });
+});
+
+const routeInput = {
+  message: "When does my electricity bill come due?",
+  companies: [
+    { origin: "https://fernwick.invalid", name: "Fernwick", connected: true },
+    {
+      origin: "https://harborline.invalid",
+      name: "Harborline",
+      connected: true,
+    },
+  ],
+  connectedCount: 2,
+  named: [],
+  lastTaskWasMultiple: false,
+};
+
+const neutralAnswers = {
+  target: {
+    type: "choice",
+    choice: "https://fernwick.invalid",
+    confidence: 0.9,
+  },
+  correction: { type: "score", score: 0 },
+  topic_change: { type: "score", score: 0 },
+  continuation: { type: "score", score: 0 },
+  interruption: { type: "score", score: 0 },
+  needs_multiple: { type: "score", score: 0 },
+} as const;
+
+describe("jevRouteCompany with an injected SemanticClassifier", () => {
+  it("uses provider-neutral questions and answers without a TypeSafe key", async () => {
+    vi.stubEnv("TYPESAFE_API_KEY", "");
+    const classify = vi.fn<SemanticClassifier["classify"]>(
+      async () => neutralAnswers,
+    );
+    expect(await jevRouteCompany(routeInput, { classify })).toEqual({
+      chosen: "https://fernwick.invalid",
+    });
+    expect(classify).toHaveBeenCalledOnce();
+    expect(classify.mock.calls[0]?.[0]).toMatchObject({
+      questions: { target: { type: "choice" }, correction: { type: "score" } },
+      state: { message: routeInput.message, companies: routeInput.companies },
+    });
+  });
+
+  it("defers to ordinary routing when the injected provider rejects or omits a required score", async () => {
+    await expect(
+      jevRouteCompany(routeInput, {
+        classify: async () => {
+          throw new Error("provider unavailable");
+        },
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      jevRouteCompany(routeInput, {
+        classify: async () => ({ ...neutralAnswers, interruption: undefined }),
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("aborts on deadline and defers even if the injected provider ignores cancellation", async () => {
+    const classify = vi.fn<SemanticClassifier["classify"]>(
+      () => new Promise(() => {}),
+    );
+    await expect(
+      jevRouteCompany({ ...routeInput, timeoutMs: 5 }, { classify }),
+    ).resolves.toBeUndefined();
+    expect(classify.mock.calls[0]?.[0].signal.aborted).toBe(true);
   });
 });
