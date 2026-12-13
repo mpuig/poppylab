@@ -2,14 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { answerQuestion } from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
-import type { HeldTurn } from "./chat-turn";
+import { recordCompanyTurn, type HeldTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
 import type { Reading } from "./message-reading";
 import { turnConnection } from "./routing";
 import type { Operation, Run } from "./runtime";
 import { forgetEarlier } from "./session-memory";
-import { taskRoutingContext } from "./task-routing-context";
-import { recordTurn } from "./transcript";
+import {
+  resumeTask,
+  TASK_CANCELLED,
+  taskRoutingContext,
+} from "./task-routing-context";
+import { recordTurn, shownTranscript } from "./transcript";
 import type { Caller } from "./web";
 
 const power = "https://power.example";
@@ -114,7 +118,140 @@ async function typed(...args: Parameters<typeof routeTyped>) {
   return reply;
 }
 
+async function answered(
+  run: Run,
+  message: string,
+  options: Parameters<typeof routeTyped>[2] = {},
+) {
+  const { reply, turn } = await routeTyped(run, message, options);
+  expect(reply).toBeUndefined();
+  const at = turn.scope.connection!;
+  expect(at).toBeDefined();
+  await turn.read?.();
+  recordCompanyTurn(turn, at, "Answer", {
+    ...(turn.also.length ? { turn: [...turn.also, at] } : {}),
+  });
+}
+
 describe("history-derived task routing", () => {
+  it("does not suspend the balance in the legacy CR-12 history", () => {
+    const history = [
+      { role: "user", company: "bank", content: "Check my balance" },
+      { role: "assistant", company: "bank", content: "ok" },
+      { role: "user", company: "bank", content: "What about yesterday?" },
+      { role: "assistant", company: "bank", content: "ok" },
+      { role: "user", content: "Never mind" },
+      { role: "assistant", content: TASK_CANCELLED },
+    ] as const;
+    const tasks = taskRoutingContext(history, new Set(["bank"]));
+    expect(tasks).toEqual({
+      active: undefined,
+      suspended: [],
+      cancelled: true,
+    });
+    expect(resumeTask(tasks, "previous")).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "en",
+      "Check my balance",
+      "What about yesterday?",
+      "Never mind",
+      "Resume the previous task",
+    ],
+    [
+      "es",
+      "Consulta mi saldo",
+      "¿Y el de ayer?",
+      "Olvídalo",
+      "Retoma la tarea anterior",
+    ],
+  ] as const)(
+    "keeps one active balance task without a model in %s",
+    async (language, first, followUp, cancel, resume) => {
+      const run = conversation();
+      run.language = language;
+      run.connections = [run.connections[1]!];
+      await answered(run, first);
+      await answered(run, followUp);
+      expect(run.history.at(-2)?.continuingTopic).toBeUndefined();
+      expect(context(run)).toMatchObject({
+        active: { companies: [bank], topic: "balance" },
+        suspended: [],
+      });
+      await typed(run, cancel);
+      expect(context(run).suspended).toEqual([]);
+      expect(await turnConnection(run, resume)).toEqual({
+        taskControl: "noMatch",
+      });
+    },
+  );
+
+  it("retains structured routing evidence and resumes only the distinct suspended task", async () => {
+    const run = conversation();
+    bill(run);
+    await answered(run, "Check my balance", { hint: bank });
+    // Not a recognized fallback fragment: the reading supplies the relationship.
+    await answered(run, "Could you compare that with the morning it posted?", {
+      hint: bank,
+      reading: followsOn,
+    });
+    expect(run.history.at(-2)?.continuingTopic).toBe("balance");
+    expect(run.transcript?.at(-2)).not.toHaveProperty("continuingTopic");
+    expect(
+      shownTranscript({
+        history: run.history,
+        connections: run.connections,
+      }).at(-2),
+    ).not.toHaveProperty("continuingTopic");
+    await typed(run, "Never mind");
+    expect(context(run)).toEqual({
+      active: undefined,
+      cancelled: true,
+      suspended: [{ companies: [power, bank], topic: "bill" }],
+    });
+    await typed(run, "Resume the previous task");
+    expect(context(run).active).toEqual({
+      companies: [power, bank],
+      topic: "bill",
+    });
+    expect(run.calls).toBe(0);
+  });
+
+  it.each([
+    {
+      request: "What about my recent transfers?",
+      company: bank,
+      topic: "other",
+      reading: { ...followsOn, follows_on: false },
+    },
+    {
+      request: "What about my utility bill?",
+      company: bank,
+      topic: "bill",
+      reading: followsOn,
+    },
+    {
+      request: "What about yesterday?",
+      company: shop,
+      topic: "other",
+      reading: followsOn,
+    },
+  ])(
+    "does not continue a balance task for $request routed to $company",
+    async ({ request, company, topic, reading }) => {
+      const run = conversation();
+      await answered(run, "Check my balance", { hint: bank });
+      await answered(run, request, { hint: company, reading });
+      expect(run.history.at(-2)?.continuingTopic).toBeUndefined();
+      expect(context(run)).toMatchObject({
+        active: { companies: [company], topic },
+        suspended: [{ companies: [bank], topic: "balance" }],
+      });
+    },
+  );
+
   it.each(["Back to the bill", "Volvamos a la factura"])(
     "resumes the ordered group locally with %s, then routes a new follow-up",
     async (message) => {

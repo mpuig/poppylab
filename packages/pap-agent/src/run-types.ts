@@ -7,6 +7,7 @@ import type { ConversationState } from "./conversations";
 import type { KeptLine } from "./inspector-log";
 import type { Language } from "./language";
 import type { OfferedTool } from "./routing";
+import type { RoutingTask } from "./task-routing-context";
 import type { TranscriptEntry } from "./transcript";
 
 /**
@@ -276,6 +277,8 @@ export type Turn = {
   company?: string;
   /** Ordered Companies of a multi-company user turn, ending at company. */
   using?: string[];
+  /** Routing-only evidence that this continues a retained task, not a task seed. */
+  continuingTopic?: RoutingTask["topic"];
   accounts?: string[];
   /**
    * How an approval ended, in the Company's words (`recordOutcome`): the
