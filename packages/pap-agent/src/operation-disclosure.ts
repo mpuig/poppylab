@@ -73,7 +73,7 @@ export function outcomeHistoryTurn(
   ) {
     return undefined;
   }
-  return { role: "assistant", content, outcome: true };
+  return { role: "assistant", content, outcome: true, disclosureChecked: true };
 }
 
 /** Account resets remove stale turns; also reject outcomes with unavailable accounts. */

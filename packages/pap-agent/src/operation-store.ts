@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { originOf } from "./connections";
 import { changesNothing } from "./operation-presentation";
 import type { Connection, Operation, OperationState } from "./run-types";
@@ -20,8 +21,32 @@ export class UnchangedProposal extends Error {
 
 type Operations = Pick<
   Connection,
-  "operations" | "operationAccounts" | "companyAccount"
+  "operations" | "operationAccounts" | "companyAccount" | "retiredActions"
 >;
+
+// Never rotate away replay protection. At capacity stop accepting new actions
+// on this connection, but allow outstanding approvals to be reconciled.
+const MAX_RETIRED = 256;
+const fingerprint = (id: string) =>
+  createHash("sha256").update(id).digest("base64url");
+
+export function retiredAction(connection: Operations, id: string) {
+  return connection.retiredActions?.includes(fingerprint(id)) ?? false;
+}
+
+export function mergeRetiredActions(current: Operations, stale: Operations) {
+  if (!stale.retiredActions?.length) return;
+  current.retiredActions = [
+    ...new Set([...(current.retiredActions ?? []), ...stale.retiredActions]),
+  ].slice(0, MAX_RETIRED);
+}
+
+export function retireAction(connection: Operations, op: Operation) {
+  if (op.state !== "succeeded") return;
+  const retired = (connection.retiredActions ??= []);
+  const key = fingerprint(op.operation_id);
+  if (retired.length < MAX_RETIRED && !retired.includes(key)) retired.push(key);
+}
 
 type OfferContext = {
   answers?: Operation;
@@ -56,6 +81,12 @@ export function recordOperation(
 ) {
   const clean = validateOperation(raw);
   const previous = storedOperation(connection, clean.operation_id);
+  const retired = connection.retiredActions;
+  if (
+    retiredAction(connection, clean.operation_id) ||
+    (!previous && retired && retired.length >= MAX_RETIRED)
+  )
+    throw new Error("Operation no longer available on this connection");
   validateRevision(clean, previous);
   if (hasState(previous, "succeeded")) return previous;
   // §7: an answer to a retry with different terms does not resolve it.
@@ -135,6 +166,7 @@ export function recordOperation(
   ];
   if (over > 0) {
     for (const entry of evictable.sort(compareOperationAge).slice(0, over)) {
+      retireAction(connection, entry);
       delete ops[entry.operation_id];
       if (connection.operationAccounts)
         delete connection.operationAccounts[entry.operation_id];
@@ -232,9 +264,9 @@ export function noteOperationAccounts(
  * an in-flight approval isn't lost and asked for a second time
  * (Operations v3 §7).
  */
-export function keepUncertainOperations(
-  connection: Pick<Connection, "operations" | "operationAccounts">,
-) {
+export function keepUncertainOperations(connection: Operations) {
+  for (const op of Object.values(connection.operations ?? {}))
+    retireAction(connection, op);
   const unknown = Object.entries(connection.operations ?? {}).filter(([, op]) =>
     mustReconcile(op),
   );

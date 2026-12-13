@@ -103,6 +103,7 @@ it("serves unauthenticated read-only website requests without creating tenants o
 it("creates a browser tenant on POST /site/login and serves subsequent GET /site/state from it", async () => {
   const x = await setup({ isolation: "visitor" }, site);
 
+  vi.useFakeTimers({ toFake: ["Date"] });
   // Opening the login page sets pap_browser without creating a tenant or saving.
   const page = await x.app.request("/site/login");
   expect(page.status).toBe(200);
@@ -121,7 +122,8 @@ it("creates a browser tenant on POST /site/login and serves subsequent GET /site
   expect(browserTenants(x.store.value.tenants)).toHaveLength(1);
   expect(x.store.saves).toBe(1);
 
-  // Subsequent reads use the existing browser tenant without saving again.
+  // Reads in the same millisecond share a single activity checkpoint.
+  vi.setSystemTime(Date.now() + 1);
   const first = (await (
     await x.app.request("/site/state", { headers: { cookie } })
   ).json()) as { account: string | null; copy: string };
@@ -130,7 +132,7 @@ it("creates a browser tenant on POST /site/login and serves subsequent GET /site
   ).json()) as { account: string | null; copy: string };
   expect(first.account).toBe("elena");
   expect(second).toEqual(first);
-  expect(x.store.saves).toBe(1);
+  expect(x.store.saves).toBe(2);
 });
 
 it("evicts only browser tenants when the browser pool overflows, never agent-user tenants", async () => {

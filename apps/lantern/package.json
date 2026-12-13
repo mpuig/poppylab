@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/site-script.mjs --watch -- tsx watch src/node.ts",
+    "check:storage": "node scripts/check-storage.mjs",
     "dev:worker": "node scripts/site-script.mjs && wrangler dev",
     "deploy": "node scripts/site-script.mjs && wrangler deploy",
     "build": "node scripts/site-script.mjs && tsc -p tsconfig.json --noEmit",
