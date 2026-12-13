@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { signedOutLocally } from "./account-sign-in";
 import type { CompanyEntry } from "./conversations";
 import { onlyConnection as at } from "./connections";
+import { modelTurns, summaryQuestion } from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import * as transcript from "./transcript";
 import { keepSignedOutTranscript, TRANSCRIPT_LIMITS } from "./transcript";
@@ -450,6 +451,55 @@ describe("what the page shows again after a reload", () => {
           "(An operation proposed in the user's direct conversation with the Company was approved and performed.)",
       },
     ]);
+  });
+
+  it("preserves outcome disclosure and account provenance across reload and reset", () => {
+    const r = started({ accountToken: "held", companyAccount: "acct_a" });
+    const food = at(r);
+    const bank = "https://bank.example";
+    r.connections.push({ url: bank, user: "", accountToken: "bank" });
+    food.operationAccounts = { op_ordinary: [bank] };
+    transcript.recordOutcome(
+      r,
+      food,
+      { operation_id: "op_ordinary", account: "acct_a" },
+      "performed",
+      "ordinary authorized result",
+    );
+    transcript.recordOutcome(
+      r,
+      food,
+      { direct: true, account: "acct_a" },
+      "declined",
+      "private refusal reason",
+    );
+    transcript.recordOutcome(
+      r,
+      food,
+      { account: "old_account" },
+      "performed",
+      "other account result",
+    );
+    const reloaded = JSON.parse(JSON.stringify(r)) as Run;
+    expect(modelTurns(reloaded).map((turn) => turn.content)).toEqual([
+      "ordinary authorized result",
+      "(The Company declined an operation proposed in the user's direct conversation with the Company. Nothing was performed.)",
+    ]);
+    expect(reloaded.history[0]?.accounts).toEqual([food.url, bank]);
+    expect(summaryQuestion(reloaded.history, undefined).prompt).not.toMatch(
+      /ordinary authorized result|direct conversation with the Company/,
+    );
+    expect(transcript.shownTranscript(reloaded)).toEqual([]);
+
+    const bankConnection = reloaded.connections[1]!;
+    bankConnection.accountUnavailable = true;
+    expect(modelTurns(reloaded)).toHaveLength(1);
+    expect(modelTurns(reloaded)[0]?.content).toContain("direct conversation");
+    transcript.keepEarlierSignIn(reloaded, bankConnection);
+    delete bankConnection.accountUnavailable;
+    expect(modelTurns(reloaded)).toHaveLength(1);
+    transcript.keepEarlierSignIn(reloaded, reloaded.connections[0]!);
+    expect(modelTurns(reloaded)).toEqual([]);
   });
 
   it("doesn't restore the model's line where no transcript was kept yet", () => {

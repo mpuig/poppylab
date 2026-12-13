@@ -20,19 +20,7 @@ import { say } from "./lines";
 import { differenceText, termDifferences } from "./operation-presentation";
 import type { Connection, Operation } from "./runtime";
 
-/**
- * Whether the agent's code may answer about a change: proposed with the
- * account signed in there now, and never in a Direct Conversation, as
- * the model is told it (`wordsAllowed`). Any other is the model's turn,
- * which the operations note tells its state.
- */
-export const outcomeAllowed = (connection: Connection, op: Operation) =>
-  !op.direct &&
-  op.state !== "superseded" &&
-  !!connection.accountToken &&
-  !connection.accountUnavailable &&
-  !!connection.companyAccount &&
-  op.account === connection.companyAccount;
+export { outcomeAllowed } from "./operation-disclosure";
 
 /** One change's state, in the agent's own line. */
 export function outcomeLine(

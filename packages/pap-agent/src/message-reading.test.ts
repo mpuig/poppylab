@@ -149,6 +149,35 @@ describe("what the reading is sent", () => {
     });
   });
 
+  it("does not derive a direct operation's kind or amount from its private terms", () => {
+    const connection = at(food, "Lantern Noodle Bar", [
+      op("op_direct", "proposed", {
+        direct: true,
+        account: "acct_a",
+        terms: {
+          recipient_name: "Private recipient",
+          amount_cents: 8100,
+          currency: "USD",
+        },
+      }),
+    ]);
+    connection.accountToken = "held";
+    connection.companyAccount = "acct_a";
+    const { input } = readingInput(
+      conversation([connection]),
+      { approve: [{ company: food, proposal: "op_direct", revision: "r1" }] },
+      catalog,
+      now,
+    );
+    expect(input.outcomes).toEqual([
+      expect.objectContaining({ kind: "change" }),
+    ]);
+    expect(input.proposals).toEqual([
+      expect.objectContaining({ kind: "change", amount: null }),
+    ]);
+    expect(JSON.stringify(input)).not.toContain("Private recipient");
+  });
+
   it("gives each option of the open question by what it means, and the proposals by kind and amount", () => {
     const run = conversation([
       at(food, HOSTILE.name, [

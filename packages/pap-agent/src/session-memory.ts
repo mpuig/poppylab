@@ -27,8 +27,13 @@
 import { ModelRequestError, summarize } from "@poppy-lab/llm-adapters/server";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
-import { cameFrom, connectionAt, originOf } from "./connections";
+import { connectionAt, originOf } from "./connections";
 import { modelProvider } from "./free-model";
+import { accountsOfTurn } from "./history-provenance";
+import {
+  outcomeHistoryAllowed,
+  summaryTurnAllowed,
+} from "./operation-disclosure";
 import type { Connection, Run, SessionSummary, Turn } from "./runtime";
 
 /**
@@ -100,17 +105,6 @@ export function boundHistory(run: Pick<Run, "history">) {
   if (turnsTokens(run.history) > MEMORY_LIMITS.stored)
     run.history = recentTurns(run.history, MEMORY_LIMITS.stored);
 }
-
-/**
- * The Companies whose accounts could be in a turn, as `transcript.ts`
- * reads them: a turn stored before turns listed them holds its own
- * Company's, when that one is signed in now.
- */
-const accountsOf = (run: Pick<Run, "connections">, turn: Turn) =>
-  turn.accounts ??
-  run.connections
-    .filter((c) => c.accountToken && cameFrom(turn, c))
-    .map(originOf);
 
 /**
  * Whether the summary can be sent: every account it could hold is still
@@ -231,7 +225,10 @@ export function modelTurns(
   // stay stored for the next try, and the model gets the newest of them.
   return [
     ...(summary ? [summaryTurn(summary)] : []),
-    ...recentTurns(run.history, MEMORY_LIMITS.trigger),
+    ...recentTurns(
+      run.history.filter((turn) => outcomeHistoryAllowed(run, turn)),
+      MEMORY_LIMITS.trigger,
+    ),
   ];
 }
 
@@ -285,7 +282,7 @@ export function summaryQuestion(
   previous: string | undefined,
 ) {
   const name = agentName();
-  const conversation = `<conversation>\n${asData(turns)}\n</conversation>`;
+  const conversation = `<conversation>\n${asData(turns.filter(summaryTurnAllowed))}\n</conversation>`;
   const prompt = previous
     ? `<previous-summary>\n${untagged(previous)}\n</previous-summary>\n\nThe turns that came after that summary, ${DATA_NOTE}:\n${conversation}\n\nUpdate the previous summary with these turns. Keep what in it still applies, add what the new turns say, take a thread they settled out of the open threads, and drop what no longer applies. A constraint of the user's stays until they withdraw it.\n\n${RULES}`
     : `The conversation so far, ${DATA_NOTE}:\n${conversation}\n\nWrite a summary of the conversation above, for ${name} to go on with it.\n\n${RULES}`;
@@ -347,7 +344,7 @@ async function compact(
   // How an approval ended, and what was said in a Direct Conversation,
   // are never the summary's: the first is the operations note's, the
   // second isn't Iris's to read. Nor are they requests it covers.
-  const read = older.filter((t) => !t.outcome && !t.direct);
+  const read = older.filter(summaryTurnAllowed);
   const requests = read.filter((t) => t.role === "user").length;
   // A summary that can't be sent any more isn't built on.
   const previous = currentSummary(run);
@@ -363,7 +360,7 @@ async function compact(
     const accounts = [
       ...new Set([
         ...(previous?.accounts ?? []),
-        ...read.flatMap((t) => accountsOf(run, t)),
+        ...read.flatMap((t) => accountsOfTurn(run, t)),
       ]),
     ];
     run.summary = {

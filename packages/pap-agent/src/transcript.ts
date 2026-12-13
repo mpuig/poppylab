@@ -15,9 +15,11 @@ import {
   signedOutAt,
   type FromCompany,
 } from "./connections";
+import { accountsIn, appendHistory, turnAccounts } from "./history-provenance";
 import { dropLines, keepSignedOutLines } from "./inspector-log";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
+import { outcomeHistoryTurn } from "./operation-disclosure";
 import { keepUncertainOperations, operationAccounts } from "./operation-store";
 import { logEntry } from "./protocol-log";
 import {
@@ -27,6 +29,8 @@ import {
 } from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import { shownOperations } from "./shown-operation";
+
+export { accountsIn, turnAccounts } from "./history-provenance";
 
 /**
  * One thing the page showed, kept so a reload or the History view shows it
@@ -271,52 +275,6 @@ export function bounded(entries: TranscriptEntry[]): TranscriptEntry[] {
     total -= size(kept.shift()!);
   return kept;
 }
-
-/**
- * The Companies whose accounts could be in a turn of the model's context.
- * A turn stored before turns listed them is taken to hold its own
- * Company's, when that one is signed in now.
- */
-const accountsOf = (run: Pick<Run, "connections">, turn: Turn) =>
-  turn.accounts ??
-  run.connections
-    .filter((c) => c.accountToken && cameFrom(turn, c))
-    .map(originOf);
-
-/**
- * The Companies whose accounts could be in what a turn with `connection`
- * says: its own, when it is signed in, and those of the turns a model was
- * sent with it (`context`). A model is sent the last turns of the whole
- * conversation, whichever Company each was with, so its answer to a turn
- * with one Company can repeat what it read with another's account. The
- * demo's rules are sent none, and answer from the turn's own Company.
- */
-export const accountsIn = (
-  run: Pick<Run, "connections">,
-  connection: Connection,
-  context: readonly Turn[] = [],
-) => [
-  ...new Set([
-    ...(connection.accountToken ? [originOf(connection)] : []),
-    ...context.flatMap((turn) => accountsOf(run, turn)),
-  ]),
-];
-
-/**
- * The same for a turn with several Companies: what it says, and every
- * request it made, can hold what it read at any of them.
- */
-export const turnAccounts = (
-  run: Pick<Run, "connections">,
-  turn: readonly Connection[],
-  context: readonly Turn[] = [],
-) => [
-  ...new Set([
-    ...turn.flatMap((c) => accountsIn(run, c, context)),
-    // A turn with no Company (`chat-own.ts`) holds its context's.
-    ...context.flatMap((t) => accountsOf(run, t)),
-  ]),
-];
 
 const TURN_TAG = Symbol("turnTag");
 type TaggedTranscriptEntry = TranscriptEntry & { [TURN_TAG]?: symbol };
@@ -878,26 +836,7 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
 export function record(run: Run, connection: Connection, ...turns: Turn[]) {
   const accounts = accountsIn(run, connection);
   show(run, connection, accounts, ...turns);
-  tell(run, connection, accounts, ...turns);
-}
-
-/**
- * Adds turns to the model's context, each with the Company it was with
- * and the Companies whose accounts could be in it.
- */
-function tell(
-  run: Run,
-  connection: Pick<Connection, "url"> | undefined,
-  accounts: readonly string[],
-  ...turns: Turn[]
-) {
-  run.history.push(
-    ...turns.map((turn) => ({
-      ...turn,
-      ...(connection ? from(connection) : {}),
-      accounts: [...accounts],
-    })),
-  );
+  appendHistory(run, connection, accounts, ...turns);
 }
 
 /**
@@ -931,7 +870,7 @@ export function recordTurn(
     ...companyEntries(shown),
     answerEntry(answer, shown),
   );
-  tell(run, connection, accounts, user, {
+  appendHistory(run, connection, accounts, user, {
     role: "assistant",
     content: shown.told ?? answer,
   });
@@ -968,7 +907,7 @@ export function recordOwn(
     content: answer,
   });
   if (told !== false)
-    tell(run, about, [], user, { role: "assistant", content: told });
+    appendHistory(run, about, [], user, { role: "assistant", content: told });
 }
 
 /**
@@ -1007,7 +946,10 @@ export function recordOwnTurn(
       ...(shown.spokenIn !== undefined ? { spokenIn: shown.spokenIn } : {}),
     },
   );
-  tell(run, undefined, accounts, user, { role: "assistant", content: answer });
+  appendHistory(run, undefined, accounts, user, {
+    role: "assistant",
+    content: answer,
+  });
 }
 
 /**
@@ -1030,7 +972,10 @@ export function recordOwnTold(
     role: "assistant",
     content: answer,
   });
-  tell(run, about, accounts, user, { role: "assistant", content: answer });
+  appendHistory(run, about, accounts, user, {
+    role: "assistant",
+    content: answer,
+  });
 }
 
 /**
@@ -1130,7 +1075,7 @@ export function settleQuestion(
 export function recordOutcome(
   run: Run,
   connection: Connection,
-  op: Partial<Pick<Operation, "direct" | "operation_id">>,
+  op: Partial<Pick<Operation, "direct" | "operation_id" | "account">>,
   outcome: "performed" | "declined",
   content: string,
 ) {
@@ -1143,20 +1088,8 @@ export function recordOutcome(
     ]),
   ];
   show(run, connection, accounts);
-  let line = content;
-  if (op.direct) {
-    const company =
-      connection.company?.document.organization.name ?? "the Company";
-    line =
-      outcome === "performed"
-        ? `(An operation proposed in the user's direct conversation with ${company} was approved and performed.)`
-        : `(The Company declined an operation proposed in the user's direct conversation with ${company}. Nothing was performed.)`;
-  }
-  tell(run, connection, accounts, {
-    role: "assistant",
-    content: line,
-    outcome: true,
-  });
+  const turn = outcomeHistoryTurn(connection, op, outcome, content);
+  if (turn) appendHistory(run, connection, accounts, turn);
 }
 
 /**
@@ -1200,7 +1133,7 @@ export function recordDirect(
     ...(said ? [answerEntry(said, shown)] : []),
   );
   if (said)
-    tell(
+    appendHistory(
       run,
       connection,
       accounts,
