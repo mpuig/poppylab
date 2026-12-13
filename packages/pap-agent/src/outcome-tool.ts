@@ -29,7 +29,10 @@ import { readingOf, type HeldTurn } from "./chat-turn";
 import { reportedIn } from "./chat-outcomes";
 import type { CompaniesUse } from "./companies-tool";
 import { companyName, originOf } from "./connections";
-import { wordsAllowed } from "./operation-note";
+import {
+  outsideDirectConversation,
+  wordsAllowed,
+} from "./operation-disclosure";
 import type { Connection, Operation } from "./runtime";
 import type { Caller } from "./web";
 
@@ -40,7 +43,7 @@ const LISTED = 20;
 const unknownOutcomes = (connections: readonly Connection[]) =>
   connections.flatMap((connection) =>
     Object.values(connection.operations ?? {})
-      .filter((op) => op.state === "uncertain" && !op.direct)
+      .filter((op) => op.state === "uncertain" && outsideDirectConversation(op))
       .map((op) => ({ connection, op })),
   );
 
@@ -105,7 +108,7 @@ export function outcomeTool(
         run.connections.flatMap((connection) => {
           const op = connection.operations?.[operation_id];
           return op &&
-            !op.direct &&
+            outsideDirectConversation(op) &&
             (company === undefined ||
               company.trim().toLowerCase() ===
                 companyName(connection).toLowerCase() ||

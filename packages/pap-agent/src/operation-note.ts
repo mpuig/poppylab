@@ -31,9 +31,14 @@
  * Plain data and no I/O.
  */
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { companyName, originOf } from "./connections";
+import { companyName } from "./connections";
 import { differenceParts, termDifferences } from "./operation-presentation";
-import { operationAccounts } from "./operation-store";
+import {
+  outsideDirectConversation,
+  wordsAllowed,
+} from "./operation-disclosure";
+
+export { wordsAllowed } from "./operation-disclosure";
 import type { Connection, Operation } from "./runtime";
 
 /**
@@ -112,34 +117,6 @@ const oneLine = (text: string, max: number) => {
 };
 
 /**
- * Whether the model may be told what a change was in the Company's words.
- * Only while the account that proposed it is the one signed in there now
- * (`Operation.account`, Iris's own name for it, `Connection.companyAccount`):
- * an approval of unknown outcome stays through a sign-out and a sign-in
- * as someone else, and its words are the earlier account's. And only when
- * every account it could hold is one the turn holds already (`accounts`,
- * `accountsIn`). Never for one proposed in the User's Direct Conversation
- * (§8.10), as `recordOutcome` tells it.
- */
-export function wordsAllowed(
-  connection: Connection,
-  op: Operation,
-  accounts: readonly string[],
-) {
-  const held = [
-    originOf(connection),
-    ...operationAccounts(connection, op.operation_id),
-  ];
-  return (
-    !op.direct &&
-    !!connection.accountToken &&
-    !!connection.companyAccount &&
-    op.account === connection.companyAccount &&
-    held.every((origin) => accounts.includes(origin))
-  );
-}
-
-/**
  * The note, or nothing when the turn's Companies have no operations: Iris's
  * own facts about each change, and nothing a Company wrote. `terms` says
  * the Company's words for some of them are offered by `operation_terms`.
@@ -156,9 +133,9 @@ export function operationsNote(
       op.changed !== undefined
         ? `, last changed ${new Date(op.changed).toISOString().slice(0, 16).replace("T", " ")} UTC`
         : "";
-    const direct = op.direct
-      ? ", proposed in the user's direct conversation"
-      : "";
+    const direct = outsideDirectConversation(op)
+      ? ""
+      : ", proposed in the user's direct conversation";
     return `- ${oneLine(companyName(connection), NOTE_LIMITS.name)}, operation ${op.operation_id}${direct}${when}: ${stateOf(op, now)}.`;
   });
   return [

@@ -240,6 +240,28 @@ describe("the operations note", () => {
     ]);
   });
 
+  it("retains unknown-state metadata without exposing cross-account terms after sign-in", async () => {
+    const c = lantern([
+      op("op_unknown", "uncertain", { summary: "earlier bank account" }),
+    ]);
+    c.operationAccounts = { op_unknown: [bank] };
+    expect(operationsNote([c], at)).toContain("its outcome is unknown");
+    expect(await terms([c], [food, bank])).toBeUndefined();
+    expect(c.operations?.op_unknown?.summary).toBe("earlier bank account");
+    const retained = c.operations!.op_unknown!;
+    retained.state = "succeeded";
+    retained.userSaid = { outcome: "done", at };
+    expect(operationsNote([c], at)).toContain("on the user's word");
+    expect(await terms([c], [food, bank])).toBeUndefined();
+  });
+
+  it("does not describe an operation with unavailable access", async () => {
+    const c = lantern([op("op_done", "succeeded")]);
+    c.accountUnavailable = true;
+    expect(await terms([c], [food])).toBeUndefined();
+    expect(operationsNote([c], at)).toContain("the Company performed it");
+  });
+
   it("never brings in an account the turn doesn't hold, nor a Direct Conversation's words", async () => {
     const c = lantern([
       op("op_mixed", "succeeded", {

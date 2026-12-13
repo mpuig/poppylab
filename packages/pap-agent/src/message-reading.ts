@@ -56,6 +56,10 @@ import type { Nameable } from "./company-names";
 import { originOf } from "./connections";
 import { typedAddress } from "./connect-command";
 import { isLanguage, type Language } from "./language";
+import {
+  outcomeAllowed,
+  outsideDirectConversation,
+} from "./operation-disclosure";
 import { jsonAnswer, type AskModel } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
 
@@ -443,10 +447,11 @@ export function readingInput(
       (c) => originOf(c) === originOf({ url: proposal.company }),
     );
     const op = connection?.operations?.[proposal.proposal];
+    const terms = op && outsideDirectConversation(op) ? op : undefined;
     proposals.push({
       id,
-      kind: op ? proposalNoun(op) : "change",
-      amount: (op && proposalAmount(op)) ?? null,
+      kind: terms ? proposalNoun(terms) : "change",
+      amount: (terms && proposalAmount(terms)) ?? null,
       company: ownName({ url: proposal.company }, catalog),
     });
   }
@@ -507,7 +512,7 @@ export function readingInput(
       outcomes: [...ids].map(([id, { connection, op }]) => ({
         id,
         company: ownName(connection, catalog),
-        kind: proposalNoun(op),
+        kind: outcomeAllowed(connection, op) ? proposalNoun(op) : "change",
         state: stateWords(op, now),
       })),
       language_so_far: isLanguage(run.language) ? run.language : null,
