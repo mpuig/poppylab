@@ -20,6 +20,7 @@ type InputTurn = {
   transcript?: string;
   transcriptionFailed?: boolean;
   check?: AbortController;
+  parallel?: { result: Promise<boolean>; finish: (complete: boolean) => void };
   timer?: ReturnType<typeof setTimeout>;
   gateStartedAt?: number;
   lab: VoiceLabTurn | undefined;
@@ -46,6 +47,7 @@ export type RealtimeCallbacks = {
   getLanguage: () => Language;
   getVoice: () => string;
   jevTurnEnd: boolean;
+  jevParallel?: boolean;
   checkTurnEnd: (
     transcript: string,
     signal: AbortSignal,
@@ -97,7 +99,11 @@ export class RealtimeWebRtcController {
   private playingOutput: OutputResponse | undefined;
 
   get mode(): VoiceMode {
-    return this.callbacks.jevTurnEnd ? "jev" : "vad";
+    return this.callbacks.jevTurnEnd
+      ? "jev"
+      : this.callbacks.jevParallel
+        ? "parallel"
+        : "vad";
   }
 
   constructor(callbacks: RealtimeCallbacks) {
@@ -403,13 +409,15 @@ export class RealtimeWebRtcController {
 
   invalidateTurn(): void {
     this.epoch += 1;
+    this.turn?.parallel?.finish(false);
     if (this.turn) this.clearTurnCheck(this.turn);
     this.turn = undefined;
     this.responseTurn = undefined;
   }
 
   private clearTurnCheck(turn: InputTurn): void {
-    if (turn.timer !== undefined) this.callbacks.onGateWaiting?.(false);
+    if (turn.timer !== undefined && !turn.parallel)
+      this.callbacks.onGateWaiting?.(false);
     clearTimeout(turn.timer);
     delete turn.timer;
     turn.check?.abort();
@@ -444,7 +452,33 @@ export class RealtimeWebRtcController {
     this.send({ type: "response.create", event_id: eventId });
   }
 
+  private finishParallel(turn: InputTurn, complete: boolean): void {
+    if (!turn.parallel || turn.timer === undefined || turn !== this.turn)
+      return;
+    if (turn.lab && turn.gateStartedAt !== undefined)
+      turn.lab.gateMs = Math.round(performance.now() - turn.gateStartedAt);
+    turn.parallel.finish(complete);
+    this.clearTurnCheck(turn);
+  }
+
   private maybeCheckTurn(turn: InputTurn): void {
+    // Native VAD creates the response. Only the tool boundary awaits this check.
+    if (this.mode === "parallel") {
+      if (!turn.stopped || !turn.committed || turn.parallel) return;
+      let finish!: (complete: boolean) => void;
+      const result = new Promise<boolean>((resolve) => {
+        finish = resolve;
+      });
+      turn.parallel = { result, finish };
+      turn.gateStartedAt = performance.now();
+      turn.timer = setTimeout(
+        () => this.finishParallel(turn, false),
+        TURN_END_BUDGET_MS,
+      );
+      if (turn.transcriptionFailed) this.finishParallel(turn, false);
+      else this.checkTranscript(turn);
+      return;
+    }
     if (
       !this.callbacks.jevTurnEnd ||
       !turn.committed ||
@@ -468,11 +502,18 @@ export class RealtimeWebRtcController {
     // A low score holds the response for possible resumed speech until the VAD deadline.
     void this.callbacks.checkTurnEnd(turn.transcript, check.signal).then(
       (score) => {
-        if (!check.signal.aborted && (score === undefined || score >= 0.8))
-          this.releaseTurn(turn);
+        if (check.signal.aborted) return;
+        if (turn.parallel)
+          this.finishParallel(
+            turn,
+            score !== undefined && score >= 0.8 && score <= 1,
+          );
+        else if (score === undefined || score >= 0.8) this.releaseTurn(turn);
       },
       () => {
-        if (!check.signal.aborted) this.releaseTurn(turn);
+        if (check.signal.aborted) return;
+        if (turn.parallel) this.finishParallel(turn, false);
+        else this.releaseTurn(turn);
       },
     );
   }
@@ -546,9 +587,20 @@ export class RealtimeWebRtcController {
         if (!turn || turn.itemId !== ev.item_id) break;
         this.currentUserPartial = "";
         this.callbacks.onUserPartialTranscript("");
+        // A second, conflicting final transcript cannot inherit the first verdict.
+        if (
+          this.mode === "parallel" &&
+          turn.transcript !== undefined &&
+          turn.transcript !== transcript
+        ) {
+          turn.transcriptionFailed = true;
+          this.finishParallel(turn, false);
+          break;
+        }
         if (!transcript) {
           turn.transcriptionFailed = true;
-          if (turn.timer) this.releaseTurn(turn);
+          if (turn.parallel) this.finishParallel(turn, false);
+          else if (turn.timer) this.releaseTurn(turn);
         } else if (
           !this.callbacks.jevTurnEnd ||
           (!turn.ready && !turn.responded)
@@ -675,6 +727,33 @@ export class RealtimeWebRtcController {
             [];
           if (calls.length)
             void (async () => {
+              if (this.mode === "parallel") {
+                const complete = await turn?.parallel?.result;
+                if (!context.current()) return;
+                if (
+                  !complete ||
+                  !transcriptFresh() ||
+                  turn?.transcriptionFailed
+                ) {
+                  const reason =
+                    this.callbacks.getLanguage() === "es"
+                      ? "No se pudo confirmar el fin del turno. No se ejecutó ninguna acción. Repite la petición."
+                      : "I couldn't confirm you were finished. No tool was run. Please repeat your request.";
+                  for (const call of calls) {
+                    if (call.call_id)
+                      this.send({
+                        type: "conversation.item.create",
+                        item: {
+                          type: "function_call_output",
+                          call_id: call.call_id,
+                          output: JSON.stringify({ ok: false, error: reason }),
+                        },
+                      });
+                  }
+                  this.callbacks.onError(reason);
+                  return;
+                }
+              }
               for (const call of calls) {
                 if (call.name && call.call_id)
                   await this.executeToolCall(

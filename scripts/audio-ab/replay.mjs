@@ -16,10 +16,10 @@ if (
   !Number.isInteger(gapMs) ||
   gapMs < 0 ||
   gapMs > 3000 ||
-  !["vad,jev", "jev,vad"].includes(order)
+  !["jev,vad", "jev,parallel,vad"].includes(order.split(",").sort().join(","))
 ) {
   throw new Error(
-    "Usage: node scripts/audio-ab/replay.mjs --live en|es start.pcm end.pcm gapMs [vad,jev|jev,vad]",
+    "Usage: node scripts/audio-ab/replay.mjs --live en|es start.pcm end.pcm gapMs [vad,jev[,parallel] in any order]",
   );
 }
 const { OPENAI_API_KEY, TYPESAFE_API_KEY } = process.env;
@@ -81,8 +81,13 @@ async function run(mode) {
   function release(turn, reason) {
     if (turn !== active) return;
     stopCheck();
-    events.push({ reason, gateMs: Math.round(performance.now() - turn.at) });
-    send({ type: "response.create" });
+    const finished = performance.now();
+    events.push({
+      reason,
+      gateMs: Math.round(finished - turn.at),
+      checkRelativeToEndMs: Math.round(finished - start - speechEnd),
+    });
+    if (gated && !failure) send({ type: "response.create" });
   }
   socket.on("error", () => {
     failure = "connection error";
@@ -121,7 +126,7 @@ async function run(mode) {
     if (e.type === "input_audio_buffer.speech_started") stopCheck();
     if (e.type === "input_audio_buffer.committed") {
       events.push({ committedMs: Math.round(performance.now() - start) });
-      if (!gated) return;
+      if (mode === "vad") return;
       stopCheck();
       const turn = {
         id: e.item_id,
@@ -142,7 +147,8 @@ async function run(mode) {
         .then((score) => {
           if (turn !== active) return;
           events.push({ score: score ?? null });
-          if (score === undefined || score >= 0.8)
+          if (!gated && !(score >= 0.8)) release(turn, "blocked");
+          else if (score === undefined || score >= 0.8)
             release(turn, score === undefined ? "fallback" : "ready");
         });
     }
@@ -159,6 +165,7 @@ async function run(mode) {
           audio: audio.subarray(i, i + 1920).toString("base64"),
         });
     }
+    while (mode === "parallel" && active && !failure) await delay(10);
     if (failure) throw new Error(failure);
     const offset =
       firstAudio === undefined

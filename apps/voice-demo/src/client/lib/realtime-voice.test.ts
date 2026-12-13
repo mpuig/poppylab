@@ -9,6 +9,7 @@ function harness(
   check: RealtimeCallbacks["checkTurnEnd"],
   jevTurnEnd = true,
   beginLabTurn?: RealtimeCallbacks["beginLabTurn"],
+  jevParallel = false,
 ) {
   const send = vi.fn<(wire: string) => void>();
   const onToolCall = vi.fn<RealtimeCallbacks["onToolCall"]>(async () => ({
@@ -22,6 +23,7 @@ function harness(
     getLanguage: () => "en",
     getVoice: () => "marin",
     jevTurnEnd,
+    jevParallel,
     checkTurnEnd: check,
     getProposalKey: () => "proposal::rev",
     onLevel: vi.fn(),
@@ -99,6 +101,57 @@ function harness(
 }
 
 afterEach(() => vi.useRealTimers());
+
+describe("Parallel Jev tool boundary", () => {
+  it("lets audio start before transcription but waits for Jev before dispatch", async () => {
+    vi.useFakeTimers();
+    let finish!: (value: number) => void;
+    const check = vi.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const h = harness(check, false, undefined, true);
+    h.speech("u");
+    h.created("r");
+    h.event("output_audio_buffer.started", { response_id: "r" });
+    expect(h.onAssistantSpeaking).toHaveBeenCalledWith(true);
+    expect(h.creates()).toBe(0);
+    h.tool("r");
+    h.transcript("u", "Check my balance");
+    expect(check).toHaveBeenCalledOnce();
+    expect(h.onToolCall).not.toHaveBeenCalled();
+    finish(0.91);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.onToolCall).toHaveBeenCalledOnce();
+    expect(h.creates()).toBe(1);
+  });
+  it.each(["incomplete", "timeout", "error", "interrupted", "missing"])(
+    "does not run tools on %s",
+    async (reason) => {
+      vi.useFakeTimers();
+      const h = harness(
+        async () => {
+          if (reason === "timeout") return new Promise<number>(() => {});
+          if (reason === "error") throw new Error("offline");
+          return reason === "incomplete" ? 0.12 : 0.99;
+        },
+        false,
+        undefined,
+        true,
+      );
+      h.speech("u");
+      h.created("r");
+      h.tool("r");
+      if (reason !== "missing") h.transcript("u", "Before paying");
+      if (reason === "interrupted") h.controller.interrupt();
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(h.onToolCall).not.toHaveBeenCalled();
+      expect(h.creates()).toBe(0);
+    },
+  );
+});
 
 describe("Realtime Jev turn gating", () => {
   it("creates a real response once, only after commit and a complete final transcript", async () => {
