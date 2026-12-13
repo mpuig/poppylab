@@ -1041,6 +1041,12 @@ export function createApp(options: AppOptions = {}): Hono {
         unknown
       >;
       if (!res.ok) {
+        console.warn(
+          JSON.stringify({
+            event: "voice_directory_error",
+            status: res.status,
+          }),
+        );
         return c.json(
           { code: "directory_error", error: "Poppy Directory request failed." },
           502,

@@ -102,6 +102,13 @@ export async function discoverUcpService(
     });
     if (!res.ok) {
       trace?.(`UCP profile ${profileUrl} returned HTTP ${res.status}`);
+      console.warn(
+        JSON.stringify({
+          event: "ucp_discovery_failed",
+          url: profileUrl,
+          status: res.status,
+        }),
+      );
       return null;
     }
     const raw = (await res.json().catch(() => null)) as unknown;
@@ -192,6 +199,14 @@ async function callUcpMcpTool(
 
     const data = (await res.json().catch(() => null)) as unknown;
     if (!res.ok) {
+      console.warn(
+        JSON.stringify({
+          event: "ucp_mcp_error",
+          endpoint: mcpEndpoint,
+          tool: toolName,
+          status: res.status,
+        }),
+      );
       return {
         error: `UCP MCP HTTP ${res.status}`,
         detail: truncateResult(data),
