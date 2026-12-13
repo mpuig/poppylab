@@ -1,3 +1,21 @@
+import type {
+  AgentMessage as WireAgentMessage,
+  CompanyRef,
+  ConversationState as WireConversationState,
+  Proposal,
+  TurnResult as WireTurnResult,
+} from "@poppy-lab/pap-agent/conversation-events";
+
+export type {
+  AgentEvent,
+  Answer,
+  Choice,
+  CompanyRef,
+  CompanyState,
+  Proposal,
+  ProposalRef,
+} from "@poppy-lab/pap-agent/conversation-events";
+
 export type Language = "es" | "en";
 
 export const LANGUAGES: readonly Language[] = ["es", "en"];
@@ -31,83 +49,13 @@ export type Account = {
   unclaimed?: number;
 };
 
-export type CompanyRef = {
-  origin: string;
-  name: string;
-};
-
-export type CompanyState = CompanyRef & {
-  url: string;
-  signedIn: boolean;
-  scopes?: string;
-  signingIn: boolean;
-  consentVersion: number;
-  accessLost: boolean;
-  direct: { open: boolean; invitation: string | null };
-};
-
 export type OfferedCompany = {
   url: string;
   name: string;
   area?: string;
 };
 
-export type ProposalRef = {
-  company: string;
-  proposal: string;
-  revision: string;
-};
-
-export type ProposalState =
-  | "proposed"
-  | "executing"
-  | "succeeded"
-  | "declined"
-  | "expired"
-  | "failed"
-  | "superseded"
-  | "uncertain";
-
-export type Proposal = {
-  id: string;
-  company: CompanyRef;
-  revision: string;
-  summary?: string;
-  terms: Record<string, unknown>;
-  labels?: Record<string, string>;
-  state: ProposalState;
-  expiresAt: string;
-  result?: string;
-  approvedBy?: {
-    approver: "user" | "agent";
-    rule?: string;
-    reference?: string;
-  };
-  declinedBy?: { decider: "agent" };
-  userSaid?: { outcome: "done" | "not_done"; at: number };
-  spoken: string;
-};
-
-export type Answer =
-  | { company: string }
-  | { together: string[] }
-  | { connect: string }
-  | { remove: string[] }
-  | { keep: string[] }
-  | { swap: { connect: string; remove?: string } }
-  | { message: string; company?: string }
-  | { approve: ProposalRef }
-  | { decline: ProposalRef }
-  | { wait: ProposalRef }
-  | { signin: { company: string; access: "read" | "write"; scopes?: string[] } }
-  | { signout: string }
-  | { resume: string }
-  | { invitation: { company: string; accept: boolean } };
-
-export type Choice = {
-  label: string;
-  answer: Answer;
-};
+export type ProposalState = Proposal["state"];
 
 export type ToolTraceStep = {
   id: string;
@@ -121,49 +69,19 @@ export type ToolTraceStep = {
   nestedSteps?: string[];
 };
 
-export type AgentMessage = {
-  id?: string;
-  from: "user" | "agent" | "company";
-  text: string;
-  spoken?: string;
-  company?: CompanyRef;
-  using?: CompanyRef[];
-  author?: string;
-  direct?: boolean;
-  choices?: Choice[];
-  goOn?: Answer;
-  links?: string[];
-  proposals?: ProposalRef[];
-  steps?: Array<{ label?: string; summary?: string; detail?: string }>;
-  data?: string;
+export type AgentMessage = WireAgentMessage & {
   trace?: ToolTraceStep[];
 };
 
-export type ConversationState = {
-  id: string;
-  active: boolean;
-  keptUntil?: number;
-  companies: CompanyState[];
-  removed: CompanyRef[];
+export type ConversationState = Omit<WireConversationState, "messages"> & {
   messages: AgentMessage[];
-  proposals: Proposal[];
-  summary?: { text: string; through: number; at: number };
 };
 
-export type SignInLink = {
-  company: string;
-  access: "read" | "write";
-  url: string;
-  expiresAt?: number;
-  endUrl?: string;
-};
+export type SignInLink = NonNullable<WireTurnResult["signIn"]>;
 
-export type TurnResult = {
-  conversation: string;
+export type TurnResult = Omit<WireTurnResult, "messages" | "state"> & {
   messages: AgentMessage[];
-  replaced: boolean;
   state: ConversationState;
-  signIn?: SignInLink;
 };
 
 export type TurnEvent =
@@ -176,30 +94,6 @@ export type TurnEvent =
     }
   | { type: "turn"; result: TurnResult }
   | { type: "error"; status: number; code?: string; error: string };
-
-export type AgentEvent =
-  | { type: "state"; state: ConversationState }
-  | { type: "message"; message: AgentMessage }
-  | {
-      type: "messages.changed";
-      at: number;
-      remove: number;
-      messages: AgentMessage[];
-    }
-  | { type: "messages.replaced"; state: ConversationState }
-  | { type: "company.added"; company: CompanyState }
-  | { type: "company.updated"; company: CompanyState }
-  | { type: "company.removed"; company: CompanyRef }
-  | { type: "signin.completed"; company: CompanyRef }
-  | { type: "signin.failed"; company: CompanyRef }
-  | { type: "access.lost"; company: CompanyRef }
-  | { type: "signout"; company: CompanyRef }
-  | { type: "proposal.created"; proposal: Proposal }
-  | { type: "proposal.updated"; proposal: Proposal }
-  | { type: "proposal.replaced"; proposal: Proposal }
-  | { type: "proposal.expired"; proposal: Proposal }
-  | { type: "conversation.ended"; keptUntil?: number }
-  | { type: "session.ended"; code: "session_revoked" | "invalid_token" };
 
 export type PendingItem = {
   conversation: string;

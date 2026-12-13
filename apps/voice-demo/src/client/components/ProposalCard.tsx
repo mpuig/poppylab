@@ -38,8 +38,6 @@ function stateLabel(state: Proposal["state"], copy: Copy): string {
   switch (state) {
     case "proposed":
       return copy.proposalPending;
-    case "executing":
-      return copy.proposalExecuting;
     case "succeeded":
       return copy.proposalSucceeded;
     case "declined":
@@ -47,7 +45,7 @@ function stateLabel(state: Proposal["state"], copy: Copy): string {
     case "expired":
     case "superseded":
       return copy.proposalExpired;
-    case "failed":
+    case "refused":
       return copy.proposalFailed;
     case "uncertain":
       return copy.proposalUnknown;

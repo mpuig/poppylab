@@ -21,6 +21,7 @@
     "./company-catalog": "./src/company-catalog.ts",
     "./company-policy": "./src/company-policy.ts",
     "./connections": "./src/connections.ts",
+    "./conversation-events": "./src/conversation-events.ts",
     "./conversation-list": "./src/conversation-list.ts",
     "./conversation-view": "./src/conversation-view.ts",
     "./demo-changes": "./src/demo-changes.ts",

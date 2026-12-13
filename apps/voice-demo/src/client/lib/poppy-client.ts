@@ -1,3 +1,4 @@
+import { applyEvent } from "@poppy-lab/pap-agent/conversation-events";
 import {
   startAuthentication,
   startRegistration,
@@ -40,6 +41,8 @@ const REFRESH_BUFFER_MS = 60_000;
 export class PoppyExternalClient {
   private target: string;
   private tokens: SessionTokens | null = null;
+  // Token rotation keeps this version; replacing the session or target does not.
+  private credentialVersion = 0;
   private refreshPromise: Promise<SessionTokens> | null = null;
   private onTokensChange: TokenListener | undefined;
 
@@ -49,7 +52,9 @@ export class PoppyExternalClient {
   }
 
   setTarget(target: string): void {
+    if (target === this.target) return;
     this.target = target;
+    this.invalidateRefresh();
   }
 
   getTarget(): string {
@@ -57,6 +62,16 @@ export class PoppyExternalClient {
   }
 
   setTokens(tokens: SessionTokens | null): void {
+    this.invalidateRefresh();
+    this.publishTokens(tokens);
+  }
+
+  private invalidateRefresh(): void {
+    this.credentialVersion++;
+    this.refreshPromise = null;
+  }
+
+  private publishTokens(tokens: SessionTokens | null): void {
     this.tokens = tokens;
     this.onTokensChange?.(tokens);
   }
@@ -68,6 +83,12 @@ export class PoppyExternalClient {
   resolveSignInUrl(pathOrUrl: string): string {
     if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
     return new URL(pathOrUrl, this.target).toString();
+  }
+
+  private assertCurrentCredentials(version: number): void {
+    if (version !== this.credentialVersion) {
+      throw new PoppyApiError(401, "Session changed.", "session_changed");
+    }
   }
 
   private async ensureValidAccessToken(): Promise<string> {
@@ -94,6 +115,7 @@ export class PoppyExternalClient {
         "not_signed_in",
       );
     }
+    const version = this.credentialVersion;
     const currentRefresh = this.tokens.refreshToken;
     this.refreshPromise = (async () => {
       try {
@@ -107,6 +129,7 @@ export class PoppyExternalClient {
         });
         const data = (await res.json().catch(() => ({}))) as
           SessionTokens | { code?: string; error?: string };
+        this.assertCurrentCredentials(version);
         if (!res.ok || !("accessToken" in data)) {
           const err = data as { code?: string; error?: string };
           if (
@@ -114,7 +137,7 @@ export class PoppyExternalClient {
             err.code === "session_revoked" ||
             err.code === "invalid_token"
           ) {
-            this.setTokens(null);
+            this.publishTokens(null);
           }
           throw new PoppyApiError(
             res.status,
@@ -122,10 +145,10 @@ export class PoppyExternalClient {
             err.code,
           );
         }
-        this.setTokens(data);
+        this.publishTokens(data);
         return data;
       } finally {
-        this.refreshPromise = null;
+        if (version === this.credentialVersion) this.refreshPromise = null;
       }
     })();
 
@@ -144,6 +167,7 @@ export class PoppyExternalClient {
     } = {},
     retried = false,
   ): Promise<Response> {
+    const version = this.credentialVersion;
     const headers: Record<string, string> = {
       "x-poppy-target": this.target,
     };
@@ -152,6 +176,7 @@ export class PoppyExternalClient {
     if (init.body !== undefined) headers["content-type"] = "application/json";
     if (init.auth !== false) {
       const token = await this.ensureValidAccessToken();
+      this.assertCurrentCredentials(version);
       headers["authorization"] = `Bearer ${token}`;
     }
 
@@ -173,12 +198,14 @@ export class PoppyExternalClient {
       const errBody = (await clone.json().catch(() => ({}))) as {
         code?: string;
       };
+      this.assertCurrentCredentials(version);
       if (errBody.code === "invalid_token") {
         await this.refreshTokens();
+        this.assertCurrentCredentials(version);
         return this.rawRequest(path, init, true);
       }
       if (errBody.code === "session_revoked") {
-        this.setTokens(null);
+        this.publishTokens(null);
       }
     }
 
@@ -285,6 +312,7 @@ export class PoppyExternalClient {
   }
 
   async signOut(): Promise<void> {
+    const version = this.credentialVersion;
     try {
       if (this.tokens) {
         await this.jsonRequest("/account/sign-out", {
@@ -293,7 +321,7 @@ export class PoppyExternalClient {
         });
       }
     } finally {
-      this.setTokens(null);
+      if (version === this.credentialVersion) this.setTokens(null);
     }
   }
 
@@ -477,6 +505,7 @@ export class PoppyExternalClient {
     };
   }
 
+  /** Each connection (including reconnects) starts a new reduction base. */
   subscribeConversationEvents(
     conversationId: string,
     onEvent: (event: AgentEvent) => void,
@@ -484,9 +513,11 @@ export class PoppyExternalClient {
   ): () => void {
     const controller = new AbortController();
     let active = true;
+    const version = this.credentialVersion;
+    const isCurrent = () => active && version === this.credentialVersion;
 
     const connect = async () => {
-      while (active && !controller.signal.aborted) {
+      while (isCurrent()) {
         try {
           const res = await this.rawRequest(
             `/conversations/${encodeURIComponent(conversationId)}/events`,
@@ -496,6 +527,7 @@ export class PoppyExternalClient {
               signal: controller.signal,
             },
           );
+          if (!isCurrent()) return;
           if (!res.ok || !res.body) {
             if (res.status === 401) {
               onSessionEnded?.("session_revoked");
@@ -508,13 +540,14 @@ export class PoppyExternalClient {
           await parseSseStream(
             res.body,
             (frame) => {
+              if (!isCurrent()) return;
               try {
                 const parsed = JSON.parse(frame.data) as AgentEvent;
                 if (parsed.type === "session.ended") {
                   if (parsed.code === "invalid_token") {
                     // Trigger refresh on next loop iteration
                     void this.refreshTokens().catch(() => {
-                      onSessionEnded?.("session_revoked");
+                      if (isCurrent()) onSessionEnded?.("session_revoked");
                     });
                   } else {
                     this.setTokens(null);
@@ -531,9 +564,9 @@ export class PoppyExternalClient {
             controller.signal,
           );
         } catch {
-          if (!active || controller.signal.aborted) return;
+          if (!isCurrent()) return;
         }
-        if (active && !controller.signal.aborted) {
+        if (isCurrent()) {
           await sleep(2500, controller.signal);
         }
       }
@@ -548,95 +581,20 @@ export class PoppyExternalClient {
   }
 }
 
+/**
+ * Every message appends, even if it matches a previous one. Reduce only
+ * into this subscription's opening `state` and its ordered deltas. Use
+ * turn/GET snapshots separately for display, or stop the subscription
+ * around a local state write and reopen it on a fresh `state`.
+ */
 export function applyAgentEvent(
   prev: ConversationState | null,
   event: AgentEvent,
 ): ConversationState | null {
-  switch (event.type) {
-    case "state":
-    case "messages.replaced":
-      return event.state;
-    case "message": {
-      if (!prev) return prev;
-      // Avoid duplicating messages already applied from a TurnResult while
-      // the background /events stream catches up.
-      const tail = prev.messages.slice(-4);
-      const alreadyPresent = tail.some(
-        (m) =>
-          (event.message.id && m.id === event.message.id) ||
-          (m.from === event.message.from &&
-            m.text === event.message.text &&
-            m.company?.origin === event.message.company?.origin),
-      );
-      if (alreadyPresent) return prev;
-      return { ...prev, messages: [...prev.messages, event.message] };
-    }
-    case "messages.changed": {
-      if (!prev) return prev;
-      const next = [...prev.messages];
-      next.splice(event.at, event.remove, ...event.messages);
-      return { ...prev, messages: next };
-    }
-    case "company.added":
-      if (!prev) return prev;
-      return {
-        ...prev,
-        companies: [
-          ...prev.companies.filter((c) => c.origin !== event.company.origin),
-          event.company,
-        ],
-      };
-    case "company.updated":
-      if (!prev) return prev;
-      return {
-        ...prev,
-        companies: prev.companies.map((c) =>
-          c.origin === event.company.origin ? event.company : c,
-        ),
-      };
-    case "company.removed":
-      if (!prev) return prev;
-      return {
-        ...prev,
-        companies: prev.companies.filter(
-          (c) => c.origin !== event.company.origin,
-        ),
-        removed: prev.removed.some((r) => r.origin === event.company.origin)
-          ? prev.removed
-          : [...prev.removed, event.company],
-      };
-    case "proposal.created":
-    case "proposal.updated":
-    case "proposal.replaced":
-    case "proposal.expired": {
-      if (!prev) return prev;
-      const exists = prev.proposals.some(
-        (p) =>
-          p.id === event.proposal.id &&
-          p.company.origin === event.proposal.company.origin,
-      );
-      const proposals = exists
-        ? prev.proposals.map((p) =>
-            p.id === event.proposal.id &&
-            p.company.origin === event.proposal.company.origin
-              ? event.proposal
-              : p,
-          )
-        : [...prev.proposals, event.proposal];
-      return { ...prev, proposals };
-    }
-    case "conversation.ended":
-      if (!prev) return prev;
-      return {
-        ...prev,
-        active: false,
-        ...(event.keptUntil !== undefined
-          ? { keptUntil: event.keptUntil }
-          : {}),
-      };
-    default:
-      return prev;
+  if (event.type === "state" || event.type === "messages.replaced") {
+    return event.state;
   }
+  return prev ? applyEvent(prev, event) : null;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
