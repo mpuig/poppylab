@@ -1,8 +1,11 @@
-export const modes = ["vad", "jev"] as const;
+export const comparisonModes = ["vad", "jev"] as const;
+export type ComparisonMode = (typeof comparisonModes)[number];
+export const modes = [...comparisonModes, "parallel"] as const;
 export type Mode = (typeof modes)[number];
 export const modeLabels: Record<Mode, string> = {
   vad: "Semantic VAD",
-  jev: "VAD + Jev",
+  jev: "VAD + Jev (serial)",
+  parallel: "Parallel Jev (experimental)",
 };
 
 export const scenarios = [
@@ -38,11 +41,11 @@ export const outcomeLabels = {
   missed: "Missed the interruption or correction",
 } as const;
 export type Outcome = keyof typeof outcomeLabels;
-export type Pair = Partial<Record<Mode, Outcome | undefined>>;
+export type Pair = Partial<Record<ComparisonMode, Outcome | undefined>>;
 
 export function summarizePairs(pairs: readonly Pair[]) {
   const complete = pairs.filter((pair) => pair.vad && pair.jev);
-  const count = (mode: Mode) =>
+  const count = (mode: ComparisonMode) =>
     complete.filter((pair) => pair[mode] === "expected").length;
   return { count: complete.length, vad: count("vad"), jev: count("jev") };
 }
@@ -78,9 +81,10 @@ export function parseVoiceRun(text: string): VoiceTurn[] {
   }
   return payload.turns.map((turn: unknown, index: number) => {
     if (!isRecord(turn)) throw new Error(`Invalid voice turn ${index + 1}.`);
-    const { mode, interrupted, responseMs, interruptionMs, gateMs } = turn;
+    const { interrupted, responseMs, interruptionMs, gateMs } = turn;
+    const mode = modes.find((supportedMode) => supportedMode === turn.mode);
     if (
-      (mode !== "vad" && mode !== "jev") ||
+      mode === undefined ||
       typeof interrupted !== "boolean" ||
       !isTiming(responseMs) ||
       !isTiming(interruptionMs) ||

@@ -3,6 +3,7 @@
 import { FileAudio, FileJson, Mic, Square, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
+  comparisonModes,
   modeLabels,
   modes,
   outcomeLabels,
@@ -11,8 +12,8 @@ import {
   summarizePairs,
   summarizeVoiceTurns,
   timingFields,
+  type ComparisonMode,
   type Language,
-  type Mode,
   type Outcome,
   type Pair,
   type ScenarioId,
@@ -77,7 +78,11 @@ export function ConversationLab() {
     setClips((current) => current.filter((item) => item.url !== url));
   }
 
-  function labelClip(url: string, mode: Mode, outcome: Outcome | undefined) {
+  function labelClip(
+    url: string,
+    mode: ComparisonMode,
+    outcome: Outcome | undefined,
+  ) {
     setClips((current) =>
       current.map((item) =>
         item.url === url
@@ -202,10 +207,11 @@ export function ConversationLab() {
             Review the same clip twice
           </Step>
           <p className={styles.hint}>
-            Replay the clip into your test microphone with Jev turn end off (A),
-            then on (B). Keep the preceding conversation and playback setup the
-            same. Label what you observed in each run; this page does not run
-            either mode itself.
+            Replay the clip into your test microphone in Semantic VAD (A), then
+            in serial Jev turn end (B). Keep the preceding conversation and
+            playback setup the same. Label what you observed in each run; this
+            page does not run either mode itself. Import experimental Parallel
+            Jev timings separately below.
           </p>
           {clip ? (
             <>
@@ -242,7 +248,7 @@ export function ConversationLab() {
                 <ClipPlayer key={clip.url} clip={clip} />
               </div>
               <div className={styles.pair}>
-                {modes.map((mode, index) => (
+                {comparisonModes.map((mode, index) => (
                   <label key={mode} className={styles.mode}>
                     <span className={styles.modeKey}>
                       {index === 0 ? "A" : "B"}
@@ -417,7 +423,9 @@ function VoiceMetrics() {
       <p className={styles.hint}>
         Optional timing data from a separate voice run. These turns are grouped
         by mode, not matched to the audio clips above. Missing timings are
-        excluded from medians.
+        excluded from medians. In experimental Parallel Jev, gate time measures
+        from when both speech stop and commit are observed until Jev checking
+        finishes or times out. It is not a delay before speech.
       </p>
       <p role="status" className={styles.hint}>
         {busy
@@ -479,9 +487,9 @@ function VoiceMetrics() {
       <details className={styles.format}>
         <summary>Voice JSON format</summary>
         <p>
-          Each turn needs a mode (<code>vad</code> or <code>jev</code>), an
-          interruption flag, and three millisecond timings. Use{" "}
-          <code>null</code> for a timing that was not measured.
+          Each turn needs a mode (<code>vad</code>, <code>jev</code>, or{" "}
+          <code>parallel</code>), an interruption flag, and three millisecond
+          timings. Use <code>null</code> for a timing that was not measured.
         </p>
         <pre>
           {

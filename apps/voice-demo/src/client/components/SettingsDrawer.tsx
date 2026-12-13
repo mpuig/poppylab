@@ -8,6 +8,7 @@ export type AppSettings = {
   realtimeVoice: string;
   useJev: boolean;
   jevTurnEnd: boolean;
+  jevParallel: boolean;
   jevApiKey: string;
   modelProvider: ModelProvider;
   modelApiKey: string;
@@ -101,20 +102,38 @@ export function SettingsDrawer({
               />
               <span>Enable Jev (calibrated guardrail for voice approvals)</span>
             </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={draft.jevTurnEnd}
-                onChange={(e) =>
-                  setDraft({ ...draft, jevTurnEnd: e.target.checked })
+            <div className="field-group">
+              <label className="field-label" htmlFor="set-voice-mode">
+                Voice turn mode
+              </label>
+              <select
+                id="set-voice-mode"
+                className="input"
+                value={
+                  draft.jevParallel
+                    ? "parallel"
+                    : draft.jevTurnEnd
+                      ? "jev"
+                      : "vad"
                 }
-              />
-              <span>
-                Experimental: Jev semantic turn end (restart voice after
-                changing)
-              </span>
-            </label>
-            {(draft.useJev || draft.jevTurnEnd) && (
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    jevTurnEnd: e.target.value === "jev",
+                    jevParallel: e.target.value === "parallel",
+                  })
+                }
+              >
+                <option value="vad">Semantic VAD (A)</option>
+                <option value="jev">Jev turn end (B, experimental)</option>
+                <option value="parallel">Parallel Jev (experimental)</option>
+              </select>
+              <p className="field-hint">
+                Restart voice after changing modes. Parallel Jev checks the
+                transcript before running tools, without holding speech.
+              </p>
+            </div>
+            {(draft.useJev || draft.jevTurnEnd || draft.jevParallel) && (
               <div className="field-group">
                 <label className="field-label" htmlFor="set-jev-key">
                   TypeSafe AI (Jev) API key

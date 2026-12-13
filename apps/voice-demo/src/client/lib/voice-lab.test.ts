@@ -1,11 +1,13 @@
 import { expect, it } from "vitest";
 import { VoiceLabCapture } from "./voice-lab.ts";
 
-it("keeps the latest 500 turns and exports only the v1 allowlist across both modes", () => {
+it("keeps the latest 500 turns and exports only the v1 allowlist across all three modes", () => {
   const capture = new VoiceLabCapture();
   capture.beginTurn("jev").gateMs = 1500;
-  for (let i = 0; i < 499; i += 1) capture.beginTurn("vad");
-  Object.assign(capture.beginTurn("jev"), {
+  for (let i = 0; i < 498; i += 1) capture.beginTurn("vad");
+  capture.beginTurn("jev").gateMs = 150;
+  Object.assign(capture.beginTurn("parallel"), {
+    responseMs: 100,
     gateMs: 120,
     transcript: "private",
   });
@@ -15,9 +17,10 @@ it("keeps the latest 500 turns and exports only the v1 allowlist across both mod
   expect(version).toBe(1);
   expect(turns).toHaveLength(500);
   expect(turns[0].mode).toBe("vad");
+  expect(turns.at(-2)).toMatchObject({ mode: "jev", gateMs: 150 });
   expect(turns.at(-1)).toEqual({
-    mode: "jev",
-    responseMs: null,
+    mode: "parallel",
+    responseMs: 100,
     interruptionMs: null,
     gateMs: 120,
     interrupted: false,

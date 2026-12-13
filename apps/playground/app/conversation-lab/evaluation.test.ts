@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  comparisonModes,
+  modes,
   parseVoiceRun,
   scenarios,
   summarizePairs,
@@ -20,6 +22,13 @@ const jev = {
   gateMs: 110,
   interrupted: true,
 };
+const parallel = {
+  mode: "parallel",
+  responseMs: 400,
+  interruptionMs: null,
+  gateMs: 520,
+  interrupted: false,
+};
 const run = (turns: unknown[]) => JSON.stringify({ version: 1, turns });
 
 describe("parseVoiceRun", () => {
@@ -28,6 +37,14 @@ describe("parseVoiceRun", () => {
       parseVoiceRun(run([{ ...baseline, transcript: "ignored" }, jev])),
     ).toEqual([baseline, jev]);
     expect(parseVoiceRun(run([]))).toEqual([]);
+  });
+
+  it("accepts parallel turns alongside VAD and serial Jev in v1", () => {
+    expect(parseVoiceRun(run([baseline, jev, parallel]))).toEqual([
+      baseline,
+      jev,
+      parallel,
+    ]);
   });
 
   it.each([
@@ -63,6 +80,7 @@ describe("summarizeVoiceTurns", () => {
       run([
         baseline,
         jev,
+        parallel,
         { ...baseline, responseMs: 0, interruptionMs: 7, interrupted: true },
         { ...baseline, responseMs: null },
       ]),
@@ -78,6 +96,13 @@ describe("summarizeVoiceTurns", () => {
       median: 110,
       count: 1,
     });
+    expect(summarizeVoiceTurns(turns, "parallel")).toEqual({
+      count: 1,
+      interrupted: 0,
+      responseMs: { median: 400, count: 1 },
+      interruptionMs: { median: null, count: 0 },
+      gateMs: { median: 520, count: 1 },
+    });
     expect(summarizeVoiceTurns([], "jev").responseMs).toEqual({
       median: null,
       count: 0,
@@ -86,7 +111,12 @@ describe("summarizeVoiceTurns", () => {
 });
 
 describe("summarizePairs", () => {
-  it("compares only clips labeled for both modes", () => {
+  it("keeps clip review in A/B while showing all three timing modes", () => {
+    expect(comparisonModes).toEqual(["vad", "jev"]);
+    expect(modes).toEqual(["vad", "jev", "parallel"]);
+  });
+
+  it("compares only clips labeled for both A/B modes", () => {
     expect(
       summarizePairs([
         { vad: "early", jev: "expected" },
