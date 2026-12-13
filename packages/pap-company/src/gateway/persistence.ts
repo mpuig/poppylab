@@ -5,10 +5,10 @@
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Ctx } from "./context.ts";
-import { MCP_PATH, type Changes } from "./types.ts";
+import { MCP_PATH, SHARED_TENANT, type Changes } from "./types.ts";
 
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
-const TENANT_ACTIVITY_CHECKPOINT_MS = 60 * 60 * 1000;
+const SHARED_CHECKPOINT_MS = 60 * 60 * 1000;
 const HSTS_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 const STORAGE_RETRY_AFTER_SECONDS = "60";
 const RATE_LIMIT_RETRY_AFTER_SECONDS = "60";
@@ -79,13 +79,12 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
   };
   const needsSave = (request: Request) => {
     if (ctx.dirty.has(request) || ctx.tenantsRemoved.has(request)) return true;
-    const tenant = liveTouch(request)?.tenant;
-    if (!tenant) return false;
-    const saved = savedTenantActivity.get(tenant);
-    return (
-      saved === undefined ||
-      tenant.used - saved >= TENANT_ACTIVITY_CHECKPOINT_MS
-    );
+    const touched = liveTouch(request);
+    if (!touched) return false;
+    const saved = savedTenantActivity.get(touched.tenant);
+    // Only the shared demo is exempt from idle eviction.
+    const interval = touched.key === SHARED_TENANT ? SHARED_CHECKPOINT_MS : 1;
+    return saved === undefined || touched.tenant.used - saved >= interval;
   };
 
   // Serialize writes, not handlers. Recheck a queued checkpoint at its turn:
@@ -95,7 +94,6 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
   const saveFor = (request: Request) => {
     const write = writes.then(async () => {
       if (flags.failed || !needsSave(request)) return;
-      state.replays = replay.snapshot();
       const touched = liveTouch(request);
       const used = touched?.tenant.used;
       const changes: Changes = {
@@ -103,7 +101,19 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
         removed: ctx.tenantsRemoved.get(request) ?? [],
       };
       try {
-        await store.save(changes);
+        if (
+          store.touch &&
+          touched &&
+          used !== undefined &&
+          savedTenantActivity.has(touched.tenant) &&
+          !ctx.dirty.has(request) &&
+          !changes.removed.length
+        ) {
+          await store.touch(touched.key, used);
+        } else {
+          state.replays = replay.snapshot();
+          await store.save(changes);
+        }
       } catch {
         flags.failed = true;
         // The host creates another gateway from the store, when it can.
@@ -120,8 +130,8 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
 
   /**
    * Save at the end of non-GETs (except public MCP reads), Session requests,
-   * and requests that explicitly changed state. Other tenant reads only save
-   * when the live idle clock is an hour ahead of its last saved value.
+   * and requests that explicitly changed state. Isolated reads must durably
+   * advance their idle clock before returning, even with a short idle timeout.
    */
   app.use("*", async (c, next) => {
     if (flags.failed) return storageUnavailable(c);

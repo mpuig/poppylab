@@ -496,6 +496,8 @@ export const emptyState = <
 /** Single-writer persistence of the whole state. */
 export interface Store<State extends InitializableState<State> = CompanyState> {
   value: GatewayState<State>;
+  /** Optional narrow write for an existing tenant's read-only activity. */
+  touch?(key: string, used: number): Promise<void>;
   save(changes: Changes): void | Promise<void>;
 }
 /** HTTPS JSON fetch without redirects and with size and time bounds. */

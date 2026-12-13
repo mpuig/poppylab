@@ -235,6 +235,18 @@ describe("the proposals a connection keeps", () => {
     op.state = "uncertain";
   };
 
+  it("rejects completed action IDs after card eviction and reload", () => {
+    const { run, op } = proposed();
+    op.state = "succeeded";
+    for (let n = 1; n <= 25; n++) recordOperation(run, offered(n), request);
+    const restarted = structuredClone(run);
+    expect(restarted.operations!.op_1).toBeUndefined();
+    for (const offer of [remote, dearer])
+      expect(() => recordOperation(restarted, offer, request)).toThrow(
+        "no longer available",
+      );
+  });
+
   it("keeps the newest twenty, the oldest going first", () => {
     const { run } = proposed();
     for (let n = 1; n <= 25; n++) recordOperation(run, offered(n), request);

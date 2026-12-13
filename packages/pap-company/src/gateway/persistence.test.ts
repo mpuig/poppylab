@@ -1,6 +1,6 @@
 /**
  * A request saves what it changed when it ends, whatever other requests do
- * meanwhile. Tenant reads checkpoint activity without saving on every read.
+ * meanwhile. Isolated tenant reads persist their latest activity.
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { tokenHash } from "@poppy-lab/pap-client/core";
@@ -200,15 +200,15 @@ it("checkpoints a regularly read tenant and restores it before idle expiry", asy
   for (const elapsed of [20, 40, 59]) {
     vi.setSystemTime(start + elapsed * minute);
     expect((await read()).status).toBe(200);
-    expect(store.saves).toBe(1);
+    expect(store.saved.tenants[browserKey]!.used).toBe(Date.now());
   }
   vi.setSystemTime(start + 60 * minute);
   await read();
-  expect(store.saves).toBe(2);
+  expect(store.saves).toBe(5);
   expect(store.saved.tenants[browserKey]!.used).toBe(Date.now());
   vi.setSystemTime(start + 95 * minute);
   await read();
-  expect(store.saves).toBe(2);
+  expect(store.saves).toBe(6);
 
   const restartedStore = recording(structuredClone(store.saved));
   const restarted = await setup({ ...deploy, store: restartedStore }, site);
@@ -245,7 +245,7 @@ it("counts an ordinary tenant write as a checkpoint, not an unrelated save", asy
   expect(store.saved.tenants[SHARED_TENANT]!.used).toBe(Date.now());
 });
 
-it("coalesces overlapping checkpoints without crediting activity during the write", async () => {
+it("saves overlapping activity that arrived during the write", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const start = Date.now();
   const store = recording();
@@ -266,11 +266,11 @@ it("coalesces overlapping checkpoints without crediting activity during the writ
   pending.release();
   expect((await first).status).toBe(200);
   expect((await second).status).toBe(200);
-  expect(store.saves).toBe(2);
-  expect(store.saved.tenants[browserKey]!.used).toBe(start + 60 * minute);
+  expect(store.saves).toBe(3);
+  expect(store.saved.tenants[browserKey]!.used).toBe(start + 65 * minute);
   vi.setSystemTime(start + 120 * minute);
   await read();
-  expect(store.saves).toBe(3);
+  expect(store.saves).toBe(4);
 });
 
 it("does not save a replacement tenant on behalf of an older request", async () => {

@@ -427,7 +427,7 @@ it("only sizes and writes changed rows against a full persisted protocol state",
     stringify.mockRestore();
   }
 
-  // Do not rely on collection identity, cardinality, or a digest to catch edits.
+  // Nested edits and key order must both affect the digest.
   const key = Object.keys(store.value.grants)[0]!;
   store.value.grants[key]!.resources![0] = "new-resource";
   await store.save({ tenants: [], removed: [] });
@@ -447,6 +447,21 @@ it("only sizes and writes changed rows against a full persisted protocol state",
   const restarted = await splitStore(kv);
   expect(restarted.value.codes).toBeUndefined();
   expect(Object.keys(restarted.value.sessions).at(-1)).toBe(removed![0]);
+});
+
+it("persists only the clock for a read and removes it on eviction", async () => {
+  const kv = storage();
+  const store = await splitStore(kv);
+  store.value.tenants.a = { business: { count: 1 }, operations: {}, used: 1 };
+  await store.save({ tenants: ["a"], removed: [] });
+  await store.touch!("a", 42);
+  expect(kv.batches.at(-1)).toEqual({ puts: ["activity:a"], deletes: [] });
+  const restarted = await splitStore(kv);
+  expect(restarted.value.tenants.a?.used).toBe(42);
+  delete restarted.value.tenants.a;
+  await restarted.save({ tenants: [], removed: ["a"] });
+  expect(kv.data.has("activity:a")).toBe(false);
+  expect((await splitStore(kv)).value.tenants.a).toBeUndefined();
 });
 
 it("isolates the in-flight snapshot and commits overlapping changes in queue order", async () => {

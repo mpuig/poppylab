@@ -142,6 +142,8 @@ export type Operation<State extends OperationState = OperationState> = {
  * Company it was issued by.
  */
 export type Connection = {
+  /** Digests only: a completed action must not reopen after its card is discarded. */
+  retiredActions?: string[];
   /** The Company's address, as it was connected. Its origin names it. */
   url: string;
   /**
@@ -279,6 +281,8 @@ export type Turn = {
    * operations note says what was done.
    */
   outcome?: true;
+  /** Written only after checking the contributing accounts at reconciliation. */
+  disclosureChecked?: true;
   /** Iris's line about a Direct Conversation (§8.10), never summarized. */
   direct?: true;
   /** The conversation's summary, as the model is sent it (`session-memory.ts`). */

@@ -1,5 +1,10 @@
 import { connectionAt, originOf } from "./connections";
-import { accountWordsWithheld, operationAccounts } from "./operation-store";
+import {
+  accountWordsWithheld,
+  operationAccounts,
+  mergeRetiredActions,
+  retiredAction,
+} from "./operation-store";
 import { readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import type { Operation, Run } from "./runtime";
@@ -33,11 +38,18 @@ export function planLostLockMerge(stored: unknown, stale: Run): LostLockMerge {
 function mergeOperations(latest: Run, run: Run, policy: OperationMergePolicy) {
   for (const theirs of latest.connections) {
     const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
-    if (!mine?.operations) continue;
+    if (!mine) continue;
+    mergeRetiredActions(theirs, mine);
+    if (!mine.operations) continue;
     const operations = { ...theirs.operations };
+    for (const [id, op] of Object.entries(operations)) {
+      if (op.state === "proposed" && retiredAction(theirs, id))
+        delete operations[id];
+    }
     const taken: string[] = [];
     for (const [id, op] of Object.entries(mine.operations)) {
       if (policy === "uncertain-only" && op.state !== "uncertain") continue;
+      if (op.state === "proposed" && retiredAction(theirs, id)) continue;
       const other = operations[id];
       const take = !other || keepsMine(op, other);
       const winner = take ? op : other;

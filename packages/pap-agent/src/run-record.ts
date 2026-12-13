@@ -1,5 +1,17 @@
 import { from } from "./connections";
-import type { Connection, Run } from "./runtime";
+import type { Connection, Run, Turn } from "./run-types";
+
+// Old outcome text predates account-continuity checks. Remove it before any
+// model use and on the next save, without changing the user's own transcript.
+function migrateHistory(run: Run): Run {
+  const safe = (turn: Turn) => !turn.outcome || turn.disclosureChecked === true;
+  if (Array.isArray(run.history)) run.history = run.history.filter(safe);
+  for (const connection of run.connections) {
+    if (Array.isArray(connection.publicHistory))
+      connection.publicHistory = connection.publicHistory.filter(safe);
+  }
+  return run;
+}
 
 /** The visitor's demo epoch (`resetDemo`). */
 export const DEMO_KEY = "demo";
@@ -49,7 +61,8 @@ const ONE_COMPANY = [
  */
 export function readRun(stored: unknown): Run | undefined {
   if (!stored || typeof stored !== "object") return undefined;
-  if (Array.isArray((stored as Run).connections)) return stored as Run;
+  if (Array.isArray((stored as Run).connections))
+    return migrateHistory(stored as Run);
   const flat = stored as Record<string, unknown>;
   if (typeof flat.url !== "string") return undefined;
   const conversation: Record<string, unknown> = {};
@@ -76,7 +89,7 @@ export function readRun(stored: unknown): Run | undefined {
     const list = tagged(holder[key]);
     if (list) holder[key] = list;
   }
-  return { ...conversation, connections: [connection] } as Run;
+  return migrateHistory({ ...conversation, connections: [connection] } as Run);
 }
 
 /** A conversation still worth keeping: running, or ended and readable. */

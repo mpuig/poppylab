@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { emptyState, SHARED_TENANT } from "./gateway/types.ts";
 import type {
   Changes,
@@ -21,6 +22,7 @@ export type KeyValue = {
   transaction<T>(write: (txn: WriteTransaction) => Promise<T>): Promise<T>;
 };
 const PREFIX = "tenant:";
+const ACTIVITY = "activity:";
 /**
  * The protocol state's collections, each kept in a row of its own
  * (`state:sessions` and so on): together, filled to every cap, they come to
@@ -49,28 +51,37 @@ export const MAX_VALUE_BYTES = 2_000_000;
 export const valueBytes = (value: unknown) =>
   Buffer.byteLength(JSON.stringify(value) ?? "");
 
-/** Compare plain protocol data without serializing it. Preserve key order, which can
- * break ties during eviction, and conservatively rewrite non-plain values. */
-function sameRow(current: unknown, saved: unknown): boolean {
-  if (Object.is(current, saved)) return true;
-  if (
-    !current ||
-    !saved ||
-    typeof current !== "object" ||
-    typeof saved !== "object"
-  )
-    return false;
-  const proto: unknown = Object.getPrototypeOf(current);
-  if (proto !== Object.getPrototypeOf(saved)) return false;
-  if (Array.isArray(current) && Array.isArray(saved)) {
-    if (current.length !== saved.length) return false;
-  } else if (proto !== Object.prototype && proto !== null) return false;
-  const keys = Object.keys(current);
-  const previous = Object.keys(saved);
-  if (keys.length !== previous.length) return false;
-  const a = current as Record<string, unknown>;
-  const b = saved as Record<string, unknown>;
-  return keys.every((key, i) => key === previous[i] && sameRow(a[key], b[key]));
+/** Keep one digest per committed protocol row, not a second copy of every
+ * token and session. Frame keys and values in order (including undefined,
+ * sparse arrays and UTF-16 code units); never cache unsupported values. */
+function rowDigest(row: unknown): string | undefined {
+  const hash = createHash("sha256");
+  let buffer = "";
+  function append(text: string) {
+    buffer += text;
+    if (buffer.length >= 8192) {
+      hash.update(buffer, "utf16le");
+      buffer = "";
+    }
+  }
+  function visit(value: unknown): boolean {
+    if (value === null) append("null;");
+    else if (typeof value === "string") append(`s${value.length}:${value}`);
+    else if (typeof value === "object") {
+      if (Array.isArray(value)) append(`a${value.length}{`);
+      else if (Object.getPrototypeOf(value) === Object.prototype) append("o{");
+      else return false;
+      for (const key of Object.keys(value)) {
+        if (!visit(key) || !visit((value as Record<string, unknown>)[key]))
+          return false;
+      }
+      append("}");
+    } else if (["number", "boolean", "undefined"].includes(typeof value)) {
+      append(`${Object.is(value, -0) ? "-0" : String(value)};`);
+    } else return false;
+    return true;
+  }
+  return visit(row) ? hash.update(buffer, "utf16le").digest("hex") : undefined;
 }
 
 /**
@@ -89,8 +100,8 @@ export async function splitStore<
   };
   let legacyShared =
     core?.business !== undefined || core?.operations !== undefined;
-  const committed: Record<string, unknown> = {};
-  if (core) committed.state = structuredClone(core);
+  const committed: Record<string, string | undefined> = {};
+  if (core) committed.state = rowDigest(core);
   // A state saved before the collections had rows of their own has them in
   // `state`; a row, once written, is newer.
   const rows = await kv.list<unknown>({ prefix: ROW });
@@ -99,10 +110,19 @@ export async function splitStore<
     if (!rows.has(key)) continue;
     const row = rows.get(key);
     (value as Record<string, unknown>)[name] = row;
-    committed[key] = structuredClone(row);
+    committed[key] = rowDigest(row);
   }
   for (const [key, tenant] of await kv.list<Tenant<State>>({ prefix: PREFIX }))
     value.tenants[key.slice(PREFIX.length)] = tenant;
+
+  const clocks = new Set<string>();
+  for (const [key, used] of await kv.list<number>({ prefix: ACTIVITY })) {
+    const id = key.slice(ACTIVITY.length);
+    const tenant = value.tenants[id];
+    if (tenant && Number.isFinite(used))
+      tenant.used = Math.max(tenant.used, used);
+    clocks.add(id);
+  }
 
   let pending = Promise.resolve();
   async function save(changes: Changes) {
@@ -110,15 +130,21 @@ export async function splitStore<
     const state: Record<string, unknown> = rest;
     const entries: Record<string, unknown> = {};
     const gone = new Set<string>();
+    const next = { ...committed };
+    const compare = (key: string, row: unknown) => {
+      const digest = rowDigest(row);
+      if (digest === undefined || digest !== committed[key]) entries[key] = row;
+      next[key] = digest;
+    };
     for (const name of ROWS) {
       const key = ROW + name;
       const row = state[name];
       delete state[name];
       if (row === undefined) {
         if (Object.hasOwn(committed, key)) gone.add(key);
-      } else if (!sameRow(row, committed[key])) entries[key] = row;
+      } else compare(key, row);
     }
-    if (!sameRow(state, committed.state)) entries.state = state;
+    compare("state", state);
     const touched = new Set(changes.tenants);
     // The gateway moves pre-tenancy business data out of `state` on load.
     // Persist the migrated tenant even if this request didn't touch it.
@@ -132,6 +158,10 @@ export async function splitStore<
     // The same key might already hold a new tenant by this save's turn.
     for (const key of changes.removed)
       if (!Object.hasOwn(tenants, key)) gone.add(PREFIX + key);
+    // A replacement must never inherit an earlier tenant's activity.
+    for (const key of [...touched, ...changes.removed])
+      if (clocks.has(key) && (touched.has(key) || gone.has(PREFIX + key)))
+        gone.add(ACTIVITY + key);
     for (const [key, entry] of Object.entries(entries)) {
       const bytes = valueBytes(entry);
       if (bytes > MAX_VALUE_BYTES) {
@@ -152,14 +182,22 @@ export async function splitStore<
       for (let i = 0; i < deletes.length; i += 128)
         await txn.delete(deletes.slice(i, i + 128));
     });
-    for (const [key, row] of puts)
-      if (!key.startsWith(PREFIX)) committed[key] = row;
-    for (const key of deletes) delete committed[key];
+    Object.assign(committed, next);
+    for (const key of deletes) {
+      if (key.startsWith(ACTIVITY)) clocks.delete(key.slice(ACTIVITY.length));
+      else delete committed[key];
+    }
     if (migrated) legacyShared = false;
   }
 
   return {
     value,
+    touch(key, used) {
+      return (pending = pending.then(async () => {
+        await kv.transaction((txn) => txn.put({ [ACTIVITY + key]: used }));
+        clocks.add(key);
+      }));
+    },
     save({ tenants, removed }) {
       const changes = { tenants: [...tenants], removed: [...removed] };
       return (pending = pending.then(() => save(changes)));

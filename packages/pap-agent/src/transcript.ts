@@ -20,7 +20,11 @@ import { dropLines, keepSignedOutLines } from "./inspector-log";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { outcomeHistoryTurn } from "./operation-disclosure";
-import { keepUncertainOperations, operationAccounts } from "./operation-store";
+import {
+  keepUncertainOperations,
+  operationAccounts,
+  retireAction,
+} from "./operation-store";
 import { logEntry } from "./protocol-log";
 import {
   forgetSummaryWith,
@@ -628,6 +632,7 @@ function withdrawProposals(run: Run, connection: Connection) {
       if (op) {
         if (op.state === "proposed") waited++;
         else ended++;
+        retireAction(other, op);
         delete other.operations![id];
       }
       delete other.operationAccounts[id];
