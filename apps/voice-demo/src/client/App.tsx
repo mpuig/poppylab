@@ -971,7 +971,7 @@ export function App(): React.JSX.Element {
             .map((m) => m.spoken || m.text);
           const nestedSteps = result.messages
             .flatMap((m) => m.steps ?? [])
-            .map((s) => s.summary || s.label || s.detail || "")
+            .map((s) => s.text)
             .filter(Boolean);
           const pendingProposals = result.state.proposals
             .filter((p) => p.state === "proposed")
