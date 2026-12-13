@@ -80,12 +80,12 @@ export function isBareTaskFollowUp(message: string): boolean {
       "",
     )
     .replace(/^(?:go ahead and|(?:can|could|would) you) /u, "")
-    .replace(/[, ]+(?:please|now|por favor|ahora)$/u, "");
+    .replace(/(?:[, ]+(?:please|now|por favor|ahora))+$/u, "");
   return (
     /^(?:yes|ok(?:ay)?|sure|go ahead|continue|proceed|try again|(?:do|pay|send|order|book|buy|cancel|check|show me) (?:it|that|them)|how much (?:is (?:it|that)|would be left))$/u.test(
       request,
     ) ||
-    /^(?:si|vale|adelante|hazl[oa]|pag(?:a|ue)l[oa]s?|(?:paga|cancela) (?:eso|esto))$/u.test(
+    /^(?:si|vale|adelante|continua|hazl[oa]|pag(?:a|ue)l[oa]s?|(?:paga|cancela) (?:eso|esto))$/u.test(
       request,
     )
   );

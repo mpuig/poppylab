@@ -184,7 +184,10 @@ describe("history-derived task routing", () => {
     const ask = vi.fn(async () => bank);
     const reading = vi.fn(async () => ({ ...followsOn, follows_on: false }));
     expect(
-      await turnConnection(run, "Do it", undefined, { ask, reading }),
+      await turnConnection(run, "Pay it now please", undefined, {
+        ask,
+        reading,
+      }),
     ).toEqual({ taskControl: "needRequest" });
     expect(ask).not.toHaveBeenCalled();
     expect(reading).not.toHaveBeenCalled();
@@ -217,6 +220,34 @@ describe("history-derived task routing", () => {
       provider: "anthropic",
       reading: { ...followsOn, follows_on: false },
     },
+    {
+      language: "es",
+      cancel: "Olvídalo",
+      followUp: "Págala ahora, por favor.",
+      provider: "anthropic",
+      reading: { ...followsOn, follows_on: false },
+    },
+    {
+      language: "en",
+      cancel: "Cancel this task",
+      followUp: "Pay it now please",
+      provider: "anthropic",
+      reading: null,
+    },
+    {
+      language: "es",
+      cancel: "Olvídalo",
+      followUp: "Sí, hazlo ahora por favor",
+      provider: "anthropic",
+      reading: null,
+    },
+    {
+      language: "es",
+      cancel: "Olvídalo",
+      followUp: "Sí, continúa",
+      provider: "anthropic",
+      reading: null,
+    },
   ] as const)(
     "asks a fresh request for $followUp after $cancel with one Company",
     async ({ language, cancel, followUp, provider, reading }) => {
@@ -225,6 +256,10 @@ describe("history-derived task routing", () => {
       run.connections = [run.connections[0]!];
       const connection = run.connections[0]!;
       recordTurn(run, connection, "Show my bill", "The bill is ready");
+      expect(await turnConnection(run, followUp)).toEqual({
+        connection,
+        fallback: true,
+      });
       const pending: Operation = {
         operation_id: "pending",
         revision: "r1",
@@ -289,8 +324,8 @@ describe("history-derived task routing", () => {
       expect(context(run).cancelled).toBe(true);
       const fresh =
         language === "es"
-          ? "Paga mi factura de electricidad"
-          : "Pay my electricity bill";
+          ? "Paga mi factura de electricidad ahora, por favor."
+          : "Pay my electricity bill now please";
       const routed = await routeTyped(run, fresh, { reading: followsOn });
       expect(routed.reply).toBeUndefined();
       expect(routed.turn.scope.connection).toBe(connection);
