@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 330" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <text x="10" y="26" font-size="15" font-weight="600" fill="#171a1f">Yes, but before paying…</text>
+  <text x="10" y="55" font-size="15" font-weight="400" fill="#0d5c4a">Finished</text>
+  <rect x="110" y="44" width="192" height="10" rx="2" fill="#f4f6f7" stroke="#171a1f" stroke-width="0"/>
+  <rect x="110" y="44" width="23.04" height="10" rx="2" fill="#0d5c4a" stroke="#171a1f" stroke-width="0"/>
+  <text x="350" y="55" text-anchor="end" font-size="15" font-weight="400" fill="#0d5c4a">0.12</text>
+  <text x="10" y="81" font-size="15" font-weight="400" fill="#171a1f">Approved</text>
+  <rect x="110" y="70" width="192" height="10" rx="2" fill="#f4f6f7" stroke="#171a1f" stroke-width="0"/>
+  <rect x="110" y="70" width="15.36" height="10" rx="2" fill="#171a1f" stroke="#171a1f" stroke-width="0"/>
+  <text x="350" y="81" text-anchor="end" font-size="15" font-weight="400" fill="#171a1f">0.08</text>
+  <text x="10" y="140" font-size="15" font-weight="600" fill="#171a1f">…how much will I have left in my account?</text>
+  <text x="10" y="169" font-size="15" font-weight="400" fill="#0d5c4a">Finished</text>
+  <rect x="110" y="158" width="192" height="10" rx="2" fill="#f4f6f7" stroke="#171a1f" stroke-width="0"/>
+  <rect x="110" y="158" width="174.72" height="10" rx="2" fill="#0d5c4a" stroke="#171a1f" stroke-width="0"/>
+  <text x="350" y="169" text-anchor="end" font-size="15" font-weight="400" fill="#0d5c4a">0.91</text>
+  <text x="10" y="195" font-size="15" font-weight="400" fill="#171a1f">Approved</text>
+  <rect x="110" y="184" width="192" height="10" rx="2" fill="#f4f6f7" stroke="#171a1f" stroke-width="0"/>
+  <rect x="110" y="184" width="9.6" height="10" rx="2" fill="#171a1f" stroke="#171a1f" stroke-width="0"/>
+  <text x="350" y="195" text-anchor="end" font-size="15" font-weight="400" fill="#171a1f">0.05</text>
+  <text x="10" y="254" font-size="15" font-weight="600" fill="#171a1f">Yes, pay Fernwick $84 now.</text>
+  <text x="10" y="283" font-size="15" font-weight="400" fill="#0d5c4a">Finished</text>
+  <rect x="110" y="272" width="192" height="10" rx="2" fill="#f4f6f7" stroke="#171a1f" stroke-width="0"/>
+  <rect x="110" y="272" width="180.48" height="10" rx="2" fill="#0d5c4a" stroke="#171a1f" stroke-width="0"/>
+  <text x="350" y="283" text-anchor="end" font-size="15" font-weight="400" fill="#0d5c4a">0.94</text>
+  <text x="10" y="309" font-size="15" font-weight="400" fill="#171a1f">Approved</text>
+  <rect x="110" y="298" width="192" height="10" rx="2" fill="#f4f6f7" stroke="#171a1f" stroke-width="0"/>
+  <rect x="110" y="298" width="186.24" height="10" rx="2" fill="#171a1f" stroke="#171a1f" stroke-width="0"/>
+  <text x="350" y="309" text-anchor="end" font-size="15" font-weight="400" fill="#171a1f">0.97</text>
+</svg>
