@@ -360,8 +360,9 @@ export function endTurn(run: Run, tag: symbol, now = Date.now()) {
 
 const transcriptOf = (run: Pick<Run, "transcript" | "history">) =>
   run.transcript ??
-  run.history.map(({ continuingTopic, ...entry }) => {
+  run.history.map(({ continuingTopic, resumedTask, ...entry }) => {
     void continuingTopic;
+    void resumedTask;
     return entry;
   });
 
@@ -675,7 +676,7 @@ function withdrawProposals(run: Run, connection: Connection) {
 export function backToPublic(run: Run, connection: Connection) {
   run.history = [
     ...structuredClone(connection.publicHistory ?? []),
-    ...run.history.filter((turn) => !ofCompany(turn, connection)),
+    ...historyWithoutCompany(run, connection),
   ];
   // The summary goes as the turns do, when this account could be in it.
   forgetSummaryWith(run, connection);
@@ -701,7 +702,7 @@ export function backToPublic(run: Run, connection: Connection) {
 export function keepEarlierSignIn(run: Run, connection: Connection) {
   run.history = [
     ...structuredClone(connection.publicHistory ?? []),
-    ...run.history.filter((turn) => !ofCompany(turn, connection)),
+    ...historyWithoutCompany(run, connection),
   ];
   // A model signed in to another account never gets a summary of the
   // earlier one's turns.
@@ -724,6 +725,24 @@ export function keepEarlierSignIn(run: Run, connection: Connection) {
 const ofCompany = (entry: FromCompany, connection: Connection) =>
   cameFrom(entry, connection) || holdsAccount(entry, connection);
 
+// A local resume is companyless in the model's history. Its routing snapshot
+// and the paired request still go when a member Company's context is reset.
+function historyWithoutCompany(run: Run, connection: Connection) {
+  const origin = originOf(connection);
+  return run.history.filter((turn, index, history) => {
+    if (ofCompany(turn, connection)) return false;
+    if (turn.company) return true;
+    const reply = turn.role === "assistant" ? turn : history[index + 1];
+    const companies = reply?.resumedTask?.companies;
+    return (
+      reply?.role !== "assistant" ||
+      !!reply.company ||
+      !Array.isArray(companies) ||
+      !companies.includes(origin)
+    );
+  });
+}
+
 /**
  * Sign-out at a Company (§5.5) empties what the conversation holds from
  * it, what was said signed out included: the model's turns with it, what
@@ -733,7 +752,7 @@ const ofCompany = (entry: FromCompany, connection: Connection) =>
  * (`withdrawProposals`), and this returns whether any did.
  */
 export function forgetCompany(run: Run, connection: Connection) {
-  run.history = run.history.filter((turn) => !ofCompany(turn, connection));
+  run.history = historyWithoutCompany(run, connection);
   delete connection.publicHistory;
   // And a summary of any turn with it, or that its account could be in.
   forgetSummaryWith(run, connection, true);

@@ -11,9 +11,17 @@ import { forgetEarlier } from "./session-memory";
 import {
   resumeTask,
   TASK_CANCELLED,
+  TASK_RESUMED,
   taskRoutingContext,
 } from "./task-routing-context";
-import { recordTurn, shownTranscript } from "./transcript";
+import {
+  backToPublic,
+  forgetCompany,
+  keepEarlierSignIn,
+  recordTurn,
+  removeConnection,
+  shownTranscript,
+} from "./transcript";
 import type { Caller } from "./web";
 
 const power = "https://power.example";
@@ -302,6 +310,152 @@ describe("history-derived task routing", () => {
       expect(JSON.parse(prompt)).toMatchObject({
         message: "How much would be left?",
         task_context: { active: { companies: [power, bank], topic: "bill" } },
+      });
+    },
+  );
+
+  it("keeps the confirmed ordered task when the resume pair slides the routing window", async () => {
+    const run = conversation();
+    bill(run);
+    for (const message of [
+      "Check my balance",
+      "What about yesterday?",
+      "And today?",
+      "Last week?",
+      "Last month?",
+    ])
+      recordTurn(run, run.connections[1]!, message, "Answer");
+    const resumed = { companies: [power, bank], topic: "bill" };
+    expect(run.history).toHaveLength(12);
+    expect(context(run)).toMatchObject({
+      active: { companies: [bank], topic: "balance" },
+      suspended: [resumed],
+    });
+    expect((await typed(run, "Resume the bill"))?.body).toMatchObject({
+      text: expect.stringContaining("back to that topic"),
+    });
+    expect(run.history).toHaveLength(14);
+    expect(run.history.at(-1)?.resumedTask).toEqual(resumed);
+    for (const view of [
+      run,
+      { history: run.history, connections: run.connections },
+    ])
+      expect(
+        shownTranscript(view).every((entry) => !("resumedTask" in entry)),
+      ).toBe(true);
+    expect(context(run)).toMatchObject({ active: resumed, cancelled: false });
+    expect(run.calls).toBe(0);
+    expect(
+      await turnConnection(run, "How much would be left?", undefined, {
+        ask: async () => "unsure",
+        reading: async () => followsOn,
+      }),
+    ).toEqual({ connection: run.connections[1], also: [run.connections[0]] });
+    await typed(run, "Never mind");
+    expect(context(run)).toMatchObject({ active: undefined, cancelled: true });
+  });
+
+  it.each([
+    ["no trusted snapshot", {}],
+    [
+      "invalid topic",
+      { resumedTask: { topic: "invoice", companies: [power, bank] } },
+    ],
+    [
+      "topic mismatch",
+      {
+        resumedTask: { topic: "balance", companies: [power, bank] },
+        content: TASK_RESUMED.balance,
+      },
+    ],
+    ["non-array group", { resumedTask: { topic: "bill", companies: power } }],
+    ["empty group", { resumedTask: { topic: "bill", companies: [] } }],
+    [
+      "oversized group",
+      {
+        resumedTask: {
+          topic: "bill",
+          companies: [power, bank, shop, "https://fourth.example"],
+        },
+      },
+    ],
+    [
+      "duplicate member",
+      { resumedTask: { topic: "bill", companies: [power, power] } },
+    ],
+    [
+      "disconnected member",
+      {
+        resumedTask: {
+          topic: "bill",
+          companies: ["https://gone.example", bank],
+        },
+      },
+    ],
+    [
+      "direct reply",
+      {
+        resumedTask: { topic: "bill", companies: [power, bank] },
+        direct: true,
+      },
+    ],
+    [
+      "Company reply",
+      {
+        resumedTask: { topic: "bill", companies: [power, bank] },
+        company: bank,
+      },
+    ],
+    [
+      "unconfirmed reply",
+      {
+        resumedTask: { topic: "bill", companies: [power, bank] },
+        content: "No matching task",
+      },
+    ],
+  ])(
+    "keeps the task cancelled after an invalid resume: %s",
+    (_label, reply) => {
+      const run = conversation();
+      run.connections.push(
+        connected("https://fourth.example", "Fourth Company"),
+      );
+      bill(run);
+      recordTurn(run, run.connections[1]!, "Check my balance", "Answer");
+      run.history.push(
+        { role: "user", content: "Never mind" },
+        { role: "assistant", content: TASK_CANCELLED },
+        { role: "user", content: "Resume the bill", using: [power, bank] },
+        // Exercise the runtime validation of persisted data rather than TS's type checking.
+        {
+          role: "assistant",
+          content: TASK_RESUMED.bill,
+          ...reply,
+        } as Run["history"][number],
+      );
+      expect(context(run)).toEqual({
+        active: undefined,
+        suspended: [{ topic: "bill", companies: [power, bank] }],
+        cancelled: true,
+      });
+    },
+  );
+
+  it.each([backToPublic, keepEarlierSignIn, forgetCompany, removeConnection])(
+    "does not restore a stale resume snapshot after %s and reconnecting its Company",
+    async (reset) => {
+      const run = conversation();
+      bill(run);
+      await typed(run, "Resume the bill");
+      run.history = run.history.slice(-2);
+      expect(context(run).active?.companies).toEqual([power, bank]);
+      const connection = run.connections[0]!;
+      reset(run, connection);
+      if (!run.connections.includes(connection))
+        run.connections.push(connected(power, "Power Utility"));
+      expect(run.history).toEqual([]);
+      expect(await turnConnection(run, "Resume the bill")).toEqual({
+        taskControl: "noMatch",
       });
     },
   );
