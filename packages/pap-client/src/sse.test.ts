@@ -4,9 +4,11 @@
  */
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { once } from "node:events";
+import { decodeJwt } from "jose";
 import { afterEach, expect, it } from "vitest";
 import {
   ProtocolError,
+  createIdentity,
   sseParser,
   streamConversationEvents,
   type ConversationStreamItem,
@@ -110,7 +112,7 @@ it("stops when asked, times out, and returns JSON or the error of a Company that
     res.write('id: evt_1\ndata: {"id":"evt_1","type":"state"}\n\n');
   });
   expect(
-    await streamConversationEvents(`${open}/e`, {}, () => false, {
+    await streamConversationEvents(`${open}/e`, {}, async () => false, {
       allowedPrivateOrigins: [open],
     }),
   ).toEqual({ streamed: true, lastEventId: "evt_1", ended: "stopped" });
@@ -141,6 +143,189 @@ it("stops when asked, times out, and returns JSON or the error of a Company that
   }).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(ProtocolError);
   expect(error).toMatchObject({ status: 410, code: "cursor_expired" });
+});
+
+const eventFrame = (id: string) =>
+  `id: ${id}\ndata: {"id":"${id}","type":"state"}\n\n`;
+
+it.each(["hung", "late completion"])(
+  "times out a %s onItem without acknowledging it or delivering the next event",
+  async (mode) => {
+    let disconnected!: () => void;
+    const closed = new Promise<void>((resolve) => (disconnected = resolve));
+    const origin = await endpoint((_headers, res) => {
+      res.once("close", disconnected);
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        eventFrame("evt_1") + eventFrame("evt_2") + eventFrame("evt_3"),
+      );
+    });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    const delivered: string[] = [];
+    let consumerSignal: AbortSignal | undefined;
+    const result = await streamConversationEvents(
+      `${origin}/events`,
+      {},
+      async (item, signal) => {
+        if (item.type !== "event") return;
+        delivered.push(item.event.id);
+        if (item.event.id === "evt_2") {
+          consumerSignal = signal;
+          await pending;
+        }
+      },
+      { allowedPrivateOrigins: [origin], lastEventId: "evt_0", timeoutMs: 500 },
+    );
+    expect(result).toEqual({
+      streamed: true,
+      lastEventId: "evt_1",
+      ended: "timeout",
+    });
+    expect(consumerSignal?.aborted).toBe(true);
+    await closed;
+    if (mode === "late completion") {
+      finish();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    expect(delivered).toEqual(["evt_1", "evt_2"]);
+  },
+);
+
+it("uses the supplied cursor when the first onItem is still pending at timeout", async () => {
+  const origin = await endpoint((_headers, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(eventFrame("evt_1"));
+  });
+  const seen: string[] = [];
+  await expect(
+    streamConversationEvents(
+      `${origin}/events`,
+      {},
+      (item) => {
+        if (item.type === "event") seen.push(item.event.id);
+        return new Promise(() => {});
+      },
+      { allowedPrivateOrigins: [origin], lastEventId: "evt_0", timeoutMs: 500 },
+    ),
+  ).resolves.toEqual({
+    streamed: true,
+    lastEventId: "evt_0",
+    ended: "timeout",
+  });
+  expect(seen).toEqual(["evt_1"]);
+});
+
+it("rejects caller abort, signals onItem, and observes a late callback rejection", async () => {
+  let disconnected!: () => void;
+  const closed = new Promise<void>((resolve) => (disconnected = resolve));
+  const origin = await endpoint((_headers, res) => {
+    res.once("close", disconnected);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(eventFrame("evt_1") + eventFrame("evt_2"));
+  });
+  const controller = new AbortController();
+  const reason = new Error("consumer canceled");
+  let fail!: (error: Error) => void;
+  const pending = new Promise<void>((_, reject) => (fail = reject));
+  const delivered: ConversationStreamItem[] = [];
+  let cooperativeReason: unknown;
+  await expect(
+    streamConversationEvents(
+      `${origin}/events`,
+      { signal: controller.signal },
+      (item, signal) => {
+        delivered.push(item);
+        signal.addEventListener(
+          "abort",
+          () => (cooperativeReason = signal.reason),
+          { once: true },
+        );
+        controller.abort(reason);
+        return pending;
+      },
+      { allowedPrivateOrigins: [origin] },
+    ),
+  ).rejects.toBe(reason);
+  expect(cooperativeReason).toBe(reason);
+  await closed;
+  fail(new Error("late failure"));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(delivered).toEqual([
+    { type: "event", event: { id: "evt_1", type: "state" } },
+  ]);
+});
+
+it("retries a DPoP nonce challenge with a new proof, signed headers, and the same cursor", async () => {
+  const requests: Record<string, unknown>[] = [];
+  const origin = await endpoint((headers, res) => {
+    requests.push(headers);
+    if (requests.length === 1) {
+      res.writeHead(401, {
+        "WWW-Authenticate": 'DPoP error="use_dpop_nonce"',
+        "DPoP-Nonce": "server-nonce",
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(eventFrame("evt_1"));
+  });
+  const { privateKey } = await createIdentity();
+  await expect(
+    streamConversationEvents(`${origin}/events`, {}, () => {}, {
+      allowedPrivateOrigins: [origin],
+      lastEventId: "evt_0",
+      dpop: {
+        key: privateKey,
+        resign: async () => ({ "poppy-session": "fresh" }),
+      },
+    }),
+  ).resolves.toEqual({ streamed: true, lastEventId: "evt_1", ended: "closed" });
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ "last-event-id": "evt_0" });
+  expect(requests[1]).toMatchObject({
+    "last-event-id": "evt_0",
+    "poppy-session": "fresh",
+  });
+  expect(decodeJwt(String(requests[1]?.dpop))).toMatchObject({
+    nonce: "server-nonce",
+  });
+});
+
+it("does not retry a DPoP nonce challenge after the stream deadline", async () => {
+  let requests = 0;
+  const origin = await endpoint((_headers, res) => {
+    requests++;
+    res.writeHead(401, {
+      "WWW-Authenticate": 'DPoP error="use_dpop_nonce"',
+      "DPoP-Nonce": "nonce",
+    });
+    res.end();
+  });
+  const { privateKey } = await createIdentity();
+  let resigned = false;
+  let finish!: (headers: Record<string, string>) => void;
+  const pending = new Promise<Record<string, string>>(
+    (resolve) => (finish = resolve),
+  );
+  await expect(
+    streamConversationEvents(`${origin}/events`, {}, () => {}, {
+      allowedPrivateOrigins: [origin],
+      dpop: {
+        key: privateKey,
+        resign: () => {
+          resigned = true;
+          return pending;
+        },
+      },
+      timeoutMs: 500,
+    }),
+  ).rejects.toMatchObject({ name: "TimeoutError" });
+  expect(resigned).toBe(true);
+  finish({});
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(requests).toBe(1);
 });
 
 it("counts empty data lines and unknown field names toward maxEvent", () => {
