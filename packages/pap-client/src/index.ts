@@ -161,11 +161,11 @@ async function assertPublicHttps(
     Array<{ address: string; family: number }>
   >((resolve, reject) => {
     const abort = () => reject(new Error("Discovery timed out"));
-    signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) {
       abort();
       return;
     }
+    signal.addEventListener("abort", abort, { once: true });
     lookup(hostname, { all: true, verbatim: true })
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", abort));
@@ -199,11 +199,16 @@ async function pinnedRequest(
       },
     },
   });
-  const response = (await pinnedFetch(url, {
-    ...init,
-    dispatcher: agent,
-  } as Parameters<typeof pinnedFetch>[1])) as unknown as Response;
-  return { response, close: () => agent.destroy() };
+  try {
+    const response = (await pinnedFetch(url, {
+      ...init,
+      dispatcher: agent,
+    } as Parameters<typeof pinnedFetch>[1])) as unknown as Response;
+    return { response, close: () => agent.destroy() };
+  } catch (error) {
+    await agent.destroy().catch(() => {});
+    throw error;
+  }
 }
 
 /** Why `publicFetch` refused: a name for a log, as an error's `name`. */
@@ -356,13 +361,14 @@ async function fetchJsonSafely(
      */
     stream?: (
       reader: ReadableStreamDefaultReader<Uint8Array>,
-      signal: AbortSignal,
     ) => Promise<unknown>;
+    /** Reuse one deadline across attempts of a conversation stream. */
+    signal?: AbortSignal;
   },
 ): Promise<{ value: unknown; finalUrl: URL; durationMs: number }> {
   let currentUrl = initialUrl;
   const started = performance.now();
-  const signal = AbortSignal.timeout(options.timeoutMs);
+  const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs);
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     checkCooldown(currentUrl.origin);
@@ -460,12 +466,14 @@ async function fetchJsonSafely(
         )
           try {
             return {
-              value: await options.stream(reader, signal),
+              value: await options.stream(reader),
               finalUrl: currentUrl,
               durationMs: Math.round(performance.now() - started),
             };
           } finally {
-            await reader.cancel().catch(() => {});
+            // Initiate cancellation without waiting on the underlying source.
+            void reader.cancel().catch(() => {});
+            reader.releaseLock();
           }
         if (!reader) {
           if (!response.ok) {
@@ -1149,6 +1157,33 @@ export type ConversationStreamResult =
 
 const STREAM_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
+async function waitForStreamOperation<T>(
+  signal: AbortSignal,
+  run: () => T,
+): Promise<Awaited<T>> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    // Observe either settlement even if abort wins. Defer the call so a
+    // synchronous throw or abort inside it is also observed by the race.
+    const result = await Promise.race([
+      aborted,
+      Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return run();
+      }),
+    ]);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 /**
  * §8.6: reads a conversation's events as a stream. The request asks for
  * `text/event-stream`; `lastEventId`, when given, goes in `Last-Event-ID`,
@@ -1157,12 +1192,16 @@ const STREAM_ID = /^[A-Za-z0-9_-]{1,256}$/;
  * know, or data that isn't what its name says, is skipped. A Company that
  * doesn't stream answers JSON, returned as `read`. Errors are thrown as
  * `protocolRequest` throws them, with one retry after a DPoP nonce
- * challenge. `timeoutMs` bounds the whole stream, `maxBytes` what it reads.
+ * challenge. `timeoutMs` bounds the whole stream, including async `onItem`
+ * work; `maxBytes` bounds what it reads. The callback receives a signal for
+ * cooperative cancellation. A caller abort (`request.signal`) rejects with
+ * its reason. A deadline reached after SSE starts returns `ended: "timeout"`,
+ * without acknowledging any still-pending event.
  */
 export async function streamConversationEvents(
   url: string,
   request: RequestInit,
-  onItem: (item: ConversationStreamItem) => unknown,
+  onItem: (item: ConversationStreamItem, signal: AbortSignal) => unknown,
   options: {
     lastEventId?: string | undefined;
     allowedPrivateOrigins?: readonly string[];
@@ -1176,44 +1215,45 @@ export async function streamConversationEvents(
   } = {},
 ): Promise<ConversationStreamResult> {
   const maxBytes = options.maxBytes ?? 4_000_000;
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = request.signal
+    ? AbortSignal.any([request.signal, deadline])
+    : deadline;
   let lastEventId = options.lastEventId;
-  const results = new WeakSet<object>();
-  const consume = async (
-    reader: ReadableStreamDefaultReader<Uint8Array>,
-    signal: AbortSignal,
-  ) => {
-    const result = await consumeStream(reader, signal);
-    results.add(result);
-    return result;
+  let streamed = false;
+  const consume = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+    streamed = true;
+    try {
+      return await consumeStream(reader);
+    } catch (error) {
+      if (deadline.aborted && signal.reason === deadline.reason)
+        return { streamed: true, lastEventId, ended: "timeout" } as const;
+      signal.throwIfAborted();
+      throw error;
+    }
   };
   const consumeStream = async (
     reader: ReadableStreamDefaultReader<Uint8Array>,
-    signal: AbortSignal,
   ): Promise<ConversationStreamResult> => {
     const parser = sseParser();
     const decoder = new TextDecoder();
     let size = 0;
-    for (;;) {
-      let chunk: ReadableStreamReadResult<Uint8Array>;
-      try {
-        chunk = await reader.read();
-      } catch (error) {
-        if (signal.aborted)
-          return { streamed: true, lastEventId, ended: "timeout" };
-        throw error;
+    const deliver = async (events: ReturnType<typeof parser.push>) => {
+      for (const sse of events) {
+        const item = streamItem(sse.event, sse.data, sse.id);
+        if (!item) continue;
+        const handled = await waitForStreamOperation(signal, () =>
+          onItem(item, signal),
+        );
+        signal.throwIfAborted();
+        if (item.type === "event") lastEventId = item.event.id;
+        if (handled === false) return false;
       }
-      const deliver = async (events: ReturnType<typeof parser.push>) => {
-        for (const sse of events) {
-          const item = streamItem(sse.event, sse.data, sse.id);
-          if (!item) continue;
-          if ((await onItem(item)) === false) {
-            if (item.type === "event") lastEventId = item.event.id;
-            return false;
-          }
-          if (item.type === "event") lastEventId = item.event.id;
-        }
-        return true;
-      };
+      return true;
+    };
+    for (;;) {
+      const chunk = await waitForStreamOperation(signal, () => reader.read());
       if (chunk.done) {
         const tail = decoder.decode();
         if (tail && !(await deliver(parser.push(tail))))
@@ -1233,27 +1273,37 @@ export async function streamConversationEvents(
     }
   };
   const send = async (init: RequestInit) => {
+    signal.throwIfAborted();
     const headers = new Headers(init.headers);
     headers.set("accept", "text/event-stream");
     if (lastEventId) headers.set("last-event-id", lastEventId);
-    const { value } = await fetchJsonSafely(new URL(url), {
-      request: { ...init, headers },
-      protocol: true,
-      allowedPrivateOrigins: options.allowedPrivateOrigins ?? [],
-      fetchImpl: fetch,
-      timeoutMs: options.timeoutMs ?? 120_000,
-      stream: consume,
-    });
-    // Only what `consume` returned is a stream's result, never a JSON body.
-    return value && typeof value === "object" && results.has(value)
-      ? (value as ConversationStreamResult)
-      : ({ streamed: false, read: value } as const);
+    try {
+      const { value } = await fetchJsonSafely(new URL(url), {
+        request: { ...init, headers },
+        protocol: true,
+        allowedPrivateOrigins: options.allowedPrivateOrigins ?? [],
+        fetchImpl: fetch,
+        timeoutMs,
+        signal,
+        stream: consume,
+      });
+      // Only what `consume` returned is a stream's result, never a JSON body.
+      if (streamed) return value as ConversationStreamResult;
+      signal.throwIfAborted();
+      return { streamed: false, read: value } as const;
+    } catch (error) {
+      if (signal.aborted && signal.reason !== deadline.reason)
+        throw signal.reason;
+      throw error;
+    }
   };
   try {
     return await send(request);
   } catch (e) {
     const dpop = options.dpop;
     if (
+      streamed ||
+      signal.aborted ||
       !dpop ||
       !(e instanceof ProtocolError) ||
       ![400, 401].includes(e.status) ||
@@ -1263,11 +1313,15 @@ export async function streamConversationEvents(
     )
       throw e;
     const headers = new Headers(request.headers);
-    for (const [name, value] of Object.entries((await dpop.resign?.()) ?? {}))
+    const signed = await waitForStreamOperation(signal, () => dpop.resign?.());
+    for (const [name, value] of Object.entries(signed ?? {}))
       headers.set(name, value);
+    const nonce = e.nonce;
     headers.set(
       "DPoP",
-      await proof(dpop.key, url, request.method ?? "GET", dpop.token, e.nonce),
+      await waitForStreamOperation(signal, () =>
+        proof(dpop.key, url, request.method ?? "GET", dpop.token, nonce),
+      ),
     );
     return send({ ...request, headers });
   }
