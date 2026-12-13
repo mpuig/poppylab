@@ -16,3 +16,7 @@ class_name = "NorthwindCompany"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["NorthwindCompany"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1

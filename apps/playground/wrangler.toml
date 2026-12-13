@@ -56,3 +56,7 @@ new_sqlite_classes = ["PoppyVisitor"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["PoppyAccount"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1

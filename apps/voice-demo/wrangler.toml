@@ -13,3 +13,7 @@ run_worker_first = true
 [vars]
 POPPY_BASE_URL = "https://poppylab.dev"
 POPPY_DIRECTORY_URL = "https://search.poppylab.dev"
+
+[observability]
+enabled = true
+head_sampling_rate = 1

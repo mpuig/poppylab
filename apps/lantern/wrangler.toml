@@ -22,3 +22,7 @@ class_name = "LanternCompany"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LanternCompany"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
