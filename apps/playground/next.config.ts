@@ -71,6 +71,19 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/conversation-lab",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: `${csp}; media-src 'self' blob:`,
+          },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(self), geolocation=()",
+          },
+        ],
+      },
     ];
   },
   // The Worker build (`build:worker`) leaves undici out: pap-client uses it
