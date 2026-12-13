@@ -215,9 +215,7 @@ export function TranscriptFeed({
                   tool: msg.company?.name ?? "poppy",
                   label: `${msg.steps.length} step${msg.steps.length === 1 ? "" : "s"} at ${msg.company?.name ?? "Poppy"}`,
                   status: "done",
-                  nestedSteps: msg.steps
-                    .map((s) => s.summary || s.label || s.detail || "")
-                    .filter(Boolean),
+                  nestedSteps: msg.steps.map((s) => s.text),
                   ...(msg.data ? { output: msg.data } : {}),
                 },
               ]
