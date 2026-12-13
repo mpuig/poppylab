@@ -2,10 +2,16 @@
  * Request bounds, single-writer persistence and the security headers every
  * response carries.
  */
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Ctx } from "./context.ts";
 import { MCP_PATH, type Changes } from "./types.ts";
+
+const MAX_REQUEST_BODY_BYTES = 16 * 1024;
+const TENANT_ACTIVITY_CHECKPOINT_MS = 60 * 60 * 1000;
+const HSTS_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+const STORAGE_RETRY_AFTER_SECONDS = "60";
+const RATE_LIMIT_RETRY_AFTER_SECONDS = "60";
 
 const securityHeaders = (formTargets: string[], https: boolean) => ({
   "X-Content-Type-Options": "nosniff",
@@ -13,9 +19,11 @@ const securityHeaders = (formTargets: string[], https: boolean) => ({
   "Referrer-Policy": "no-referrer",
   "Content-Security-Policy":
     `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' ${formTargets.join(" ")}`.trim(),
-  // A year, as the playground sends. Without includeSubDomains or preload:
-  // a Company answers for its own host only, and a preload is slow to undo.
-  ...(https ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
+  // Without includeSubDomains or preload: a Company answers for its own
+  // host only, and a preload is slow to undo.
+  ...(https
+    ? { "Strict-Transport-Security": `max-age=${HSTS_MAX_AGE_SECONDS}` }
+    : {}),
 });
 
 /**
@@ -31,33 +39,94 @@ const keepsHttps = (origin: string) => {
   );
 };
 
+const storageUnavailable = (c: Context) =>
+  c.json({ error: "storage_unavailable_restart_required" }, 503, {
+    "Retry-After": STORAGE_RETRY_AFTER_SECONDS,
+  });
+
 export function mountPersistence(app: Hono, ctx: Ctx) {
-  const { state, store, replay, flags, deploy } = ctx;
-  const https = keepsHttps(deploy.origin);
-  // Counted on the stream, so a chunked body can't skip the limit. First,
-  // because it may replace c.req.raw, which later middleware keys on.
+  const { state, store, replay, flags, deploy, savedTenantActivity } = ctx;
+  const formTargets = new Set(
+    (deploy.httpClients ?? []).map((client) => new URL(client).origin),
+  );
+  const headers = Object.entries(
+    securityHeaders([...formTargets], keepsHttps(deploy.origin)),
+  );
+  // Outermost, so this also covers errors from the body limit and storage.
+  app.use("*", async (c, next) => {
+    await next();
+    for (const [key, value] of headers)
+      if (!c.res.headers.has(key)) c.header(key, value);
+    if (c.res.status === 429 && !c.res.headers.has("Retry-After"))
+      c.header("Retry-After", RATE_LIMIT_RETRY_AFTER_SECONDS);
+  });
+
+  // Counted on the stream, so a chunked body can't skip the limit. Before
+  // persistence, because it may replace c.req.raw, which later middleware keys on.
   app.use(
     "*",
     bodyLimit({
-      maxSize: 16384,
+      maxSize: MAX_REQUEST_BODY_BYTES,
       onError: (c) => c.json({ error: "request_too_large" }, 413),
     }),
   );
+
+  const liveTouch = (request: Request) => {
+    const touched = ctx.tenantsTouched.get(request);
+    return touched && state.tenants[touched.key] === touched.tenant
+      ? touched
+      : undefined;
+  };
+  const needsSave = (request: Request) => {
+    if (ctx.dirty.has(request) || ctx.removed.length) return true;
+    const tenant = liveTouch(request)?.tenant;
+    if (!tenant) return false;
+    const saved = savedTenantActivity.get(tenant);
+    return (
+      saved === undefined ||
+      tenant.used - saved >= TENANT_ACTIVITY_CHECKPOINT_MS
+    );
+  };
+
+  // Serialize writes, not handlers. Recheck a queued checkpoint at its turn:
+  // an earlier save may already have included that activity, or the tenant
+  // may have been replaced while the request waited.
+  let writes = Promise.resolve();
+  const saveFor = (request: Request) => {
+    const write = writes.then(async () => {
+      if (flags.failed || !needsSave(request)) return;
+      state.replays = replay.snapshot();
+      const touched = liveTouch(request);
+      const used = touched?.tenant.used;
+      const removed = [...ctx.removed];
+      const changes: Changes = {
+        tenants: touched ? [touched.key] : [],
+        removed,
+      };
+      try {
+        await store.save(changes);
+      } catch {
+        flags.failed = true;
+        // The host creates another gateway from the store, when it can.
+        deploy.discard?.();
+        return;
+      }
+      // Activity while the store awaited was not necessarily saved in this write.
+      if (touched && used !== undefined)
+        savedTenantActivity.set(touched.tenant, used);
+      ctx.removed.splice(0, removed.length);
+    });
+    writes = write;
+    return write;
+  };
+
   /**
-   * Save only when state may have changed: any non-GET, any request with a
-   * Session header (sessions, replays), or a path that marked itself dirty
-   * (consent pages, tenant creation and eviction, grant links). Website polls
-   * and discovery reads then cost no storage write, and nor does a POST to
-   * the MCP server without a Session header, which only reads what it
-   * offers (`mcp.ts`). Each request answers for
-   * itself: requests overlap while one awaits, and a change is saved by the
-   * end of the request that made it.
+   * Save at the end of non-GETs (except public MCP reads), Session requests,
+   * and requests that explicitly changed state. Other tenant reads only save
+   * when the live idle clock is an hour ahead of its last saved value.
    */
   app.use("*", async (c, next) => {
-    if (flags.failed)
-      return c.json({ error: "storage_unavailable_restart_required" }, 503, {
-        "Retry-After": "60",
-      });
+    if (flags.failed) return storageUnavailable(c);
     const request = c.req.raw;
     if (
       (c.req.method !== "GET" && !(ctx.mcp && c.req.path === MCP_PATH)) ||
@@ -65,47 +134,7 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
     )
       ctx.markDirty(request);
     await next();
-    if (ctx.dirty.has(request) || ctx.removed.length) {
-      const unavailable = () =>
-        (c.res = c.json(
-          { error: "storage_unavailable_restart_required" },
-          503,
-        ));
-      // After a failed save, what this gateway holds isn't what is stored,
-      // so a request that ends later saves nothing either.
-      if (flags.failed) unavailable();
-      else {
-        state.replays = replay.snapshot();
-        const touched = ctx.tenantsTouched.get(request);
-        // Kept until saved: a save that fails, or one that overlaps it,
-        // still has them to delete.
-        const removed = [...ctx.removed];
-        const changes: Changes = {
-          tenants: touched ? [touched] : [],
-          removed,
-        };
-        try {
-          await store.save(changes);
-          for (const key of removed) {
-            const at = ctx.removed.indexOf(key);
-            if (at >= 0) ctx.removed.splice(at, 1);
-          }
-        } catch {
-          // The host creates another gateway from the store, when it can.
-          if (!flags.failed) deploy.discard?.();
-          flags.failed = true;
-          unavailable();
-        }
-      }
-    }
-    const formTargets = new Set<string>();
-    for (const client of deploy.httpClients ?? [])
-      formTargets.add(new URL(client).origin);
-    for (const [k, v] of Object.entries(
-      securityHeaders([...formTargets], https),
-    ))
-      if (!c.res.headers.has(k)) c.res.headers.set(k, v);
-    if (c.res.status === 429 && !c.res.headers.has("Retry-After"))
-      c.res.headers.set("Retry-After", "60");
+    if (!flags.failed && needsSave(request)) await saveFor(request);
+    if (flags.failed) c.res = storageUnavailable(c);
   });
 }

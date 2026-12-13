@@ -326,8 +326,10 @@ export function mountBrowserSession(app: Hono, ctx: Ctx) {
     const saw = !isolated
       ? SHARED_TENANT
       : browser && (state.links?.[browser]?.tenant ?? `browser:${browser}`);
-    const logins = saw ? state.tenants[saw]?.business.webSessions : undefined;
-    if (!saw || !logins || typeof logins !== "object") return [];
+    if (!saw) return [];
+    const tenant = state.tenants[saw];
+    const logins = tenant?.business.webSessions;
+    if (!tenant || !logins || typeof logins !== "object") return [];
     const names: string[] = [];
     for (const [name, value] of cookies(c).slice(0, MAX_COOKIES)) {
       const id = hash(value);
@@ -337,7 +339,7 @@ export function mountBrowserSession(app: Hono, ctx: Ctx) {
       if (/^[\w.-]{1,64}$/.test(name)) names.push(name);
     }
     // That copy changed, so it is the one this request saves.
-    if (names.length) ctx.tenantsTouched.set(c.req.raw, saw);
+    if (names.length) ctx.tenantsTouched.set(c.req.raw, { key: saw, tenant });
     return names;
   }
 
