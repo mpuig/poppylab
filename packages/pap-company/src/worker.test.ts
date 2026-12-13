@@ -25,7 +25,7 @@ function storage() {
   const data = new Map<string, unknown>();
   const kv: KeyValue & {
     loads: number;
-    failPut?: boolean;
+    failCommit?: boolean;
     wait?: Promise<void>;
   } = {
     loads: 0,
@@ -34,19 +34,31 @@ function storage() {
       await kv.wait;
       return structuredClone(data.get(key)) as T | undefined;
     },
-    async list<T>() {
-      return new Map<string, T>();
+    async list<T>({ prefix }: { prefix: string }) {
+      return new Map(
+        [...data]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, value]) => [key, structuredClone(value) as T]),
+      );
     },
-    async put(entries) {
-      if (kv.failPut) {
-        delete kv.failPut;
+    async transaction(write) {
+      const staged = new Map(data);
+      const result = await write({
+        async put(entries) {
+          for (const [key, value] of Object.entries(entries))
+            staged.set(key, structuredClone(value));
+        },
+        async delete(keys) {
+          return keys.filter((key) => staged.delete(key)).length;
+        },
+      });
+      if (kv.failCommit) {
+        delete kv.failCommit;
         throw new Error("storage down");
       }
-      for (const [k, v] of Object.entries(entries))
-        data.set(k, structuredClone(v));
-    },
-    async delete(keys) {
-      return keys.filter((k) => data.delete(k)).length;
+      data.clear();
+      for (const [key, value] of staged) data.set(key, value);
+      return result;
     },
   };
   return kv;
@@ -82,7 +94,7 @@ it("starts again from storage after a failed save", async () => {
     origin: "https://company.test",
   });
   expect((await worker.fetch(new Request(discovery))).status).toBe(200);
-  kv.failPut = true;
+  kv.failCommit = true;
   const failed = await worker.fetch(
     new Request("https://company.test/anything", { method: "POST" }),
   );

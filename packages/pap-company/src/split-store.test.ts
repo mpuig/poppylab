@@ -10,6 +10,7 @@ import { MAX_CLIENT_ID } from "./gateway/context.ts";
 import { setup } from "./gateway/test-company.ts";
 import {
   emptyState,
+  SHARED_TENANT,
   type CompanyDefinition,
   type Deployment,
   type GatewayState,
@@ -35,10 +36,11 @@ function hold(target: Held) {
   return { reached, release };
 }
 
-/** A Durable Object's storage, in memory. A test holds a `put` before it writes. */
+/** Stages operations until the transaction commits; fail after the selected phase. */
 function storage() {
   const data = new Map<string, unknown>();
-  const kv: KeyValue & Held = {
+  const batches: { puts: string[]; deletes: string[] }[] = [];
+  const kv: KeyValue & Held & { failAt?: "put" | "delete" | "commit" } = {
     async get<T>(k: string) {
       return structuredClone(data.get(k)) as T | undefined;
     },
@@ -49,20 +51,39 @@ function storage() {
           .map(([k, v]) => [k, structuredClone(v) as T]),
       );
     },
-    async put(entries) {
+    async transaction(write) {
+      const staged = new Map(data);
+      const batch = { puts: [] as string[], deletes: [] as string[] };
+      const check = (phase: typeof kv.failAt) => {
+        if (kv.failAt === phase) {
+          delete kv.failAt;
+          throw new Error(`storage failed at ${phase}`);
+        }
+      };
+      const result = await write({
+        async put(entries) {
+          for (const [key, value] of Object.entries(entries)) {
+            staged.set(key, structuredClone(value));
+            batch.puts.push(key);
+          }
+          check("put");
+        },
+        async delete(keys) {
+          const count = keys.filter((key) => staged.delete(key)).length;
+          batch.deletes.push(...keys);
+          check("delete");
+          return count;
+        },
+      });
       await kv.wait?.();
-      // As Cloudflare does, a value over its bound fails the whole write.
-      for (const v of Object.values(entries))
-        if (valueBytes(v) > MAX_VALUE_BYTES) throw new Error("value too large");
-      for (const [k, v] of Object.entries(entries))
-        data.set(k, structuredClone(v));
-    },
-    async delete(keys) {
-      for (const k of keys) data.delete(k);
-      return keys.length;
+      check("commit");
+      data.clear();
+      for (const [key, value] of staged) data.set(key, value);
+      batches.push(batch);
+      return result;
     },
   };
-  return Object.assign(kv, { data });
+  return Object.assign(kv, { data, batches });
 }
 
 /**
@@ -81,10 +102,8 @@ async function counting(deploy: Partial<Deployment>, kv = storage()) {
       });
     },
   };
-  const x = await setup(
-    { isolation: "visitor", store: await splitStore(kv), ...deploy },
-    company,
-  );
+  const store = await splitStore(kv);
+  const x = await setup({ isolation: "visitor", store, ...deploy }, company);
   const post = (user: string) => x.call("/api/count", { method: "POST", user });
   /** One more POST of this visitor: its count so far. */
   const count = async (user: string) => {
@@ -97,22 +116,7 @@ async function counting(deploy: Partial<Deployment>, kv = storage()) {
     Object.values((await splitStore(kv)).value.tenants)
       .map((tenant) => tenant.business.count)
       .sort();
-  return { kv, route, post, count, stored };
-}
-
-/** Fails the next `put` once it is released, as a store that fails once. */
-function failNext(kv: Held) {
-  let arrived!: () => void, release!: () => void;
-  const reached = new Promise<void>((done) => (arrived = done));
-  const failing = new Promise<void>((_, fail) => {
-    release = () => fail(new Error("storage failed"));
-  });
-  kv.wait = () => {
-    delete kv.wait;
-    arrived();
-    return failing;
-  };
-  return { reached, release };
+  return { kv, route, post, count, stored, store };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -129,7 +133,7 @@ it("keeps a visitor's tenant that went idle and started again", async () => {
   expect(await x.stored()).toEqual([1]);
 });
 
-it("keeps it when another visitor's save began before its own and ends after", async () => {
+it("keeps the replacement tenant when another save is already in flight", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const x = await counting({ tenantIdleMs: 1000 });
   await x.count("usr_a");
@@ -142,14 +146,16 @@ it("keeps it when another visitor's save began before its own and ends after", a
   await entered.reached;
   // usr_b's request ends meanwhile. Its save takes the dropped tenant's key
   // and waits to write.
+  const save = vi.spyOn(x.store, "save");
   const writing = hold(x.kv);
   const other = x.count("usr_b");
   await writing.reached;
-  // usr_a's request ends and saves the new tenant, then usr_b's save goes on.
+  // usr_a finishes its route, but cannot commit ahead of usr_b.
   entered.release();
-  expect(await again).toBe(1);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   writing.release();
   expect(await other).toBe(2);
+  expect(await again).toBe(1);
   expect(await x.stored()).toEqual([1, 2]);
 });
 
@@ -177,10 +183,8 @@ it("after a failed save, answers 503 and has the host start again from storage",
   const x = await counting({ discard });
   await x.count("usr_a");
   await x.count("usr_a");
-  const put = failNext(x.kv);
+  x.kv.failAt = "put";
   const failing = x.post("usr_a");
-  await put.reached;
-  put.release();
   expect((await failing).status).toBe(503);
   expect(discard).toHaveBeenCalledOnce();
   // This gateway holds a count storage never got, so it answers no more,
@@ -192,22 +196,31 @@ it("after a failed save, answers 503 and has the host start again from storage",
   expect(await next.count("usr_a")).toBe(3);
 });
 
-it("keeps an eviction for the next save when the save that had it fails", async () => {
+it("rejects a save queued behind a failed eviction and restarts from the last commit", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const x = await counting({ maxTenants: 2 });
+  await x.count("usr_a");
   await x.count("usr_a");
   vi.setSystemTime(Date.now() + 1000);
   await x.count("usr_b");
   vi.setSystemTime(Date.now() + 1000);
-  // usr_c evicts usr_a, and its save fails; usr_b's, which overlaps it,
-  // still deletes usr_a.
-  const put = failNext(x.kv);
+  const save = vi.spyOn(x.store, "save");
+  const holdCommit = hold(x.kv);
+  x.kv.failAt = "commit";
   const failing = x.post("usr_c");
-  await put.reached;
-  expect(await x.count("usr_b")).toBe(2);
-  put.release();
+  await holdCommit.reached;
+  const before = [...x.kv.data];
+  const queued = x.post("usr_b");
+  // Let the second request reach save while the first transaction is held.
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  holdCommit.release();
   expect((await failing).status).toBe(503);
-  expect(await x.stored()).toEqual([2]);
+  expect((await queued).status).toBe(503);
+  expect([...x.kv.data]).toEqual(before);
+  expect(await x.stored()).toEqual([1, 2]);
+  const restarted = await counting({ maxTenants: 2 }, x.kv);
+  await restarted.count("usr_c");
+  expect(await restarted.stored()).toEqual([1, 1]);
 });
 
 /**
@@ -350,6 +363,118 @@ it("saves the protocol state with every cap full, each row well within one value
   expect(restarted.value).toEqual({ ...store.value, tenants: {} });
 });
 
+it("only sizes and writes changed rows against a full persisted protocol state", async () => {
+  const kv = storage();
+  const seed = await splitStore(kv);
+  Object.assign(seed.value, worstCase());
+  await seed.save({ tenants: [], removed: [] });
+  const baselineBytes = [...kv.data.values()].reduce<number>(
+    (sum, row) => sum + valueBytes(row),
+    0,
+  );
+  expect(baselineBytes).toBeGreaterThan(6_000_000);
+  const store = await splitStore(kv);
+  // The gateway supplies a fresh replay snapshot even when its contents match.
+  store.value.replays = structuredClone(store.value.replays);
+  store.value.tenants.visitor = {
+    business: { count: 1 },
+    operations: {},
+    used: 1,
+  };
+  const stringify = vi.spyOn(JSON, "stringify");
+  try {
+    await store.save({ tenants: ["visitor"], removed: [] });
+    expect(stringify.mock.calls.map(([value]) => value)).toEqual([
+      store.value.tenants.visitor,
+    ]);
+    expect(kv.batches.at(-1)).toEqual({
+      puts: ["tenant:visitor"],
+      deletes: [],
+    });
+    expect(valueBytes(kv.data.get("tenant:visitor"))).toBeLessThan(100);
+    stringify.mockClear();
+    await store.save({ tenants: [], removed: [] });
+    expect(stringify).not.toHaveBeenCalled();
+    expect(kv.batches).toHaveLength(2);
+  } finally {
+    stringify.mockRestore();
+  }
+
+  // Do not rely on collection identity, cardinality, or a digest to catch edits.
+  const key = Object.keys(store.value.grants)[0]!;
+  store.value.grants[key]!.resources![0] = "new-resource";
+  await store.save({ tenants: [], removed: [] });
+  expect(kv.batches.at(-1)).toEqual({ puts: ["state:grants"], deletes: [] });
+  expect((await splitStore(kv)).value.grants[key]!.resources![0]).toBe(
+    "new-resource",
+  );
+
+  const [removed, ...survivors] = Object.entries(store.value.sessions);
+  store.value.sessions = Object.fromEntries([...survivors, removed!]);
+  delete store.value.codes;
+  await store.save({ tenants: [], removed: [] });
+  expect(kv.batches.at(-1)).toEqual({
+    puts: ["state:sessions"],
+    deletes: ["state:codes"],
+  });
+  const restarted = await splitStore(kv);
+  expect(restarted.value.codes).toBeUndefined();
+  expect(Object.keys(restarted.value.sessions).at(-1)).toBe(removed![0]);
+});
+
+it("isolates the in-flight snapshot and commits overlapping changes in queue order", async () => {
+  const kv = storage();
+  const store = await splitStore(kv);
+  const session = { client: "c", user: "u", expires: 1 };
+  store.value.sessions.s1 = session;
+  const first = hold(kv);
+  const a = store.save({ tenants: [], removed: [] });
+  await first.reached;
+  session.expires = 2;
+  const b = store.save({ tenants: [], removed: [] });
+  first.release();
+  await a;
+  await b;
+  expect(kv.batches.map(({ puts }) => puts)).toEqual([
+    [
+      "state:sessions",
+      "state:tokens",
+      "state:grants",
+      "state:replays",
+      "state",
+    ],
+    ["state:sessions"],
+  ]);
+  expect((await splitStore(kv)).value.sessions.s1!.expires).toBe(2);
+});
+
+it.each(["put", "delete", "commit"] as const)(
+  "rolls back global and tenant puts and eviction when %s fails",
+  async (phase) => {
+    const kv = storage();
+    const store = await splitStore(kv);
+    store.value.tenants.old = { business: {}, operations: {}, used: 1 };
+    await store.save({ tenants: ["old"], removed: [] });
+    const before = [...kv.data];
+    delete store.value.tenants.old;
+    store.value.tenants.new = { business: {}, operations: {}, used: 2 };
+    store.value.joinKey = "uncommitted";
+    store.value.replays.push(["uncommitted", 1]);
+    kv.failAt = phase;
+    await expect(
+      store.save({ tenants: ["new"], removed: ["old"] }),
+    ).rejects.toThrow(`storage failed at ${phase}`);
+    await expect(store.save({ tenants: [], removed: [] })).rejects.toThrow(
+      `storage failed at ${phase}`,
+    );
+    expect([...kv.data]).toEqual(before);
+    const restarted = await splitStore(kv);
+    expect(restarted.value.joinKey).toBeUndefined();
+    expect(restarted.value.replays).toEqual([]);
+    expect(Object.keys(restarted.value.tenants)).toEqual(["old"]);
+  },
+);
+
 it("writes nothing when one value would be too large, and fails the save", async () => {
   const kv = storage();
   const store = await splitStore(kv);
@@ -379,12 +504,38 @@ it("reads a state saved in one row, and moves its collections to their own", asy
     replays: [["session:c:1", 1]],
     joinKey: "k",
   };
-  await kv.put({ state: old });
+  const newer = { s2: { client: "c", user: "u", expires: 2 } };
+  kv.data.set("state", old);
+  kv.data.set("state:sessions", newer);
   const store = await splitStore(kv);
-  expect(store.value.sessions).toEqual(old.sessions);
+  expect(store.value.sessions).toEqual(newer);
   expect(store.value.joinKey).toBe("k");
-  await store.save({ tenants: [], removed: [] });
+  kv.failAt = "commit";
+  await expect(store.save({ tenants: [], removed: [] })).rejects.toThrow(
+    "commit",
+  );
+  expect(kv.data.get("state")).toEqual(old);
+  expect(kv.data.has("state:replays")).toBe(false);
+  const restarted = await splitStore(kv);
+  await restarted.save({ tenants: [], removed: [] });
   expect(kv.data.get("state")).not.toHaveProperty("sessions");
-  expect(kv.data.get("state:sessions")).toEqual(old.sessions);
-  expect((await splitStore(kv)).value.sessions).toEqual(old.sessions);
+  expect(kv.data.get("state:sessions")).toEqual(newer);
+  expect(kv.data.get("state:replays")).toEqual(old.replays);
+  expect((await splitStore(kv)).value.sessions).toEqual(newer);
+});
+
+it("persists migrated shared business data on a visitor-only save", async () => {
+  const kv = storage();
+  kv.data.set("state", {
+    ...emptyState(),
+    business: { count: 42 },
+    operations: {},
+  });
+  const x = await counting({}, kv);
+  await x.count("usr_a");
+  expect(kv.data.get("state")).not.toHaveProperty("business");
+  expect(kv.data.get("state")).not.toHaveProperty("operations");
+  expect((await splitStore(kv)).value.tenants[SHARED_TENANT]?.business).toEqual(
+    { count: 42 },
+  );
 });

@@ -337,13 +337,20 @@ it("evicts the least recently used visitor and persists tenants separately", asy
           .map(([k, v]) => [k, structuredClone(v) as T]),
       );
     },
-    async put(entries) {
-      for (const [k, v] of Object.entries(entries))
-        data.set(k, structuredClone(v));
-    },
-    async delete(keys) {
-      for (const k of keys) data.delete(k);
-      return keys.length;
+    async transaction(write) {
+      const staged = new Map(data);
+      const result = await write({
+        async put(entries) {
+          for (const [key, value] of Object.entries(entries))
+            staged.set(key, structuredClone(value));
+        },
+        async delete(keys) {
+          return keys.filter((key) => staged.delete(key)).length;
+        },
+      });
+      data.clear();
+      for (const [key, value] of staged) data.set(key, value);
+      return result;
     },
   };
   const x = await setup({
