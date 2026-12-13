@@ -30,7 +30,9 @@ import {
 import {
   datesInWindow,
   dynamicFlightsFor,
+  resolveBookableFlight,
   resolveFlight,
+  resolveFlightByNumber,
 } from "./dynamic-schedule.ts";
 import {
   consentExpiredPage,
@@ -765,19 +767,16 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     inventory,
     bookingView,
   });
+  const flightStatus = (number: string, date: string) => {
+    const flight = resolveFlightByNumber(number, date);
+    return flight ? flightView(flight.id, inventory) : undefined;
+  };
   ctx.converse(
     northwindAgent({
       booking: (accountId) =>
         bookingView(bookingsFor(accountId)[0]!, inventory),
       loyalty: (accountId) => northwindPersona(accountId)?.loyalty,
-      status: (number, date) => {
-        const flight = flightSchedule.find(
-          (candidate) =>
-            candidate.number.toLowerCase() === number.toLowerCase() &&
-            dateOf(candidate.departure) === date,
-        );
-        return flight ? flightView(flight.id, inventory) : undefined;
-      },
+      status: flightStatus,
     }),
   );
 
@@ -909,14 +908,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
   app.get("/api/flights/status", (c) => {
     const number = c.req.query("flight_number"),
       date = c.req.query("date");
-    const flight = flightSchedule.find(
-      (candidate) =>
-        candidate.number.toLowerCase() === number?.toLowerCase() &&
-        dateOf(candidate.departure) === date,
-    );
-    return flight
-      ? c.json(flightView(flight.id, inventory))
-      : c.json({ error: "flight_not_found" }, 404);
+    const flight = number && date ? flightStatus(number, date) : undefined;
+    return flight ? c.json(flight) : c.json({ error: "flight_not_found" }, 404);
   });
   app.get("/api/travel-information", (c) => {
     const topic = c.req.query("topic");
@@ -1010,8 +1003,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     ) {
       return c.json({ error: "invalid_checked_bags" }, 400);
     }
-    const flight = flightById(flightId);
-    const stock = ensureInventory(flightId, inventory);
+    const flight = resolveBookableFlight(flightId);
+    const stock = flight && ensureInventory(flightId, inventory);
     if (!flight || !stock) {
       return c.json({ error: "flight_not_found" }, 404);
     }
@@ -1465,23 +1458,23 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       )
         return c.json({ error: "invalid_flight_change" }, 400);
       const oldFlight = flightById(oldId),
-        newFlight = flightById(newId);
-      const oldStock = inventory[oldId],
-        newStock = inventory[newId];
+        newFlight = resolveBookableFlight(newId);
+      const oldStock = inventory[oldId];
+      if (
+        !oldFlight ||
+        !newFlight ||
+        !oldStock ||
+        oldFlight.origin !== newFlight.origin ||
+        oldFlight.destination !== newFlight.destination
+      )
+        return c.json({ error: "replacement_flight_unavailable" }, 409);
+      const newStock = ensureInventory(newId, inventory)!;
       const fare = fareBrands[booking.fare];
       // An upgrade is for its named segment only, so the passenger gives up
       // the cabin they are in and takes the fare's own cabin on the new flight.
       const oldCabin = booking.cabins[oldId] ?? fare.cabin,
         newCabin = fare.cabin;
-      if (
-        !oldFlight ||
-        !newFlight ||
-        !oldStock ||
-        !newStock ||
-        oldFlight.origin !== newFlight.origin ||
-        oldFlight.destination !== newFlight.destination ||
-        newStock[seatsLeft(newCabin)] < 1
-      )
+      if (newStock[seatsLeft(newCabin)] < 1)
         return c.json({ error: "replacement_flight_unavailable" }, 409);
       // What the change does to the old flight's upgrade, or its offer of one.
       const upgrade =

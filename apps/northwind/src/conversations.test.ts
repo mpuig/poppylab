@@ -45,6 +45,34 @@ it("advertises and answers deterministic signed-out travel desk requests", async
   expect(reply.data?.flight).toMatchObject({ status: "delayed", gate: "E04" });
 });
 
+it("answers dynamic flight status with the same flight as HTTP", async () => {
+  const x = await setup();
+  const date = "2027-08-10";
+  const query = { flight_number: "na 626", date };
+  const response = await x.call(
+    "",
+    "POST",
+    `${BASE}?wait=0`,
+    message({ request: "flight_status", ...query }),
+  );
+  expect(response.statusCode).toBe(201);
+  const read = response.json() as Read;
+  const reply = read.events.find(
+    (event) => event.message?.role === "company",
+  )?.message;
+  const http = await x.call(
+    "",
+    "GET",
+    `/api/flights/status?${new URLSearchParams(query)}`,
+  );
+  expect(http.statusCode).toBe(200);
+  expect(reply?.data?.flight).toMatchObject({
+    id: "flt_dyn_PAU_ALD_20270810_2",
+    status: "scheduled",
+  });
+  expect(reply?.data?.flight).toEqual(http.json());
+});
+
 it("refuses a travel information topic that is only an inherited object key", async () => {
   const x = await setup();
   for (const topic of ["constructor", "toString", "__proto__"]) {
