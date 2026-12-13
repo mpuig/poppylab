@@ -272,16 +272,28 @@ describe("voice-demo server", () => {
       { probe_url: "https://shop.example" },
     );
     expect(probeNo.status).toBe(422);
+    // The directory refusing the request is its own failure too.
+    const probeLimited = await post(
+      async () => Response.json({ error: "slow down" }, { status: 429 }),
+      { probe_url: "https://shop.example" },
+    );
+    expect(probeLimited.status).toBe(502);
+    expect(await probeLimited.json()).toEqual({
+      code: "directory_error",
+      error: "Poppy Directory request failed.",
+    });
 
+    // A site that isn't there is an answer, not an error to log.
     expect(warn.mock.calls.map(([entry]) => entry)).toEqual([
       { event: "voice_directory_error", mode: "search", error: "TypeError" },
       { event: "voice_directory_error", mode: "probe", status: 500 },
-      { event: "voice_directory_error", mode: "probe", status: 404 },
+      { event: "voice_directory_error", mode: "probe", status: 429 },
     ]);
     warn.mockRestore();
   });
 
   it("gives a probe a timeout and follows no redirect", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     let seen: RequestInit | undefined;
     const app = createApp({
       fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -296,6 +308,7 @@ describe("voice-demo server", () => {
     });
     expect(res.status).toBe(200);
     expect(seen?.redirect).toBe("error");
-    expect(seen?.signal).toBeInstanceOf(AbortSignal);
+    expect(timeout).toHaveBeenCalledWith(10000);
+    timeout.mockRestore();
   });
 });

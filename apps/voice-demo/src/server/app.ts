@@ -1026,10 +1026,13 @@ export function createApp(options: AppOptions = {}): Hono {
           string,
           unknown
         >;
-        if (!res.ok) logDirectoryError({ status: res.status });
-        // The directory's own failure is no verdict on the probed site.
-        if (res.status >= 500) return directoryFailed();
-        return c.json({ mode: "probe", ...data }, res.ok ? 200 : 422);
+        if (res.ok) return c.json({ mode: "probe", ...data });
+        // Only these are a verdict on the probed site. Any other status
+        // (the directory refusing or failing) is the directory's own.
+        if ([400, 404, 422].includes(res.status))
+          return c.json({ mode: "probe", ...data }, 422);
+        logDirectoryError({ status: res.status });
+        return directoryFailed();
       }
 
       const res = await fetchFn(`${directoryBase}/v1/discover`, {
@@ -1064,7 +1067,11 @@ export function createApp(options: AppOptions = {}): Hono {
       }
       return c.json({ mode: "search", ...data });
     } catch (err) {
-      logDirectoryError({ error: err instanceof Error ? err.name : "Error" });
+      // A visitor who left is no failure of the directory's.
+      if (!c.req.raw.signal.aborted)
+        logDirectoryError({
+          error: err instanceof Error ? err.name : "Error",
+        });
       // The same words for every failure: the directory's address and the
       // runtime's error text stay in the log, not in the browser.
       return c.json(

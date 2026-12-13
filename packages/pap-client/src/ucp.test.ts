@@ -213,12 +213,22 @@ describe("UCP extension adapter", () => {
     expect(await ask(async () => new Response("<html>"))).toEqual({
       error: "UCP MCP response could not be read",
     });
-    // A timeout or a network failure.
-    await ask(async () => {
-      throw new DOMException("The operation was aborted.", "AbortError");
-    });
+    // A timeout or a network failure: its class, and no message of its own.
+    expect(
+      await ask(async () => {
+        throw new DOMException("10.0.0.7 timed out", "AbortError");
+      }),
+    ).toEqual({ error: "UCP MCP request failed" });
+    // A code that is the store's free text is not kept.
+    await ask(async () =>
+      Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        error: { code: "secret text of the store's choosing" },
+      }),
+    );
 
-    expect(reports).toEqual([
+    expect(reports.slice(0, 5)).toEqual([
       {
         event: "ucp_mcp_error",
         origin: "https://store.example",
@@ -253,6 +263,14 @@ describe("UCP extension adapter", () => {
         code: "AbortError",
       },
     ]);
+    expect(reports.at(-1)).toEqual({
+      event: "ucp_mcp_error",
+      origin: "https://store.example",
+      tool: "ask_business",
+      status: 200,
+      code: "jsonrpc_error",
+    });
+    reports.pop();
     expect(JSON.stringify(reports)).not.toContain("secret");
   });
 
@@ -279,16 +297,61 @@ describe("UCP extension adapter", () => {
         report,
       ),
     ).toBeNull();
+    // A profile with no `ucp` object, and one whose only MCP endpoint is
+    // private: both are refused, and both are told apart in the log.
+    expect(
+      await discoverUcpService(
+        url,
+        (async () => Response.json({})) as unknown as typeof fetch,
+        undefined,
+        report,
+      ),
+    ).toBeNull();
+    expect(
+      await discoverUcpService(
+        url,
+        (async () =>
+          Response.json({
+            ucp: {
+              services: {
+                "dev.ucp.shopping": [
+                  { transport: "mcp", endpoint: "https://[::1]:8443/mcp" },
+                ],
+              },
+            },
+          })) as unknown as typeof fetch,
+        undefined,
+        report,
+      ),
+    ).toBeNull();
+    expect(
+      await discoverUcpService(
+        "https://127.0.0.2/.well-known/ucp",
+        (async () => Response.json({})) as unknown as typeof fetch,
+        undefined,
+        report,
+      ),
+    ).toBeNull();
+    const origin = "https://store.example";
     expect(reports).toEqual([
+      { event: "ucp_discovery_failed", origin, status: 404 },
+      { event: "ucp_discovery_failed", origin, code: "TypeError" },
       {
         event: "ucp_discovery_failed",
-        origin: "https://store.example",
-        status: 404,
+        origin,
+        status: 200,
+        code: "no_ucp_object",
       },
       {
         event: "ucp_discovery_failed",
-        origin: "https://store.example",
-        code: "TypeError",
+        origin,
+        status: 200,
+        code: "no_mcp_transport",
+      },
+      {
+        event: "ucp_discovery_failed",
+        origin: "https://127.0.0.2",
+        code: "not_public_https",
       },
     ]);
   });
