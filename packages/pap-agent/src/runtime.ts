@@ -200,9 +200,10 @@ export async function connect(
   if (!api) {
     if (endpoint || fdx || espi || ucp)
       return offered({ ...conversation, ...domainSet, ...taskTools });
-    throw new UserFacingError(
-      "This Company lists no OpenAPI, MCP, UCP or conversation endpoint Poppy Lab supports.",
+    trace.push(
+      "No OpenAPI, MCP, UCP or conversation endpoint supported by Poppy Lab.",
     );
+    return offered({ ...taskTools });
   }
   const sandbox =
     isSandbox(new URL(connection.url).origin) &&
