@@ -61,8 +61,7 @@ import { AppGeneration } from "./lib/app-generation.ts";
 import { affectsPendingInbox, PendingInbox } from "./lib/pending-inbox.ts";
 import {
   accountReceiptKey,
-  loadAccountReceipts,
-  recordAccountReceipts,
+  AccountReceiptSession,
 } from "./lib/account-receipts.ts";
 import { checkJev } from "./lib/jev.ts";
 import { repeatLocally } from "./lib/local-repeat.ts";
@@ -225,7 +224,7 @@ export function App(): React.JSX.Element {
   const clientRef = useRef<PoppyExternalClient | null>(null);
   const generation = useRef(new AppGeneration()).current;
   const verifiedAccountRef = useRef<Account | null>(null);
-  const receiptKeyRef = useRef<string | null>(null);
+  const receiptSessionRef = useRef<AccountReceiptSession | null>(null);
 
   const realtimeRef = useRef<RealtimeWebRtcController | null>(null);
   const pendingTraceRef = useRef<ToolTraceStep[]>([]);
@@ -260,18 +259,9 @@ export function App(): React.JSX.Element {
         typeof value === "function" ? value(conversationRef.current) : value;
       conversationRef.current = next;
       setConversationState(next);
-      const key = receiptKeyRef.current;
-      if (next && key) {
-        const recorded = recordAccountReceipts(
-          receiptStorage,
-          key,
-          receiptsRef.current,
-          next,
-        );
-        if (recorded !== receiptsRef.current) setReceipts(recorded);
-      }
+      if (next) void receiptSessionRef.current?.record(next);
     },
-    [setReceipts],
+    [],
   );
   const enqueueTurn = useCallback(
     (task: () => Promise<TurnResult | undefined>) => {
@@ -316,7 +306,7 @@ export function App(): React.JSX.Element {
     generation.resetSession();
     clientRef.current = null;
     verifiedAccountRef.current = null;
-    receiptKeyRef.current = null;
+    receiptSessionRef.current = null;
     poppyQueueRef.current = Promise.resolve();
     realtimeRef.current?.stop();
     realtimeRef.current = null;
@@ -392,9 +382,20 @@ export function App(): React.JSX.Element {
         if (!current()) return;
         const key = accountReceiptKey(client.getTarget(), acc.id);
         verifiedAccountRef.current = acc;
-        receiptKeyRef.current = key;
-        setReceipts(loadAccountReceipts(receiptStorage, key));
-        setAccount(acc);
+        const receiptSession = new AccountReceiptSession(
+          receiptStorage,
+          key,
+          () => {
+            if (!current()) return false;
+            // The shared login can change before this tab receives its event.
+            client.syncSharedSession();
+            return current();
+          },
+          setReceipts,
+        );
+        receiptSessionRef.current = receiptSession;
+        receiptSession.refresh(key);
+        if (current()) setAccount(acc);
       } catch (err) {
         if (!current()) return;
         resetSession();
@@ -416,7 +417,13 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     const syncSession = (event: StorageEvent) => {
-      if (event.storageArea !== window.localStorage) return;
+      let storage: Storage;
+      try {
+        storage = window.localStorage;
+      } catch {
+        return;
+      }
+      if (event.storageArea !== storage) return;
       const client = clientRef.current;
       if (!client) return;
       if (event.key === VOICE_SESSION_STORAGE_KEY || event.key === null)
@@ -427,14 +434,12 @@ export function App(): React.JSX.Element {
           target &&
           target !== client.getTarget() &&
           target !== targetFromSettings(event.oldValue) &&
-          target ===
-            targetFromSettings(
-              window.localStorage.getItem(SETTINGS_STORAGE_KEY),
-            )
+          target === targetFromSettings(storage.getItem(SETTINGS_STORAGE_KEY))
         ) {
           endSession();
         }
       }
+      receiptSessionRef.current?.refresh(event.key);
     };
     window.addEventListener("storage", syncSession);
     return () => window.removeEventListener("storage", syncSession);
