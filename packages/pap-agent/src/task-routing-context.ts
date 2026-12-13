@@ -65,6 +65,32 @@ export function taskControlOf(content: string): TaskControl | undefined {
   return undefined;
 }
 
+/** Bare continuations whose object or action needs an earlier request. */
+export function isBareTaskFollowUp(message: string): boolean {
+  const words = message
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .trim()
+    .replace(/^[¿¡]+|[.!?…]+$/gu, "")
+    .replace(/\s+/gu, " ");
+  const request = words
+    .replace(
+      /^(?:(?:yes|ok(?:ay)?|sure|please|then|so|si|vale|pues|entonces|por favor)[, ]+)+/u,
+      "",
+    )
+    .replace(/^(?:go ahead and|(?:can|could|would) you) /u, "")
+    .replace(/[, ]+(?:please|now|por favor|ahora)$/u, "");
+  return (
+    /^(?:yes|ok(?:ay)?|sure|go ahead|continue|proceed|try again|(?:do|pay|send|order|book|buy|cancel|check|show me) (?:it|that|them)|how much (?:is (?:it|that)|would be left))$/u.test(
+      request,
+    ) ||
+    /^(?:si|vale|adelante|hazl[oa]|pag(?:a|ue)l[oa]s?|(?:paga|cancela) (?:eso|esto))$/u.test(
+      request,
+    )
+  );
+}
+
 export const isTaskCorrection = (message: string) =>
   /^(?:(?:no|actually|rather|en realidad|mejor|perdón|perdon)\s*[,;:]|(?:actually|instead|mejor)\s)/iu.test(
     message.trim(),
