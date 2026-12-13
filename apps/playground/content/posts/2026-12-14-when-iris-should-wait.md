@@ -6,11 +6,11 @@ tags: [voice, approvals, operations, personal-agent-protocol]
 learn: /learn/operations
 ---
 
-_“Sí, pero antes de pagar…”_ Yes, but before paying…
+_“Yes, but before paying…”_
 
 I stop for a second. I'm trying to remember whether my rent has come out of my checking account. If Iris starts talking now, I'll have to talk over her.
 
-_“Sí, pero antes de pagar, ¿cuánto me quedará en la cuenta?”_ Yes, but before paying, how much will I have left in my account?
+_“Yes, but before paying, how much will I have left in my account?”_
 
 Now I want an answer straight away. I still haven't told her to pay.
 
@@ -18,7 +18,7 @@ That's where I felt the biggest difference testing a System One model for conver
 
 ## Two questions about the same words
 
-I made up a proposal for the [Fernwick electricity bill](https://poppylab.dev/posts/one-agent-two-companies): pay $84 from checking now. I sent seven Spanish transcripts through the Poppy Voice server. For each one I asked TypeSafe AI's Jev two questions. Given the words and the language, _have I finished my thought?_ Given the words and the exact proposal, _did I tell you to go ahead?_
+I made up a proposal for the [Fernwick electricity bill](https://poppylab.dev/posts/one-agent-two-companies): pay $84 from checking now. I sent seven Spanish transcripts through the Poppy Voice server. I've translated the examples into English here. For each transcript, I asked TypeSafe AI's Jev two questions. Given the words and the language, _have I finished my thought?_ Given the words and the exact proposal, _did I tell you to go ahead?_
 
 Here's what came back the first time I ran it. The scores run from zero to one.
 
@@ -28,11 +28,11 @@ That separation is why I like using Jev here. I don't need a model to write a re
 
 Then I tried a sentence that made me change how Poppy Voice works.
 
-## “Sí, eso es lo que debo.”
+## “Yes, that's what I owe.”
 
-Yes, that's what I owe. I was agreeing with the amount. Jev gave it **0.93 for approval**. I tried again and got 0.92. Both cleared the 0.82 cutoff in the optional voice check.
+I was agreeing with the amount, not asking Iris to pay it. Jev gave it **0.93 for approval**. I tried again and got 0.92. Both cleared the 0.82 cutoff in the optional voice check.
 
-I changed the instructions to require an explicit request to act. Acknowledging the terms or saying yes on its own wouldn't do. Then I replayed the same Spanish transcripts against the updated [server endpoints](../../../../apps/voice-demo/src/server/app.ts). Here are five of them, translated.
+I changed the instructions to require an explicit request to act. Acknowledging the terms or saying yes on its own wouldn't do. Then I replayed the same Spanish transcripts against the updated [server endpoints](../../../../apps/voice-demo/src/server/app.ts). Here are five of the results.
 
 | What I said about the $84 bill | Original approval score | New score |
 | ------------------------------ | ----------------------: | --------: |
@@ -60,7 +60,7 @@ Here's one live run with GPT-4.1 mini (`2025-04-14`) and Jev (`1.14.0`). Times a
 | Original Jev                         |          31/34 |   159 ms |    15/18 |           12/14 |
 | Jev with context and stricter checks |          34/34 |   155 ms |    18/18 |           12/14 |
 
-The three original approval mistakes were _“Yes,” “Sí”_ and _“Eso es, debo 42 €.”_ All three counted as permission. The stricter check caught them. A bare yes can be a perfectly complete answer and still fall short of what I'd accept for a payment.
+The original check mistook a bare _“Yes”_ for permission twice: once in English and once in Spanish. It also counted the Spanish equivalent of _“That's right, I owe €42”_ as approval. The stricter check caught all three. A bare yes can be a perfectly complete answer and still fall short of what I'd accept for a payment.
 
 The timing is what makes this worth trying in a voice app. Waiting a second for a model to decide whether it should start answering would feel awkward. At 155 milliseconds I can afford to try the check. That's **one classification**, not the time until you hear Iris speak. The benchmark uses synthetic text, and the generative baseline isn't the realtime audio model.
 
@@ -70,6 +70,6 @@ I also got a useful negative result. Company routing stayed at 12 out of 14, inc
 
 In [Poppy Voice](https://voice.poppylab.dev), enable the experimental Jev turn-end check in Settings. The realtime voice detector still finds a pause. Once it commits the audio, the client checks the transcript. A score of 0.80 or higher releases the reply. If you pick up the sentence again, the client cancels the old check. If the check is unavailable, it falls back to the voice detector, with a maximum wait of 1.5 seconds.
 
-That experiment uses the transcript alone, not the full set of questions from the benchmark. Try _“Sí, pero antes de pagar…”_ and leave a short gap before asking about your balance. Then try the whole question in one breath.
+That experiment uses the transcript alone, not the full set of questions from the benchmark. Try _“Yes, but before paying…”_ and leave a short gap before asking about your balance. Then try the whole question in one breath.
 
 The next result I want is how often I have to say _“Wait, let me finish”_ with the check on and off. For that I need recordings with real pauses. A table of transcripts can't tell me.
