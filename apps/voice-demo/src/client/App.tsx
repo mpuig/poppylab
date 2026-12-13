@@ -52,11 +52,20 @@ import {
   RealtimeWebRtcController,
   type VoiceToolContext,
 } from "./lib/realtime-voice.ts";
+import {
+  newSignInContinuation,
+  signInContinuation,
+} from "./lib/signin-continuation.ts";
+import { AppGeneration } from "./lib/app-generation.ts";
+import {
+  accountReceiptKey,
+  loadAccountReceipts,
+  recordAccountReceipts,
+} from "./lib/account-receipts.ts";
 import { checkJev } from "./lib/jev.ts";
 import { repeatLocally } from "./lib/local-repeat.ts";
 import { VoiceLabCapture, type VoiceMode } from "./lib/voice-lab.ts";
 import {
-  canAutoContinue,
   canSendConversationMessage,
   explicitApprovalPhrase,
   hasPendingProposal,
@@ -73,24 +82,17 @@ const TAP_TO_DECIDE =
 const SETTINGS_STORAGE_KEY = "poppy_voice_settings_v1";
 const KEYS_STORAGE_KEY = "poppy_voice_keys_v1";
 const TOKENS_SESSION_KEY = "poppy_voice_tokens_v1";
-const RECEIPTS_STORAGE_KEY = "poppy_voice_receipts_v1";
+const receiptStorage = {
+  getItem: (key: string) => window.localStorage.getItem(key),
+  setItem: (key: string, value: string) =>
+    window.localStorage.setItem(key, value),
+};
 
 const VOICE_MODE_LABELS: Record<VoiceMode, string> = {
   vad: "VAD (A)",
   jev: "Jev (B)",
   parallel: "Parallel Jev (experimental)",
 };
-
-function loadSavedReceipts(): ActionReceipt[] {
-  try {
-    const raw = localStorage.getItem(RECEIPTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as ActionReceipt[];
-    return Array.isArray(parsed) ? parsed.slice(0, 40) : [];
-  } catch {
-    return [];
-  }
-}
 
 function loadInitialSettings(): AppSettings {
   const defaults: AppSettings = {
@@ -127,6 +129,19 @@ function loadInitialSettings(): AppSettings {
     return merged;
   } catch {
     return defaults;
+  }
+}
+
+function saveTokens(tokens: SessionTokens | null): void {
+  try {
+    if (tokens)
+      localStorage.setItem(TOKENS_SESSION_KEY, JSON.stringify(tokens));
+    else {
+      localStorage.removeItem(TOKENS_SESSION_KEY);
+      sessionStorage.removeItem(TOKENS_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
   }
 }
 
@@ -168,9 +183,9 @@ export function App(): React.JSX.Element {
   );
   const [conversation, setConversationState] =
     useState<ConversationState | null>(null);
-  const [pendingItems, setPendingItems] = useState<PendingItem[]>([]);
+  const [pendingItems, setPendingItemsState] = useState<PendingItem[]>([]);
   const [refreshingPending, setRefreshingPending] = useState(false);
-  const [receipts, setReceipts] = useState<ActionReceipt[]>(loadSavedReceipts);
+  const [receipts, setReceiptsState] = useState<ActionReceipt[]>([]);
   const [realtimeMessages, setRealtimeMessages] = useState<AgentMessage[]>([]);
   const [liveTrace, setLiveTrace] = useState<ToolTraceStep[]>([]);
   const [pendingSignIn, setPendingSignIn] = useState<SignInLink | null>(null);
@@ -201,20 +216,9 @@ export function App(): React.JSX.Element {
   languageRef.current = language;
 
   const clientRef = useRef<PoppyExternalClient | null>(null);
-  if (!clientRef.current) {
-    clientRef.current = new PoppyExternalClient(settings.target, (tokens) => {
-      try {
-        if (tokens) {
-          localStorage.setItem(TOKENS_SESSION_KEY, JSON.stringify(tokens));
-        } else {
-          localStorage.removeItem(TOKENS_SESSION_KEY);
-          sessionStorage.removeItem(TOKENS_SESSION_KEY);
-        }
-      } catch {
-        // Ignore storage errors
-      }
-    });
-  }
+  const generation = useRef(new AppGeneration()).current;
+  const verifiedAccountRef = useRef<Account | null>(null);
+  const receiptKeyRef = useRef<string | null>(null);
 
   const realtimeRef = useRef<RealtimeWebRtcController | null>(null);
   const pendingTraceRef = useRef<ToolTraceStep[]>([]);
@@ -232,6 +236,11 @@ export function App(): React.JSX.Element {
     );
     return next;
   }, []);
+  const receiptsRef = useRef<ActionReceipt[]>([]);
+  const setReceipts = useCallback((items: ActionReceipt[]) => {
+    receiptsRef.current = items;
+    setReceiptsState(items);
+  }, []);
   const conversationRef = useRef<ConversationState | null>(null);
   const setConversation = useCallback(
     (
@@ -244,91 +253,186 @@ export function App(): React.JSX.Element {
         typeof value === "function" ? value(conversationRef.current) : value;
       conversationRef.current = next;
       setConversationState(next);
+      const key = receiptKeyRef.current;
+      if (next && key) {
+        const recorded = recordAccountReceipts(
+          receiptStorage,
+          key,
+          receiptsRef.current,
+          next,
+        );
+        if (recorded !== receiptsRef.current) setReceipts(recorded);
+      }
     },
-    [],
+    [setReceipts],
   );
   const pendingItemsRef = useRef<PendingItem[]>([]);
-  pendingItemsRef.current = pendingItems;
-  const receiptsRef = useRef<ActionReceipt[]>([]);
-  receiptsRef.current = receipts;
+  const setPendingItems = useCallback((items: PendingItem[]) => {
+    pendingItemsRef.current = items;
+    setPendingItemsState(items);
+  }, []);
   const companiesCatalogRef = useRef<OfferedCompany[]>([]);
   companiesCatalogRef.current = companiesCatalog;
-  const sendTextRef = useRef<(text: string) => Promise<void>>(async () => {});
-  const recentTurnFingerprintsRef = useRef<Map<string, number>>(new Map());
 
-  const markTurnMessages = useCallback(
-    (msgs: Array<{ from: string; text: string }>) => {
-      const now = Date.now();
-      const map = recentTurnFingerprintsRef.current;
-      for (const [k, ts] of map) {
-        if (now - ts > 15_000) map.delete(k);
+  const switchConversation = useCallback(
+    (invalidateVoiceTurn = true) => {
+      generation.switchConversation();
+      if (invalidateVoiceTurn) {
+        realtimeRef.current?.invalidateTurn();
+        window.speechSynthesis?.cancel();
+        setRealtimeMessages([]);
+        setLiveTrace([]);
+        pendingTraceRef.current = [];
       }
-      for (const m of msgs) {
-        map.set(`${m.from}::${m.text}`, now);
-      }
+      setConversation(null);
+      setPendingSignIn(null);
+      setStreamingText("");
+      setDirectoryOrigins([]);
+      setTurnBusy(false);
+      setErrorBanner(null);
     },
-    [],
+    [generation, setConversation],
   );
 
-  const wasRecentTurnMessage = useCallback(
-    (msg: { from: string; text: string }): boolean => {
-      const ts = recentTurnFingerprintsRef.current.get(
-        `${msg.from}::${msg.text}`,
+  const resetSession = useCallback(() => {
+    generation.resetSession();
+    clientRef.current = null;
+    verifiedAccountRef.current = null;
+    receiptKeyRef.current = null;
+    saveTokens(null);
+    poppyQueueRef.current = Promise.resolve();
+    realtimeRef.current?.stop();
+    realtimeRef.current = null;
+    switchConversation();
+    setVoiceActive(false);
+    setVoiceStarting(false);
+    setCapturing(false);
+    setSpeaking(false);
+    setGateWaiting(false);
+    setInterruption(null);
+    setPartialTranscript("");
+    setMicLevel(0);
+    labCaptureRef.current = null;
+    setLabEnabled(false);
+    setAccount(null);
+    setAuthBusy(false);
+    setAuthError(null);
+    setReceipts([]);
+    setPendingItems([]);
+    setRefreshingPending(false);
+    companiesCatalogRef.current = [];
+    setCompaniesCatalog([]);
+  }, [generation, setPendingItems, setReceipts, switchConversation]);
+
+  const endSession = useCallback(() => {
+    resetSession();
+    setAuthError("Session ended. Please sign in again.");
+  }, [resetSession]);
+
+  const handleSessionError = useCallback(
+    (err: unknown, client: PoppyExternalClient) => {
+      if (client !== clientRef.current) return;
+      if (
+        err instanceof PoppyApiError &&
+        (err.code === "session_revoked" ||
+          err.code === "invalid_token" ||
+          err.code === "not_signed_in")
+      ) {
+        endSession();
+      }
+    },
+    [endSession],
+  );
+
+  const authenticate = useCallback(
+    async (
+      operation: (client: PoppyExternalClient) => Promise<Account>,
+      fallback?: string,
+    ) => {
+      resetSession();
+      const current = generation.captureSession();
+      const client = new PoppyExternalClient(
+        settingsRef.current.target,
+        (tokens) => {
+          // An old client may finish refreshing or signing out after a new login.
+          if (!current() || !verifiedAccountRef.current) return;
+          if (tokens) saveTokens(tokens);
+          else endSession();
+        },
       );
-      return ts !== undefined && Date.now() - ts < 15_000;
+      clientRef.current = client;
+      setAuthBusy(true);
+      try {
+        const acc = await operation(client);
+        if (!current()) return;
+        const key = accountReceiptKey(client.getTarget(), acc.id);
+        verifiedAccountRef.current = acc;
+        receiptKeyRef.current = key;
+        saveTokens(client.getTokens());
+        setReceipts(loadAccountReceipts(receiptStorage, key));
+        setAccount(acc);
+      } catch (err) {
+        if (!current()) return;
+        resetSession();
+        if (fallback)
+          setAuthError(err instanceof Error ? err.message : fallback);
+      } finally {
+        if (current()) setAuthBusy(false);
+      }
     },
-    [],
+    [endSession, generation, resetSession, setReceipts],
   );
 
-  // Keep client target synced
+  // Load server config & restore session on mount.
   useEffect(() => {
-    clientRef.current?.setTarget(settings.target);
-  }, [settings.target]);
-
-  // Load server config & restore session on mount
-  useEffect(() => {
-    let cancelled = false;
+    const current = generation.captureSession();
+    let mounted = true;
     void (async () => {
       try {
         const res = await fetch("/api/config");
         if (res.ok) {
           const cfg = (await res.json()) as ServerConfig;
-          if (!cancelled) {
-            setServerConfig(cfg);
-            setSettings((prev) =>
-              cfg.allowedTargets.includes(prev.target)
-                ? prev
-                : { ...prev, target: cfg.defaultTarget },
-            );
+          if (!mounted) return;
+          setServerConfig(cfg);
+          if (!current()) return;
+          if (!cfg.allowedTargets.includes(settingsRef.current.target)) {
+            resetSession();
+            const next = { ...settingsRef.current, target: cfg.defaultTarget };
+            settingsRef.current = next;
+            setSettings(next);
+            return;
           }
         }
       } catch {
-        // Use defaults
+        // Use defaults.
       }
-
+      if (!current()) return;
       const savedTokens = loadSavedTokens();
-      if (savedTokens && clientRef.current) {
-        clientRef.current.setTokens(savedTokens);
-        try {
-          const acc = await clientRef.current.getAccount();
-          if (!cancelled) setAccount(acc);
-        } catch {
-          clientRef.current.setTokens(null);
-        }
-      }
+      if (savedTokens)
+        void authenticate((client) => {
+          client.setTokens(savedTokens);
+          return client.getAccount();
+        });
     })();
-
     return () => {
-      cancelled = true;
+      mounted = false;
+      generation.resetSession();
       realtimeRef.current?.stop();
       realtimeRef.current = null;
       window.speechSynthesis?.cancel();
     };
-  }, []);
+  }, [authenticate, generation, resetSession]);
 
   // Keep gpt-realtime's `<live_state>` synced with Poppy's connected Companies & proposals
   useEffect(() => {
-    if (!realtimeRef.current || !conversation) return;
+    if (!realtimeRef.current || conversationRef.current !== conversation)
+      return;
+    if (!conversation) {
+      realtimeRef.current.updateLiveState(
+        "Connected companies: none yet.\nPending approvals: none.",
+      );
+      return;
+    }
     const companiesLine =
       conversation.companies.length > 0
         ? `Connected companies: ${conversation.companies
@@ -348,72 +452,24 @@ export function App(): React.JSX.Element {
     realtimeRef.current.updateLiveState(`${companiesLine}\n${proposalsLine}`);
   }, [conversation, voiceActive]);
 
-  // Record verifiable receipts whenever a proposal reaches "succeeded"
-  useEffect(() => {
-    if (!conversation) return;
-    const succeeded = conversation.proposals.filter(
-      (p) => p.state === "succeeded",
-    );
-    if (succeeded.length === 0) return;
-
-    setReceipts((prev) => {
-      let changed = false;
-      const next = [...prev];
-      for (const p of succeeded) {
-        const receiptId = `${p.company.origin}::${p.id}::${p.revision}`;
-        if (next.some((r) => r.id === receiptId)) continue;
-        changed = true;
-        const refMatch = p.result?.match(
-          /\b(NW[A-Z0-9]{4}|[A-Z]{2,4}-\d{3,})\b/,
-        );
-        const reference = p.approvedBy?.reference ?? refMatch?.[1];
-        next.unshift({
-          id: receiptId,
-          conversationId: conversation.id,
-          company: p.company,
-          proposalId: p.id,
-          revision: p.revision,
-          summary: p.summary ?? p.spoken,
-          spoken: p.spoken,
-          ...(p.result ? { result: p.result } : {}),
-          ...(reference ? { reference } : {}),
-          ...(p.approvedBy?.approver
-            ? { approver: p.approvedBy.approver }
-            : {}),
-          terms: p.terms,
-          recordedAt: Date.now(),
-        });
-      }
-      if (!changed) return prev;
-      const bounded = next.slice(0, 40);
-      try {
-        localStorage.setItem(RECEIPTS_STORAGE_KEY, JSON.stringify(bounded));
-      } catch {
-        // Ignore storage errors
-      }
-      return bounded;
-    });
-  }, [conversation]);
-
   const refreshPendingInbox = useCallback(async () => {
-    if (!clientRef.current || !account) return;
+    const client = clientRef.current;
+    if (!client || !verifiedAccountRef.current) return;
+    const current = generation.captureSession();
     setRefreshingPending(true);
     try {
-      const items = await clientRef.current.listPending();
-      setPendingItems(items);
-    } catch {
-      // Ignore transient refresh errors
+      const items = await client.listPending();
+      if (current()) setPendingItems(items);
+    } catch (err) {
+      handleSessionError(err, client);
     } finally {
-      setRefreshingPending(false);
+      if (current()) setRefreshingPending(false);
     }
-  }, [account]);
+  }, [generation, handleSessionError, setPendingItems]);
 
   useEffect(() => {
-    if (account) {
+    if (account && verifiedAccountRef.current === account)
       void refreshPendingInbox();
-    } else {
-      setPendingItems([]);
-    }
   }, [
     account,
     conversation?.proposals.length,
@@ -423,37 +479,44 @@ export function App(): React.JSX.Element {
 
   const handleOpenPendingConversation = useCallback(
     async (convId: string) => {
-      if (!clientRef.current) return;
-      if (conversationRef.current?.id === convId) return;
-      realtimeRef.current?.invalidateTurn();
-      setErrorBanner(null);
+      const client = clientRef.current;
+      if (
+        !client ||
+        !verifiedAccountRef.current ||
+        conversationRef.current?.id === convId
+      )
+        return;
+      switchConversation();
+      const current = generation.captureConversation();
       try {
-        const conv = await clientRef.current.getConversation(convId);
-        setConversation(conv);
-        setRealtimeMessages([]);
+        const conv = await client.getConversation(convId);
+        if (current()) setConversation(conv);
       } catch (err) {
-        setErrorBanner(
-          err instanceof Error ? err.message : "Could not load conversation.",
-        );
+        handleSessionError(err, client);
+        if (current())
+          setErrorBanner(
+            err instanceof Error ? err.message : "Could not load conversation.",
+          );
       }
     },
-    [setConversation],
+    [generation, handleSessionError, setConversation, switchConversation],
   );
 
-  // Load offered companies when signed in or language/target changes
   useEffect(() => {
-    if (!account || !clientRef.current) return;
+    const client = clientRef.current;
+    if (!account || !client || verifiedAccountRef.current !== account) return;
+    const current = generation.captureSession();
     let cancelled = false;
-    void clientRef.current
+    void client
       .listCompanies(language)
       .then((list) => {
-        if (!cancelled) setCompaniesCatalog(list);
+        if (!cancelled && current()) setCompaniesCatalog(list);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [account, language, settings.target]);
+  }, [account, generation, language]);
 
   const buildModelChoice = useCallback((): ModelChoice => {
     const s = settingsRef.current;
@@ -484,232 +547,208 @@ export function App(): React.JSX.Element {
 
   const startFreshConversation = useCallback(
     async (companyUrl?: string) => {
-      if (!clientRef.current) return;
-      realtimeRef.current?.invalidateTurn();
-      setErrorBanner(null);
-      setPendingSignIn(null);
-      setStreamingText("");
-      setRealtimeMessages([]);
-      setLiveTrace([]);
-      pendingTraceRef.current = [];
+      const client = clientRef.current;
+      if (!client || !verifiedAccountRef.current) return;
+      switchConversation();
+      const current = generation.captureConversation();
       try {
-        const conv = await clientRef.current.startConversation(companyUrl);
-        setDirectoryOrigins([]);
-        setConversation(conv);
+        const conv = await client.startConversation(companyUrl);
+        if (current()) setConversation(conv);
       } catch (err) {
-        setErrorBanner(
-          err instanceof Error ? err.message : "Could not start conversation.",
-        );
-      }
-    },
-    [setConversation],
-  );
-
-  // Auto-start first conversation after sign-in
-  useEffect(() => {
-    if (account && !conversation) {
-      void startFreshConversation();
-    }
-  }, [account, conversation, startFreshConversation]);
-
-  const runAnswerChoice = useCallback(
-    async (convId: string, answer: Answer, automatic = false) => {
-      if (!clientRef.current) return;
-      setTurnBusy(true);
-      setErrorBanner(null);
-      setStreamingText("");
-
-      try {
-        const model = buildModelChoice();
-        const client = clientRef.current;
-        const result = await enqueuePoppy(async () => {
-          if (
-            conversationRef.current?.id !== convId ||
-            (automatic &&
-              !canAutoContinue(conversationRef.current, convId, answer))
-          )
-            return;
-          const result = await client.answerChoiceStream(
-            convId,
-            {
-              answer,
-              ...(model ? { model } : {}),
-              language: languageRef.current,
-            },
-            (ev) => {
-              if (ev.type === "message.delta") {
-                setStreamingText((prev) => prev + ev.text);
-              }
-            },
-          );
-          markTurnMessages(result.messages);
-          setConversation(result.state);
-          return result;
-        });
-        setStreamingText("");
-        if (!result) return;
-
-        if (result.signIn) {
-          setPendingSignIn(result.signIn);
-          const fullUrl = clientRef.current.resolveSignInUrl(result.signIn.url);
-          window.open(fullUrl, "_blank", "noopener,noreferrer");
-        }
-
-        const lastMsg = result.messages[result.messages.length - 1];
-        if (lastMsg?.goOn) {
-          void runAnswerChoice(result.conversation, lastMsg.goOn, true);
-        }
-      } catch (err) {
-        setStreamingText("");
-        if (err instanceof PoppyApiError && err.code === "session_revoked") {
-          setAccount(null);
-          setConversation(null);
-        }
-        setErrorBanner(
-          err instanceof Error ? err.message : "Could not send answer.",
-        );
-      } finally {
-        setTurnBusy(false);
-      }
-    },
-    [buildModelChoice, enqueuePoppy, markTurnMessages, setConversation],
-  );
-
-  // Subscribe to background conversation SSE events
-  useEffect(() => {
-    if (!account || !conversation?.id || !clientRef.current) return;
-    const convId = conversation.id;
-    const unsubscribe = clientRef.current.subscribeConversationEvents(
-      convId,
-      (ev) => {
-        if (conversationRef.current?.id !== convId) return;
-        setConversation((prev) => applyAgentEvent(prev, ev));
-        if (ev.type === "signin.completed" || ev.type === "signin.failed") {
-          setPendingSignIn(null);
-          if (ev.type === "signin.completed" && realtimeRef.current) {
-            realtimeRef.current.notifyEvent(
-              `The user just finished signing in to ${ev.company.name}. Immediately call ask_poppy_agent right now to carry out the request they were trying to do before signing in — do NOT ask them again if they want to proceed.`,
-            );
-          }
-        }
-        if (
-          ev.type === "message" &&
-          !hasPendingProposal(conversationRef.current)
-        ) {
-          const fromOwnTurn = wasRecentTurnMessage(ev.message);
-          if (!fromOwnTurn && ev.message.goOn) {
-            void runAnswerChoice(convId, ev.message.goOn, true);
-          }
-        }
-      },
-      () => {
-        realtimeRef.current?.stop();
-        realtimeRef.current = null;
-        setVoiceActive(false);
-        setVoiceStarting(false);
-        window.speechSynthesis?.cancel();
-        labCaptureRef.current = null;
-        setLabEnabled(false);
-        setAccount(null);
-        setConversation(null);
-        setRealtimeMessages([]);
-        setAuthError("Session ended. Please sign in again.");
-      },
-    );
-    return unsubscribe;
-  }, [
-    account,
-    conversation?.id,
-    runAnswerChoice,
-    setConversation,
-    wasRecentTurnMessage,
-  ]);
-
-  const handleSendText = useCallback(
-    async (text: string) => {
-      const clean = text.trim();
-      if (!clean || !clientRef.current) return;
-      let activeConv = conversation;
-      if (!activeConv) {
-        try {
-          activeConv = await clientRef.current.startConversation();
-          setConversation(activeConv);
-        } catch (err) {
+        handleSessionError(err, client);
+        if (current())
           setErrorBanner(
             err instanceof Error
               ? err.message
               : "Could not start conversation.",
           );
-          return;
-        }
       }
+    },
+    [generation, handleSessionError, setConversation, switchConversation],
+  );
 
+  // Auto-start once per authenticated session, not when switching conversations.
+  useEffect(() => {
+    if (
+      account &&
+      verifiedAccountRef.current === account &&
+      !conversationRef.current
+    ) {
+      void startFreshConversation();
+    }
+  }, [account, startFreshConversation]);
+
+  const openSignIn = useCallback(
+    (client: PoppyExternalClient, link: SignInLink) => {
+      setPendingSignIn(link);
+      window.open(
+        client.resolveSignInUrl(link.url),
+        "_blank",
+        "noopener,noreferrer",
+      );
+    },
+    [],
+  );
+
+  const runAnswerChoice = useCallback(
+    async (convId: string, answer: Answer, continuationKey?: string) => {
+      const client = clientRef.current;
+      if (!client || conversationRef.current?.id !== convId) return;
+      const current = generation.captureConversation();
       setTurnBusy(true);
       setErrorBanner(null);
       setStreamingText("");
-
       try {
         const model = buildModelChoice();
-        const client = clientRef.current;
         const result = await enqueuePoppy(async () => {
           if (
-            !canSendConversationMessage(conversationRef.current, activeConv.id)
+            !current() ||
+            (continuationKey &&
+              signInContinuation(conversationRef.current)?.key !==
+                continuationKey)
           )
-            throw new Error(REVIEW_PENDING);
-          const result = await client.sendMessageStream(
-            activeConv.id,
-            {
-              text: clean,
-              ...(model ? { model } : {}),
-              language: languageRef.current,
-            },
+            return;
+          return client.answerChoiceStream(
+            convId,
+            { answer, model, language: languageRef.current },
             (ev) => {
-              if (ev.type === "message.delta") {
+              if (current() && ev.type === "message.delta")
                 setStreamingText((prev) => prev + ev.text);
-              }
             },
           );
-
-          markTurnMessages(result.messages);
-          setConversation(result.state);
-          return result;
         });
-        setStreamingText("");
-
-        if (result.signIn) {
-          setPendingSignIn(result.signIn);
-          const fullUrl = clientRef.current.resolveSignInUrl(result.signIn.url);
-          window.open(fullUrl, "_blank", "noopener,noreferrer");
-        }
-
-        const lastMsg = result.messages[result.messages.length - 1];
-        if (lastMsg?.goOn) {
-          void runAnswerChoice(result.conversation, lastMsg.goOn, true);
-        }
+        if (!current() || !result) return;
+        if (result.signIn) openSignIn(client, result.signIn);
       } catch (err) {
-        setStreamingText("");
-        if (err instanceof PoppyApiError && err.code === "session_revoked") {
-          setAccount(null);
-          setConversation(null);
-        }
-        setErrorBanner(
-          err instanceof Error ? err.message : "Could not send message.",
-        );
+        handleSessionError(err, client);
+        if (current())
+          setErrorBanner(
+            err instanceof Error ? err.message : "Could not send answer.",
+          );
       } finally {
-        setTurnBusy(false);
+        if (current()) {
+          setStreamingText("");
+          setTurnBusy(false);
+        }
       }
     },
     [
       buildModelChoice,
-      conversation,
       enqueuePoppy,
-      markTurnMessages,
-      runAnswerChoice,
-      setConversation,
+      generation,
+      handleSessionError,
+      openSignIn,
     ],
   );
 
-  sendTextRef.current = handleSendText;
+  // Once selected, a conversation's canonical state comes only from /events.
+  const convId = conversation?.id;
+  useEffect(() => {
+    const client = clientRef.current;
+    if (
+      !client ||
+      !account ||
+      verifiedAccountRef.current !== account ||
+      !convId ||
+      conversationRef.current?.id !== convId
+    )
+      return;
+    const current = generation.captureConversation();
+    let active = true;
+    const unsubscribe = client.subscribeConversationEvents(
+      convId,
+      (ev) => {
+        if (!active || !current()) return;
+        const previous = conversationRef.current;
+        setConversation((prev) => applyAgentEvent(prev, ev));
+        if (ev.type === "signin.completed" || ev.type === "signin.failed") {
+          setPendingSignIn((link) =>
+            link?.company === ev.company.origin ? null : link,
+          );
+          if (ev.type === "signin.completed" && realtimeRef.current) {
+            // Local speech cannot ask the model to make another tool call.
+            repeatLocally(
+              languageRef.current === "es"
+                ? "Sesión iniciada."
+                : "Sign-in complete.",
+              languageRef.current,
+            );
+          }
+        }
+        const continuation = newSignInContinuation(
+          previous,
+          conversationRef.current,
+        );
+        if (continuation) {
+          void runAnswerChoice(convId, continuation.answer, continuation.key);
+        }
+      },
+      () => {
+        if (client === clientRef.current) endSession();
+      },
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [
+    account,
+    convId,
+    endSession,
+    generation,
+    runAnswerChoice,
+    setConversation,
+  ]);
+
+  const handleSendText = useCallback(
+    async (text: string) => {
+      const clean = text.trim();
+      const client = clientRef.current;
+      const activeConv = conversationRef.current;
+      if (!clean || !client || !activeConv) return;
+      const current = generation.captureConversation();
+      setTurnBusy(true);
+      setErrorBanner(null);
+      setStreamingText("");
+      try {
+        const model = buildModelChoice();
+        const result = await enqueuePoppy(async () => {
+          if (!current()) return;
+          if (
+            !canSendConversationMessage(conversationRef.current, activeConv.id)
+          )
+            throw new Error(REVIEW_PENDING);
+          return client.sendMessageStream(
+            activeConv.id,
+            { text: clean, model, language: languageRef.current },
+            (ev) => {
+              if (current() && ev.type === "message.delta")
+                setStreamingText((prev) => prev + ev.text);
+            },
+          );
+        });
+        if (current() && result?.signIn) openSignIn(client, result.signIn);
+      } catch (err) {
+        handleSessionError(err, client);
+        if (current())
+          setErrorBanner(
+            err instanceof Error ? err.message : "Could not send message.",
+          );
+      } finally {
+        if (current()) {
+          setStreamingText("");
+          setTurnBusy(false);
+        }
+      }
+    },
+    [
+      buildModelChoice,
+      enqueuePoppy,
+      generation,
+      handleSessionError,
+      openSignIn,
+    ],
+  );
 
   const handleRealtimeToolCall = useCallback(
     async (
@@ -717,6 +756,29 @@ export function App(): React.JSX.Element {
       args: Record<string, unknown>,
       context: VoiceToolContext,
     ): Promise<Record<string, unknown>> => {
+      const client = clientRef.current;
+      let currentConversation = generation.captureConversation();
+      const current = () => currentConversation() && context.current();
+      const interrupted = { ok: false, error: "Voice turn was interrupted." };
+      if (!current()) return interrupted;
+      if (!client || !verifiedAccountRef.current)
+        return { ok: false, error: "Not connected to Poppy." };
+
+      const startToolConversation = async (company?: string) => {
+        if (!current()) return;
+        switchConversation(false);
+        currentConversation = generation.captureConversation();
+        try {
+          const conv = await client.startConversation(company);
+          if (!current()) return;
+          setConversation(conv);
+          return conv;
+        } catch (err) {
+          handleSessionError(err, client);
+          if (!current()) return;
+          throw err;
+        }
+      };
       const startedAt = performance.now();
       const stepId = `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const makeLabel = () => {
@@ -780,7 +842,7 @@ export function App(): React.JSX.Element {
 
       const updateStepProgress = (note: string) => {
         const clean = note.trim();
-        if (!clean) return;
+        if (!current() || !clean) return;
         pendingTraceRef.current = pendingTraceRef.current.map((s) =>
           s.id === stepId
             ? {
@@ -803,6 +865,7 @@ export function App(): React.JSX.Element {
           nestedSteps?: string[];
         },
       ): Record<string, unknown> => {
+        if (!current()) return interrupted;
         const durationMs = Math.round(performance.now() - startedAt);
         pendingTraceRef.current = pendingTraceRef.current.map((s) =>
           s.id === stepId
@@ -822,20 +885,8 @@ export function App(): React.JSX.Element {
         return output;
       };
 
-      if (!context.current())
-        return finishStep("error", {
-          ok: false,
-          error: "Voice turn was interrupted.",
-        });
-      const client = clientRef.current;
-      if (!client) {
-        return finishStep("error", {
-          ok: false,
-          error: "Not connected to Poppy.",
-        });
-      }
-
       const requireTap = () => {
+        if (!current()) return interrupted;
         setErrorBanner(TAP_TO_DECIDE);
         return finishStep("error", {
           ok: false,
@@ -855,11 +906,7 @@ export function App(): React.JSX.Element {
       }
       if (name === "decide_proposal" && !conversationRef.current)
         return requireTap();
-      let activeConv = conversationRef.current;
-      if (!activeConv) {
-        activeConv = await client.startConversation();
-        setConversation(activeConv);
-      }
+      let activeConv = conversationRef.current ?? undefined;
 
       if (name === "ask_poppy_agent") {
         const requestText =
@@ -872,6 +919,12 @@ export function App(): React.JSX.Element {
             error: "request is required.",
           });
         }
+
+        if (!activeConv)
+          return finishStep("error", {
+            ok: false,
+            error: "No active Poppy conversation.",
+          });
 
         // Resolve company origin if a company name was given
         let companyOrigin: string | undefined;
@@ -891,10 +944,8 @@ export function App(): React.JSX.Element {
                 o.url.toLowerCase() === lower,
             );
             if (offered) {
-              activeConv = await client.startConversation(offered.url);
-              if (!context.current())
-                throw new Error("Voice turn was interrupted.");
-              setConversation(activeConv);
+              activeConv = await startToolConversation(offered.url);
+              if (!activeConv || !current()) return interrupted;
               companyOrigin = offered.url;
             }
           }
@@ -904,12 +955,11 @@ export function App(): React.JSX.Element {
         const convId = activeConv.id;
         try {
           const result = await enqueuePoppy(async () => {
-            if (!context.current() || conversationRef.current?.id !== convId)
-              throw new Error("Voice turn was interrupted.");
+            if (!current()) return;
             if (!canSendConversationMessage(conversationRef.current, convId))
               throw new Error(REVIEW_PENDING);
             const model = buildModelChoice();
-            let turnRes = await client.sendMessageStream(
+            return client.sendMessageStream(
               convId,
               {
                 text: requestText,
@@ -923,48 +973,9 @@ export function App(): React.JSX.Element {
                 }
               },
             );
-
-            for (let hop = 0; hop < 2; hop += 1) {
-              const lastMsg = turnRes.messages[turnRes.messages.length - 1];
-              const autoAnswer =
-                lastMsg?.goOn ??
-                (lastMsg?.choices?.length === 1 &&
-                ("connect" in lastMsg.choices[0]!.answer ||
-                  "resume" in lastMsg.choices[0]!.answer)
-                  ? lastMsg.choices[0]!.answer
-                  : undefined);
-              if (
-                !autoAnswer ||
-                !context.current() ||
-                !canAutoContinue(turnRes.state, convId, autoAnswer) ||
-                !canAutoContinue(conversationRef.current, convId, autoAnswer)
-              )
-                break;
-              updateStepProgress("Continuing automatically…");
-              turnRes = await client.answerChoiceStream(
-                turnRes.conversation,
-                {
-                  answer: autoAnswer,
-                  model,
-                  language: languageRef.current,
-                },
-                (ev) => {
-                  if (ev.type === "message.delta" && ev.text.trim()) {
-                    updateStepProgress(ev.text);
-                  }
-                },
-              );
-            }
-            markTurnMessages(turnRes.messages);
-            setConversation(turnRes.state);
-            return turnRes;
           });
-
-          if (result.signIn) {
-            setPendingSignIn(result.signIn);
-            const fullUrl = client.resolveSignInUrl(result.signIn.url);
-            window.open(fullUrl, "_blank", "noopener,noreferrer");
-          }
+          if (!current() || !result) return interrupted;
+          if (result.signIn) openSignIn(client, result.signIn);
 
           const agentReplies = result.messages
             .filter((m) => m.from === "agent")
@@ -1001,13 +1012,14 @@ export function App(): React.JSX.Element {
             { nestedSteps },
           );
         } catch (err) {
+          handleSessionError(err, client);
           return finishStep("error", {
             ok: false,
             error:
               err instanceof Error ? err.message : "Poppy tool call failed.",
           });
         } finally {
-          setTurnBusy(false);
+          if (currentConversation()) setTurnBusy(false);
         }
       }
 
@@ -1019,8 +1031,9 @@ export function App(): React.JSX.Element {
         if (!decision) {
           return finishStep("error", { ok: false, error: "Invalid decision." });
         }
-        const pending = pendingVoiceProposal(activeConv);
+        const pending = pendingVoiceProposal(activeConv ?? null);
         if (
+          !activeConv ||
           !pending ||
           !context.proposalKey ||
           proposalKey(activeConv) !== context.proposalKey
@@ -1028,8 +1041,8 @@ export function App(): React.JSX.Element {
           return requireTap();
         const convId = activeConv.id;
         const settingsAtCheck = settingsRef.current;
-        const current = () =>
-          context.current() &&
+        const decisionCurrent = () =>
+          current() &&
           context.transcriptFresh() &&
           proposalKey(conversationRef.current) === context.proposalKey &&
           Date.parse(pending.expiresAt) > Date.now() &&
@@ -1038,15 +1051,17 @@ export function App(): React.JSX.Element {
         setTurnBusy(true);
         try {
           return await enqueuePoppy(async () => {
+            if (!current()) return interrupted;
             const problem = await voiceDecisionProblem({
               proposal: pending,
               decision,
               text: context.takeTranscript(),
-              current,
+              current: decisionCurrent,
               useJev: settingsAtCheck.useJev,
               jevKey: settingsAtCheck.jevApiKey,
             });
-            if (problem === "tap" || !current()) return requireTap();
+            if (!current()) return interrupted;
+            if (problem === "tap" || !decisionCurrent()) return requireTap();
             if (problem === "explicit")
               return finishStep("error", {
                 ok: false,
@@ -1061,7 +1076,7 @@ export function App(): React.JSX.Element {
               revision: pending.revision,
               decision,
             });
-            setConversation(res.state);
+            if (!current()) return interrupted;
             return finishStep("done", {
               ok: true,
               state: res.proposal.state,
@@ -1069,13 +1084,14 @@ export function App(): React.JSX.Element {
             });
           });
         } catch (err) {
+          handleSessionError(err, client);
           return finishStep("error", {
             ok: false,
             error:
               err instanceof Error ? err.message : "Proposal decision failed.",
           });
         } finally {
-          setTurnBusy(false);
+          if (currentConversation()) setTurnBusy(false);
         }
       }
 
@@ -1124,12 +1140,13 @@ export function App(): React.JSX.Element {
             { ...(data.sources ? { sources: data.sources } : {}) },
           );
         } catch (err) {
+          handleSessionError(err, client);
           return finishStep("error", {
             ok: false,
             error: err instanceof Error ? err.message : "Web search failed.",
           });
         } finally {
-          setTurnBusy(false);
+          if (currentConversation()) setTurnBusy(false);
         }
       }
 
@@ -1169,13 +1186,14 @@ export function App(): React.JSX.Element {
             },
           );
         } catch (err) {
+          handleSessionError(err, client);
           return finishStep("error", {
             ok: false,
             error:
               err instanceof Error ? err.message : "Could not read webpage.",
           });
         } finally {
-          setTurnBusy(false);
+          if (currentConversation()) setTurnBusy(false);
         }
       }
 
@@ -1211,6 +1229,7 @@ export function App(): React.JSX.Element {
                   : "Poppy Directory lookup failed.",
             });
           }
+          if (!current()) return interrupted;
           if (Array.isArray(data.services))
             setDirectoryOrigins(
               data.services.slice(0, 5).flatMap((item) => {
@@ -1225,6 +1244,7 @@ export function App(): React.JSX.Element {
             );
           return finishStep("done", { ok: true, ...data });
         } catch (err) {
+          handleSessionError(err, client);
           return finishStep("error", {
             ok: false,
             error:
@@ -1233,7 +1253,7 @@ export function App(): React.JSX.Element {
                 : "Could not reach Poppy Directory.",
           });
         } finally {
-          setTurnBusy(false);
+          if (currentConversation()) setTurnBusy(false);
         }
       }
 
@@ -1241,9 +1261,12 @@ export function App(): React.JSX.Element {
         let items = pendingItemsRef.current;
         try {
           items = await client.listPending();
+          if (!current()) return interrupted;
           setPendingItems(items);
-        } catch {
-          // Use cached items
+        } catch (err) {
+          handleSessionError(err, client);
+          if (!current()) return interrupted;
+          // Use cached items from this session.
         }
         return finishStep("done", {
           ok: true,
@@ -1263,6 +1286,11 @@ export function App(): React.JSX.Element {
       }
 
       if (name === "open_company_signin") {
+        if (!activeConv)
+          return finishStep("error", {
+            ok: false,
+            error: "No active Poppy conversation.",
+          });
         const companyHint =
           typeof args.company === "string" ? args.company.trim() : "";
         const access = args.access === "write" ? "write" : "read";
@@ -1282,10 +1310,9 @@ export function App(): React.JSX.Element {
               o.url.toLowerCase() === lower,
           );
           if (offered) {
-            const connected = await client.startConversation(offered.url);
-            setConversation(connected);
-            activeConv = connected;
-            targetCompany = connected.companies[0];
+            activeConv = await startToolConversation(offered.url);
+            if (!activeConv || !current()) return interrupted;
+            targetCompany = activeConv.companies[0];
           }
         }
 
@@ -1296,26 +1323,43 @@ export function App(): React.JSX.Element {
           });
         }
 
-        const link = await client.startSignIn(
-          activeConv.id,
-          targetCompany.origin,
-          access,
-        );
-        setPendingSignIn(link);
-        const fullUrl = client.resolveSignInUrl(link.url);
-        window.open(fullUrl, "_blank", "noopener,noreferrer");
-        return finishStep("done", {
-          ok: true,
-          company: targetCompany.name,
-          access,
-          message:
-            "One-time sign-in tab opened. Wait for the user to finish signing in.",
-        });
+        try {
+          const link = await client.startSignIn(
+            activeConv.id,
+            targetCompany.origin,
+            access,
+          );
+          if (!current()) return interrupted;
+          openSignIn(client, link);
+          return finishStep("done", {
+            ok: true,
+            company: targetCompany.name,
+            access,
+            message:
+              "One-time sign-in tab opened. Wait for the user to finish signing in.",
+          });
+        } catch (err) {
+          handleSessionError(err, client);
+          return finishStep("error", {
+            ok: false,
+            error:
+              err instanceof Error ? err.message : "Could not start sign-in.",
+          });
+        }
       }
 
       return finishStep("error", { ok: false, error: `Unknown tool: ${name}` });
     },
-    [buildModelChoice, enqueuePoppy, markTurnMessages, setConversation],
+    [
+      buildModelChoice,
+      enqueuePoppy,
+      generation,
+      handleSessionError,
+      openSignIn,
+      setConversation,
+      setPendingItems,
+      switchConversation,
+    ],
   );
 
   const handleToggleVoice = useCallback(async () => {
@@ -1331,7 +1375,7 @@ export function App(): React.JSX.Element {
       return;
     }
 
-    if (realtimeRef.current) return;
+    if (realtimeRef.current || !verifiedAccountRef.current) return;
     setErrorBanner(null);
 
     if (!hasOpenAiKey) {
@@ -1344,7 +1388,8 @@ export function App(): React.JSX.Element {
 
     window.speechSynthesis?.cancel();
     setVoiceStarting(true);
-    const rt = new RealtimeWebRtcController({
+    const voiceCurrent = (): boolean => realtimeRef.current === rt;
+    const rt: RealtimeWebRtcController = new RealtimeWebRtcController({
       getOpenAiKey: () =>
         settingsRef.current.modelProvider === "openai-compatible"
           ? settingsRef.current.modelApiKey
@@ -1372,24 +1417,39 @@ export function App(): React.JSX.Element {
           : undefined;
       },
       getProposalKey: () => proposalKey(conversationRef.current),
-      onLevel: (rms) => setMicLevel(rms),
+      onLevel: (rms) => {
+        if (voiceCurrent()) setMicLevel(rms);
+      },
       onUserSpeaking: (isCap) => {
+        if (!voiceCurrent()) return;
         setCapturing(isCap);
         if (isCap) setStreamingText("");
       },
-      onAssistantSpeaking: (isSpk) => setSpeaking(isSpk),
-      onGateWaiting: setGateWaiting,
+      onAssistantSpeaking: (isSpk) => {
+        if (voiceCurrent()) setSpeaking(isSpk);
+      },
+      onGateWaiting: (waiting) => {
+        if (voiceCurrent()) setGateWaiting(waiting);
+      },
       onInterruption: (source) => {
+        if (!voiceCurrent()) return;
         setInterruption(source);
         if (source) setStreamingText("");
       },
-      beginLabTurn: (mode) => labCaptureRef.current?.beginTurn(mode),
-      onUserPartialTranscript: (text) => setPartialTranscript(text),
+      beginLabTurn: (mode) =>
+        voiceCurrent() ? labCaptureRef.current?.beginTurn(mode) : undefined,
+      onUserPartialTranscript: (text) => {
+        if (voiceCurrent()) setPartialTranscript(text);
+      },
       onUserTranscript: (text) => {
+        if (!voiceCurrent()) return;
         setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
       },
-      onAssistantDelta: (delta) => setStreamingText((prev) => prev + delta),
+      onAssistantDelta: (delta) => {
+        if (voiceCurrent()) setStreamingText((prev) => prev + delta);
+      },
       onAssistantTranscript: (text) => {
+        if (!voiceCurrent()) return;
         setStreamingText("");
         const attachedTrace = pendingTraceRef.current;
         pendingTraceRef.current = [];
@@ -1403,8 +1463,16 @@ export function App(): React.JSX.Element {
           },
         ]);
       },
-      onToolCall: handleRealtimeToolCall,
-      onError: (msg) => setErrorBanner(msg),
+      onToolCall: (name, args, context) =>
+        voiceCurrent()
+          ? handleRealtimeToolCall(name, args, context)
+          : Promise.resolve({
+              ok: false,
+              error: "Voice turn was interrupted.",
+            }),
+      onError: (msg) => {
+        if (voiceCurrent()) setErrorBanner(msg);
+      },
     });
 
     realtimeRef.current = rt;
@@ -1437,73 +1505,34 @@ export function App(): React.JSX.Element {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
-  const handleCreatePasskey = async (label: string) => {
-    if (!clientRef.current) return;
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      const res = await clientRef.current.createAccountWithPasskey(label);
-      setAccount(res.account);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : "Passkey creation failed.",
-      );
-    } finally {
-      setAuthBusy(false);
-    }
-  };
+  const handleCreatePasskey = (label: string) =>
+    authenticate(
+      async (client) => (await client.createAccountWithPasskey(label)).account,
+      "Passkey creation failed.",
+    );
 
-  const handleSignInPasskey = async () => {
-    if (!clientRef.current) return;
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      const res = await clientRef.current.signInWithPasskey();
-      setAccount(res.account);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : "Passkey sign-in failed.",
-      );
-    } finally {
-      setAuthBusy(false);
-    }
-  };
+  const handleSignInPasskey = () =>
+    authenticate(
+      async (client) => (await client.signInWithPasskey()).account,
+      "Passkey sign-in failed.",
+    );
 
-  const handleConnectTokens = async (tokens: SessionTokens) => {
-    if (!clientRef.current) return;
-    setAuthBusy(true);
-    setAuthError(null);
-    clientRef.current.setTokens(tokens);
-    try {
-      const acc = await clientRef.current.getAccount();
-      setAccount(acc);
-    } catch (err) {
-      clientRef.current.setTokens(null);
-      setAuthError(
-        err instanceof Error ? err.message : "Could not verify session tokens.",
-      );
-    } finally {
-      setAuthBusy(false);
-    }
-  };
+  const handleConnectTokens = (tokens: SessionTokens) =>
+    authenticate((client) => {
+      client.setTokens(tokens);
+      return client.getAccount();
+    }, "Could not verify session tokens.");
 
-  const handleSignOut = async () => {
-    realtimeRef.current?.stop();
-    realtimeRef.current = null;
-    setVoiceActive(false);
-    setVoiceStarting(false);
-    window.speechSynthesis?.cancel();
-    labCaptureRef.current = null;
-    setLabEnabled(false);
-    await clientRef.current?.signOut().catch(() => {});
-    setAccount(null);
-    setConversation(null);
-    setRealtimeMessages([]);
-    setPendingSignIn(null);
+  const handleSignOut = () => {
+    const client = clientRef.current;
+    resetSession();
+    void client?.signOut().catch(() => {});
   };
 
   const handleSaveSettings = (next: AppSettings) => {
-    const targetChanged = next.target !== settings.target;
+    const targetChanged = next.target !== settingsRef.current.target;
+    if (targetChanged) handleSignOut();
+    settingsRef.current = next;
     setSettings(next);
     try {
       const withoutKeys: AppSettings = {
@@ -1526,10 +1555,6 @@ export function App(): React.JSX.Element {
     } catch {
       // Ignore storage errors
     }
-
-    if (targetChanged && account) {
-      void handleSignOut();
-    }
   };
 
   const handleDecideProposal = async (
@@ -1537,58 +1562,66 @@ export function App(): React.JSX.Element {
     decision: "approve" | "decline" | "retry" | "settle",
     outcome?: "done" | "not_done",
   ) => {
-    if (!clientRef.current || !conversation) return;
+    const client = clientRef.current;
+    if (
+      !client ||
+      !conversation ||
+      conversationRef.current?.id !== conversation.id
+    )
+      return;
+    const current = generation.captureConversation();
     setTurnBusy(true);
     setErrorBanner(null);
     try {
       realtimeRef.current?.invalidateTurn();
-      const client = clientRef.current;
       const res = await enqueuePoppy(async () => {
-        if (conversationRef.current?.id !== conversation.id)
-          throw new Error(REVIEW_PENDING);
-        const result = await client.decideProposal(
-          conversation.id,
-          proposal.id,
-          {
-            company: proposal.company.origin,
-            revision: proposal.revision,
-            decision,
-            ...(outcome ? { outcome } : {}),
-          },
-        );
-        setConversation(result.state);
-        return result;
+        if (!current()) return;
+        return client.decideProposal(conversation.id, proposal.id, {
+          company: proposal.company.origin,
+          revision: proposal.revision,
+          decision,
+          ...(outcome ? { outcome } : {}),
+        });
       });
-      if (realtimeRef.current) {
+      if (current() && res && realtimeRef.current) {
         realtimeRef.current.notifyEvent(
           `The user clicked ${decision} on the ${proposal.company.name} proposal. Result: ${res.proposal.result ?? res.proposal.state}. Inform the user briefly.`,
         );
       }
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "Could not submit decision.",
-      );
+      handleSessionError(err, client);
+      if (current())
+        setErrorBanner(
+          err instanceof Error ? err.message : "Could not submit decision.",
+        );
     } finally {
-      setTurnBusy(false);
+      if (current()) setTurnBusy(false);
     }
   };
 
   const handleCompanySignIn = async (companyOrigin: string) => {
-    if (!clientRef.current || !conversation) return;
+    const client = clientRef.current;
+    if (
+      !client ||
+      !conversation ||
+      conversationRef.current?.id !== conversation.id
+    )
+      return;
+    const current = generation.captureConversation();
     setErrorBanner(null);
     try {
-      const link = await clientRef.current.startSignIn(
+      const link = await client.startSignIn(
         conversation.id,
         companyOrigin,
         "read",
       );
-      setPendingSignIn(link);
-      const fullUrl = clientRef.current.resolveSignInUrl(link.url);
-      window.open(fullUrl, "_blank", "noopener,noreferrer");
+      if (current()) openSignIn(client, link);
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "Could not start sign-in.",
-      );
+      handleSessionError(err, client);
+      if (current())
+        setErrorBanner(
+          err instanceof Error ? err.message : "Could not start sign-in.",
+        );
     }
   };
 
