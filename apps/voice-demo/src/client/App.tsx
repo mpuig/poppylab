@@ -58,6 +58,7 @@ import {
   signInContinuation,
 } from "./lib/signin-continuation.ts";
 import { AppGeneration } from "./lib/app-generation.ts";
+import { affectsPendingInbox, PendingInbox } from "./lib/pending-inbox.ts";
 import {
   accountReceiptKey,
   loadAccountReceipts,
@@ -185,8 +186,10 @@ export function App(): React.JSX.Element {
   );
   const [conversation, setConversationState] =
     useState<ConversationState | null>(null);
-  const [pendingItems, setPendingItemsState] = useState<PendingItem[]>([]);
+  const [pendingItems, setPendingItems] = useState<PendingItem[]>([]);
   const [refreshingPending, setRefreshingPending] = useState(false);
+  const [pendingRefreshFailed, setPendingRefreshFailed] = useState(false);
+  const [pendingInbox] = useState(() => new PendingInbox());
   const [receipts, setReceiptsState] = useState<ActionReceipt[]>([]);
   const [realtimeMessages, setRealtimeMessages] = useState<AgentMessage[]>([]);
   const [liveTrace, setLiveTrace] = useState<ToolTraceStep[]>([]);
@@ -284,11 +287,6 @@ export function App(): React.JSX.Element {
     },
     [enqueuePoppy, generation, setConversation],
   );
-  const pendingItemsRef = useRef<PendingItem[]>([]);
-  const setPendingItems = useCallback((items: PendingItem[]) => {
-    pendingItemsRef.current = items;
-    setPendingItemsState(items);
-  }, []);
   const companiesCatalogRef = useRef<OfferedCompany[]>([]);
   companiesCatalogRef.current = companiesCatalog;
 
@@ -336,11 +334,13 @@ export function App(): React.JSX.Element {
     setAuthBusy(false);
     setAuthError(null);
     setReceipts([]);
+    pendingInbox.reset();
     setPendingItems([]);
     setRefreshingPending(false);
+    setPendingRefreshFailed(false);
     companiesCatalogRef.current = [];
     setCompaniesCatalog([]);
-  }, [generation, setPendingItems, setReceipts, switchConversation]);
+  }, [generation, pendingInbox, setReceipts, switchConversation]);
 
   const endSession = useCallback(() => {
     resetSession();
@@ -470,30 +470,34 @@ export function App(): React.JSX.Element {
     realtimeRef.current.updateLiveState(`${companiesLine}\n${proposalsLine}`);
   }, [conversation, voiceActive]);
 
-  const refreshPendingInbox = useCallback(async () => {
-    const client = clientRef.current;
-    if (!client || !verifiedAccountRef.current) return;
-    const current = generation.captureSession();
-    setRefreshingPending(true);
-    try {
-      const items = await client.listPending();
-      if (current()) setPendingItems(items);
-    } catch (err) {
-      handleSessionError(err, client);
-    } finally {
-      if (current()) setRefreshingPending(false);
-    }
-  }, [generation, handleSessionError, setPendingItems]);
+  const refreshPendingInbox = useCallback(
+    (defer = false) => {
+      const client = clientRef.current;
+      if (!client || !verifiedAccountRef.current) return;
+      const current = generation.captureSession();
+      setRefreshingPending(true);
+      const read = {
+        load: async () => (current() ? client.listPending() : undefined),
+        publish: (items: PendingItem[] | undefined) => {
+          if (!current()) return;
+          setPendingItems(items ?? []);
+          setPendingRefreshFailed(items === undefined);
+          setRefreshingPending(false);
+        },
+        onError: (err: unknown) => {
+          if (current()) handleSessionError(err, client);
+        },
+      };
+      if (defer) pendingInbox.invalidate(read);
+      else return pendingInbox.refresh(read);
+    },
+    [generation, handleSessionError, pendingInbox],
+  );
 
   useEffect(() => {
     if (account && verifiedAccountRef.current === account)
       void refreshPendingInbox();
-  }, [
-    account,
-    conversation?.proposals.length,
-    conversation?.companies.length,
-    refreshPendingInbox,
-  ]);
+  }, [account, refreshPendingInbox]);
 
   const handleOpenPendingConversation = useCallback(
     async (convId: string) => {
@@ -673,6 +677,7 @@ export function App(): React.JSX.Element {
         if (!active || !current()) return;
         const previous = conversationRef.current;
         setConversation((prev) => applyAgentEvent(prev, ev));
+        if (affectsPendingInbox(ev)) void refreshPendingInbox(true);
         if (ev.type === "signin.completed" || ev.type === "signin.failed") {
           setPendingSignIn((link) =>
             link?.company === ev.company.origin ? null : link,
@@ -708,6 +713,7 @@ export function App(): React.JSX.Element {
     convId,
     endSession,
     generation,
+    refreshPendingInbox,
     runAnswerChoice,
     setConversation,
   ]);
@@ -1264,16 +1270,20 @@ export function App(): React.JSX.Element {
       }
 
       if (name === "get_inbox_and_receipts") {
-        let items = pendingItemsRef.current;
-        try {
-          items = await client.listPending();
-          if (!current()) return interrupted;
-          setPendingItems(items);
-        } catch (err) {
-          handleSessionError(err, client);
-          if (!current()) return interrupted;
-          // Use cached items from this session.
-        }
+        const items = await refreshPendingInbox();
+        if (!current()) return interrupted;
+        const recentReceipts = receiptsRef.current.slice(0, 10).map((r) => ({
+          company: r.company.name,
+          summary: r.result || r.summary,
+          reference: r.reference,
+          recordedAt: new Date(r.recordedAt).toISOString(),
+        }));
+        if (!items)
+          return finishStep("error", {
+            ok: false,
+            error: "Could not refresh the pending inbox.",
+            receipts: recentReceipts,
+          });
         return finishStep("done", {
           ok: true,
           pending: items.map((i) => ({
@@ -1282,12 +1292,7 @@ export function App(): React.JSX.Element {
             text: i.text,
             expiresAt: i.expiresAt,
           })),
-          receipts: receiptsRef.current.slice(0, 10).map((r) => ({
-            company: r.company.name,
-            summary: r.result || r.summary,
-            reference: r.reference,
-            recordedAt: new Date(r.recordedAt).toISOString(),
-          })),
+          receipts: recentReceipts,
         });
       }
 
@@ -1363,8 +1368,8 @@ export function App(): React.JSX.Element {
       generation,
       handleSessionError,
       openSignIn,
+      refreshPendingInbox,
       setConversation,
-      setPendingItems,
       switchConversation,
     ],
   );
@@ -2019,6 +2024,7 @@ export function App(): React.JSX.Element {
               receipts={receipts}
               activeConversationId={conversation?.id}
               refreshing={refreshingPending}
+              pendingRefreshFailed={pendingRefreshFailed}
               onRefreshPending={() => void refreshPendingInbox()}
               onOpenConversation={(id) =>
                 void handleOpenPendingConversation(id)
