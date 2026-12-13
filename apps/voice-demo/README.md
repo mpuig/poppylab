@@ -44,3 +44,24 @@ A TypeScript full-duplex continuous-voice web app built as an **external client*
 - **Keys and data:** Both Jev checks accept the Settings TypeSafe key (BYOK) or fall back to the server's `TYPESAFE_API_KEY`. The enabled checks send finalized text, and for approval the spoken proposal summary, to TypeSafe AI through the existing Voice Demo endpoints. Keys are only stored in the browser when **Remember keys** is chosen.
 
 **Limitations:** This is a Voice Demo client policy, not a new PAP authorization layer; it does not change policies of other clients or server-side standing instructions. Client-side pending checks and revision checks do not lock another client out of the conversation. Interrupting prevents stale local dispatch but cannot undo a request already accepted by Poppy. Turn end does not predict speech boundaries before OpenAI VAD; the experiment can add a pause, and spontaneous voice notices may be skipped while a turn is active. Pronunciation, ASR punctuation, or different wording may require a tap. Event flows are tested with mocked Realtime and Jev, not live services.
+
+## Voice lab: compare VAD (A) and Jev (B)
+
+1. Open **Voice lab** under the voice controls and enable local measurement. It starts with the next Realtime speech-start event and is off by default.
+2. Start voice with experimental Jev turn end off (**VAD / A**). Try a short question, a question with a mid-sentence pause, and speaking over a reply. Also try the existing stop-speaking button while a reply is playing: it cuts playback locally and requests Realtime cancellation/clear. A status message distinguishes spoken barge-in from pressing Stop.
+3. Stop voice, enable experimental Jev turn end in Settings, and restart (**Jev / B**). Leave the separate Jev approval setting unchanged. Repeat the same prompts on the same browser and device. The Jev waiting indicator is visible while the gate is holding the turn. The export labels each turn with its running session's mode, including Jev fallback turns.
+4. Select **Download JSON** before turning measurement off. You can use one capture across both modes. Turning measurement off, reloading or signing out discards the in-memory capture. Only the last 500 observed turns are kept.
+
+The file contains exactly this v1 shape (example values):
+
+```json
+{"version":1,"turns":[{"mode":"vad","responseMs":220,"interruptionMs":37,"gateMs":null,"interrupted":true},{"mode":"jev","responseMs":430,"interruptionMs":null,"gateMs":180,"interrupted":false}]}
+```
+
+- `responseMs`: from receipt of the turn's Realtime `speech_stopped` event to receipt of the first matching `output_audio_buffer.started`. A spoken tool follow-up can supply that first output. `null` means no matching playback was observed.
+- `interrupted`: spoken barge-in or the stop-speaking control while this turn's output was playing. The flag belongs to the reply that was interrupted, not the speech that interrupted it. `interruptionMs`: from that trigger to receipt of a matching `output_audio_buffer.cleared` or `stopped` event; `null` if none was observed.
+- `gateMs`: from the start of the Jev wait (both stop and commit observed) to gate release, including fallback. It excludes any later wait for an earlier response to clear. `null` for VAD or an unreleased gate.
+
+These rounded millisecond intervals use a monotonic browser clock and Realtime events, not acoustic timestamps; they include transport and scheduling effects. Pending or superseded turns can have missing values. Keep those counts separate when comparing distributions. The export contains no audio, text, IDs, keys, or absolute times. Measurement does not upload or persist telemetry and does not change the usual OpenAI, Poppy, or optional Jev data flows.
+
+After stopping continuous voice, **Repeat locally** reads back the last finalized Iris reply using an installed on-device browser voice for the selected language, if available. It is not a replay of the original audio and cannot submit a voice turn, issue a tool call, or approve a proposal. **Stop repeat** cancels readback; restarting live voice also cancels it before opening the mic.

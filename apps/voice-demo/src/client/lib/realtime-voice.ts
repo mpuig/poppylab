@@ -1,4 +1,5 @@
 import type { Language } from "../../shared/types.ts";
+import type { VoiceLabTurn, VoiceMode } from "./voice-lab.ts";
 
 export type VoiceToolContext = {
   current: () => boolean;
@@ -20,6 +21,15 @@ type InputTurn = {
   transcriptionFailed?: boolean;
   check?: AbortController;
   timer?: ReturnType<typeof setTimeout>;
+  gateStartedAt?: number;
+  lab: VoiceLabTurn | undefined;
+};
+
+type OutputResponse = {
+  id: string;
+  lab: VoiceLabTurn | undefined;
+  stoppedAt: number | undefined;
+  interruptedAt?: number;
 };
 
 const TURN_END_BUDGET_MS = 1500;
@@ -44,6 +54,9 @@ export type RealtimeCallbacks = {
   onLevel: (rms: number) => void;
   onUserSpeaking: (speaking: boolean) => void;
   onAssistantSpeaking: (speaking: boolean) => void;
+  onGateWaiting?: (waiting: boolean) => void;
+  onInterruption?: (source: "speech" | "stop" | null) => void;
+  beginLabTurn?: (mode: VoiceMode) => VoiceLabTurn | undefined;
   onUserPartialTranscript: (text: string) => void;
   onUserTranscript: (text: string) => void;
   onAssistantDelta: (delta: string) => void;
@@ -65,6 +78,7 @@ export class RealtimeWebRtcController {
   private analyser: AnalyserNode | null = null;
   private rafId: number | null = null;
   private running = false;
+  private startup: AbortController | undefined;
   private muted = false;
   private baseInstructions = "";
   private lastStateSummary = "";
@@ -79,16 +93,26 @@ export class RealtimeWebRtcController {
   private responseTurn: InputTurn | undefined;
   private responseEpoch = 0;
   private activeResponseId: string | undefined;
+  private awaitingOutput: OutputResponse | undefined;
+  private playingOutput: OutputResponse | undefined;
+
+  get mode(): VoiceMode {
+    return this.callbacks.jevTurnEnd ? "jev" : "vad";
+  }
 
   constructor(callbacks: RealtimeCallbacks) {
     this.callbacks = callbacks;
   }
 
   async start(): Promise<void> {
-    if (this.running) return;
+    if (this.running || this.startup) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone API is not available in this browser.");
     }
+
+    const startup = new AbortController();
+    this.startup = startup;
+    const { signal } = startup;
 
     // 1. Mint ephemeral Realtime session token from our BFF
     const headers: Record<string, string> = {
@@ -100,6 +124,7 @@ export class RealtimeWebRtcController {
     const tokenRes = await fetch("/api/realtime/session", {
       method: "POST",
       headers,
+      signal,
       body: JSON.stringify({
         language: this.callbacks.getLanguage(),
         voice: this.callbacks.getVoice(),
@@ -116,6 +141,7 @@ export class RealtimeWebRtcController {
         tokenData.error ?? `Realtime session error (${tokenRes.status})`,
       );
     }
+    signal.throwIfAborted();
     this.baseInstructions = tokenData.instructions ?? "";
     this.lastStateSummary = "";
 
@@ -128,6 +154,10 @@ export class RealtimeWebRtcController {
         channelCount: 1,
       },
     });
+    if (signal.aborted) {
+      for (const track of stream.getTracks()) track.stop();
+      signal.throwIfAborted();
+    }
     this.stream = stream;
 
     // 3. Setup RMS analyser for live VoiceOrb feedback
@@ -178,6 +208,7 @@ export class RealtimeWebRtcController {
         "content-type": "application/sdp",
       },
       body: offer.sdp ?? "",
+      signal,
     });
     if (!sdpRes.ok) {
       const detail = await sdpRes.text().catch(() => "");
@@ -188,8 +219,11 @@ export class RealtimeWebRtcController {
     }
 
     const answerSdp = await sdpRes.text();
+    signal.throwIfAborted();
     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    signal.throwIfAborted();
 
+    this.startup = undefined;
     this.running = true;
     this.startLevelLoop();
   }
@@ -208,11 +242,27 @@ export class RealtimeWebRtcController {
   }
 
   interrupt(): void {
+    this.markInterruption("stop");
     this.invalidateTurn();
     this.cancelOutput();
   }
 
+  private markInterruption(source: "speech" | "stop"): void {
+    const output = this.playingOutput;
+    if (!output || output.interruptedAt !== undefined) return;
+    output.interruptedAt = performance.now();
+    if (output.lab) output.lab.interrupted = true;
+    this.callbacks.onInterruption?.(source);
+  }
+
   private cancelOutput(): void {
+    // Cut local playback immediately; a fresh response's buffer start unmutes it.
+    if (
+      this.audioEl &&
+      (this.activeResponseId || this.playingOutput || this.awaitingOutput)
+    )
+      this.audioEl.muted = true;
+    this.awaitingOutput = undefined;
     if (this.activeResponseId)
       this.send({
         type: "response.cancel",
@@ -277,10 +327,15 @@ export class RealtimeWebRtcController {
   }
 
   stop(): void {
+    this.startup?.abort();
+    this.startup = undefined;
     this.running = false;
     this.invalidateTurn();
     this.responseRequest = undefined;
     this.activeResponseId = undefined;
+    this.awaitingOutput = undefined;
+    this.playingOutput = undefined;
+    this.callbacks.onInterruption?.(null);
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -354,6 +409,7 @@ export class RealtimeWebRtcController {
   }
 
   private clearTurnCheck(turn: InputTurn): void {
+    if (turn.timer !== undefined) this.callbacks.onGateWaiting?.(false);
     clearTimeout(turn.timer);
     delete turn.timer;
     turn.check?.abort();
@@ -361,7 +417,9 @@ export class RealtimeWebRtcController {
   }
 
   private releaseTurn(turn: InputTurn): void {
-    if (this.turn !== turn || turn.responded) return;
+    if (this.turn !== turn || turn.ready || turn.responded) return;
+    if (turn.lab && turn.gateStartedAt !== undefined)
+      turn.lab.gateMs = Math.round(performance.now() - turn.gateStartedAt);
     this.clearTurnCheck(turn);
     turn.ready = true;
     this.flushReadyTurn();
@@ -396,7 +454,9 @@ export class RealtimeWebRtcController {
       turn.timer
     )
       return;
+    turn.gateStartedAt = performance.now();
     turn.timer = setTimeout(() => this.releaseTurn(turn), TURN_END_BUDGET_MS);
+    this.callbacks.onGateWaiting?.(true);
     if (turn.transcriptionFailed) this.releaseTurn(turn);
     else this.checkTranscript(turn);
   }
@@ -429,6 +489,7 @@ export class RealtimeWebRtcController {
     switch (type) {
       case "input_audio_buffer.speech_started": {
         const continuing = !!this.turn && !this.turn.responded;
+        this.markInterruption("speech");
         this.invalidateTurn();
         if (this.callbacks.jevTurnEnd) this.cancelOutput();
         this.currentAssistantText = "";
@@ -441,6 +502,7 @@ export class RealtimeWebRtcController {
             stopped: false,
             committed: false,
             responded: false,
+            lab: this.callbacks.beginLabTurn?.(this.mode),
           };
         }
         this.currentUserPartial = "";
@@ -500,6 +562,7 @@ export class RealtimeWebRtcController {
         const response = ev.response as { id?: string } | undefined;
         if (!response?.id) break;
         this.activeResponseId = response.id;
+        this.awaitingOutput = undefined;
         const request = this.responseRequest;
         this.responseRequest = undefined;
         this.responseEpoch = request?.epoch ?? this.epoch;
@@ -513,15 +576,40 @@ export class RealtimeWebRtcController {
             ? this.turn
             : undefined;
         if (this.responseTurn) this.responseTurn.responded = true;
+        this.awaitingOutput = {
+          id: response.id,
+          lab: this.responseTurn?.lab,
+          stoppedAt: this.responseTurn?.stoppedAt,
+        };
         break;
       }
-      case "output_audio_buffer.started":
+      case "output_audio_buffer.started": {
+        const output = this.awaitingOutput;
+        if (!output || output.id !== ev.response_id) break;
+        this.awaitingOutput = undefined;
+        this.playingOutput = output;
+        if (output.lab?.responseMs === null && output.stoppedAt !== undefined)
+          output.lab.responseMs = Math.round(
+            performance.now() - output.stoppedAt,
+          );
+        if (this.audioEl) this.audioEl.muted = false;
+        this.callbacks.onInterruption?.(null);
         this.callbacks.onAssistantSpeaking(true);
         break;
+      }
       case "output_audio_buffer.stopped":
-      case "output_audio_buffer.cleared":
+      case "output_audio_buffer.cleared": {
+        const output = this.playingOutput;
+        if (!output || output.id !== ev.response_id) break;
+        this.playingOutput = undefined;
+        const lab = output.lab;
+        if (lab?.interruptionMs === null && output.interruptedAt !== undefined)
+          lab.interruptionMs = Math.round(
+            performance.now() - output.interruptedAt,
+          );
         this.callbacks.onAssistantSpeaking(false);
         break;
+      }
       case "response.output_audio_transcript.delta": {
         if (this.responseEpoch !== this.epoch) break;
         const delta = typeof ev.delta === "string" ? ev.delta : "";
