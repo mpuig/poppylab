@@ -40,6 +40,7 @@
  */
 import { agentName } from "./agent";
 import { jevAvailable, jevRouteCompany } from "./jev";
+import { jevRoutingContext } from "./jev-routing-context";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { namedBy, namedFully, pointsAt } from "./company-names";
 import {
@@ -596,6 +597,12 @@ export async function turnConnection(
   const last = lastTurnCompany(run);
   // The Companies the last turn's task used together, when several.
   const task = lastTask(run);
+  // The Companies the message names exactly, the connected ones first: a
+  // Company outside the catalog by its whole name only.
+  const namedConnected = run.connections.filter((c) =>
+    pointsAt(message, nameable(c, catalog), outside.includes(c)),
+  );
+  const namedOthers = others.filter((c) => pointsAt(message, c));
   const jevChosen =
     jevAvailable() && (rest.length || others.length)
       ? await jevRouteCompany({
@@ -616,7 +623,12 @@ export async function turnConnection(
             })),
           ],
           connectedCount: connected.length,
-          lastCompany: last ? originOf(last) : null,
+          context: jevRoutingContext(
+            run.history,
+            new Set(connected.map((c) => c.origin)),
+          ),
+          named: [...namedConnected, ...namedOthers].map(originOf),
+          lastTaskWasMultiple: task.length > 1,
           timeoutMs: Math.min(how.timeout ?? MODEL_CHOICE_MS, 3000),
         })
       : undefined;
@@ -631,12 +643,6 @@ export async function turnConnection(
           how.timeout ?? MODEL_CHOICE_MS,
         )
       : undefined);
-  // The Companies the message names exactly, the connected ones first: a
-  // Company outside the catalog by its whole name only.
-  const namedConnected = run.connections.filter((c) =>
-    pointsAt(message, nameable(c, catalog), outside.includes(c)),
-  );
-  const namedOthers = others.filter((c) => pointsAt(message, c));
   // The reading, which ran alongside, where the answer leaves the choice
   // to it.
   let read: Reading | null | undefined;

@@ -5,6 +5,9 @@
  * their existing LLM path.
  */
 
+import type { JevRoutingContext } from "./jev-routing-context";
+import { SIGNALS } from "./system-one";
+
 const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 const DEFAULT_JEV_MODEL = "jev-latest";
 
@@ -105,22 +108,28 @@ export type JevRoutingCompany = {
   tools?: readonly string[] | undefined;
 };
 
-export type JevRoutingResult =
-  { chosen: string } | { chosen: "none" } | { chosen: "unsure" };
+export type JevRoutingResult = { chosen: string };
+
+function probability(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
 
 /**
  * Routes a user message across candidate Companies in one ~100ms parallel Jev
  * call using calibrated confidence thresholds. Returns `undefined` when Jev
- * isn't available, fails, or detects a multi-company task (so the caller falls
- * back to the generative LLM for ordered multi-company selection).
+ * isn't available or the batch does not support a confident single-company
+ * choice. The caller falls back to its ordinary routing in those cases.
  */
 export async function jevRouteCompany(
   input: {
     message: string;
     companies: readonly JevRoutingCompany[];
     connectedCount: number;
-    lastCompany: string | null;
-    recentTurns?: ReadonlyArray<{ role: "user" | "assistant"; text: string }>;
+    context?: JevRoutingContext | undefined;
+    /** Origins explicitly named in the latest message. */
+    named: readonly string[];
+    /** Let the existing model handle follow-ups to a multi-company turn. */
+    lastTaskWasMultiple: boolean;
     timeoutMs?: number;
   },
   fetchImpl: typeof fetch = fetch,
@@ -140,16 +149,20 @@ export async function jevRouteCompany(
   criteria["none"] =
     "General conversation, greeting, thanks, or personal note that asks nothing of any company";
   criteria["unsure"] =
-    "Genuinely ambiguous between two or more companies and cannot be inferred from recent turns";
+    "Genuinely ambiguous between two or more companies and cannot be inferred from the task hints";
 
   const questions: Record<string, JevQuestion> = {
     target: {
       type: "choice",
       instructions:
-        "Which single company (by origin) is the user's latest message for? Prefer a connected company and continue the thread of recent_turns when the user follows up on what was just discussed. Choose 'none' for general chat or greetings, or 'unsure' if genuinely ambiguous.",
+        "Which single company (by origin) is the user's latest message for? Prefer a connected company. For a follow-up, resolve what the words refer to using active_task and recent_tasks (newest first), not recency alone: a brief balance check need not replace the earlier bill as the thing to pay. Task hints are coarse and do not imply approval or execution. For a new task use the latest message alone. Choose 'none' for general chat or greetings, or 'unsure' if genuinely ambiguous.",
       criteria,
     },
   };
+
+  for (const [name, instructions] of Object.entries(SIGNALS)) {
+    questions[name] = { type: "noul", instructions };
+  }
 
   if (input.connectedCount >= 2) {
     questions.needs_multiple = {
@@ -161,8 +174,7 @@ export async function jevRouteCompany(
 
   const state = {
     message: input.message,
-    last_turn_company: input.lastCompany,
-    ...(input.recentTurns?.length ? { recent_turns: input.recentTurns } : {}),
+    ...input.context,
     companies: input.companies.map((c) => ({
       origin: c.origin,
       name: c.name,
@@ -181,28 +193,60 @@ export async function jevRouteCompany(
   );
   if (!res) return undefined;
 
-  const multi = res.answers.needs_multiple;
-  if (multi?.type === "noul" && multi.noul >= 0.75) {
-    // Let the generative LLM determine the exact ordered list of companies.
+  const score = (name: string) => {
+    const answer = res.answers[name];
+    return answer?.type === "noul" && probability(answer.noul)
+      ? answer.noul
+      : undefined;
+  };
+  const correction = score("correction");
+  const topicChange = score("topic_change");
+  const continuation = score("continuation");
+  const interruption = score("interruption");
+  const high = 0.75;
+  // These signals can defer routing, never decide a pending action.
+  if (
+    correction === undefined ||
+    topicChange === undefined ||
+    continuation === undefined ||
+    interruption === undefined ||
+    correction >= high ||
+    interruption >= high ||
+    (continuation >= high && topicChange >= high)
+  )
     return undefined;
+
+  if (input.connectedCount >= 2) {
+    const multi = score("needs_multiple");
+    // Let the existing model determine the exact ordered list of companies.
+    if (multi === undefined || multi >= high) return undefined;
   }
 
   const target = res.answers.target;
-  if (!target || target.type !== "choice") return undefined;
+  if (target?.type !== "choice" || !probability(target.confidence))
+    return undefined;
+  const choice = target.choice;
+  // A classifier should not override a company the user actually named.
+  if (input.named.some((origin) => origin !== choice)) return undefined;
 
-  if (target.choice === "none") {
-    return target.confidence >= 0.55
-      ? { chosen: "none" }
-      : { chosen: "unsure" };
+  if (continuation >= high && !input.named.length) {
+    const context = input.context;
+    if (
+      input.lastTaskWasMultiple ||
+      !context ||
+      ![context.active_task, ...context.recent_tasks].some(
+        (task) => task.company === choice,
+      ) ||
+      !input.companies.some((c) => c.connected && c.origin === choice)
+    )
+      return undefined;
   }
-  if (target.choice === "unsure") {
-    return { chosen: "unsure" };
-  }
+
+  if (choice === "none" && target.confidence >= 0.55) return { chosen: choice };
   if (
-    input.companies.some((c) => c.origin === target.choice) &&
+    input.companies.some((c) => c.origin === choice) &&
     target.confidence >= 0.6
-  ) {
-    return { chosen: target.choice };
-  }
-  return { chosen: "unsure" };
+  )
+    return { chosen: choice };
+  return undefined;
 }
