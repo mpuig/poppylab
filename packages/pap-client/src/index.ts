@@ -64,6 +64,7 @@ export {
   discoverUcpService,
   ucpTools,
   UCP_EXTENSION,
+  type UcpFailure,
   type UcpServiceDiscovery,
 } from "./ucp.ts";
 import { proof, assertion } from "./session.ts";
@@ -203,6 +204,80 @@ async function pinnedRequest(
     dispatcher: agent,
   } as Parameters<typeof pinnedFetch>[1])) as unknown as Response;
   return { response, close: () => agent.destroy() };
+}
+
+/**
+ * A `fetch` for a URL a Company named that is no Poppy endpoint (a UCP
+ * profile or its MCP endpoint): HTTPS only, no credentials in the URL, and
+ * no private, loopback or link-local destination, by its name and, on Node,
+ * by its DNS answers, which are pinned to the connection. A GET's redirects
+ * are followed, each checked the same way; any other method's response is
+ * returned as it is. The body is read whole, at most `maxBytes`
+ * (MAX_DOCUMENT_BYTES unless given).
+ */
+export async function publicFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  options: { maxBytes?: number } = {},
+): Promise<Response> {
+  const maxBytes = options.maxBytes ?? MAX_DOCUMENT_BYTES;
+  const signal = init.signal ?? AbortSignal.timeout(15000);
+  const method = (init.method ?? "GET").toUpperCase();
+  let currentUrl = new URL(
+    typeof input === "string" || input instanceof URL ? input : input.url,
+  );
+  for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
+    const workers = onWorkers();
+    let addresses: Array<{ address: string; family: number }> = [];
+    if (workers) assertPublicHttpsHost(currentUrl);
+    else addresses = await assertPublicHttps(currentUrl, [], signal);
+    const request = { ...init, redirect: "manual" as const, signal };
+    let close = async () => {};
+    try {
+      const response = workers
+        ? await fetch(currentUrl, request)
+        : await pinnedRequest(currentUrl, request, addresses).then((r) => {
+            close = r.close;
+            return r.response;
+          });
+      const location = response.headers.get("location");
+      if (
+        method === "GET" &&
+        location &&
+        response.status >= 300 &&
+        response.status < 400
+      ) {
+        await response.body?.cancel();
+        currentUrl = new URL(location, currentUrl);
+        continue;
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const reader = response.body?.getReader();
+      if (reader)
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > maxBytes) throw new Error("Document is too large");
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+      // 204, 205 and 304 take no body.
+      return new Response(
+        size && ![204, 205, 304].includes(response.status)
+          ? Buffer.concat(chunks)
+          : null,
+        { status: response.status, headers: response.headers },
+      );
+    } finally {
+      await close();
+    }
+  }
+  throw new Error("Too many redirects");
 }
 
 async function fetchJsonSafely(

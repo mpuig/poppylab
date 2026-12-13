@@ -1,3 +1,5 @@
+import { isLocalHost, publicFetch } from "./index.ts";
+import { sseRpc } from "./mcp-wire.ts";
 import type { ApiTool } from "./openapi.ts";
 
 /**
@@ -15,31 +17,58 @@ export const UCP_EXTENSION = "ucp";
 
 const UCP_TIMEOUT_MS = 12_000;
 const MAX_RESULT_CHARS = 8_000;
+/** A catalog search answers with some 200 KB; this leaves a store room. */
+const MAX_TOOL_RESPONSE_BYTES = 2_000_000;
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json =>
   !!v && typeof v === "object" && !Array.isArray(v);
 
+/**
+ * An HTTPS URL with no credentials whose host, by its name or address alone,
+ * is neither this machine nor a private network. A name that resolves to a
+ * private address is `publicFetch`'s to refuse.
+ */
 function isPublicHttpsUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
   try {
     const u = new URL(raw);
-    if (u.protocol !== "https:") return false;
-    const h = u.hostname.toLowerCase();
-    if (
-      h === "localhost" ||
-      h.endsWith(".localhost") ||
-      h === "127.0.0.1" ||
-      h === "::1" ||
-      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(h)
-    ) {
-      return false;
-    }
-    return true;
+    return (
+      u.protocol === "https:" &&
+      !u.username &&
+      !u.password &&
+      !isLocalHost(u.hostname)
+    );
   } catch {
     return false;
   }
 }
+
+/**
+ * A UCP failure, for an operator's log. It carries the store's origin and
+ * never a whole URL, whose path or query may hold a credential, nor a body
+ * or an error's message.
+ */
+export type UcpFailure = {
+  event: "ucp_discovery_failed" | "ucp_mcp_error";
+  origin: string;
+  tool?: string;
+  status?: number;
+  /** A JSON-RPC error code, or what failed (`AbortError`, `unreadable`). */
+  code?: string | number;
+};
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "invalid";
+  }
+};
+
+/** An error's class, such as `AbortError` for a timeout: never its message. */
+const errorClass = (err: unknown) =>
+  err instanceof Error ? err.name : "Error";
 
 /**
  * Extracts the UCP discovery profile URL from a Company's `poppy.json`
@@ -84,8 +113,9 @@ export type UcpServiceDiscovery = {
  */
 export async function discoverUcpService(
   profileUrl: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = publicFetch,
   trace?: (line: string) => void,
+  report?: (failure: UcpFailure) => void,
 ): Promise<UcpServiceDiscovery | null> {
   if (!isPublicHttpsUrl(profileUrl)) return null;
   const controller = new AbortController();
@@ -97,18 +127,17 @@ export async function discoverUcpService(
         accept: "application/json",
         "user-agent": "Poppy-Lab/0.1",
       },
+      // `publicFetch` checks each redirect before it follows it.
       redirect: "follow",
       signal: controller.signal,
     });
     if (!res.ok) {
       trace?.(`UCP profile ${profileUrl} returned HTTP ${res.status}`);
-      console.warn(
-        JSON.stringify({
-          event: "ucp_discovery_failed",
-          url: profileUrl,
-          status: res.status,
-        }),
-      );
+      report?.({
+        event: "ucp_discovery_failed",
+        origin: originOf(profileUrl),
+        status: res.status,
+      });
       return null;
     }
     const raw = (await res.json().catch(() => null)) as unknown;
@@ -152,6 +181,11 @@ export async function discoverUcpService(
     trace?.(
       `UCP profile ${profileUrl} fetch failed: ${err instanceof Error ? err.message : String(err)}`,
     );
+    report?.({
+      event: "ucp_discovery_failed",
+      origin: originOf(profileUrl),
+      code: errorClass(err),
+    });
     return null;
   } finally {
     clearTimeout(timer);
@@ -173,7 +207,15 @@ async function callUcpMcpTool(
   args: Record<string, unknown>,
   fetchImpl: typeof fetch,
   trace: (line: string) => void,
+  report: (failure: UcpFailure) => void,
 ): Promise<unknown> {
+  const failed = (detail: Pick<UcpFailure, "status" | "code">) =>
+    report({
+      event: "ucp_mcp_error",
+      origin: originOf(mcpEndpoint),
+      tool: toolName,
+      ...detail,
+    });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UCP_TIMEOUT_MS);
   try {
@@ -197,25 +239,43 @@ async function callUcpMcpTool(
       signal: controller.signal,
     });
 
-    const data = (await res.json().catch(() => null)) as unknown;
+    // A store may answer in JSON or, as Streamable HTTP allows, in SSE.
+    const text = await res.text().catch(() => "");
+    const sse =
+      res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ===
+      "text/event-stream";
+    let data: unknown;
+    try {
+      data = sse ? sseRpc(`${text}\n\n`) : JSON.parse(text);
+    } catch {
+      data = undefined;
+    }
     if (!res.ok) {
-      console.warn(
-        JSON.stringify({
-          event: "ucp_mcp_error",
-          endpoint: mcpEndpoint,
-          tool: toolName,
-          status: res.status,
-        }),
-      );
+      failed({ status: res.status });
       return {
         error: `UCP MCP HTTP ${res.status}`,
-        detail: truncateResult(data),
+        detail: truncateResult(data ?? null),
       };
     }
+    if (data === undefined) {
+      failed({ status: res.status, code: "unreadable" });
+      return { error: "UCP MCP response could not be read" };
+    }
     if (isObj(data) && data.error) {
+      const code = isObj(data.error) ? data.error.code : undefined;
+      failed({
+        status: res.status,
+        code:
+          typeof code === "number" || typeof code === "string"
+            ? code
+            : "jsonrpc_error",
+      });
       return { error: "ucp_error", detail: truncateResult(data.error) };
     }
     const result = isObj(data) ? data.result : data;
+    // A tool's own failure still comes back as content, for the model.
+    if (isObj(result) && result.isError === true)
+      failed({ status: res.status, code: "tool_error" });
     if (isObj(result) && Array.isArray(result.content)) {
       const textParts = result.content
         .filter((c): c is Json => isObj(c) && typeof c.text === "string")
@@ -231,6 +291,7 @@ async function callUcpMcpTool(
     }
     return truncateResult(result);
   } catch (err) {
+    failed({ code: errorClass(err) });
     return {
       error: err instanceof Error ? err.message : "UCP MCP request failed",
     };
@@ -244,10 +305,15 @@ export function ucpTools(options: {
   agentProfileUrl: string;
   fetchImpl?: typeof fetch;
   trace?: (line: string) => void;
+  report?: (failure: UcpFailure) => void;
 }): Record<string, ApiTool> {
   const { service, agentProfileUrl } = options;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl: typeof fetch =
+    options.fetchImpl ??
+    ((input, init) =>
+      publicFetch(input, init, { maxBytes: MAX_TOOL_RESPONSE_BYTES }));
   const trace = options.trace ?? (() => {});
+  const report = options.report ?? (() => {});
   const meta = () => ({
     "ucp-agent": { profile: agentProfileUrl },
   });
@@ -305,6 +371,7 @@ export function ucpTools(options: {
           },
           fetchImpl,
           trace,
+          report,
         );
       },
     },
@@ -335,6 +402,7 @@ export function ucpTools(options: {
           },
           fetchImpl,
           trace,
+          report,
         );
       },
     },
@@ -368,6 +436,7 @@ export function ucpTools(options: {
           },
           fetchImpl,
           trace,
+          report,
         );
       },
     },
@@ -426,6 +495,7 @@ export function ucpTools(options: {
           },
           fetchImpl,
           trace,
+          report,
         );
       },
     },

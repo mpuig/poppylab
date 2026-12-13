@@ -234,4 +234,68 @@ describe("voice-demo server", () => {
     expect(body.mode).toBe("search");
     expect(body.total).toBe(1);
   });
+
+  it("keeps the directory's address and errors out of its answers", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const post = (fetchImpl: () => unknown, body: object) =>
+      createApp({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        directoryUrl: "https://directory.internal.example",
+      }).request("/api/directory", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    // The directory can't be reached.
+    const unreachable = await post(
+      async () => {
+        throw new TypeError("connect ECONNREFUSED 10.0.0.7:443");
+      },
+      { query: "flights" },
+    );
+    expect(unreachable.status).toBe(502);
+    expect(await unreachable.json()).toEqual({
+      code: "directory_unreachable",
+      error: "Poppy Directory is not reachable.",
+    });
+
+    // A probe the directory itself fails is the directory's failure (502),
+    // not a verdict on the probed site (422).
+    const probeDown = await post(
+      async () => new Response("down", { status: 500 }),
+      { probe_url: "https://shop.example" },
+    );
+    expect(probeDown.status).toBe(502);
+    const probeNo = await post(
+      async () => Response.json({ found: false }, { status: 404 }),
+      { probe_url: "https://shop.example" },
+    );
+    expect(probeNo.status).toBe(422);
+
+    expect(warn.mock.calls.map(([entry]) => entry)).toEqual([
+      { event: "voice_directory_error", mode: "search", error: "TypeError" },
+      { event: "voice_directory_error", mode: "probe", status: 500 },
+      { event: "voice_directory_error", mode: "probe", status: 404 },
+    ]);
+    warn.mockRestore();
+  });
+
+  it("gives a probe a timeout and follows no redirect", async () => {
+    let seen: RequestInit | undefined;
+    const app = createApp({
+      fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seen = init;
+        return Response.json({ found: true });
+      }) as unknown as typeof fetch,
+    });
+    const res = await app.request("/api/directory", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ probe_url: "https://shop.example" }),
+    });
+    expect(res.status).toBe(200);
+    expect(seen?.redirect).toBe("error");
+    expect(seen?.signal).toBeInstanceOf(AbortSignal);
+  });
 });

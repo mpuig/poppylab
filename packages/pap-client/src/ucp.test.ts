@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { discoverUcpProfileUrl, discoverUcpService, ucpTools } from "./ucp.ts";
+import {
+  discoverUcpProfileUrl,
+  discoverUcpService,
+  ucpTools,
+  type UcpFailure,
+} from "./ucp.ts";
 
 describe("UCP extension adapter", () => {
   it("discovers UCP profile URL from agent.protocols or extensions.ucp", () => {
@@ -115,5 +120,176 @@ describe("UCP extension adapter", () => {
       query: "What is your shipping policy?",
     });
     expect(ask).toEqual({ text: "Free shipping over $50." });
+  });
+
+  it("names no private, loopback or credentialed endpoint", () => {
+    for (const endpoint of [
+      "https://[::1]:8443/.well-known/ucp",
+      "https://127.0.0.2/.well-known/ucp",
+      "https://0.0.0.0/.well-known/ucp",
+      "https://[::ffff:10.0.0.1]/.well-known/ucp",
+      "https://[fd00::1]/.well-known/ucp",
+      "https://169.254.169.254/.well-known/ucp",
+      "https://intranet/.well-known/ucp",
+      "https://user:pass@store.example/.well-known/ucp",
+      "http://store.example/.well-known/ucp",
+    ])
+      expect(
+        discoverUcpProfileUrl(
+          { agent: { protocols: [{ type: "ucp", endpoint }] } },
+          "https://store.example",
+        ),
+        endpoint,
+      ).toBeNull();
+  });
+
+  const service = {
+    profileUrl: "https://store.example/.well-known/ucp",
+    version: "2026-08-25",
+    mcpEndpoint: "https://store.example/api/ucp/mcp?access_token=secret",
+    capabilities: [],
+  };
+  const toolsWith = (
+    fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => unknown,
+    report: (failure: UcpFailure) => void,
+  ) =>
+    ucpTools({
+      service,
+      agentProfileUrl: "https://poppylab.dev/.well-known/ucp",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      report,
+    });
+
+  it("reads a store's answer sent as an event stream", async () => {
+    const tools = toolsWith(
+      async () =>
+        new Response(
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: "Ships in 2 days." }] },
+          })}\n\n`,
+          { headers: { "content-type": "text/event-stream; charset=utf-8" } },
+        ),
+      () => {},
+    );
+    expect(
+      await tools.ucp_ask_business!.execute({ query: "Shipping?" }),
+    ).toEqual({ text: "Ships in 2 days." });
+  });
+
+  it("reports a failure by the store's origin, never its whole URL", async () => {
+    const reports: UcpFailure[] = [];
+    const report = (failure: UcpFailure) => reports.push(failure);
+    const ask = (fetchImpl: () => unknown) =>
+      toolsWith(fetchImpl, report).ucp_ask_business!.execute({ query: "Hi" });
+
+    // An HTTP error.
+    await ask(async () => new Response("no", { status: 503 }));
+    // A JSON-RPC error, which comes with 200.
+    expect(
+      await ask(async () =>
+        Response.json({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32602, message: "Unknown tool" },
+        }),
+      ),
+    ).toMatchObject({ error: "ucp_error" });
+    // A tool's own failure, which comes with 200 too, and is still returned.
+    expect(
+      await ask(async () =>
+        Response.json({
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: "Closed" }],
+          },
+        }),
+      ),
+    ).toEqual({ text: "Closed" });
+    // A body that is neither JSON nor an event stream.
+    expect(await ask(async () => new Response("<html>"))).toEqual({
+      error: "UCP MCP response could not be read",
+    });
+    // A timeout or a network failure.
+    await ask(async () => {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    });
+
+    expect(reports).toEqual([
+      {
+        event: "ucp_mcp_error",
+        origin: "https://store.example",
+        tool: "ask_business",
+        status: 503,
+      },
+      {
+        event: "ucp_mcp_error",
+        origin: "https://store.example",
+        tool: "ask_business",
+        status: 200,
+        code: -32602,
+      },
+      {
+        event: "ucp_mcp_error",
+        origin: "https://store.example",
+        tool: "ask_business",
+        status: 200,
+        code: "tool_error",
+      },
+      {
+        event: "ucp_mcp_error",
+        origin: "https://store.example",
+        tool: "ask_business",
+        status: 200,
+        code: "unreadable",
+      },
+      {
+        event: "ucp_mcp_error",
+        origin: "https://store.example",
+        tool: "ask_business",
+        code: "AbortError",
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain("secret");
+  });
+
+  it("reports a profile that fails or can't be reached", async () => {
+    const reports: UcpFailure[] = [];
+    const report = (failure: UcpFailure) => reports.push(failure);
+    const url = "https://store.example/.well-known/ucp?key=secret";
+    expect(
+      await discoverUcpService(
+        url,
+        (async () =>
+          new Response("no", { status: 404 })) as unknown as typeof fetch,
+        undefined,
+        report,
+      ),
+    ).toBeNull();
+    expect(
+      await discoverUcpService(
+        url,
+        (async () => {
+          throw new TypeError("fetch failed");
+        }) as unknown as typeof fetch,
+        undefined,
+        report,
+      ),
+    ).toBeNull();
+    expect(reports).toEqual([
+      {
+        event: "ucp_discovery_failed",
+        origin: "https://store.example",
+        status: 404,
+      },
+      {
+        event: "ucp_discovery_failed",
+        origin: "https://store.example",
+        code: "TypeError",
+      },
+    ]);
   });
 });
