@@ -298,6 +298,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
+      '@poppy-lab/pap-agent':
+        specifier: workspace:*
+        version: link:../../packages/pap-agent
       '@simplewebauthn/browser':
         specifier: 14.0.0
         version: 14.0.0

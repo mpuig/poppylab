@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./system-one": "./src/system-one.ts",
     "./account": "./src/account.ts",
     "./account-permissions": "./src/account-permissions.ts",
     "./account-store": "./src/account-store.ts",
