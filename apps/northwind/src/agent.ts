@@ -12,7 +12,7 @@ import {
 } from "./data.ts";
 
 type Deps = {
-  booking: (account: string) => unknown;
+  nextTrip: (account: string) => Record<string, unknown> | undefined;
   loyalty: (account: string) => unknown;
   status: (number: string, date: string) => unknown;
 };
@@ -152,14 +152,14 @@ export function northwindAgent(deps: Deps): ConversationHandler {
       case "trip_summary": {
         const missing = needs(turn, ["bookings:read"]);
         if (missing) return missing;
+        const booking = deps.nextTrip(turn.account!);
         return {
           replies: [
             {
-              text: "Here is your upcoming fictional trip.",
-              data: {
-                booking: deps.booking(turn.account!),
-                notice: FICTION_NOTICE,
-              },
+              text: booking
+                ? "Here is your upcoming fictional trip."
+                : "You have no upcoming fictional trips.",
+              data: { booking: booking ?? null, notice: FICTION_NOTICE },
             },
           ],
         };

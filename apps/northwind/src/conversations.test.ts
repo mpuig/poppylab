@@ -1,5 +1,8 @@
-import { expect, it } from "vitest";
-import { inject, setup } from "./test-harness.ts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { business, inject, setup } from "./test-harness.ts";
+
+beforeEach(() => vi.setSystemTime(new Date("2027-05-01T12:00:00Z")));
+afterEach(() => vi.useRealTimers());
 
 const BASE = "/poppy/conversations";
 let sequence = 0;
@@ -155,6 +158,63 @@ it("uses authorization events for booking and loyalty scopes", async () => {
   )!.message!;
   expect(reply.data?.booking).toMatchObject({ booking_reference: "NW4D8R" });
   expect(JSON.stringify(reply.data)).toContain("no real ticket is sold");
+});
+
+it("answers trip_summary with the earliest remaining departure and handles no upcoming trips", async () => {
+  vi.setSystemTime(new Date("2027-05-18T14:00:00Z"));
+  const x = await setup();
+  const { access_token: token } = await x.sign("elena", false);
+  const list = "/api/account/bookings";
+  await x.call(token, "GET", list);
+  const bookings = business().bookings.elena!;
+  const original = bookings[0]!;
+  bookings.push(
+    { ...original, reference: "NWC111", flight_ids: ["flt_na402_20270518"] },
+    {
+      ...original,
+      reference: "NWC222",
+      status: "cancelled",
+      flight_ids: ["flt_dyn_ALD_PAU_20270518_1"],
+    },
+    {
+      ...original,
+      reference: "NWC333",
+      flight_ids: ["flt_dyn_ALD_PAU_20270518_1"],
+    },
+  );
+  const trips = await x.call(token, "GET", list);
+  expect(trips.statusCode).toBe(200);
+  expect(
+    trips
+      .json()
+      .trips.map(
+        (trip: { booking_reference: string }) => trip.booking_reference,
+      ),
+  ).toEqual(["NWC333", "NW7K2P"]);
+  const ask = async (access: string) => {
+    const response = await x.call(
+      access,
+      "POST",
+      `${BASE}?wait=0`,
+      message({ request: "trip_summary" }),
+    );
+    expect(response.statusCode).toBe(201);
+    return (response.json() as Read).events.find(
+      (event) => event.message?.role === "company",
+    )?.message;
+  };
+  expect((await ask(token))?.data?.booking).toEqual(trips.json().trips[0]);
+  const historical = await x.call(token, "GET", `${list}/NWC111`);
+  expect(historical.statusCode).toBe(200);
+  expect(historical.json().itinerary[0].id).toBe("flt_na402_20270518");
+
+  vi.setSystemTime(new Date("2027-05-18T17:10:00Z"));
+  const { access_token: laterToken } = await x.sign("elena", false);
+  expect((await x.call(laterToken, "GET", list)).json()).toEqual({ trips: [] });
+  expect(await ask(laterToken)).toMatchObject({
+    text: "You have no upcoming fictional trips.",
+    data: { booking: null },
+  });
 });
 
 it("hands off to a fictional phone desk and closes", async () => {
