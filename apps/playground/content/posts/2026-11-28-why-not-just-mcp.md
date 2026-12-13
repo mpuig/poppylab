@@ -1,7 +1,7 @@
 ---
 title: Why not just MCP?
 subtitle: MCP connects a model to tools; Poppy handles the customer, their consent, the session, and the approval.
-date: 2026-11-30
+date: 2026-11-28
 tags: [mcp, personal-agent-protocol, api-design]
 learn: /learn/compared
 ---

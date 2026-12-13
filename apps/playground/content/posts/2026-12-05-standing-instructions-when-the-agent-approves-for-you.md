@@ -1,7 +1,7 @@
 ---
 title: Standing instructions: when the agent approves for you
 subtitle: How a customer lets an agent approve small changes automatically, and why a bank can still say no.
-date: 2026-12-07
+date: 2026-12-05
 tags: [personal-agent-protocol, operations, risk-management]
 learn: /learn/how-it-works/letting-the-agent-approve-for-you
 ---

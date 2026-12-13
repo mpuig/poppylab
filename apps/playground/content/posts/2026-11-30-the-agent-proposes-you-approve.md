@@ -1,7 +1,7 @@
 ---
 title: The agent proposes, you approve
 subtitle: Why nothing a model or a company writes can count as customer approval, and what revision-bound approvals buy a company.
-date: 2026-12-02
+date: 2026-11-30
 tags: [personal-agent-protocol, operations, risk-management]
 learn: /learn/operations
 ---

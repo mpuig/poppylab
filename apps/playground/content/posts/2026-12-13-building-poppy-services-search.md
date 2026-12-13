@@ -1,7 +1,7 @@
 ---
 title: Why personal agents need a search layer
 subtitle: Decentralized protocols need no gatekeepers — but to become an open agent web, people and agents still need a way to find what businesses can do.
-date: 2026-12-12
+date: 2026-12-13
 tags: [discovery, search, personal-agent-protocol, strategy]
 learn: /learn/how-it-works/connecting-to-a-company
 ---
@@ -20,7 +20,7 @@ But decentralized publishing solves only half the problem.
 
 In a developer playground, typing `https://airline-demo.poppylab.dev` is fine. In real life, nobody is going to memorize domains and check whether a company supports Personal Agent Protocol before asking for help.
 
-People think in tasks, not endpoints: *"find a coffee roaster I can buy from"*, *"which banks let my agent check my balance?"*, or *"find a travel service that asks for my explicit approval before changing a booking."*
+People think in tasks, not endpoints: _"find a coffee roaster I can buy from"_, _"which banks let my agent check my balance?"_, or _"find a travel service that asks for my explicit approval before changing a booking."_
 
 Without a discovery layer, personal agents fall back to one of two bad outcomes: either they stay locked inside a single vendor's curated app store of approved integrations, or they fall back to brittle web scraping that breaks the moment a website changes its layout. Neither outcome delivers the open agent web PAP was designed for.
 

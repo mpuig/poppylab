@@ -1,7 +1,7 @@
 ---
 title: Signing in without a redirect: Device Sign-In
 subtitle: How an agent with no browser connects to your account, what cross-device phishing looks like, and why a bank turns it off.
-date: 2026-12-08
+date: 2026-12-06
 tags: [oauth, security, personal-agent-protocol]
 learn: /learn/sign-in
 ---

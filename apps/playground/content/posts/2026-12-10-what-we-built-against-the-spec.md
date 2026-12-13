@@ -1,7 +1,7 @@
 ---
 title: What Poppy Lab built against the spec
 subtitle: An honest coverage map of PAP 1.0 and Operations v3 across five live companies, one agent, and an independent validator.
-date: 2026-12-12
+date: 2026-12-10
 tags: [personal-agent-protocol, conformance, api-design]
 learn: /learn/validator
 ---

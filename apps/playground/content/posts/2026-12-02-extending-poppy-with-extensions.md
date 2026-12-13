@@ -1,7 +1,7 @@
 ---
 title: Extending Poppy with extensions
 subtitle: Carrying banking (FDX) and energy (ESPI) standards through Poppy without forking the core protocol.
-date: 2026-12-04
+date: 2026-12-02
 tags: [personal-agent-protocol, fdx, espi]
 learn: /learn/write-an-extension
 ---

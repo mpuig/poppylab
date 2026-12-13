@@ -1,7 +1,7 @@
 ---
 title: What is Poppy Lab?
 subtitle: Why I built five fictional companies and one personal agent to see how Personal Agent Protocol actually behaves.
-date: 2026-11-27
+date: 2026-11-25
 tags: [ai-agents, personal-agent-protocol, product-strategy]
 learn: /learn
 ---
