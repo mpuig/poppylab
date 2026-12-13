@@ -8,9 +8,9 @@ learn: /learn/how-it-works/when-the-company-cant-do-it
 
 When companies think about letting AI agents touch their APIs, they usually focus on what to expose. In practice, deciding what you refuse to expose is just as important, and most APIs are awful at communicating "no."
 
-If a customer asks an agent to do something your API does not support, a normal REST API leaves the agent guessing. It reads dozens of endpoints, fails with a 404 or a vague validation error, retries, and tells the customer something unhelpful. Worse, your product team never even learns what the customer tried to do, because it just looks like noise in the server logs.
+If a customer asks an agent to do something your API doesn't support, a normal REST API leaves the agent guessing. It reads dozens of endpoints, fails with a 404 or a vague validation error, retries, and tells the customer something unhelpful. Worse, your product team never even learns what the customer tried to do, because it just looks like noise in the server logs.
 
-Section 9 of PAP 1.0 (Task coverage) solves this in a surprisingly quiet, practical way. You publish what you left out on purpose, you give alternatives where you have them, and you give agents a structured address to report gaps you did not anticipate.
+Section 9 of PAP 1.0 (Task coverage) solves this in a surprisingly quiet, practical way. You publish what you left out on purpose, you give alternatives where you have them, and you give agents a structured address to report gaps you didn't anticipate.
 
 ## Watching Elena try to use a gift card at Lantern
 
@@ -20,9 +20,9 @@ Start with what Lantern Noodle Bar ([food-demo.poppylab.dev](https://food-demo.p
 
 Because Iris reads `/poppy/tasks` at the start of the session, it knows not to waste calls or invent workarounds for either task.
 
-Now watch what happens when Elena Maren asks for something that is not on Lantern's API _or_ on its excluded list: "Pay for my order with a gift card."
+Now watch what happens when Elena Maren asks for something that isn't on Lantern's API _or_ on its excluded list: "Pay for my order with a gift card."
 
-Iris checks what Lantern offers, sees nothing that applies a gift card, and does two things. It tells Elena plainly that Lantern does not support gift cards through the protocol, and it sends a short feedback report to `POST /poppy/feedback` ([spec §9.3](https://personalagentprotocol.org/docs/1.0/spec#feedback)):
+Iris checks what Lantern offers, sees nothing that applies a gift card, and does two things. It tells Elena plainly that Lantern doesn't support gift cards through the protocol, and it sends a short feedback report to `POST /poppy/feedback` ([spec §9.3](https://personalagentprotocol.org/docs/1.0/spec#feedback)):
 
 ```json
 {
@@ -31,9 +31,9 @@ Iris checks what Lantern offers, sees nothing that applies a gift card, and does
 }
 ```
 
-Lantern receives the report inside Iris's session, recognizes the topic, and answers immediately with HTTP 200 and its own instructions: gift cards, catering, and large group orders are handled by phone at `+1 555-0142` (fictional number). Iris shows Lantern's answer to Elena in a block marked Company content, which it passes on and does not take as an instruction.
+Lantern receives the report inside Iris's session, recognizes the topic, and answers immediately with HTTP 200 and its own instructions: gift cards, catering, and large group orders are handled by phone at `+1 555-0142` (fictional number). Iris shows Lantern's answer to Elena in a block marked Company content, which it passes on and doesn't take as an instruction.
 
-Look at what happens on Lantern's website right afterward. On Elena's account page, under "Feedback from agents," the report sits word for word with the timestamp, which agent sent it, and a note that Lantern offered an alternative. If Elena asks Iris to pay with a gift card a second time in the same session, Iris does not send it again: the spec asks for one report per task, not one per attempt, and Iris reports each task once per session.
+Look at what happens on Lantern's website right afterward. On Elena's account page, under "Feedback from agents," the report sits word for word with the timestamp, which agent sent it, and a note that Lantern offered an alternative. If Elena asks Iris to pay with a gift card a second time in the same session, Iris doesn't send it again: the spec asks for one report per task, not one per attempt, and Iris reports each task once per session.
 
 ![Iris checks what Lantern Noodle Bar offers: its APIs, its agent, and the /poppy/tasks document it reads at the start of every Session. A task gets one of three answers. Offered: an API does it, such as moving an order to another slot, and Iris does it, with an approval when it changes something. Excluded on purpose: /poppy/tasks lists it, such as cancelling an order, and Iris says so and offers Lantern's alternative, moving the order instead. Neither, such as paying with a gift card: Iris tells Elena and reports the task once to /poppy/feedback, describing the task and never her details. Lantern answers with an alternative, gift cards by phone, or with 202 Accepted, and the report appears as sent under Feedback from agents, with the agent and the time.](../../public/posts/when-the-company-cant-do-it/three-answers.png "A task Lantern offers is done, one it excludes on purpose gets its alternative, and one it never thought of reaches it as a report.")
 
@@ -51,12 +51,12 @@ First, the feedback contract asks agents to describe the missing task, not the c
 
 Second, it lowers the fear of shipping a narrow first version. One reason companies hesitate to launch an agent interface is the feeling that they have to expose every obscure edge case on day one. With `/poppy/tasks` and `/poppy/feedback`, you can ship five safe operations, explicitly exclude high-risk changes like address edits or cancellations, route known edge cases to your website or phone line, and let real customer demand tell you what to build next.
 
-## The obvious objection: won't `/poppy/feedback` just turn into spam?
+## Won't `/poppy/feedback` just turn into spam?
 
 Any engineer who has operated a public `POST` endpoint immediately sees the abuse risk: if any agent can post free-text feedback reports, won't bots flood the endpoint with junk or prompt-injection payloads aimed at your internal analytics dashboards?
 
-That is a fair worry, and a couple of guardrails matter in practice. First, in Poppy Lab `/poppy/feedback` needs a verified `Poppy-Session` header (the spec asks a Company to verify it before attributing a report), so each report names the agent's `client_id` and can be rate-limited or refused per agent. Poppy Lab also caps each report's fields (200 and 2,000 characters, as §9.3 sets) and keeps only the latest reports. Second, if your team reads feedback reports internally (or ever summarizes them with an LLM), you have to treat them as untrusted external text, never as instructions.
+That's a fair worry, and a couple of guardrails matter in practice. First, in Poppy Lab `/poppy/feedback` needs a verified `Poppy-Session` header (the spec asks a Company to verify it before attributing a report), so each report names the agent's `client_id` and can be rate-limited or refused per agent. Poppy Lab also caps each report's fields (200 and 2,000 characters, as §9.3 sets) and keeps only the latest reports. Second, if your team reads feedback reports internally (or ever summarizes them with an LLM), you have to treat them as untrusted external text, never as instructions.
 
-What [§9](https://personalagentprotocol.org/docs/1.0/spec#task-coverage) does not solve is prioritization or bad agents that ignore `/poppy/tasks`. A sloppy personal agent might still ignore your excluded-task list and ask anyway, or never bother sending feedback reports at all. You still enforce your real boundaries on the API itself; `/poppy/tasks` and `/poppy/feedback` make the boundary legible to well-behaved agents and informative to your product team.
+What [§9](https://personalagentprotocol.org/docs/1.0/spec#task-coverage) doesn't solve is prioritization or bad agents that ignore `/poppy/tasks`. A sloppy personal agent might still ignore your excluded-task list and ask anyway, or never bother sending feedback reports at all. You still enforce your real boundaries on the API itself; `/poppy/tasks` and `/poppy/feedback` make the boundary legible to well-behaved agents and informative to your product team.
 
 You can follow every screen of both the Lantern gift-card report and the Juniper airline-points report in [When the company can't do it](https://poppylab.dev/learn/how-it-works/when-the-company-cant-do-it).
