@@ -176,6 +176,7 @@ export function SiteBar({
 export function footGroups(posts = hasPosts()): LabFootGroup[] {
   const own = [
     ...(posts ? [{ label: "Posts", href: "/posts" }] : []),
+    { label: "Conversation Lab", href: "/conversation-lab" },
     { label: "About", href: "/about" },
     { label: "Privacy", href: "/privacy" },
   ];

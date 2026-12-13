@@ -1,0 +1,12 @@
+{"language":"en","gapMs":1100,"sha256":"9732b793f046d60b0a2f36757d0369ba2b6ab161e197bc8e2697009e592e2533","speechEndMs":5069}
+{"mode":"vad","firstAudioRelativeToEndMs":2083,"early":false,"events":[{"committedMs":6762}]}
+{"mode":"jev","firstAudioRelativeToEndMs":2691,"early":false,"events":[{"committedMs":6755},{"score":0.91},{"reason":"ready","gateMs":606}]}
+{"language":"en","gapMs":2400,"sha256":"da6bd958d15ee226917fde37b4b9ddaaa7789ea6f2d1f38ab8cc174e19f43dc4","speechEndMs":6369}
+{"mode":"jev","firstAudioRelativeToEndMs":2108,"early":false,"events":[{"committedMs":7288},{"score":0.91},{"reason":"ready","gateMs":663}]}
+{"mode":"vad","firstAudioRelativeToEndMs":1068,"early":false,"events":[{"committedMs":7164}]}
+{"language":"es","gapMs":1100,"sha256":"3232dbbc38b2a24ea8996e82abace99a94917611fb96a14e63f45a6251018e97","speechEndMs":4023}
+{"mode":"jev","firstAudioRelativeToEndMs":2619,"early":false,"events":[{"committedMs":4887},{"score":0.91},{"reason":"ready","gateMs":965}]}
+{"mode":"vad","firstAudioRelativeToEndMs":1197,"early":false,"events":[{"committedMs":4883}]}
+{"language":"es","gapMs":2400,"sha256":"7f42555755eaa080fca1330a547744cce4b74fe9081ae067391f085c87df0398","speechEndMs":5323}
+{"mode":"vad","firstAudioRelativeToEndMs":1098,"early":false,"events":[{"committedMs":6157}]}
+{"mode":"jev","firstAudioRelativeToEndMs":2958,"early":false,"events":[{"committedMs":6178},{"reason":"timeout","gateMs":1501}]}
