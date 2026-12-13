@@ -35,6 +35,7 @@ import {
   resolveFlight,
   resolveFlightByNumber,
 } from "./dynamic-schedule.ts";
+import { hasValidConnections } from "./flight-itinerary.ts";
 import {
   consentExpiredPage,
   consentPage,
@@ -1492,10 +1493,11 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       if (
         typeof oldId !== "string" ||
         typeof newId !== "string" ||
-        oldId === newId ||
-        !booking.flight_ids.includes(oldId)
+        oldId === newId
       )
         return c.json({ error: "invalid_flight_change" }, 400);
+      const index = booking.flight_ids.indexOf(oldId);
+      if (index < 0) return c.json({ error: "invalid_flight_change" }, 400);
       const now = Date.now();
       if (!beforeDeparture(oldId, now))
         return c.json({ error: "flight_departed" }, 409);
@@ -1511,6 +1513,13 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
         oldFlight.destination !== newFlight.destination
       )
         return c.json({ error: "replacement_flight_unavailable" }, 409);
+      // Approval re-enters this handler. Resolve retained legs even after their
+      // departures or after the booking window for those legs has closed.
+      const itinerary = booking.flight_ids.map((id, legIndex) =>
+        legIndex === index ? newFlight : flightById(id),
+      );
+      if (!hasValidConnections(itinerary))
+        return c.json({ error: "invalid_itinerary_connection" }, 409);
       const newStock = ensureInventory(newId, inventory)!;
       const fare = fareBrands[booking.fare];
       // An upgrade is for its named segment only, so the passenger gives up
@@ -1572,7 +1581,6 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
         terms,
         summary: `Change ${oldFlight.number} (${oldFlight.departure}) to ${newFlight.number} (${newFlight.departure}). Fare difference ${difference >= 0 ? usd(difference) + " more" : usd(-difference) + " less"}; change fee ${usd(fare.change_fee_cents)}; ${due ? `${usd(due)} due` : `${usd(refund)} refunded`}. ${terms.seat}${upgrade ? ` ${upgrade}` : ""} ${FICTION_NOTICE}`,
         perform: () => {
-          const index = booking.flight_ids.indexOf(oldId);
           booking.flight_ids[index] = newId;
           if (oldSeat) oldStock.available_seats.push(oldSeat);
           delete booking.seats[oldId];
