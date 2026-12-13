@@ -1,23 +1,21 @@
 import type { ServerConfig, SessionTokens } from "../../shared/types.ts";
 
 export const SETTINGS_STORAGE_KEY = "poppy_voice_settings_v1";
-const TOKENS_KEY = "poppy_voice_tokens_v2";
+export const VOICE_SESSION_STORAGE_KEY = "poppy_voice_tokens_v2";
 const LEGACY_TOKENS_KEY = "poppy_voice_tokens_v1";
 
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-type VoiceSessionStorage = {
+export type VoiceSessionStorage = {
   local: () => SessionStorage;
   session: () => SessionStorage;
 };
 
-function discard(storage: () => SessionStorage, key: string): boolean {
+function discard(storage: () => SessionStorage, key: string): void {
   try {
     storage().removeItem(key);
-    return true;
   } catch {
     // Storage access can be denied even before calling removeItem.
-    return false;
   }
 }
 
@@ -25,7 +23,6 @@ function forgetRejectedTarget(
   storage: VoiceSessionStorage,
   target: string,
 ): void {
-  if (!discard(storage.local, TOKENS_KEY)) return;
   try {
     const local = storage.local();
     const raw = local.getItem(SETTINGS_STORAGE_KEY);
@@ -44,51 +41,82 @@ function discardLegacy(storage: VoiceSessionStorage): void {
   discard(storage.session, LEGACY_TOKENS_KEY);
 }
 
-export function clearVoiceSession(storage: VoiceSessionStorage): void {
-  discard(storage.local, TOKENS_KEY);
-  discardLegacy(storage);
+export type StoredVoiceSession = { target: string; tokens: SessionTokens };
+
+export function sameVoiceSession(
+  a: StoredVoiceSession | null,
+  b: StoredVoiceSession | null,
+): boolean {
+  if (!a || !b) return a === b;
+  return a.target === b.target && a.tokens.session === b.tokens.session;
 }
 
 export function saveVoiceSession(
   storage: VoiceSessionStorage,
   target: string,
   tokens: SessionTokens,
-): void {
+): boolean {
   try {
-    storage.local().setItem(TOKENS_KEY, JSON.stringify({ target, tokens }));
+    storage
+      .local()
+      .setItem(VOICE_SESSION_STORAGE_KEY, JSON.stringify({ target, tokens }));
+    return true;
   } catch {
-    // Authentication can still proceed in memory.
+    return false;
   }
 }
 
-function readTokens(
+export function removeVoiceSession(
   storage: VoiceSessionStorage,
-  target: string,
-): SessionTokens | null {
+  expected: StoredVoiceSession,
+): void {
+  const saved = readVoiceSession(storage);
+  if (
+    saved &&
+    sameVoiceSession(saved, expected) &&
+    saved.tokens.refreshToken === expected.tokens.refreshToken
+  )
+    discard(storage.local, VOICE_SESSION_STORAGE_KEY);
+}
+
+export function isSessionTokens(tokens: unknown): tokens is SessionTokens {
+  const candidate = tokens as Partial<SessionTokens> | null;
+  return (
+    typeof candidate?.session === "string" &&
+    !!candidate.session &&
+    typeof candidate.accessToken === "string" &&
+    !!candidate.accessToken &&
+    typeof candidate.refreshToken === "string" &&
+    !!candidate.refreshToken &&
+    Number.isFinite(candidate.accessTokenExpiresAt) &&
+    Number.isFinite(candidate.refreshTokenExpiresAt)
+  );
+}
+
+// null is an empty or unusable record; undefined means storage is inaccessible.
+export function readVoiceSession(
+  storage: VoiceSessionStorage,
+): StoredVoiceSession | null | undefined {
+  let raw: string | null;
   try {
-    const raw = storage.local().getItem(TOKENS_KEY);
-    if (!raw) return null;
-    const saved = JSON.parse(raw) as {
-      target?: unknown;
-      tokens?: SessionTokens;
-    };
-    const tokens = saved?.tokens;
-    if (
-      saved?.target === target &&
-      typeof tokens?.session === "string" &&
-      tokens.session &&
-      typeof tokens.accessToken === "string" &&
-      tokens.accessToken &&
-      typeof tokens.refreshToken === "string" &&
-      tokens.refreshToken &&
-      Number.isFinite(tokens.accessTokenExpiresAt) &&
-      Number.isFinite(tokens.refreshTokenExpiresAt)
-    )
-      return tokens;
+    raw = storage.local().getItem(VOICE_SESSION_STORAGE_KEY);
   } catch {
-    // Unavailable storage or a malformed record is not a restorable session.
+    return undefined;
+  }
+  try {
+    const saved = raw
+      ? (JSON.parse(raw) as Partial<StoredVoiceSession> | null)
+      : null;
+    if (typeof saved?.target === "string" && isSessionTokens(saved.tokens))
+      return { target: saved.target, tokens: saved.tokens };
+  } catch {
+    // An invalid record is not a restorable session.
   }
   return null;
+}
+
+export function voiceSessionLocks(): LockManager | undefined {
+  return globalThis.navigator?.locks;
 }
 
 export function resolveVoiceSession(
@@ -118,5 +146,6 @@ export function resolveVoiceSession(
     return { target: config.defaultTarget, tokens: null };
   }
   const target = savedTarget ?? config.defaultTarget;
-  return { target, tokens: readTokens(storage, target) };
+  const saved = readVoiceSession(storage);
+  return { target, tokens: saved?.target === target ? saved.tokens : null };
 }
