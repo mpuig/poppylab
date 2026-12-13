@@ -42,6 +42,6 @@ Iris never submits a payment or completes a checkout silently; buying stays on t
 
 ## One protocol for discovery, domain standards for commerce
 
-This is why PAP 1.0's extension model is worth paying attention to. One 350-line adapter in `pap-client` unlocked thousands of live retail stores in both the [Poppy Lab playground](/playground) and [Poppy Voice](https://voice.poppylab.dev), without hardcoding a single merchant, scraping brittle HTML, or reinventing commerce inside the core protocol.
+This is why PAP 1.0's extension model is worth paying attention to. One 350-line adapter in `pap-client` unlocked thousands of live retail stores in the [Poppy Lab playground](/playground), without hardcoding a single merchant, scraping brittle HTML, or reinventing commerce inside the core protocol.
 
 To try it yourself, open [the playground](/playground), click **Search directory**, pick a UCP store such as Detour Coffee Roasters or Allbirds, and ask Iris what they sell.
