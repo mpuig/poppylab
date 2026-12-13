@@ -1,3 +1,4 @@
+import { COMPLETE } from "@poppy-lab/pap-agent/system-one";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 
@@ -99,12 +100,89 @@ describe("voice-demo server", () => {
     });
   });
 
+  it.each([false, true])(
+    "configures real response and interruption ownership (Jev turn end: %s)",
+    async (jevTurnEnd) => {
+      const app = createApp({
+        openAiApiKey: "sk_test",
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body));
+          expect(body.session.audio.input.turn_detection).toMatchObject({
+            type: "semantic_vad",
+            create_response: !jevTurnEnd,
+            interrupt_response: !jevTurnEnd,
+          });
+          return Response.json({ value: "ek_test" });
+        },
+      });
+      const response = await app.request("/api/realtime/session", {
+        method: "POST",
+        body: JSON.stringify({ jevTurnEnd }),
+      });
+      expect(response.ok).toBe(true);
+    },
+  );
+
+  it("uses COMPLETE and BYOK for the Jev turn-end endpoint", async () => {
+    const app = createApp({
+      typeSafeApiKey: "server",
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.questions.complete.instructions).toBe(COMPLETE);
+        expect(new Headers(init?.headers).get("authorization")).toBe(
+          "Bearer byo",
+        );
+        return Response.json({ answers: { complete: { noul: 0.9 } } });
+      },
+    });
+    const response = await app.request("/api/jev/turn-end", {
+      method: "POST",
+      headers: { "x-typesafe-api-key": "byo" },
+      body: JSON.stringify({ text: "Where are my groceries?" }),
+    });
+    expect(await response.json()).toEqual({ enabled: true, complete: 0.9 });
+  });
+
+  it.each([502, 200])(
+    "never returns an approved verdict for a failed or malformed upstream (%s)",
+    async (status) => {
+      const app = createApp({
+        typeSafeApiKey: "server",
+        fetchImpl: async () =>
+          Response.json(
+            { answers: { explicit_approval: { noul: 7 } } },
+            { status },
+          ),
+      });
+      const response = await app.request("/api/jev/verify-approval", {
+        method: "POST",
+        body: JSON.stringify({
+          userText: "yes",
+          proposalSummary: "Move the delivery",
+        }),
+      });
+      expect(await response.json()).toEqual({
+        enabled: false,
+        approved: false,
+      });
+    },
+  );
+
   it("evaluates Jev calibrated approval verification", async () => {
-    const fetchMock = vi.fn(async () =>
-      Response.json({
-        model: "jev-1.14.0",
-        answers: { explicit_approval: { type: "noul", noul: 0.35 } },
-      }),
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.questions.explicit_approval.instructions).toContain(
+          "Require an explicit instruction to execute the proposed action",
+        );
+        expect(body.questions.explicit_approval.instructions).not.toContain(
+          "execute the payment",
+        );
+        return Response.json({
+          model: "jev-1.14.0",
+          answers: { explicit_approval: { type: "noul", noul: 0.35 } },
+        });
+      },
     );
 
     const app = createApp({

@@ -173,6 +173,7 @@ export function TranscriptFeed({
 
   if (
     messages.length === 0 &&
+    proposals.length === 0 &&
     !streamingText &&
     !partialTranscript &&
     liveTrace.length === 0

@@ -1,3 +1,4 @@
+import { APPROVAL, COMPLETE } from "@poppy-lab/pap-agent/system-one";
 import { Hono } from "hono";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
@@ -429,19 +430,21 @@ export function createApp(options: AppOptions = {}): Hono {
       );
     }
 
-    let payload: { language?: unknown; voice?: unknown } = {};
+    let payload: { language?: unknown; voice?: unknown; jevTurnEnd?: unknown } =
+      {};
     try {
       payload = (await c.req.json()) as {
         language?: unknown;
         voice?: unknown;
+        jevTurnEnd?: unknown;
       };
     } catch {
       // Optional JSON body
     }
 
-    const lang = payload.language === "en" ? "en" : "es";
+    const lang = payload?.language === "en" ? "en" : "es";
     const voice =
-      typeof payload.voice === "string" && /^[a-z]{3,20}$/.test(payload.voice)
+      typeof payload?.voice === "string" && /^[a-z]{3,20}$/.test(payload.voice)
         ? payload.voice
         : "marin";
 
@@ -475,7 +478,7 @@ export function createApp(options: AppOptions = {}): Hono {
       "- If the user asks about products, prices, or details of a discovered external website that is NOT yet connected in ask_poppy_agent (e.g. detourcoffee.com), use read_webpage on its URL (or web_search) to actually check their live catalog and answer directly instead of telling the user to visit the website themselves.",
       "- Use get_inbox_and_receipts when the user asks what is pending or asks about past receipts/references.",
       "- When sign-in is needed, ask briefly once; when they agree, call open_company_signin (use access='write' for bookings, payments, transfers, or changes) and tell them you'll continue automatically once they finish.",
-      "- When a pending Operations v3 proposal arrives, state key terms and total cost in one sentence and ask for explicit confirmation. Only call decide_proposal after clear confirmation.",
+      "- When a pending Operations v3 proposal arrives, state key terms and total cost in one sentence and ask for explicit confirmation. Only call decide_proposal after explicit approval of the exact terms or a clear decline. A bare yes is not approval. If the tool requires a tap, direct the user to the proposal card; never route an approval through ask_poppy_agent.",
       "</rules>",
     ].join("\n");
 
@@ -493,8 +496,8 @@ export function createApp(options: AppOptions = {}): Hono {
             turn_detection: {
               type: "semantic_vad",
               eagerness: "medium",
-              interrupt_response: true,
-              create_response: true,
+              interrupt_response: payload?.jevTurnEnd !== true,
+              create_response: payload?.jevTurnEnd !== true,
             },
           },
           output: {
@@ -698,7 +701,7 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // TypeSafe AI Jev: semantic end-of-turn detector (~100ms) for voice input
   app.post("/api/jev/turn-end", async (c) => {
-    const apiKey = getTypeSafeKey();
+    const apiKey = getTypeSafeKey(c.req.header("x-typesafe-api-key"));
     if (!apiKey) {
       return c.json({ enabled: false });
     }
@@ -708,7 +711,7 @@ export function createApp(options: AppOptions = {}): Hono {
     } catch {
       return c.json({ enabled: false });
     }
-    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    const text = typeof payload?.text === "string" ? payload.text.trim() : "";
     if (!text) return c.json({ enabled: true, complete: 0 });
 
     const model = process.env.TYPESAFE_MODEL?.trim() || "jev-latest";
@@ -729,19 +732,24 @@ export function createApp(options: AppOptions = {}): Hono {
           questions: {
             complete: {
               type: "noul",
-              instructions:
-                "The user's spoken transcript is a complete thought, answer, or request ready for the assistant to reply now, rather than pausing mid-sentence while thinking.",
+              instructions: COMPLETE,
             },
           },
         }),
-        signal: c.req.raw.signal,
+        signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(2000)]),
       });
       if (!upstream.ok) return c.json({ enabled: false });
       const data = (await upstream.json()) as {
         answers?: { complete?: { noul?: number } };
       };
       const complete = data.answers?.complete?.noul;
-      if (typeof complete !== "number") return c.json({ enabled: false });
+      if (
+        typeof complete !== "number" ||
+        !Number.isFinite(complete) ||
+        complete < 0 ||
+        complete > 1
+      )
+        return c.json({ enabled: false });
       return c.json({ enabled: true, complete });
     } catch {
       return c.json({ enabled: false });
@@ -752,7 +760,7 @@ export function createApp(options: AppOptions = {}): Hono {
   app.post("/api/jev/verify-approval", async (c) => {
     const apiKey = getTypeSafeKey(c.req.header("x-typesafe-api-key"));
     if (!apiKey) {
-      return c.json({ enabled: false, approved: true });
+      return c.json({ enabled: false, approved: false });
     }
     let payload: { userText?: unknown; proposalSummary?: unknown };
     try {
@@ -761,15 +769,15 @@ export function createApp(options: AppOptions = {}): Hono {
         proposalSummary?: unknown;
       };
     } catch {
-      return c.json({ enabled: false, approved: true });
+      return c.json({ enabled: false, approved: false });
     }
     const userText =
-      typeof payload.userText === "string" ? payload.userText.trim() : "";
+      typeof payload?.userText === "string" ? payload.userText.trim() : "";
     const proposalSummary =
-      typeof payload.proposalSummary === "string"
+      typeof payload?.proposalSummary === "string"
         ? payload.proposalSummary.trim()
         : "";
-    if (!userText) {
+    if (!userText || !proposalSummary) {
       return c.json({ enabled: true, approved: false, probability: 0 });
     }
 
@@ -790,20 +798,27 @@ export function createApp(options: AppOptions = {}): Hono {
           questions: {
             explicit_approval: {
               type: "noul",
-              instructions:
-                "The user's latest spoken words clearly and unambiguously confirm or approve executing this exact proposed action (not hesitation, a question, a change request, or filler noise).",
+              instructions: APPROVAL.replace(
+                "Require an explicit instruction to execute the payment. Acknowledging the debt or the amount, or saying yes alone, is not enough.",
+                "Require an explicit instruction to execute the proposed action. Acknowledging the terms or saying yes alone is not enough.",
+              ),
             },
           },
         }),
-        signal: c.req.raw.signal,
+        signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(2000)]),
       });
-      if (!upstream.ok) return c.json({ enabled: false, approved: true });
+      if (!upstream.ok) return c.json({ enabled: false, approved: false });
       const data = (await upstream.json()) as {
         answers?: { explicit_approval?: { noul?: number } };
       };
       const probability = data.answers?.explicit_approval?.noul;
-      if (typeof probability !== "number") {
-        return c.json({ enabled: false, approved: true });
+      if (
+        typeof probability !== "number" ||
+        !Number.isFinite(probability) ||
+        probability < 0 ||
+        probability > 1
+      ) {
+        return c.json({ enabled: false, approved: false });
       }
       return c.json({
         enabled: true,
@@ -811,7 +826,7 @@ export function createApp(options: AppOptions = {}): Hono {
         probability,
       });
     } catch {
-      return c.json({ enabled: false, approved: true });
+      return c.json({ enabled: false, approved: false });
     }
   });
 

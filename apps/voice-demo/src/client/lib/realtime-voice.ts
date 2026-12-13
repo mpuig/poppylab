@@ -1,14 +1,46 @@
 import type { Language } from "../../shared/types.ts";
 
+export type VoiceToolContext = {
+  current: () => boolean;
+  takeTranscript: () => string | undefined;
+  transcriptFresh: () => boolean;
+  proposalKey: string | undefined;
+};
+
+type InputTurn = {
+  itemId: string;
+  proposalKey: string | undefined;
+  stopped: boolean;
+  stoppedAt?: number;
+  transcriptUsed?: boolean;
+  committed: boolean;
+  responded: boolean;
+  ready?: boolean;
+  transcript?: string;
+  transcriptionFailed?: boolean;
+  check?: AbortController;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
+const TURN_END_BUDGET_MS = 1500;
+const TRANSCRIPT_MAX_AGE_MS = 12_000;
+
 export type RealtimeToolHandler = (
   name: string,
   args: Record<string, unknown>,
+  context: VoiceToolContext,
 ) => Promise<Record<string, unknown>>;
 
 export type RealtimeCallbacks = {
   getOpenAiKey: () => string;
   getLanguage: () => Language;
   getVoice: () => string;
+  jevTurnEnd: boolean;
+  checkTurnEnd: (
+    transcript: string,
+    signal: AbortSignal,
+  ) => Promise<number | undefined>;
+  getProposalKey: () => string | undefined;
   onLevel: (rms: number) => void;
   onUserSpeaking: (speaking: boolean) => void;
   onAssistantSpeaking: (speaking: boolean) => void;
@@ -39,6 +71,14 @@ export class RealtimeWebRtcController {
   private currentUserPartial = "";
   private currentAssistantText = "";
   private callbacks: RealtimeCallbacks;
+  private turn: InputTurn | undefined;
+  private epoch = 0;
+  private responseRequest:
+    { eventId: string; epoch: number; turn: InputTurn | undefined } | undefined;
+  private requestNumber = 0;
+  private responseTurn: InputTurn | undefined;
+  private responseEpoch = 0;
+  private activeResponseId: string | undefined;
 
   constructor(callbacks: RealtimeCallbacks) {
     this.callbacks = callbacks;
@@ -63,6 +103,7 @@ export class RealtimeWebRtcController {
       body: JSON.stringify({
         language: this.callbacks.getLanguage(),
         voice: this.callbacks.getVoice(),
+        jevTurnEnd: this.callbacks.jevTurnEnd,
       }),
     });
     const tokenData = (await tokenRes.json().catch(() => ({}))) as {
@@ -160,11 +201,23 @@ export class RealtimeWebRtcController {
         track.enabled = !muted;
       }
     }
-    if (muted) this.callbacks.onLevel(0);
+    if (muted) {
+      this.invalidateTurn();
+      this.callbacks.onLevel(0);
+    }
   }
 
   interrupt(): void {
-    this.send({ type: "response.cancel" });
+    this.invalidateTurn();
+    this.cancelOutput();
+  }
+
+  private cancelOutput(): void {
+    if (this.activeResponseId)
+      this.send({
+        type: "response.cancel",
+        response_id: this.activeResponseId,
+      });
     this.send({ type: "output_audio_buffer.clear" });
     this.callbacks.onAssistantSpeaking(false);
   }
@@ -202,7 +255,16 @@ export class RealtimeWebRtcController {
    * tab, or user clicked Approve on a proposal card) so Iris reacts aloud.
    */
   notifyEvent(note: string): void {
-    if (!this.running || !this.dc || this.dc.readyState !== "open") return;
+    if (
+      !this.running ||
+      !this.dc ||
+      this.dc.readyState !== "open" ||
+      this.activeResponseId ||
+      this.responseRequest ||
+      (this.turn && !this.turn.responded)
+    )
+      return;
+    this.invalidateTurn();
     this.send({
       type: "conversation.item.create",
       item: {
@@ -211,11 +273,14 @@ export class RealtimeWebRtcController {
         content: [{ type: "input_text", text: `[System update: ${note}]` }],
       },
     });
-    this.send({ type: "response.create" });
+    this.requestResponse();
   }
 
   stop(): void {
     this.running = false;
+    this.invalidateTurn();
+    this.responseRequest = undefined;
+    this.activeResponseId = undefined;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -281,6 +346,77 @@ export class RealtimeWebRtcController {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  invalidateTurn(): void {
+    this.epoch += 1;
+    if (this.turn) this.clearTurnCheck(this.turn);
+    this.turn = undefined;
+    this.responseTurn = undefined;
+  }
+
+  private clearTurnCheck(turn: InputTurn): void {
+    clearTimeout(turn.timer);
+    delete turn.timer;
+    turn.check?.abort();
+    delete turn.check;
+  }
+
+  private releaseTurn(turn: InputTurn): void {
+    if (this.turn !== turn || turn.responded) return;
+    this.clearTurnCheck(turn);
+    turn.ready = true;
+    this.flushReadyTurn();
+  }
+
+  private flushReadyTurn(): void {
+    const turn = this.turn;
+    if (
+      !turn?.ready ||
+      turn.responded ||
+      this.activeResponseId ||
+      this.responseRequest
+    )
+      return;
+    turn.responded = true;
+    this.requestResponse(turn);
+  }
+
+  private requestResponse(turn?: InputTurn): void {
+    const eventId = `voice_demo_response_${++this.requestNumber}`;
+    this.responseRequest = { eventId, epoch: this.epoch, turn };
+    this.send({ type: "response.create", event_id: eventId });
+  }
+
+  private maybeCheckTurn(turn: InputTurn): void {
+    if (
+      !this.callbacks.jevTurnEnd ||
+      !turn.committed ||
+      !turn.stopped ||
+      turn.responded ||
+      turn.ready ||
+      turn.timer
+    )
+      return;
+    turn.timer = setTimeout(() => this.releaseTurn(turn), TURN_END_BUDGET_MS);
+    if (turn.transcriptionFailed) this.releaseTurn(turn);
+    else this.checkTranscript(turn);
+  }
+
+  private checkTranscript(turn: InputTurn): void {
+    if (!turn.timer || turn.check || !turn.transcript) return;
+    const check = new AbortController();
+    turn.check = check;
+    // A low score holds the response for possible resumed speech until the VAD deadline.
+    void this.callbacks.checkTurnEnd(turn.transcript, check.signal).then(
+      (score) => {
+        if (!check.signal.aborted && (score === undefined || score >= 0.8))
+          this.releaseTurn(turn);
+      },
+      () => {
+        if (!check.signal.aborted) this.releaseTurn(turn);
+      },
+    );
+  }
+
   private handleEvent(raw: string): void {
     let ev: Record<string, unknown>;
     try {
@@ -291,14 +427,47 @@ export class RealtimeWebRtcController {
 
     const type = typeof ev.type === "string" ? ev.type : "";
     switch (type) {
-      case "input_audio_buffer.speech_started":
+      case "input_audio_buffer.speech_started": {
+        const continuing = !!this.turn && !this.turn.responded;
+        this.invalidateTurn();
+        if (this.callbacks.jevTurnEnd) this.cancelOutput();
+        this.currentAssistantText = "";
+        if (typeof ev.item_id === "string") {
+          this.turn = {
+            itemId: ev.item_id,
+            proposalKey: continuing
+              ? undefined
+              : this.callbacks.getProposalKey(),
+            stopped: false,
+            committed: false,
+            responded: false,
+          };
+        }
         this.currentUserPartial = "";
+        this.callbacks.onUserPartialTranscript("");
         this.callbacks.onUserSpeaking(true);
         break;
+      }
       case "input_audio_buffer.speech_stopped":
+        if (
+          this.turn &&
+          this.turn.itemId === ev.item_id &&
+          !this.turn.stopped
+        ) {
+          this.turn.stopped = true;
+          this.turn.stoppedAt = performance.now();
+          this.maybeCheckTurn(this.turn);
+        }
         this.callbacks.onUserSpeaking(false);
         break;
+      case "input_audio_buffer.committed":
+        if (this.turn && this.turn.itemId === ev.item_id) {
+          this.turn.committed = true;
+          this.maybeCheckTurn(this.turn);
+        }
+        break;
       case "conversation.item.input_audio_transcription.delta": {
+        if (this.turn?.itemId !== ev.item_id) break;
         const delta = typeof ev.delta === "string" ? ev.delta : "";
         if (delta) {
           this.currentUserPartial += delta;
@@ -306,14 +475,44 @@ export class RealtimeWebRtcController {
         }
         break;
       }
+      case "conversation.item.input_audio_transcription.failed":
       case "conversation.item.input_audio_transcription.completed": {
         const transcript =
           typeof ev.transcript === "string" ? ev.transcript.trim() : "";
+        if (transcript) this.callbacks.onUserTranscript(transcript);
+        const turn = this.turn;
+        if (!turn || turn.itemId !== ev.item_id) break;
         this.currentUserPartial = "";
         this.callbacks.onUserPartialTranscript("");
-        if (transcript) {
-          this.callbacks.onUserTranscript(transcript);
+        if (!transcript) {
+          turn.transcriptionFailed = true;
+          if (turn.timer) this.releaseTurn(turn);
+        } else if (
+          !this.callbacks.jevTurnEnd ||
+          (!turn.ready && !turn.responded)
+        ) {
+          turn.transcript = transcript;
+          this.checkTranscript(turn);
         }
+        break;
+      }
+      case "response.created": {
+        const response = ev.response as { id?: string } | undefined;
+        if (!response?.id) break;
+        this.activeResponseId = response.id;
+        const request = this.responseRequest;
+        this.responseRequest = undefined;
+        this.responseEpoch = request?.epoch ?? this.epoch;
+        if (this.responseEpoch !== this.epoch) {
+          this.cancelOutput();
+          break;
+        }
+        this.responseTurn = request
+          ? request.turn
+          : this.turn?.stopped
+            ? this.turn
+            : undefined;
+        if (this.responseTurn) this.responseTurn.responded = true;
         break;
       }
       case "output_audio_buffer.started":
@@ -324,6 +523,7 @@ export class RealtimeWebRtcController {
         this.callbacks.onAssistantSpeaking(false);
         break;
       case "response.output_audio_transcript.delta": {
+        if (this.responseEpoch !== this.epoch) break;
         const delta = typeof ev.delta === "string" ? ev.delta : "";
         if (delta) {
           this.currentAssistantText += delta;
@@ -332,6 +532,7 @@ export class RealtimeWebRtcController {
         break;
       }
       case "response.output_audio_transcript.done": {
+        if (this.responseEpoch !== this.epoch) break;
         const text =
           typeof ev.transcript === "string"
             ? ev.transcript.trim()
@@ -342,17 +543,79 @@ export class RealtimeWebRtcController {
         }
         break;
       }
-      case "response.function_call_arguments.done": {
-        const name = typeof ev.name === "string" ? ev.name : "";
-        const callId = typeof ev.call_id === "string" ? ev.call_id : "";
-        const rawArgs = typeof ev.arguments === "string" ? ev.arguments : "{}";
-        if (name && callId) {
-          void this.executeToolCall(name, callId, rawArgs);
+      case "response.done": {
+        const response = ev.response as
+          | {
+              id?: string;
+              status?: string;
+              output?: Array<{
+                type: string;
+                name?: string;
+                call_id?: string;
+                arguments?: string;
+              }>;
+            }
+          | undefined;
+        if (!response?.id || response.id !== this.activeResponseId) break;
+        this.activeResponseId = undefined;
+        const epoch = this.responseEpoch;
+        const turn = this.responseTurn;
+        this.flushReadyTurn();
+        const transcriptFresh = () =>
+          !!turn &&
+          turn.stoppedAt !== undefined &&
+          performance.now() - turn.stoppedAt < TRANSCRIPT_MAX_AGE_MS;
+        const context: VoiceToolContext = {
+          current: () => this.running && this.epoch === epoch,
+          transcriptFresh,
+          takeTranscript: () => {
+            if (
+              !turn ||
+              turn.transcriptionFailed ||
+              turn.transcriptUsed ||
+              !transcriptFresh()
+            )
+              return undefined;
+            turn.transcriptUsed = true;
+            return turn.transcript;
+          },
+          proposalKey: turn?.proposalKey,
+        };
+        if (response.status === "completed" && context.current()) {
+          const calls =
+            response.output?.filter((item) => item.type === "function_call") ??
+            [];
+          if (calls.length)
+            void (async () => {
+              for (const call of calls) {
+                if (call.name && call.call_id)
+                  await this.executeToolCall(
+                    call.name,
+                    call.call_id,
+                    call.arguments ?? "{}",
+                    context,
+                  );
+              }
+              if (
+                context.current() &&
+                !this.activeResponseId &&
+                !this.responseRequest
+              )
+                this.requestResponse(turn);
+            })();
         }
         break;
       }
       case "error": {
-        const errObj = ev.error as { message?: string } | undefined;
+        const errObj = ev.error as
+          { message?: string; event_id?: string } | undefined;
+        if (
+          this.responseRequest &&
+          errObj?.event_id === this.responseRequest.eventId
+        ) {
+          this.responseRequest = undefined;
+          this.flushReadyTurn();
+        }
         if (errObj?.message) {
           this.callbacks.onError(`OpenAI Realtime: ${errObj.message}`);
         }
@@ -367,6 +630,7 @@ export class RealtimeWebRtcController {
     name: string,
     callId: string,
     rawArgs: string,
+    context: VoiceToolContext,
   ): Promise<void> {
     let args: Record<string, unknown>;
     try {
@@ -377,7 +641,9 @@ export class RealtimeWebRtcController {
 
     let output: Record<string, unknown>;
     try {
-      output = await this.callbacks.onToolCall(name, args);
+      output = context.current()
+        ? await this.callbacks.onToolCall(name, args, context)
+        : { ok: false, error: "Interrupted by newer speech." };
     } catch (err) {
       output = {
         ok: false,
@@ -393,6 +659,5 @@ export class RealtimeWebRtcController {
         output: JSON.stringify(output),
       },
     });
-    this.send({ type: "response.create" });
   }
 }
