@@ -6,6 +6,11 @@
  */
 
 import type { JevRoutingContext } from "./jev-routing-context";
+import type {
+  SemanticAnswer,
+  SemanticClassifier,
+  SemanticQuestion,
+} from "./semantic-classifier";
 import { SIGNALS } from "./system-one";
 
 const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
@@ -65,12 +70,19 @@ export async function jevSystemOne(
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<JevResponse | undefined> {
+  return classifyWithin(input.timeoutMs, (signal) =>
+    requestSystemOne(input, signal, fetchImpl),
+  );
+}
+
+async function requestSystemOne(
+  input: { state: unknown; questions: Record<string, JevQuestion> },
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+): Promise<JevResponse | undefined> {
   const apiKey = jevApiKey();
   if (!apiKey) return undefined;
-
   const model = process.env.TYPESAFE_MODEL?.trim() || DEFAULT_JEV_MODEL;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 3000);
 
   try {
     const res = await fetchImpl(JEV_ENDPOINT, {
@@ -84,7 +96,7 @@ export async function jevSystemOne(
         state: input.state,
         questions: input.questions,
       }),
-      signal: controller.signal,
+      signal,
     });
     if (!res.ok) return undefined;
     const data = (await res.json()) as Partial<JevResponse>;
@@ -93,6 +105,62 @@ export async function jevSystemOne(
       model: typeof data.model === "string" ? data.model : model,
       answers: data.answers,
     };
+  } catch {
+    return undefined;
+  }
+}
+
+export function jevSemanticClassifier(
+  fetchImpl: typeof fetch = fetch,
+): SemanticClassifier {
+  return {
+    async classify({ state, questions, signal }) {
+      const wireQuestions = Object.fromEntries(
+        Object.entries(questions).map(([name, question]) => [
+          name,
+          question.type === "score"
+            ? { ...question, type: "noul" as const }
+            : question,
+        ]),
+      );
+      const response = await requestSystemOne(
+        { state, questions: wireQuestions },
+        signal,
+        fetchImpl,
+      );
+      if (!response) return undefined;
+      const answers: Partial<Record<string, SemanticAnswer>> = {};
+      for (const [name, question] of Object.entries(questions)) {
+        const answer = response.answers[name];
+        if (question.type === "score" && answer?.type === "noul")
+          answers[name] = { type: "score", score: answer.noul };
+        if (question.type === "choice" && answer?.type === "choice")
+          answers[name] = {
+            type: "choice",
+            choice: answer.choice,
+            confidence: answer.confidence,
+          };
+      }
+      return answers;
+    },
+  };
+}
+
+async function classifyWithin<T>(
+  timeoutMs: number | undefined,
+  classify: (signal: AbortSignal) => Promise<T>,
+): Promise<T | undefined> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+      controller.abort();
+    }, timeoutMs ?? 3000);
+  });
+  try {
+    // A provider may ignore cancellation; it must not block ordinary routing.
+    return await Promise.race([classify(controller.signal), deadline]);
   } catch {
     return undefined;
   } finally {
@@ -115,10 +183,9 @@ function probability(value: unknown): value is number {
 }
 
 /**
- * Routes a user message across candidate Companies in one ~100ms parallel Jev
- * call using calibrated confidence thresholds. Returns `undefined` when Jev
- * isn't available or the batch does not support a confident single-company
- * choice. The caller falls back to its ordinary routing in those cases.
+ * Routes a user message across candidate Companies using a batch classifier
+ * (System One by default). The caller falls back to ordinary routing when the
+ * provider is unavailable, fails, or does not support a confident choice.
  */
 export async function jevRouteCompany(
   input: {
@@ -132,9 +199,10 @@ export async function jevRouteCompany(
     lastTaskWasMultiple: boolean;
     timeoutMs?: number;
   },
-  fetchImpl: typeof fetch = fetch,
+  classifier?: SemanticClassifier,
 ): Promise<JevRoutingResult | undefined> {
-  if (!jevAvailable() || input.companies.length === 0) return undefined;
+  if (input.companies.length === 0 || (!classifier && !jevAvailable()))
+    return undefined;
 
   const criteria: Record<string, string> = {};
   for (const c of input.companies) {
@@ -151,7 +219,7 @@ export async function jevRouteCompany(
   criteria["unsure"] =
     "Genuinely ambiguous between two or more companies and cannot be inferred from the task hints";
 
-  const questions: Record<string, JevQuestion> = {
+  const questions: Record<string, SemanticQuestion> = {
     target: {
       type: "choice",
       instructions:
@@ -161,12 +229,12 @@ export async function jevRouteCompany(
   };
 
   for (const [name, instructions] of Object.entries(SIGNALS)) {
-    questions[name] = { type: "noul", instructions };
+    questions[name] = { type: "score", instructions };
   }
 
   if (input.connectedCount >= 2) {
     questions.needs_multiple = {
-      type: "noul",
+      type: "score",
       instructions:
         "The user's request clearly requires combining data or actions across two or more different connected companies in this single turn (for example reading a bill at one company and paying it from a bank).",
     };
@@ -183,20 +251,16 @@ export async function jevRouteCompany(
     })),
   };
 
-  const res = await jevSystemOne(
-    {
-      state,
-      questions,
-      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-    },
-    fetchImpl,
+  const provider = classifier ?? jevSemanticClassifier();
+  const answers = await classifyWithin(input.timeoutMs, (signal) =>
+    provider.classify({ state, questions, signal }),
   );
-  if (!res) return undefined;
+  if (!answers) return undefined;
 
   const score = (name: string) => {
-    const answer = res.answers[name];
-    return answer?.type === "noul" && probability(answer.noul)
-      ? answer.noul
+    const answer = answers[name];
+    return answer?.type === "score" && probability(answer.score)
+      ? answer.score
       : undefined;
   };
   const correction = score("correction");
@@ -222,7 +286,7 @@ export async function jevRouteCompany(
     if (multi === undefined || multi >= high) return undefined;
   }
 
-  const target = res.answers.target;
+  const target = answers.target;
   if (target?.type !== "choice" || !probability(target.confidence))
     return undefined;
   const choice = target.choice;
