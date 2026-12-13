@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseSseStream, type SseFrame } from "./sse.ts";
 
 function streamFromChunks(chunks: string[]): ReadableStream<Uint8Array> {
@@ -23,7 +23,9 @@ describe("parseSseStream", () => {
       'event: turn\ndata: {"type":"turn","result":{"conversation":"c1"}}\r\n\r\n',
     ]);
 
-    await parseSseStream(stream, (frame) => frames.push(frame));
+    await parseSseStream(stream, (frame) => {
+      frames.push(frame);
+    });
 
     expect(frames).toEqual([
       {
@@ -35,5 +37,24 @@ describe("parseSseStream", () => {
         data: '{"type":"turn","result":{"conversation":"c1"}}',
       },
     ]);
+  });
+
+  it("cancels a pending read on abort without dispatching an incomplete frame", async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: partial\n"));
+      },
+      cancel,
+    });
+    const controller = new AbortController();
+    const onFrame = vi.fn();
+    const reading = parseSseStream(stream, onFrame, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    await reading;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(stream.locked).toBe(false);
   });
 });

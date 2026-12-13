@@ -6,11 +6,12 @@ export type SseFrame = {
 /**
  * Parses a `text/event-stream` `ReadableStream<Uint8Array>` into discrete SSE
  * frames. Works with `fetch()` responses so callers can send `Authorization`
- * headers (which native `EventSource` does not support).
+ * headers (which native `EventSource` does not support). Return `false` from
+ * `onFrame` to stop reading and cancel the stream.
  */
 export async function parseSseStream(
   body: ReadableStream<Uint8Array>,
-  onFrame: (frame: SseFrame) => void,
+  onFrame: (frame: SseFrame) => void | false,
   signal?: AbortSignal,
 ): Promise<void> {
   const reader = body.getReader();
@@ -18,6 +19,8 @@ export async function parseSseStream(
   let buffer = "";
   let eventName = "message";
   let dataLines: string[] = [];
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", cancel, { once: true });
 
   const flush = () => {
     if (dataLines.length === 0) {
@@ -28,13 +31,14 @@ export async function parseSseStream(
     const event = eventName || "message";
     eventName = "message";
     dataLines = [];
-    onFrame({ event, data });
+    return onFrame({ event, data });
   };
 
   try {
     while (true) {
-      if (signal?.aborted) break;
+      if (signal?.aborted) return;
       const { value, done } = await reader.read();
+      if (signal?.aborted) return;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
@@ -47,7 +51,7 @@ export async function parseSseStream(
         }
 
         if (line === "") {
-          flush();
+          if (flush() === false || signal?.aborted) return;
         } else if (line.startsWith(":")) {
           // Comment / keep-alive heartbeat
         } else if (line.startsWith("event:")) {
@@ -70,6 +74,8 @@ export async function parseSseStream(
     }
     flush();
   } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel();
     reader.releaseLock();
   }
 }
