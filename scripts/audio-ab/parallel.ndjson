@@ -1,0 +1,16 @@
+{"language":"en","gapMs":1100,"sha256":"9732b793f046d60b0a2f36757d0369ba2b6ab161e197bc8e2697009e592e2533","speechEndMs":5069}
+{"mode":"vad","firstAudioRelativeToEndMs":2245,"early":false,"events":[{"committedMs":6793}]}
+{"mode":"jev","firstAudioRelativeToEndMs":2980,"early":false,"events":[{"committedMs":6747},{"score":0.91},{"reason":"ready","gateMs":651,"checkRelativeToEndMs":2329}]}
+{"mode":"parallel","firstAudioRelativeToEndMs":2039,"early":false,"events":[{"committedMs":6760},{"score":0.9},{"reason":"ready","gateMs":653,"checkRelativeToEndMs":2343}]}
+{"language":"es","gapMs":1100,"sha256":"3232dbbc38b2a24ea8996e82abace99a94917611fb96a14e63f45a6251018e97","speechEndMs":4023}
+{"mode":"parallel","firstAudioRelativeToEndMs":1316,"early":false,"events":[{"committedMs":4883},{"score":0.91},{"reason":"ready","gateMs":707,"checkRelativeToEndMs":1566}]}
+{"mode":"vad","firstAudioRelativeToEndMs":1251,"early":false,"events":[{"committedMs":4876}]}
+{"mode":"jev","firstAudioRelativeToEndMs":2127,"early":false,"events":[{"committedMs":4927},{"score":0.91},{"reason":"ready","gateMs":681,"checkRelativeToEndMs":1584}]}
+{"language":"en","gapMs":2400,"sha256":"da6bd958d15ee226917fde37b4b9ddaaa7789ea6f2d1f38ab8cc174e19f43dc4","speechEndMs":6369}
+{"mode":"jev","firstAudioRelativeToEndMs":1758,"early":false,"events":[{"committedMs":7187},{"score":0.9},{"reason":"ready","gateMs":562,"checkRelativeToEndMs":1379}]}
+{"mode":"parallel","firstAudioRelativeToEndMs":1472,"early":false,"events":[{"committedMs":7156},{"score":0.89},{"reason":"ready","gateMs":896,"checkRelativeToEndMs":1683}]}
+{"mode":"vad","firstAudioRelativeToEndMs":1500,"early":false,"events":[{"committedMs":7165}]}
+{"language":"es","gapMs":2400,"sha256":"7f42555755eaa080fca1330a547744cce4b74fe9081ae067391f085c87df0398","speechEndMs":5323}
+{"mode":"vad","firstAudioRelativeToEndMs":1251,"early":false,"events":[{"committedMs":6161}]}
+{"mode":"parallel","firstAudioRelativeToEndMs":1250,"early":false,"events":[{"committedMs":6265},{"score":0.9},{"reason":"ready","gateMs":676,"checkRelativeToEndMs":1618}]}
+{"mode":"jev","firstAudioRelativeToEndMs":1977,"early":false,"events":[{"committedMs":6162},{"score":0.91},{"reason":"ready","gateMs":680,"checkRelativeToEndMs":1519}]}
