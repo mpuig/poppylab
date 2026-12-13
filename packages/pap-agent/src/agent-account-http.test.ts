@@ -257,10 +257,10 @@ function failSessionDeletes(spared = 0) {
   let deleted = 0;
   const failing: Backend = {
     ...store,
-    remove: async (bucket, key) => {
+    remove: async (bucket, key, expected) => {
       if (key.startsWith("session:") && ++deleted > spared)
         throw new Error("The store is unavailable");
-      return store.remove(bucket, key);
+      return store.remove(bucket, key, expected);
     },
   };
   configureBackend(failing);

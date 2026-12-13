@@ -57,7 +57,7 @@ function copyingBackend(): Backend {
     put(visitor, key, value, expected, expires) {
       return inner.put(visitor, key, structuredClone(value), expected, expires);
     },
-    remove: (visitor, key) => inner.remove(visitor, key),
+    remove: (visitor, key, expected) => inner.remove(visitor, key, expected),
     async list(visitor, prefix) {
       return (await inner.list(visitor, prefix)).map(([k, v]) => [
         k,

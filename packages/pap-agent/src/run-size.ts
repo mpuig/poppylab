@@ -31,29 +31,38 @@ export const bytesOf = (value: unknown) =>
   encoder.encode(JSON.stringify(value) ?? "").length;
 
 /**
- * A conversation that couldn't be stored: `too_large` when it is over the
- * bound, `failed` when the store refused it. What the request did is not
- * kept, and the conversation is left unlocked as it was last stored.
+ * A conversation that couldn't be stored: over the size bound, refused
+ * by the store, or superseded by a newer version after losing its lock.
  */
 export class RunNotSaved extends Error {
-  constructor(public reason: "too_large" | "failed") {
+  constructor(public reason: "too_large" | "failed" | "conflict") {
     super(`Conversation not saved (${reason})`);
     this.name = "RunNotSaved";
   }
 }
 
 /** What a request is answered when its conversation couldn't be stored. */
-export const notSaved = (error: unknown) =>
-  error instanceof RunNotSaved && error.reason === "too_large"
-    ? {
+export function notSaved(error: unknown) {
+  if (error instanceof RunNotSaved) {
+    if (error.reason === "conflict")
+      return {
+        status: 409,
+        code: "conversation_save_conflict",
+        error:
+          "This conversation changed before your request could be saved. Reload and check what happened before trying again.",
+      };
+    if (error.reason === "too_large")
+      return {
         status: 507,
         code: "conversation_too_large",
         error:
           "This conversation has grown too large to keep, so what this request did wasn't saved and a reload won't show it. Start a new conversation to go on.",
-      }
-    : {
-        status: 503,
-        code: "conversation_not_saved",
-        error:
-          "This conversation couldn't be saved just now, so what this request did wasn't kept and a reload won't show it. Try again in a moment.",
       };
+  }
+  return {
+    status: 503,
+    code: "conversation_not_saved",
+    error:
+      "This conversation couldn't be saved just now, so what this request did wasn't kept and a reload won't show it. Try again in a moment.",
+  };
+}

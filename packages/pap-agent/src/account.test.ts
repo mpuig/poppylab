@@ -30,7 +30,7 @@ import {
   releaseRun,
   type Backend,
 } from "./runs";
-import type { Operation } from "./runtime";
+import type { Operation, Run } from "./runtime";
 import { modelTurns } from "./session-memory";
 import { keepEarlierSignIn, recordOutcome, recordTurn } from "./transcript";
 import type { Caller } from "./web";
@@ -47,7 +47,7 @@ function copyingBackend(): Backend {
     put(visitor, key, value, expected, expires) {
       return inner.put(visitor, key, structuredClone(value), expected, expires);
     },
-    remove: (visitor, key) => inner.remove(visitor, key),
+    remove: (visitor, key, expected) => inner.remove(visitor, key, expected),
     async list(visitor, prefix) {
       return (await inner.list(visitor, prefix)).map(([k, v]) => [
         k,
@@ -231,50 +231,73 @@ describe("accountAction persistence failure handling", () => {
     });
   });
 
-  it("includes operationState when approve went out and releaseRun fails", async () => {
-    const store = copyingBackend();
-    configureBackend(store);
-    const visitor = "visitor_approve_save_fail";
-    const held = await createRun(visitor, COMPANY);
-    const connection = held.run.connections[0]!;
-    connection.company = discovered(COMPANY, "Lantern Noodle Bar");
-    connection.accountToken = "refresh_test";
-    connection.scopes = "poppy:read poppy:write";
-    connection.operations = { op_1: proposal("op_1") };
-    await releaseRun(visitor, held);
+  it.each([
+    { reason: "storage failure", status: 503, code: "conversation_not_saved" },
+    { reason: "lost lock", status: 409, code: "conversation_save_conflict" },
+  ])(
+    "reports $reason after an approval without replaying it",
+    async ({ status, code }) => {
+      const store = copyingBackend();
+      configureBackend(store);
+      const visitor = "visitor_approve_save_fail";
+      const held = await createRun(visitor, COMPANY);
+      const connection = held.run.connections[0]!;
+      connection.company = discovered(COMPANY, "Lantern Noodle Bar");
+      connection.accountToken = "refresh_test";
+      connection.scopes = "poppy:read poppy:write";
+      connection.operations = { op_1: proposal("op_1") };
+      await releaseRun(visitor, held);
 
-    runtimeMocks.sendApproval.mockResolvedValueOnce({
-      summary: "Order placed.",
-    });
+      runtimeMocks.sendApproval.mockResolvedValueOnce({
+        summary: "Order placed.",
+      });
 
-    const realPut = store.put;
-    let puts = 0;
-    store.put = async (v, key, value, expected, expires) => {
-      puts += 1;
-      if (puts === 2) throw new Error("storage unavailable");
-      return realPut(v, key, value, expected, expires);
-    };
+      const realPut = store.put;
+      let puts = 0;
+      store.put = async (v, key, value, expected, expires) => {
+        puts += 1;
+        if (puts === 2) {
+          if (status === 503) throw new Error("storage unavailable");
+          const current = (await store.get(v, key))!;
+          await realPut(
+            v,
+            key,
+            {
+              ...(current.value as Run),
+              title: "Newer conversation",
+              busy: false,
+            },
+            current.version,
+          );
+        }
+        return realPut(v, key, value, expected, expires);
+      };
 
-    const reply = await accountAction(
-      {
-        conversation: held.id,
-        shown: COMPANY,
-        read: async () => ({
-          action: "approve",
-          id: "op_1",
-          revision: "r1",
-        }),
-      },
-      makeCaller(visitor),
-    );
+      const reply = await accountAction(
+        {
+          conversation: held.id,
+          shown: COMPANY,
+          read: async () => ({
+            action: "approve",
+            id: "op_1",
+            revision: "r1",
+          }),
+        },
+        makeCaller(visitor),
+      );
 
-    expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
-    expect(reply.status).toBe(503);
-    expect(reply.body).toMatchObject({
-      code: "conversation_not_saved",
-      operationState: "succeeded",
-    });
-  });
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+      expect(reply.status).toBe(status);
+      expect(reply.body).toMatchObject({ code, operationState: "succeeded" });
+      if (status === 409) {
+        const latest = (await loadRun(visitor, held.id))?.run;
+        expect(latest?.title).toBe("Newer conversation");
+        expect(latest?.connections[0]?.operations?.op_1?.state).toBe(
+          "succeeded",
+        );
+      }
+    },
+  );
 
   it("includes operationState when retry went out with unknown outcome and releaseRun fails", async () => {
     const store = copyingBackend();

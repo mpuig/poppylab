@@ -73,7 +73,7 @@ import { afterDeclines } from "./decline-tool";
 import { keepForgotten, type Forgot } from "./forget-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
-import { acquireRun, createRun, releaseRun, type Held } from "./runs";
+import { acquireRun, createRun, releaseRun, saveRun, type Held } from "./runs";
 import {
   connect,
   directConversation,
@@ -122,7 +122,7 @@ type Outcome = {
   /** The conversation's language at the end of the turn. */
   language?: Language;
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
-  unsaved?: unknown;
+  unsaved?: ReturnType<typeof notSaved>;
   /** Whether the conversation had a summary the page could show before the turn. */
   summarized?: boolean;
   /**
@@ -166,7 +166,7 @@ export async function chatTurn(
 ): Promise<ChatTurn> {
   const started: Outcome = {};
   const answer = await reply(input, caller, started);
-  const failed = started.unsaved ? notSaved(started.unsaved) : undefined;
+  const failed = started.unsaved;
   // What Iris remembers of the earlier part, for the Inspector to show.
   const remembered =
     started.summary !== undefined &&
@@ -941,8 +941,8 @@ async function reply(
       else if (started.summarized) started.summary = null;
     }
     if (held && visitor)
-      await releaseRun(visitor, held).catch((error: unknown) => {
-        started.unsaved = error;
+      await saveRun(visitor, held).catch((error: unknown) => {
+        started.unsaved = notSaved(error);
       });
     // What the free model cost, however the turn ended.
     if (free) await free.settle().catch(() => {});

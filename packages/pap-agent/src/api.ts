@@ -34,6 +34,7 @@ import {
   discardRun,
   readConversation as storedConversation,
   releaseRun,
+  saveRun,
 } from "./runs";
 import type { Operation, Run } from "./runtime";
 import { summaryView } from "./session-memory";
@@ -519,7 +520,7 @@ export async function startConversation(
     }
   }
   try {
-    await releaseRun(user, held);
+    await saveRun(user, held);
   } catch (error) {
     const { status, code, error: words } = notSaved(error);
     return refused(status, code, words);

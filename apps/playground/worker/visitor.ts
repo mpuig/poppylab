@@ -46,10 +46,16 @@ export class PoppyVisitor extends DurableObject {
     });
     return true;
   }
-  async removeEntry(key: string) {
+  async removeEntry(key: string, expected?: number) {
+    if (
+      expected !== undefined &&
+      (await this.getEntry(key))?.version !== expected
+    )
+      return false;
     await this.ctx.storage.delete(`e:${key}`);
     if (!(await this.ctx.storage.list({ limit: 1 })).size)
       await this.ctx.storage.deleteAlarm();
+    return true;
   }
   async listEntries(prefix: string) {
     return [

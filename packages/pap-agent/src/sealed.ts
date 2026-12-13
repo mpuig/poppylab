@@ -94,7 +94,7 @@ export function sealedBackend(
         expected,
         expires,
       ),
-    remove: (visitor, k) => inner.remove(visitor, k),
+    remove: (visitor, k, expected) => inner.remove(visitor, k, expected),
     list: async (visitor, prefix) => {
       const out: Array<[string, Versioned]> = [];
       for (const [k, entry] of await inner.list(visitor, prefix)) {

@@ -12,13 +12,14 @@ import {
   createRun,
   pendingSignIns,
   releaseRun,
+  saveRun,
   type Held,
 } from "./runs";
 import { signInCookie, signInCookieOptions } from "./sign-in-cookie";
 import { connectionAt } from "./connections";
 import { connectCompany } from "./connecting";
 import { conversationEnded, overBudget } from "./limits";
-import { notSaved } from "./run-size";
+import { notSaved, RunNotSaved } from "./run-size";
 import { allowedLocalOrigins, publicMode, serving } from "./deployment";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import { outgoingDiscoverCompany } from "./transport";
@@ -65,7 +66,7 @@ async function addTo(
     return json(added, 409);
   }
   try {
-    await releaseRun(visitor, held);
+    await saveRun(visitor, held);
   } catch (error) {
     const { status, ...refusal } = notSaved(error);
     return json(refusal, status);
@@ -175,9 +176,13 @@ export async function discover(
       const held = await createRun(visitor, result.requestedUrl);
       const connection = connectionAt(held.run, result.requestedUrl);
       if (connection) connection.company = result;
-      await releaseRun(visitor, held);
+      await saveRun(visitor, held);
       response.headers.set("X-Poppy-Conversation", held.id);
-    } catch {
+    } catch (error) {
+      if (error instanceof RunNotSaved) {
+        const { status, ...refusal } = notSaved(error);
+        return json(refusal, status);
+      }
       // Without one the first message or sign-in starts it instead.
     }
     return response;

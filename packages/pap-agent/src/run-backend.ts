@@ -38,7 +38,8 @@ export interface Backend {
     expected: number | null,
     expires?: number,
   ): Promise<boolean>;
-  remove(visitor: string, key: string): Promise<void>;
+  /** Removes only the named version when `expected` is given. */
+  remove(visitor: string, key: string, expected?: number): Promise<boolean>;
   list(visitor: string, prefix: string): Promise<Array<[string, Versioned]>>;
   /** Fixed-window counter: returns the count including this hit. */
   count(visitor: string, key: string, windowMs: number): Promise<number>;
@@ -251,12 +252,19 @@ export function memoryBackend(
       }
       return true;
     },
-    async remove(visitor, key) {
-      sweepAll(Date.now());
+    async remove(visitor, key, expected) {
+      const now = Date.now();
+      sweepAll(now);
+      if (
+        expected !== undefined &&
+        live(visitor, key, now)?.version !== expected
+      )
+        return false;
       commit(visitor, key, () => {
         const b = data.get(visitor);
         if (b) drop(visitor, b, key);
       });
+      return true;
     },
     async list(visitor, prefix) {
       const now = Date.now();

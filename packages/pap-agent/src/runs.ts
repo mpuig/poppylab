@@ -155,50 +155,56 @@ function ended(run: Run, now = Date.now()): Run {
   };
 }
 
-/**
- * The visitor's conversations, after ending the expired ones and dropping
- * those past their keep time. `room` leaves space for that many new ones.
- */
-async function sweep(visitor: string, room = 0) {
+/** The visitor's conversations, after ending or dropping expired ones. */
+async function sweep(visitor: string) {
   const b = backend(),
     now = Date.now();
   const all: Held[] = [];
-  for (const [key, entry] of await b.list(visitor, "run:")) {
-    let run = readRun(entry.value),
-      version = entry.version;
-    if (
-      !run ||
-      run.protocol !== "1.0" ||
-      (run.archived && (!kept(run, now) || untouched(run))) ||
-      // Nothing to read in one that ended without words. Its sign-in, if
-      // it had one, ends with it either way.
-      (!run.archived &&
-        run.expires <= now &&
-        wordless(run) &&
-        !locked(run, now))
-    ) {
-      await b.remove(visitor, key);
-      continue;
-    }
-    if (!run.archived && run.expires <= now && !locked(run, now)) {
-      const next = ended(run, now);
-      if (await b.put(visitor, key, next, version)) {
-        run = next;
-        version++;
+  for (const [key, listed] of await b.list(visitor, "run:")) {
+    let entry = listed;
+    let run = readRun(entry.value);
+    if (!run || !locked(run, now)) {
+      if (
+        !run ||
+        run.protocol !== "1.0" ||
+        (run.archived && (!kept(run, now) || untouched(run))) ||
+        (!run.archived && run.expires <= now && wordless(run))
+      ) {
+        if (await b.remove(visitor, key, entry.version)) continue;
+      } else if (!run.archived && run.expires <= now) {
+        const next = ended(run, now);
+        if (await b.put(visitor, key, next, entry.version)) {
+          all.push({ id: key.slice(4), run: next, version: entry.version + 1 });
+          continue;
+        }
+      } else {
+        all.push({ id: key.slice(4), run, version: entry.version });
+        continue;
       }
+      // The listing lost a race: count the newer record, not the stale one.
+      const current = await b.get(visitor, key);
+      if (!current) continue;
+      entry = current;
+      run = readRun(entry.value);
     }
-    all.push({ id: key.slice(4), run, version });
+    if (run) all.push({ id: key.slice(4), run, version: entry.version });
   }
-  // Over the cap, the oldest ended conversations go first.
+  await trimArchived(visitor, all);
+  return all;
+}
+
+/** Drop the oldest idle archives first, leaving `room` for reserved starts. */
+async function trimArchived(visitor: string, all: Held[], room = 0) {
+  const b = backend(),
+    now = Date.now();
   const oldest = all
-    .filter((held) => held.run.archived)
+    .filter(({ run }) => run.archived && !locked(run, now))
     .sort((a, c) => startOf(a.run) - startOf(c.run));
   for (const held of oldest) {
     if (all.length + room <= MAX_CONVERSATIONS) break;
-    await b.remove(visitor, `run:${held.id}`);
-    all.splice(all.indexOf(held), 1);
+    if (await b.remove(visitor, `run:${held.id}`, held.version))
+      all.splice(all.indexOf(held), 1);
   }
-  return all;
 }
 
 export type ConversationSummary = {
@@ -307,7 +313,7 @@ export async function endedConversation(
 /**
  * Starts the demo over: every Company meets this visitor as a new person
  * (a new User ID, so a fresh copy of its test customers), and the running
- * conversations end, since their Sessions belong to the person before.
+ * idle conversations end, since their Sessions belong to the person before.
  * The Companies' old copies lapse on their own idle clocks.
  */
 export async function resetDemo(visitor: string) {
@@ -325,8 +331,8 @@ export async function resetDemo(visitor: string) {
       break;
   }
   for (const { id, run, version } of await sweep(visitor)) {
-    if (run.archived) continue;
-    if (untouched(run)) await b.remove(visitor, `run:${id}`);
+    if (run.archived || locked(run)) continue;
+    if (untouched(run)) await b.remove(visitor, `run:${id}`, version);
     else await b.put(visitor, `run:${id}`, ended(run), version);
   }
 }
@@ -409,15 +415,15 @@ export async function releaseRun(visitor: string, held: Held) {
   // again, a few times, then say so. The newer copy then stays as it is.
   let reason: "conflict" | "too_large" | "failed" = "conflict";
   for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
-    const current = await b.get(visitor, `run:${held.id}`);
-    if (!current) return false;
-    const merge = planLostLockMerge(current.value, run);
-    if (merge.kind === "unreadable") return false;
-    if (merge.kind === "too_large") {
-      reason = merge.kind;
-      break;
-    }
     try {
+      const current = await b.get(visitor, `run:${held.id}`);
+      if (!current) return false;
+      const merge = planLostLockMerge(current.value, run);
+      if (merge.kind === "unreadable") return false;
+      if (merge.kind === "too_large") {
+        reason = merge.kind;
+        break;
+      }
       if (await b.put(visitor, `run:${held.id}`, merge.run, current.version))
         return false;
     } catch {
@@ -429,13 +435,18 @@ export async function releaseRun(visitor: string, held: Held) {
   return false;
 }
 
+/** Saves a run before reporting success; operation reconciliation alone isn't a save. */
+export async function saveRun(visitor: string, held: Held) {
+  if (!(await releaseRun(visitor, held))) throw new RunNotSaved("conflict");
+}
+
 /** How many times a lost lock's operations are merged before giving up. */
 const MERGE_ATTEMPTS = 3;
 
 /**
  * A new, locked run, connected to one Company, or to none yet when no
- * address is given. The visitor keeps at most five running; the oldest
- * idle ones end (and stay readable) to make room. When the five are
+ * address is given. At the five-run limit, idle untouched runs go first;
+ * other idle runs end in age order and stay readable. When the five are
  * answering requests or being started, none is ended under them and no
  * conversation starts: this throws `ConversationLimit`.
  */
@@ -458,10 +469,7 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
  * another request has changed since is left as it is.
  */
 export async function discardRun(visitor: string, held: Held) {
-  const b = backend();
-  const current = await b.get(visitor, `run:${held.id}`);
-  if (current?.version === held.version)
-    await b.remove(visitor, `run:${held.id}`);
+  await backend().remove(visitor, `run:${held.id}`, held.version);
 }
 
 /** A new conversation's run, stored locked under `id`. */
@@ -531,9 +539,8 @@ type Starting = Array<{ id: string; until: number }>;
  * changed with a compare-and-set, so two conversations started at once
  * can't both take the last place (as `holdStream` holds a stream's).
  *
- * For a new conversation (`start`), a conversation nothing was said or
- * signed in goes first (connecting again and again leaves no trail), and
- * then the oldest idle ones end, and stay readable, to make room; one
+ * For a new conversation (`start`) that needs room, an untouched idle
+ * conversation goes first, then the oldest idle ones end and stay readable; one
  * another request holds is never ended under it, and none is ended when
  * the start couldn't take a place anyway. Moved-in conversations end
  * none. `stored` is how many conversations the user has, running and
@@ -550,44 +557,52 @@ async function holdPlaces(
     // The record first: a conversation stored after this read had its
     // place in the record before it, so it is counted either way.
     const record = await b.get(visitor, STARTING);
-    const all: Held[] = [];
-    for (const held of await sweep(visitor, options.start ? 1 : 0)) {
-      if (
-        options.start &&
-        !held.run.archived &&
-        untouched(held.run) &&
-        !locked(held.run)
-      )
-        await b.remove(visitor, `run:${held.id}`);
-      else all.push(held);
-    }
+    const all = await sweep(visitor);
     stored = all.length;
     const now = Date.now();
     const known = new Set(all.map((held) => held.id));
-    const running = all
-      .filter((held) => !held.run.archived)
-      .sort((a, c) => a.run.expires - c.run.expires);
+    const running = all.filter((held) => !held.run.archived);
     const starting = ((record?.value as Starting | undefined) ?? []).filter(
       (place) =>
         place.until > now && !ids.includes(place.id) && !known.has(place.id),
     );
     const free = MAX_RUNS - running.length - starting.length;
-    let held = ids.slice(0, Math.max(0, free));
+    const held = ids.slice(0, Math.max(0, free));
     if (options.start && !held.length) {
-      // Room by ending idle ones, when there are enough of them.
-      const idle = running.filter((h) => !locked(h.run, now));
-      let over = ids.length - free;
+      // Room by ending idle ones, when there are enough of them. If a
+      // candidate changes, count again and choose using the new snapshot.
+      const idle = running
+        .filter((h) => !locked(h.run, now))
+        .sort(
+          (a, c) =>
+            Number(untouched(c.run)) - Number(untouched(a.run)) ||
+            a.run.expires - c.run.expires,
+        );
+      const over = ids.length - free;
       if (over > idle.length) return { held: [], stored };
-      for (const h of idle) {
-        if (over <= 0) break;
-        if (await b.put(visitor, `run:${h.id}`, ended(h.run), h.version))
-          over--;
+      let evicted = 0;
+      for (const h of idle.slice(0, over)) {
+        const key = `run:${h.id}`;
+        if (untouched(h.run)) {
+          if (!(await b.remove(visitor, key, h.version))) break;
+          all.splice(all.indexOf(h), 1);
+        } else {
+          const archived = ended(h.run, now);
+          if (!(await b.put(visitor, key, archived, h.version))) break;
+          h.run = archived;
+          h.version++;
+        }
+        evicted++;
       }
-      // One taken meanwhile: count again.
-      if (over > 0) continue;
-      held = [...ids];
+      if (evicted < over) continue;
+      held.push(...ids);
     }
     if (!held.length) return { held, stored };
+    if (options.start) {
+      await trimArchived(visitor, all, starting.length + held.length);
+      stored = all.length;
+      if (stored + starting.length + held.length > MAX_CONVERSATIONS) continue;
+    }
     if (
       await b.put(
         visitor,
@@ -686,9 +701,15 @@ export async function moveConversations(from: string, to: string) {
       void busyUntil;
       const run = { ...rest, busy: false };
       if (await b.put(to, `run:${id}`, run, null)) {
-        await b.remove(from, `run:${id}`);
-        moved++;
-        total++;
+        if (await b.remove(from, `run:${id}`, held.version)) {
+          moved++;
+          total++;
+        } else {
+          // The source lock lapsed during the copy. Take back only the
+          // destination as we wrote it, not one it has started using.
+          if (!(await b.remove(to, `run:${id}`, 1))) total++;
+          skipped++;
+        }
       } else {
         await unlockStored(from, held);
         skipped++;

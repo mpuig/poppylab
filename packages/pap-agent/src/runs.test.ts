@@ -691,28 +691,119 @@ it("starts a conversation at whatever address was typed: discovery says whether 
   ]);
 });
 
-it("leaves no trail of conversations nothing was said in", async () => {
+it("keeps untouched starts until there is pressure, then drops one before older conversations with words or sign-in", async () => {
   configureBackend(memoryBackend());
-  const first = await createRun("v", "https://juniper.example");
-  await releaseRun("v", first);
-  const second = await createRun("v", "https://juniper.example");
-  await releaseRun("v", second);
-  expect((await listConversations("v")).map((c) => c.id)).toEqual([second.id]);
-  // One with a sign-in under way is kept.
+  vi.useFakeTimers();
+  const start = Date.now();
+  const older = await createRun("v");
+  older.run.title = "Older request";
+  await releaseRun("v", older);
   const signing = await createRun("v", "https://juniper.example");
   onlyConnection(signing.run).auth = {
     state: "s",
     verifier: "v",
-    expires: Date.now() + 60000,
+    expires: start + 60000,
     issuer: "https://juniper.example",
     scopes: "",
   };
   await releaseRun("v", signing);
-  const third = await createRun("v", "https://juniper.example");
-  await releaseRun("v", third);
+  const empty: string[] = [];
+  for (let i = 1; i <= 3; i++) {
+    vi.setSystemTime(start + i * 1000);
+    const held = await createRun("v");
+    await releaseRun("v", held);
+    empty.push(held.id);
+  }
   expect((await listConversations("v")).map((c) => c.id).sort()).toEqual(
-    [signing.id, third.id].sort(),
+    [...empty, older.id, signing.id].sort(),
   );
+  const sixth = await createRun("v");
+  expect(await readConversation("v", empty[0])).toBeUndefined();
+  const remaining = await listConversations("v");
+  expect(remaining.map((c) => c.id).sort()).toEqual(
+    [older.id, signing.id, ...empty.slice(1), sixth.id].sort(),
+  );
+  expect(remaining.every((c) => c.active)).toBe(true);
+});
+
+it("counts again when an untouched eviction candidate is locked after listing", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  vi.useFakeTimers();
+  const start = Date.now();
+  const first = await createRun("v");
+  await releaseRun("v", first);
+  vi.setSystemTime(start + 1);
+  const fallback = await createRun("v");
+  await releaseRun("v", fallback);
+  for (let i = 1; i <= 3; i++) {
+    vi.setSystemTime(start + i * 1000);
+    const held = await createRun("v");
+    held.run.title = `Request ${i}`;
+    await releaseRun("v", held);
+  }
+  const list = store.list.bind(store);
+  let active: Taken | undefined;
+  store.list = async (visitor, prefix) => {
+    const snapshot = await list(visitor, prefix);
+    if (visitor === "v" && prefix === "run:" && !active) {
+      const acquired = await acquireRun(visitor, first.id);
+      if (!acquired || acquired === "busy") throw new Error("Expected lock");
+      active = acquired;
+      active.run.title = "Just started writing";
+    }
+    return snapshot;
+  };
+  await createRun("v");
+  expect(await releaseRun("v", active!)).toBe(true);
+  expect((await loadRun("v", first.id))?.run.title).toBe(
+    "Just started writing",
+  );
+  expect(await readConversation("v", fallback.id)).toBeUndefined();
+  expect(
+    (await listConversations("v")).filter((run) => run.active),
+  ).toHaveLength(5);
+});
+
+it("does not sweep an empty run that was acquired before its expiry", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  vi.useFakeTimers();
+  const first = await createRun("v");
+  await releaseRun("v", first);
+  const put = store.put.bind(store);
+  let ready!: () => void;
+  let allowAcquire!: () => void;
+  const acquiring = new Promise<void>((resolve) => (ready = resolve));
+  const mayAcquire = new Promise<void>((resolve) => (allowAcquire = resolve));
+  store.put = async (...args) => {
+    ready();
+    await mayAcquire;
+    return put(...args);
+  };
+  vi.setSystemTime(first.run.expires - 1);
+  const pending = acquireRun("v", first.id);
+  await acquiring;
+  vi.setSystemTime(first.run.expires);
+  const list = store.list.bind(store);
+  store.list = async (visitor, prefix) => {
+    const snapshot = await list(visitor, prefix);
+    allowAcquire();
+    await pending;
+    return snapshot;
+  };
+  expect(await listConversations("v")).toMatchObject([
+    { id: first.id, active: true },
+  ]);
+  store.list = list;
+  store.put = put;
+  const active = await pending;
+  if (!active || active === "busy") throw new Error("Expected lock");
+  active.run.title = "Last-minute message";
+  expect(await releaseRun("v", active)).toBe(true);
+  expect(await listConversations("v")).toMatchObject([
+    { id: first.id, active: false, title: "Last-minute message" },
+  ]);
 });
 
 it("lists the Companies removed from a conversation too, marked as removed", async () => {
@@ -903,13 +994,13 @@ it("lists a conversation with no Company by its words, and says it has none wher
       active: true,
     }),
   ]);
-  // One in which nothing was said doesn't outlive the next, as before.
+  // A second empty conversation stays while there is room.
   const empty = await createRun("v");
   await releaseRun("v", empty);
   const next = await createRun("v", "https://juniper.example");
   await releaseRun("v", next);
   expect((await listConversations("v")).map((c) => c.id).sort()).toEqual(
-    [held.id, next.id].sort(),
+    [held.id, empty.id, next.id].sort(),
   );
   // Once it has ended, no Company is to come.
   vi.useFakeTimers({ now: Date.now() + 31 * 60000 });

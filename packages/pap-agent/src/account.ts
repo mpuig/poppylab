@@ -38,7 +38,7 @@ import {
   conversationLimit,
   createRun,
   readConversation,
-  releaseRun,
+  saveRun,
   type Held,
 } from "./runs";
 import type { Operation, Run } from "./run-types";
@@ -264,7 +264,7 @@ async function letIn(
     body = (await input.read()) as Action;
   } catch {
     try {
-      await releaseRun(visitor, held);
+      await saveRun(visitor, held);
     } catch (error) {
       return { refused: notSavedReply(error) };
     }
@@ -293,7 +293,7 @@ async function letIn(
   );
   if ("code" in connection) {
     try {
-      await releaseRun(visitor, held);
+      await saveRun(visitor, held);
     } catch (error) {
       return { refused: notSavedReply(error) };
     }
@@ -350,7 +350,7 @@ async function act(
     caught = error;
   }
   try {
-    await releaseRun(visitor, held);
+    await saveRun(visitor, held);
   } catch (error) {
     const operationState =
       sent.requested &&

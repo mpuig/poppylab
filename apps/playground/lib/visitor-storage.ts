@@ -21,7 +21,7 @@ type VisitorObject = {
     expected: number | null,
     expires?: number,
   ): Promise<boolean>;
-  removeEntry(key: string): Promise<void>;
+  removeEntry(key: string, expected?: number): Promise<boolean>;
   listEntries(prefix: string): Promise<Array<[string, Versioned]>>;
   count(key: string, windowMs: number): Promise<number>;
 };
@@ -89,7 +89,8 @@ export function plainDurableBackend(
     get: (visitor, key) => stub(visitor).getEntry(key),
     put: (visitor, key, value, expected, expires) =>
       stub(visitor).putEntry(key, value, expected, expires),
-    remove: (visitor, key) => stub(visitor).removeEntry(key),
+    remove: (visitor, key, expected) =>
+      stub(visitor).removeEntry(key, expected),
     list: (visitor, prefix) => stub(visitor).listEntries(prefix),
     count: (visitor, key, windowMs) => stub(visitor).count(key, windowMs),
   };

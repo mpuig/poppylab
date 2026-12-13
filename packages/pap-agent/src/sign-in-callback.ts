@@ -17,12 +17,7 @@ import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
 import { keepTokenFields, tokenResponse } from "./token-response";
 import { serving } from "./deployment";
-import {
-  acquireRun,
-  releaseRun,
-  runForState,
-  storedConversations,
-} from "./runs";
+import { acquireRun, saveRun, runForState, storedConversations } from "./runs";
 import type { Run } from "./run-types";
 import { browserCaller, type CookieStore } from "./web";
 import {
@@ -247,7 +242,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
   if (!held || held === "busy" || !visitor || !connection) {
     if (held && held !== "busy" && visitor) {
       try {
-        await releaseRun(visitor, held);
+        await saveRun(visitor, held);
       } catch {
         return leave("failed");
       }
@@ -258,7 +253,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     const consumed = await appSignIn(state!);
     if (!consumed) {
       try {
-        await releaseRun(visitor, held);
+        await saveRun(visitor, held);
       } catch {
         return leave("failed");
       }
@@ -276,7 +271,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     !url.searchParams.get("code")
   ) {
     try {
-      await releaseRun(visitor, held);
+      await saveRun(visitor, held);
     } catch {
       return leave("failed");
     }
@@ -434,7 +429,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     done = undefined;
   }
   try {
-    await releaseRun(visitor, held);
+    await saveRun(visitor, held);
   } catch {
     return leave("failed");
   }

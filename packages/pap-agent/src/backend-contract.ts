@@ -100,6 +100,20 @@ export function backendContract(
       expect((await backend.get(visitor, "run:a"))?.version).toBe(1);
     });
 
+    it("removes a version only if it is still current", async () => {
+      const { backend } = await open();
+      await backend.put(visitor, "run:a", "idle", null);
+      await backend.put(visitor, "run:a", "locked", 1);
+      expect(await backend.remove(visitor, "run:a", 1)).toBe(false);
+      expect(await backend.get(visitor, "run:a")).toEqual({
+        value: "locked",
+        version: 2,
+      });
+      expect(await backend.remove(visitor, "run:a", 2)).toBe(true);
+      expect(await backend.remove(visitor, "run:a", 2)).toBe(false);
+      expect(await backend.get(visitor, "run:a")).toBeUndefined();
+    });
+
     it("keeps the previous value and version when a write fails", async (ctx) => {
       const store = await open();
       if (!store.failNextWrite) return ctx.skip();
