@@ -75,15 +75,23 @@ import {
   proposalKey,
   voiceDecisionProblem,
 } from "./lib/voice-approval.ts";
+import {
+  clearVoiceSession,
+  resolveVoiceSession,
+  saveVoiceSession,
+  SETTINGS_STORAGE_KEY,
+} from "./lib/voice-session.ts";
 
 const REVIEW_PENDING =
   "Review the pending proposal on its card. To change its terms, decline it first, then ask again.";
 const TAP_TO_DECIDE =
   "Voice could not verify this decision. Review the exact terms and use the proposal card to decide.";
 
-const SETTINGS_STORAGE_KEY = "poppy_voice_settings_v1";
 const KEYS_STORAGE_KEY = "poppy_voice_keys_v1";
-const TOKENS_SESSION_KEY = "poppy_voice_tokens_v1";
+const voiceSessionStorage = {
+  local: () => window.localStorage,
+  session: () => window.sessionStorage,
+};
 const receiptStorage = {
   getItem: (key: string) => window.localStorage.getItem(key),
   setItem: (key: string, value: string) =>
@@ -96,9 +104,12 @@ const VOICE_MODE_LABELS: Record<VoiceMode, string> = {
   parallel: "Parallel Jev (experimental)",
 };
 
-function loadInitialSettings(): AppSettings {
+function loadInitialSettings(): {
+  settings: AppSettings;
+  savedTarget: string | null | undefined;
+} {
   const defaults: AppSettings = {
-    target: "http://localhost:3000",
+    target: "",
     realtimeVoice: "marin",
     useJev: false,
     jevTurnEnd: false,
@@ -109,15 +120,28 @@ function loadInitialSettings(): AppSettings {
     modelName: "",
     rememberKeys: false,
   };
+  let parsed: Partial<AppSettings>;
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
-    const merged = { ...defaults, ...parsed };
-    if (!merged.realtimeVoice) merged.realtimeVoice = "marin";
-    if (typeof merged.useJev !== "boolean") merged.useJev = false;
-    merged.jevParallel = merged.jevParallel === true;
-    merged.jevTurnEnd = !merged.jevParallel && merged.jevTurnEnd === true;
-    if (merged.rememberKeys) {
+    parsed = raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return { settings: defaults, savedTarget: null };
+  } catch {
+    return { settings: defaults, savedTarget: null };
+  }
+  const savedTarget =
+    parsed.target === undefined || typeof parsed.target === "string"
+      ? parsed.target
+      : null;
+  const merged = { ...defaults, ...parsed, target: "" };
+  if (!merged.realtimeVoice) merged.realtimeVoice = "marin";
+  if (typeof merged.useJev !== "boolean") merged.useJev = false;
+  merged.jevParallel = merged.jevParallel === true;
+  merged.jevTurnEnd = !merged.jevParallel && merged.jevTurnEnd === true;
+  merged.modelApiKey = "";
+  merged.jevApiKey = "";
+  if (merged.rememberKeys) {
+    try {
       const rawKeys = localStorage.getItem(KEYS_STORAGE_KEY);
       if (rawKeys) {
         const keys = JSON.parse(rawKeys) as {
@@ -127,52 +151,20 @@ function loadInitialSettings(): AppSettings {
         merged.modelApiKey = keys.modelApiKey ?? "";
         merged.jevApiKey = keys.jevApiKey ?? "";
       }
+    } catch {
+      // Key storage is independent of the saved server preference.
     }
-    return merged;
-  } catch {
-    return defaults;
   }
-}
-
-function saveTokens(tokens: SessionTokens | null): void {
-  try {
-    if (tokens)
-      localStorage.setItem(TOKENS_SESSION_KEY, JSON.stringify(tokens));
-    else {
-      localStorage.removeItem(TOKENS_SESSION_KEY);
-      sessionStorage.removeItem(TOKENS_SESSION_KEY);
-    }
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function loadSavedTokens(): SessionTokens | null {
-  try {
-    const raw =
-      localStorage.getItem(TOKENS_SESSION_KEY) ??
-      sessionStorage.getItem(TOKENS_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SessionTokens;
-    if (parsed.accessToken && parsed.refreshToken) return parsed;
-    return null;
-  } catch {
-    return null;
-  }
+  return { settings: merged, savedTarget };
 }
 
 export function App(): React.JSX.Element {
   const [language, setLanguage] = useState<Language>("en");
   const copy = COPY[language];
 
-  const [serverConfig, setServerConfig] = useState<ServerConfig>({
-    defaultTarget: "http://localhost:3000",
-    allowedTargets: ["http://localhost:3000", "https://poppylab.dev"],
-    hasServerOpenAiKey: false,
-    hasServerJevKey: false,
-  });
-
-  const [settings, setSettings] = useState<AppSettings>(loadInitialSettings);
+  const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
+  const [initialSettings] = useState(loadInitialSettings);
+  const [settings, setSettings] = useState(initialSettings.settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
 
@@ -317,7 +309,6 @@ export function App(): React.JSX.Element {
     clientRef.current = null;
     verifiedAccountRef.current = null;
     receiptKeyRef.current = null;
-    saveTokens(null);
     poppyQueueRef.current = Promise.resolve();
     realtimeRef.current?.stop();
     realtimeRef.current = null;
@@ -343,6 +334,7 @@ export function App(): React.JSX.Element {
   }, [generation, setPendingItems, setReceipts, switchConversation]);
 
   const endSession = useCallback(() => {
+    clearVoiceSession(voiceSessionStorage);
     resetSession();
     setAuthError("Session ended. Please sign in again.");
   }, [resetSession]);
@@ -364,20 +356,22 @@ export function App(): React.JSX.Element {
 
   const authenticate = useCallback(
     async (
+      target: string,
       operation: (client: PoppyExternalClient) => Promise<Account>,
-      fallback?: string,
+      {
+        fallback,
+        restoring = false,
+      }: { fallback?: string; restoring?: boolean } = {},
     ) => {
+      if (!restoring) clearVoiceSession(voiceSessionStorage);
       resetSession();
       const current = generation.captureSession();
-      const client = new PoppyExternalClient(
-        settingsRef.current.target,
-        (tokens) => {
-          // An old client may finish refreshing or signing out after a new login.
-          if (!current() || !verifiedAccountRef.current) return;
-          if (tokens) saveTokens(tokens);
-          else endSession();
-        },
-      );
+      const client = new PoppyExternalClient(target, (tokens) => {
+        // An old client may finish refreshing or signing out after a new login.
+        if (!current() || !verifiedAccountRef.current) return;
+        if (tokens) saveVoiceSession(voiceSessionStorage, target, tokens);
+        else endSession();
+      });
       clientRef.current = client;
       setAuthBusy(true);
       try {
@@ -386,11 +380,13 @@ export function App(): React.JSX.Element {
         const key = accountReceiptKey(client.getTarget(), acc.id);
         verifiedAccountRef.current = acc;
         receiptKeyRef.current = key;
-        saveTokens(client.getTokens());
+        const tokens = client.getTokens();
+        if (tokens) saveVoiceSession(voiceSessionStorage, target, tokens);
         setReceipts(loadAccountReceipts(receiptStorage, key));
         setAccount(acc);
       } catch (err) {
         if (!current()) return;
+        clearVoiceSession(voiceSessionStorage);
         resetSession();
         if (fallback)
           setAuthError(err instanceof Error ? err.message : fallback);
@@ -404,42 +400,46 @@ export function App(): React.JSX.Element {
   // Load server config & restore session on mount.
   useEffect(() => {
     const current = generation.captureSession();
-    let mounted = true;
     void (async () => {
       try {
         const res = await fetch("/api/config");
-        if (res.ok) {
-          const cfg = (await res.json()) as ServerConfig;
-          if (!mounted) return;
-          setServerConfig(cfg);
-          if (!current()) return;
-          if (!cfg.allowedTargets.includes(settingsRef.current.target)) {
-            resetSession();
-            const next = { ...settingsRef.current, target: cfg.defaultTarget };
-            settingsRef.current = next;
-            setSettings(next);
-            return;
-          }
-        }
+        if (!res.ok) throw new Error("Server configuration unavailable.");
+        const cfg = (await res.json()) as ServerConfig;
+        if (!current()) return;
+        const startup = resolveVoiceSession(
+          cfg,
+          initialSettings.savedTarget,
+          voiceSessionStorage,
+        );
+        if (!startup) throw new Error("Server target unavailable.");
+        const { target, tokens } = startup;
+        const next = { ...settingsRef.current, target };
+        settingsRef.current = next;
+        setSettings(next);
+        setServerConfig(cfg);
+        if (tokens)
+          void authenticate(
+            target,
+            (client) => {
+              client.setTokens(tokens);
+              return client.getAccount();
+            },
+            { restoring: true },
+          );
       } catch {
-        // Use defaults.
+        if (current())
+          setAuthError(
+            "Could not load server configuration. Reload to try again.",
+          );
       }
-      if (!current()) return;
-      const savedTokens = loadSavedTokens();
-      if (savedTokens)
-        void authenticate((client) => {
-          client.setTokens(savedTokens);
-          return client.getAccount();
-        });
     })();
     return () => {
-      mounted = false;
       generation.resetSession();
       realtimeRef.current?.stop();
       realtimeRef.current = null;
       window.speechSynthesis?.cancel();
     };
-  }, [authenticate, generation, resetSession]);
+  }, [authenticate, generation, initialSettings]);
 
   // Keep gpt-realtime's `<live_state>` synced with Poppy's connected Companies & proposals
   useEffect(() => {
@@ -546,7 +546,7 @@ export function App(): React.JSX.Element {
       !key &&
       !(
         s.modelProvider === "openai-compatible" &&
-        serverConfig.hasServerOpenAiKey
+        serverConfig?.hasServerOpenAiKey
       )
     ) {
       return { provider: "demo" };
@@ -556,10 +556,10 @@ export function App(): React.JSX.Element {
       ...(key ? { apiKey: key } : {}),
       ...(s.modelName.trim() ? { model: s.modelName.trim() } : {}),
     };
-  }, [serverConfig.hasServerOpenAiKey]);
+  }, [serverConfig?.hasServerOpenAiKey]);
 
   const hasOpenAiKey =
-    serverConfig.hasServerOpenAiKey ||
+    serverConfig?.hasServerOpenAiKey ||
     (settings.modelProvider === "openai-compatible" &&
       settings.modelApiKey.trim().length > 0);
 
@@ -1512,31 +1512,42 @@ export function App(): React.JSX.Element {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
+  const authenticateManually = (
+    operation: (client: PoppyExternalClient) => Promise<Account>,
+    fallback: string,
+  ) => {
+    const target = settingsRef.current.target;
+    if (serverConfig?.allowedTargets.includes(target))
+      void authenticate(target, operation, { fallback });
+  };
+
   const handleCreatePasskey = (label: string) =>
-    authenticate(
+    authenticateManually(
       async (client) => (await client.createAccountWithPasskey(label)).account,
       "Passkey creation failed.",
     );
 
   const handleSignInPasskey = () =>
-    authenticate(
+    authenticateManually(
       async (client) => (await client.signInWithPasskey()).account,
       "Passkey sign-in failed.",
     );
 
   const handleConnectTokens = (tokens: SessionTokens) =>
-    authenticate((client) => {
+    authenticateManually((client) => {
       client.setTokens(tokens);
       return client.getAccount();
     }, "Could not verify session tokens.");
 
   const handleSignOut = () => {
     const client = clientRef.current;
+    clearVoiceSession(voiceSessionStorage);
     resetSession();
     void client?.signOut().catch(() => {});
   };
 
   const handleSaveSettings = (next: AppSettings) => {
+    if (!serverConfig?.allowedTargets.includes(next.target)) return;
     const targetChanged = next.target !== settingsRef.current.target;
     if (targetChanged) handleSignOut();
     settingsRef.current = next;
@@ -1734,8 +1745,8 @@ export function App(): React.JSX.Element {
           <AuthPanel
             copy={copy}
             target={settings.target}
-            allowedTargets={serverConfig.allowedTargets}
-            busy={authBusy}
+            allowedTargets={serverConfig?.allowedTargets ?? []}
+            busy={authBusy || !serverConfig}
             error={authError}
             onChangeTarget={(t) =>
               handleSaveSettings({ ...settings, target: t })
@@ -1902,7 +1913,7 @@ export function App(): React.JSX.Element {
                 !settings.modelApiKey.trim() &&
                 !(
                   settings.modelProvider === "openai-compatible" &&
-                  serverConfig.hasServerOpenAiKey
+                  serverConfig?.hasServerOpenAiKey
                 ) && (
                   <div className="notice-amber compact">
                     <AlertTriangle size={15} />
@@ -2172,9 +2183,9 @@ export function App(): React.JSX.Element {
         open={settingsOpen}
         copy={copy}
         settings={settings}
-        allowedTargets={serverConfig.allowedTargets}
-        hasServerOpenAiKey={serverConfig.hasServerOpenAiKey}
-        hasServerJevKey={serverConfig.hasServerJevKey}
+        allowedTargets={serverConfig?.allowedTargets ?? []}
+        hasServerOpenAiKey={serverConfig?.hasServerOpenAiKey ?? false}
+        hasServerJevKey={serverConfig?.hasServerJevKey ?? false}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
       />
