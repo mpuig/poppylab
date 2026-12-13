@@ -43,6 +43,29 @@ it("lets every page load code from, and send data to, itself only", async () => 
   expect(directives["frame-src"]).toBeUndefined();
 });
 
+it("allows same-origin microphone access and blob audio only in Conversation Lab", async () => {
+  const rules = await nextConfig.headers!();
+  const [lab] = rules.filter((rule) => rule.source === "/conversation-lab");
+  const defaults = await headers();
+  expect(defaults["permissions-policy"]).toBe(
+    "camera=(), microphone=(), geolocation=()",
+  );
+  expect(directivesOf(defaults["content-security-policy"]!)["media-src"]).toBeUndefined();
+  expect(lab?.headers).toEqual([
+    {
+      key: "Content-Security-Policy",
+      value: `${defaults["content-security-policy"]}; media-src 'self' blob:`,
+    },
+    {
+      key: "Permissions-Policy",
+      value: "camera=(), microphone=(self), geolocation=()",
+    },
+  ]);
+  expect(rules.indexOf(lab!)).toBeGreaterThan(
+    rules.findIndex((rule) => rule.source === "/(.*)"),
+  );
+});
+
 it("keeps browsers on HTTPS", async () => {
   expect((await headers())["strict-transport-security"]).toBe(
     "max-age=31536000",
