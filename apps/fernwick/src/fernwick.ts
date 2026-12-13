@@ -721,10 +721,10 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     const key = idempotencyKey(body.idempotency_key);
     const readingKwh =
       typeof body.reading_kwh === "number" &&
-      Number.isInteger(body.reading_kwh) &&
+      Number.isFinite(body.reading_kwh) &&
       body.reading_kwh >= 1 &&
       body.reading_kwh <= 999999
-        ? body.reading_kwh
+        ? Math.round(body.reading_kwh)
         : undefined;
     if (
       !key ||
@@ -739,8 +739,10 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       (r) => r.usage_point_id === meter.seed.id,
     );
     const previousKwh =
-      history.length > 0 ? history[history.length - 1]!.reading_kwh : 12400;
-    if (readingKwh < previousKwh) {
+      history.length > 0
+        ? history[history.length - 1]!.reading_kwh
+        : Math.min(12400, Math.max(0, readingKwh - 420));
+    if (history.length > 0 && readingKwh < previousKwh) {
       return c.json(
         {
           error: "reading_below_previous",
