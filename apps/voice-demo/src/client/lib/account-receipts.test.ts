@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
-import type { ConversationState } from "../../shared/types.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ActionReceipt, ConversationState } from "../../shared/types.ts";
 import {
   accountReceiptKey,
+  AccountReceiptSession,
   loadAccountReceipts,
   recordAccountReceipts,
 } from "./account-receipts.ts";
+import { AppGeneration } from "./app-generation.ts";
 
 const completed: ConversationState = {
   id: "conversation",
@@ -25,6 +27,44 @@ const completed: ConversationState = {
     },
   ],
 };
+
+const key = accountReceiptKey("https://lab.example", "alice");
+
+function succeeded(id: string): ConversationState {
+  return { ...completed, proposals: [{ ...completed.proposals[0]!, id }] };
+}
+
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: vi.fn((key: string) => values.get(key) ?? null),
+    setItem: vi.fn((key: string, value: string) => void values.set(key, value)),
+  };
+}
+
+function queuedLocks() {
+  const owners = new Map<string, Promise<void>>();
+  const held = new Set<string>();
+  const request = vi.fn((name: string, operation: () => void) => {
+    const result = (owners.get(name) ?? Promise.resolve()).then(() => {
+      held.add(name);
+      try {
+        operation();
+      } finally {
+        held.delete(name);
+      }
+    });
+    owners.set(name, result);
+    return result;
+  });
+  vi.stubGlobal("navigator", { locks: { request } });
+  return { request, held };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("account receipts", () => {
   it("does not adopt unowned legacy data and isolates accounts and origins", () => {
@@ -64,5 +104,184 @@ describe("account receipts", () => {
         accountReceiptKey("https://other.example", "alice"),
       ),
     ).toEqual([]);
+  });
+
+  it("merges stale tab snapshots even without locks", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1);
+    const storage = memoryStorage();
+    const first = loadAccountReceipts(storage, key);
+    const second = loadAccountReceipts(storage, key);
+    recordAccountReceipts(storage, key, first, succeeded("first"));
+    recordAccountReceipts(storage, key, second, succeeded("second"));
+    expect(loadAccountReceipts(storage, key).map((r) => r.proposalId)).toEqual([
+      "second",
+      "first",
+    ]);
+  });
+
+  it("takes the newest 40 from the union without retimestamping or rewriting duplicates", () => {
+    const storage = memoryStorage();
+    const now = vi.spyOn(Date, "now");
+    let local: ActionReceipt[] = [];
+    for (let i = 1; i <= 45; i++) {
+      now.mockReturnValue(i);
+      // A stale copy (newest entry 43) intersects disk but also has a receipt
+      // that disk does not, as can happen after a failed write in this tab.
+      if (i === 42 || i === 43) {
+        local = recordAccountReceipts(
+          memoryStorage(),
+          key,
+          local,
+          succeeded(String(i)),
+        );
+      }
+      if (i !== 42)
+        recordAccountReceipts(storage, key, [], succeeded(String(i)));
+    }
+    now.mockReturnValue(50);
+    const merged = recordAccountReceipts(storage, key, local, succeeded("43"));
+    expect(merged.map((r) => r.recordedAt)).toEqual(
+      Array.from({ length: 40 }, (_, i) => 45 - i),
+    );
+    expect(loadAccountReceipts(storage, key)).toEqual(merged);
+    storage.setItem.mockClear();
+    expect(recordAccountReceipts(storage, key, local, succeeded("43"))).toEqual(
+      merged,
+    );
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("serializes same-account reads and writes and refreshes other tabs without writing", async () => {
+    const { request, held } = queuedLocks();
+    const storage = memoryStorage();
+    const lockedStorage = {
+      getItem: (name: string) => {
+        expect(held.has(name)).toBe(true);
+        return storage.getItem(name);
+      },
+      setItem: (name: string, value: string) => {
+        expect(held.has(name)).toBe(true);
+        storage.setItem(name, value);
+      },
+    };
+    const publish = vi.fn();
+    const first = new AccountReceiptSession(
+      lockedStorage,
+      key,
+      () => true,
+      vi.fn(),
+    );
+    const second = new AccountReceiptSession(
+      lockedStorage,
+      key,
+      () => true,
+      publish,
+    );
+    const observerPublish = vi.fn();
+    const observer = new AccountReceiptSession(
+      storage,
+      key,
+      () => true,
+      observerPublish,
+    );
+    vi.spyOn(Date, "now").mockReturnValueOnce(1).mockReturnValueOnce(2);
+    const writes = [
+      first.record(succeeded("first")),
+      second.record(succeeded("second")),
+    ];
+    expect(storage.getItem).not.toHaveBeenCalled();
+    await Promise.all(writes);
+    expect(request.mock.calls.map(([name]) => name)).toEqual([key, key]);
+    expect(publish).toHaveBeenLastCalledWith([
+      expect.objectContaining({ proposalId: "second" }),
+      expect.objectContaining({ proposalId: "first" }),
+    ]);
+    observer.refresh(accountReceiptKey("https://lab.example", "bob"));
+    expect(observerPublish).not.toHaveBeenCalled();
+    observer.refresh(key);
+    observer.refresh(key);
+    expect(observerPublish).toHaveBeenCalledExactlyOnceWith(
+      publish.mock.lastCall?.[0],
+    );
+    expect(storage.setItem).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops queued writes and refreshes after a session changes, even with the same account key", async () => {
+    queuedLocks();
+    const storage = memoryStorage();
+    const generation = new AppGeneration();
+    const oldPublish = vi.fn();
+    const oldSession = new AccountReceiptSession(
+      storage,
+      key,
+      generation.captureSession(),
+      oldPublish,
+    );
+    const pending = oldSession.record(succeeded("old"));
+    generation.resetSession();
+    const nextSession = new AccountReceiptSession(
+      storage,
+      key,
+      generation.captureSession(),
+      vi.fn(),
+    );
+    await nextSession.record(succeeded("new"));
+    await pending;
+    oldSession.refresh(key);
+    expect(oldPublish).not.toHaveBeenCalled();
+    expect(loadAccountReceipts(storage, key).map((r) => r.proposalId)).toEqual([
+      "new",
+    ]);
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps session receipts when Web Locks and local storage deny access", async () => {
+    const request = vi.fn().mockRejectedValue(new Error("locks denied"));
+    vi.stubGlobal("navigator", { locks: { request } });
+    const blocked = () => {
+      throw new Error("storage denied");
+    };
+    const publish = vi.fn();
+    const setItem = vi.fn(blocked);
+    const session = new AccountReceiptSession(
+      { getItem: blocked, setItem },
+      key,
+      () => true,
+      publish,
+    );
+    await session.record(succeeded("local"));
+    session.refresh(key);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ proposalId: "local" }),
+    ]);
+  });
+
+  it("recovers session-only receipts after a failed write, even without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.spyOn(Date, "now").mockReturnValueOnce(1).mockReturnValueOnce(2);
+    const storage = memoryStorage();
+    storage.setItem.mockImplementationOnce(() => {
+      throw new Error("write denied");
+    });
+    const publish = vi.fn();
+    const session = new AccountReceiptSession(
+      storage,
+      key,
+      () => true,
+      publish,
+    );
+    await session.record(succeeded("local"));
+    expect(loadAccountReceipts(storage, key)).toEqual([]);
+    recordAccountReceipts(storage, key, [], succeeded("remote"));
+    session.refresh(key);
+    expect(publish).toHaveBeenLastCalledWith([
+      expect.objectContaining({ proposalId: "remote" }),
+      expect.objectContaining({ proposalId: "local" }),
+    ]);
+    await session.record(succeeded("local"));
+    expect(loadAccountReceipts(storage, key)).toEqual(
+      publish.mock.lastCall?.[0],
+    );
   });
 });
