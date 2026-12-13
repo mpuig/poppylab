@@ -3,6 +3,7 @@ import type {
   ConversationState,
   Proposal,
 } from "../../shared/types.ts";
+import { VOICE_APPROVAL_MAX_CHARS } from "../../shared/voice-approval.ts";
 import { checkJev } from "./jev.ts";
 
 const DEMO_JUNIPER = "https://grocery-demo.poppylab.dev";
@@ -85,7 +86,15 @@ export async function voiceDecisionProblem({
   useJev: boolean;
   jevKey: string;
 }): Promise<"tap" | "explicit" | undefined> {
-  if (!current() || !text || !isVoiceApprovalEligible(proposal)) return "tap";
+  if (
+    !current() ||
+    !text ||
+    text.trim().length > VOICE_APPROVAL_MAX_CHARS ||
+    !proposal.spoken.trim() ||
+    proposal.spoken.trim().length > VOICE_APPROVAL_MAX_CHARS ||
+    !isVoiceApprovalEligible(proposal)
+  )
+    return "tap";
   const normalized = text.trim().toLowerCase().replace(/\.$/, "");
   if (decision === "decline") {
     return /^(decline (?:the|this) proposal|rechazo (?:la|esta) propuesta)$/.test(

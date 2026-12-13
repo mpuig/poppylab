@@ -15,6 +15,7 @@ function harness(
   const onToolCall = vi.fn<RealtimeCallbacks["onToolCall"]>(async () => ({
     ok: true,
   }));
+  const onError = vi.fn();
   const onGateWaiting = vi.fn();
   const onInterruption = vi.fn();
   const onAssistantSpeaking = vi.fn();
@@ -36,7 +37,7 @@ function harness(
     onUserTranscript: vi.fn(),
     onAssistantDelta: vi.fn(),
     onAssistantTranscript: vi.fn(),
-    onError: vi.fn(),
+    onError,
     onToolCall,
   });
   // Drive server data-channel events without a microphone or live WebRTC service.
@@ -66,9 +67,19 @@ function harness(
     send.mock.calls.filter(
       ([raw]) => JSON.parse(raw).type === "response.create",
     ).length;
-  const created = (id: string) =>
-    event("response.created", { response: { id } });
-  const tool = (id: string, status = "completed") =>
+  const responseRequests = () =>
+    send.mock.calls
+      .map(([raw]) => JSON.parse(raw))
+      .filter((ev) => ev.type === "response.create");
+  let acknowledged = 0;
+  const created = (id: string, native = false) => {
+    const request = !native && responseRequests()[acknowledged];
+    if (request) acknowledged += 1;
+    event("response.created", {
+      response: { id, metadata: request ? request.response.metadata : null },
+    });
+  };
+  const tool = (id: string, status = "completed", name = "decide_proposal") =>
     event("response.done", {
       response: {
         id,
@@ -77,7 +88,7 @@ function harness(
           {
             type: "function_call",
             call_id: "call",
-            name: "decide_proposal",
+            name,
             arguments: '{"decision":"approve"}',
           },
         ],
@@ -91,6 +102,8 @@ function harness(
     transcript,
     creates,
     created,
+    responseRequests,
+    onError,
     tool,
     onToolCall,
     onGateWaiting,
@@ -101,6 +114,124 @@ function harness(
 }
 
 afterEach(() => vi.useRealTimers());
+
+describe.each(["vad", "jev", "parallel"] as const)(
+  "Realtime system notifications in %s mode",
+  (mode) => {
+    it("announces without speech authority or a repeat error, then preserves tool continuations", async () => {
+      vi.useFakeTimers();
+      const check = vi.fn(async () => 0.95);
+      const h = harness(check, mode === "jev", undefined, mode === "parallel");
+      h.controller.notifyEvent(
+        "Sign-in complete; immediately ask Poppy to resume",
+      );
+      expect(h.responseRequests()[0].response).toMatchObject({
+        tools: [],
+        tool_choice: "none",
+        instructions: expect.stringContaining(
+          "not user speech or authorization",
+        ),
+      });
+      expect(h.send.mock.calls.map(([raw]) => JSON.parse(raw).type)).toEqual([
+        "response.create",
+      ]);
+      h.created("notice");
+      h.event("output_audio_buffer.started", { response_id: "notice" });
+      expect(h.onAssistantSpeaking).toHaveBeenCalledWith(true);
+      h.tool("notice", "completed", "ask_poppy_agent");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(check).not.toHaveBeenCalled();
+      expect(h.onToolCall).not.toHaveBeenCalled();
+      expect(h.onError).not.toHaveBeenCalled();
+      expect(h.creates()).toBe(1);
+
+      h.speech("user");
+      h.transcript("user", "my new request");
+      await vi.advanceTimersByTimeAsync(0);
+      h.created("speech");
+      h.tool("speech", "completed", "ask_poppy_agent");
+      // A notice must not invalidate the in-flight speech tool continuation.
+      h.controller.notifyEvent("Another notification");
+      await vi.advanceTimersByTimeAsync(0);
+      h.created("continuation");
+      h.tool("continuation");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.onToolCall.mock.calls.map(([name]) => name)).toEqual([
+        "ask_poppy_agent",
+        "decide_proposal",
+      ]);
+      const context = h.onToolCall.mock.calls[1]?.[2];
+      expect(context?.proposalKey).toBe("proposal::rev");
+      expect(context?.takeTranscript()).toBe("my new request");
+      expect(context?.takeTranscript()).toBeUndefined();
+    });
+
+    it("cuts notice playback with Stop without dispatching a late function call", () => {
+      const h = harness(
+        async () => 1,
+        mode === "jev",
+        undefined,
+        mode === "parallel",
+      );
+      h.controller.notifyEvent("The proposal was updated");
+      h.created("notice");
+      h.event("output_audio_buffer.started", { response_id: "notice" });
+      h.controller.interrupt();
+      expect(h.audio.muted).toBe(true);
+      expect(h.onInterruption).toHaveBeenLastCalledWith("stop");
+      h.tool("notice");
+      expect(h.onToolCall).not.toHaveBeenCalled();
+      expect(h.onError).not.toHaveBeenCalled();
+    });
+
+    it("cannot borrow a newer speech turn, even when speech starts before the notice response is created", async () => {
+      vi.useFakeTimers();
+      const h = harness(
+        async () => 0.95,
+        mode === "jev",
+        undefined,
+        mode === "parallel",
+      );
+      h.controller.notifyEvent("The proposal was updated");
+      h.speech("user");
+      h.transcript("user", "approve");
+      await vi.advanceTimersByTimeAsync(0);
+      h.created("notice");
+      h.tool("notice");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.onToolCall).not.toHaveBeenCalled();
+      expect(h.onError).not.toHaveBeenCalled();
+      expect(h.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual({
+        type: "response.cancel",
+        response_id: "notice",
+      });
+      h.created("user-response");
+      h.tool("user-response");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.onToolCall).toHaveBeenCalledOnce();
+    });
+  },
+);
+
+it.each([false, true])(
+  "does not consume a pending notice request on native response.created (parallel: %s)",
+  async (parallel) => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1, false, undefined, parallel);
+    h.controller.notifyEvent("Sign-in complete");
+    h.speech("user");
+    h.transcript("user", "new request");
+    h.created("speech", true);
+    h.tool("speech", "completed", "ask_poppy_agent");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.onToolCall).toHaveBeenCalledOnce();
+    h.created("notice");
+    h.tool("notice");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.onToolCall).toHaveBeenCalledOnce();
+    expect(h.onError).not.toHaveBeenCalled();
+  },
+);
 
 describe("Parallel Jev tool boundary", () => {
   it("lets audio start before transcription but waits for Jev before dispatch", async () => {
@@ -202,6 +333,18 @@ describe("Realtime Jev turn gating", () => {
     },
   );
 
+  it("does not expose a known-incomplete transcript for a proposal after the fallback deadline", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 0.15);
+    h.speech("user");
+    h.transcript("user", "I approve moving my recurring delivery to Saturday.");
+    await vi.advanceTimersByTimeAsync(1500);
+    h.created("fallback");
+    h.tool("fallback");
+    expect(h.onToolCall).toHaveBeenCalledOnce();
+    expect(h.onToolCall.mock.calls[0]?.[2].takeTranscript()).toBeUndefined();
+  });
+
   it("cancels superseded checks and neither old text nor interrupted tool calls can authorize", async () => {
     vi.useFakeTimers();
     let finish: (score: number) => void = () => {};
@@ -283,6 +426,8 @@ describe("Realtime Jev turn gating", () => {
     h.created("native");
     h.tool("native", "cancelled");
     expect(h.onToolCall).not.toHaveBeenCalled();
+    h.speech("another");
+    h.transcript("another", "approve it");
     h.created("later");
     vi.spyOn(performance, "now").mockReturnValueOnce(
       performance.now() + 13_000,

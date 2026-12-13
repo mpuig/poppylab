@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { VOICE_APPROVAL_MAX_CHARS } from "../shared/voice-approval.ts";
 
 const DEFAULT_ALLOWED_TARGETS = [
   "http://localhost:3000",
@@ -14,6 +15,7 @@ const DEFAULT_ALLOWED_TARGETS = [
 const OPENAI_REALTIME_SECRETS_URL =
   "https://api.openai.com/v1/realtime/client_secrets";
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
+const TURN_END_WINDOW_CHARS = 500;
 const JEV_SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone";
 const DEFAULT_DIRECTORY_URL = "http://localhost:4700";
 
@@ -725,7 +727,10 @@ export function createApp(options: AppOptions = {}): Hono {
         body: JSON.stringify({
           model,
           state: {
-            transcript: text.slice(0, 500),
+            // Turn completion depends on the latest words, not the opening sentence.
+            transcript: text
+              .slice(-TURN_END_WINDOW_CHARS)
+              .replace(/^[\uDC00-\uDFFF]/u, ""),
             language:
               typeof payload.language === "string" ? payload.language : "es",
           },
@@ -777,7 +782,12 @@ export function createApp(options: AppOptions = {}): Hono {
       typeof payload?.proposalSummary === "string"
         ? payload.proposalSummary.trim()
         : "";
-    if (!userText || !proposalSummary) {
+    if (
+      !userText ||
+      !proposalSummary ||
+      userText.length > VOICE_APPROVAL_MAX_CHARS ||
+      proposalSummary.length > VOICE_APPROVAL_MAX_CHARS
+    ) {
       return c.json({ enabled: true, approved: false, probability: 0 });
     }
 
@@ -792,8 +802,8 @@ export function createApp(options: AppOptions = {}): Hono {
         body: JSON.stringify({
           model,
           state: {
-            proposal: proposalSummary.slice(0, 500),
-            user_latest_words: userText.slice(0, 500),
+            proposal: proposalSummary,
+            user_latest_words: userText,
           },
           questions: {
             explicit_approval: {

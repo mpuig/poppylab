@@ -82,6 +82,33 @@ describe("voice proposal authorization", () => {
     ).toBe("tap");
   });
 
+  it.each([false, true])(
+    "requires a tap for oversized confirmation or proposal (Jev: %s)",
+    async (useJev) => {
+      const fetchMock = vi.fn<typeof fetch>();
+      vi.stubGlobal("fetch", fetchMock);
+      const exclusion =
+        " Additional terms or a correction not visible in a clipped prefix.".repeat(
+          10,
+        );
+      expect(
+        await voiceDecisionProblem({
+          ...settings,
+          useJev,
+          text: settings.text + exclusion,
+        }),
+      ).toBe("tap");
+      expect(
+        await voiceDecisionProblem({
+          ...settings,
+          useJev,
+          proposal: { ...proposal, spoken: proposal.spoken + exclusion },
+        }),
+      ).toBe("tap");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
   it("treats an enabled check as a veto; error, malformed, disabled and stale results require a tap", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
