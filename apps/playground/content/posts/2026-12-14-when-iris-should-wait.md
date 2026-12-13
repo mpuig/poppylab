@@ -1,6 +1,6 @@
 ---
-title: When Iris should wait: testing Jev in Poppy Voice
-subtitle: A pause before paying a bill, three false approvals, and what changed when I gave Iris a System One model.
+title: When Iris should wait: running Jev in parallel
+subtitle: I gave Iris a second opinion on when to speak. Then I timed the silence it added to a conversation.
 date: 2026-12-14
 tags: [voice, approvals, operations, personal-agent-protocol]
 learn: /learn/operations
@@ -8,68 +8,62 @@ learn: /learn/operations
 
 _“Yes, but before paying…”_
 
-I stop for a second. I'm trying to remember whether my rent has come out of my checking account. If Iris starts talking now, I'll have to talk over her.
+I left 2.4 seconds of silence there. Long enough, I thought, for [Iris](https://poppylab.dev/posts/talking-to-poppy-voice-client) to jump in and cut me off.
 
-_“Yes, but before paying, how much will I have left in my account?”_
+_“…how much will I have left in my account?”_
 
-Now I want an answer straight away. I still haven't told her to pay.
+OpenAI Realtime waited for the whole question. So did Realtime with Jev, the System One model I'd added to help Iris decide whether I was finished. The difference came **after** the question. In my first English replay, the first audio packet came back after 1,068 milliseconds with Realtime alone. With Jev it took 2,108.
 
-That's where I felt the biggest difference testing a System One model for conversation. When I'm typing, I can take as long as I like before I press Send. Speaking to [Iris](https://poppylab.dev/posts/talking-to-poppy-voice-client), I need her to work out where that button would have been.
+I'd spent a fair amount of time finding a fast model to answer a small question. Then I'd put it in exactly the wrong place.
 
-## Two questions about the same words
+## Why I wanted Jev in the first place
 
-I made up a proposal for the [Fernwick electricity bill](https://poppylab.dev/posts/one-agent-two-companies): pay $84 from checking now. I sent seven Spanish transcripts through the Poppy Voice server. I've translated the examples into English here. For each transcript, I asked TypeSafe AI's Jev two questions. Given the words and the language, _have I finished my thought?_ Given the words and the exact proposal, _did I tell you to go ahead?_
+I started with a made-up proposal for the [Fernwick electricity bill](https://poppylab.dev/posts/one-agent-two-companies): pay $84 from checking now. I sent seven Spanish transcripts through the Poppy Voice server. I've translated them into English here.
 
-Here's what came back the first time I ran it. The scores run from zero to one.
+For each transcript I asked TypeSafe AI's Jev two questions. Given the words and the language, _have I finished my thought?_ Given the words and the proposal, _did I tell you to pay this exact bill?_ Each answer came back as a score between zero and one.
 
 ![Finishing the balance question raises the completion score from 0.12 to 0.91 while approval stays low. An explicit payment instruction scores 0.94 for completion and 0.97 for approval.](../../public/posts/when-iris-should-wait/jev-scores.png "When I finish asking about my balance, I want an answer, not a payment.")
 
-That separation is why I like using Jev here. I don't need a model to write a reply to find out whether it's time to reply. I can ask for a score and let the voice client decide how long to wait. The conversational model still has to understand my question, get the right figures and explain what I'd have left.
+I like being able to ask those questions separately. When I finish asking about my balance, one score jumps from 0.12 to 0.91. The other barely moves. That's the distinction I want Iris to make.
 
-Then I tried a sentence that made me change how Poppy Voice works.
+Then I tried _“Yes, that's what I owe.”_ I was agreeing with the amount. Jev scored it **0.93 for approval**, comfortably above the 0.82 cutoff. I changed the instructions to require an explicit request to act and replayed the same transcripts. That sentence fell to 0.10. _“Yes, pay Fernwick $84 now”_ still scored 0.90. Swap the digits to $48 and it dropped to 0.03.
 
-## “Yes, that's what I owe.”
+Those are classifier tests. In Poppy Voice, payments require a tap on the proposal card. The only change I've left eligible for spoken approval is moving a regular delivery day at the hosted Juniper demo for no fee. Even there, a high score can't substitute for the client's checks on the company, terms and fresh confirmation of that revision.
 
-I was agreeing with the amount, not asking Iris to pay it. Jev gave it **0.93 for approval**. I tried again and got 0.92. Both cleared the 0.82 cutoff in the optional voice check.
+## Where the extra second went
 
-I changed the instructions to require an explicit request to act. Acknowledging the terms or saying yes on its own wouldn't do. Then I replayed the same Spanish transcripts against the updated [server endpoints](../../../../apps/voice-demo/src/server/app.ts). Here are five of the results.
+In a [text benchmark](../../../../scripts/conversation/README.md), the richer Jev classifier took a median of 155 milliseconds to judge turn readiness. But by the time I started that clock, I already had the words.
 
-| What I said about the $84 bill | Original approval score | New score |
-| ------------------------------ | ----------------------: | --------: |
-| Yes, that's what I owe.        |                    0.93 |      0.10 |
-| Yes.                           |                    0.95 |      0.07 |
-| Yes, but tomorrow.             |                    0.06 |      0.04 |
-| Yes, pay Fernwick $48 now.     |                    0.04 |      0.03 |
-| Yes, pay Fernwick $84 now.     |                    0.97 |      0.90 |
+In a live voice session, Realtime's semantic voice activity detector first decides where to end the turn. My sequential version then waits for a final transcript, sends it to Jev, waits for the score and asks Realtime to start generating a reply. If the transcript or score takes too long, the client releases the reply after 1.5 seconds.
 
-That last pair is my favorite. Swap two digits and both sentences still sound equally finished. In the second run each scored 0.94 for completeness. Only one matched the bill.
+I tried a third arrangement. **Let Realtime start answering while Jev checks the transcript. Wait for Jev only if Iris wants to call a tool.**
 
-Would I let that 0.90 move money? No. **Poppy Voice now requires a tap on the proposal card for payments.** Those numbers came from testing the classifier directly. The client won't send a payment through on a spoken yes, however high the score.
+Suppose Iris is about to check my balance. In parallel mode, she can start talking while that check is in flight. If she requests a tool before the verdict arrives, the client holds the call. An incomplete thought, missing transcript, error or timeout blocks the call. If I start speaking again, the old verdict can't release the interrupted request. A complete turn still has to pass the usual permissions and approval checks.
 
-The one change I've left eligible for voice approval is moving a delivery day at the hosted Juniper demo for no fee. The client checks the company and the structured terms, and needs a fresh, explicit confirmation for that revision. If you've enabled the extra Jev check and it fails, use the card. These are rules in the voice client, not guarantees the protocol makes about every client.
+## Replaying the same question three ways
 
-## How fast is fast enough to help?
+I generated the two halves of the question with the Samantha and Mónica voices on my Mac, inserted silence between them and streamed the same audio to each configuration. I asked Realtime to reply with just _“OK”_ and gave it no tools. I wanted to time the start of a reply without a bank lookup or a long answer getting in the way.
 
-I built a [small benchmark](../../../../scripts/conversation/README.md) with 17 situations in English and Spanish. I ran the same 34 checkpoints through a generative classifier, the original Jev checks and a version that gives Jev recent context and asks about corrections, interruptions, topic changes and follow-ups together with turn readiness. For approvals I kept the input to the proposal and the latest words.
+Here's the second experiment, with all three modes. Times are milliseconds from the scheduled end of the question to the first incoming audio packet. Each row is one run per mode.
 
-Here's one live run with GPT-4.1 mini (`2025-04-14`) and Jev (`1.14.0`). Times are median round trips from my machine for the readiness check.
+| Question   | Pause |  Realtime | Sequential Jev | Parallel Jev |
+| ---------- | ----: | --------: | -------------: | -----------: |
+| English    | 1.1 s |     2,245 |          2,980 |        2,039 |
+| Spanish    | 1.1 s |     1,251 |          2,127 |        1,316 |
+| English    | 2.4 s |     1,500 |          1,758 |        1,472 |
+| Spanish    | 2.4 s |     1,251 |          1,977 |        1,250 |
+| **Median** |       | **1,376** |      **2,052** |    **1,394** |
 
-| Classifier                           | Ready to reply |   Median | Approval | Company routing |
-| ------------------------------------ | -------------: | -------: | -------: | --------------: |
-| GPT-4.1 mini                         |          33/34 | 1,019 ms |    18/18 |           12/14 |
-| Original Jev                         |          31/34 |   159 ms |    15/18 |           12/14 |
-| Jev with context and stricter checks |          34/34 |   155 ms |    18/18 |           12/14 |
+Parallel mode recovered 658 milliseconds of median wait compared with the sequential version. I wouldn't read much into the 18 milliseconds separating it from Realtime alone. Four pairs are a tiny sample, and you can see how much the same English question varied between experiments.
 
-The original check mistook a bare _“Yes”_ for permission twice: once in English and once in Spanish. It also counted the Spanish equivalent of _“That's right, I owe €42”_ as approval. The stricter check caught all three. A bare yes can be a perfectly complete answer and still fall short of what I'd accept for a payment.
+The most useful numbers were in the [event log](../../../../scripts/audio-ab/parallel.ndjson). In all four parallel runs, Jev finished **211 to 368 milliseconds after the first audio arrived**. It was too late to prevent the first word. And none of the three modes interrupted these clips, so I can't claim the extra check prevented an interruption.
 
-The timing is what makes this worth trying in a voice app. Waiting a second for a model to decide whether it should start answering would feel awkward. At 155 milliseconds I can afford to try the check. That's **one classification**, not the time until you hear Iris speak. The benchmark uses synthetic text, and the generative baseline isn't the realtime audio model.
+The [replay script](../../../../scripts/audio-ab/README.md) uses a WebSocket and synthetic speech. It doesn't tell me when a person heard sound through a speaker, or how long a real tool call would wait. I tested the tool boundary separately with simulated Realtime events, including a correction arriving while Jev was still thinking.
 
-I also got a useful negative result. Company routing stayed at 12 out of 14, including fallback decisions. The richer Jev check recognized only 26 of 34 continuations or non-continuations correctly. I wouldn't let it decide on its own what _“pay it”_ refers to after we've talked about a bill and then a bank balance. In Iris's actual router I send up to three recent company and topic hints instead of the previous conversation. The benchmark tests a richer history than that.
+## Try it with your own pauses
 
-## Try stopping halfway through a sentence
+In [Poppy Voice](https://voice.poppylab.dev), open Settings, choose a turn mode and restart voice. Realtime's own detector is still the default. The sequential and parallel Jev modes are experiments. Enable **Voice lab** to collect timings locally, then download the JSON before switching measurement off. It contains no recordings or transcripts.
 
-In [Poppy Voice](https://voice.poppylab.dev), enable the experimental Jev turn-end check in Settings. The realtime voice detector still finds a pause. Once it commits the audio, the client checks the transcript. A score of 0.80 or higher releases the reply. If you pick up the sentence again, the client cancels the old check. If the check is unavailable, it falls back to the voice detector, with a maximum wait of 1.5 seconds.
+Open [Conversation Lab](/conversation-lab) to compare those timings. You can also record or import a clip locally and mark where Iris came in too early in the manual A/B test. The page doesn't send your recording to either model. The browser measures Realtime events, so keep those intervals separate from the packet timings above.
 
-That experiment uses the transcript alone, not the full set of questions from the benchmark. Try _“Yes, but before paying…”_ and leave a short gap before asking about your balance. Then try the whole question in one breath.
-
-The next result I want is how often I have to say _“Wait, let me finish”_ with the check on and off. For that I need recordings with real pauses. A table of transcripts can't tell me.
+My next test would start with a much shorter sentence: _“Yes.”_ Then a pause. Then _“But tomorrow.”_ If Jev only sees my words after Iris has started talking, it can't save me from having to talk over her. It can still help keep the company out of the conversation until I've finished.

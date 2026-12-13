@@ -4,7 +4,7 @@ Compare inference-only classifiers on the same synthetic English (`en`) and Span
 
 ## Run
 
-From the repository root with Node 22.18+ (no dependency install required):
+From the repository root with Node 22.18+ after `pnpm install --frozen-lockfile`:
 
 ```sh
 node scripts/conversation/run.mjs
