@@ -500,8 +500,8 @@ export function createContext<
       { key: string; tenant: Tenant<WebSessionsView> }
     >(),
     savedTenantActivity,
-    /** Tenants evicted since the last save. */
-    removed: [] as string[],
+    /** Tenant removals to commit with the request that caused them. */
+    tenantsRemoved: new WeakMap<Request, string[]>(),
   };
 }
 /** Full gateway context carrying the Company's `State` (used by `createTenancy`). */

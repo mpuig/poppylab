@@ -78,7 +78,7 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
       : undefined;
   };
   const needsSave = (request: Request) => {
-    if (ctx.dirty.has(request) || ctx.removed.length) return true;
+    if (ctx.dirty.has(request) || ctx.tenantsRemoved.has(request)) return true;
     const tenant = liveTouch(request)?.tenant;
     if (!tenant) return false;
     const saved = savedTenantActivity.get(tenant);
@@ -98,10 +98,9 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
       state.replays = replay.snapshot();
       const touched = liveTouch(request);
       const used = touched?.tenant.used;
-      const removed = [...ctx.removed];
       const changes: Changes = {
         tenants: touched ? [touched.key] : [],
-        removed,
+        removed: ctx.tenantsRemoved.get(request) ?? [],
       };
       try {
         await store.save(changes);
@@ -114,7 +113,6 @@ export function mountPersistence(app: Hono, ctx: Ctx) {
       // Activity while the store awaited was not necessarily saved in this write.
       if (touched && used !== undefined)
         savedTenantActivity.set(touched.tenant, used);
-      ctx.removed.splice(0, removed.length);
     });
     writes = write;
     return write;

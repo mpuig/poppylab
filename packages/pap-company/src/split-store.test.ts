@@ -144,15 +144,15 @@ it("keeps the replacement tenant when another save is already in flight", async 
   const entered = hold(x.route);
   const again = x.count("usr_a");
   await entered.reached;
-  // usr_b's request ends meanwhile. Its save takes the dropped tenant's key
-  // and waits to write.
+  // usr_b's request ends meanwhile, then its transaction waits to commit.
   const save = vi.spyOn(x.store, "save");
   const writing = hold(x.kv);
   const other = x.count("usr_b");
   await writing.reached;
-  // usr_a finishes its route, but cannot commit ahead of usr_b.
+  // usr_a finishes its route, but cannot enter the store ahead of usr_b.
   entered.release();
-  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(save).toHaveBeenCalledTimes(1);
   writing.release();
   expect(await other).toBe(2);
   expect(await again).toBe(1);
@@ -176,6 +176,28 @@ it("deletes the tenant of a visitor evicted for a newer one", async () => {
   vi.setSystemTime(Date.now() + 1000);
   expect(await x.count("usr_a")).toBe(1);
   expect(await x.stored()).toEqual([1, 1]);
+});
+
+it("does not commit an eviction with an unrelated save while its replacement is pending", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const x = await counting({ maxTenants: 2 });
+  await x.count("usr_a");
+  await x.count("usr_a");
+  await x.count("usr_a");
+  vi.setSystemTime(Date.now() + 1000);
+  await x.count("usr_b");
+  vi.setSystemTime(Date.now() + 1000);
+  const entered = hold(x.route);
+  const eviction = x.post("usr_c");
+  await entered.reached;
+  // In memory usr_c already evicted usr_a, but usr_b must not commit that
+  // deletion on its own. A restart during the pause should still load usr_a.
+  expect(await x.count("usr_b")).toBe(2);
+  expect(await x.stored()).toEqual([2, 3]);
+  x.kv.failAt = "commit";
+  entered.release();
+  expect((await eviction).status).toBe(503);
+  expect(await x.stored()).toEqual([2, 3]);
 });
 
 it("after a failed save, answers 503 and has the host start again from storage", async () => {
@@ -210,12 +232,17 @@ it("rejects a save queued behind a failed eviction and restarts from the last co
   const failing = x.post("usr_c");
   await holdCommit.reached;
   const before = [...x.kv.data];
+  const entered = hold(x.route);
   const queued = x.post("usr_b");
-  // Let the second request reach save while the first transaction is held.
-  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  await entered.reached;
+  entered.release();
+  // Let the second handler finish while the first transaction is held.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(save).toHaveBeenCalledTimes(1);
   holdCommit.release();
   expect((await failing).status).toBe(503);
   expect((await queued).status).toBe(503);
+  expect(save).toHaveBeenCalledTimes(1);
   expect([...x.kv.data]).toEqual(before);
   expect(await x.stored()).toEqual([1, 2]);
   const restarted = await counting({ maxTenants: 2 }, x.kv);
