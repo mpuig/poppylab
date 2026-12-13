@@ -77,10 +77,10 @@ import {
   voiceDecisionProblem,
 } from "./lib/voice-approval.ts";
 import {
-  clearVoiceSession,
+  readVoiceSession,
   resolveVoiceSession,
-  saveVoiceSession,
   SETTINGS_STORAGE_KEY,
+  VOICE_SESSION_STORAGE_KEY,
 } from "./lib/voice-session.ts";
 
 const REVIEW_PENDING =
@@ -159,13 +159,23 @@ function loadInitialSettings(): {
   return { settings: merged, savedTarget };
 }
 
+function targetFromSettings(raw: string | null): string | undefined {
+  try {
+    const saved = raw ? (JSON.parse(raw) as { target?: unknown } | null) : null;
+    return typeof saved?.target === "string" ? saved.target : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function App(): React.JSX.Element {
   const [language, setLanguage] = useState<Language>("en");
   const copy = COPY[language];
 
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
-  const [initialSettings] = useState(loadInitialSettings);
-  const [settings, setSettings] = useState(initialSettings.settings);
+  const [settings, setSettings] = useState(
+    () => loadInitialSettings().settings,
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
 
@@ -334,7 +344,6 @@ export function App(): React.JSX.Element {
   }, [generation, pendingInbox, setReceipts, switchConversation]);
 
   const endSession = useCallback(() => {
-    clearVoiceSession(voiceSessionStorage);
     resetSession();
     setAuthError("Session ended. Please sign in again.");
   }, [resetSession]);
@@ -344,9 +353,7 @@ export function App(): React.JSX.Element {
       if (client !== clientRef.current) return;
       if (
         err instanceof PoppyApiError &&
-        (err.code === "session_revoked" ||
-          err.code === "invalid_token" ||
-          err.code === "not_signed_in")
+        (err.code === "session_changed" || !client.getTokens())
       ) {
         endSession();
       }
@@ -363,32 +370,42 @@ export function App(): React.JSX.Element {
         restoring = false,
       }: { fallback?: string; restoring?: boolean } = {},
     ) => {
-      if (!restoring) clearVoiceSession(voiceSessionStorage);
+      const previous = readVoiceSession(voiceSessionStorage);
       resetSession();
       const current = generation.captureSession();
-      const client = new PoppyExternalClient(target, (tokens) => {
-        // An old client may finish refreshing or signing out after a new login.
-        if (!current() || !verifiedAccountRef.current) return;
-        if (tokens) saveVoiceSession(voiceSessionStorage, target, tokens);
-        else endSession();
-      });
+      const client = new PoppyExternalClient(
+        target,
+        (tokens) => {
+          if (!tokens && current()) endSession();
+        },
+        voiceSessionStorage,
+      );
       clientRef.current = client;
       setAuthBusy(true);
       try {
         const acc = await operation(client);
         if (!current()) return;
+        if (typeof acc?.id !== "string" || !acc.id)
+          throw new Error("Could not verify account.");
+        if (!restoring) await client.rememberVerifiedSession(previous, current);
+        client.syncSharedSession();
+        if (!current()) return;
         const key = accountReceiptKey(client.getTarget(), acc.id);
         verifiedAccountRef.current = acc;
         receiptKeyRef.current = key;
-        const tokens = client.getTokens();
-        if (tokens) saveVoiceSession(voiceSessionStorage, target, tokens);
         setReceipts(loadAccountReceipts(receiptStorage, key));
         setAccount(acc);
       } catch (err) {
         if (!current()) return;
-        clearVoiceSession(voiceSessionStorage);
         resetSession();
-        if (fallback)
+        if (restoring)
+          setAuthError(
+            err instanceof PoppyApiError &&
+              err.code === "refresh_coordination_unavailable"
+              ? err.message
+              : "Could not verify your saved session. Reload to try again or sign in again.",
+          );
+        else if (fallback)
           setAuthError(err instanceof Error ? err.message : fallback);
       } finally {
         if (current()) setAuthBusy(false);
@@ -396,6 +413,32 @@ export function App(): React.JSX.Element {
     },
     [endSession, generation, resetSession, setReceipts],
   );
+
+  useEffect(() => {
+    const syncSession = (event: StorageEvent) => {
+      if (event.storageArea !== window.localStorage) return;
+      const client = clientRef.current;
+      if (!client) return;
+      if (event.key === VOICE_SESSION_STORAGE_KEY || event.key === null)
+        client.syncSharedSession();
+      if (event.key === SETTINGS_STORAGE_KEY) {
+        const target = targetFromSettings(event.newValue);
+        if (
+          target &&
+          target !== client.getTarget() &&
+          target !== targetFromSettings(event.oldValue) &&
+          target ===
+            targetFromSettings(
+              window.localStorage.getItem(SETTINGS_STORAGE_KEY),
+            )
+        ) {
+          endSession();
+        }
+      }
+    };
+    window.addEventListener("storage", syncSession);
+    return () => window.removeEventListener("storage", syncSession);
+  }, [endSession]);
 
   // Load server config & restore session on mount.
   useEffect(() => {
@@ -408,7 +451,7 @@ export function App(): React.JSX.Element {
         if (!current()) return;
         const startup = resolveVoiceSession(
           cfg,
-          initialSettings.savedTarget,
+          loadInitialSettings().savedTarget,
           voiceSessionStorage,
         );
         if (!startup) throw new Error("Server target unavailable.");
@@ -418,14 +461,9 @@ export function App(): React.JSX.Element {
         setSettings(next);
         setServerConfig(cfg);
         if (tokens)
-          void authenticate(
-            target,
-            (client) => {
-              client.setTokens(tokens);
-              return client.getAccount();
-            },
-            { restoring: true },
-          );
+          void authenticate(target, (client) => client.restoreSession(tokens), {
+            restoring: true,
+          });
       } catch {
         if (current())
           setAuthError(
@@ -439,7 +477,7 @@ export function App(): React.JSX.Element {
       realtimeRef.current = null;
       window.speechSynthesis?.cancel();
     };
-  }, [authenticate, generation, initialSettings]);
+  }, [authenticate, generation]);
 
   // Keep gpt-realtime's `<live_state>` synced with Poppy's connected Companies & proposals
   useEffect(() => {
@@ -671,39 +709,33 @@ export function App(): React.JSX.Element {
       return;
     const current = generation.captureConversation();
     let active = true;
-    const unsubscribe = client.subscribeConversationEvents(
-      convId,
-      (ev) => {
-        if (!active || !current()) return;
-        const previous = conversationRef.current;
-        setConversation((prev) => applyAgentEvent(prev, ev));
-        if (affectsPendingInbox(ev)) void refreshPendingInbox(true);
-        if (ev.type === "signin.completed" || ev.type === "signin.failed") {
-          setPendingSignIn((link) =>
-            link?.company === ev.company.origin ? null : link,
-          );
-          if (ev.type === "signin.completed" && realtimeRef.current) {
-            // Local speech cannot ask the model to make another tool call.
-            repeatLocally(
-              languageRef.current === "es"
-                ? "Sesión iniciada."
-                : "Sign-in complete.",
-              languageRef.current,
-            );
-          }
-        }
-        const continuation = newSignInContinuation(
-          previous,
-          conversationRef.current,
+    const unsubscribe = client.subscribeConversationEvents(convId, (ev) => {
+      if (!active || !current()) return;
+      const previous = conversationRef.current;
+      setConversation((prev) => applyAgentEvent(prev, ev));
+      if (affectsPendingInbox(ev)) void refreshPendingInbox(true);
+      if (ev.type === "signin.completed" || ev.type === "signin.failed") {
+        setPendingSignIn((link) =>
+          link?.company === ev.company.origin ? null : link,
         );
-        if (continuation) {
-          void runAnswerChoice(convId, continuation.answer, continuation.key);
+        if (ev.type === "signin.completed" && realtimeRef.current) {
+          // Local speech cannot ask the model to make another tool call.
+          repeatLocally(
+            languageRef.current === "es"
+              ? "Sesión iniciada."
+              : "Sign-in complete.",
+            languageRef.current,
+          );
         }
-      },
-      () => {
-        if (client === clientRef.current) endSession();
-      },
-    );
+      }
+      const continuation = newSignInContinuation(
+        previous,
+        conversationRef.current,
+      );
+      if (continuation) {
+        void runAnswerChoice(convId, continuation.answer, continuation.key);
+      }
+    });
     return () => {
       active = false;
       unsubscribe();
@@ -711,7 +743,6 @@ export function App(): React.JSX.Element {
   }, [
     account,
     convId,
-    endSession,
     generation,
     refreshPendingInbox,
     runAnswerChoice,
@@ -1539,14 +1570,13 @@ export function App(): React.JSX.Element {
     );
 
   const handleConnectTokens = (tokens: SessionTokens) =>
-    authenticateManually((client) => {
-      client.setTokens(tokens);
-      return client.getAccount();
-    }, "Could not verify session tokens.");
+    authenticateManually(
+      (client) => client.connectTokens(tokens),
+      "Could not verify session tokens.",
+    );
 
   const handleSignOut = () => {
     const client = clientRef.current;
-    clearVoiceSession(voiceSessionStorage);
     resetSession();
     void client?.signOut().catch(() => {});
   };

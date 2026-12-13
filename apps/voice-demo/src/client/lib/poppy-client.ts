@@ -22,6 +22,18 @@ import type {
 } from "../../shared/types.ts";
 import { parseSseStream } from "./sse.ts";
 
+import {
+  isSessionTokens,
+  readVoiceSession,
+  removeVoiceSession,
+  sameVoiceSession,
+  saveVoiceSession,
+  VOICE_SESSION_STORAGE_KEY,
+  voiceSessionLocks,
+  type StoredVoiceSession,
+  type VoiceSessionStorage,
+} from "./voice-session.ts";
+
 export class PoppyApiError extends Error {
   status: number;
   code: string | undefined;
@@ -44,17 +56,20 @@ export class PoppyExternalClient {
   // Token rotation keeps this version; replacing the session or target does not.
   private credentialVersion = 0;
   private refreshPromise: Promise<SessionTokens> | null = null;
-  private onTokensChange: TokenListener | undefined;
+  private shared = false;
 
-  constructor(target: string, onTokensChange?: TokenListener) {
+  constructor(
+    target: string,
+    private readonly onTokensChange?: TokenListener,
+    private readonly storage?: VoiceSessionStorage,
+  ) {
     this.target = target;
-    this.onTokensChange = onTokensChange;
   }
 
   setTarget(target: string): void {
     if (target === this.target) return;
     this.target = target;
-    this.invalidateRefresh();
+    this.setTokens(null);
   }
 
   getTarget(): string {
@@ -63,6 +78,7 @@ export class PoppyExternalClient {
 
   setTokens(tokens: SessionTokens | null): void {
     this.invalidateRefresh();
+    this.shared = false;
     this.publishTokens(tokens);
   }
 
@@ -91,7 +107,96 @@ export class PoppyExternalClient {
     }
   }
 
+  async restoreSession(tokens: SessionTokens): Promise<Account> {
+    this.setTokens(tokens);
+    this.shared = !!this.storage;
+    return this.getAccount();
+  }
+
+  async connectTokens(tokens: SessionTokens): Promise<Account> {
+    const saved = this.storage && readVoiceSession(this.storage);
+    if (
+      saved?.target === this.target &&
+      saved.tokens.session === tokens.session
+    ) {
+      if (saved.tokens.refreshToken !== tokens.refreshToken) {
+        throw new PoppyApiError(
+          401,
+          "These session tokens have changed. Reload or sign in again.",
+          "session_changed",
+        );
+      }
+      return this.restoreSession(saved.tokens);
+    }
+    this.setTokens(tokens);
+    return this.getAccount();
+  }
+
+  // Only called after account verification. Do not replace a different login
+  // that completed while the account check or passkey ceremony was pending.
+  async rememberVerifiedSession(
+    previous: StoredVoiceSession | null | undefined,
+    current: () => boolean,
+  ): Promise<void> {
+    const storage = this.storage;
+    const locks = voiceSessionLocks();
+    if (this.shared || !storage || !locks || previous === undefined) return;
+    await locks.request(VOICE_SESSION_STORAGE_KEY, () => {
+      if (!current() || !this.tokens) return;
+      const saved = readVoiceSession(storage);
+      if (saved === undefined) return;
+      if (!sameVoiceSession(saved, previous)) {
+        throw new PoppyApiError(401, "Session changed.", "session_changed");
+      }
+      this.shared = saveVoiceSession(storage, this.target, this.tokens);
+    });
+  }
+
+  // Storage events are only a wake-up signal; read the current record instead
+  // of treating an out-of-order event's payload as the current credentials.
+  syncSharedSession(): boolean {
+    if (!this.shared || !this.storage || !this.tokens) return true;
+    const saved = readVoiceSession(this.storage);
+    if (saved === undefined) return false;
+    if (
+      !saved ||
+      saved.target !== this.target ||
+      saved.tokens.session !== this.tokens.session
+    ) {
+      this.setTokens(null);
+    } else if (saved.tokens.refreshToken !== this.tokens.refreshToken) {
+      this.publishTokens(saved.tokens);
+    }
+    return true;
+  }
+
+  private clearCurrentSession(): void {
+    if (this.shared && this.storage && this.tokens) {
+      removeVoiceSession(this.storage, {
+        target: this.target,
+        tokens: this.tokens,
+      });
+    }
+    this.setTokens(null);
+  }
+
+  private async endCurrentSession(
+    version: number,
+  ): Promise<StoredVoiceSession | undefined> {
+    const clear = () => {
+      if (version !== this.credentialVersion) return;
+      this.syncSharedSession();
+      if (version !== this.credentialVersion || !this.tokens) return;
+      const session = { target: this.target, tokens: this.tokens };
+      this.clearCurrentSession();
+      return session;
+    };
+    const locks = this.shared && voiceSessionLocks();
+    return locks ? locks.request(VOICE_SESSION_STORAGE_KEY, clear) : clear();
+  }
+
   private async ensureValidAccessToken(): Promise<string> {
+    this.syncSharedSession();
     if (!this.tokens) {
       throw new PoppyApiError(401, "Not signed in.", "not_signed_in");
     }
@@ -102,57 +207,96 @@ export class PoppyExternalClient {
     return this.tokens.accessToken;
   }
 
-  /**
-   * Single-flight token refresh. Poppy revokes the whole session if a refresh
-   * token is submitted twice, so concurrent callers share one in-flight promise.
-   */
-  async refreshTokens(): Promise<SessionTokens> {
+  /** Poppy revokes the whole session if a refresh token is submitted twice. */
+  async refreshTokens(
+    accessToken = this.tokens?.accessToken,
+  ): Promise<SessionTokens> {
     if (this.refreshPromise) return this.refreshPromise;
-    if (!this.tokens?.refreshToken) {
-      throw new PoppyApiError(
-        401,
-        "No refresh token available.",
-        "not_signed_in",
-      );
-    }
     const version = this.credentialVersion;
-    const currentRefresh = this.tokens.refreshToken;
-    this.refreshPromise = (async () => {
-      try {
-        const res = await fetch("/api/poppy/sessions/refresh", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-poppy-target": this.target,
-          },
-          body: JSON.stringify({ refreshToken: currentRefresh }),
-        });
-        const data = (await res.json().catch(() => ({}))) as
-          SessionTokens | { code?: string; error?: string };
-        this.assertCurrentCredentials(version);
-        if (!res.ok || !("accessToken" in data)) {
-          const err = data as { code?: string; error?: string };
-          if (
-            res.status === 401 ||
-            err.code === "session_revoked" ||
-            err.code === "invalid_token"
-          ) {
-            this.publishTokens(null);
-          }
-          throw new PoppyApiError(
-            res.status,
-            err.error ?? "Could not refresh session.",
-            err.code,
-          );
-        }
-        this.publishTokens(data);
-        return data;
-      } finally {
-        if (version === this.credentialVersion) this.refreshPromise = null;
+    const locks = this.shared ? voiceSessionLocks() : undefined;
+    const rotate = async () => {
+      this.assertCurrentCredentials(version);
+      const canReadShared = this.syncSharedSession();
+      this.assertCurrentCredentials(version);
+      const current = this.tokens;
+      const target = this.target;
+      if (!current) {
+        throw new PoppyApiError(
+          401,
+          "No refresh token available.",
+          "not_signed_in",
+        );
       }
-    })();
-
-    return this.refreshPromise;
+      if (current.refreshTokenExpiresAt <= Date.now()) {
+        this.clearCurrentSession();
+        throw new PoppyApiError(401, "Session expired.", "session_revoked");
+      }
+      // Another request already replaced the access token that prompted this refresh.
+      if (accessToken !== current.accessToken) return current;
+      if (this.shared && (!locks || !canReadShared)) {
+        // Single-flight is insufficient for credentials we know another tab can read.
+        throw new PoppyApiError(
+          503,
+          "This browser cannot safely refresh the saved session. Sign in again.",
+          "refresh_coordination_unavailable",
+        );
+      }
+      const res = await fetch("/api/poppy/sessions/refresh", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-poppy-target": target,
+        },
+        body: JSON.stringify({ refreshToken: current.refreshToken }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      this.assertCurrentCredentials(version);
+      const stillReadable = this.syncSharedSession();
+      this.assertCurrentCredentials(version);
+      if (this.tokens?.refreshToken !== current.refreshToken) {
+        throw new PoppyApiError(401, "Session changed.", "session_changed");
+      }
+      if (
+        !res.ok ||
+        !isSessionTokens(data) ||
+        data.session !== current.session
+      ) {
+        const err = data as { code?: string; error?: string } | null;
+        if (
+          res.status === 401 &&
+          (err?.code === "session_revoked" || err?.code === "invalid_token")
+        ) {
+          this.clearCurrentSession();
+        }
+        throw new PoppyApiError(
+          res.ok ? 502 : res.status,
+          err?.error ?? "Could not refresh session.",
+          err?.code,
+        );
+      }
+      if (
+        this.shared &&
+        this.storage &&
+        (!stillReadable || !saveVoiceSession(this.storage, target, data))
+      ) {
+        // Never deliberately leave a known spent token in the shared record.
+        removeVoiceSession(this.storage, { target, tokens: current });
+        this.shared = false;
+      }
+      this.publishTokens(data);
+      return data;
+    };
+    const pending = locks
+      ? locks
+          .request(VOICE_SESSION_STORAGE_KEY, rotate)
+          .then((result) => result)
+      : rotate();
+    this.refreshPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.refreshPromise === pending) this.refreshPromise = null;
+    }
   }
 
   private async rawRequest(
@@ -166,7 +310,7 @@ export class PoppyExternalClient {
       signal?: AbortSignal;
     } = {},
     retried = false,
-  ): Promise<Response> {
+  ): Promise<{ response: Response; accessToken?: string }> {
     const version = this.credentialVersion;
     const headers: Record<string, string> = {
       "x-poppy-target": this.target,
@@ -174,10 +318,11 @@ export class PoppyExternalClient {
     if (init.accept) headers["accept"] = init.accept;
     if (init.voice) headers["poppy-voice"] = "1";
     if (init.body !== undefined) headers["content-type"] = "application/json";
+    let accessToken: string | undefined;
     if (init.auth !== false) {
-      const token = await this.ensureValidAccessToken();
+      accessToken = await this.ensureValidAccessToken();
       this.assertCurrentCredentials(version);
-      headers["authorization"] = `Bearer ${token}`;
+      headers["authorization"] = `Bearer ${accessToken}`;
     }
 
     const fetchInit: RequestInit = {
@@ -193,23 +338,29 @@ export class PoppyExternalClient {
 
     const res = await fetch(`/api/poppy${path}`, fetchInit);
 
-    if (res.status === 401 && init.auth !== false && !retried && this.tokens) {
-      const clone = res.clone();
-      const errBody = (await clone.json().catch(() => ({}))) as {
-        code?: string;
-      };
+    if (accessToken) {
+      this.syncSharedSession();
       this.assertCurrentCredentials(version);
-      if (errBody.code === "invalid_token") {
-        await this.refreshTokens();
+      if (res.status === 401) {
+        const errBody = (await res
+          .clone()
+          .json()
+          .catch(() => null)) as { code?: string } | null;
         this.assertCurrentCredentials(version);
-        return this.rawRequest(path, init, true);
-      }
-      if (errBody.code === "session_revoked") {
-        this.publishTokens(null);
+        if (!retried && errBody?.code === "invalid_token") {
+          await this.refreshTokens(accessToken);
+          this.assertCurrentCredentials(version);
+          return this.rawRequest(path, init, true);
+        }
+        if (
+          errBody?.code === "session_revoked" ||
+          errBody?.code === "not_signed_in"
+        ) {
+          await this.endCurrentSession(version);
+        }
       }
     }
-
-    return res;
+    return { response: res, ...(accessToken ? { accessToken } : {}) };
   }
 
   private async jsonRequest<T>(
@@ -221,7 +372,7 @@ export class PoppyExternalClient {
       signal?: AbortSignal;
     } = {},
   ): Promise<T> {
-    const res = await this.rawRequest(path, init);
+    const { response: res } = await this.rawRequest(path, init);
     const data = (await res.json().catch(() => ({}))) as T & {
       code?: string;
       error?: string;
@@ -262,7 +413,7 @@ export class PoppyExternalClient {
       auth: false,
     });
 
-    if (!created.tokens) {
+    if (!isSessionTokens(created.tokens)) {
       throw new PoppyApiError(
         500,
         "Server did not return external-client API tokens.",
@@ -296,7 +447,7 @@ export class PoppyExternalClient {
       auth: false,
     });
 
-    if (!signed.tokens) {
+    if (!isSessionTokens(signed.tokens)) {
       throw new PoppyApiError(
         500,
         "Server did not return external-client API tokens.",
@@ -308,21 +459,37 @@ export class PoppyExternalClient {
   }
 
   async getAccount(): Promise<Account> {
-    return this.jsonRequest<Account>("/account");
+    const version = this.credentialVersion;
+    const account = await this.jsonRequest<Account>("/account");
+    this.syncSharedSession();
+    this.assertCurrentCredentials(version);
+    if (typeof account?.id !== "string" || !account.id) {
+      throw new PoppyApiError(502, "Could not verify account.");
+    }
+    return account;
   }
 
   async signOut(): Promise<void> {
     const version = this.credentialVersion;
-    try {
-      if (this.tokens) {
-        await this.jsonRequest("/account/sign-out", {
-          method: "POST",
-          body: {},
-        });
-      }
-    } finally {
-      if (version === this.credentialVersion) this.setTokens(null);
+    this.syncSharedSession();
+    if (this.tokens && this.tokens.accessTokenExpiresAt <= Date.now()) {
+      // Obtain a usable token for remote revocation if possible. Local logout
+      // must still work if the server is unavailable.
+      await this.refreshTokens().catch(() => {});
     }
+    const session = await this.endCurrentSession(version);
+    if (!session) return;
+    // Clear the shared binding before waiting on the sign-out request. Neither
+    // its success nor failure can then mutate a subsequently signed-in session.
+    await fetch("/api/poppy/account/sign-out", {
+      method: "POST",
+      headers: {
+        "x-poppy-target": session.target,
+        authorization: `Bearer ${session.tokens.accessToken}`,
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
   }
 
   // ---- Companies & Conversations ----
@@ -410,7 +577,7 @@ export class PoppyExternalClient {
     };
     if (signal) reqInit.signal = signal;
 
-    const res = await this.rawRequest(path, reqInit);
+    const { response: res } = await this.rawRequest(path, reqInit);
 
     const contentType = res.headers.get("content-type") ?? "";
     if (!res.ok || !contentType.includes("text/event-stream")) {
@@ -509,7 +676,6 @@ export class PoppyExternalClient {
   subscribeConversationEvents(
     conversationId: string,
     onEvent: (event: AgentEvent) => void,
-    onSessionEnded?: (code: "session_revoked" | "invalid_token") => void,
   ): () => void {
     const controller = new AbortController();
     let active = true;
@@ -519,7 +685,7 @@ export class PoppyExternalClient {
     const connect = async () => {
       while (isCurrent()) {
         try {
-          const res = await this.rawRequest(
+          const { response: res, accessToken } = await this.rawRequest(
             `/conversations/${encodeURIComponent(conversationId)}/events`,
             {
               method: "GET",
@@ -529,14 +695,11 @@ export class PoppyExternalClient {
           );
           if (!isCurrent()) return;
           if (!res.ok || !res.body) {
-            if (res.status === 401) {
-              onSessionEnded?.("session_revoked");
-              return;
-            }
             await sleep(3000, controller.signal);
             continue;
           }
 
+          const ended: { code?: "session_revoked" | "invalid_token" } = {};
           await parseSseStream(
             res.body,
             (frame) => {
@@ -544,16 +707,7 @@ export class PoppyExternalClient {
               try {
                 const parsed = JSON.parse(frame.data) as AgentEvent;
                 if (parsed.type === "session.ended") {
-                  if (parsed.code === "invalid_token") {
-                    // Trigger refresh on next loop iteration
-                    void this.refreshTokens().catch(() => {
-                      if (isCurrent()) onSessionEnded?.("session_revoked");
-                    });
-                  } else {
-                    this.setTokens(null);
-                    onSessionEnded?.(parsed.code);
-                    active = false;
-                  }
+                  ended.code = parsed.code;
                   return;
                 }
                 onEvent(parsed);
@@ -563,6 +717,11 @@ export class PoppyExternalClient {
             },
             controller.signal,
           );
+          if (isCurrent() && ended.code === "session_revoked") {
+            await this.endCurrentSession(version);
+          } else if (isCurrent() && ended.code === "invalid_token") {
+            await this.refreshTokens(accessToken);
+          }
         } catch {
           if (!isCurrent()) return;
         }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerConfig, SessionTokens } from "../../shared/types.ts";
 import {
-  clearVoiceSession,
+  removeVoiceSession,
   resolveVoiceSession,
   saveVoiceSession,
   SETTINGS_STORAGE_KEY,
@@ -72,7 +72,7 @@ describe("Voice startup session", () => {
     });
   });
 
-  it("discards credentials on a rejected preference and can restore a new fallback login", () => {
+  it("does not restore or discard another target’s credentials on a rejected preference", () => {
     const storage = fixture();
     storage.local().setItem(
       SETTINGS_STORAGE_KEY,
@@ -90,7 +90,7 @@ describe("Voice startup session", () => {
     expect(prefs).toEqual({ realtimeVoice: "cedar" });
     expect(
       resolveVoiceSession(productionOnly, prefs.target, storage)?.tokens,
-    ).toBeNull();
+    ).toEqual(tokens);
     const newTokens = {
       ...tokens,
       accessToken: "new access",
@@ -143,19 +143,18 @@ describe("Voice startup session", () => {
       session: () => session,
     };
     session.setItem(legacyKey, JSON.stringify(tokens));
-    clearVoiceSession(storage);
-    expect(session.getItem(legacyKey)).toBeNull();
-    expect(() => saveVoiceSession(storage, production, tokens)).not.toThrow();
+    expect(saveVoiceSession(storage, production, tokens)).toBe(false);
     expect(resolveVoiceSession(productionOnly, undefined, storage)).toEqual({
       target: production,
       tokens: null,
     });
+    expect(session.getItem(legacyKey)).toBeNull();
   });
 
   it("does not retain a previous account's credentials on a session reset", () => {
     const storage = fixture();
     saveVoiceSession(storage, production, tokens);
-    clearVoiceSession(storage);
+    removeVoiceSession(storage, { target: production, tokens });
     expect(
       resolveVoiceSession(productionOnly, undefined, storage)?.tokens,
     ).toBeNull();
