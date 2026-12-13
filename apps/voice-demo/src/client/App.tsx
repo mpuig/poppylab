@@ -53,6 +53,8 @@ import {
   type VoiceToolContext,
 } from "./lib/realtime-voice.ts";
 import { checkJev } from "./lib/jev.ts";
+import { repeatLocally } from "./lib/local-repeat.ts";
+import { VoiceLabCapture } from "./lib/voice-lab.ts";
 import {
   canAutoContinue,
   canSendConversationMessage,
@@ -171,6 +173,13 @@ export function App(): React.JSX.Element {
 
   // Voice state
   const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceStarting, setVoiceStarting] = useState(false);
+  const [gateWaiting, setGateWaiting] = useState(false);
+  const [interruption, setInterruption] = useState<"speech" | "stop" | null>(
+    null,
+  );
+  const [labEnabled, setLabEnabled] = useState(false);
+  const labCaptureRef = useRef<VoiceLabCapture | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [partialTranscript, setPartialTranscript] = useState("");
@@ -304,6 +313,8 @@ export function App(): React.JSX.Element {
     return () => {
       cancelled = true;
       realtimeRef.current?.stop();
+      realtimeRef.current = null;
+      window.speechSynthesis?.cancel();
     };
   }, []);
 
@@ -587,8 +598,13 @@ export function App(): React.JSX.Element {
         realtimeRef.current?.stop();
         realtimeRef.current = null;
         setVoiceActive(false);
+        setVoiceStarting(false);
+        window.speechSynthesis?.cancel();
+        labCaptureRef.current = null;
+        setLabEnabled(false);
         setAccount(null);
         setConversation(null);
+        setRealtimeMessages([]);
         setAuthError("Session ended. Please sign in again.");
       },
     );
@@ -1307,6 +1323,7 @@ export function App(): React.JSX.Element {
       return;
     }
 
+    if (realtimeRef.current) return;
     setErrorBanner(null);
 
     if (!hasOpenAiKey) {
@@ -1317,6 +1334,8 @@ export function App(): React.JSX.Element {
       return;
     }
 
+    window.speechSynthesis?.cancel();
+    setVoiceStarting(true);
     const rt = new RealtimeWebRtcController({
       getOpenAiKey: () =>
         settingsRef.current.modelProvider === "openai-compatible"
@@ -1350,6 +1369,12 @@ export function App(): React.JSX.Element {
         if (isCap) setStreamingText("");
       },
       onAssistantSpeaking: (isSpk) => setSpeaking(isSpk),
+      onGateWaiting: setGateWaiting,
+      onInterruption: (source) => {
+        setInterruption(source);
+        if (source) setStreamingText("");
+      },
+      beginLabTurn: (mode) => labCaptureRef.current?.beginTurn(mode),
       onUserPartialTranscript: (text) => setPartialTranscript(text),
       onUserTranscript: (text) => {
         setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
@@ -1373,17 +1398,35 @@ export function App(): React.JSX.Element {
       onError: (msg) => setErrorBanner(msg),
     });
 
+    realtimeRef.current = rt;
     try {
       await rt.start();
-      realtimeRef.current = rt;
+      if (realtimeRef.current !== rt) return;
       setVoiceActive(true);
       setMicMuted(false);
     } catch (err) {
+      if (realtimeRef.current !== rt) return;
+      rt.stop();
+      realtimeRef.current = null;
       setErrorBanner(
         err instanceof Error ? err.message : "WebRTC Realtime failed.",
       );
     }
+    setVoiceStarting(false);
   }, [handleRealtimeToolCall, hasOpenAiKey, voiceActive]);
+
+  const exportLabCapture = () => {
+    const capture = labCaptureRef.current;
+    if (!capture) return;
+    const url = URL.createObjectURL(
+      new Blob([capture.exportJson()], { type: "application/json" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "voice-lab-turns.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
 
   const handleCreatePasskey = async (label: string) => {
     if (!clientRef.current) return;
@@ -1439,6 +1482,10 @@ export function App(): React.JSX.Element {
     realtimeRef.current?.stop();
     realtimeRef.current = null;
     setVoiceActive(false);
+    setVoiceStarting(false);
+    window.speechSynthesis?.cancel();
+    labCaptureRef.current = null;
+    setLabEnabled(false);
     await clientRef.current?.signOut().catch(() => {});
     setAccount(null);
     setConversation(null);
@@ -1536,14 +1583,22 @@ export function App(): React.JSX.Element {
     }
   };
 
+  const lastVoiceReply = useMemo(
+    () =>
+      realtimeMessages.filter((message) => message.from === "agent").at(-1)
+        ?.text,
+    [realtimeMessages],
+  );
+  const voiceMode =
+    realtimeRef.current?.mode ?? (settings.jevTurnEnd ? "jev" : "vad");
   const voicePhase: VoicePhase = useMemo(() => {
     if (!voiceActive) return "idle";
     if (micMuted) return "muted";
     if (capturing) return "capturing";
-    if (turnBusy && !speaking) return "thinking";
+    if ((turnBusy || gateWaiting) && !speaking) return "thinking";
     if (speaking) return "speaking";
     return "listening";
-  }, [voiceActive, micMuted, capturing, turnBusy, speaking]);
+  }, [voiceActive, micMuted, capturing, turnBusy, gateWaiting, speaking]);
 
   const voiceStatusLabel = useMemo(() => {
     switch (voicePhase) {
@@ -1656,6 +1711,7 @@ export function App(): React.JSX.Element {
                 <button
                   type="button"
                   className={`btn ${voiceActive ? "btn-danger-outline" : "btn-primary"}`}
+                  disabled={voiceStarting}
                   onClick={() => void handleToggleVoice()}
                 >
                   {voiceActive ? <MicOff size={16} /> : <Mic size={16} />}
@@ -1691,6 +1747,86 @@ export function App(): React.JSX.Element {
                   </div>
                 )}
               </div>
+
+              {!voiceActive && lastVoiceReply && (
+                <div className="voice-subcontrols">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={voiceStarting}
+                    onClick={() => {
+                      if (realtimeRef.current) return;
+                      if (!repeatLocally(lastVoiceReply, language))
+                        setErrorBanner(
+                          language === "es"
+                            ? "No hay una voz local para este idioma."
+                            : "No local voice is available for this language.",
+                        );
+                    }}
+                  >
+                    {language === "es"
+                      ? "Repetir localmente"
+                      : "Repeat locally"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => window.speechSynthesis?.cancel()}
+                  >
+                    {language === "es" ? "Detener repetición" : "Stop repeat"}
+                  </button>
+                </div>
+              )}
+
+              <div className="voice-hint" role="status">
+                {voiceActive &&
+                  gateWaiting &&
+                  (language === "es"
+                    ? "Jev: esperando el final del turno."
+                    : "Jev: waiting for the turn to finish.")}
+                {voiceActive &&
+                  interruption === "speech" &&
+                  (language === "es"
+                    ? "Respuesta interrumpida al hablar."
+                    : "Reply interrupted by speech.")}
+                {voiceActive &&
+                  interruption === "stop" &&
+                  (language === "es"
+                    ? "Respuesta detenida."
+                    : "Reply stopped.")}
+              </div>
+
+              <details className="voice-hint">
+                <summary>
+                  {language === "es" ? "Laboratorio de voz" : "Voice lab"} ·{" "}
+                  {voiceMode === "jev" ? "Jev (B)" : "VAD (A)"}
+                </summary>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={labEnabled}
+                    onChange={(event) => {
+                      const enabled = event.target.checked;
+                      labCaptureRef.current = enabled
+                        ? new VoiceLabCapture()
+                        : null;
+                      setLabEnabled(enabled);
+                    }}
+                  />
+                  {language === "es"
+                    ? "Medir turnos localmente (sin texto ni audio)"
+                    : "Measure turns locally (no text or audio)"}
+                </label>
+                {labEnabled && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={exportLabCapture}
+                  >
+                    {language === "es" ? "Descargar JSON" : "Download JSON"}
+                  </button>
+                )}
+              </details>
 
               {!hasOpenAiKey && (
                 <div className="notice-amber compact">

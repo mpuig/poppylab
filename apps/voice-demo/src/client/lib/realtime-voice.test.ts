@@ -3,12 +3,20 @@ import {
   RealtimeWebRtcController,
   type RealtimeCallbacks,
 } from "./realtime-voice.ts";
+import { VoiceLabCapture } from "./voice-lab.ts";
 
-function harness(check: RealtimeCallbacks["checkTurnEnd"], jevTurnEnd = true) {
+function harness(
+  check: RealtimeCallbacks["checkTurnEnd"],
+  jevTurnEnd = true,
+  beginLabTurn?: RealtimeCallbacks["beginLabTurn"],
+) {
   const send = vi.fn<(wire: string) => void>();
   const onToolCall = vi.fn<RealtimeCallbacks["onToolCall"]>(async () => ({
     ok: true,
   }));
+  const onGateWaiting = vi.fn();
+  const onInterruption = vi.fn();
+  const onAssistantSpeaking = vi.fn();
   const controller = new RealtimeWebRtcController({
     getOpenAiKey: () => "",
     getLanguage: () => "en",
@@ -17,7 +25,10 @@ function harness(check: RealtimeCallbacks["checkTurnEnd"], jevTurnEnd = true) {
     checkTurnEnd: check,
     getProposalKey: () => "proposal::rev",
     onLevel: vi.fn(),
-    onAssistantSpeaking: vi.fn(),
+    onAssistantSpeaking,
+    onGateWaiting,
+    onInterruption,
+    ...(beginLabTurn && { beginLabTurn }),
     onUserSpeaking: vi.fn(),
     onUserPartialTranscript: vi.fn(),
     onUserTranscript: vi.fn(),
@@ -30,10 +41,13 @@ function harness(check: RealtimeCallbacks["checkTurnEnd"], jevTurnEnd = true) {
   const wire = controller as unknown as {
     running: boolean;
     dc: unknown;
+    audioEl: unknown;
     handleEvent: (raw: string) => void;
   };
   wire.running = true;
   wire.dc = { readyState: "open", send, close: vi.fn() };
+  const audio = { muted: false, pause: vi.fn(), srcObject: null };
+  wire.audioEl = audio;
   const event = (type: string, fields = {}) =>
     wire.handleEvent(JSON.stringify({ type, ...fields }));
   const speech = (id: string) => {
@@ -77,6 +91,10 @@ function harness(check: RealtimeCallbacks["checkTurnEnd"], jevTurnEnd = true) {
     created,
     tool,
     onToolCall,
+    onGateWaiting,
+    onInterruption,
+    onAssistantSpeaking,
+    audio,
   };
 }
 
@@ -221,4 +239,182 @@ describe("Realtime Jev turn gating", () => {
     vi.restoreAllMocks();
     h.controller.stop();
   });
+});
+
+describe("Realtime voice lab events", () => {
+  it("measures native playback after response.done and attributes barge-in to the interrupted reply", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const capture = new VoiceLabCapture();
+    const h = harness(
+      async () => 1,
+      false,
+      (mode) => capture.beginTurn(mode),
+    );
+    h.speech("private-item-id");
+    h.transcript("private-item-id", "private transcript");
+    h.created("private-response-id");
+    h.event("response.done", {
+      response: { id: "private-response-id", status: "completed" },
+    });
+    vi.advanceTimersByTime(220);
+    h.event("output_audio_buffer.started", {
+      response_id: "private-response-id",
+    });
+    vi.advanceTimersByTime(500);
+    h.speech("barge-in");
+    expect(h.onInterruption).toHaveBeenLastCalledWith("speech");
+    expect(h.audio.muted).toBe(false);
+    expect(h.send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(37);
+    h.event("output_audio_buffer.cleared", { response_id: "unrelated" });
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
+    h.event("output_audio_buffer.cleared", {
+      response_id: "private-response-id",
+    });
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(false);
+    expect(capture.exportJson()).toBe(
+      JSON.stringify({
+        version: 1,
+        turns: [
+          {
+            mode: "vad",
+            responseMs: 220,
+            interruptionMs: 37,
+            gateMs: null,
+            interrupted: true,
+          },
+          {
+            mode: "vad",
+            responseMs: null,
+            interruptionMs: null,
+            gateMs: null,
+            interrupted: false,
+          },
+        ],
+      }),
+    );
+  });
+
+  it("reports the Jev budget, not response queueing, and leaves superseded gates unmeasured", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const capture = new VoiceLabCapture();
+    const h = harness(
+      async () => 0.2,
+      true,
+      (mode) => capture.beginTurn(mode),
+    );
+    h.speech("superseded");
+    h.transcript("superseded", "I was thinking…");
+    expect(h.onGateWaiting).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(320);
+    h.speech("next");
+    expect(h.onGateWaiting.mock.calls.map(([waiting]) => waiting)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(h.onGateWaiting).toHaveBeenLastCalledWith(false);
+    expect(h.creates()).toBe(1);
+    h.created("reply");
+    vi.advanceTimersByTime(100);
+    h.event("output_audio_buffer.started", { response_id: "reply" });
+    expect(JSON.parse(capture.exportJson()).turns).toEqual([
+      {
+        mode: "jev",
+        responseMs: null,
+        interruptionMs: null,
+        gateMs: null,
+        interrupted: false,
+      },
+      {
+        mode: "jev",
+        responseMs: 1600,
+        interruptionMs: null,
+        gateMs: 1500,
+        interrupted: false,
+      },
+    ]);
+  });
+
+  it("cuts playback locally on Stop, blocks the stale approval and unmutes only on the next reply", () => {
+    const capture = new VoiceLabCapture();
+    const h = harness(
+      async () => 1,
+      false,
+      (mode) => capture.beginTurn(mode),
+    );
+    h.speech("turn");
+    h.transcript("turn", "approval");
+    h.created("first");
+    h.event("output_audio_buffer.started", { response_id: "first" });
+    h.controller.interrupt();
+    expect(h.audio.muted).toBe(true);
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(false);
+    expect(h.onInterruption).toHaveBeenLastCalledWith("stop");
+    h.tool("first");
+    expect(h.onToolCall).not.toHaveBeenCalled();
+    h.event("output_audio_buffer.started", { response_id: "first" });
+    expect(h.audio.muted).toBe(true);
+    h.speech("new");
+    h.created("second");
+    h.event("output_audio_buffer.started", { response_id: "second" });
+    h.event("output_audio_buffer.cleared", { response_id: "first" });
+    expect(h.audio.muted).toBe(false);
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
+    expect(h.onInterruption).toHaveBeenLastCalledWith(null);
+    expect(JSON.parse(capture.exportJson()).turns[0]).toMatchObject({
+      interrupted: true,
+      interruptionMs: null,
+    });
+  });
+
+  it("does not backfill pre-opt-in speech or capture system notices", () => {
+    const capture = new VoiceLabCapture();
+    let enabled = false;
+    const h = harness(
+      async () => 1,
+      false,
+      (mode) => (enabled ? capture.beginTurn(mode) : undefined),
+    );
+    h.speech("prior");
+    enabled = true;
+    h.created("prior-response");
+    h.event("output_audio_buffer.started", { response_id: "prior-response" });
+    h.event("output_audio_buffer.stopped", { response_id: "prior-response" });
+    h.event("response.done", {
+      response: { id: "prior-response", status: "completed" },
+    });
+    h.controller.notifyEvent("Private system notice");
+    h.created("notice");
+    h.event("output_audio_buffer.started", { response_id: "notice" });
+    expect(capture.exportJson()).toBe('{"version":1,"turns":[]}');
+  });
+});
+
+it("releases a microphone that resolves after Realtime voice has been stopped", async () => {
+  const h = harness(async () => 1);
+  h.controller.stop();
+  const stopTrack = vi.fn();
+  let grantMicrophone: (stream: unknown) => void = () => {};
+  const getUserMedia = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        grantMicrophone = resolve;
+      }),
+  );
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  const fetchSession = vi.fn(async () => Response.json({ token: "ephemeral" }));
+  vi.stubGlobal("fetch", fetchSession);
+  try {
+    const start = h.controller.start();
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+    h.controller.stop();
+    grantMicrophone({ getTracks: () => [{ stop: stopTrack }] });
+    await expect(start).rejects.toMatchObject({ name: "AbortError" });
+    expect(stopTrack).toHaveBeenCalledOnce();
+    expect(fetchSession).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
