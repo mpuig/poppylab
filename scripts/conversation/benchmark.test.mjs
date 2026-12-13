@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { allArms, runBenchmark, summarize } from "./benchmark.mjs";
 import {
   classifierInput,
@@ -310,4 +310,21 @@ test("CLI defaults to a manifest, never calls fetch offline, and preflights live
     /Missing TYPESAFE_API_KEY; no requests sent/,
   );
   assert.equal(run(["--unknown"]).status, 1);
+  const keys = { TYPESAFE_API_KEY: "dummy", OPENAI_API_KEY: "dummy" };
+  const compare = run(["--live-compare"], keys);
+  assert.equal(compare.status, 1);
+  assert.match(
+    compare.stderr,
+    /Missing OPENAI_ADVANCED_MODEL; no requests sent/,
+  );
+  const badPricing = run(["--live-compare", "--pricing", script], keys);
+  assert.equal(badPricing.status, 1);
+  assert.match(badPricing.stderr, /Invalid pricing file; no requests sent/);
+  const duplicated = run(["--live-compare"], {
+    ...keys,
+    OPENAI_SMALL_MODEL: "same-model",
+    OPENAI_ADVANCED_MODEL: "same-model",
+  });
+  assert.equal(duplicated.status, 1);
+  assert.match(duplicated.stderr, /model IDs must differ; no requests sent/);
 });

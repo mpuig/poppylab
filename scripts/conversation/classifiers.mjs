@@ -4,7 +4,7 @@ import {
   COMPLETE,
   APPROVAL,
   SIGNALS,
-} from "@poppy-lab/pap-agent/system-one";
+} from "../../packages/pap-agent/src/system-one.ts";
 import { companies } from "./fixtures.mjs";
 
 export const signalNames = Object.keys(SIGNALS);

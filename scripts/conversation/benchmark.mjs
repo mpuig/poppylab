@@ -17,15 +17,30 @@ function expected(fixture, task) {
   };
 }
 
-async function attempt(infer, arm, task, fixture) {
-  const input = classifierInput(arm, task, fixture);
+async function attempt(
+  infer,
+  arm,
+  task,
+  fixture,
+  classifier = arm,
+  captureUsage = false,
+) {
+  const input = classifierInput(classifier, task, fixture);
   const start = performance.now();
   const response = await infer(arm, input);
   const latencyMs = round(performance.now() - start);
+  const metadata = captureUsage
+    ? {
+        inferenceArm: arm,
+        model: response.model ?? null,
+        usage: response.usage ?? null,
+        httpOk: response.httpOk ?? null,
+      }
+    : {};
   if (response.error)
-    return { status: response.error, latencyMs, decisions: {} };
+    return { ...metadata, status: response.error, latencyMs, decisions: {} };
   const { decisions = {}, fallback } = decode(
-    arm,
+    classifier,
     task,
     input.questions,
     response.answers,
@@ -38,10 +53,16 @@ async function attempt(infer, arm, task, fixture) {
       : count
         ? "partial-response"
         : "invalid-response");
-  return { status, latencyMs, decisions, model: response.model };
+  return { status, latencyMs, decisions, model: response.model, ...metadata };
 }
 
-export async function runBenchmark({ arms, repeats, infer, cases = fixtures }) {
+export async function runBenchmark({
+  arms,
+  repeats,
+  infer,
+  cases = fixtures,
+  strategies,
+}) {
   const rows = [];
   for (let repeat = 0; repeat < repeats; repeat++) {
     for (const [index, fixture] of cases.entries()) {
@@ -51,14 +72,37 @@ export async function runBenchmark({ arms, repeats, infer, cases = fixtures }) {
       const offset = (repeat + index) % arms.length;
       for (const arm of [...arms.slice(offset), ...arms.slice(0, offset)]) {
         for (const task of tasks) {
-          const primary = await attempt(infer, arm, task, fixture);
+          const strategy = strategies?.[arm];
+          const start = performance.now();
+          const primary = strategy
+            ? await attempt(
+                infer,
+                strategy.inferenceArm,
+                task,
+                fixture,
+                strategy.classifier,
+                true,
+              )
+            : await attempt(infer, arm, task, fixture);
+          const escalationReason =
+            strategy?.escalationReason?.(primary) ?? null;
           const needsFallback =
-            task === "routing" && arm !== "baseline" && primary.status !== "ok";
-          const fallback =
-            needsFallback && arms.includes("baseline")
+            !strategy &&
+            task === "routing" &&
+            arm !== "baseline" &&
+            primary.status !== "ok";
+          const fallback = escalationReason
+            ? await attempt(infer, "advanced", task, fixture, "baseline", true)
+            : needsFallback && arms.includes("baseline")
               ? await attempt(infer, "baseline", task, fixture)
               : null;
           rows.push({
+            ...(strategy
+              ? {
+                  decisionLatencyMs: round(performance.now() - start),
+                  escalationReason,
+                }
+              : {}),
             arm,
             task,
             repeat: repeat + 1,
@@ -76,7 +120,7 @@ export async function runBenchmark({ arms, repeats, infer, cases = fixtures }) {
   return rows;
 }
 
-function latency(values) {
+export function latency(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const at = (fraction) =>
     sorted[Math.ceil(sorted.length * fraction) - 1] ?? null;

@@ -1,6 +1,6 @@
 # Synthetic conversation benchmark
 
-Compare three inference-only classifiers on the same synthetic English (`en`) and Spanish (`es`) conversation checkpoints. This is a benchmark simulation, **not** a test of a deployed agent or voice session. It never connects to a company, sends messages to users, changes conversation state, or executes or approves a payment. The company origins use `.invalid` and are only labels.
+Compare inference-only classifiers on the same synthetic English (`en`) and Spanish (`es`) conversation checkpoints. This is a benchmark simulation, **not** a test of a deployed agent or voice session. It never connects to a company, sends messages to users, changes conversation state, or executes or approves a payment. The company origins use `.invalid` and are only labels.
 
 ## Run
 
@@ -27,7 +27,33 @@ node scripts/conversation/run.mjs --live-jev-only > conversation-jev-only.json
 
 `TYPESAFE_MODEL` (default `jev-latest`) selects the **same** Jev model for both arms. `OPENAI_MODEL` (default `gpt-4.1-mini-2025-04-14`) selects a Chat Completions model that supports JSON mode and temperature 0. Pin model versions where possible; the report includes requested models and provider-reported model IDs when returned. Requests run sequentially with rotating arm order per fixture/repeat, no retries, and a 10-second timeout per request. Repeats default to 1 (range 1–99). With 34 checkpoints, one repeat attempts 66 primary requests per arm, plus up to 28 routing fallback requests across the Jev arms in full mode. Do not commit report files as benchmark fixtures.
 
-## Compared designs
+## Compare decision cost and latency
+
+`--live-compare` is a separate, opt-in mode. It compares **small generative**, **advanced generative**, **enhanced Jev alone**, and **enhanced Jev → advanced selectively** on exactly the same labeled tasks. Both generative arms use the same tool-free JSON request and differ only in model. The hybrid makes a fresh advanced call when Jev defers (including multi-company), errors, returns incomplete/invalid output, or produces the route `unsure`. It never escalates based on ground truth; a valid `false` approval or readiness decision is not a failure. If escalation runs, its decision is final, even if it fails; no retries or reuse of another arm's result. One repeat makes 264 primary requests plus up to 66 escalation requests. The legacy modes and their fallback rules are unchanged.
+
+```sh
+# Paid if invoked with real credentials and provider access. Not run for this change.
+# Supply OPENAI_API_KEY, TYPESAFE_API_KEY, and OPENAI_ADVANCED_MODEL in the environment.
+node scripts/conversation/run.mjs --live-compare --repeats 3 --pricing /path/to/pricing.json > conversation-comparison.json
+```
+
+`OPENAI_SMALL_MODEL` defaults to `gpt-4.1-mini-2025-04-14`; `OPENAI_ADVANCED_MODEL` is required and must differ. Both models must support Chat Completions JSON mode, `temperature: 0`, and `max_completion_tokens`. `TYPESAFE_MODEL` applies to both Jev strategies. Use pinned versions if available. The report records requested/reported models, fixture, classifier and generative request hashes, escalation policy, repeats, timeout and the supplied rates. Record the Git revision, pricing source/date, provider region and network conditions separately.
+
+Pricing is optional. The JSON file maps `small`, `advanced`, and/or `enhanced-jev` to the rates applicable to the requested models on your account. Omit unknown model entries; no default rates are assumed. Each entry uses one of these formats (all rates are finite nonnegative JSON numbers, in USD):
+
+| For                                                  | Required fields                                                     | Meter                                                                                                                                                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Any model                                            | `inputUsdPerMillion`, `outputUsdPerMillion`                         | Actual reported input/output tokens. Generative usage comes from `usage.prompt_tokens` / `usage.completion_tokens`; Jev token usage is recognized only if `usage.input_tokens` / `usage.output_tokens` are present.             |
+| OpenAI token pricing only                            | Optional `cachedInputUsdPerMillion` in addition to both token rates | Prices the reported cached subset of prompt tokens at that rate. Without it, apply the input rate to all reported input tokens. If supplied but the cached count is unavailable for nonzero input, the attempt cost is unknown. |
+| Jev only, if your contract prices completed requests | `usdPerRequest` instead of token rates                              | One configured charge per observed HTTP success, even for unusable answers. Failed HTTP responses and network errors remain unknown; do not use this mode if HTTP success is not your billable unit.                            |
+
+The report shows provider-reported usage; it does not count characters or estimate tokens. Both successful and unsuccessful attempts are timed and ledgered, including fallback; a usable usage record on an invalid answer is still counted. Missing prices or usage are marked unknown, not free. `knownSubtotalUsd` sums priced attempts only, whereas `totalEstimatedUsd` is `null` if any attempt is unpriced. Cost estimates are not invoices; they exclude charges that cannot be derived from the supplied rates and response telemetry, and assume the rates apply to the model that actually served each request. When a hybrid uses separate model rates, do not treat aggregate token counts as a single billing meter.
+
+`comparison` reports aggregate and per-task counts, latency and cost for **correct** (every labeled answer matches), **incorrect** (complete but any answer wrong) and **failed** (at least one labeled answer missing). Exact-task accuracy divides correct by all eligible tasks, including failures. Cost per correct task divides **all** attributable spend (including incorrect and failed tasks and both attempts on escalation) by correct tasks; it is `null` when spend is unknown or there are no correct tasks. Use the separate decision-level `summary` to inspect coverage and false approvals.
+
+`decisionLatencyMs` times the complete **synthetic classifier decision**, including local input construction/decoding, provider round trips and any sequential escalation. Primary and fallback request latency use separate samples. None of these measure end-to-end conversation latency: they exclude audio capture, transcription, playback, user wait between turns, production orchestration, tools and actions. No production quality, cost, or latency claims follow from this synthetic benchmark.
+
+## Legacy designs
 
 | Arm            | Readiness and signals                                                                            | Approval                                              | Routing                                                                                                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -39,7 +65,7 @@ The replication targets are `apps/voice-demo/src/server/app.ts` and `packages/pa
 
 A Jev routing deferral or failed/invalid routing response triggers a fresh generative routing call in full mode, with no model output passed to it. In Jev-only mode these results have missing route decisions. The `multi-company` primary outcome records the deferral itself; it does not award route correctness. The final route label can be a connected or catalog company, `none`, `unsure`, or `multiple`; ordered company sequences and production heuristics are not evaluated. Provider errors or missing classifier answers are never treated as approvals or invented negatives. Neither arm simulates any production fail-open approval behavior.
 
-## Interpret the report
+## Interpret the decision-level report
 
 - Fixed, hand-labeled bilingual pairs include incomplete speech and filler, explicit and ambiguous payment wording, corrections, interruptions, follow-ups, topic changes, general chat, ambiguity, catalog and multi-company routing. History is scripted; no model response changes the next input. Approval and routing are evaluated only on their labeled subsets; readiness and signals use all checkpoints. No labels or fixture IDs are sent to providers.
 - JSON rows contain decisions, expected labels, request timing, provider model and primary/fallback status. Summaries group by arm and by `all`, `en`, `es`. Accuracy uses valid decisions only (`scored`); check `eligible` and `missing` before comparing. `null` means no denominator, not zero accuracy. Original Jev intentionally has no signal scores. Routing `withoutFallback` scores primary decisions only; separate statuses show fallback reason, attempts, outcomes, and unavailable fallbacks.
