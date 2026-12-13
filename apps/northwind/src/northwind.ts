@@ -24,6 +24,7 @@ import {
   PHONE,
   PHONE_HOURS,
   travelInformationFor,
+  type FareCode,
   type PassengerPreference,
   type SeedBooking,
 } from "./data.ts";
@@ -97,6 +98,7 @@ const usd = (cents: number) => `USD ${(cents / 100).toFixed(2)}`;
 /** The refund terms of an upgrade: in the proposal the passenger approves, and on "How it works". */
 const UPGRADE_REFUND_TERMS =
   "The fictional upgrade is refundable only if Northwind Air cancels this segment.";
+const CHECK_IN_CLOSES_BEFORE_DEPARTURE_MS = 75 * 60_000;
 const BAGGAGE_REFUND_CUTOFF_MS = 24 * 60 * 60 * 1000;
 const SAVER_TAX_REFUND_CENTS = 4200;
 const FLEX_CANCELLATION_FEE_CENTS = 5000;
@@ -107,6 +109,17 @@ const airportByCode = (code: string) =>
 /** The inventory count that a passenger in this cabin takes a seat from. */
 const seatsLeft = (cabin: "Economy" | "Business") =>
   cabin === "Business" ? "business_available" : "economy_available";
+
+function farePriceCents(stock: FlightInventory, fare: FareCode): number {
+  return fare === "AURORA"
+    ? stock.business_cents
+    : stock.economy_cents + (fare === "FLEX" ? 9600 : 0);
+}
+
+function beforeDeparture(flightId: string, now: number, cutoffMs = 0) {
+  const flight = flightById(flightId);
+  return !!flight && now < Date.parse(flight.departure) - cutoffMs;
+}
 
 function bookingPayments(booking: Booking) {
   const baggageByFlight = booking.baggage_paid_cents ?? {};
@@ -329,21 +342,21 @@ function flightView(id: string, inventory: Record<string, FlightInventory>) {
         fare: "Breeze Saver",
         fare_code: "SAVER",
         cabin: "Economy",
-        price_cents: stock.economy_cents,
+        price_cents: farePriceCents(stock, "SAVER"),
         seats_left: stock.economy_available,
       },
       {
         fare: "Gale Flex",
         fare_code: "FLEX",
         cabin: "Economy",
-        price_cents: stock.economy_cents + 9600,
+        price_cents: farePriceCents(stock, "FLEX"),
         seats_left: stock.economy_available,
       },
       {
         fare: "Aurora Business",
         fare_code: "AURORA",
         cabin: "Business",
-        price_cents: stock.business_cents,
+        price_cents: farePriceCents(stock, "AURORA"),
         seats_left: stock.business_available,
       },
     ],
@@ -593,7 +606,8 @@ export const northwindPaths = {
             type: "string",
             minLength: 2,
             maxLength: 3,
-            description: "Optional standard seat, for example 14A.",
+            description:
+              "Optional standard seat, for example 14A. If omitted and no standard seat is free, the seat is left unassigned.",
           },
           checked_bags: {
             type: "integer",
@@ -1009,14 +1023,16 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       return c.json({ error: "flight_not_found" }, 404);
     }
 
+    if (!beforeDeparture(flightId, Date.now()))
+      return c.json({ error: "flight_departed" }, 409);
+
     const fareInfo = fareBrands[fareRaw];
-    const cabin: "Economy" | "Business" =
-      fareRaw === "AURORA" ? "Business" : "Economy";
+    const cabin = fareInfo.cabin;
     if (stock[seatsLeft(cabin)] <= 0) {
       return c.json({ error: "cabin_sold_out" }, 409);
     }
 
-    let chosenSeat: string;
+    let chosenSeat: string | null;
     if (seatRaw !== undefined) {
       if (typeof seatRaw !== "string" || !/^[1-9][0-9]?[A-F]$/.test(seatRaw)) {
         return c.json({ error: "invalid_seat_request" }, 400);
@@ -1026,17 +1042,12 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       }
       chosenSeat = seatRaw;
     } else {
-      chosenSeat = stock.available_seats[0] ?? "14A";
+      chosenSeat = stock.available_seats[0] ?? null;
     }
 
-    const farePriceCents =
-      fareRaw === "AURORA"
-        ? stock.business_cents
-        : fareRaw === "FLEX"
-          ? stock.economy_cents + 9600
-          : stock.economy_cents;
+    const fareCents = farePriceCents(stock, fareRaw);
     const extraBaggageCents = extraBagsRaw * 4500;
-    const totalCents = farePriceCents + extraBaggageCents;
+    const totalCents = fareCents + extraBaggageCents;
     const totalBags = fareInfo.checked_bags + extraBagsRaw;
     const originCity = airportByCode(flight.origin)?.city ?? flight.origin;
     const destCity =
@@ -1061,9 +1072,11 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
     };
 
     return ctx.gate(c, {
-      key: `book:${who}:${flight.id}:${fareRaw}:${chosenSeat}:${totalBags}`,
+      // A fresh booking after any inventory change must not replay a completed
+      // booking, even if the same seat (or no assigned seat) is offered again.
+      key: `book:${who}:${flight.id}:${fareRaw}:${chosenSeat}:${totalBags}:${stock.version}`,
       terms,
-      summary: `Book ${flight.number} from ${originCity} to ${destCity} on ${dateOf(flight.departure)} (${fareInfo.name}, seat ${chosenSeat}, ${totalBags} checked ${totalBags === 1 ? "bag" : "bags"}) for ${usd(totalCents)}. ${fareInfo.cancellation} ${FICTION_NOTICE}`,
+      summary: `Book ${flight.number} from ${originCity} to ${destCity} on ${dateOf(flight.departure)} (${fareInfo.name}, ${chosenSeat ? `seat ${chosenSeat}` : "seat left unassigned because no standard seat is free"}, ${totalBags} checked ${totalBags === 1 ? "bag" : "bags"}) for ${usd(totalCents)}. ${fareInfo.cancellation} ${FICTION_NOTICE}`,
       perform: () => {
         const list = bookingsFor(who);
         const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -1085,8 +1098,11 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
           }
         }
         const surname = customer.name.split(" ").slice(-1)[0] ?? customer.name;
-        const seatIdx = stock.available_seats.indexOf(chosenSeat);
-        if (seatIdx >= 0) stock.available_seats.splice(seatIdx, 1);
+        if (chosenSeat)
+          stock.available_seats.splice(
+            stock.available_seats.indexOf(chosenSeat),
+            1,
+          );
         stock[seatsLeft(cabin)] = Math.max(0, stock[seatsLeft(cabin)] - 1);
         stock.version += 1;
 
@@ -1097,12 +1113,12 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
           flight_ids: [flight.id],
           fare: fareRaw,
           paid_cents: totalCents,
-          fare_paid_cents: farePriceCents,
+          fare_paid_cents: fareCents,
           baggage_paid_cents: extraBaggageCents
             ? { [flight.id]: extraBaggageCents }
             : {},
           upgrade_paid_cents: {},
-          seats: { [flight.id]: chosenSeat },
+          seats: chosenSeat ? { [flight.id]: chosenSeat } : {},
           baggage: { [flight.id]: totalBags },
           preference: {
             passenger_id: `psg_${who}`,
@@ -1120,6 +1136,12 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
           data: bookingView(created, inventory),
         };
       },
+      stale: (approved) =>
+        stock.version !== approved.inventory_version ||
+        stock[seatsLeft(cabin)] < 1 ||
+        farePriceCents(stock, fareRaw) + extraBaggageCents !==
+          approved.total_cents ||
+        (chosenSeat !== null && !stock.available_seats.includes(chosenSeat)),
     });
   });
 
@@ -1137,6 +1159,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       !/^[1-9][0-9]?[A-F]$/.test(seat)
     )
       return c.json({ error: "invalid_seat_request" }, 400);
+    if (!beforeDeparture(flightId, Date.now()))
+      return c.json({ error: "flight_departed" }, 409);
     const stock = inventory[flightId]!;
     if (booking.seats[flightId] === seat)
       return c.json({ error: "seat_already_selected" }, 400);
@@ -1193,6 +1217,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       Number(pieces) > 2
     )
       return c.json({ error: "invalid_baggage_request" }, 400);
+    if (!beforeDeparture(flightId, Date.now()))
+      return c.json({ error: "flight_departed" }, 409);
     const price = Number(pieces) * 4500;
     const terms = {
       booking_reference: booking.reference,
@@ -1250,6 +1276,13 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
         !assistance.includes(String(input?.assistance))
       )
         return c.json({ error: "invalid_preference" }, 400);
+      const now = Date.now();
+      if (
+        !booking.flight_ids.some((id) =>
+          beforeDeparture(id, now, CHECK_IN_CLOSES_BEFORE_DEPARTURE_MS),
+        )
+      )
+        return c.json({ error: "check_in_closed" }, 409);
       const terms = {
         booking_reference: booking.reference,
         preference_version: booking.preference.version,
@@ -1298,7 +1331,11 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       input = await body(c);
     if (!input || Object.keys(input).length)
       return c.json({ error: "empty_object_required" }, 400);
-    const quote = cancellationQuote(booking, inventory, Date.now());
+    // This endpoint cancels and refunds the entire booking, not a subset of legs.
+    const now = Date.now();
+    if (!booking.flight_ids.every((id) => beforeDeparture(id, now)))
+      return c.json({ error: "flight_departed" }, 409);
+    const quote = cancellationQuote(booking, inventory, now);
     const finality =
       "Cancelling removes every segment from this fictional booking and cannot be undone. A new booking would need new terms.";
     const terms = {
@@ -1390,6 +1427,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       !booking.flight_ids.includes(offer.flight_id)
     )
       return c.json({ error: "upgrade_offer_not_found" }, 404);
+    if (!beforeDeparture(offer.flight_id, Date.now()))
+      return c.json({ error: "flight_departed" }, 409);
     const stock = inventory[offer.flight_id]!;
     if (stock.business_available < 1)
       return c.json({ error: "upgrade_unavailable" }, 409);
@@ -1457,12 +1496,16 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
         !booking.flight_ids.includes(oldId)
       )
         return c.json({ error: "invalid_flight_change" }, 400);
+      const now = Date.now();
+      if (!beforeDeparture(oldId, now))
+        return c.json({ error: "flight_departed" }, 409);
       const oldFlight = flightById(oldId),
         newFlight = resolveBookableFlight(newId);
       const oldStock = inventory[oldId];
       if (
         !oldFlight ||
         !newFlight ||
+        !beforeDeparture(newId, now) ||
         !oldStock ||
         oldFlight.origin !== newFlight.origin ||
         oldFlight.destination !== newFlight.destination
@@ -1483,10 +1526,8 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
           : booking.upgrade_offer?.flight_id === oldId
             ? `The upgrade offer for ${oldFlight.number} does not carry over and is withdrawn.`
             : undefined;
-      const oldPrice =
-        oldStock.economy_cents + (booking.fare === "FLEX" ? 9600 : 0);
-      const newPrice =
-        newStock.economy_cents + (booking.fare === "FLEX" ? 9600 : 0);
+      const oldPrice = farePriceCents(oldStock, booking.fare);
+      const newPrice = farePriceCents(newStock, booking.fare);
       const difference = newPrice - oldPrice;
       const due = Math.max(0, difference + fare.change_fee_cents);
       const refund = Math.max(0, -difference - fare.change_fee_cents);
@@ -1573,14 +1614,15 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
           };
         },
         stale: (approved) => {
+          const from = approved.from as { fare_cents?: unknown };
           const to = approved.to as { fare_cents?: unknown; seat?: unknown };
           return (
             booking.version !== approved.booking_version ||
             oldStock.version !== approved.old_inventory_version ||
             newStock.version !== approved.new_inventory_version ||
             newStock[seatsLeft(newCabin)] < 1 ||
-            newStock.economy_cents + (booking.fare === "FLEX" ? 9600 : 0) !==
-              to.fare_cents ||
+            farePriceCents(oldStock, booking.fare) !== from.fare_cents ||
+            farePriceCents(newStock, booking.fare) !== to.fare_cents ||
             // Someone else took the approved seat in the meantime.
             (typeof to.seat === "string" &&
               !newStock.available_seats.includes(to.seat))

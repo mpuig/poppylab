@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dynamicFlightsFor, resolveFlight } from "./dynamic-schedule.ts";
 import { setup } from "./test-harness.ts";
 
 describe("Northwind dynamic schedule, airports & booking creation", () => {
+  beforeEach(() => vi.setSystemTime(new Date("2027-05-01T12:00:00Z")));
+  afterEach(() => vi.useRealTimers());
+
   it("lists all airports and schedule coverage at /api/airports", async () => {
     const x = await setup();
     const res = await x.call("", "GET", "/api/airports");
@@ -152,7 +155,7 @@ describe("Northwind dynamic schedule, airports & booking creation", () => {
   it("resolves booked dynamic IDs after the window rolls without reopening them for sale or replacement", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      vi.setSystemTime(new Date("2028-02-29T23:59:00Z"));
+      vi.setSystemTime(new Date("2028-02-29T00:00:00Z"));
       const x = await setup();
       const sign = async () =>
         (await x.sign("elena", true, "bookings:read bookings:change"))
@@ -176,25 +179,17 @@ describe("Northwind dynamic schedule, airports & booking creation", () => {
         old_flight_id: flight!.id,
         new_flight_id: newId,
       });
-      const offeredChange = await x.call(
-        token,
-        "POST",
-        changePath,
-        changeTo(replacement!.id),
-      );
-      expect(offeredChange.statusCode).toBe(403);
-      const changeApproval = offeredChange.json().operation;
-
       vi.setSystemTime(new Date("2028-03-01T00:01:00Z"));
-      const search = await x.call(
+      const later = await setup({ store: x.store });
+      const search = await later.call(
         "",
         "GET",
         `/api/flights/search?origin=PAU&destination=ALD&date=${date}`,
       );
       expect(search.json().itineraries).toEqual([]);
       expect(resolveFlight(flight!.id)).toEqual(flight);
-      const freshToken = await sign();
-      const booking = await x.call(freshToken, "GET", bookingPath);
+      const freshToken = (await later.sign("elena", true)).access_token;
+      const booking = await later.call(freshToken, "GET", bookingPath);
       expect(booking.statusCode).toBe(200);
       expect(booking.json().itinerary[0]).toMatchObject({
         id: flight!.id,
@@ -207,7 +202,7 @@ describe("Northwind dynamic schedule, airports & booking creation", () => {
         "flt_dyn_PAU_ALD_20280230_1",
         "flt_dyn_PAU_ALD_20300301_1",
       ]) {
-        const newBooking = await x.call(freshToken, "POST", bookPath, {
+        const newBooking = await later.call(freshToken, "POST", bookPath, {
           ...payload,
           flight_id: id,
         });
@@ -215,36 +210,44 @@ describe("Northwind dynamic schedule, airports & booking creation", () => {
         expect(newBooking.json()).toEqual({ error: "flight_not_found" });
       }
       expect(resolveFlight("flt_dyn_PAU_ALD_20280230_1")).toBeUndefined();
-      for (const id of [
-        replacement!.id,
-        "flt_dyn_PAU_ALD_20280230_1",
-        "flt_dyn_PAU_ALD_20300301_1",
-      ]) {
-        const change = await x.call(
-          freshToken,
-          "POST",
-          changePath,
-          changeTo(id),
-          id === replacement!.id
-            ? {
-                operation_id: changeApproval.operation_id,
-                revision: changeApproval.revision,
-              }
-            : undefined,
-        );
-        expect(change.statusCode).toBe(409);
-        expect(change.json()).toEqual({
-          error: "replacement_flight_unavailable",
-        });
-      }
-      const validChange = await x.call(
+      const pastChange = await later.call(
         freshToken,
         "POST",
         changePath,
         changeTo("flt_dyn_PAU_ALD_20280302_1"),
       );
-      expect(validChange.statusCode).toBe(403);
-      expect(validChange.json().error).toBe("approval_required");
+      expect(pastChange.statusCode).toBe(409);
+      expect(pastChange.json()).toEqual({ error: "flight_departed" });
+
+      // The departed flight is still readable, but not a replacement for an upcoming trip.
+      const futurePayload = {
+        ...payload,
+        flight_id: "flt_dyn_PAU_ALD_20280302_1",
+      };
+      const offer = await later.call(
+        freshToken,
+        "POST",
+        bookPath,
+        futurePayload,
+      );
+      const future = await later.call(
+        freshToken,
+        "POST",
+        bookPath,
+        futurePayload,
+        offer.json().operation,
+      );
+      expect(future.statusCode).toBe(200);
+      const pastReplacement = await later.call(
+        freshToken,
+        "POST",
+        `${bookPath}/${future.json().data.booking_reference}/change-flight`,
+        { old_flight_id: futurePayload.flight_id, new_flight_id: flight!.id },
+      );
+      expect(pastReplacement.statusCode).toBe(409);
+      expect(pastReplacement.json()).toEqual({
+        error: "replacement_flight_unavailable",
+      });
     } finally {
       vi.useRealTimers();
     }

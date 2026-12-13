@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openApiTools } from "@poppy-lab/pap-client";
 import { restartingStore } from "@poppy-lab/pap-company";
 import { northwind } from "./northwind.ts";
@@ -10,6 +10,10 @@ import {
   origin,
   setup,
 } from "./test-harness.ts";
+
+// Seeded itineraries must still be upcoming when the mutation tests run.
+beforeEach(() => vi.setSystemTime(new Date("2027-05-01T12:00:00Z")));
+afterEach(() => vi.useRealTimers());
 
 it("publishes Poppy 1.0 discovery, five differentiated scopes and excluded tasks", async () => {
   await setup();
