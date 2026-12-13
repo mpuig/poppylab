@@ -5,6 +5,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const scores = {
+  correction: { type: "noul", noul: 0.03 },
+  topic_change: { type: "noul", noul: 0.03 },
+  continuation: { type: "noul", noul: 0.03 },
+  interruption: { type: "noul", noul: 0.03 },
+};
+
 describe("Jev System One client", () => {
   it("stays disabled when TYPESAFE_API_KEY is not set", async () => {
     vi.stubEnv("TYPESAFE_API_KEY", "");
@@ -22,6 +29,7 @@ describe("Jev System One client", () => {
       Response.json({
         model: "jev-1.14.0",
         answers: {
+          ...scores,
           target: {
             type: "choice",
             choice: "http://northwind.localhost:4400",
@@ -56,7 +64,8 @@ describe("Jev System One client", () => {
           },
         ],
         connectedCount: 2,
-        lastCompany: "http://northwind.localhost:4400",
+        named: [],
+        lastTaskWasMultiple: false,
       },
       fetchMock as unknown as typeof fetch,
     );
@@ -71,6 +80,7 @@ describe("Jev System One client", () => {
       Response.json({
         model: "jev-1.14.0",
         answers: {
+          ...scores,
           target: {
             type: "choice",
             choice: "http://harbor.localhost:4300",
@@ -98,7 +108,8 @@ describe("Jev System One client", () => {
           },
         ],
         connectedCount: 2,
-        lastCompany: null,
+        named: [],
+        lastTaskWasMultiple: false,
       },
       fetchMock as unknown as typeof fetch,
     );
