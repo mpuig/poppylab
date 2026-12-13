@@ -50,7 +50,9 @@ it("allows same-origin microphone access and blob audio only in Conversation Lab
   expect(defaults["permissions-policy"]).toBe(
     "camera=(), microphone=(), geolocation=()",
   );
-  expect(directivesOf(defaults["content-security-policy"]!)["media-src"]).toBeUndefined();
+  expect(
+    directivesOf(defaults["content-security-policy"]!)["media-src"],
+  ).toBeUndefined();
   expect(lab?.headers).toEqual([
     {
       key: "Content-Security-Policy",

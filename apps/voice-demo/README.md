@@ -55,7 +55,25 @@ A TypeScript full-duplex continuous-voice web app built as an **external client*
 The file contains exactly this v1 shape (example values):
 
 ```json
-{"version":1,"turns":[{"mode":"vad","responseMs":220,"interruptionMs":37,"gateMs":null,"interrupted":true},{"mode":"jev","responseMs":430,"interruptionMs":null,"gateMs":180,"interrupted":false}]}
+{
+  "version": 1,
+  "turns": [
+    {
+      "mode": "vad",
+      "responseMs": 220,
+      "interruptionMs": 37,
+      "gateMs": null,
+      "interrupted": true
+    },
+    {
+      "mode": "jev",
+      "responseMs": 430,
+      "interruptionMs": null,
+      "gateMs": 180,
+      "interrupted": false
+    }
+  ]
+}
 ```
 
 - `responseMs`: from receipt of the turn's Realtime `speech_stopped` event to receipt of the first matching `output_audio_buffer.started`. A spoken tool follow-up can supply that first output. `null` means no matching playback was observed.
