@@ -64,10 +64,30 @@ it("serves signed-out search, cheapest dates, status, information and fictional 
       "/api/flights/cheapest-dates?origin=PAU&destination=SMR&month=2027-06",
     )
   ).json();
-  expect(cheapest.dates[0]).toMatchObject({
-    date: "2027-06-03",
-    from_cents: 25900,
+  expect(cheapest.dates).toHaveLength(12);
+  const juneFirst = await x.call(
+    "",
+    "GET",
+    "/api/flights/search?origin=PAU&destination=SMR&date=2027-06-01",
+  );
+  expect(cheapest.dates[0]).toEqual({
+    date: "2027-06-01",
+    from_cents: juneFirst.json().itineraries[0].from_cents,
+    currency: "USD",
+    flight_id: "flt_dyn_PAU_SMR_20270601_1",
   });
+  expect(
+    cheapest.dates.filter(
+      (quote: { date: string }) => quote.date === "2027-06-03",
+    ),
+  ).toEqual([
+    {
+      date: "2027-06-03",
+      from_cents: 25900,
+      currency: "USD",
+      flight_id: "flt_na274_20270603",
+    },
+  ]);
   expect(
     (
       await x.call(
@@ -1048,6 +1068,36 @@ async function webLogin(account: string) {
     headers: { cookie: web, origin, "X-Northwind-Account": account },
   };
 }
+
+it("omits a cancelled trip from upcoming_trips but keeps booking detail, lookup and portal history", async () => {
+  const x = await setup();
+  const { access_token: token } = await x.sign("elena", true);
+  const list = "/api/account/bookings";
+  const detail = `${list}/NW7K2P`;
+  expect((await x.call(token, "GET", list)).json().trips).toMatchObject([
+    { booking_reference: "NW7K2P", status: "confirmed" },
+  ]);
+  const cancelled = await approve(x, token, `${detail}/cancel`, {});
+  expect(cancelled.done.statusCode).toBe(200);
+  expect((await x.call(token, "GET", list)).json()).toEqual({ trips: [] });
+  for (const [access, path] of [
+    [token, detail],
+    ["", "/api/bookings/lookup?booking_reference=NW7K2P&surname=Maren"],
+  ]) {
+    const historical = await x.call(access!, "GET", path!);
+    expect(historical.statusCode).toBe(200);
+    expect(historical.json()).toMatchObject({
+      booking_reference: "NW7K2P",
+      status: "cancelled",
+    });
+  }
+  const { headers } = await webLogin("elena");
+  const portal = await inject({ url: "/site/state", headers });
+  expect(portal.statusCode).toBe(200);
+  expect(portal.json().bookings).toMatchObject([
+    { booking_reference: "NW7K2P", status: "cancelled" },
+  ]);
+});
 
 it("accepts the login form for five minutes, across a restart, and gives an expired one a page with a way back", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
