@@ -370,6 +370,20 @@ it("keeps the Company's answer to an approval over a copy that still waits on it
   ).toBe("declined");
 });
 
+it("merges lost-lock operations without unlocking the newer holder", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  onlyConnection(first.run).operations!.op_1 = operation("uncertain", 2);
+  first.run.calls = 3;
+  const busyUntil = second.run.busyUntil;
+
+  expect(await releaseRun("v", first)).toBe(false);
+  const latest = (await loadRun("v", first.id))!.run;
+  expect(latest).toMatchObject({ busy: true, busyUntil, calls: 3 });
+  expect(onlyConnection(latest).operations?.op_1?.state).toBe("uncertain");
+  expect(await acquireRun("v", first.id)).toBe("busy");
+});
+
 it("merges again when another save comes between", async () => {
   const store = memoryBackend();
   configureBackend(store);
