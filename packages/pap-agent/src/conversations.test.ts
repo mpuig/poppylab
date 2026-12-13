@@ -397,6 +397,37 @@ describe("conversations (§8) in Iris", () => {
     }
   });
 
+  it("doesn't present a succeeded operation again, including one settled by the user", async () => {
+    const run = newRun();
+    let event = 1;
+    const { t, shown, trace } = tools(run, () =>
+      read([
+        said(`e${++event}`, { extensions: { operations: { operation } } }),
+      ]),
+    );
+    const ask = () =>
+      t.company_agent_send!.execute({
+        data: { request: "report_missing_item" },
+      });
+    await ask();
+    const stored = run.operations!.op_refund!;
+    stored.state = "succeeded";
+    stored.userSaid = { outcome: "done", at: 123 };
+    stored.result = { summary: "Private Company detail" };
+    delete stored.request;
+    const before = structuredClone(stored);
+    expect(await ask()).toMatchObject({
+      approval: {
+        status: "outcome_known",
+        note: expect.stringContaining("the Company did not confirm"),
+      },
+    });
+    expect(shown.at(-1)?.note).toContain("Nothing new waits for approval");
+    expect(trace.at(-1)).toContain("already completed");
+    expect(run.operations!.op_refund).toBe(stored);
+    expect(stored).toEqual(before);
+  });
+
   it("reads every page of a reply with a proposal it can't keep, then says so (Operations v3 §7)", async () => {
     const run = newRun();
     run.operations = unknownOutcomes();

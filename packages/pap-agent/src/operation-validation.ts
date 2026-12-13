@@ -1,17 +1,20 @@
 import type { Operation } from "./runtime";
+export const compareCodeUnits = (a: string, b: string) =>
+  a < b ? -1 : a > b ? 1 : 0;
+
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, v) =>
     v && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
+          Object.entries(v).sort(([a], [b]) => compareCodeUnits(a, b)),
         )
       : v,
   );
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export type RemoteOperation = Pick<
   Operation,
-  "operation_id" | "revision" | "summary" | "terms" | "expires_at"
->;
+  "operation_id" | "revision" | "summary" | "expires_at"
+> & { terms: Record<string, unknown> };
 /**
  * Operations v3 §3. Validates an untrusted operation from approval_required
  * and returns only its defined fields: `terms` is required, `summary`
@@ -49,10 +52,15 @@ export function validateOperation(
     terms: op.terms as Record<string, unknown>,
     expires_at: op.expires_at,
   };
-  if (!previous) return clean;
+  validateRevision(clean, previous);
+  return clean;
+}
+
+export function validateRevision(clean: RemoteOperation, previous?: Operation) {
+  if (!previous) return;
   if (clean.operation_id !== previous.operation_id)
     throw Error("Operation identity mismatch");
-  const fixed = (o: RemoteOperation) => ({
+  const fixed = (o: Pick<Operation, "terms" | "expires_at">) => ({
     terms: o.terms,
     expires_at: o.expires_at,
   });
@@ -63,5 +71,4 @@ export function validateOperation(
     throw Error("Company changed immutable revision");
   if (previous.state === "succeeded" && clean.revision !== previous.revision)
     throw Error("Performed operation changed");
-  return clean;
 }

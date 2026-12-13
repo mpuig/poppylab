@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextAutoApproval } from "./auto-approval";
 import {
-  outcomeUnknown,
   ProposalsFull,
   recordOperation,
   UnchangedProposal,
 } from "./operation-store";
+import { outcomeUnknown } from "./operation-model-result";
+import { transitionOperation } from "./operation-transitions";
 import type { Operation } from "./runtime";
 
 const remote = {
@@ -22,7 +23,8 @@ const approval = {
 };
 const proposed = () => {
   const run: { operations?: Record<string, Operation> } = {};
-  return { run, op: recordOperation(run, remote, request) };
+  const op: Operation = recordOperation(run, remote, request);
+  return { run, op };
 };
 
 it("notes when the proposal came, and again when its terms change", () => {
@@ -107,6 +109,7 @@ it.each([
       approval,
       changed,
       offered,
+      recordedOrder: op.recordedOrder,
     });
     // Nothing asks for an approval: not the card, not the User's rule.
     expect(
@@ -123,7 +126,9 @@ it.each([
 
 it("says so, not that a proposal waits, when the outcome is unknown", () => {
   const { run } = uncertain();
-  const told = outcomeUnknown(recordOperation(run, dearer, request));
+  const kept = recordOperation(run, dearer, request);
+  if (kept.state !== "uncertain") throw new Error("Expected unknown outcome");
+  const told = outcomeUnknown(kept);
   expect(told).toEqual({
     status: "outcome_unknown",
     operation_id: "op_1",
@@ -140,11 +145,11 @@ it("says so, not that a proposal waits, when the outcome is unknown", () => {
 });
 
 it("takes the operation as proposed when it answers the approval itself: that outcome is known", () => {
-  const { run } = uncertain();
-  expect(recordOperation(run, remote, request, true)).toMatchObject({
-    state: "proposed",
-    approval,
-  });
+  const { run, op } = uncertain();
+  expect(recordOperation(run, dearer, request, { answers: op })).toBe(op);
+  const next = recordOperation(run, remote, request, { answers: op });
+  expect(next.state).toBe("proposed");
+  expect(next).not.toHaveProperty("approval");
 });
 
 it.each(["proposed", "declined", "refused", "expired"] as const)(
@@ -265,7 +270,9 @@ describe("the proposals a connection keeps", () => {
     });
     // And an answer to one of the approvals still settles it.
     expect(
-      recordOperation(run, { ...offered(4), revision: "r2" }, request, true),
+      recordOperation(run, offered(4), request, {
+        answers: run.operations!.op_later_4!,
+      }),
     ).toMatchObject({ operation_id: "op_later_4", state: "proposed" });
   });
 
@@ -338,4 +345,158 @@ it.each([
   expect(recordOperation(run, { ...remote, terms }, request).terms).toEqual(
     terms,
   );
+});
+
+it.each(["performed", "settled"] as const)(
+  "does not reopen a succeeded operation after %s, even past its expiry",
+  (kind) => {
+    const run = { companyAccount: "a", operations: {} } as {
+      companyAccount: string;
+      operations: Record<string, Operation>;
+    };
+    const op: Operation = recordOperation(run, remote, request, {
+      direct: true,
+      labels: { total_cents: "Total" },
+    });
+    op.approval = approval;
+    transitionOperation(op, { kind: "send" });
+    if (kind === "performed")
+      transitionOperation(op, {
+        kind,
+        approver: "agent",
+        rule: "My rule",
+        summary: "Done",
+      });
+    else {
+      transitionOperation(op, { kind: "unknown" });
+      transitionOperation(op, {
+        kind,
+        outcome: "done",
+        summary: "You said it was done",
+      });
+    }
+    const before = structuredClone(op);
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.parse(remote.expires_at) + 1);
+    try {
+      expect(
+        recordOperation(
+          run,
+          { ...remote, summary: "Changed copy" },
+          { url: "elsewhere", body: {} },
+        ),
+      ).toBe(op);
+      expect(() => recordOperation(run, dearer, request)).toThrow(
+        "Performed operation changed",
+      );
+      expect(() =>
+        recordOperation(run, { ...remote, terms: {} }, request),
+      ).toThrow("immutable");
+      expect(() => transitionOperation(op, { kind: "send" })).toThrow(
+        "Invalid operation transition",
+      );
+      expect(run.operations.op_1).toEqual(before);
+      expect(op).not.toHaveProperty("request");
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("uses update age even for numeric IDs stored in enumeration order, with same-tick updates ordered last", () => {
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.parse(remote.expires_at) - 1000);
+  try {
+    const run: { operations?: Record<string, Operation> } = {};
+    for (const id of [
+      "999",
+      "100",
+      ...Array.from({ length: 18 }, (_, i) => String(i + 1)),
+    ]) {
+      recordOperation(run, { ...remote, operation_id: id }, request);
+    }
+    recordOperation(run, { ...remote, operation_id: "999" }, request);
+    recordOperation(run, { ...remote, operation_id: "800" }, request);
+    expect(run.operations).toHaveProperty("999");
+    expect(run.operations).not.toHaveProperty("100");
+    expect(run.operations).toHaveProperty("1");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("keeps the approval's exact request and keeps cross-account and Direct provenance on replacement", () => {
+  const run: {
+    companyAccount: string;
+    operationAccounts: Record<string, string[]>;
+    operations?: Record<string, Operation>;
+  } = {
+    companyAccount: "a",
+    operationAccounts: { op_1: ["https://other.example"] },
+  };
+  const first = recordOperation(run, remote, request, { direct: true });
+  first.approval = approval;
+  const anotherRequest = { url: "https://x.example/other", body: {} };
+  const repeated = recordOperation(run, remote, anotherRequest);
+  expect(repeated).toMatchObject({
+    request,
+    approval,
+    direct: true,
+    account: "a",
+  });
+  const next = recordOperation(
+    run,
+    { ...dearer, operation_id: "new_id" },
+    request,
+    { answers: repeated },
+  );
+  expect(next).toMatchObject({ request, direct: true, account: "a" });
+  expect(next).not.toHaveProperty("approval");
+  expect(run.operationAccounts.new_id).toEqual(["https://other.example"]);
+});
+
+it("keeps an unresolved send intact until a known answer, then requires a fresh approval", () => {
+  const { run, op } = proposed();
+  op.approval = approval;
+  transitionOperation(op, { kind: "send" });
+  transitionOperation(op, { kind: "unknown" });
+  transitionOperation(op, {
+    kind: "retry_unresolved",
+    approver: "agent",
+    summary: "Retry returned new terms",
+  });
+  expect(recordOperation(run, dearer, request)).toBe(op);
+  expect(op).toMatchObject({
+    request,
+    approval,
+    state: "uncertain",
+    agentSuperseded: true,
+  });
+  expect(() => transitionOperation(op, { kind: "declined" })).toThrow();
+  transitionOperation(
+    op,
+    {
+      kind: "settled",
+      outcome: "not_done",
+      summary: "You said it was not done",
+    },
+    100,
+  );
+  expect(op).not.toHaveProperty("request");
+  expect(op).not.toHaveProperty("approval");
+  expect(op).toMatchObject({
+    state: "expired",
+    userSaid: { outcome: "not_done", at: 100 },
+  });
+  const next = recordOperation(run, dearer, request);
+  expect(next).toMatchObject({
+    state: "proposed",
+    revision: dearer.revision,
+    request,
+    agentSuperseded: true,
+  });
+  expect(next).not.toHaveProperty("approval");
+  expect(next).not.toHaveProperty("userSaid");
 });

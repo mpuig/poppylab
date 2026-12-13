@@ -31,13 +31,16 @@ import {
 } from "@poppy-lab/pap-client";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
 import {
-  APPROVAL_NOTE,
-  outcomeUnknown,
   ProposalsFull,
   recordOperation,
   UnchangedProposal,
-  unchangedResult,
 } from "./operation-store";
+import {
+  approvalRequired,
+  outcomeUnknown,
+  succeededReplay,
+  unchangedResult,
+} from "./operation-model-result";
 import type { Connection, Operation } from "./runtime";
 
 /** One conversation's read position and state. */
@@ -216,11 +219,14 @@ export function conversationSession(connection: Connection, options: Options) {
               note: "Poppy Lab approves operations only at its own test Companies. Nothing was done.",
             };
           } else {
-            let op: Operation | undefined;
+            let op: ReturnType<typeof recordOperation> | undefined;
             try {
-              op = recordOperation(connection, operation, {
-                conversation: { endpoint: options.endpoint, id: read.id },
-              });
+              op = recordOperation(
+                connection,
+                operation,
+                { conversation: { endpoint: options.endpoint, id: read.id } },
+                inDirect ? { direct: true } : undefined,
+              );
             } catch (refused) {
               if (refused instanceof ProposalsFull) {
                 // Read, but with nowhere to keep it (§7). The rest of the
@@ -248,23 +254,27 @@ export function conversationSession(connection: Connection, options: Options) {
               );
               note =
                 "Offered an operation whose approval was already sent. Its outcome is unknown, so it isn't up for approval again: retry the same approval, or check with the Company and say whether it was done.";
-              result.approval = outcomeUnknown(op);
+              result.approval = outcomeUnknown(
+                op,
+                !op.direct && op.account === connection.companyAccount,
+              );
+            } else if (op?.state === "succeeded") {
+              options.trace(
+                "Conversation operation · already completed · nothing new proposed",
+              );
+              note = op.userSaid
+                ? "You already checked and said this change was done. Nothing new waits for approval."
+                : "This operation was already performed. Nothing new waits for approval.";
+              result.approval = succeededReplay(op);
             } else if (op) {
-              // §8.10: the mark outlasts the thread, which Iris forgets
-              // when the User leaves it.
-              if (inDirect) op.direct = true;
               options.trace(
                 "Conversation operation · approval required · nothing performed",
               );
               note = "Proposed an operation: approve or decline it below.";
-              result.approval = {
-                status: "approval_required",
-                operation_id: op.operation_id,
-                ...(op.summary ? { summary: op.summary } : {}),
-                terms: op.terms,
-                expires_at: op.expires_at,
-                note: APPROVAL_NOTE,
-              };
+              result.approval = approvalRequired(
+                op,
+                !op.direct && op.account === connection.companyAccount,
+              );
             }
           }
         }

@@ -1,7 +1,11 @@
 import { originOf } from "./connections";
 import { changesNothing } from "./operation-presentation";
-import type { Connection, Operation } from "./runtime";
-import { validateOperation } from "./operation-validation";
+import type { Connection, Operation, OperationState } from "./run-types";
+import {
+  compareCodeUnits,
+  validateOperation,
+  validateRevision,
+} from "./operation-validation";
 
 /**
  * A proposal whose terms change nothing: its before is its after. It is
@@ -14,111 +18,121 @@ export class UnchangedProposal extends Error {
   }
 }
 
-/** What the model is told when a proposal it asked for would change nothing. */
-export const unchangedResult = () => ({
-  status: "no_change",
-  note: "Nothing was proposed: these terms change nothing, since what they would set is already so. Don't ask for the same change again; tell the user it is already that way, or ask what they want instead.",
-});
+type Operations = Pick<
+  Connection,
+  "operations" | "operationAccounts" | "companyAccount"
+>;
 
-/**
- * What the model is told with terms that wait for the User. The agent's
- * own question about them follows its answer, so a question of the
- * model's in the same answer would be a second one, and the User's reply
- * could be to either: the model asks first, or asks nothing.
- */
-export const APPROVAL_NOTE =
-  "Nothing was done. The agent asks the user right after your answer whether to approve these exact terms; your words can't approve it. Ask the user nothing in this answer, so their reply is to that question.";
+type OfferContext = {
+  answers?: Operation;
+  labels?: Record<string, string> | undefined;
+  direct?: true;
+};
 
-/**
- * Validates and stores an operation from approval_required (Operations v3).
- * One whose approval was sent with an unknown outcome is returned as stored,
- * still `uncertain`: callers tell the model that with `outcomeUnknown`.
- */
+export const storedOperation = (connection: Operations, id: string) =>
+  own(connection.operations, id);
+
+function own<T>(entries: Record<string, T> | undefined, id: string) {
+  return entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
+}
+
+/** Records only a new proposal; a replay of a completed or unresolved operation leaves it untouched. */
 export function recordOperation(
-  connection: {
-    operations?: Record<string, Operation>;
-    companyAccount?: string | undefined;
-  },
+  connection: Operations,
   raw: unknown,
   request: NonNullable<Operation["request"]>,
-  /** The operation is the Company's answer to an approval, not to a request. */
-  answersApproval = false,
-  /**
-   * The Company's names for its terms' fields (`term-labels.ts`); without
-   * them, new terms for the same action keep the ones it had.
-   */
-  labels?: Record<string, string>,
+  { answers, labels, direct }: OfferContext = {},
 ) {
-  const previous =
-    connection.operations?.[
-      (raw as { operation_id?: string } | undefined)?.operation_id ?? ""
-    ];
-  const clean = validateOperation(raw, previous);
-  // §7: while an approval's outcome is unknown, nothing new is approved or
-  // put to the User. The operation in answer to another request for the
-  // action, in the same revision or a new one, doesn't say whether the
-  // approval was performed. So it isn't kept: what is stored stays, with the
-  // approval Retry resends. Only an answer to that approval settles it.
-  if (previous?.state === "uncertain" && !answersApproval) return previous;
-  if (Date.parse(clean.expires_at) <= Date.now())
+  const clean = validateOperation(raw);
+  const previous = storedOperation(connection, clean.operation_id);
+  validateRevision(clean, previous);
+  if (hasState(previous, "succeeded")) return previous;
+  // §7: an answer to a retry with different terms does not resolve it.
+  const answeringUncertain = mustReconcile(answers);
+  if (
+    answeringUncertain &&
+    (answers.operation_id !== clean.operation_id ||
+      answers.revision !== clean.revision)
+  )
+    return answers;
+  if (mustReconcile(previous) && answers !== previous) return previous;
+
+  const now = Date.now();
+  if (Date.parse(clean.expires_at) <= now)
     throw new Error("Invalid proposal response");
-  // Never a card that changes nothing: "from Thursday to Thursday".
   if (changesNothing({ ...clean, state: "proposed" }))
     throw new UnchangedProposal();
-  // The same revision again (the model asked twice) keeps its approval, so
-  // it goes out as first sent (§7), unless the Company declined it (§6:
-  // never sent again). A new revision needs a new approval.
+
   const same = previous?.revision === clean.revision ? previous : undefined;
-  const op: Operation = {
+  // Never reuse an approval the Company already answered. When we do keep
+  // an approval, keep the exact request that carried it as well (§6–7).
+  const approval =
+    !answers && same?.state === "proposed" ? same.approval : undefined;
+  const provenance = answers ?? same;
+  const account = provenance ? provenance.account : connection.companyAccount;
+  const termLabels =
+    (labels && Object.keys(labels).length ? labels : undefined) ??
+    answers?.labels ??
+    previous?.labels;
+  const agentDeclined = answers?.agentDeclined ?? previous?.agentDeclined;
+  const agentSuperseded = answers?.agentSuperseded || previous?.agentSuperseded;
+  const ops = connection.operations ?? {};
+  const entries = Object.values(ops);
+  const over = entries.length + (previous ? 0 : 1) - MAX_OPERATIONS;
+  const evictable = entries.filter(
+    (entry) => entry !== previous && !mustReconcile(entry),
+  );
+  if (!previous && over > evictable.length) throw new ProposalsFull();
+
+  const op: Operation<"proposed"> = {
     ...clean,
     state: "proposed",
-    request,
-    changed: Date.now(),
-    ...(labels && Object.keys(labels).length
-      ? { labels }
-      : previous?.labels
-        ? { labels: previous.labels }
-        : {}),
-    // Whose sign-in these terms came to, in Iris's own name for it.
-    ...(connection.companyAccount
-      ? { account: connection.companyAccount }
-      : {}),
-    // When this revision first came: the same one again keeps it (one
-    // stored before revisions were timed stays untimed).
+    request:
+      (approval || (same?.direct && !direct)) && same?.request
+        ? same.request
+        : request,
+    changed: now,
+    // A persistent tie-breaker: multiple updates can share one millisecond.
+    recordedOrder:
+      Math.max(0, ...entries.map((entry) => entry.recordedOrder ?? 0)) + 1,
     ...(!same
-      ? { offered: Date.now() }
+      ? { offered: now }
       : same.offered !== undefined
         ? { offered: same.offered }
         : {}),
-    ...(same?.approval && same.state !== "refused"
-      ? { approval: same.approval }
-      : {}),
-    // The same terms again: the Inspector already says why the User's
-    // standing instruction left them to the User.
+    ...(termLabels ? { labels: termLabels } : {}),
+    ...(account ? { account } : {}),
+    ...(direct || previous?.direct || answers?.direct ? { direct: true } : {}),
+    ...(approval ? { approval } : {}),
     ...(same?.notApplied ? { notApplied: same.notApplied } : {}),
-    // §6: once the Company declined an agent approval, Iris must not
-    // approve a new revision for the same action without asking the User,
-    // so the decline stays with the operation whatever the revision.
-    ...(previous?.agentDeclined
-      ? { agentDeclined: previous.agentDeclined }
-      : {}),
-    // §5: the same once the Company answered an agent approval with new
-    // terms, so asking for them again doesn't hand them back to the rule.
-    ...(previous?.agentSuperseded
-      ? { agentSuperseded: previous.agentSuperseded }
-      : {}),
+    ...(agentDeclined ? { agentDeclined } : {}),
+    ...(agentSuperseded ? { agentSuperseded } : {}),
   };
-  const ops = (connection.operations ??= {});
-  // Bounded, newest last. An approval whose outcome is unknown is never
-  // dropped to make room (§7): it stays until its outcome is known.
-  const settled = Object.keys(ops).filter(
-    (id) => id !== op.operation_id && !mustReconcile(ops[id]!),
-  );
-  const over = Object.keys(ops).length + (previous ? 0 : 1) - MAX_OPERATIONS;
-  if (!previous && over > settled.length) throw new ProposalsFull();
-  for (const id of settled.slice(0, Math.max(0, over))) delete ops[id];
-  ops[op.operation_id] = op;
+  const accounts = answers && [
+    ...new Set([
+      ...operationAccounts(connection, answers.operation_id),
+      ...operationAccounts(connection, op.operation_id),
+    ]),
+  ];
+  if (over > 0) {
+    for (const entry of evictable.sort(compareOperationAge).slice(0, over)) {
+      delete ops[entry.operation_id];
+      if (connection.operationAccounts)
+        delete connection.operationAccounts[entry.operation_id];
+    }
+  }
+  (connection.operations ??= ops)[op.operation_id] = op;
+  if (accounts?.length)
+    (connection.operationAccounts ??= {})[op.operation_id] = accounts;
   return op;
+}
+
+function compareOperationAge(a: Operation, b: Operation) {
+  return (
+    (a.changed ?? a.offered ?? 0) - (b.changed ?? b.offered ?? 0) ||
+    (a.recordedOrder ?? 0) - (b.recordedOrder ?? 0) ||
+    compareCodeUnits(a.operation_id, b.operation_id)
+  );
 }
 
 /** How many proposals a connection keeps. */
@@ -128,7 +142,14 @@ export const MAX_OPERATIONS = 20;
  * approved for its action (§7): an approval of it was sent, and what came
  * of it isn't known.
  */
-const mustReconcile = (op: Operation) => op.state === "uncertain";
+const mustReconcile = (op: Operation | undefined) => hasState(op, "uncertain");
+
+function hasState<State extends OperationState>(
+  op: Operation | undefined,
+  state: State,
+): op is Operation<State> {
+  return op?.state === state;
+}
 
 /**
  * A new proposal with nowhere to keep it: every place a connection has
@@ -144,19 +165,6 @@ export class ProposalsFull extends Error {
   }
 }
 
-/**
- * What the model is told when the operation it asked for again is still
- * `uncertain`: the terms the approval was for, never the ones offered since,
- * and that no new proposal waits.
- */
-export const outcomeUnknown = (op: Operation) => ({
-  status: "outcome_unknown",
-  operation_id: op.operation_id,
-  ...(op.summary ? { summary: op.summary } : {}),
-  terms: op.terms,
-  note: "An approval of these terms was already sent and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing to approve: what the Company answered now doesn't say whether that approval was performed. Tell the user what is unknown and what they can do: retry the same approval, which the Company performs at most once, or check with the Company whether the change was made and say what they found, which settles it as their word. Don't ask for the change again.",
-});
-
 type Proposals = Pick<Connection, "url" | "operations" | "operationAccounts">;
 
 /**
@@ -166,7 +174,7 @@ type Proposals = Pick<Connection, "url" | "operations" | "operationAccounts">;
 export const operationAccounts = (
   connection: Pick<Connection, "operationAccounts">,
   id: string | undefined,
-): readonly string[] => connection.operationAccounts?.[id ?? ""] ?? [];
+): readonly string[] => own(connection.operationAccounts, id ?? "") ?? [];
 
 /**
  * Notes whose accounts could be in the proposals a turn left with this
@@ -208,32 +216,17 @@ export function noteOperationAccounts(
 export function keepUncertainOperations(
   connection: Pick<Connection, "operations" | "operationAccounts">,
 ) {
-  const unknown = Object.entries(connection.operations ?? {}).filter(
-    ([, op]) => op.state === "uncertain",
+  const unknown = Object.entries(connection.operations ?? {}).filter(([, op]) =>
+    mustReconcile(op),
   );
   connection.operations = Object.fromEntries(unknown);
   const accounts = connection.operationAccounts;
   const listed = Object.fromEntries(
-    unknown.flatMap(([id]) => (accounts?.[id] ? [[id, accounts[id]]] : [])),
+    unknown.flatMap(([id]) => {
+      const held = own(accounts, id);
+      return held ? [[id, held] as const] : [];
+    }),
   );
   if (Object.keys(listed).length) connection.operationAccounts = listed;
   else delete connection.operationAccounts;
-}
-
-/**
- * New terms that answer an approval hold what the approved ones held: the
- * Company wrote them for the same request. Under the same operation ID
- * they are listed already; under another, they are listed as the first.
- */
-export function inheritOperationAccounts(
-  connection: Proposals,
-  from: string,
-  to: string,
-) {
-  const had = operationAccounts(connection, from);
-  if (from === to || !had.length) return;
-  connection.operationAccounts = {
-    ...connection.operationAccounts,
-    [to]: [...new Set([...had, ...operationAccounts(connection, to)])],
-  };
 }

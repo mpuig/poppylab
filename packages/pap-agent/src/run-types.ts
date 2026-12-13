@@ -10,29 +10,31 @@ import type { OfferedTool } from "./routing";
 import type { TranscriptEntry } from "./transcript";
 
 /**
+ * `declined`: by the User, locally. `refused`: the Company declined it.
+ * `superseded`: the Company answered its approval with another operation.
+ */
+export type OperationState =
+  | "proposed"
+  | "succeeded"
+  | "declined"
+  | "refused"
+  | "expired"
+  | "superseded"
+  | "uncertain";
+
+/**
  * An Operations v3 operation (§3) plus this playground's local state. The
  * Company keeps no state for us: `state` records only what Poppy observed,
  * and `request` is the exact request to resend with the User's approval.
  */
-export type Operation = {
+export type Operation<State extends OperationState = OperationState> = {
   operation_id: string;
   revision: string;
   /** Optional in Operations v3; `terms` are always there. */
   summary?: string;
   terms?: Record<string, unknown>;
   expires_at: string;
-  /**
-   * `declined`: by the User, locally. `refused`: the Company declined it.
-   * `superseded`: the Company answered its approval with another operation.
-   */
-  state:
-    | "proposed"
-    | "succeeded"
-    | "declined"
-    | "refused"
-    | "expired"
-    | "superseded"
-    | "uncertain";
+  state: State;
   result?: { summary: string } | null;
   /**
    * An approval was sent, nothing was performed, and terms wait for the
@@ -46,6 +48,8 @@ export type Operation = {
    * order they first came in, so the guide reads the newest from this.
    */
   changed?: number;
+  /** Per-connection write order to break ties between same-millisecond offers. */
+  recordedOrder?: number;
   /**
    * When this revision first came, in milliseconds: kept when the same
    * revision comes again, new with a new one. Says which of two revisions
