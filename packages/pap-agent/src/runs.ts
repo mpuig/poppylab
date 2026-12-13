@@ -313,7 +313,7 @@ export async function endedConversation(
 /**
  * Starts the demo over: every Company meets this visitor as a new person
  * (a new User ID, so a fresh copy of its test customers), and the running
- * idle conversations end, since their Sessions belong to the person before.
+ * conversations end, since their Sessions belong to the person before.
  * The Companies' old copies lapse on their own idle clocks.
  */
 export async function resetDemo(visitor: string) {
@@ -331,7 +331,9 @@ export async function resetDemo(visitor: string) {
       break;
   }
   for (const { id, run, version } of await sweep(visitor)) {
-    if (run.archived || locked(run)) continue;
+    // Unlike eviction, an explicit reset invalidates in-flight turns too.
+    // A late save must report a conflict, not reopen the previous session.
+    if (run.archived) continue;
     if (untouched(run)) await b.remove(visitor, `run:${id}`, version);
     else await b.put(visitor, `run:${id}`, ended(run), version);
   }

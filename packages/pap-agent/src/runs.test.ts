@@ -683,6 +683,23 @@ it("starts the demo over: running conversations end and new ones carry a new epo
   expect(again.run.epoch).not.toBe(after.run.epoch);
 });
 
+it("does not reopen a previous session when a turn finishes after an explicit reset", async () => {
+  configureBackend(memoryBackend());
+  const before = await createRun("v");
+  before.run.title = "First message";
+  await releaseRun("v", before);
+  const pending = await acquireRun("v", before.id);
+  if (!pending || pending === "busy") throw new Error("Expected lock");
+  await resetDemo("v");
+  pending.run.title = "Late reply";
+  expect(await releaseRun("v", pending)).toBe(false);
+  expect(await loadRun("v", before.id)).toBeUndefined();
+  expect(await readConversation("v", before.id)).toMatchObject({
+    archived: true,
+    title: "First message",
+  });
+});
+
 it("starts a conversation at whatever address was typed: discovery says whether a Company is there", async () => {
   configureBackend(memoryBackend());
   const held = await createRun("v", "juniper.example");
