@@ -30,11 +30,38 @@ export type AutopaySetting = {
   alert_threshold_cents?: number;
   updated_at: string;
 };
+export type MeterReadingRecord = {
+  id: string;
+  usage_point_id: string;
+  previous_kwh: number;
+  reading_kwh: number;
+  delta_kwh: number;
+  submitted_at: string;
+};
+export type SupportCaseTopic =
+  | "billing_dispute"
+  | "meter_check"
+  | "service_transfer"
+  | "payment_plan"
+  | "general";
+export type SupportCase = {
+  id: string;
+  topic: SupportCaseTopic;
+  summary: string;
+  status: "open" | "in_progress" | "resolved";
+  priority: "normal" | "high";
+  usage_point_id?: string;
+  bill_period?: string;
+  estimated_response: string;
+  created_at: string;
+};
 export type CustomerState = {
   id: string;
   meters: Record<string, MeterState>;
   changes: PlanChange[];
   autopay?: AutopaySetting;
+  meterReadings?: MeterReadingRecord[];
+  cases?: SupportCase[];
 };
 export type State = { customers?: Record<string, CustomerState> };
 

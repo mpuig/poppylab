@@ -28,11 +28,13 @@ import {
   type PlanId,
 } from "./data.ts";
 import { billsFor, type Bill } from "./billing.ts";
+import { searchFaqs } from "./faqs.ts";
 import { isoDay, nextMonthStart, nowSeconds } from "./time.ts";
 import {
   customerStore,
   planStatus,
   withinGrant,
+  type SupportCaseTopic,
   type Meter,
   type State,
 } from "./state.ts";
@@ -152,6 +154,25 @@ export const accountPaths: Record<string, unknown> = {
         "List all fictional Fernwick Power & Light electricity rate plans (flat and time-of-use), their prices in US cents per kWh by local hour, and solar export credit. Public; no sign-in needed.",
       "x-poppy-scopes": [],
       responses: { "200": response("Electricity rate plans") },
+    },
+  },
+  "/api/faqs": {
+    get: {
+      operationId: "list_faqs",
+      summary:
+        "Search Fernwick Power & Light customer service FAQs: kWh definitions, how to read a digital meter, why bills vary, rate plans, moving service, autopay, and outage safety guidance. Public; no sign-in needed.",
+      "x-poppy-scopes": [],
+      parameters: [
+        {
+          name: "q",
+          in: "query",
+          required: false,
+          schema: { type: "string", maxLength: 120 },
+          description:
+            "Optional search keyword or question (e.g. 'meter', 'high bill', 'kwh').",
+        },
+      ],
+      responses: { "200": response("Customer service FAQs") },
     },
   },
   "/api/account/account": {
@@ -281,6 +302,116 @@ export const accountPaths: Record<string, unknown> = {
       },
     },
   },
+  "/api/account/meter-readings": {
+    post: {
+      operationId: "submit_meter_reading",
+      summary:
+        "Submit a self-reported digital meter reading (whole kWh) for one shared meter. Validates against the previous baseline reading and requires Operations v3 approval with exact usage terms.",
+      ...auth(["account:read", "plan:write"]),
+      "x-poppy-proposal": true,
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["usage_point_id", "reading_kwh", "idempotency_key"],
+              properties: {
+                usage_point_id: { type: "string", maxLength: 40 },
+                reading_kwh: {
+                  type: "integer",
+                  minimum: 1,
+                  maximum: 999999,
+                  description: "Whole-number kWh shown on the digital meter.",
+                },
+                idempotency_key: {
+                  type: "string",
+                  minLength: 8,
+                  maxLength: 80,
+                  pattern: "^[A-Za-z0-9_-]+$",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": response("Meter reading recorded after approval"),
+        "400": response("Invalid meter reading"),
+        "403": approvalRequiredResponse("approval_required with exact terms", {
+          meter: "Meter",
+          previous_kwh: "Previous reading (kWh)",
+          reading_kwh: "New reading (kWh)",
+          delta_kwh: "Usage since last reading (kWh)",
+        }),
+      },
+    },
+  },
+  "/api/account/cases": {
+    get: {
+      operationId: "list_cases",
+      summary:
+        "List the customer's open and past Fernwick Power & Light customer service support cases and their status.",
+      ...auth(["account:read"]),
+      responses: { "200": response("Support cases") },
+    },
+    post: {
+      operationId: "open_case",
+      summary:
+        "Open a customer service support case (billing dispute, meter check, service transfer, payment plan, or general inquiry). Requires Operations v3 approval with exact case terms and returns a case reference number.",
+      ...auth(["account:read", "plan:write"]),
+      "x-poppy-proposal": true,
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["topic", "summary", "idempotency_key"],
+              properties: {
+                topic: {
+                  type: "string",
+                  enum: [
+                    "billing_dispute",
+                    "meter_check",
+                    "service_transfer",
+                    "payment_plan",
+                    "general",
+                  ],
+                },
+                summary: {
+                  type: "string",
+                  minLength: 5,
+                  maxLength: 300,
+                  description: "Brief description of the customer's issue.",
+                },
+                usage_point_id: { type: "string", maxLength: 40 },
+                bill_period: { type: "string", maxLength: 20 },
+                idempotency_key: {
+                  type: "string",
+                  minLength: 8,
+                  maxLength: 80,
+                  pattern: "^[A-Za-z0-9_-]+$",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": response("Support case opened after approval"),
+        "400": response("Invalid support case request"),
+        "403": approvalRequiredResponse("approval_required with exact terms", {
+          topic: "Topic",
+          priority: "Priority",
+          summary: "Summary",
+          estimated_response: "Estimated response",
+        }),
+      },
+    },
+  },
 };
 
 const routeScopes = ({
@@ -333,7 +464,8 @@ const routeScopes = ({
     isGet &&
     (path === "/api/account/account" ||
       path === "/api/account/bills" ||
-      path === "/api/account/usage")
+      path === "/api/account/usage" ||
+      path === "/api/account/cases")
   )
     return ["account:read"];
   // Fail closed: plan changes and any unmatched account route need write scope.
@@ -385,6 +517,15 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
       note: FICTION_NOTICE,
     }),
   );
+
+  app.get("/api/faqs", (c) => {
+    const q = c.req.query("q")?.trim();
+    return c.json({
+      faqs: searchFaqs(q),
+      ...(q ? { query: q } : {}),
+      note: FICTION_NOTICE,
+    });
+  });
 
   app.get("/api/account/account", (c) => {
     const { customer, meters } = reachOf(c);
@@ -510,20 +651,249 @@ function mount(app: Hono, ctx: CompanyMountContext<State>) {
   app.get("/api/account/bills", (c) => {
     const { customer, meters } = reachOf(c);
     const now = nowSeconds();
-    return c.json({
-      bills: meters
-        .flatMap((meter) =>
-          billsFor(meter.seed, meter.history, now).map((bill) =>
-            billView(meter, bill, customer.seed.accountNumber),
-          ),
-        )
-        .sort(
-          (a, b) =>
-            b.period_start.localeCompare(a.period_start) ||
-            a.usage_point_id.localeCompare(b.usage_point_id),
+    const bills = meters
+      .flatMap((meter) =>
+        billsFor(meter.seed, meter.history, now).map((bill) =>
+          billView(meter, bill, customer.seed.accountNumber),
         ),
+      )
+      .sort(
+        (a, b) =>
+          b.period_start.localeCompare(a.period_start) ||
+          a.usage_point_id.localeCompare(b.usage_point_id),
+      );
+    const comparison = meters.flatMap((meter) => {
+      const mBills = billsFor(meter.seed, meter.history, now);
+      const latest = mBills[0];
+      const previous = mBills[1];
+      if (!latest || !previous) return [];
+      const latestCents = cents(latest.total);
+      const prevCents = cents(previous.total);
+      const deltaCents = latestCents - prevCents;
+      const latestKwh = Math.round(latest.deliveredWh / 1000);
+      const prevKwh = Math.round(previous.deliveredWh / 1000);
+      const deltaKwh = latestKwh - prevKwh;
+      return [
+        {
+          usage_point_id: meter.seed.id,
+          meter_name: meter.seed.label,
+          latest_period: isoDay(latest.start).slice(0, 7),
+          previous_period: isoDay(previous.start).slice(0, 7),
+          latest_total_cents: latestCents,
+          previous_total_cents: prevCents,
+          delta_cents: deltaCents,
+          latest_kwh: latestKwh,
+          previous_kwh: prevKwh,
+          delta_kwh: deltaKwh,
+          summary:
+            deltaCents === 0
+              ? `Same total as ${isoDay(previous.start).slice(0, 7)}.`
+              : deltaCents > 0
+                ? `$${(deltaCents / 100).toFixed(2)} higher than ${isoDay(previous.start).slice(0, 7)} (${deltaKwh >= 0 ? "+" : ""}${deltaKwh} kWh).`
+                : `$${(Math.abs(deltaCents) / 100).toFixed(2)} lower than ${isoDay(previous.start).slice(0, 7)} (${deltaKwh} kWh).`,
+        },
+      ];
+    });
+    return c.json({
+      bills,
+      comparison,
       currency: "USD",
       note: FICTION_NOTICE,
+    });
+  });
+
+  app.post("/api/account/meter-readings", async (c) => {
+    const { customer, meters } = reachOf(c);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      body = undefined;
+    }
+    if (
+      !object(body) ||
+      Object.keys(body).some(
+        (k) => !["usage_point_id", "reading_kwh", "idempotency_key"].includes(k),
+      )
+    )
+      return c.json({ error: "invalid_meter_reading" }, 400);
+    const key = idempotencyKey(body.idempotency_key);
+    const readingKwh =
+      typeof body.reading_kwh === "number" &&
+      Number.isInteger(body.reading_kwh) &&
+      body.reading_kwh >= 1 &&
+      body.reading_kwh <= 999999
+        ? body.reading_kwh
+        : undefined;
+    if (
+      !key ||
+      readingKwh === undefined ||
+      typeof body.usage_point_id !== "string"
+    )
+      return c.json({ error: "invalid_meter_reading" }, 400);
+    const meter = meters.find((m) => m.seed.id === body.usage_point_id);
+    if (!meter) return c.json({ error: "meter_not_found" }, 404);
+
+    const history = (customer.customer.meterReadings ?? []).filter(
+      (r) => r.usage_point_id === meter.seed.id,
+    );
+    const previousKwh =
+      history.length > 0 ? history[history.length - 1]!.reading_kwh : 12400;
+    if (readingKwh < previousKwh) {
+      return c.json(
+        {
+          error: "reading_below_previous",
+          message: `New reading (${readingKwh} kWh) cannot be lower than the previous reading (${previousKwh} kWh).`,
+          previous_kwh: previousKwh,
+        },
+        400,
+      );
+    }
+    const deltaKwh = readingKwh - previousKwh;
+    const id = generatedId("rdg_FPL", `${customer.seed.id}:${key}`);
+    const existing = (customer.customer.meterReadings ?? []).find(
+      (r) => r.id === id,
+    );
+    if (existing) {
+      return existing.usage_point_id === meter.seed.id &&
+        existing.reading_kwh === readingKwh
+        ? c.json({
+            summary: `Meter reading ${readingKwh} kWh recorded for ${meter.seed.label}. ${FICTION_NOTICE}`,
+            data: { reading: existing, note: FICTION_NOTICE },
+          })
+        : c.json({ error: "idempotency_conflict" }, 409);
+    }
+
+    return ctx.gate(c, {
+      key: `reading:${key}`,
+      summary: `Record meter reading of ${readingKwh} kWh for ${meter.seed.label} (+${deltaKwh} kWh since previous ${previousKwh} kWh)`,
+      terms: {
+        meter: `${meter.seed.label} (${meter.seed.id})`,
+        previous_kwh: previousKwh,
+        reading_kwh: readingKwh,
+        delta_kwh: deltaKwh,
+        idempotency_key: key,
+      },
+      perform: () => {
+        const record = {
+          id,
+          usage_point_id: meter.seed.id,
+          previous_kwh: previousKwh,
+          reading_kwh: readingKwh,
+          delta_kwh: deltaKwh,
+          submitted_at: new Date().toISOString(),
+        };
+        (customer.customer.meterReadings ??= []).push(record);
+        return {
+          summary: `Meter reading ${readingKwh} kWh recorded for ${meter.seed.label} (+${deltaKwh} kWh). ${FICTION_NOTICE}`,
+          data: { reading: record, note: FICTION_NOTICE },
+        };
+      },
+    });
+  });
+
+  app.get("/api/account/cases", (c) => {
+    const { customer } = reachOf(c);
+    return c.json({
+      cases: [...(customer.customer.cases ?? [])].reverse(),
+      note: FICTION_NOTICE,
+    });
+  });
+
+  app.post("/api/account/cases", async (c) => {
+    const { customer, meters } = reachOf(c);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      body = undefined;
+    }
+    const allowedTopics: readonly SupportCaseTopic[] = [
+      "billing_dispute",
+      "meter_check",
+      "service_transfer",
+      "payment_plan",
+      "general",
+    ];
+    if (
+      !object(body) ||
+      Object.keys(body).some(
+        (k) =>
+          ![
+            "topic",
+            "summary",
+            "usage_point_id",
+            "bill_period",
+            "idempotency_key",
+          ].includes(k),
+      )
+    )
+      return c.json({ error: "invalid_case" }, 400);
+    const topic = allowedTopics.find((t) => t === body.topic);
+    const summary =
+      typeof body.summary === "string" ? body.summary.trim() : "";
+    const key = idempotencyKey(body.idempotency_key);
+    if (!topic || summary.length < 5 || summary.length > 300 || !key)
+      return c.json({ error: "invalid_case" }, 400);
+
+    const meterId =
+      typeof body.usage_point_id === "string" && body.usage_point_id.trim()
+        ? body.usage_point_id.trim()
+        : undefined;
+    if (meterId && !meters.some((m) => m.seed.id === meterId))
+      return c.json({ error: "meter_not_found" }, 404);
+    const billPeriod =
+      typeof body.bill_period === "string" && body.bill_period.trim()
+        ? body.bill_period.trim().slice(0, 20)
+        : undefined;
+
+    const priority: "normal" | "high" =
+      topic === "billing_dispute" || topic === "payment_plan"
+        ? "high"
+        : "normal";
+    const estimatedResponse =
+      priority === "high" ? "Within 4 business hours" : "Within 1 business day";
+    const id = `CASE-${createHash("sha256").update(`${customer.seed.id}:${key}`).digest("hex").slice(0, 6).toUpperCase()}`;
+    const existing = (customer.customer.cases ?? []).find((cs) => cs.id === id);
+    if (existing) {
+      return existing.topic === topic && existing.summary === summary
+        ? c.json({
+            summary: `Support case ${existing.id} is already open (${existing.topic}). ${FICTION_NOTICE}`,
+            data: { case: existing, note: FICTION_NOTICE },
+          })
+        : c.json({ error: "idempotency_conflict" }, 409);
+    }
+
+    return ctx.gate(c, {
+      key: `case:${key}`,
+      summary: `Open ${priority}-priority ${topic.replace("_", " ")} support case: "${summary}"`,
+      terms: {
+        topic,
+        priority,
+        summary,
+        estimated_response: estimatedResponse,
+        ...(meterId ? { usage_point_id: meterId } : {}),
+        ...(billPeriod ? { bill_period: billPeriod } : {}),
+        idempotency_key: key,
+      },
+      perform: () => {
+        const created = {
+          id,
+          topic,
+          summary,
+          status: "open" as const,
+          priority,
+          ...(meterId ? { usage_point_id: meterId } : {}),
+          ...(billPeriod ? { bill_period: billPeriod } : {}),
+          estimated_response: estimatedResponse,
+          created_at: new Date().toISOString(),
+        };
+        (customer.customer.cases ??= []).push(created);
+        return {
+          summary: `Support case ${id} opened (${priority} priority, ${estimatedResponse}). ${FICTION_NOTICE}`,
+          data: { case: created, note: FICTION_NOTICE },
+        };
+      },
     });
   });
 
