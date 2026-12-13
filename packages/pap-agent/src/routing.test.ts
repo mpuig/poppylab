@@ -193,7 +193,9 @@ describe("the Company a message is for, among the lab's", () => {
           ? `offer ${routed.why}${routed.alone ? " alone" : ""}: ${routed.offer.name}`
           : "none" in routed
             ? "none"
-            : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
+            : "taskControl" in routed
+              ? routed.taskControl
+              : `ask ${routed.why}: ${routed.ask.map((c) => c.company!.document.organization.name).join(", ")}`;
   const asked: Array<{ system: string; prompt: string }> = [];
   /** A scripted routing question that answers with `answer`. */
   const model =

@@ -1,0 +1,226 @@
+import { MAX_TURN_COMPANIES } from "./connections";
+import type { Run, Turn } from "./run-types";
+
+const HISTORY_LIMIT = 12;
+const SUSPENDED_LIMIT = 2;
+
+type Topic = "bill" | "balance" | "other";
+export type RoutingTask = { companies: readonly string[]; topic: Topic };
+export type TaskRoutingContext = {
+  active: RoutingTask | undefined;
+  suspended: RoutingTask[];
+  cancelled: boolean;
+};
+
+export type TaskControl =
+  { cancel: true } | { resume: Topic | "previous" | "any" };
+
+const BILL = /\b(?:bills?|invoices?|facturas?|recibos?)\b/;
+const BALANCE = /\b(?:balances?|saldos?)\b/;
+
+function topicOf(content: string): Topic {
+  const words = content.slice(0, 512).toLowerCase();
+  const bill = BILL.test(words);
+  const balance = BALANCE.test(words);
+  return bill === balance ? "other" : bill ? "bill" : "balance";
+}
+
+/** Standalone conversation controls, never requests to cancel a Company order or payment. */
+export function taskControlOf(content: string): TaskControl | undefined {
+  if (content.length > 120) return undefined;
+  const words = content
+    .toLowerCase()
+    .trim()
+    .replace(/[.!¡]+$/u, "")
+    .replace(/^¡/u, "")
+    .trim();
+  if (
+    /^(?:never mind|nevermind|forget it|cancel (?:this|the current) task|olvídalo|olvidalo|déjalo|dejalo|cancela (?:esta|la) tarea)$/u.test(
+      words,
+    )
+  )
+    return { cancel: true };
+  const resume =
+    /^(?:resume|continue|(?:let['’]s )?(?:go )?back to|retomemos|retoma|reanuda|volvamos a)(?: (.+))?$/u.exec(
+      words,
+    );
+  if (!resume) return undefined;
+  const target = resume[1];
+  if (!target && !/^(?:resume|retomemos|retoma|reanuda)$/u.test(words))
+    return undefined;
+  if (!target || /^(?:it|(?:the |this )?task|la tarea|eso)$/u.test(target))
+    return { resume: "any" };
+  if (
+    /^(?:the previous (?:task|topic)|(?:la tarea|el tema) anterior|lo anterior)$/u.test(
+      target,
+    )
+  )
+    return { resume: "previous" };
+  if (
+    /^(?:(?:the|my|la|mi|el) )?(?:bill|invoice|factura|recibo)$/u.test(target)
+  )
+    return { resume: "bill" };
+  if (/^(?:(?:the|my|el|mi) )?(?:balance|saldo)$/u.test(target))
+    return { resume: "balance" };
+  return undefined;
+}
+
+export const isTaskCorrection = (message: string) =>
+  /^(?:(?:no|actually|rather|en realidad|mejor|perdón|perdon)\s*[,;:]|(?:actually|instead|mejor)\s)/iu.test(
+    message.trim(),
+  );
+
+const primary = (task: RoutingTask) => task.companies.at(-1)!;
+const sameTask = (a: RoutingTask, b: RoutingTask) =>
+  a.topic === b.topic &&
+  a.companies.length === b.companies.length &&
+  a.companies.every((origin, index) => origin === b.companies[index]);
+
+export function resumeTask(
+  context: TaskRoutingContext,
+  resume: Extract<TaskControl, { resume: unknown }>["resume"],
+): RoutingTask | undefined {
+  const { active, suspended } = context;
+  if (resume === "previous") return suspended[0];
+  if (resume === "any")
+    return suspended.length === 1
+      ? suspended[0]
+      : suspended.length
+        ? undefined
+        : active;
+  const matching = [...suspended, ...(active ? [active] : [])].filter(
+    (task) => task.topic === resume,
+  );
+  return matching.length === 1 ? matching[0] : undefined;
+}
+
+// Only the local control writes these fixed history lines and (on resume) the
+// selected group's metadata. Neither can supply Company text or tool inputs.
+export const TASK_CANCELLED =
+  "The user dropped the current conversation topic. Do not continue that task unless they ask for it again. No company action or approval changed.";
+export const TASK_RESUMED: Record<Topic, string> = {
+  bill: "The user resumed the bill topic only. They have not requested or approved an action.",
+  balance:
+    "The user resumed the balance topic only. They have not requested or approved an action.",
+  other:
+    "The user resumed an earlier topic only. They have not requested or approved an action.",
+};
+
+function eligible(turn: Turn | undefined): turn is Turn {
+  return !!turn && !turn.direct && !turn.outcome && !turn.summary;
+}
+
+/** Old history has no using. Recover it only from one exact recorded user/answer pair. */
+function legacyUsing(
+  user: Turn,
+  answer: Turn | undefined,
+  shown: NonNullable<Run["transcript"]>,
+): string[] | undefined {
+  if (
+    !eligible(answer) ||
+    answer.role !== "assistant" ||
+    answer.company !== user.company
+  )
+    return undefined;
+  const matches = shown.flatMap((entry, index) => {
+    if (
+      entry.role !== "user" ||
+      entry.earlier ||
+      entry.direct ||
+      entry.company !== user.company ||
+      entry.content !== user.content
+    )
+      return [];
+    const next = shown
+      .slice(index + 1)
+      .find((candidate) => candidate.role !== "company");
+    return next?.role === "assistant" &&
+      !next.earlier &&
+      !next.direct &&
+      next.company === user.company &&
+      next.content === answer.content
+      ? [next]
+      : [];
+  });
+  return matches.length === 1 ? matches[0]?.using : undefined;
+}
+
+/** Only retained user turns seed coarse routing labels; nothing here can replay a request. */
+export function taskRoutingContext(
+  history: readonly Turn[],
+  connected: ReadonlySet<string>,
+  transcript: Run["transcript"] = [],
+): TaskRoutingContext {
+  const context: TaskRoutingContext = {
+    active: undefined,
+    suspended: [],
+    cancelled: false,
+  };
+  const activate = (task: RoutingTask) => {
+    context.suspended = [
+      ...(context.active ? [context.active] : []),
+      ...context.suspended,
+    ]
+      .filter((previous) => !sameTask(previous, task))
+      .slice(0, SUSPENDED_LIMIT);
+    context.active = task;
+    context.cancelled = false;
+  };
+  const turns = history.slice(-HISTORY_LIMIT);
+  const shown = transcript.slice(-HISTORY_LIMIT * 4);
+  for (const [index, turn] of turns.entries()) {
+    if (!eligible(turn) || turn.role !== "user") continue;
+    const answer = turns[index + 1];
+    if (!turn.company) {
+      if (
+        eligible(answer) &&
+        answer.role === "assistant" &&
+        !answer.company &&
+        taskControlOf(turn.content)
+      ) {
+        if (answer.content === TASK_CANCELLED) {
+          context.active = undefined;
+          context.cancelled = true;
+        } else if (turn.using) {
+          const task = [
+            ...context.suspended,
+            ...(context.active ? [context.active] : []),
+          ].find(
+            (task) =>
+              answer.content === TASK_RESUMED[task.topic] &&
+              sameTask(task, { companies: turn.using!, topic: task.topic }),
+          );
+          if (task) activate(task);
+        }
+      }
+      continue;
+    }
+    const companies = turn.using ??
+      legacyUsing(turn, answer, shown) ?? [turn.company];
+    if (
+      companies.length > MAX_TURN_COMPANIES ||
+      new Set(companies).size !== companies.length ||
+      companies.at(-1) !== turn.company ||
+      !companies.every((origin) => connected.has(origin))
+    )
+      continue;
+    const topic = topicOf(turn.content);
+    const previous = context.active;
+    const task = { companies, topic };
+    if (
+      topic === "other" &&
+      previous &&
+      isTaskCorrection(turn.content) &&
+      sameTask({ ...task, topic: previous.topic }, previous)
+    )
+      task.topic = previous.topic;
+    activate(task);
+  }
+  return context;
+}
+
+/** The compatible single-origin projection consumed by the Jev classifier. */
+export const taskHint = (task: RoutingTask) => ({
+  company: primary(task),
+  topic: task.topic,
+});
