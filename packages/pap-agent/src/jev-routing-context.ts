@@ -1,51 +1,32 @@
 import type { Turn } from "./run-types";
+import {
+  taskHint,
+  taskRoutingContext,
+  type TaskRoutingContext,
+} from "./task-routing-context";
 
-type RoutingTask = {
-  company: string;
-  topic: "bill" | "balance" | "other";
-};
+type RoutingTaskHint = ReturnType<typeof taskHint>;
 
 export type JevRoutingContext = {
-  active_task: RoutingTask;
-  recent_tasks: RoutingTask[];
+  active_task: RoutingTaskHint;
+  recent_tasks: RoutingTaskHint[];
 };
 
-// Only fixed labels leave the agent. These coarse hints are not a reading
-// of intent, and never include an account, an amount or the words themselves.
-function topicOf(content: string): RoutingTask["topic"] {
-  const words = content.slice(0, 512).toLowerCase();
-  const bill = /\b(?:bills?|invoices?|facturas?|recibos?)\b/.test(words);
-  const balance = /\b(?:balances?|saldos?)\b/.test(words);
-  return bill === balance ? "other" : bill ? "bill" : "balance";
+// Keep Jev's existing schema; full ordered Company sets stay with ordinary routing.
+export function jevTaskHints(
+  context: TaskRoutingContext,
+): JevRoutingContext | undefined {
+  return context.active
+    ? {
+        active_task: taskHint(context.active),
+        recent_tasks: context.suspended.map(taskHint),
+      }
+    : undefined;
 }
 
 export function jevRoutingContext(
   history: readonly Turn[],
   connected: ReadonlySet<string>,
 ): JevRoutingContext | undefined {
-  const tasks: RoutingTask[] = [];
-  // Use the resettable model history, not the user-visible transcript or
-  // summary. Neither Company responses nor assistant turns supply hints.
-  for (const turn of history.slice(-12).reverse()) {
-    if (
-      turn.role !== "user" ||
-      turn.direct ||
-      turn.outcome ||
-      turn.summary ||
-      !turn.company ||
-      !connected.has(turn.company)
-    )
-      continue;
-    const topic = topicOf(turn.content);
-    if (
-      tasks.some(
-        (task) => task.company === turn.company && task.topic === topic,
-      )
-    )
-      continue;
-    tasks.push({ company: turn.company, topic });
-    if (tasks.length === 3) break;
-  }
-  const [active_task, ...recent_tasks] = tasks;
-  return active_task ? { active_task, recent_tasks } : undefined;
+  return jevTaskHints(taskRoutingContext(history, connected));
 }

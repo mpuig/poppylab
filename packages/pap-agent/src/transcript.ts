@@ -880,10 +880,15 @@ export function recordTurn(
     ...companyEntries(shown),
     answerEntry(answer, shown),
   );
-  appendHistory(run, connection, accounts, user, {
-    role: "assistant",
-    content: shown.told ?? answer,
-  });
+  appendHistory(
+    run,
+    connection,
+    accounts,
+    shown.turn && shown.turn.length > 1
+      ? { ...user, using: shown.turn.map(originOf) }
+      : user,
+    { role: "assistant", content: shown.told ?? answer },
+  );
 }
 
 /**

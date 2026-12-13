@@ -274,6 +274,8 @@ export type Turn = {
   role: "user" | "assistant";
   content: string;
   company?: string;
+  /** Ordered Companies of a multi-company user turn, ending at company. */
+  using?: string[];
   accounts?: string[];
   /**
    * How an approval ended, in the Company's words (`recordOutcome`): the
