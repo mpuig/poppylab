@@ -544,8 +544,15 @@ async function replyToTaskControl(
       run,
       undefined,
       [],
-      { role: "user", content: asked, using: [...route.task.companies] },
-      { role: "assistant", content: TASK_RESUMED[route.task.topic] },
+      { role: "user", content: asked },
+      {
+        role: "assistant",
+        content: TASK_RESUMED[route.task.topic],
+        resumedTask: {
+          topic: route.task.topic,
+          companies: [...route.task.companies],
+        },
+      },
     );
   else if (route.taskControl === "cancelled")
     appendHistory(

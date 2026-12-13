@@ -279,6 +279,8 @@ export type Turn = {
   using?: string[];
   /** Routing-only evidence that this continues a retained task, not a task seed. */
   continuingTopic?: RoutingTask["topic"];
+  /** Routing-only snapshot written on a successful local resume reply. */
+  resumedTask?: RoutingTask;
   accounts?: string[];
   /**
    * How an approval ended, in the Company's words (`recordOutcome`): the

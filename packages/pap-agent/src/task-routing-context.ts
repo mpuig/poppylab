@@ -179,8 +179,8 @@ export function resumeTask(
   return matching.length === 1 ? matching[0] : undefined;
 }
 
-// Only the local control writes these fixed history lines and (on resume) the
-// selected group's metadata. Neither can supply Company text or tool inputs.
+// Fixed model-facing lines for local controls. Resume routing relies on
+// the local reply's metadata, never on these words alone.
 export const TASK_CANCELLED =
   "The user dropped the current conversation topic. Do not continue that task unless they ask for it again. No company action or approval changed.";
 export const TASK_RESUMED: Record<Topic, string> = {
@@ -230,7 +230,28 @@ function legacyUsing(
   return matches.length === 1 ? matches[0]?.using : undefined;
 }
 
-/** Only retained user turns seed coarse routing labels; nothing here can replay a request. */
+function confirmedResume(
+  answer: Turn,
+  resume: Extract<TaskControl, { resume: unknown }>["resume"],
+  connected: ReadonlySet<string>,
+): RoutingTask | undefined {
+  const { topic, companies } = answer.resumedTask ?? {};
+  if (
+    (topic !== "bill" && topic !== "balance" && topic !== "other") ||
+    (resume !== "any" && resume !== "previous" && resume !== topic) ||
+    answer.content !== TASK_RESUMED[topic] ||
+    !Array.isArray(companies) ||
+    companies.length === 0 ||
+    companies.length > MAX_TURN_COMPANIES ||
+    new Set(companies).size !== companies.length
+  )
+    return undefined;
+  for (const origin of companies)
+    if (typeof origin !== "string" || !connected.has(origin)) return undefined;
+  return { topic, companies };
+}
+
+/** Only retained user turns or confirmed local resumes seed coarse routing labels. */
 export function taskRoutingContext(
   history: readonly Turn[],
   connected: ReadonlySet<string>,
@@ -257,24 +278,17 @@ export function taskRoutingContext(
     if (!eligible(turn) || turn.role !== "user") continue;
     const answer = turns[index + 1];
     if (!turn.company) {
-      if (
-        eligible(answer) &&
-        answer.role === "assistant" &&
-        !answer.company &&
-        taskControlOf(turn.content)
-      ) {
-        if (answer.content === TASK_CANCELLED) {
+      if (eligible(answer) && answer.role === "assistant" && !answer.company) {
+        const control = taskControlOf(turn.content);
+        if (
+          control &&
+          "cancel" in control &&
+          answer.content === TASK_CANCELLED
+        ) {
           context.active = undefined;
           context.cancelled = true;
-        } else if (turn.using) {
-          const task = [
-            ...context.suspended,
-            ...(context.active ? [context.active] : []),
-          ].find(
-            (task) =>
-              answer.content === TASK_RESUMED[task.topic] &&
-              sameTask(task, { companies: turn.using!, topic: task.topic }),
-          );
+        } else if (control && "resume" in control) {
+          const task = confirmedResume(answer, control.resume, connected);
           if (task) activate(task);
         }
       }
