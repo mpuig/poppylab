@@ -1,19 +1,24 @@
-import {
-  emptyState,
-  type Changes,
-  type CompanyState,
-  type GatewayState,
-  type InitializableState,
-  type Store,
-  type Tenant,
-} from "./gateway.ts";
+import { emptyState, SHARED_TENANT } from "./gateway/types.ts";
+import type {
+  Changes,
+  CompanyState,
+  GatewayState,
+  InitializableState,
+  Store,
+  Tenant,
+} from "./gateway/types.ts";
 
-/** The subset of Durable Object storage the split store needs. */
+type WriteTransaction = {
+  put(entries: Record<string, unknown>): Promise<void>;
+  delete(keys: string[]): Promise<number>;
+};
+
+/** Durable Object storage, including its native all-or-nothing write transaction. */
 export type KeyValue = {
   get<T>(key: string): Promise<T | undefined>;
   list<T>(options: { prefix: string }): Promise<Map<string, T>>;
-  put(entries: Record<string, unknown>): Promise<void>;
-  delete(keys: string[]): Promise<number>;
+  /** Rejecting the callback or failing to commit must leave both puts and deletes unapplied. */
+  transaction<T>(write: (txn: WriteTransaction) => Promise<T>): Promise<T>;
 };
 const PREFIX = "tenant:";
 /**
@@ -44,54 +49,120 @@ export const MAX_VALUE_BYTES = 2_000_000;
 export const valueBytes = (value: unknown) =>
   Buffer.byteLength(JSON.stringify(value) ?? "");
 
+/** Compare plain protocol data without serializing it. Preserve key order, which can
+ * break ties during eviction, and conservatively rewrite non-plain values. */
+function sameRow(current: unknown, saved: unknown): boolean {
+  if (Object.is(current, saved)) return true;
+  if (
+    !current ||
+    !saved ||
+    typeof current !== "object" ||
+    typeof saved !== "object"
+  )
+    return false;
+  const proto: unknown = Object.getPrototypeOf(current);
+  if (proto !== Object.getPrototypeOf(saved)) return false;
+  if (Array.isArray(current) && Array.isArray(saved)) {
+    if (current.length !== saved.length) return false;
+  } else if (proto !== Object.prototype && proto !== null) return false;
+  const keys = Object.keys(current);
+  const previous = Object.keys(saved);
+  if (keys.length !== previous.length) return false;
+  const a = current as Record<string, unknown>;
+  const b = saved as Record<string, unknown>;
+  return keys.every((key, i) => key === previous[i] && sameRow(a[key], b[key]));
+}
+
 /**
- * Persists the protocol state under `state`, each of its collections under a
- * key of its own, and each tenant under its own key, so a request rewrites
- * only the tenant it touched (Durable Object values are bounded, and
- * visitors are many). A save that has a value over the bound writes nothing
- * and fails, as one storage refused would.
+ * A single live writer for an object's storage. Saves take their snapshot at
+ * the head of the queue and commit it atomically, including tenant deletions.
+ * After a failure the in-memory state may contain uncommitted changes: neither
+ * queued nor new saves may use it. To retry, reload and reapply the change.
  */
 export async function splitStore<
   State extends InitializableState<State> = CompanyState,
 >(kv: KeyValue): Promise<Store<State>> {
-  const core =
-    (await kv.get<GatewayState<State>>("state")) ?? emptyState<State>();
+  const core = await kv.get<GatewayState<State>>("state");
+  const value: GatewayState<State> = {
+    ...(core ?? emptyState<State>()),
+    tenants: {},
+  };
+  let legacyShared =
+    core?.business !== undefined || core?.operations !== undefined;
+  const committed: Record<string, unknown> = {};
+  if (core) committed.state = structuredClone(core);
   // A state saved before the collections had rows of their own has them in
   // `state`; a row, once written, is newer.
-  const value: GatewayState<State> = { ...core, tenants: {} };
-  for (const [key, rows] of await kv.list<unknown>({ prefix: ROW }))
-    (value as Record<string, unknown>)[key.slice(ROW.length)] = rows;
+  const rows = await kv.list<unknown>({ prefix: ROW });
+  for (const name of ROWS) {
+    const key = ROW + name;
+    if (!rows.has(key)) continue;
+    const row = rows.get(key);
+    (value as Record<string, unknown>)[name] = row;
+    committed[key] = structuredClone(row);
+  }
   for (const [key, tenant] of await kv.list<Tenant<State>>({ prefix: PREFIX }))
     value.tenants[key.slice(PREFIX.length)] = tenant;
+
+  let pending = Promise.resolve();
+  async function save(changes: Changes) {
+    const { tenants, ...rest } = value;
+    const state: Record<string, unknown> = rest;
+    const entries: Record<string, unknown> = {};
+    const gone = new Set<string>();
+    for (const name of ROWS) {
+      const key = ROW + name;
+      const row = state[name];
+      delete state[name];
+      if (row === undefined) {
+        if (Object.hasOwn(committed, key)) gone.add(key);
+      } else if (!sameRow(row, committed[key])) entries[key] = row;
+    }
+    if (!sameRow(state, committed.state)) entries.state = state;
+    const touched = new Set(changes.tenants);
+    // The gateway moves pre-tenancy business data out of `state` on load.
+    // Persist the migrated tenant even if this request didn't touch it.
+    const migrated =
+      legacyShared &&
+      state.business === undefined &&
+      state.operations === undefined;
+    if (migrated) touched.add(SHARED_TENANT);
+    for (const key of touched)
+      if (Object.hasOwn(tenants, key)) entries[PREFIX + key] = tenants[key];
+    // The same key might already hold a new tenant by this save's turn.
+    for (const key of changes.removed)
+      if (!Object.hasOwn(tenants, key)) gone.add(PREFIX + key);
+    for (const [key, entry] of Object.entries(entries)) {
+      const bytes = valueBytes(entry);
+      if (bytes > MAX_VALUE_BYTES) {
+        console.error("state_value_too_large", key, bytes);
+        throw new Error(`${key} is ${bytes} bytes, over ${MAX_VALUE_BYTES}`);
+      }
+    }
+    if (!Object.keys(entries).length && !gone.size) return;
+    // Transactions can yield or rerun their callback. The batch and the next
+    // comparison baseline must not reference the gateway's mutable state.
+    const snapshot = structuredClone(entries);
+    const puts = Object.entries(snapshot);
+    const deletes = [...gone];
+    await kv.transaction(async (txn) => {
+      // Durable Object bulk operations allow up to 128 keys per call.
+      for (let i = 0; i < puts.length; i += 128)
+        await txn.put(Object.fromEntries(puts.slice(i, i + 128)));
+      for (let i = 0; i < deletes.length; i += 128)
+        await txn.delete(deletes.slice(i, i + 128));
+    });
+    for (const [key, row] of puts)
+      if (!key.startsWith(PREFIX)) committed[key] = row;
+    for (const key of deletes) delete committed[key];
+    if (migrated) legacyShared = false;
+  }
+
   return {
     value,
-    async save(changes: Changes) {
-      const { tenants, business, ...rest } = value;
-      void business;
-      const state: Record<string, unknown> = { ...rest };
-      const entries: Record<string, unknown> = {};
-      for (const name of ROWS)
-        if (state[name] !== undefined) {
-          entries[ROW + name] = state[name];
-          delete state[name];
-        }
-      entries.state = state;
-      for (const key of changes.tenants)
-        if (tenants[key]) entries[PREFIX + key] = tenants[key];
-      for (const [key, entry] of Object.entries(entries)) {
-        const bytes = valueBytes(entry);
-        if (bytes > MAX_VALUE_BYTES) {
-          console.error("state_value_too_large", key, bytes);
-          throw new Error(`${key} is ${bytes} bytes, over ${MAX_VALUE_BYTES}`);
-        }
-      }
-      await kv.put(entries);
-      // A tenant dropped and started again under its key is live, and the
-      // request that started it writes it, in this save or in one that
-      // overlaps it. So only a key no tenant holds now, after the write, is
-      // deleted.
-      const gone = changes.removed.filter((k) => !tenants[k]);
-      if (gone.length) await kv.delete(gone.map((k) => PREFIX + k));
+    save({ tenants, removed }) {
+      const changes = { tenants: [...tenants], removed: [...removed] };
+      return (pending = pending.then(() => save(changes)));
     },
   };
 }

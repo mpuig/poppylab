@@ -99,7 +99,7 @@ export async function workerFetchJson(
 
 /** What a Company's Worker reads from its Durable Object and its `env`. */
 export type WorkerConfig = {
-  /** The Durable Object's storage (`this.ctx.storage`). */
+  /** The Durable Object's storage (`this.ctx.storage`), with native transactions. */
   storage: KeyValue;
   /** `PUBLIC_ORIGIN`. */
   origin: string;
