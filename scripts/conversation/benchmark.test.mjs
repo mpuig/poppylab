@@ -163,6 +163,37 @@ test("runBenchmark counts false approvals, missed approvals, and absent signal s
   );
 });
 
+test("runBenchmark keeps decoded Jev routes in full and Jev-only modes", async () => {
+  for (const arms of [allArms, allArms.slice(1)]) {
+    const calls = [];
+    const rows = await runBenchmark({
+      arms,
+      repeats: 1,
+      cases: [fixture("multi-company:es")],
+      infer: async (arm, { questions }) => {
+        if (questions.route || questions.target) calls.push(arm);
+        return {
+          answers: questions.target
+            ? {
+                needs_multiple: probability(0.2),
+                target: { type: "choice", choice: "none", confidence: 0.9 },
+              }
+            : { route: "multiple" },
+        };
+      },
+    });
+    const routing = rows.filter(({ task }) => task === "routing");
+    assert.deepEqual(calls, arms);
+    assert.equal(routing.length, arms.length);
+    for (const row of routing.filter(({ arm }) => arm !== "baseline")) {
+      assert.equal(row.primary.status, "ok");
+      assert.deepEqual(row.primary.decisions, { route: "none" });
+      assert.equal(row.fallback, null);
+      assert.equal(row.fallbackUnavailable, false);
+    }
+  }
+});
+
 test("routing fallback is distinct from primary coverage and is never called in Jev-only mode", async () => {
   const item = fixture("multi-company:es");
   const calls = [];
