@@ -1,5 +1,3 @@
-// Import the dependency-free source so the benchmark also runs without a workspace install.
-// eslint-disable-next-line no-restricted-imports
 import { COMPLETE, APPROVAL, SIGNALS } from "@poppy-lab/pap-agent/system-one";
 import { companies } from "./fixtures.mjs";
 
