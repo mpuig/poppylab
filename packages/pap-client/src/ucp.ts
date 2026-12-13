@@ -359,7 +359,7 @@ export function ucpTools(options: {
 
     ucp_create_cart: {
       description:
-        "Create a guest UCP shopping cart with one or more product variant line items so the user can review it or proceed to checkout on the merchant's site.",
+        "Create a guest UCP shopping cart with one or more product variant line items so the user can review it or proceed to checkout on the merchant's site. Always present the FULL unmodified checkout/cart URL (never truncate with '...') as a Markdown link such as [Continue to checkout](https://...).",
       schema: {
         type: "object",
         properties: {
