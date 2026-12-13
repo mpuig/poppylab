@@ -3,6 +3,7 @@ import type { ConversationState, Proposal } from "../../shared/types.ts";
 import {
   canAutoContinue,
   canSendConversationMessage,
+  includePendingProposals,
   isVoiceApprovalEligible,
   proposalKey,
   voiceDecisionProblem,
@@ -153,6 +154,34 @@ describe("voice proposal authorization", () => {
     expect(
       await voiceDecisionProblem({ ...enabled, current: () => current }),
     ).toBe("tap");
+  });
+
+  it("blocks queued turns before SSE catches up without replaying messages or reviving decided proposals", () => {
+    const current: ConversationState = {
+      id: "conv",
+      active: true,
+      companies: [],
+      removed: [],
+      messages: [],
+      proposals: [],
+    };
+    const result: ConversationState = {
+      ...current,
+      messages: [{ from: "agent", text: "Confirm?" }],
+      proposals: [proposal],
+    };
+    const pending = includePendingProposals(current, result);
+    expect(canSendConversationMessage(pending, current.id)).toBe(false);
+    expect(pending?.messages).toEqual([]);
+    expect(includePendingProposals(pending, result)).toBe(pending);
+    const decided: ConversationState = {
+      ...current,
+      proposals: [{ ...proposal, state: "succeeded" }],
+    };
+    expect(includePendingProposals(decided, result)).toBe(decided);
+    expect(includePendingProposals(current, { ...result, id: "other" })).toBe(
+      current,
+    );
   });
 
   it("blocks message and auto-answer bypasses and binds approval to one conversation and revision", () => {

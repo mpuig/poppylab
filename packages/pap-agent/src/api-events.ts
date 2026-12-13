@@ -31,7 +31,11 @@ import {
 } from "./conversation-events";
 
 export { applyEvent } from "./conversation-events";
-export type { AgentEvent, AgentEventType, SessionEnded } from "./conversation-events";
+export type {
+  AgentEvent,
+  AgentEventType,
+  SessionEnded,
+} from "./conversation-events";
 
 /**
  * Its terms ran out, or ended without being performed. The User's word

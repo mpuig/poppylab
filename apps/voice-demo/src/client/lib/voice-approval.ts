@@ -32,6 +32,25 @@ export function hasPendingProposal(state: ConversationState | null): boolean {
   return !!state?.proposals.some((p) => p.state === "proposed");
 }
 
+// Mutations can finish before /events delivers their proposal.created event.
+// Never replay their transcript or overwrite a newer revision already seen on SSE.
+export function includePendingProposals(
+  current: ConversationState | null,
+  result: ConversationState,
+): ConversationState | null {
+  if (!current?.active || current.id !== result.id) return current;
+  const added = result.proposals.filter(
+    (p) =>
+      p.state === "proposed" &&
+      !current.proposals.some(
+        (seen) => seen.id === p.id && seen.company.origin === p.company.origin,
+      ),
+  );
+  return added.length
+    ? { ...current, proposals: [...current.proposals, ...added] }
+    : current;
+}
+
 export function canSendConversationMessage(
   state: ConversationState | null,
   id: string,

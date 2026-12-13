@@ -32,6 +32,7 @@ import type {
   SessionTokens,
   SignInLink,
   ToolTraceStep,
+  TurnResult,
 } from "../shared/types.ts";
 import { LANGUAGES } from "../shared/types.ts";
 import { AuthPanel } from "./components/AuthPanel.tsx";
@@ -69,6 +70,7 @@ import {
   canSendConversationMessage,
   explicitApprovalPhrase,
   hasPendingProposal,
+  includePendingProposals,
   pendingVoiceProposal,
   proposalKey,
   voiceDecisionProblem,
@@ -265,6 +267,22 @@ export function App(): React.JSX.Element {
       }
     },
     [setReceipts],
+  );
+  const enqueueTurn = useCallback(
+    (task: () => Promise<TurnResult | undefined>) => {
+      const current = generation.captureConversation();
+      return enqueuePoppy(async () => {
+        if (!current()) return;
+        const result = await task();
+        if (result && current() && hasPendingProposal(result.state)) {
+          setConversation((prev) =>
+            includePendingProposals(prev, result.state),
+          );
+        }
+        return result;
+      });
+    },
+    [enqueuePoppy, generation, setConversation],
   );
   const pendingItemsRef = useRef<PendingItem[]>([]);
   const setPendingItems = useCallback((items: PendingItem[]) => {
@@ -600,7 +618,7 @@ export function App(): React.JSX.Element {
       setStreamingText("");
       try {
         const model = buildModelChoice();
-        const result = await enqueuePoppy(async () => {
+        const result = await enqueueTurn(async () => {
           if (
             !current() ||
             (continuationKey &&
@@ -632,16 +650,10 @@ export function App(): React.JSX.Element {
         }
       }
     },
-    [
-      buildModelChoice,
-      enqueuePoppy,
-      generation,
-      handleSessionError,
-      openSignIn,
-    ],
+    [buildModelChoice, enqueueTurn, generation, handleSessionError, openSignIn],
   );
 
-  // Once selected, a conversation's canonical state comes only from /events.
+  // Only /events advances the transcript. New pending proposals can block the queue immediately.
   const convId = conversation?.id;
   useEffect(() => {
     const client = clientRef.current;
@@ -712,7 +724,7 @@ export function App(): React.JSX.Element {
       setStreamingText("");
       try {
         const model = buildModelChoice();
-        const result = await enqueuePoppy(async () => {
+        const result = await enqueueTurn(async () => {
           if (!current()) return;
           if (
             !canSendConversationMessage(conversationRef.current, activeConv.id)
@@ -741,13 +753,7 @@ export function App(): React.JSX.Element {
         }
       }
     },
-    [
-      buildModelChoice,
-      enqueuePoppy,
-      generation,
-      handleSessionError,
-      openSignIn,
-    ],
+    [buildModelChoice, enqueueTurn, generation, handleSessionError, openSignIn],
   );
 
   const handleRealtimeToolCall = useCallback(
@@ -954,7 +960,7 @@ export function App(): React.JSX.Element {
         setTurnBusy(true);
         const convId = activeConv.id;
         try {
-          const result = await enqueuePoppy(async () => {
+          const result = await enqueueTurn(async () => {
             if (!current()) return;
             if (!canSendConversationMessage(conversationRef.current, convId))
               throw new Error(REVIEW_PENDING);
@@ -1353,6 +1359,7 @@ export function App(): React.JSX.Element {
     [
       buildModelChoice,
       enqueuePoppy,
+      enqueueTurn,
       generation,
       handleSessionError,
       openSignIn,
