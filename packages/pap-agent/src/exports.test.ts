@@ -223,6 +223,35 @@ describe("@poppy-lab/pap-agent package exports", () => {
     expect(missingTargets).toEqual([]);
   });
 
+  it("keeps the run and chat implementation modules behind their facades", () => {
+    const modules = {
+      runs: ["run-backend", "run-record", "run-operation-merge"],
+      chat: ["chat-company-model", "chat-model-policy"],
+    };
+    const publicFiles = new Set(Object.values(packageExports));
+    for (const [facade, internals] of Object.entries(modules)) {
+      for (const name of internals) {
+        const relative = `./src/${name}.ts`;
+        expect(publicFiles.has(relative), relative).toBe(false);
+        const filename = path.join(PACKAGE_DIR, relative);
+        const specifiers = extractModuleSpecifiers(
+          filename,
+          readFileSync(filename, "utf8"),
+        );
+        for (const specifier of specifiers) {
+          if (!specifier.startsWith(".")) {
+            expect(specifier, relative).not.toBe(`${PACKAGE_NAME}/${facade}`);
+            continue;
+          }
+          const target = path.resolve(path.dirname(filename), specifier);
+          expect(target.replace(/\.ts$/, ""), relative).not.toBe(
+            path.join(PACKAGE_DIR, "src", facade),
+          );
+        }
+      }
+    }
+  });
+
   it("has no stale unimported exports outside the public entry allowlist", () => {
     const staleExports = Object.keys(packageExports)
       .filter(

@@ -10,553 +10,32 @@
  * compare-and-set on a version, so it holds across Worker isolates.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { onWorkers, randomId, vault } from "@poppy-lab/pap-client";
-import type { Connection, Operation, Run } from "./runtime";
+import { randomId } from "@poppy-lab/pap-client";
 import {
   companyName,
   connectionAt,
   connectionForState,
-  from,
   newConnection,
   originOf,
 } from "./connections";
+import { memoryBackend, storage as backend, type Backend } from "./run-backend";
+import { planLostLockMerge } from "./run-operation-merge";
+import { DEMO_KEY, kept, readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
 import { activeAgentRuntime } from "./runtime-snapshot";
+import type { Connection, Run } from "./runtime";
 
-export type Versioned<T = unknown> = { value: T; version: number };
-/**
- * Where the conversations and everything beside them are kept, in buckets
- * (a visitor, an account) of keyed values. Every store keeps the same
- * contract, which `backend-contract.ts` checks against each of them:
- *
- * - A value is kept as it was when it was written, and each read or
- *   listing hands out a copy of its own: what a request changes in what it
- *   holds is never stored until it is written, however the store keeps it.
- * - A value's version counts its writes, from 1. A write names the version
- *   it replaces (null: none), and writes nothing when that isn't the one
- *   stored; a value removed and written again starts over at 1.
- * - A write or a removal that fails throws, and changes nothing: the value
- *   and its version stay as they were, so a request told it wasn't saved
- *   finds the conversation as it was last stored.
- *
- * Counters (`count`) are kept apart from the values, and aren't versioned.
- */
-export interface Backend {
-  get(visitor: string, key: string): Promise<Versioned | undefined>;
-  /**
-   * Writes only if the stored version is `expected` (null: absent).
-   * `expires` says the value is worth nothing after then (a ceremony's
-   * challenge, a link code), so a store may drop it from that time
-   * instead of keeping it as long as its bucket.
-   */
-  put(
-    visitor: string,
-    key: string,
-    value: unknown,
-    expected: number | null,
-    expires?: number,
-  ): Promise<boolean>;
-  remove(visitor: string, key: string): Promise<void>;
-  list(visitor: string, prefix: string): Promise<Array<[string, Versioned]>>;
-  /** Fixed-window counter: returns the count including this hit. */
-  count(visitor: string, key: string, windowMs: number): Promise<number>;
-}
-
-type Entry = {
-  value: unknown;
-  version: number;
-  expires?: number;
-  /** TEST ONLY: the value is a test's own object (`seed`). */
-  seeded?: true;
-};
-const MEMORY_SWEEP_MS = 60_000;
-type Tree = Record<string, unknown>;
-const isTree = (x: unknown): x is Tree =>
-  !!x &&
-  typeof x === "object" &&
-  (Array.isArray(x) || Object.getPrototypeOf(x) === Object.prototype);
-/**
- * TEST ONLY: makes `target` hold what `source` holds, keeping each object
- * and list in it that is still there, so what a test holds of a seeded
- * value (a connection, its proposals) reads as stored.
- */
-function copyInto(target: unknown, source: unknown) {
-  if (!isTree(target) || !isTree(source)) return;
-  for (const key of Object.keys(target))
-    if (!Object.hasOwn(source, key)) delete target[key];
-  for (const [key, value] of Object.entries(source)) {
-    const had = target[key];
-    if (
-      isTree(had) &&
-      isTree(value) &&
-      Array.isArray(had) === Array.isArray(value)
-    )
-      copyInto(had, value);
-    else target[key] = value;
-  }
-  if (Array.isArray(target) && Array.isArray(source))
-    target.length = source.length;
-}
-/**
- * In-process backend. It keeps a copy of each value written and hands out
- * copies, as a store outside the process does (`Backend`). `persist` is
- * called after each change, with the bucket and key changed; when it
- * throws, the change is undone and the write throws with it. `seeds` is
- * for tests only: it adds `seed` (`seedRun`).
- */
-export function memoryBackend(
-  options: {
-    persist?: (bucket: string, key: string) => void;
-    seeds?: boolean;
-  } = {},
-) {
-  const { persist } = options;
-  const data = new Map<string, Map<string, Entry>>();
-  const counters = new Map<string, { n: number; until: number }>();
-  const expiringBuckets = new Set<string>();
-  let nextExpiry = Infinity,
-    lastEntrySweep = -Infinity,
-    nextCounterExpiry = Infinity,
-    lastCounterSweep = -Infinity;
-  const bucket = (visitor: string) => {
-    let b = data.get(visitor);
-    if (!b) data.set(visitor, (b = new Map()));
-    return b;
-  };
-  const drop = (visitor: string, b: Map<string, Entry>, key: string) => {
-    b.delete(key);
-    if (!b.size) {
-      data.delete(visitor);
-      expiringBuckets.delete(visitor);
-    }
-  };
-  const live = (visitor: string, key: string, now: number) => {
-    const b = data.get(visitor);
-    const entry = b?.get(key);
-    if (!entry) return undefined;
-    if (entry.expires !== undefined && entry.expires <= now) {
-      drop(visitor, b!, key);
-      return undefined;
-    }
-    return entry;
-  };
-  const sweepEntries = (now: number) => {
-    if (now < nextExpiry) return;
-    if (now >= lastEntrySweep && now - lastEntrySweep < MEMORY_SWEEP_MS) return;
-    let earliest = Infinity;
-    for (const visitor of expiringBuckets) {
-      const b = data.get(visitor);
-      if (!b) {
-        expiringBuckets.delete(visitor);
-        continue;
-      }
-      let hasExpiring = false;
-      for (const [k, entry] of b) {
-        if (entry.expires === undefined) continue;
-        if (entry.expires <= now) b.delete(k);
-        else {
-          hasExpiring = true;
-          if (entry.expires < earliest) earliest = entry.expires;
-        }
-      }
-      if (!b.size) data.delete(visitor);
-      if (!b.size || !hasExpiring) expiringBuckets.delete(visitor);
-    }
-    nextExpiry = earliest;
-    lastEntrySweep = now;
-  };
-  const sweepCounters = (now: number) => {
-    if (now < nextCounterExpiry) return;
-    if (now >= lastCounterSweep && now - lastCounterSweep < MEMORY_SWEEP_MS)
-      return;
-    let earliest = Infinity;
-    for (const [k, v] of counters) {
-      if (v.until <= now) counters.delete(k);
-      else if (v.until < earliest) earliest = v.until;
-    }
-    nextCounterExpiry = earliest;
-    lastCounterSweep = now;
-  };
-  const sweepAll = (now: number) => {
-    sweepEntries(now);
-    sweepCounters(now);
-  };
-  /**
-   * Makes a change, then keeps it: when `persist` fails, the entry is put
-   * back as it was, and the failure goes to the writer.
-   */
-  const commit = (visitor: string, key: string, change: () => void) => {
-    const before = data.get(visitor)?.get(key);
-    change();
-    try {
-      persist?.(visitor, key);
-    } catch (error) {
-      if (before) {
-        bucket(visitor).set(key, before);
-        if (before.expires !== undefined) expiringBuckets.add(visitor);
-      } else {
-        const b = data.get(visitor);
-        if (b) drop(visitor, b, key);
-      }
-      throw error;
-    }
-  };
-  const copy = (entry: Entry): Versioned => ({
-    value: structuredClone(entry.value),
-    version: entry.version,
-  });
-  /**
-   * TEST ONLY (`seeds`): keeps a test's own object as the value, at
-   * version 1. The test's changes to it are stored as it makes them, and
-   * each write is copied into it, so the test reads what was stored. Reads
-   * still hand out copies (`seedRun`).
-   */
-  const seed = (visitor: string, key: string, value: object) => {
-    bucket(visitor).set(key, { value, version: 1, seeded: true });
-  };
-  const backend: Backend & {
-    data: typeof data;
-    seed?: typeof seed;
-  } = {
-    data,
-    ...(options.seeds ? { seed } : {}),
-    async get(visitor, key) {
-      const now = Date.now();
-      sweepAll(now);
-      const entry = live(visitor, key, now);
-      return entry ? copy(entry) : undefined;
-    },
-    async put(visitor, key, value, expected, expires) {
-      const now = Date.now();
-      sweepAll(now);
-      const current = live(visitor, key, now);
-      if ((current?.version ?? null) !== expected) return false;
-      if (expires !== undefined && expires <= now) {
-        commit(visitor, key, () => {
-          const b = data.get(visitor);
-          if (b) drop(visitor, b, key);
-        });
-        return true;
-      }
-      // Copied before anything changes: a value that can't be copied
-      // isn't stored at all.
-      const kept = structuredClone(value);
-      if (current?.seeded && expires === undefined) {
-        // A test's own object (`seed`): it takes what is written, in
-        // place, so the test reads what was stored.
-        const was = structuredClone(current.value);
-        copyInto(current.value, kept);
-        current.version++;
-        try {
-          persist?.(visitor, key);
-        } catch (error) {
-          copyInto(current.value, was);
-          current.version--;
-          throw error;
-        }
-        return true;
-      }
-      commit(visitor, key, () =>
-        bucket(visitor).set(key, {
-          value: kept,
-          version: (current?.version ?? 0) + 1,
-          ...(expires !== undefined ? { expires } : {}),
-        }),
-      );
-      if (expires !== undefined) {
-        expiringBuckets.add(visitor);
-        if (expires < nextExpiry) nextExpiry = expires;
-      }
-      return true;
-    },
-    async remove(visitor, key) {
-      sweepAll(Date.now());
-      commit(visitor, key, () => {
-        const b = data.get(visitor);
-        if (b) drop(visitor, b, key);
-      });
-    },
-    async list(visitor, prefix) {
-      const now = Date.now();
-      sweepAll(now);
-      const b = data.get(visitor);
-      if (!b) return [];
-      const out: Array<[string, Versioned]> = [];
-      for (const [k, entry] of b) {
-        if (entry.expires !== undefined && entry.expires <= now) {
-          b.delete(k);
-          continue;
-        }
-        if (k.startsWith(prefix)) out.push([k, copy(entry)]);
-      }
-      if (!b.size) {
-        data.delete(visitor);
-        expiringBuckets.delete(visitor);
-      }
-      return out;
-    },
-    async count(visitor, key, windowMs) {
-      const id = `${visitor}\n${key}`,
-        now = Date.now();
-      sweepAll(now);
-      let c = counters.get(id);
-      if (!c || c.until <= now) {
-        const until = now + windowMs;
-        counters.set(id, (c = { n: 0, until }));
-        if (until < nextCounterExpiry) nextCounterExpiry = until;
-      }
-      return ++c.n;
-    },
-  };
-  return backend;
-}
-
-/**
- * The members a run kept for its one Company when a run was one object,
- * before a conversation held a connection for each Company.
- */
-const ONE_COMPANY = [
-  "url",
-  "user",
-  "sessionId",
-  "sessionKey",
-  "agentApprovals",
-  "tasks",
-  "reported",
-  "services",
-  "resourceTokens",
-  "apiBase",
-  "dpop",
-  "token",
-  "tokenType",
-  "tokenExpires",
-  "accountToken",
-  "consentVersion",
-  "accountUnavailable",
-  "scopes",
-  "fdx",
-  "fdxConsent",
-  "espi",
-  "espiResourceUri",
-  "espiAuthorizationUri",
-  "company",
-  "auth",
-  "operations",
-  "conversation",
-  "publicHistory",
-] as const satisfies ReadonlyArray<keyof Connection>;
-
-/**
- * A stored conversation as this code works with it. One stored before a
- * conversation held connections is a single object with its one Company's
- * Session, sign-in and proposals among its own members: it is read as a
- * conversation with one connection, and saved that way the next time it
- * is written. An ended one is never written again, and is read like this
- * for as long as it is kept.
- */
-export function readRun(stored: unknown): Run | undefined {
-  if (!stored || typeof stored !== "object") return undefined;
-  if (Array.isArray((stored as Run).connections)) return stored as Run;
-  const flat = stored as Record<string, unknown>;
-  if (typeof flat.url !== "string") return undefined;
-  const conversation: Record<string, unknown> = {};
-  const connection: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(flat))
-    ((ONE_COMPANY as readonly string[]).includes(key)
-      ? connection
-      : conversation)[key] = value;
-  // The User ID for the Company comes from these two (`userFor`).
-  for (const key of ["visitor", "epoch"])
-    if (flat[key] !== undefined) connection[key] = flat[key];
-  // Everything it kept came from its one Company, and says so from now on.
-  const tag = from({ url: flat.url });
-  const tagged = (list: unknown) =>
-    Array.isArray(list)
-      ? list.map((entry: object) => ({ ...entry, ...tag }))
-      : undefined;
-  for (const [holder, key] of [
-    [conversation, "history"],
-    [conversation, "transcript"],
-    [conversation, "log"],
-    [connection, "publicHistory"],
-  ] as const) {
-    const list = tagged(holder[key]);
-    if (list) holder[key] = list;
-  }
-  return { ...conversation, connections: [connection] } as Run;
-}
-
-/** A conversation still worth keeping: running, or ended and readable. */
-const kept = (run: Run, now = Date.now()) =>
-  run.archived ? (run.keepUntil ?? 0) > now : run.expires > now;
-type Row = [bucket: string, key: string, value: unknown];
-/**
- * What of an account's bucket outlives a Node process: the account with
- * its passkeys, and the sessions that haven't ended. A ceremony or a link
- * code under way doesn't, nor does a count of open streams.
- */
-function lastingOfAccount(key: string, value: unknown, now: number) {
-  if (key === "account") return value;
-  if (!key.startsWith("session:")) return undefined;
-  const session = value as { expires: number; until: number };
-  return session.expires > now && session.until > now ? value : undefined;
-}
-/**
- * The rows a Node process keeps in its encrypted snapshot: the agent
- * accounts and their devices' sessions, the channels' users and links,
- * each visitor's demo epoch and standing instructions, and the
- * conversations still kept, without a sign-in under way.
- */
-export function snapshotRows(
-  data: Map<string, Map<string, Entry>>,
-  now = Date.now(),
-) {
-  const rows: Row[] = [];
-  for (const [bucket, entries] of data)
-    for (const [key, entry] of entries) {
-      if (entry.expires !== undefined && entry.expires <= now) continue;
-      if (bucket.startsWith("account:")) {
-        const value = lastingOfAccount(key, entry.value, now);
-        if (value !== undefined) rows.push([bucket, key, value]);
-        continue;
-      }
-      if (bucket.startsWith("channel:")) {
-        if (key.startsWith("user:")) rows.push([bucket, key, entry.value]);
-        continue;
-      }
-      if (
-        key === DEMO ||
-        key.startsWith(INSTRUCTION) ||
-        key.startsWith(AGENT_APPROVALS)
-      )
-        rows.push([bucket, key, entry.value]);
-      const run = key.startsWith("run:") ? readRun(entry.value) : undefined;
-      // A sign-in under way doesn't outlive the process.
-      if (run && kept(run, now))
-        rows.push([
-          bucket,
-          key,
-          {
-            ...run,
-            busy: false,
-            connections: run.connections.map((c) => ({
-              ...c,
-              auth: undefined,
-            })),
-          },
-        ]);
-    }
-  return rows;
-}
-/** The rows of a snapshot still worth restoring, as they are restored. */
-export function restoredRows(rows: Row[], now = Date.now()) {
-  const restored: Row[] = [];
-  for (const [bucket, key, value] of rows) {
-    if (bucket.startsWith("account:")) {
-      const kept = lastingOfAccount(key, value, now);
-      if (kept !== undefined) restored.push([bucket, key, kept]);
-      continue;
-    }
-    if (bucket.startsWith("channel:")) {
-      if (key.startsWith("user:")) restored.push([bucket, key, value]);
-      continue;
-    }
-    if (key.startsWith(INSTRUCTION)) {
-      restored.push([bucket, key, value]);
-      continue;
-    }
-    // The hour's agent approvals, while any of them still counts.
-    if (key.startsWith(AGENT_APPROVALS)) {
-      if (
-        Array.isArray(value) &&
-        value.some(
-          (a: { at?: unknown }) =>
-            typeof a?.at === "number" && a.at > now - 3_600_000,
-        )
-      )
-        restored.push([bucket, key, value]);
-      continue;
-    }
-    // Runs from 0.2 used Session Tokens: never restore them.
-    const run = key === DEMO ? undefined : readRun(value);
-    const restore =
-      key === DEMO
-        ? value
-        : run?.protocol === "1.0" && kept(run, now)
-          ? { ...run, busy: false }
-          : undefined;
-    if (restore) restored.push([bucket, key, restore]);
-  }
-  return restored;
-}
-/** Whether a bucket's key is one `snapshotRows` can keep at all. */
-const snapshotted = (bucket: string, key: string) =>
-  bucket.startsWith("account:")
-    ? key === "account" || key.startsWith("session:")
-    : bucket.startsWith("channel:")
-      ? key.startsWith("user:")
-      : key === DEMO ||
-        key.startsWith("run:") ||
-        key.startsWith(INSTRUCTION) ||
-        key.startsWith(AGENT_APPROVALS);
-/**
- * Node: memory plus an encrypted snapshot (`snapshotRows`), so the
- * accounts, the channels' links and the conversations still kept outlive
- * a restart. A change the snapshot couldn't be saved with is undone.
- */
-export function nodeBackend(
-  storage: { value: Row[]; save(): void } = vault<Row[]>(
-    "visitor-runs",
-    () => [],
-  ),
-) {
-  const persist = (bucket: string, key: string) => {
-    // A change to what the snapshot never holds leaves it as it is.
-    if (!snapshotted(bucket, key)) return;
-    storage.value.splice(
-      0,
-      storage.value.length,
-      ...snapshotRows(backend.data),
-    );
-    storage.save();
-  };
-  const backend = memoryBackend({ persist });
-  for (const [bucket, key, value] of restoredRows(storage.value)) {
-    if (!backend.data.has(bucket)) backend.data.set(bucket, new Map());
-    backend.data.get(bucket)!.set(key, { value, version: 1 });
-  }
-  return backend;
-}
-
-const global = globalThis as typeof globalThis & {
-  poppyBackend?: Backend;
-};
-/** Replace the backend (tests, a channel with a store of its own). */
-export function configureBackend(backend: Backend) {
-  global.poppyBackend = backend;
-}
-function backend(): Backend {
-  const snapshot = activeAgentRuntime();
-  if (snapshot) {
-    if (snapshot.storage) return snapshot.storage;
-    if (onWorkers()) unconfigured();
-  }
-  return (global.poppyBackend ??=
-    // Tests never touch the developer's vault, whatever NODE_ENV they stub.
-    process.env.NODE_ENV === "test" || process.env.VITEST
-      ? memoryBackend({ seeds: true })
-      : onWorkers()
-        ? unconfigured()
-        : nodeBackend());
-}
-/** The store as configured: for what the core keeps beside conversations. */
-export const storage = () => backend();
-/** A Worker has no file system for the vault: its store has to be named. */
-function unconfigured(): never {
-  throw new Error(
-    "No storage for conversations: call configureAgentRuntime before handling requests.",
-  );
-}
+export {
+  configureBackend,
+  memoryBackend,
+  nodeBackend,
+  restoredRows,
+  snapshotRows,
+  storage,
+  type Backend,
+  type Versioned,
+} from "./run-backend";
+export { readRun } from "./run-record";
 
 // ---- Visitor cookie --------------------------------------------------------
 export const secureCookies = () => {
@@ -613,13 +92,7 @@ const RUN_MS = 1800000,
   BUSY_MS = 120000,
   /** An ended conversation stays readable this long, counted from its start. */
   KEEP_MS = 7 * 86400000,
-  MAX_CONVERSATIONS = 20,
-  /** The visitor's demo epoch (`resetDemo`). */
-  DEMO = "demo",
-  /** Each standing instruction (`standing-instruction-store.ts`). */
-  INSTRUCTION = "instruction:",
-  /** The hour's agent approvals at a Company (`standing-instruction-store.ts`). */
-  AGENT_APPROVALS = "agent-approvals:";
+  MAX_CONVERSATIONS = 20;
 export type Held = { id: string; run: Run; version: number };
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
@@ -840,11 +313,11 @@ export async function endedConversation(
 export async function resetDemo(visitor: string) {
   const b = backend();
   for (let attempt = 0; attempt < 3; attempt++) {
-    const current = await b.get(visitor, DEMO);
+    const current = await b.get(visitor, DEMO_KEY);
     if (
       await b.put(
         visitor,
-        DEMO,
+        DEMO_KEY,
         { epoch: randomId() },
         current?.version ?? null,
       )
@@ -905,7 +378,7 @@ async function unlockStored(visitor: string, held: Held) {
  * another request took the run), the newer copy wins, but this request's
  * operations are merged into it, each into its own Company's connection,
  * so a proposal the Company holds still gets its approval card and an
- * approval sent with an unknown outcome is never forgotten (`mergeOperations`).
+ * approval sent with an unknown outcome is never forgotten (`planLostLockMerge`).
  * Returns false when the lock was lost.
  *
  * A run too large to store (`RUN_LIMITS`), or one the store refuses, is
@@ -934,28 +407,18 @@ export async function releaseRun(visitor: string, held: Held) {
   console.error("run_lock_lost", held.id.slice(0, 6));
   // Another save can come between the read and the write: read and merge
   // again, a few times, then say so. The newer copy then stays as it is.
-  let reason = "conflict";
+  let reason: "conflict" | "too_large" | "failed" = "conflict";
   for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
     const current = await b.get(visitor, `run:${held.id}`);
     if (!current) return false;
-    const merged = (onlyUnknown: boolean) => {
-      const latest = readRun(structuredClone(current.value));
-      if (!latest) return undefined;
-      mergeOperations(latest, run, onlyUnknown);
-      latest.calls = Math.max(latest.calls, run.calls);
-      return latest;
-    };
-    let latest = merged(false);
-    if (!latest) return false;
-    // Too large with all of them: the approvals whose outcome isn't known
-    // still go in, as they must not be forgotten (§7).
-    if (bytesOf(latest) > RUN_LIMITS.bytes) latest = merged(true)!;
-    if (bytesOf(latest) > RUN_LIMITS.bytes) {
-      reason = "too_large";
+    const merge = planLostLockMerge(current.value, run);
+    if (merge.kind === "unreadable") return false;
+    if (merge.kind === "too_large") {
+      reason = merge.kind;
       break;
     }
     try {
-      if (await b.put(visitor, `run:${held.id}`, latest, current.version))
+      if (await b.put(visitor, `run:${held.id}`, merge.run, current.version))
         return false;
     } catch {
       reason = "failed";
@@ -968,92 +431,6 @@ export async function releaseRun(visitor: string, held: Held) {
 
 /** How many times a lost lock's operations are merged before giving up. */
 const MERGE_ATTEMPTS = 3;
-
-/**
- * Merges this request's operations into the newer copy of its run, each
- * into its own Company's connection, one operation ID at a time, keeping
- * the copy `keepsMine` says. `onlyUnknown` merges only this request's
- * approvals whose outcome isn't known, for a run too large with the rest.
- * The Companies whose accounts could be in an operation are those either
- * copy lists: a proposal keeps what it was first asked for under its ID
- * (`operation-store.ts`).
- */
-function mergeOperations(latest: Run, run: Run, onlyUnknown = false) {
-  for (const theirs of latest.connections) {
-    const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
-    if (!mine?.operations) continue;
-    const operations = { ...theirs.operations };
-    const taken: string[] = [];
-    for (const [id, op] of Object.entries(mine.operations)) {
-      if (onlyUnknown && op.state !== "uncertain") continue;
-      const other = operations[id];
-      if (other && !keepsMine(op, other)) continue;
-      operations[id] = op;
-      taken.push(id);
-    }
-    theirs.operations = operations;
-    const accounts = { ...theirs.operationAccounts };
-    for (const [id, listed] of Object.entries(mine.operationAccounts ?? {}))
-      if (!onlyUnknown || taken.includes(id))
-        accounts[id] = [...new Set([...(accounts[id] ?? []), ...listed])];
-    if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
-  }
-}
-
-/**
- * Of this request's copy of an operation and the newer run's, whether
- * this request's is kept (Operations v3 §7).
- *
- * The same revision: the one further along (`progress`), else the one
- * changed last, else the newer run's.
- *
- * Two revisions (a Company offers new terms under the same ID once the
- * earlier ones are proposed, declined or refused): an approval out with
- * an unknown outcome is never the one dropped. Otherwise the later
- * revision, the one the Company offered last (`offered`, when it came
- * here: not `changed`, which a late change to the earlier one moves, nor
- * `expires_at`, since a Company may hold later terms for less time). For
- * one stored before revisions were timed, the one that expires last. On
- * a tie, the one changed last. Both out with an unknown outcome: the later
- * revision, since the Company holds those terms now and answers a retry
- * of their approval, where a retry of the earlier one's is answered with
- * new terms and stays unknown. The User, checking with the Company before
- * it is settled, finds a change the earlier one made there too.
- */
-function keepsMine(mine: Operation, theirs: Operation) {
-  const changed = (mine.changed ?? 0) > (theirs.changed ?? 0);
-  if (mine.revision === theirs.revision)
-    return progress(mine) === progress(theirs)
-      ? changed
-      : progress(mine) > progress(theirs);
-  const unknown = (op: Operation) => op.state === "uncertain";
-  if (unknown(mine) !== unknown(theirs)) return unknown(mine);
-  // When each revision came; for one stored before revisions were timed,
-  // when it expires, the next best sign of which came last.
-  const timed = mine.offered !== undefined && theirs.offered !== undefined;
-  const came = (op: Operation) =>
-    (timed ? op.offered : Date.parse(op.expires_at)) || 0;
-  return came(mine) === came(theirs) ? changed : came(mine) > came(theirs);
-}
-
-/**
- * How far along one revision of an operation is, for a merge: the
- * Company's own outcome of its approval; then the User's word on one
- * whose outcome was unknown, which the Company's outcome overrides; then
- * an approval out with an unknown outcome, which must be found out about
- * (§7); then the rest (proposed, declined here, expired here), the
- * User's to decide on, with no approval out.
- */
-const progress = (op: Operation) =>
-  op.userSaid
-    ? 2
-    : op.state === "succeeded" ||
-        op.state === "refused" ||
-        op.state === "superseded"
-      ? 3
-      : op.state === "uncertain"
-        ? 1
-        : 0;
 
 /**
  * A new, locked run, connected to one Company, or to none yet when no
@@ -1095,7 +472,7 @@ async function storeNewRun(
 ): Promise<Held> {
   const b = backend();
   const epoch = (
-    (await b.get(visitor, DEMO))?.value as { epoch?: string } | undefined
+    (await b.get(visitor, DEMO_KEY))?.value as { epoch?: string } | undefined
   )?.epoch;
   const run: Run = {
     protocol: "1.0",

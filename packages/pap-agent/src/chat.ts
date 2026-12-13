@@ -1,15 +1,6 @@
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { companyProfile } from "@poppy-lab/pap-core";
-import { askModel, runModel } from "@poppy-lab/llm-adapters/server";
-import { agentName } from "./agent";
-import {
-  consentFor,
-  forgetNeed,
-  needOfError,
-  needTool,
-  signsIn,
-} from "./account-needs";
-import { accountNote } from "./account-permissions";
+import { askModel } from "@poppy-lab/llm-adapters/server";
+import { consentFor, forgetNeed, needOfError } from "./account-needs";
 import {
   answerStream,
   turnEvents,
@@ -17,14 +8,7 @@ import {
   type TurnStream,
 } from "./answer-stream";
 import { withoutTerms } from "./approval-question";
-import {
-  answerQuestion,
-  askAfter,
-  asksAfter,
-  heldFor,
-  readFirst,
-  withoutModel,
-} from "./chat-answers";
+import { answerQuestion, askAfter, asksAfter, readFirst } from "./chat-answers";
 import {
   answerWithState,
   askAboutBrought,
@@ -35,6 +19,8 @@ import { keepRequest } from "./chat-questions";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
+import { modelReply, type Read } from "./chat-company-model";
+import { modelUseFor } from "./chat-model-policy";
 import { demoGuided, demoKey, demoReply } from "./chat-demo";
 import { demoExampleAt } from "./demo-examples";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
@@ -42,29 +28,20 @@ import { severalTurn } from "./chat-several";
 import {
   answerLanguage,
   askedKind,
-  companyTools,
   dropRequest,
   messageKind,
-  readingOf,
   companiesNow,
   turnAddressed,
   turnState,
-  VOICE_STYLE_NOTE,
   type HeldTurn,
   type TurnScope,
 } from "./chat-turn";
-import {
-  accountTool,
-  companiesTool,
-  newCompaniesUse,
-  type CompaniesUse,
-} from "./companies-tool";
-import { answerLabel, answers, type Choice } from "./company-commands";
+import { newCompaniesUse, type CompaniesUse } from "./companies-tool";
+import { answerLabel, type Choice } from "./company-commands";
 import {
   companyRef,
   connectionAt,
   connectionNamed,
-  MAX_CONNECTIONS,
   newConnection,
   originOf,
 } from "./connections";
@@ -79,31 +56,20 @@ import {
   hintFor,
   isLanguage,
   languageHint,
-  languageNote,
   languageOf,
   type Language,
 } from "./language";
 import {
-  asksNothing,
   READING_ASK,
   readingInput,
   startReading,
   type Reading,
 } from "./message-reading";
-import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import { conversationEnded, overBudget } from "./limits";
-import {
-  operationsNote,
-  operationTermsTool,
-  waitingReminder,
-} from "./operation-note";
-import { noteOperationAccounts, ProposalsFull } from "./operation-store";
-import { outcomeTool } from "./outcome-tool";
-import { afterDeclines, declineTool } from "./decline-tool";
-import { forgetTool, keepForgotten, type Forgot } from "./forget-tool";
-import { calculateTool } from "./calculate-tool";
-import { amountCheck } from "./amount-check";
+import { noteOperationAccounts } from "./operation-store";
+import { afterDeclines } from "./decline-tool";
+import { keepForgotten, type Forgot } from "./forget-tool";
 import { offeredTools } from "./routing";
 import { notSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, type Held } from "./runs";
@@ -111,18 +77,11 @@ import {
   connect,
   directConversation,
   type Connection,
-  type Operation,
   type Run,
 } from "./runtime";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
-import {
-  boundHistory,
-  summaryView,
-  watched,
-  withMemory,
-  wouldSummarize,
-} from "./session-memory";
+import { boundHistory, summaryView, wouldSummarize } from "./session-memory";
 import { spokenText } from "./spoken";
 import { sentencesOf } from "./sentences";
 import { pointsAt, type Nameable } from "./company-names";
@@ -458,65 +417,17 @@ async function reply(
     const open = run.asking;
     delete run.asking;
     scope.before = before(run);
-    // A message that needs no model: one of demo mode's scripted examples,
-    // sent by its button (`withoutModel`). It runs as the demo does, and
-    // never waits for or mentions the browser check. Words the User types
-    // are always for the model, which reads them first.
-    const typedOnly = !direct && !pressed && withoutModel(request);
-    // The free model past its checks and limits, or demo mode with Iris's
-    // line about why, shown before the answer. Checked only after the
-    // conversation's cheap pre-flight guards and only when the request
-    // needs a model (never for Direct Conversations, buttons that don't
-    // continue to a model turn, or what `typedOnly` holds), so rejected
-    // and non-model requests don't burn a Turnstile token or free-model
-    // quota.
+    const modelUse = modelUseFor(request, run, open);
     let provider = request.provider;
     let modelConfig: HeldTurn["modelConfig"] = request.modelConfig;
     let freeRefused = false;
-    // A decision's button that goes on with a typed message held for it.
-    const heldDecision =
-      !!pressed &&
-      ("approve" in pressed || "decline" in pressed || "signout" in pressed) &&
-      !!heldFor(run, open);
-    const needsModel =
-      !direct &&
-      (pressed
-        ? ("company" in pressed && !!run.waiting) ||
-          ("together" in pressed && !!run.waiting) ||
-          // A decision that goes on with a typed message the question
-          // held (`heldFor`): the message is the model's to answer, past
-          // the free model's checks. Without them it waits unasked, and
-          // the decision itself is still made.
-          (("approve" in pressed ||
-            "decline" in pressed ||
-            "signout" in pressed) &&
-            !!heldFor(run, open)) ||
-          // The request that waited for a sign-in, asked now.
-          "resume" in pressed ||
-          // The request that waited for Iris to connect its Company.
-          ("connect" in pressed &&
-            !!open &&
-            "connect" in open &&
-            !!open.connect.asked &&
-            originOf({ url: pressed.connect }) ===
-              originOf({ url: open.connect.company })) ||
-          ("remove" in pressed &&
-            !!run.removing &&
-            answers(run.removing, pressed.remove) &&
-            !!run.removing.rest) ||
-          // A swap Iris asked about, with the rest of the message to ask
-          // once the Company is connected; not "Choose another" at a full
-          // conversation, which only asks which.
-          ("swap" in pressed &&
-            (pressed.swap.remove !== undefined ||
-              run.connections.length < MAX_CONNECTIONS) &&
-            !!run.removing?.connect &&
-            !!run.removing.rest &&
-            originOf({ url: run.removing.connect }) ===
-              originOf({ url: pressed.swap.connect }))
-        : !typedOnly);
-    if (provider === "free" && typedOnly) provider = "demo";
-    if (provider === "free" && needsModel) {
+    if (provider === "free" && modelUse === "scripted-example")
+      provider = "demo";
+    // Admission follows the cheap pre-flight guards and never charges an action-only turn.
+    if (
+      provider === "free" &&
+      (modelUse === "model" || modelUse === "decision-continuation")
+    ) {
       const admitted = await admitFreeTurn(
         caller,
         visitor,
@@ -531,7 +442,7 @@ async function reply(
         // A decision's button needs no model: it is made all the same, and
         // only the message that waited for it goes unasked, said so after
         // the decision (`notAskedFree`). Any other turn says why first.
-        if (heldDecision) freeRefused = true;
+        if (modelUse === "decision-continuation") freeRefused = true;
         else scope.did.before = admitted.notice;
       } else {
         free = admitted;
@@ -1170,230 +1081,6 @@ async function directReply(
 }
 
 /**
- * The model's turn with one Company: its tools, the conversation's last
- * turns and what the User has there. `raw` keeps what each tool it
- * called answered, in order, for "Data".
- */
-async function modelReply(
-  turn: HeldTurn,
-  connection: Connection,
-  tools: Record<string, ApiTool>,
-  caller: Caller,
-  /** What Iris's own tools did this turn, and the lines they kept. */
-  use: CompaniesUse,
-  /** The tool that connects or removes a Company, when the page can show it. */
-  connects: boolean,
-  /** A question of Iris's was open when the message came. */
-  questionOpen: boolean,
-): Promise<{
-  text: string;
-  raw: unknown;
-  read: Read;
-  forgot: Forgot;
-  /** The tools the model called, by name. */
-  called: ReadonlySet<string>;
-}> {
-  const { scope, conversation: run } = turn;
-  const called = new Set<string>();
-  const companyName = connection.company!.document.organization.name;
-  // The reading's language, for the note and the stream, before any word.
-  await readingOf(turn);
-  // A note, or a question about the conversation, asks nothing of a
-  // Company: no tool that reports to one, connects one or changes
-  // anything there is offered, only those that read (`companyTools`).
-  const asksOf = !asksNothing(turn.reading);
-  const companies = connects && asksOf ? use : undefined;
-  const available = companyTools(turn, tools);
-  scope.stage = "provider";
-  // Each tool's answer as the Company gave it, in the order the model
-  // called them, for "Data" as demo mode keeps its one answer. The model
-  // itself gets each one cut short.
-  const answered: Array<{ tool: string; output: unknown }> = [];
-  // A proposal with nowhere to keep it ends the turn with the agent's own
-  // words, whatever the model goes on to say (`ProposalsFull`).
-  const stop: { full?: ProposalsFull } = {};
-  const recorded = Object.fromEntries(
-    Object.entries(available).map(([name, tool]) => [
-      name,
-      {
-        ...tool,
-        execute: async (input?: Record<string, unknown>) => {
-          let output: unknown;
-          try {
-            output = await tool.execute(input);
-          } catch (error) {
-            if (error instanceof ProposalsFull) stop.full ??= error;
-            throw error;
-          }
-          answered.push({ tool: name, output });
-          return output;
-        },
-      },
-    ]),
-  );
-  // Iris's own line from before the model, said before its answer.
-  if (scope.did.before) turn.stream?.line(scope.did.before);
-  // The changes whose terms the model read with `operation_terms`.
-  const read: Read = [];
-  // Every amount the answer states has to come from what the turn holds.
-  const check = amountCheck(
-    run,
-    scope.trace,
-    [turn.message, turn.asked, turn.typed ?? ""],
-    turn.asked,
-  );
-  check.sources.push(scope.did.before ?? "");
-  // Whether the model said or did anything: a turn that did is never
-  // asked again (`withMemory`).
-  const ran = { any: false };
-  let wrote = false;
-  const stream = turn.stream;
-  // Each sentence checked for an amount with no source before it is sent.
-  // Once Iris offers a Company the model would have connected, the rest
-  // of its words wait for the answer: the offer may take their place, and
-  // a stream never says what the answer won't (`offerAlone`).
-  const checked = stream
-    ? check.streamed((s) => {
-        if (use.offer) return;
-        use.streamed = true;
-        stream.text(s);
-      })
-    : undefined;
-  const onText = checked
-    ? (piece: string) => {
-        wrote = true;
-        checked.push(piece);
-      }
-    : undefined;
-  // Whether the model forgot what came before, at the User's own word.
-  const forgot: Forgot = { done: false };
-  // The model is sent the conversation's newest turns, after the summary
-  // of the earlier ones (`session-memory.ts`), whichever Company each was
-  // with, so what it read with any Company's account can be in this
-  // answer and in the requests it makes: both are kept as holding those
-  // accounts, and Iris's own tools are made for the turns it is sent.
-  const text = await withMemory(
-    turn,
-    scope.trace,
-    (context) => {
-      scope.context = context;
-      const accounts = accountsIn(run, connection, context);
-      // The User's word on an approval whose outcome is unknown, which
-      // only they can give: offered while one is, and no question is open.
-      const outcome = questionOpen
-        ? undefined
-        : outcomeTool(turn, caller, use.lines, accounts);
-      // Terms that waited when the User wrote, which their words may no
-      // longer want: offered even when the agent's question about them
-      // was open, since words that answered it never reach a model.
-      const decline = declineTool(
-        turn,
-        connection,
-        caller,
-        use.lines,
-        accounts,
-      );
-      // The Company's own words for the changes asked for here, as a
-      // tool's result, marked as Company content: never in the system
-      // context.
-      const terms = operationTermsTool([connection], accounts, (told) =>
-        read.push(...told),
-      );
-      // What waits for the User, said again next to their message.
-      const waiting = waitingReminder([connection]);
-      // "Forget what we said", in the User's own words only.
-      const forget = forgetTool(turn, forgot);
-      // Whether the User is signed in here, and with what: Company
-      // content may say what a request needs, never what the User has.
-      // Then what became of the changes asked for here, as stored: the
-      // model is never left to work out whether one was done. Last, the
-      // language the agent's own lines are in.
-      const told = [
-        accountNote(companyName, {
-          signedIn: !!connection.accountToken,
-          lost: !!connection.accountUnavailable,
-          granted: connection.scopes ?? "",
-          profile: companyProfile(connection.company!),
-        }),
-        operationsNote([connection], Date.now(), !!terms),
-        turn.voice ? VOICE_STYLE_NOTE : undefined,
-        languageNote(turn.reading?.language),
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      check.sources.push(
-        told,
-        waiting ?? "",
-        ...context.map(({ content }) => content),
-      );
-      return runModel(
-        modelProvider(turn.provider),
-        // The roles and the words, without the Company each turn was with.
-        [
-          ...context.map(({ role, content }) => ({ role, content })),
-          ...(waiting ? [{ role: "user" as const, content: waiting }] : []),
-          { role: "user", content: turn.asked },
-        ],
-        // Iris's own tools, last, so no Company's tool takes their names.
-        // What they answer is Iris's, not the Company's, and isn't under
-        // "Data".
-        check.tools(
-          watched(
-            named(called, {
-              ...recorded,
-              ...(companies
-                ? { connect_company: companiesTool(turn, companies) }
-                : {}),
-              // A sign-in, a sign-out or a permission the User asks for,
-              // which Iris only ever asks them about.
-              ...(connects ? { ask_account: accountTool(turn, use) } : {}),
-              ...(outcome ? { record_outcome: outcome } : {}),
-              ...(decline ? { decline_proposal: decline } : {}),
-              ...(terms ? { operation_terms: terms } : {}),
-              ...(forget ? { forget_earlier: forget } : {}),
-              // Arithmetic on amounts, exact: never the model's own.
-              calculate: calculateTool(),
-              // What only the User can give at this Company, asked by Iris.
-              ...(signsIn(connection)
-                ? { ask_user_for_access: needTool(connection) }
-                : {}),
-            }),
-            ran,
-          ),
-        ),
-        {
-          ...turn.modelConfig,
-          name: agentName(),
-          onText,
-          // No answer from the model, even asked again: what was done here.
-          unanswered: () =>
-            noAnswer(
-              languageOf(run),
-              answered.map((a) => ({ ...a, company: companyName })),
-            ),
-          // An amount with no source: asked once more, with `calculate`.
-          recheck: (answer) => check.recheck(answer),
-          context: told,
-        },
-      );
-    },
-    () => !ran.any && !wrote,
-  ).catch((error: unknown) => {
-    throw stop.full ?? error;
-  });
-  if (stop.full) throw stop.full;
-  // The answer's last sentence, which nothing after it ended.
-  checked?.end();
-  return {
-    text: check.final(text, languageOf(run)),
-    raw: answered.length ? answered : undefined,
-    read,
-    forgot,
-    called,
-  };
-}
-
-/**
  * The sentences of the model's words that are about the Company offered:
  * those that say its name, as the catalog gives it (in full, or by the
  * words it begins with). A word for its kind ("restaurant") or one word of
@@ -1439,25 +1126,3 @@ function withoutOffer(written: string, company: Nameable) {
     .trim();
   return kept || written;
 }
-
-/** The tools, each noting its name in `called` when the model calls it. */
-function named<T extends { execute: (...args: never[]) => unknown }>(
-  called: Set<string>,
-  tools: Record<string, T>,
-): Record<string, T> {
-  return Object.fromEntries(
-    Object.entries(tools).map(([name, tool]) => [
-      name,
-      {
-        ...tool,
-        execute: (...args: never[]) => {
-          called.add(name);
-          return tool.execute(...args);
-        },
-      },
-    ]),
-  );
-}
-
-/** The changes whose terms a model read this turn (`operationTermsTool`). */
-type Read = Array<{ connection: Connection; op: Operation }>;
