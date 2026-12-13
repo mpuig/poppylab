@@ -19,12 +19,12 @@ const AIRPORT_INDEX = new Map<string, number>(
   airports.map((a, idx) => [a.code, idx]),
 );
 
-const ROUTE_OFFSETS: Record<string, string> = {
-  PAU: "-04:00",
-  CDB: "-04:00",
-  NTH: "-03:00",
-  SMR: "-05:00",
-  ALD: "-06:00",
+const UTC_OFFSET_HOURS: Record<string, number> = {
+  PAU: -4,
+  CDB: -4,
+  NTH: -3,
+  SMR: -5,
+  ALD: -6,
 };
 
 const GATES = ["A04", "A11", "B06", "B14", "C08", "C15", "D07", "D12", "E05"];
@@ -33,10 +33,9 @@ const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DYN_ID_RE =
   /^flt_dyn_([A-Z]{3})_([A-Z]{3})_(\d{4})(\d{2})(\d{2})_([12])$/;
 
-/** True when `date` is a real YYYY-MM-DD within [today - 1d, today + 400d] or in 2027. */
-export function isBookableDate(date: string): boolean {
+function parseScheduleDate(date: string): Date | undefined {
   const match = DATE_RE.exec(date);
-  if (!match) return false;
+  if (!match) return undefined;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -46,9 +45,16 @@ export function isBookableDate(date: string): boolean {
     parsed.getUTCMonth() !== month - 1 ||
     parsed.getUTCDate() !== day
   ) {
-    return false;
+    return undefined;
   }
-  if (year === 2027) return true;
+  return parsed;
+}
+
+/** True when `date` is a real YYYY-MM-DD within [today - 1d, today + 400d] or in 2027. */
+export function isBookableDate(date: string): boolean {
+  const parsed = parseScheduleDate(date);
+  if (!parsed) return false;
+  if (parsed.getUTCFullYear() === 2027) return true;
   const now = Date.now();
   const minMs = now - 24 * 60 * 60 * 1000;
   const maxMs = now + 400 * 24 * 60 * 60 * 1000;
@@ -60,28 +66,8 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function addMinutes(
-  date: string,
-  hour: number,
-  minute: number,
-  durationMins: number,
-): { date: string; hour: number; minute: number } {
-  const match = DATE_RE.exec(date)!;
-  const start = new Date(
-    Date.UTC(
-      Number(match[1]),
-      Number(match[2]) - 1,
-      Number(match[3]),
-      hour,
-      minute,
-    ),
-  );
-  const end = new Date(start.getTime() + durationMins * 60_000);
-  return {
-    date: `${end.getUTCFullYear()}-${pad2(end.getUTCMonth() + 1)}-${pad2(end.getUTCDate())}`,
-    hour: end.getUTCHours(),
-    minute: end.getUTCMinutes(),
-  };
+function offsetSuffix(hours: number): string {
+  return `${hours < 0 ? "-" : "+"}${pad2(Math.abs(hours))}:00`;
 }
 
 function buildDynamicFlight(
@@ -94,28 +80,27 @@ function buildDynamicFlight(
   if (!AIRPORT_CODES.has(origin) || !AIRPORT_CODES.has(destination)) {
     return undefined;
   }
-  if (!isBookableDate(date)) return undefined;
+  const parsed = parseScheduleDate(date);
+  if (!parsed) return undefined;
 
   const oi = AIRPORT_INDEX.get(origin) ?? 0;
   const di = AIRPORT_INDEX.get(destination) ?? 1;
   const routeHash = oi * 7 + di * 3;
+  const ymd = date.replaceAll("-", "");
+  const dow = parsed.getUTCDay();
 
-  const match = DATE_RE.exec(date)!;
-  const ymd = `${match[1]}${match[2]}${match[3]}`;
-  const dow = new Date(
-    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
-  ).getUTCDay();
-
-  // Realistic duration between 1h55m and 3h35m depending on airport pair
+  // Elapsed minutes, independent of the airports' local offsets.
   const dist = Math.abs(oi - di);
   const durationMins = 115 + dist * 28 + ((oi + di) % 3) * 10;
 
   const depHour = slot === 1 ? 8 + (routeHash % 3) : 16 + (routeHash % 3);
   const depMin = slot === 1 ? (routeHash % 4) * 15 : ((routeHash + 2) % 4) * 15;
-  const arr = addMinutes(date, depHour, depMin, durationMins);
-
-  const origOffset = ROUTE_OFFSETS[origin] ?? "-04:00";
-  const destOffset = ROUTE_OFFSETS[destination] ?? "-04:00";
+  const origOffset = UTC_OFFSET_HOURS[origin] ?? -4;
+  const destOffset = UTC_OFFSET_HOURS[destination] ?? -4;
+  const departure = `${date}T${pad2(depHour)}:${pad2(depMin)}:00${offsetSuffix(origOffset)}`;
+  const arrivalUtc = Date.parse(departure) + durationMins * 60_000;
+  const arrivalLocal = new Date(arrivalUtc + destOffset * 3_600_000);
+  const arrival = `${arrivalLocal.toISOString().slice(0, -5)}${offsetSuffix(destOffset)}`;
 
   // Realistic day-of-week pricing (Tue/Wed cheapest, Fri/Sun pricier)
   const dowMultiplier =
@@ -132,8 +117,8 @@ function buildDynamicFlight(
     number: `NA ${flightNum}`,
     origin,
     destination,
-    departure: `${date}T${pad2(depHour)}:${pad2(depMin)}:00${origOffset}`,
-    arrival: `${arr.date}T${pad2(arr.hour)}:${pad2(arr.minute)}:00${destOffset}`,
+    departure,
+    arrival,
     aircraft: dist >= 3 ? "Northwind Aster 330" : "Northwind Aster 321",
     status: "scheduled",
     gate,
@@ -148,12 +133,13 @@ export function dynamicFlightsFor(
   destination: string,
   date: string,
 ): ScheduleFlight[] {
+  if (!isBookableDate(date)) return [];
   const first = buildDynamicFlight(origin, destination, date, 1);
   const second = buildDynamicFlight(origin, destination, date, 2);
   return [first, second].filter((f): f is ScheduleFlight => f !== undefined);
 }
 
-/** Resolves either a seeded flight or a self-describing dynamic flight ID. */
+/** Resolves seeded and dynamic IDs independently of the current booking window. */
 export function resolveFlight(id: string): ScheduleFlight | undefined {
   const seeded = flightSchedule.find((f) => f.id === id);
   if (seeded) return seeded;
@@ -164,6 +150,42 @@ export function resolveFlight(id: string): ScheduleFlight | undefined {
   const date = `${match[3]}-${match[4]}-${match[5]}`;
   const slot = match[6] === "2" ? 2 : 1;
   return buildDynamicFlight(origin, destination, date, slot);
+}
+
+/** Resolves a flight eligible as the target of a new booking or flight change. */
+export function resolveBookableFlight(id: string): ScheduleFlight | undefined {
+  const flight = resolveFlight(id);
+  if (
+    flight &&
+    DYN_ID_RE.test(id) &&
+    !isBookableDate(flight.departure.slice(0, 10))
+  ) {
+    return undefined;
+  }
+  return flight;
+}
+
+/** Finds seeded flights and generated flights in the public schedule window. */
+export function resolveFlightByNumber(
+  number: string,
+  date: string,
+): ScheduleFlight | undefined {
+  const normalized = number.toLowerCase();
+  const seeded = flightSchedule.find(
+    (flight) =>
+      flight.number.toLowerCase() === normalized &&
+      flight.departure.slice(0, 10) === date,
+  );
+  if (seeded) return seeded;
+  for (const origin of AIRPORT_CODES) {
+    for (const destination of AIRPORT_CODES) {
+      const flight = dynamicFlightsFor(origin, destination, date).find(
+        (candidate) => candidate.number.toLowerCase() === normalized,
+      );
+      if (flight) return flight;
+    }
+  }
+  return undefined;
 }
 
 /** Lists candidate dates in a YYYY-MM month (or next 30 days if omitted). */
