@@ -64,6 +64,7 @@ export {
   discoverUcpService,
   ucpTools,
   UCP_EXTENSION,
+  type UcpFailure,
   type UcpServiceDiscovery,
 } from "./ucp.ts";
 import { proof, assertion } from "./session.ts";
@@ -203,6 +204,133 @@ async function pinnedRequest(
     dispatcher: agent,
   } as Parameters<typeof pinnedFetch>[1])) as unknown as Response;
   return { response, close: () => agent.destroy() };
+}
+
+/** Why `publicFetch` refused: a name for a log, as an error's `name`. */
+function refusal(name: string, message: string) {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}
+
+/** The guards' own refusals, named for a log; any other error as it is. */
+const REFUSALS: Array<[RegExp, string]> = [
+  [/^Private, loopback/, "BlockedDestination"],
+  [/requires HTTPS$/, "NotHttps"],
+  [/^URLs with credentials/, "UrlCredentials"],
+];
+function named(error: unknown) {
+  if (error instanceof Error && error.name === "Error")
+    for (const [pattern, name] of REFUSALS)
+      if (pattern.test(error.message)) error.name = name;
+  return error;
+}
+
+/**
+ * A `fetch` for a URL a Company named that is no Poppy endpoint (a UCP
+ * profile or its MCP endpoint): HTTPS only, no credentials in the URL, and
+ * no private, loopback or link-local destination, by its name and, on Node,
+ * by its DNS answers, which are pinned to the connection. A redirect is
+ * followed only after the same checks, for a GET or HEAD, or a 307 or 308
+ * whose body is text or none; credentials in headers stay with the first
+ * origin. The body is read whole, at most `maxBytes` (MAX_DOCUMENT_BYTES
+ * unless given); `sseDone` may end an event stream early, once it holds
+ * what the caller waits for. A refusal's `name` says why.
+ */
+export async function publicFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  options: { maxBytes?: number; sseDone?: (text: string) => boolean } = {},
+): Promise<Response> {
+  // A Request's own method, headers and body are not read here.
+  if (typeof input !== "string" && !(input instanceof URL))
+    throw new TypeError("publicFetch takes a URL, not a Request");
+  const maxBytes = options.maxBytes ?? MAX_DOCUMENT_BYTES;
+  const signal = init.signal ?? AbortSignal.timeout(15000);
+  const method = (init.method ?? "GET").toUpperCase();
+  const resendable = init.body == null || typeof init.body === "string";
+  const first = new URL(input);
+  let currentUrl = first;
+  let headers = new Headers(init.headers);
+  for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
+    const workers = onWorkers();
+    let addresses: Array<{ address: string; family: number }> = [];
+    try {
+      if (workers) assertPublicHttpsHost(currentUrl);
+      else addresses = await assertPublicHttps(currentUrl, [], signal);
+    } catch (error) {
+      throw named(error);
+    }
+    const request = { ...init, headers, redirect: "manual" as const, signal };
+    let close = async () => {};
+    try {
+      const response = workers
+        ? await fetch(currentUrl, request)
+        : await pinnedRequest(currentUrl, request, addresses).then((r) => {
+            close = r.close;
+            return r.response;
+          });
+      const location = response.headers.get("location");
+      if (
+        location &&
+        response.status >= 300 &&
+        response.status < 400 &&
+        (method === "GET" ||
+          method === "HEAD" ||
+          ([307, 308].includes(response.status) && resendable))
+      ) {
+        await response.body?.cancel();
+        currentUrl = new URL(location, currentUrl);
+        if (currentUrl.origin !== first.origin) {
+          headers = new Headers(headers);
+          for (const name of ["authorization", "cookie", "proxy-authorization"])
+            headers.delete(name);
+        }
+        continue;
+      }
+      // `Response` takes no other status; no server should send one.
+      if (response.status < 200 || response.status > 599) {
+        await response.body?.cancel();
+        throw refusal("BadStatus", "Unsupported response status");
+      }
+      const sse =
+        options.sseDone &&
+        response.headers
+          .get("content-type")
+          ?.split(";")[0]
+          ?.trim()
+          .toLowerCase() === "text/event-stream";
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const reader = response.body?.getReader();
+      if (reader)
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > maxBytes)
+              throw refusal("TooLarge", "Document is too large");
+            chunks.push(value);
+            // A stream a server keeps open ends here, with what it sent.
+            if (sse && options.sseDone!(Buffer.concat(chunks).toString("utf8")))
+              break;
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+      // 204, 205 and 304 take no body.
+      return new Response(
+        size && ![204, 205, 304].includes(response.status)
+          ? Buffer.concat(chunks)
+          : null,
+        { status: response.status, headers: response.headers },
+      );
+    } finally {
+      await close();
+    }
+  }
+  throw refusal("TooManyRedirects", "Too many redirects");
 }
 
 async function fetchJsonSafely(

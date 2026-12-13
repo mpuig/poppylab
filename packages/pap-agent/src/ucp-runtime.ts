@@ -4,10 +4,17 @@ import {
   ucpTools,
   UCP_EXTENSION,
   type ApiTool,
+  type UcpFailure,
 } from "@poppy-lab/pap-client";
 import type { Connection } from "./run-types";
 
 const DEFAULT_UCP_AGENT_PROFILE = "https://poppylab.dev/.well-known/ucp";
+
+/**
+ * Operator log: the store's origin, the tool, the status and an error code
+ * or class; never a URL's path or query, a body or an error's message.
+ */
+const report = (failure: UcpFailure) => console.error(failure);
 
 /**
  * Resolves and connects the `ucp` v1 extension for a Company (e.g. Shopify or
@@ -22,8 +29,12 @@ export async function ucpConnect(
   const profileUrl = discoverUcpProfileUrl(document, origin);
   if (!profileUrl) return null;
 
-  const service = await discoverUcpService(profileUrl, fetch, (line) =>
-    trace.push(line),
+  // No `fetch` of its own: the client's checks each destination (SSRF).
+  const service = await discoverUcpService(
+    profileUrl,
+    undefined,
+    (line) => trace.push(line),
+    report,
   );
   if (!service) {
     return null;
@@ -39,6 +50,7 @@ export async function ucpConnect(
     service,
     agentProfileUrl,
     trace: (line) => trace.push(line),
+    report,
   });
   trace.push(
     `Extension ${UCP_EXTENSION} v1 · UCP ${service.version} MCP at ${service.mcpEndpoint} · ${Object.keys(tools).length} tools`,

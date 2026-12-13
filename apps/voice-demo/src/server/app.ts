@@ -998,20 +998,41 @@ export function createApp(options: AppOptions = {}): Hono {
 
     const probeUrl =
       typeof payload.probe_url === "string" ? payload.probe_url.trim() : "";
+    const mode = probeUrl ? "probe" : "search";
+    // Operator log: the mode and a status or error class; never the
+    // directory's URL, the query or an error's message.
+    const logDirectoryError = (detail: { status?: number; error?: string }) =>
+      console.warn({ event: "voice_directory_error", mode, ...detail });
+    const directoryFailed = () =>
+      c.json(
+        { code: "directory_error", error: "Poppy Directory request failed." },
+        502,
+      );
 
     try {
       if (probeUrl) {
         const res = await fetchFn(`${directoryBase}/v1/probe`, {
           method: "POST",
+          redirect: "error",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ url: probeUrl }),
-          signal: c.req.raw.signal,
+          // A live probe waits on the probed site, so longer than a search.
+          signal: AbortSignal.any([
+            c.req.raw.signal,
+            AbortSignal.timeout(10000),
+          ]),
         });
         const data = (await res.json().catch(() => ({}))) as Record<
           string,
           unknown
         >;
-        return c.json({ mode: "probe", ...data }, res.ok ? 200 : 422);
+        if (res.ok) return c.json({ mode: "probe", ...data });
+        // Only these are a verdict on the probed site. Any other status
+        // (the directory refusing or failing) is the directory's own.
+        if ([400, 404, 422].includes(res.status))
+          return c.json({ mode: "probe", ...data }, 422);
+        logDirectoryError({ status: res.status });
+        return directoryFailed();
       }
 
       const res = await fetchFn(`${directoryBase}/v1/discover`, {
@@ -1041,27 +1062,22 @@ export function createApp(options: AppOptions = {}): Hono {
         unknown
       >;
       if (!res.ok) {
-        console.warn(
-          JSON.stringify({
-            event: "voice_directory_error",
-            status: res.status,
-          }),
-        );
-        return c.json(
-          { code: "directory_error", error: "Poppy Directory request failed." },
-          502,
-        );
+        logDirectoryError({ status: res.status });
+        return directoryFailed();
       }
       return c.json({ mode: "search", ...data });
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Poppy Directory is not reachable.";
+      // A visitor who left is no failure of the directory's.
+      if (!c.req.raw.signal.aborted)
+        logDirectoryError({
+          error: err instanceof Error ? err.name : "Error",
+        });
+      // The same words for every failure: the directory's address and the
+      // runtime's error text stay in the log, not in the browser.
       return c.json(
         {
           code: "directory_unreachable",
-          error: `Could not reach Poppy Directory at ${directoryBase}: ${message}`,
+          error: "Poppy Directory is not reachable.",
         },
         502,
       );
