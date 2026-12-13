@@ -7,6 +7,7 @@ export type AppSettings = {
   target: string;
   realtimeVoice: string;
   useJev: boolean;
+  jevTurnEnd: boolean;
   jevApiKey: string;
   modelProvider: ModelProvider;
   modelApiKey: string;
@@ -100,7 +101,20 @@ export function SettingsDrawer({
               />
               <span>Enable Jev (calibrated guardrail for voice approvals)</span>
             </label>
-            {draft.useJev && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.jevTurnEnd}
+                onChange={(e) =>
+                  setDraft({ ...draft, jevTurnEnd: e.target.checked })
+                }
+              />
+              <span>
+                Experimental: Jev semantic turn end (restart voice after
+                changing)
+              </span>
+            </label>
+            {(draft.useJev || draft.jevTurnEnd) && (
               <div className="field-group">
                 <label className="field-label" htmlFor="set-jev-key">
                   TypeSafe AI (Jev) API key

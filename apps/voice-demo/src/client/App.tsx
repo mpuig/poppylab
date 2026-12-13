@@ -48,7 +48,25 @@ import {
   PoppyApiError,
   PoppyExternalClient,
 } from "./lib/poppy-client.ts";
-import { RealtimeWebRtcController } from "./lib/realtime-voice.ts";
+import {
+  RealtimeWebRtcController,
+  type VoiceToolContext,
+} from "./lib/realtime-voice.ts";
+import { checkJev } from "./lib/jev.ts";
+import {
+  canAutoContinue,
+  canSendConversationMessage,
+  explicitApprovalPhrase,
+  hasPendingProposal,
+  pendingVoiceProposal,
+  proposalKey,
+  voiceDecisionProblem,
+} from "./lib/voice-approval.ts";
+
+const REVIEW_PENDING =
+  "Review the pending proposal on its card. To change its terms, decline it first, then ask again.";
+const TAP_TO_DECIDE =
+  "Voice could not verify this decision. Review the exact terms and use the proposal card to decide.";
 
 const SETTINGS_STORAGE_KEY = "poppy_voice_settings_v1";
 const KEYS_STORAGE_KEY = "poppy_voice_keys_v1";
@@ -71,6 +89,7 @@ function loadInitialSettings(): AppSettings {
     target: "http://localhost:3000",
     realtimeVoice: "marin",
     useJev: false,
+    jevTurnEnd: false,
     jevApiKey: "",
     modelProvider: "openai-compatible",
     modelApiKey: "",
@@ -83,6 +102,7 @@ function loadInitialSettings(): AppSettings {
     const merged = { ...defaults, ...parsed };
     if (!merged.realtimeVoice) merged.realtimeVoice = "marin";
     if (typeof merged.useJev !== "boolean") merged.useJev = false;
+    if (typeof merged.jevTurnEnd !== "boolean") merged.jevTurnEnd = false;
     if (merged.rememberKeys) {
       const rawKeys = localStorage.getItem(KEYS_STORAGE_KEY);
       if (rawKeys) {
@@ -136,9 +156,8 @@ export function App(): React.JSX.Element {
   const [companiesCatalog, setCompaniesCatalog] = useState<OfferedCompany[]>(
     [],
   );
-  const [conversation, setConversation] = useState<ConversationState | null>(
-    null,
-  );
+  const [conversation, setConversationState] =
+    useState<ConversationState | null>(null);
   const [pendingItems, setPendingItems] = useState<PendingItem[]>([]);
   const [refreshingPending, setRefreshingPending] = useState(false);
   const [receipts, setReceipts] = useState<ActionReceipt[]>(loadSavedReceipts);
@@ -181,11 +200,8 @@ export function App(): React.JSX.Element {
   }
 
   const realtimeRef = useRef<RealtimeWebRtcController | null>(null);
-  const serverConfigRef = useRef(serverConfig);
-  serverConfigRef.current = serverConfig;
   const pendingTraceRef = useRef<ToolTraceStep[]>([]);
   const poppyQueueRef = useRef<Promise<unknown>>(Promise.resolve());
-  const lastUserUtteranceRef = useRef("");
 
   /**
    * Serializes Poppy /api/v1 mutations/turns (pi steering/follow-up style) so
@@ -200,7 +216,20 @@ export function App(): React.JSX.Element {
     return next;
   }, []);
   const conversationRef = useRef<ConversationState | null>(null);
-  conversationRef.current = conversation;
+  const setConversation = useCallback(
+    (
+      value:
+        | ConversationState
+        | null
+        | ((previous: ConversationState | null) => ConversationState | null),
+    ) => {
+      const next =
+        typeof value === "function" ? value(conversationRef.current) : value;
+      conversationRef.current = next;
+      setConversationState(next);
+    },
+    [],
+  );
   const pendingItemsRef = useRef<PendingItem[]>([]);
   pendingItemsRef.current = pendingItems;
   const receiptsRef = useRef<ActionReceipt[]>([]);
@@ -373,20 +402,24 @@ export function App(): React.JSX.Element {
     refreshPendingInbox,
   ]);
 
-  const handleOpenPendingConversation = useCallback(async (convId: string) => {
-    if (!clientRef.current) return;
-    if (conversationRef.current?.id === convId) return;
-    setErrorBanner(null);
-    try {
-      const conv = await clientRef.current.getConversation(convId);
-      setConversation(conv);
-      setRealtimeMessages([]);
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "Could not load conversation.",
-      );
-    }
-  }, []);
+  const handleOpenPendingConversation = useCallback(
+    async (convId: string) => {
+      if (!clientRef.current) return;
+      if (conversationRef.current?.id === convId) return;
+      realtimeRef.current?.invalidateTurn();
+      setErrorBanner(null);
+      try {
+        const conv = await clientRef.current.getConversation(convId);
+        setConversation(conv);
+        setRealtimeMessages([]);
+      } catch (err) {
+        setErrorBanner(
+          err instanceof Error ? err.message : "Could not load conversation.",
+        );
+      }
+    },
+    [setConversation],
+  );
 
   // Load offered companies when signed in or language/target changes
   useEffect(() => {
@@ -430,24 +463,28 @@ export function App(): React.JSX.Element {
     (settings.modelProvider === "openai-compatible" &&
       settings.modelApiKey.trim().length > 0);
 
-  const startFreshConversation = useCallback(async (companyUrl?: string) => {
-    if (!clientRef.current) return;
-    setErrorBanner(null);
-    setPendingSignIn(null);
-    setStreamingText("");
-    setRealtimeMessages([]);
-    setLiveTrace([]);
-    pendingTraceRef.current = [];
-    try {
-      const conv = await clientRef.current.startConversation(companyUrl);
-      setDirectoryOrigins([]);
-      setConversation(conv);
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : "Could not start conversation.",
-      );
-    }
-  }, []);
+  const startFreshConversation = useCallback(
+    async (companyUrl?: string) => {
+      if (!clientRef.current) return;
+      realtimeRef.current?.invalidateTurn();
+      setErrorBanner(null);
+      setPendingSignIn(null);
+      setStreamingText("");
+      setRealtimeMessages([]);
+      setLiveTrace([]);
+      pendingTraceRef.current = [];
+      try {
+        const conv = await clientRef.current.startConversation(companyUrl);
+        setDirectoryOrigins([]);
+        setConversation(conv);
+      } catch (err) {
+        setErrorBanner(
+          err instanceof Error ? err.message : "Could not start conversation.",
+        );
+      }
+    },
+    [setConversation],
+  );
 
   // Auto-start first conversation after sign-in
   useEffect(() => {
@@ -457,7 +494,7 @@ export function App(): React.JSX.Element {
   }, [account, conversation, startFreshConversation]);
 
   const runAnswerChoice = useCallback(
-    async (convId: string, answer: Answer) => {
+    async (convId: string, answer: Answer, automatic = false) => {
       if (!clientRef.current) return;
       setTurnBusy(true);
       setErrorBanner(null);
@@ -465,22 +502,33 @@ export function App(): React.JSX.Element {
 
       try {
         const model = buildModelChoice();
-        const result = await clientRef.current.answerChoiceStream(
-          convId,
-          {
-            answer,
-            ...(model ? { model } : {}),
-            language: languageRef.current,
-          },
-          (ev) => {
-            if (ev.type === "message.delta") {
-              setStreamingText((prev) => prev + ev.text);
-            }
-          },
-        );
+        const client = clientRef.current;
+        const result = await enqueuePoppy(async () => {
+          if (
+            conversationRef.current?.id !== convId ||
+            (automatic &&
+              !canAutoContinue(conversationRef.current, convId, answer))
+          )
+            return;
+          const result = await client.answerChoiceStream(
+            convId,
+            {
+              answer,
+              ...(model ? { model } : {}),
+              language: languageRef.current,
+            },
+            (ev) => {
+              if (ev.type === "message.delta") {
+                setStreamingText((prev) => prev + ev.text);
+              }
+            },
+          );
+          markTurnMessages(result.messages);
+          setConversation(result.state);
+          return result;
+        });
         setStreamingText("");
-        markTurnMessages(result.messages);
-        setConversation(result.state);
+        if (!result) return;
 
         if (result.signIn) {
           setPendingSignIn(result.signIn);
@@ -490,7 +538,7 @@ export function App(): React.JSX.Element {
 
         const lastMsg = result.messages[result.messages.length - 1];
         if (lastMsg?.goOn) {
-          void runAnswerChoice(result.conversation, lastMsg.goOn);
+          void runAnswerChoice(result.conversation, lastMsg.goOn, true);
         }
       } catch (err) {
         setStreamingText("");
@@ -505,7 +553,7 @@ export function App(): React.JSX.Element {
         setTurnBusy(false);
       }
     },
-    [buildModelChoice, markTurnMessages],
+    [buildModelChoice, enqueuePoppy, markTurnMessages, setConversation],
   );
 
   // Subscribe to background conversation SSE events
@@ -515,6 +563,7 @@ export function App(): React.JSX.Element {
     const unsubscribe = clientRef.current.subscribeConversationEvents(
       convId,
       (ev) => {
+        if (conversationRef.current?.id !== convId) return;
         setConversation((prev) => applyAgentEvent(prev, ev));
         if (ev.type === "signin.completed" || ev.type === "signin.failed") {
           setPendingSignIn(null);
@@ -524,21 +573,33 @@ export function App(): React.JSX.Element {
             );
           }
         }
-        if (ev.type === "message") {
+        if (
+          ev.type === "message" &&
+          !hasPendingProposal(conversationRef.current)
+        ) {
           const fromOwnTurn = wasRecentTurnMessage(ev.message);
           if (!fromOwnTurn && ev.message.goOn) {
-            void runAnswerChoice(convId, ev.message.goOn);
+            void runAnswerChoice(convId, ev.message.goOn, true);
           }
         }
       },
       () => {
+        realtimeRef.current?.stop();
+        realtimeRef.current = null;
+        setVoiceActive(false);
         setAccount(null);
         setConversation(null);
         setAuthError("Session ended. Please sign in again.");
       },
     );
     return unsubscribe;
-  }, [account, conversation?.id, runAnswerChoice, wasRecentTurnMessage]);
+  }, [
+    account,
+    conversation?.id,
+    runAnswerChoice,
+    setConversation,
+    wasRecentTurnMessage,
+  ]);
 
   const handleSendText = useCallback(
     async (text: string) => {
@@ -565,23 +626,31 @@ export function App(): React.JSX.Element {
 
       try {
         const model = buildModelChoice();
-        const result = await clientRef.current.sendMessageStream(
-          activeConv.id,
-          {
-            text: clean,
-            ...(model ? { model } : {}),
-            language: languageRef.current,
-          },
-          (ev) => {
-            if (ev.type === "message.delta") {
-              setStreamingText((prev) => prev + ev.text);
-            }
-          },
-        );
+        const client = clientRef.current;
+        const result = await enqueuePoppy(async () => {
+          if (
+            !canSendConversationMessage(conversationRef.current, activeConv.id)
+          )
+            throw new Error(REVIEW_PENDING);
+          const result = await client.sendMessageStream(
+            activeConv.id,
+            {
+              text: clean,
+              ...(model ? { model } : {}),
+              language: languageRef.current,
+            },
+            (ev) => {
+              if (ev.type === "message.delta") {
+                setStreamingText((prev) => prev + ev.text);
+              }
+            },
+          );
 
+          markTurnMessages(result.messages);
+          setConversation(result.state);
+          return result;
+        });
         setStreamingText("");
-        markTurnMessages(result.messages);
-        setConversation(result.state);
 
         if (result.signIn) {
           setPendingSignIn(result.signIn);
@@ -591,7 +660,7 @@ export function App(): React.JSX.Element {
 
         const lastMsg = result.messages[result.messages.length - 1];
         if (lastMsg?.goOn) {
-          void runAnswerChoice(result.conversation, lastMsg.goOn);
+          void runAnswerChoice(result.conversation, lastMsg.goOn, true);
         }
       } catch (err) {
         setStreamingText("");
@@ -606,7 +675,14 @@ export function App(): React.JSX.Element {
         setTurnBusy(false);
       }
     },
-    [buildModelChoice, conversation, markTurnMessages, runAnswerChoice],
+    [
+      buildModelChoice,
+      conversation,
+      enqueuePoppy,
+      markTurnMessages,
+      runAnswerChoice,
+      setConversation,
+    ],
   );
 
   sendTextRef.current = handleSendText;
@@ -615,6 +691,7 @@ export function App(): React.JSX.Element {
     async (
       name: string,
       args: Record<string, unknown>,
+      context: VoiceToolContext,
     ): Promise<Record<string, unknown>> => {
       const startedAt = performance.now();
       const stepId = `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -721,6 +798,11 @@ export function App(): React.JSX.Element {
         return output;
       };
 
+      if (!context.current())
+        return finishStep("error", {
+          ok: false,
+          error: "Voice turn was interrupted.",
+        });
       const client = clientRef.current;
       if (!client) {
         return finishStep("error", {
@@ -729,11 +811,30 @@ export function App(): React.JSX.Element {
         });
       }
 
+      const requireTap = () => {
+        setErrorBanner(TAP_TO_DECIDE);
+        return finishStep("error", {
+          ok: false,
+          requires_tap: true,
+          message: TAP_TO_DECIDE,
+        });
+      };
+      if (
+        name === "ask_poppy_agent" &&
+        hasPendingProposal(conversationRef.current)
+      ) {
+        return finishStep("error", {
+          ok: false,
+          requires_tap: true,
+          message: REVIEW_PENDING,
+        });
+      }
+      if (name === "decide_proposal" && !conversationRef.current)
+        return requireTap();
       let activeConv = conversationRef.current;
       if (!activeConv) {
         activeConv = await client.startConversation();
         setConversation(activeConv);
-        conversationRef.current = activeConv;
       }
 
       if (name === "ask_poppy_agent") {
@@ -767,8 +868,9 @@ export function App(): React.JSX.Element {
             );
             if (offered) {
               activeConv = await client.startConversation(offered.url);
+              if (!context.current())
+                throw new Error("Voice turn was interrupted.");
               setConversation(activeConv);
-              conversationRef.current = activeConv;
               companyOrigin = offered.url;
             }
           }
@@ -778,6 +880,10 @@ export function App(): React.JSX.Element {
         const convId = activeConv.id;
         try {
           const result = await enqueuePoppy(async () => {
+            if (!context.current() || conversationRef.current?.id !== convId)
+              throw new Error("Voice turn was interrupted.");
+            if (!canSendConversationMessage(conversationRef.current, convId))
+              throw new Error(REVIEW_PENDING);
             const model = buildModelChoice();
             let turnRes = await client.sendMessageStream(
               convId,
@@ -803,7 +909,13 @@ export function App(): React.JSX.Element {
                   "resume" in lastMsg.choices[0]!.answer)
                   ? lastMsg.choices[0]!.answer
                   : undefined);
-              if (!autoAnswer) break;
+              if (
+                !autoAnswer ||
+                !context.current() ||
+                !canAutoContinue(turnRes.state, convId, autoAnswer) ||
+                !canAutoContinue(conversationRef.current, convId, autoAnswer)
+              )
+                break;
               updateStepProgress("Continuing automatically…");
               turnRes = await client.answerChoiceStream(
                 turnRes.conversation,
@@ -819,12 +931,10 @@ export function App(): React.JSX.Element {
                 },
               );
             }
+            markTurnMessages(turnRes.messages);
+            setConversation(turnRes.state);
             return turnRes;
           });
-
-          markTurnMessages(result.messages);
-          setConversation(result.state);
-          conversationRef.current = result.state;
 
           if (result.signIn) {
             setPendingSignIn(result.signIn);
@@ -885,70 +995,54 @@ export function App(): React.JSX.Element {
         if (!decision) {
           return finishStep("error", { ok: false, error: "Invalid decision." });
         }
-        const pending = activeConv.proposals.find(
-          (p) => p.state === "proposed",
-        );
-        if (!pending) {
-          return finishStep("error", {
-            ok: false,
-            error: "No pending proposal to decide.",
-          });
-        }
+        const pending = pendingVoiceProposal(activeConv);
         if (
-          decision === "approve" &&
-          settingsRef.current.useJev &&
-          (serverConfigRef.current.hasServerJevKey ||
-            settingsRef.current.jevApiKey.trim().length > 0)
-        ) {
-          try {
-            const jevKey = settingsRef.current.jevApiKey.trim();
-            const checkRes = await fetch("/api/jev/verify-approval", {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                ...(jevKey ? { "x-typesafe-api-key": jevKey } : {}),
-              },
-              body: JSON.stringify({
-                userText: lastUserUtteranceRef.current,
-                proposalSummary: pending.spoken,
-              }),
-            });
-            if (checkRes.ok) {
-              const verdict = (await checkRes.json()) as {
-                enabled?: boolean;
-                approved?: boolean;
-                probability?: number;
-              };
-              if (verdict.enabled && !verdict.approved) {
-                return finishStep("error", {
-                  ok: false,
-                  needs_confirmation: true,
-                  probability: verdict.probability,
-                  message:
-                    "The user's spoken confirmation wasn't explicit enough yet. Ask them clearly to confirm approval.",
-                });
-              }
-            }
-          } catch {
-            // Fail open only if Jev endpoint is unreachable
-          }
-        }
-        setTurnBusy(true);
+          !pending ||
+          !context.proposalKey ||
+          proposalKey(activeConv) !== context.proposalKey
+        )
+          return requireTap();
         const convId = activeConv.id;
+        const settingsAtCheck = settingsRef.current;
+        const current = () =>
+          context.current() &&
+          context.transcriptFresh() &&
+          proposalKey(conversationRef.current) === context.proposalKey &&
+          Date.parse(pending.expiresAt) > Date.now() &&
+          settingsRef.current.useJev === settingsAtCheck.useJev &&
+          settingsRef.current.jevApiKey === settingsAtCheck.jevApiKey;
+        setTurnBusy(true);
         try {
-          const res = await enqueuePoppy(() =>
-            client.decideProposal(convId, pending.id, {
+          return await enqueuePoppy(async () => {
+            const problem = await voiceDecisionProblem({
+              proposal: pending,
+              decision,
+              text: context.takeTranscript(),
+              current,
+              useJev: settingsAtCheck.useJev,
+              jevKey: settingsAtCheck.jevApiKey,
+            });
+            if (problem === "tap" || !current()) return requireTap();
+            if (problem === "explicit")
+              return finishStep("error", {
+                ok: false,
+                needs_confirmation: true,
+                message:
+                  decision === "approve"
+                    ? `Ask the user to say “${explicitApprovalPhrase(pending, languageRef.current)}” or use the proposal card.`
+                    : "Ask the user to say ‘decline this proposal’ or ‘rechazo esta propuesta’, or use the proposal card.",
+              });
+            const res = await client.decideProposal(convId, pending.id, {
               company: pending.company.origin,
               revision: pending.revision,
               decision,
-            }),
-          );
-          setConversation(res.state);
-          conversationRef.current = res.state;
-          return finishStep("done", {
-            ok: true,
-            state: res.proposal.state,
-            result: res.proposal.result ?? res.proposal.spoken,
+            });
+            setConversation(res.state);
+            return finishStep("done", {
+              ok: true,
+              state: res.proposal.state,
+              result: res.proposal.result ?? res.proposal.spoken,
+            });
           });
         } catch (err) {
           return finishStep("error", {
@@ -1166,7 +1260,6 @@ export function App(): React.JSX.Element {
           if (offered) {
             const connected = await client.startConversation(offered.url);
             setConversation(connected);
-            conversationRef.current = connected;
             activeConv = connected;
             targetCompany = connected.companies[0];
           }
@@ -1198,7 +1291,7 @@ export function App(): React.JSX.Element {
 
       return finishStep("error", { ok: false, error: `Unknown tool: ${name}` });
     },
-    [buildModelChoice, enqueuePoppy, markTurnMessages],
+    [buildModelChoice, enqueuePoppy, markTurnMessages, setConversation],
   );
 
   const handleToggleVoice = useCallback(async () => {
@@ -1231,13 +1324,34 @@ export function App(): React.JSX.Element {
           : "",
       getLanguage: () => languageRef.current,
       getVoice: () => settingsRef.current.realtimeVoice || "marin",
+      jevTurnEnd: settingsRef.current.jevTurnEnd,
+      checkTurnEnd: async (text, signal) => {
+        const result = await checkJev(
+          "turn-end",
+          settingsRef.current.jevApiKey,
+          {
+            text,
+            language: languageRef.current,
+          },
+          signal,
+        );
+        return result?.enabled === true &&
+          typeof result.complete === "number" &&
+          Number.isFinite(result.complete) &&
+          result.complete >= 0 &&
+          result.complete <= 1
+          ? result.complete
+          : undefined;
+      },
+      getProposalKey: () => proposalKey(conversationRef.current),
       onLevel: (rms) => setMicLevel(rms),
-      onUserSpeaking: (isCap) => setCapturing(isCap),
+      onUserSpeaking: (isCap) => {
+        setCapturing(isCap);
+        if (isCap) setStreamingText("");
+      },
       onAssistantSpeaking: (isSpk) => setSpeaking(isSpk),
       onUserPartialTranscript: (text) => setPartialTranscript(text),
       onUserTranscript: (text) => {
-        lastUserUtteranceRef.current = text;
-        setPartialTranscript("");
         setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
       },
       onAssistantDelta: (delta) => setStreamingText((prev) => prev + delta),
@@ -1371,17 +1485,24 @@ export function App(): React.JSX.Element {
     setTurnBusy(true);
     setErrorBanner(null);
     try {
-      const res = await clientRef.current.decideProposal(
-        conversation.id,
-        proposal.id,
-        {
-          company: proposal.company.origin,
-          revision: proposal.revision,
-          decision,
-          ...(outcome ? { outcome } : {}),
-        },
-      );
-      setConversation(res.state);
+      realtimeRef.current?.invalidateTurn();
+      const client = clientRef.current;
+      const res = await enqueuePoppy(async () => {
+        if (conversationRef.current?.id !== conversation.id)
+          throw new Error(REVIEW_PENDING);
+        const result = await client.decideProposal(
+          conversation.id,
+          proposal.id,
+          {
+            company: proposal.company.origin,
+            revision: proposal.revision,
+            decision,
+            ...(outcome ? { outcome } : {}),
+          },
+        );
+        setConversation(result.state);
+        return result;
+      });
       if (realtimeRef.current) {
         realtimeRef.current.notifyEvent(
           `The user clicked ${decision} on the ${proposal.company.name} proposal. Result: ${res.proposal.result ?? res.proposal.state}. Inform the user briefly.`,
