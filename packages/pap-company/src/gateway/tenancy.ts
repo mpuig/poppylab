@@ -227,6 +227,13 @@ export function createTenancy<
     ctx.tenantsTouched.set(request, { key, tenant: entry.tenant });
     return entry;
   }
+  function removeTenant(request: Request, key: string) {
+    delete state.tenants[key];
+    apps.delete(key);
+    const removed = ctx.tenantsRemoved.get(request);
+    if (removed) removed.push(key);
+    else ctx.tenantsRemoved.set(request, [key]);
+  }
   function tenantApp(key: string, request: Request) {
     const now = Date.now();
     let tenant = state.tenants[key];
@@ -236,9 +243,7 @@ export function createTenancy<
       key !== SHARED_TENANT &&
       now - tenant.used > idleMs
     ) {
-      delete state.tenants[key];
-      apps.delete(key);
-      ctx.removed.push(key);
+      removeTenant(request, key);
       tenant = undefined;
     }
     if (!tenant) {
@@ -254,11 +259,8 @@ export function createTenancy<
           const order = pool.sort(
             (a, b) => state.tenants[a]!.used - state.tenants[b]!.used,
           );
-          for (const k of order.slice(0, pool.length - cap + 1)) {
-            delete state.tenants[k];
-            apps.delete(k);
-            ctx.removed.push(k);
-          }
+          for (const k of order.slice(0, pool.length - cap + 1))
+            removeTenant(request, k);
         }
       }
       tenant = state.tenants[key] = {
@@ -295,10 +297,7 @@ export function createTenancy<
       const target: WebSessionsView = to.business;
       Object.assign((target.webSessions ??= {}), logins);
     }
-    delete state.tenants[own];
-    apps.delete(own);
-    ctx.removed.push(own);
-    ctx.markDirty(request);
+    removeTenant(request, own);
   }
   function mountDispatch(app: Hono) {
     app.all("*", async (c) => {
@@ -358,10 +357,8 @@ export function createTenancy<
         !Object.keys(entry.tenant.operations).length &&
         !Object.keys(entry.tenant.business.webSessions ?? {}).length
       ) {
-        delete state.tenants[own];
-        apps.delete(own);
         // An overlapping request may already have saved this tenant.
-        ctx.removed.push(own);
+        removeTenant(c.req.raw, own);
         ctx.tenantsTouched.delete(c.req.raw);
       }
       if (!cookie) return response;

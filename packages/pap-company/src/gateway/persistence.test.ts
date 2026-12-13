@@ -300,12 +300,11 @@ it("does not save a replacement tenant on behalf of an older request", async () 
   expect((await queued).status).toBe(200);
   expect((await replacement).status).toBe(204);
   expect(store.changes.slice(2)).toEqual([
-    { tenants: [], removed: [browserKey] },
-    { tenants: [browserKey], removed: [] },
+    { tenants: [browserKey], removed: [browserKey] },
   ]);
   expect(store.saved.tenants[browserKey]!.used).toBe(Date.now());
   await request("GET");
-  expect(store.saves).toBe(4);
+  expect(store.saves).toBe(3);
 });
 
 it("fails a checkpoint without saving queued writes, and retries it after restart", async () => {
