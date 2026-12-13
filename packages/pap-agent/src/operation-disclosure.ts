@@ -1,5 +1,5 @@
 import { connectionAt, originOf } from "./connections";
-import { operationAccounts } from "./operation-store";
+import { accountWordsWithheld, operationAccounts } from "./operation-store";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 
 /** Direct operations have state metadata but no terms or model-operated controls. */
@@ -14,6 +14,7 @@ function accountAvailable(connection: Connection | undefined) {
 export function outcomeAllowed(connection: Connection, op: Operation) {
   return (
     outsideDirectConversation(op) &&
+    !accountWordsWithheld(op) &&
     op.state !== "superseded" &&
     accountAvailable(connection) &&
     !!connection.companyAccount &&
@@ -48,7 +49,12 @@ export function wordsAllowed(
 /** Replace a direct result (including a refusal reason) before it can enter history. */
 export function outcomeHistoryTurn(
   connection: Connection,
-  op: Partial<Pick<Operation, "direct" | "account">>,
+  op: Partial<
+    Pick<
+      Operation,
+      "direct" | "account" | "accountWords" | "state" | "userSaid"
+    >
+  >,
   outcome: "performed" | "declined",
   content: string,
 ): Turn | undefined {
@@ -60,8 +66,10 @@ export function outcomeHistoryTurn(
         ? `(An operation proposed in the user's direct conversation with ${company} was approved and performed.)`
         : `(The Company declined an operation proposed in the user's direct conversation with ${company}. Nothing was performed.)`;
   } else if (
-    op.account !== undefined &&
-    (!accountAvailable(connection) || op.account !== connection.companyAccount)
+    accountWordsWithheld(op) ||
+    (op.account !== undefined &&
+      (!accountAvailable(connection) ||
+        op.account !== connection.companyAccount))
   ) {
     return undefined;
   }

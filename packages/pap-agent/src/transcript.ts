@@ -619,7 +619,12 @@ function withdrawProposals(run: Run, connection: Connection) {
     for (const id of Object.keys(other.operationAccounts)) {
       if (!operationAccounts(other, id).includes(origin)) continue;
       const op = other.operations?.[id];
-      if (op?.state === "uncertain") continue;
+      if (op?.state === "uncertain") {
+        // Keep the exact approval for reconciliation, not permission to
+        // describe its terms or eventual Company result to a model.
+        op.accountWords = "withheld";
+        continue;
+      }
       if (op) {
         if (op.state === "proposed") waited++;
         else ended++;
@@ -1075,7 +1080,8 @@ export function settleQuestion(
 export function recordOutcome(
   run: Run,
   connection: Connection,
-  op: Partial<Pick<Operation, "direct" | "operation_id" | "account">>,
+  op: Parameters<typeof outcomeHistoryTurn>[1] &
+    Partial<Pick<Operation, "operation_id">>,
   outcome: "performed" | "declined",
   content: string,
 ) {

@@ -11,16 +11,28 @@ vi.mock("./runtime", async (original) => ({
 }));
 
 import { accountAction } from "./account";
+import type { HeldTurn } from "./chat-turn";
+import { addConnection } from "./connections";
 import { discovered } from "./company-fixture";
+import { readingInput } from "./message-reading";
+import { outcomeAllowed } from "./operation-disclosure";
+import { operationsNote, operationTermsTool } from "./operation-note";
+import { noteOperationAccounts, recordOperation } from "./operation-store";
+import { transitionOperation } from "./operation-transitions";
+import { outcomeTool } from "./outcome-tool";
+import { planLostLockMerge } from "./run-operation-merge";
 import { RUN_LIMITS } from "./run-size";
 import {
   configureBackend,
   createRun,
+  loadRun,
   memoryBackend,
   releaseRun,
   type Backend,
 } from "./runs";
 import type { Operation } from "./runtime";
+import { modelTurns } from "./session-memory";
+import { keepEarlierSignIn, recordOutcome, recordTurn } from "./transcript";
 import type { Caller } from "./web";
 
 const COMPANY = "https://food.papsandbox.com";
@@ -312,6 +324,142 @@ describe("accountAction persistence failure handling", () => {
       operationState: "uncertain",
     });
   });
+
+  it.each(["switched", "legacy", "unchanged"] as const)(
+    "reconciles a stored approval without restoring lost account words (%s)",
+    async (scenario) => {
+      configureBackend(copyingBackend());
+      const visitor = "visitor_retry_account_continuity";
+      const caller = makeCaller(visitor);
+      const held = await createRun(visitor, COMPANY);
+      const { run } = held;
+      const a = run.connections[0]!;
+      a.company = discovered(COMPANY, "Lantern Noodle Bar");
+      a.accountToken = "refresh_A";
+      a.companyAccount = "account_A";
+      a.scopes = "poppy:read poppy:write";
+      const bank = "https://bank.example";
+      const b = addConnection(run, bank);
+      b.companyAccount = "account_B_old";
+      b.accountToken = "refresh_B_old";
+      const details = "synthetic B previous account detail";
+      const result = `Paid ${details}`;
+      const terms = {
+        recipient_name: details,
+        amount_cents: 8100,
+        currency: "USD",
+      };
+      const request = { url: `${COMPANY}/api/order`, body: terms };
+      const op = recordOperation(
+        a,
+        {
+          operation_id: "op_1",
+          revision: "r1",
+          summary: details,
+          terms,
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        },
+        request,
+      );
+      const accounts = [COMPANY, bank];
+      noteOperationAccounts(a, new Set(), accounts);
+      const approval = { approved_at: 1, reference: "apr_1" };
+      op.approval = approval;
+      transitionOperation(op, { kind: "unknown" });
+
+      if (scenario === "switched") {
+        recordTurn(run, b, "Check my account", details);
+        const stale = structuredClone(run);
+        keepEarlierSignIn(run, b);
+        b.companyAccount = "account_B_new";
+        b.accountToken = "refresh_B_new";
+        expect(JSON.stringify(modelTurns(run))).not.toContain(details);
+        expect(op.state).toBe("uncertain");
+
+        // A retry result from a stale holder still wins, but cannot restore
+        // disclosure. Also cover a reset that never saw the operation.
+        const staleA = stale.connections[0]!;
+        const staleOp = staleA.operations!.op_1!;
+        transitionOperation(staleOp, {
+          kind: "performed",
+          approver: "user",
+          summary: result,
+        });
+        recordOutcome(stale, staleA, staleOp, "performed", result);
+        expect(JSON.stringify(modelTurns(stale))).toContain(result);
+        for (const sawOperation of [true, false]) {
+          const latest = structuredClone(run);
+          if (!sawOperation) {
+            delete latest.connections[0]!.operations;
+            delete latest.connections[0]!.operationAccounts;
+          }
+          const merged = planLostLockMerge(latest, stale);
+          expect(merged.kind).toBe("ready");
+          if (merged.kind !== "ready") throw new Error(merged.kind);
+          const mergedA = merged.run.connections[0]!;
+          expect(mergedA.operations?.op_1?.state).toBe("succeeded");
+          expect(operationTermsTool([mergedA], accounts)).toBeUndefined();
+          expect(JSON.stringify(modelTurns(merged.run))).not.toContain(details);
+        }
+      } else if (scenario === "legacy") {
+        // This stored approval lacks even an origin list. Matching the
+        // current account at A isn't proof that the terms are safe.
+        delete op.accountWords;
+        delete a.operationAccounts;
+      }
+      await releaseRun(visitor, held);
+
+      const reloaded = (await loadRun(visitor, held.id))!.run;
+      const tool = outcomeTool(
+        { conversation: reloaded } as HeldTurn,
+        caller,
+        [],
+        accounts,
+      );
+      expect(tool?.description).toContain("op_1");
+      expect(tool?.description).not.toMatch(/81\.00|synthetic B previous/);
+      // A's approval is still exactly the one that can be retried.
+      runtimeMocks.sendApproval.mockImplementationOnce(
+        async (_connection, retry) => {
+          expect(retry.approval).toEqual(approval);
+          expect(retry.request).toEqual(request);
+          return { summary: result };
+        },
+      );
+      const reply = await accountAction(
+        {
+          conversation: held.id,
+          shown: COMPANY,
+          read: async () => ({ action: "retry", id: "op_1", revision: "r1" }),
+        },
+        caller,
+      );
+      expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({
+        operation: { state: "succeeded", result: { summary: result } },
+      });
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+      const after = (await loadRun(visitor, held.id))!.run;
+      const afterA = after.connections[0]!;
+      const settled = afterA.operations!.op_1!;
+      expect(settled.request).toBeUndefined();
+      expect(operationsNote([afterA])).toContain("the Company performed it");
+      const termsTool = operationTermsTool([afterA], accounts);
+      const reading = readingInput(after, undefined, []).input;
+      if (scenario === "unchanged") {
+        expect(outcomeAllowed(afterA, settled)).toBe(true);
+        expect(JSON.stringify(await termsTool!.execute({}))).toContain(details);
+        expect(JSON.stringify(modelTurns(after))).toContain(result);
+        expect(reading.outcomes).toMatchObject([{ kind: "payment" }]);
+      } else {
+        expect(outcomeAllowed(afterA, settled)).toBe(false);
+        expect(termsTool).toBeUndefined();
+        expect(JSON.stringify(after.history)).not.toContain(details);
+        expect(JSON.stringify(modelTurns(after))).not.toContain(details);
+        expect(reading.outcomes).toMatchObject([{ kind: "change" }]);
+      }
+    },
+  );
 
   it("does not offer a completed operation returned in answer to another approval", async () => {
     configureBackend(copyingBackend());

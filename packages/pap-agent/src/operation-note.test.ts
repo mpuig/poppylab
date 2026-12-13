@@ -211,7 +211,10 @@ describe("the operations note", () => {
   });
 
   it("gives a change's words only while the account that proposed it is signed in", async () => {
-    const kept = op("op_kept", "uncertain", { summary: "Account A's order" });
+    const kept = op("op_kept", "uncertain", {
+      summary: "Account A's order",
+      accountWords: "tracked",
+    });
     // Signed in again as someone else: B's turn is never told A's words.
     const asB = lantern([kept], "acct_b");
     expect(await terms([asB], [food])).toBeUndefined();

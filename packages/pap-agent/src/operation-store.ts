@@ -36,6 +36,17 @@ function own<T>(entries: Record<string, T> | undefined, id: string) {
   return entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
 }
 
+/** An unresolved legacy record cannot establish that its account context survived. */
+export function accountWordsWithheld(
+  op: Partial<Pick<Operation, "accountWords" | "state" | "userSaid">>,
+) {
+  return (
+    op.accountWords === "withheld" ||
+    (op.accountWords !== "tracked" &&
+      (op.state === "uncertain" || op.userSaid !== undefined))
+  );
+}
+
 /** Records only a new proposal; a replay of a completed or unresolved operation leaves it untouched. */
 export function recordOperation(
   connection: Operations,
@@ -70,6 +81,9 @@ export function recordOperation(
     !answers && same?.state === "proposed" ? same.approval : undefined;
   const provenance = answers ?? same;
   const account = provenance ? provenance.account : connection.companyAccount;
+  const withheld = [answers, previous].some(
+    (op) => op && accountWordsWithheld(op),
+  );
   const termLabels =
     (labels && Object.keys(labels).length ? labels : undefined) ??
     answers?.labels ??
@@ -102,6 +116,11 @@ export function recordOperation(
         : {}),
     ...(termLabels ? { labels: termLabels } : {}),
     ...(account ? { account } : {}),
+    ...(withheld
+      ? { accountWords: "withheld" }
+      : account
+        ? { accountWords: "tracked" }
+        : {}),
     ...(direct || previous?.direct || answers?.direct ? { direct: true } : {}),
     ...(approval ? { approval } : {}),
     ...(same?.notApplied ? { notApplied: same.notApplied } : {}),

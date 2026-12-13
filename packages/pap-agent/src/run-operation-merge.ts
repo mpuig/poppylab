@@ -1,4 +1,5 @@
-import { originOf } from "./connections";
+import { connectionAt, originOf } from "./connections";
+import { accountWordsWithheld, operationAccounts } from "./operation-store";
 import { readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import type { Operation, Run } from "./runtime";
@@ -38,9 +39,32 @@ function mergeOperations(latest: Run, run: Run, policy: OperationMergePolicy) {
     for (const [id, op] of Object.entries(mine.operations)) {
       if (policy === "uncertain-only" && op.state !== "uncertain") continue;
       const other = operations[id];
-      if (other && !keepsMine(op, other)) continue;
-      operations[id] = op;
-      taken.push(id);
+      const take = !other || keepsMine(op, other);
+      const winner = take ? op : other;
+      // A newer reset can have seen an uncertain copy (or no operation at
+      // all). Taking a stale result must not restore its disclosure rights.
+      const withheld =
+        accountWordsWithheld(op) ||
+        (other && accountWordsWithheld(other)) ||
+        (take &&
+          operationAccounts(mine, id).some((origin) => {
+            if (origin === originOf(mine)) return false;
+            const earlier = connectionAt(run, origin);
+            const current = connectionAt(latest, origin);
+            return (
+              !earlier?.companyAccount ||
+              !earlier.accountToken ||
+              earlier.accountUnavailable ||
+              !current?.accountToken ||
+              current.accountUnavailable ||
+              earlier.companyAccount !== current.companyAccount ||
+              (!other && earlier.consentVersion !== current.consentVersion)
+            );
+          }));
+      operations[id] = withheld
+        ? { ...winner, accountWords: "withheld" }
+        : winner;
+      if (take) taken.push(id);
     }
     theirs.operations = operations;
     const accounts = { ...theirs.operationAccounts };

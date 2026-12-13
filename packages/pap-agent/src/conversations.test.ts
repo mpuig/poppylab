@@ -9,7 +9,7 @@ import {
   conversationTools,
   type CompanyEntry,
 } from "./conversations";
-import type { Connection } from "./runtime";
+import type { Connection, Operation } from "./runtime";
 import { takeNeed } from "./account-needs";
 import { ProposalsFull } from "./operation-store";
 
@@ -347,6 +347,8 @@ describe("conversations (§8) in Iris", () => {
 
   it("doesn't offer an operation again while its approval's outcome is unknown (Operations v3 §7)", async () => {
     const run = newRun();
+    run.accountToken = "refresh_test";
+    run.companyAccount = "account_test";
     let event = 1;
     let offered: Record<string, unknown> = operation;
     const { t, shown, trace } = tools(run, () =>
@@ -365,9 +367,9 @@ describe("conversations (§8) in Iris", () => {
       ).approval;
     await ask();
     // The User approved, and the Company's answer was lost.
-    const stored = {
+    const stored: Operation = {
       ...run.operations!.op_refund!,
-      state: "uncertain" as const,
+      state: "uncertain",
       approval: { approver: "user" as const, approved_at: 1, reference: "a" },
     };
     run.operations!.op_refund = stored;
@@ -395,6 +397,12 @@ describe("conversations (§8) in Iris", () => {
       expect(shown.at(-1)!.note).not.toContain("approve or decline");
       expect(trace.at(-1)).toContain("approval already sent");
     }
+    stored.accountWords = "withheld";
+    expect(await ask()).toEqual({
+      status: "outcome_unknown",
+      operation_id: "op_refund",
+      note: expect.stringContaining("outcome is unknown"),
+    });
   });
 
   it("doesn't present a succeeded operation again, including one settled by the user", async () => {

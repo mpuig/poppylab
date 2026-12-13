@@ -31,10 +31,12 @@ import {
 } from "@poppy-lab/pap-client";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
 import {
+  accountWordsWithheld,
   ProposalsFull,
   recordOperation,
   UnchangedProposal,
 } from "./operation-store";
+import { outcomeAllowed } from "./operation-disclosure";
 import {
   approvalRequired,
   outcomeUnknown,
@@ -256,7 +258,7 @@ export function conversationSession(connection: Connection, options: Options) {
                 "Offered an operation whose approval was already sent. Its outcome is unknown, so it isn't up for approval again: retry the same approval, or check with the Company and say whether it was done.";
               result.approval = outcomeUnknown(
                 op,
-                !op.direct && op.account === connection.companyAccount,
+                outcomeAllowed(connection, op),
               );
             } else if (op?.state === "succeeded") {
               options.trace(
@@ -273,7 +275,9 @@ export function conversationSession(connection: Connection, options: Options) {
               note = "Proposed an operation: approve or decline it below.";
               result.approval = approvalRequired(
                 op,
-                !op.direct && op.account === connection.companyAccount,
+                !op.direct &&
+                  !accountWordsWithheld(op) &&
+                  op.account === connection.companyAccount,
               );
             }
           }

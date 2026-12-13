@@ -126,6 +126,8 @@ export type Operation<State extends OperationState = OperationState> = {
    * one signed in there (`wordsAllowed`). Never sent to the page.
    */
   account?: string;
+  /** Whether the terms can still be attributed to the accounts that supplied them. */
+  accountWords?: "tracked" | "withheld";
   /** An API request to resend, or the conversation the operation is in (§8). */
   request?:
     | { url: string; body: unknown; conversation?: undefined }

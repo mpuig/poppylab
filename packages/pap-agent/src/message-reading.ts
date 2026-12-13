@@ -60,6 +60,7 @@ import {
   outcomeAllowed,
   outsideDirectConversation,
 } from "./operation-disclosure";
+import { accountWordsWithheld } from "./operation-store";
 import { jsonAnswer, type AskModel } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
 
@@ -447,7 +448,10 @@ export function readingInput(
       (c) => originOf(c) === originOf({ url: proposal.company }),
     );
     const op = connection?.operations?.[proposal.proposal];
-    const terms = op && outsideDirectConversation(op) ? op : undefined;
+    const terms =
+      op && outsideDirectConversation(op) && !accountWordsWithheld(op)
+        ? op
+        : undefined;
     proposals.push({
       id,
       kind: terms ? proposalNoun(terms) : "change",

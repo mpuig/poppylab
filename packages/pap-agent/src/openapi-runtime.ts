@@ -11,7 +11,12 @@ import {
 import { proposalsAllowed } from "./deployment";
 import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
-import { recordOperation, UnchangedProposal } from "./operation-store";
+import {
+  accountWordsWithheld,
+  recordOperation,
+  UnchangedProposal,
+} from "./operation-store";
+import { outcomeAllowed } from "./operation-disclosure";
 import {
   approvalRequired,
   outcomeUnknown,
@@ -160,10 +165,7 @@ export async function openApiConnect(
           trace.push(
             "Approval already sent · outcome not known yet · nothing new proposed",
           );
-          return outcomeUnknown(
-            op,
-            !op.direct && op.account === connection.companyAccount,
-          );
+          return outcomeUnknown(op, outcomeAllowed(connection, op));
         }
         if (op.state === "succeeded") {
           trace.push("Operation already completed · nothing new proposed");
@@ -172,7 +174,9 @@ export async function openApiConnect(
         trace.push("Approval required · nothing performed");
         return approvalRequired(
           op,
-          !op.direct && op.account === connection.companyAccount,
+          !op.direct &&
+            !accountWordsWithheld(op) &&
+            op.account === connection.companyAccount,
         );
       }
     },

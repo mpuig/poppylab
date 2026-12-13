@@ -195,7 +195,9 @@ it("shows no card for terms that change nothing, and tells the model so", async 
 });
 
 it("tells the model the outcome is unknown, not that a proposal waits, when it asks again for an operation whose approval was sent (Operations v3 §7)", async () => {
-  const r = example("shop", false);
+  const r = example("shop");
+  r.companyAccount = "account_test";
+  r.dpop = dpop;
   vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://shop.papsandbox.com");
   try {
     rediscover.mockResolvedValueOnce(r.company!);
@@ -220,11 +222,21 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
       expires_at: new Date(Date.now() + 60000).toISOString(),
     };
     const refuse = (op: object) =>
-      transport.mockRejectedValueOnce(
-        new ProtocolError(403, "approval_required", undefined, undefined, op),
-      );
+      transport.mockImplementation(async (url) => {
+        if (new URL(url).pathname === "/orders")
+          throw new ProtocolError(
+            403,
+            "approval_required",
+            undefined,
+            undefined,
+            op,
+          );
+        return { resource: r.url };
+      });
     refuse(operation);
-    await tools.place_order!.execute({});
+    expect(await tools.place_order!.execute({})).toMatchObject({
+      status: "approval_required",
+    });
     // The User approved, and the Company's answer was lost.
     const stored: Operation = {
       ...r.operations!.op_1!,
@@ -249,13 +261,16 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
       // The card keeps the one action it had: Retry, with the same approval.
       expect(r.operations).toEqual({ op_1: stored });
     }
-    stored.direct = true;
-    refuse(operation);
-    expect(await tools.place_order!.execute({})).toEqual({
-      status: "outcome_unknown",
-      operation_id: "op_1",
-      note: expect.stringContaining("outcome is unknown"),
-    });
+    for (const protection of [{ direct: true }, { accountWords: "withheld" }]) {
+      Object.assign(stored, protection);
+      refuse(operation);
+      expect(await tools.place_order!.execute({})).toEqual({
+        status: "outcome_unknown",
+        operation_id: "op_1",
+        note: expect.stringContaining("outcome is unknown"),
+      });
+      delete stored.direct;
+    }
     // Once resolved, a repeat of the same response must not reopen approval.
     stored.state = "succeeded";
     stored.result = { summary: "Private Company detail" };
@@ -275,8 +290,10 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
       "Approval already sent · outcome not known yet · nothing new proposed",
       "Approval already sent · outcome not known yet · nothing new proposed",
       "Approval already sent · outcome not known yet · nothing new proposed",
+      "Approval already sent · outcome not known yet · nothing new proposed",
     ]);
   } finally {
+    transport.mockReset();
     vi.unstubAllEnvs();
   }
 });

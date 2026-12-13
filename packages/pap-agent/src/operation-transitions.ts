@@ -1,3 +1,4 @@
+import { accountWordsWithheld } from "./operation-store";
 import type { Operation } from "./run-types";
 
 type Approver = NonNullable<Operation["approvedBy"]>["approver"];
@@ -43,6 +44,9 @@ export function transitionOperation(
     throw new Error(
       `Invalid operation transition: ${op.state} / ${event.kind}`,
     );
+
+  // Keep the disclosure decision when reconciliation changes the state.
+  if (accountWordsWithheld(op)) op.accountWords = "withheld";
 
   // A waiting note only describes the terms while they are still waiting.
   const forgetWaiting = () => {
