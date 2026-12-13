@@ -5,13 +5,12 @@ import {
 } from "./realtime-voice.ts";
 import { VoiceLabCapture } from "./voice-lab.ts";
 
-function harness(
+function controllerHarness(
   check: RealtimeCallbacks["checkTurnEnd"],
   jevTurnEnd = true,
   beginLabTurn?: RealtimeCallbacks["beginLabTurn"],
   jevParallel = false,
 ) {
-  const send = vi.fn<(wire: string) => void>();
   const onToolCall = vi.fn<RealtimeCallbacks["onToolCall"]>(async () => ({
     ok: true,
   }));
@@ -40,6 +39,20 @@ function harness(
     onError,
     onToolCall,
   });
+  return {
+    controller,
+    onError,
+    onToolCall,
+    onGateWaiting,
+    onInterruption,
+    onAssistantSpeaking,
+  };
+}
+
+function harness(...args: Parameters<typeof controllerHarness>) {
+  const callbacks = controllerHarness(...args);
+  const { controller } = callbacks;
+  const send = vi.fn<(wire: string) => void>();
   // Drive server data-channel events without a microphone or live WebRTC service.
   const wire = controller as unknown as {
     running: boolean;
@@ -95,7 +108,7 @@ function harness(
       },
     });
   return {
-    controller,
+    ...callbacks,
     send,
     event,
     speech,
@@ -103,17 +116,172 @@ function harness(
     creates,
     created,
     responseRequests,
-    onError,
     tool,
-    onToolCall,
-    onGateWaiting,
-    onInterruption,
-    onAssistantSpeaking,
     audio,
   };
 }
 
 afterEach(() => vi.useRealTimers());
+
+class SimulatedDataChannel {
+  readyState = "connecting";
+  onopen: (() => void) | null = null;
+  send = vi.fn<(wire: string) => void>();
+
+  open() {
+    this.readyState = "open";
+    this.onopen?.();
+  }
+
+  close() {
+    this.readyState = "closed";
+  }
+
+  messages() {
+    return this.send.mock.calls.map(([raw]) => JSON.parse(raw));
+  }
+}
+
+function startupHarness() {
+  const channels: SimulatedDataChannel[] = [];
+  const setRemoteDescription = vi.fn<() => Promise<void>>().mockResolvedValue();
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class {
+      createDataChannel() {
+        const channel = new SimulatedDataChannel();
+        channels.push(channel);
+        return channel;
+      }
+      async createOffer() {
+        return { sdp: "offer" };
+      }
+      setLocalDescription = vi.fn().mockResolvedValue(undefined);
+      setRemoteDescription = setRemoteDescription;
+      close = vi.fn();
+    },
+  );
+  vi.stubGlobal("navigator", {
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+  });
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      createMediaStreamSource() {
+        return { connect: vi.fn() };
+      }
+      createAnalyser() {
+        return {};
+      }
+      close = vi.fn().mockResolvedValue(undefined);
+    },
+  );
+  vi.stubGlobal("document", { createElement: () => ({ pause: vi.fn() }) });
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === "/api/realtime/session"
+      ? Response.json({ token: "ephemeral", instructions: "base" })
+      : new Response("answer"),
+  );
+  return {
+    controller: controllerHarness(async () => 1).controller,
+    channels,
+    setRemoteDescription,
+  };
+}
+
+function liveStateUpdate(summary: string) {
+  return {
+    type: "session.update",
+    session: {
+      type: "realtime",
+      instructions: summary
+        ? `base\n\n<live_state>\n${summary}\n</live_state>`
+        : "base",
+    },
+  };
+}
+
+describe("Realtime updateLiveState", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends only the latest summary when the channel opens after startup", async () => {
+    const { controller, channels } = startupHarness();
+    await controller.start();
+    const channel = channels[0]!;
+    controller.updateLiveState("Connected companies: Juniper");
+    controller.updateLiveState("Connected companies: Juniper, Lantern");
+    expect(channel.send).not.toHaveBeenCalled();
+    channel.open();
+    controller.updateLiveState(" Connected companies: Juniper, Lantern ");
+    expect(channel.messages()).toEqual([
+      liveStateUpdate("Connected companies: Juniper, Lantern"),
+    ]);
+  });
+
+  it("flushes on startup completion if the channel opened first", async () => {
+    const { controller, channels, setRemoteDescription } = startupHarness();
+    let finishStartup!: () => void;
+    setRemoteDescription.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishStartup = resolve;
+      }),
+    );
+    const start = controller.start();
+    controller.updateLiveState("Connected companies: Juniper");
+    await vi.waitFor(() => expect(setRemoteDescription).toHaveBeenCalledOnce());
+    const channel = channels[0]!;
+    channel.open();
+    expect(channel.send).not.toHaveBeenCalled();
+    finishStartup();
+    await start;
+    expect(channel.messages()).toEqual([
+      liveStateUpdate("Connected companies: Juniper"),
+    ]);
+  });
+
+  it("drops a cleared pending summary and restores base instructions after a sent summary", async () => {
+    const { controller, channels } = startupHarness();
+    await controller.start();
+    const channel = channels[0]!;
+    controller.updateLiveState("Connected companies: Juniper");
+    controller.updateLiveState("");
+    channel.open();
+    expect(channel.send).not.toHaveBeenCalled();
+
+    controller.updateLiveState("Connected companies: Juniper");
+    controller.updateLiveState("   ");
+    controller.updateLiveState("");
+    expect(channel.messages()).toEqual([
+      liveStateUpdate("Connected companies: Juniper"),
+      liveStateUpdate(""),
+    ]);
+  });
+
+  it("discards pending state on stop and ignores a late open from the old channel", async () => {
+    const { controller, channels } = startupHarness();
+    await controller.start();
+    const oldChannel = channels[0]!;
+    const lateOpen = oldChannel.onopen;
+    controller.updateLiveState("Connected companies: Juniper");
+    controller.stop();
+    expect(oldChannel.onopen).toBeNull();
+    controller.updateLiveState("Updated while stopped");
+
+    await controller.start();
+    const channel = channels[1]!;
+    oldChannel.open();
+    lateOpen?.();
+    channel.open();
+    expect(oldChannel.send).not.toHaveBeenCalled();
+    expect(channel.send).not.toHaveBeenCalled();
+    controller.updateLiveState("Connected companies: Lantern");
+    expect(channel.messages()).toEqual([
+      liveStateUpdate("Connected companies: Lantern"),
+    ]);
+  });
+});
 
 describe.each(["vad", "jev", "parallel"] as const)(
   "Realtime system notifications in %s mode",

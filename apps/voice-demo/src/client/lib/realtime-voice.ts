@@ -90,7 +90,8 @@ export class RealtimeWebRtcController {
   private startup: AbortController | undefined;
   private muted = false;
   private baseInstructions = "";
-  private lastStateSummary = "";
+  private desiredStateSummary = "";
+  private sentStateSummary = "";
   private currentUserPartial = "";
   private currentAssistantText = "";
   private callbacks: RealtimeCallbacks;
@@ -156,7 +157,6 @@ export class RealtimeWebRtcController {
     }
     signal.throwIfAborted();
     this.baseInstructions = tokenData.instructions ?? "";
-    this.lastStateSummary = "";
 
     // 2. Open microphone with hardware echo cancellation
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -201,6 +201,9 @@ export class RealtimeWebRtcController {
 
     const dc = pc.createDataChannel("oai-events");
     this.dc = dc;
+    dc.onopen = () => {
+      if (this.dc === dc) this.flushLiveState();
+    };
     dc.onmessage = (ev) => {
       if (typeof ev.data === "string") {
         this.handleEvent(ev.data);
@@ -239,6 +242,7 @@ export class RealtimeWebRtcController {
     this.startup = undefined;
     this.running = true;
     this.startLevelLoop();
+    this.flushLiveState();
   }
 
   setMuted(muted: boolean): void {
@@ -291,26 +295,35 @@ export class RealtimeWebRtcController {
    * model always knows connected Companies, sign-in state, and pending proposals.
    */
   updateLiveState(summary: string): void {
+    if (!this.running && !this.startup) return;
+    this.desiredStateSummary = summary.trim();
+    this.flushLiveState();
+  }
+
+  private flushLiveState(): void {
+    const dc = this.dc;
+    const summary = this.desiredStateSummary;
     if (
       !this.running ||
-      !this.dc ||
-      this.dc.readyState !== "open" ||
+      dc?.readyState !== "open" ||
       !this.baseInstructions ||
-      summary === this.lastStateSummary
+      summary === this.sentStateSummary
     ) {
       return;
     }
-    this.lastStateSummary = summary;
-    const instructions = summary.trim()
-      ? `${this.baseInstructions}\n\n<live_state>\n${summary.trim()}\n</live_state>`
+    const instructions = summary
+      ? `${this.baseInstructions}\n\n<live_state>\n${summary}\n</live_state>`
       : this.baseInstructions;
-    this.send({
-      type: "session.update",
-      session: {
-        type: "realtime",
-        instructions,
-      },
-    });
+    dc.send(
+      JSON.stringify({
+        type: "session.update",
+        session: {
+          type: "realtime",
+          instructions,
+        },
+      }),
+    );
+    this.sentStateSummary = summary;
   }
 
   /**
@@ -336,6 +349,8 @@ export class RealtimeWebRtcController {
     this.startup?.abort();
     this.startup = undefined;
     this.running = false;
+    this.desiredStateSummary = "";
+    this.sentStateSummary = "";
     this.invalidateTurn();
     this.responseRequest = undefined;
     this.activeResponseId = undefined;
@@ -347,6 +362,7 @@ export class RealtimeWebRtcController {
       this.rafId = null;
     }
     if (this.dc) {
+      this.dc.onopen = null;
       this.dc.onmessage = null;
       this.dc.close();
       this.dc = null;
