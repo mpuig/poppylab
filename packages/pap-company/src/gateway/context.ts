@@ -29,6 +29,7 @@ import {
   type GatewayState,
   type InitializableState,
   type RequestSession,
+  type Tenant,
   type WebSessionsView,
 } from "./types.ts";
 
@@ -121,6 +122,10 @@ export function createContext<
   const { origin, store } = deploy;
   const state: GatewayState<State> = store.value;
   state.tenants ??= {};
+  // Key by tenant instance: a replacement does not inherit the old checkpoint.
+  const savedTenantActivity = new WeakMap<Tenant<WebSessionsView>, number>();
+  for (const tenant of Object.values(state.tenants))
+    savedTenantActivity.set(tenant, tenant.used);
   if (state.business || state.operations) {
     state.tenants[SHARED_TENANT] ??= {
       business: state.business ?? emptyBusiness<State>(),
@@ -489,8 +494,12 @@ export function createContext<
     sessionKeys: new WeakMap<Request, string>(),
     /** Request → tenant key chosen by the Session or website middleware. */
     tenantKeys: new WeakMap<Request, string>(),
-    /** Request → tenant it entered, for the store's per-tenant persistence. */
-    tenantsTouched: new WeakMap<Request, string>(),
+    /** Request → the specific tenant instance it touched, for per-tenant saves. */
+    tenantsTouched: new WeakMap<
+      Request,
+      { key: string; tenant: Tenant<WebSessionsView> }
+    >(),
+    savedTenantActivity,
     /** Tenants evicted since the last save. */
     removed: [] as string[],
   };

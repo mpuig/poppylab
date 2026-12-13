@@ -32,6 +32,9 @@ import {
 
 const BROWSER_PREFIX = "browser:";
 const GUEST_TENANT = "guest:";
+const DEFAULT_MAX_TENANTS = 500;
+const MAX_BROWSER_TENANTS = 200;
+const DEFAULT_TENANT_IDLE_MS = 24 * 60 * 60 * 1000;
 const isBrowserTenant = (key: string) => key.startsWith(BROWSER_PREFIX);
 const isAgentTenant = (key: string) =>
   key !== SHARED_TENANT && !isBrowserTenant(key);
@@ -42,9 +45,9 @@ export function createTenancy<
   State extends InitializableState<State> = CompanyState,
 >(ctx: MountedCtx<State>) {
   const { def, deploy, origin, state, isolated } = ctx;
-  const maxTenants = deploy.maxTenants ?? 500,
-    maxBrowserTenants = Math.min(maxTenants, 200),
-    idleMs = deploy.tenantIdleMs ?? 86400000;
+  const maxTenants = deploy.maxTenants ?? DEFAULT_MAX_TENANTS,
+    maxBrowserTenants = Math.min(maxTenants, MAX_BROWSER_TENANTS),
+    idleMs = deploy.tenantIdleMs ?? DEFAULT_TENANT_IDLE_MS;
   const ownerOf = (c: Context) => {
     const s = ctx.sessionFor(c);
     return {
@@ -220,8 +223,9 @@ export function createTenancy<
   /** The request's tenant (created or renewed), recorded for persistence. */
   function enter(request: Request) {
     const key = ctx.tenantKeys.get(request) ?? SHARED_TENANT;
-    ctx.tenantsTouched.set(request, key);
-    return tenantApp(key, request);
+    const entry = tenantApp(key, request);
+    ctx.tenantsTouched.set(request, { key, tenant: entry.tenant });
+    return entry;
   }
   function tenantApp(key: string, request: Request) {
     const now = Date.now();
@@ -264,8 +268,6 @@ export function createTenancy<
       };
       ctx.markDirty(request);
     }
-    // Persist the idle clock hourly, not on every read.
-    if (now - tenant.used > 3600000) ctx.markDirty(request);
     tenant.used = now;
     let entry = apps.get(key);
     if (!entry) {
@@ -350,12 +352,16 @@ export function createTenancy<
       );
       if (
         createdBrowser &&
+        own &&
+        state.tenants[own] === entry.tenant &&
         response.status >= 400 &&
         !Object.keys(entry.tenant.operations).length &&
         !Object.keys(entry.tenant.business.webSessions ?? {}).length
       ) {
-        delete state.tenants[own!];
-        apps.delete(own!);
+        delete state.tenants[own];
+        apps.delete(own);
+        // An overlapping request may already have saved this tenant.
+        ctx.removed.push(own);
         ctx.tenantsTouched.delete(c.req.raw);
       }
       if (!cookie) return response;
