@@ -62,6 +62,7 @@ import {
   type OpenQuestion,
   type Option,
 } from "./message-reading";
+import { localTaskRoute } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
 import { spokenText } from "./spoken";
 import { recordAsked, recordOwn } from "./transcript";
@@ -310,8 +311,20 @@ export async function answerQuestion(
     dropResume(run, open);
     return undefined;
   }
-  // Words typed while a question of Iris's is open are its answer first,
-  // as the reading finds it: it is waited for here.
+  // Local task controls and follow-ups for a dropped topic aren't answers
+  // to old questions, even when the reading mistakes them for one.
+  const task = !request.example && localTaskRoute(run, written);
+  if (task) {
+    dropResume(run, open);
+    // A dropped request must not reappear after its outstanding sign-in.
+    if (task.taskControl === "cancelled" && open && "signin" in open) {
+      const connection = connectionAt(run, open.signin.company);
+      if (connection) delete connection.resume;
+    }
+    return undefined;
+  }
+  // Other words typed while a question of Iris's is open are its answer
+  // first, as the reading finds it: it is waited for here.
   const asked = openQuestion(run, open);
   // Whether a model reads the words: never in demo mode.
   const reads = !!turn.read || turn.reading !== undefined;

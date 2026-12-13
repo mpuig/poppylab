@@ -42,14 +42,15 @@ import { modelProvider } from "./free-model";
 import { catalogKeys, nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import { directConnection, ROUTING_ASK, turnConnection } from "./routing";
+import {
+  directConnection,
+  localTaskRoute,
+  ROUTING_ASK,
+  turnConnection,
+} from "./routing";
 import { boundHistory } from "./session-memory";
 import { taskControlReply } from "./task-control-reply";
-import {
-  taskControlOf,
-  TASK_CANCELLED,
-  TASK_RESUMED,
-} from "./task-routing-context";
+import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
 import { appendHistory } from "./history-provenance";
 import { recordOwn } from "./transcript";
 import { json, type Reply } from "./web";
@@ -90,6 +91,10 @@ export async function chooseCompany(
       });
     scope.connection = target;
     return undefined;
+  }
+  if (!pressed && !request.example && turn.asked === message) {
+    const local = localTaskRoute(run, message);
+    if (local) return replyToTaskControl(turn, local);
   }
   // The button for one of the Companies Iris asked about, or the User's
   // words that picked it (`which_company`): the request that waited is
@@ -399,9 +404,7 @@ export async function chooseCompany(
   // With one Company connected, its discovery and Session start now,
   // while the routing question is asked (`HeldTurn.prepare`): its answer
   // only decides whether to offer another, or to go elsewhere.
-  const taskControls = !pressed && asked === message;
-  if (run.connections.length === 1 && !(taskControls && taskControlOf(asked)))
-    turn.prepare?.(run.connections[0]!);
+  if (run.connections.length === 1) turn.prepare?.(run.connections[0]!);
   // The routing question, asked now: the reading of the User's words runs
   // alongside it, and is waited for only where it decides something.
   const routing = turnConnection(run, asked, chose, {
@@ -415,9 +418,10 @@ export async function chooseCompany(
         ROUTING_ASK,
       ),
     reading: () => readingOf(turn),
-    taskControls,
+    taskControls: false,
   });
   const route = await routing;
+  if ("taskControl" in route) return replyToTaskControl(turn, route);
   // One of the agent's own commands, as the reading found it in the
   // User's typed words (`typedCommands`). For a Company chosen, the turn
   // reads it once the Company's discovery has started (`chat.ts`), so the
@@ -434,29 +438,6 @@ export async function chooseCompany(
   // Company chosen goes on, and the turn decides it there (`chat.ts`).
   const first = "connection" in route ? undefined : await readFirst(turn);
   if (first) return first;
-  if ("taskControl" in route) {
-    await readingOf(turn);
-    const words = taskControlReply(languageOf(run), route.taskControl);
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    if (route.taskControl === "resumed")
-      appendHistory(
-        run,
-        undefined,
-        [],
-        { role: "user", content: asked, using: [...route.task.companies] },
-        { role: "assistant", content: TASK_RESUMED[route.task.topic] },
-      );
-    else if (route.taskControl === "cancelled")
-      appendHistory(
-        run,
-        undefined,
-        [],
-        { role: "user", content: asked },
-        { role: "assistant", content: TASK_CANCELLED },
-      );
-    boundHistory(run);
-    return own(words);
-  }
   // About no Company (a greeting, a note to keep, a request to forget):
   // the model answers with Iris's own tools, before any "which Company?".
   if ("none" in route) return await ownTurn(turn);
@@ -548,6 +529,34 @@ export async function chooseCompany(
   if (route.fallback) scope.fallback = true;
   turn.also = route.also ?? [];
   return undefined;
+}
+
+async function replyToTaskControl(
+  turn: HeldTurn,
+  route: NonNullable<ReturnType<typeof localTaskRoute>>,
+): Promise<Reply> {
+  const { conversation: run, asked, typed } = turn;
+  await readingOf(turn);
+  const words = taskControlReply(languageOf(run), route.taskControl);
+  recordOwn(run, undefined, asked, words, false, typed !== null);
+  if (route.taskControl === "resumed")
+    appendHistory(
+      run,
+      undefined,
+      [],
+      { role: "user", content: asked, using: [...route.task.companies] },
+      { role: "assistant", content: TASK_RESUMED[route.task.topic] },
+    );
+  else if (route.taskControl === "cancelled")
+    appendHistory(
+      run,
+      undefined,
+      [],
+      { role: "user", content: asked },
+      { role: "assistant", content: TASK_CANCELLED },
+    );
+  boundHistory(run);
+  return ownAnswer(turn, words);
 }
 
 /**

@@ -57,14 +57,22 @@ const bill = (run: Run) =>
     },
   );
 
-async function typed(run: Run, message: string) {
+async function routeTyped(
+  run: Run,
+  message: string,
+  options: {
+    provider?: string;
+    reading?: Reading | null | undefined;
+    hint?: string | undefined;
+  } = {},
+) {
   const open = run.asking;
   delete run.asking;
   const turn: HeldTurn = {
     conversation: run,
     catalog: [],
     modelConfig: { apiKey: undefined, model: undefined },
-    provider: "anthropic",
+    provider: options.provider ?? "anthropic",
     message,
     asked: message,
     written: message,
@@ -77,12 +85,14 @@ async function typed(run: Run, message: string) {
       knewLost: false,
       did: { changed: false, kept: 0 },
     },
-    reading: null,
+    ...(options.reading !== undefined
+      ? { read: async () => (turn.reading = options.reading ?? null) }
+      : {}),
     open,
     prepare: vi.fn(),
   };
   const request: ChatRequest = {
-    body: { companies: true },
+    body: { companies: true, company: options.hint },
     direct: undefined,
     pressed: undefined,
     written: message,
@@ -94,6 +104,11 @@ async function typed(run: Run, message: string) {
   const beforeRouting = await answerQuestion(turn, request, open, {} as Caller);
   expect(beforeRouting).toBeUndefined();
   const reply = await chooseCompany(turn, request);
+  return { reply, turn };
+}
+
+async function typed(...args: Parameters<typeof routeTyped>) {
+  const { reply, turn } = await routeTyped(...args);
   expect(turn.scope.connection).toBeUndefined();
   expect(turn.prepare).not.toHaveBeenCalled();
   return reply;
@@ -167,18 +182,149 @@ describe("history-derived task routing", () => {
       suspended: [{ companies: [power, bank], topic: "bill" }],
     });
     const ask = vi.fn(async () => bank);
+    const reading = vi.fn(async () => ({ ...followsOn, follows_on: false }));
     expect(
-      await turnConnection(run, "Do it", undefined, {
-        ask,
-        reading: async () => followsOn,
-      }),
+      await turnConnection(run, "Do it", undefined, { ask, reading }),
     ).toEqual({ taskControl: "needRequest" });
     expect(ask).not.toHaveBeenCalled();
+    expect(reading).not.toHaveBeenCalled();
     expect(
       await turnConnection(run, "Cancel my Corner Shop order", undefined, {
         ask: async () => shop,
       }),
     ).toEqual({ connection: run.connections[2] });
+  });
+
+  it.each([
+    {
+      language: "en",
+      cancel: "Never mind",
+      followUp: "Do it",
+      provider: "demo",
+      reading: undefined,
+    },
+    {
+      language: "en",
+      cancel: "Cancel this task",
+      followUp: "Pay it",
+      provider: "anthropic",
+      reading: null,
+    },
+    {
+      language: "es",
+      cancel: "Olvídalo",
+      followUp: "Pues págala",
+      provider: "anthropic",
+      reading: { ...followsOn, follows_on: false },
+    },
+  ] as const)(
+    "asks a fresh request for $followUp after $cancel with one Company",
+    async ({ language, cancel, followUp, provider, reading }) => {
+      const run = conversation();
+      run.language = language;
+      run.connections = [run.connections[0]!];
+      const connection = run.connections[0]!;
+      recordTurn(run, connection, "Show my bill", "The bill is ready");
+      const pending: Operation = {
+        operation_id: "pending",
+        revision: "r1",
+        state: "proposed",
+        summary: "Bill payment",
+        terms: {},
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      };
+      connection.operations = { pending };
+      run.asking = {
+        approve: [{ company: power, proposal: "pending", revision: "r1" }],
+      };
+      run.waiting = "Show my bill";
+      const wrongReading: Reading = {
+        ...followsOn,
+        follows_on: false,
+        command: "forget",
+        answer: {
+          option: {
+            id: "approve",
+            means: "approve",
+            proposal: run.asking.approve[0]!,
+          },
+        },
+        because: cancel,
+      };
+      expect(
+        (
+          await typed(run, cancel, {
+            provider,
+            reading: provider === "demo" ? undefined : wrongReading,
+          })
+        )?.body,
+      ).toMatchObject({
+        mode: "own",
+        company: [],
+        text: expect.stringContaining(
+          language === "es" ? "He dejado" : "dropped the current topic",
+        ),
+      });
+      expect(run.asking).toBeUndefined();
+      expect(run.waiting).toBeUndefined();
+      expect(
+        (
+          await typed(run, followUp, {
+            provider,
+            reading,
+            hint: language === "es" ? power : undefined,
+          })
+        )?.body,
+      ).toMatchObject({
+        mode: "own",
+        company: [],
+        text: expect.stringContaining(
+          language === "es" ? "nueva petición" : "new request",
+        ),
+      });
+      expect(run.asking).toBeUndefined();
+      expect(run.waiting).toBeUndefined();
+      expect(connection.operations.pending).toEqual(pending);
+      expect(run.calls).toBe(0);
+      expect(context(run).cancelled).toBe(true);
+      const fresh =
+        language === "es"
+          ? "Paga mi factura de electricidad"
+          : "Pay my electricity bill";
+      const routed = await routeTyped(run, fresh, { reading: followsOn });
+      expect(routed.reply).toBeUndefined();
+      expect(routed.turn.scope.connection).toBe(connection);
+    },
+  );
+
+  it("discards the cancelled request waiting for sign-in and resumes a suspended topic without replaying it", async () => {
+    const run = conversation();
+    bill(run);
+    const connection = run.connections[1]!;
+    recordTurn(run, connection, "Show my balance", "Sign in first");
+    connection.resume = {
+      at: Date.now(),
+      access: "read",
+      asked: "Show my balance",
+    };
+    run.asking = { signin: { company: bank, access: "read" } };
+    await typed(run, "Cancel this task");
+    expect(connection.resume).toBeUndefined();
+    expect((await typed(run, "Pay it"))?.body).toMatchObject({
+      mode: "own",
+      company: [],
+      text: expect.stringContaining("new request"),
+    });
+    expect((await typed(run, "Resume the bill"))?.body).toMatchObject({
+      mode: "own",
+      company: [],
+      text: expect.stringContaining("back to that topic"),
+    });
+    expect(context(run)).toMatchObject({
+      active: { companies: [power, bank], topic: "bill" },
+      cancelled: false,
+    });
+    expect(run.calls).toBe(0);
   });
 
   it("does not widen a named correction back to the earlier group", async () => {

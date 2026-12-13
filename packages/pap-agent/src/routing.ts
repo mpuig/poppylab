@@ -42,6 +42,7 @@ import { agentName } from "./agent";
 import { jevAvailable, jevRouteCompany } from "./jev";
 import { jevTaskHints } from "./jev-routing-context";
 import {
+  isBareTaskFollowUp,
   isTaskCorrection,
   resumeTask,
   taskControlOf,
@@ -243,6 +244,10 @@ export function directConnection(
   return fits.length === 1 ? fits[0]! : connectionNamed(run, undefined);
 }
 
+type TaskRoute =
+  | { taskControl: "cancelled" | "noActive" | "noMatch" | "needRequest" }
+  | { taskControl: "resumed"; task: RoutingTask };
+
 /**
  * The Company a turn is for, with the others its task needs at once
  * (`also`, connected ones only, when the model said so); or the Companies
@@ -251,8 +256,7 @@ export function directConnection(
  * isn't connected, to offer.
  */
 export type Routed =
-  | { taskControl: "cancelled" | "noActive" | "noMatch" | "needRequest" }
-  | { taskControl: "resumed"; task: RoutingTask }
+  | TaskRoute
   | {
       connection: Connection;
       also?: Connection[];
@@ -526,6 +530,23 @@ export function lastTask(
     : [];
 }
 
+/** Local task controls and bare continuations of a dropped task take precedence over model interpretation. */
+export function localTaskRoute(
+  run: Pick<Run, "connections" | "transcript" | "history">,
+  message: string,
+  context?: TaskRoutingContext,
+): TaskRoute | undefined {
+  const control = taskControlOf(message);
+  if (!control && !isBareTaskFollowUp(message)) return undefined;
+  context ??= contextOf(run);
+  if (!control)
+    return context.cancelled ? { taskControl: "needRequest" } : undefined;
+  if ("cancel" in control)
+    return { taskControl: context.active ? "cancelled" : "noActive" };
+  const task = resumeTask(context, control.resume);
+  return task ? { taskControl: "resumed", task } : { taskControl: "noMatch" };
+}
+
 function contextOf(run: Pick<Run, "connections" | "transcript" | "history">) {
   return taskRoutingContext(
     run.history,
@@ -542,7 +563,8 @@ function contextOf(run: Pick<Run, "connections" | "transcript" | "history">) {
  * asked.
  *
  * Standalone task controls change conversational focus only and return
- * a local answer, not a Company route. Otherwise: the one Company a
+ * a local answer, not a Company route. So do bare continuations after a
+ * cancellation, which need a fresh request. Otherwise: the one Company a
  * message is the name of and nothing more
  * ("lantern"), connected, or the catalog's to offer; then the routing
  * question's answer (`ask`), asked whenever there is a choice to make:
@@ -586,13 +608,9 @@ export async function turnConnection(
   } = {},
 ): Promise<Routed> {
   const context = contextOf(run);
-  const control = how.taskControls !== false && taskControlOf(message);
-  if (control) {
-    if ("cancel" in control)
-      return { taskControl: context.active ? "cancelled" : "noActive" };
-    const task = resumeTask(context, control.resume);
-    return task ? { taskControl: "resumed", task } : { taskControl: "noMatch" };
-  }
+  const local =
+    how.taskControls !== false && localTaskRoute(run, message, context);
+  if (local) return local;
   const catalog = how.catalog ?? [];
   const others = catalog.filter((c) => !connectionAt(run, c.url));
   const outside = run.connections.filter(
@@ -604,18 +622,9 @@ export async function turnConnection(
     pointsAt(message, nameable(c, catalog), outside.includes(c)),
   );
   const namedOthers = others.filter((c) => pointsAt(message, c));
-  // Cache the reading; after a local cancellation, a bare follow-up must
-  // not send the abandoned task to any Company via a routing fallback.
   let read: Reading | null | undefined;
   const reading = async () =>
     read === undefined ? (read = (await how.reading?.()) ?? null) : read;
-  if (
-    context.cancelled &&
-    !namedConnected.length &&
-    !namedOthers.length &&
-    (await reading())?.follows_on
-  )
-    return { taskControl: "needRequest" };
   if (hint !== undefined) {
     const named = connectionAt(run, hint);
     return named
