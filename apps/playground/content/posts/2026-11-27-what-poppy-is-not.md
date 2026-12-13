@@ -1,7 +1,7 @@
 ---
 title: What Poppy is not
 subtitle: No agent framework, no payments rail, no marketplace, no chatbot, and no replacement for your existing APIs.
-date: 2026-11-29
+date: 2026-11-27
 tags: [personal-agent-protocol, architecture, product-strategy]
 learn: /learn/compared
 ---

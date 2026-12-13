@@ -1,7 +1,7 @@
 ---
 title: Where this goes: an always-on agent in your pocket
 subtitle: What changes when personal agents actually speak a shared protocol, and the real obstacles still standing in the way.
-date: 2026-12-12
+date: 2026-12-11
 tags: [personal-agent-protocol, ai-agents, product-strategy]
 learn: /learn
 ---

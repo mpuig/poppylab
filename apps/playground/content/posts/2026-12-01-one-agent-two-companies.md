@@ -1,7 +1,7 @@
 ---
 title: One agent, two companies
 subtitle: Paying an electricity bill from a bank account, where the utility never learns where you bank and the bank gets only what the payment needs.
-date: 2026-12-03
+date: 2026-12-01
 tags: [privacy, personal-agent-protocol, product-strategy]
 learn: /learn/how-it-works/paying-a-bill-from-another-company
 ---

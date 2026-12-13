@@ -1,7 +1,7 @@
 ---
 title: When the company can't do it
 subtitle: Excluded tasks, concrete alternatives, and structured feedback reports turn unsupported agent requests into product data.
-date: 2026-12-05
+date: 2026-12-03
 tags: [personal-agent-protocol, product-management, customer-experience]
 learn: /learn/how-it-works/when-the-company-cant-do-it
 ---

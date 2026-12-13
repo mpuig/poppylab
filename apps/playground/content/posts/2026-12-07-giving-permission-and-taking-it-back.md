@@ -1,7 +1,7 @@
 ---
 title: Giving permission and taking it back
 subtitle: Why read-first consent, per-resource limits, and one-click revocation beat handing an agent your password.
-date: 2026-12-09
+date: 2026-12-07
 tags: [oauth, security, customer-experience]
 learn: /learn/how-it-works/signing-in-and-giving-permission
 ---

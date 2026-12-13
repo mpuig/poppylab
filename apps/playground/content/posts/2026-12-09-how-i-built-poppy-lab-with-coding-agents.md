@@ -1,7 +1,7 @@
 ---
 title: How I built Poppy Lab with coding agents
 subtitle: What worked well, what broke, and why an independent validator mattered more than clever prompts.
-date: 2026-12-11
+date: 2026-12-09
 tags: [engineering, coding-agents, personal-agent-protocol]
 learn: /learn/validator
 ---

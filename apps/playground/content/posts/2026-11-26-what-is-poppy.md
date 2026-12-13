@@ -1,7 +1,7 @@
 ---
 title: What is Poppy?
 subtitle: Walking through one noodle order to see the four things Personal Agent Protocol actually settles.
-date: 2026-11-28
+date: 2026-11-26
 tags: [personal-agent-protocol, oauth, customer-experience]
 learn: /learn/one-task
 ---

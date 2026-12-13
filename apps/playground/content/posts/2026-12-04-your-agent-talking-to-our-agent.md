@@ -1,7 +1,7 @@
 ---
 title: Your agent talking to our agent
 subtitle: Structured support conversations, deterministic company agents with zero LLM spend, and stepping aside when a person is needed.
-date: 2026-12-06
+date: 2026-12-04
 tags: [personal-agent-protocol, customer-experience, support]
 learn: /learn/conversations
 ---

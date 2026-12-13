@@ -1,7 +1,7 @@
 ---
 title: What if a company tries to trick the agent?
 subtitle: Cross-company prompt injection, untrusted company content, and why defense in depth matters on both sides of the wire.
-date: 2026-12-10
+date: 2026-12-08
 tags: [security, prompt-injection, personal-agent-protocol]
 learn: /learn/operations
 ---

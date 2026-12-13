@@ -1,7 +1,7 @@
 ---
 title: Why not just an API?
 subtitle: A public REST API assumes a developer reads your docs in advance; a personal agent showing up cold needs five more things.
-date: 2026-12-01
+date: 2026-11-29
 tags: [api-design, personal-agent-protocol, oauth]
 learn: /learn/build-a-company
 ---
