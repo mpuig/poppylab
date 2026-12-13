@@ -38,7 +38,12 @@ export class PoppyApiError extends Error {
   status: number;
   code: string | undefined;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    readonly retryAfterMs?: number,
+  ) {
     super(message);
     this.name = "PoppyApiError";
     this.status = status;
@@ -49,6 +54,8 @@ export class PoppyApiError extends Error {
 export type TokenListener = (tokens: SessionTokens | null) => void;
 
 const REFRESH_BUFFER_MS = 60_000;
+const CONVERSATION_RECONNECT_MS = 2500;
+const MAX_CONVERSATION_BACKOFF_MS = 30_000;
 
 export class PoppyExternalClient {
   private target: string;
@@ -56,6 +63,7 @@ export class PoppyExternalClient {
   // Token rotation keeps this version; replacing the session or target does not.
   private credentialVersion = 0;
   private refreshPromise: Promise<SessionTokens> | null = null;
+  private readonly conversationSubscriptions = new Set<AbortController>();
   private shared = false;
 
   constructor(
@@ -77,14 +85,18 @@ export class PoppyExternalClient {
   }
 
   setTokens(tokens: SessionTokens | null): void {
-    this.invalidateRefresh();
+    this.invalidateCredentials();
     this.shared = false;
     this.publishTokens(tokens);
   }
 
-  private invalidateRefresh(): void {
+  private invalidateCredentials(): void {
     this.credentialVersion++;
     this.refreshPromise = null;
+    for (const subscription of this.conversationSubscriptions) {
+      subscription.abort();
+    }
+    this.conversationSubscriptions.clear();
   }
 
   private publishTokens(tokens: SessionTokens | null): void {
@@ -272,6 +284,7 @@ export class PoppyExternalClient {
           res.ok ? 502 : res.status,
           err?.error ?? "Could not refresh session.",
           err?.code,
+          retryAfterMs(res),
         );
       }
       if (
@@ -325,6 +338,7 @@ export class PoppyExternalClient {
       headers["authorization"] = `Bearer ${accessToken}`;
     }
 
+    init.signal?.throwIfAborted();
     const fetchInit: RequestInit = {
       method: init.method ?? "GET",
       headers,
@@ -338,18 +352,27 @@ export class PoppyExternalClient {
 
     const res = await fetch(`/api/poppy${path}`, fetchInit);
 
+    const checkRequest = () => {
+      if (init.signal?.aborted) {
+        void res.body?.cancel().catch(() => {});
+        init.signal.throwIfAborted();
+      }
+      this.assertCurrentCredentials(version);
+    };
+
     if (accessToken) {
       this.syncSharedSession();
-      this.assertCurrentCredentials(version);
+      checkRequest();
       if (res.status === 401) {
         const errBody = (await res
           .clone()
           .json()
           .catch(() => null)) as { code?: string } | null;
-        this.assertCurrentCredentials(version);
+        checkRequest();
         if (!retried && errBody?.code === "invalid_token") {
+          void res.body?.cancel().catch(() => {});
           await this.refreshTokens(accessToken);
-          this.assertCurrentCredentials(version);
+          checkRequest();
           return this.rawRequest(path, init, true);
         }
         if (
@@ -678,65 +701,87 @@ export class PoppyExternalClient {
     onEvent: (event: AgentEvent) => void,
   ): () => void {
     const controller = new AbortController();
-    let active = true;
+    this.conversationSubscriptions.add(controller);
+    const { signal } = controller;
     const version = this.credentialVersion;
-    const isCurrent = () => active && version === this.credentialVersion;
+    const path = `/conversations/${encodeURIComponent(conversationId)}/events`;
 
     const connect = async () => {
-      while (isCurrent()) {
+      let backoff = CONVERSATION_RECONNECT_MS;
+      while (!signal.aborted) {
+        let healthy = false;
+        let retryAfter = 0;
         try {
-          const { response: res, accessToken } = await this.rawRequest(
-            `/conversations/${encodeURIComponent(conversationId)}/events`,
-            {
-              method: "GET",
-              accept: "text/event-stream",
-              signal: controller.signal,
-            },
-          );
-          if (!isCurrent()) return;
-          if (!res.ok || !res.body) {
-            await sleep(3000, controller.signal);
-            continue;
-          }
-
-          const ended: { code?: "session_revoked" | "invalid_token" } = {};
-          await parseSseStream(
-            res.body,
-            (frame) => {
-              if (!isCurrent()) return;
-              try {
-                const parsed = JSON.parse(frame.data) as AgentEvent;
-                if (parsed.type === "session.ended") {
-                  ended.code = parsed.code;
-                  return;
+          const { response: res, accessToken } = await this.rawRequest(path, {
+            accept: "text/event-stream",
+            signal,
+          });
+          if (signal.aborted || !res.ok || !res.body) {
+            void res.body?.cancel().catch(() => {});
+            if (signal.aborted || (!res.ok && !retryableStatus(res.status))) {
+              return;
+            }
+            retryAfter = retryAfterMs(res) ?? 0;
+          } else {
+            let conversationEnded = false;
+            const sessionEnd: { code?: "session_revoked" | "invalid_token" } =
+              {};
+            await parseSseStream(
+              res.body,
+              (frame) => {
+                if (signal.aborted) return false;
+                try {
+                  const event = JSON.parse(frame.data) as AgentEvent;
+                  if (event.type === "session.ended") {
+                    sessionEnd.code = event.code;
+                    return false;
+                  }
+                  if (event.type === "state") healthy = event.state.active;
+                  conversationEnded =
+                    event.type === "conversation.ended" ||
+                    (event.type === "state" && event.state.active === false);
+                  onEvent(event);
+                } catch {
+                  // Ignore malformed event frames.
                 }
-                onEvent(parsed);
-              } catch {
-                // Ignore malformed event frames
-              }
-            },
-            controller.signal,
-          );
-          if (isCurrent() && ended.code === "session_revoked") {
-            await this.endCurrentSession(version);
-          } else if (isCurrent() && ended.code === "invalid_token") {
-            await this.refreshTokens(accessToken);
+                if (conversationEnded) return false;
+              },
+              signal,
+            );
+            if (signal.aborted || conversationEnded) return;
+            if (sessionEnd.code === "session_revoked") {
+              await this.endCurrentSession(version);
+              return;
+            }
+            if (sessionEnd.code === "invalid_token") {
+              await this.refreshTokens(accessToken);
+              healthy = true;
+            }
           }
-        } catch {
-          if (!isCurrent()) return;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof PoppyApiError) {
+            if (!retryableStatus(error.status)) return;
+            retryAfter = error.retryAfterMs ?? 0;
+          }
+          healthy = false;
         }
-        if (isCurrent()) {
-          await sleep(2500, controller.signal);
+        // Normal EOF after a snapshot (or a successful rotation) is not a failure.
+        if (healthy) backoff = CONVERSATION_RECONNECT_MS;
+        const delay = healthy ? backoff : backoff * (0.5 + Math.random() / 2);
+        await sleep(Math.max(delay, retryAfter), signal);
+        if (!healthy) {
+          backoff = Math.min(backoff * 2, MAX_CONVERSATION_BACKOFF_MS);
         }
       }
     };
 
-    void connect();
-
-    return () => {
-      active = false;
+    const unsubscribe = () => {
+      this.conversationSubscriptions.delete(controller);
       controller.abort();
     };
+    void connect().finally(unsubscribe);
+    return unsubscribe;
   }
 }
 
@@ -756,16 +801,35 @@ export function applyAgentEvent(
   return prev ? applyEvent(prev, event) : null;
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
+function retryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status < 600);
+}
+
+function retryAfterMs(response: Response): number | undefined {
+  if (response.status !== 429) return;
+  const value = response.headers.get("retry-after")?.trim() ?? "";
+  const delay = /^\d+$/.test(value)
+    ? Number(value) * 1000
+    : /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/i.test(value)
+      ? Date.parse(value) - Date.now()
+      : NaN;
+  if (Number.isSafeInteger(delay)) return Math.max(0, delay);
+}
+
+async function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  let remaining = Math.ceil(ms);
+  while (!signal.aborted && remaining > 0) {
+    // Browsers turn delays past the signed 32-bit timer limit into short waits.
+    const delay = Math.min(remaining, 2_147_483_647);
+    remaining -= delay;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
         clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
         resolve();
-      },
-      { once: true },
-    );
-  });
+      };
+      const timer = setTimeout(finish, delay);
+      signal.addEventListener("abort", finish, { once: true });
+    });
+  }
 }

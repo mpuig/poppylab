@@ -464,3 +464,285 @@ it("PoppyExternalClient retains the session when an SSE invalid_token refresh ge
     unsubscribe();
   }
 });
+
+function eventResponse(...events: AgentEvent[]): Response {
+  return new Response(events.map(eventFrame).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+function eventFrame(event: AgentEvent): string {
+  return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+function openEventResponse(...events: AgentEvent[]) {
+  const cancel = vi.fn();
+  let enqueue!: (event: AgentEvent) => void;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      enqueue = (event) => {
+        controller.enqueue(new TextEncoder().encode(eventFrame(event)));
+      };
+      controller.enqueue(
+        new TextEncoder().encode(events.map(eventFrame).join("")),
+      );
+    },
+    cancel,
+  });
+  return { response: new Response(body), cancel, enqueue };
+}
+
+const opening: AgentEvent = { type: "state", state: state() };
+const delta: AgentEvent = {
+  type: "message",
+  message: { from: "user", text: "Next" },
+};
+
+describe("PoppyExternalClient.subscribeConversationEvents", () => {
+  function subscribe(fetch: ReturnType<typeof vi.fn>) {
+    vi.stubGlobal("fetch", fetch);
+    const client = new PoppyExternalClient(target);
+    client.setTokens(tokens("old"));
+    const onEvent = vi.fn();
+    const unsubscribe = client.subscribeConversationEvents(
+      "conversation",
+      onEvent,
+    );
+    return { client, onEvent, unsubscribe };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each<AgentEvent>([
+    { type: "state", state: state({ active: false }) },
+    { type: "conversation.ended", keptUntil: 50_000 },
+  ])(
+    "delivers $type once and cancels without waiting for EOF",
+    async (terminal) => {
+      vi.useFakeTimers();
+      const prefix = terminal.type === "conversation.ended" ? [opening] : [];
+      const { response, cancel } = openEventResponse(
+        ...prefix,
+        terminal,
+        delta,
+      );
+      const fetch = vi.fn(() => response);
+      const { onEvent } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(onEvent.mock.calls).toEqual(
+        [...prefix, terminal].map((event) => [event]),
+      );
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("does not retry a missing conversation", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(() =>
+      Response.json({ code: "conversation_not_found" }, { status: 404 }),
+    );
+    const { onEvent } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(["seconds", "HTTP-date"])(
+    "honors 429 Retry-After in %s and reconnects with a new state",
+    async (format) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+      const retryAfter =
+        format === "seconds"
+          ? "60"
+          : new Date(Date.now() + 60_000).toUTCString();
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(
+          new Response(null, {
+            status: 429,
+            headers: { "Retry-After": retryAfter },
+          }),
+        )
+        .mockReturnValueOnce(openEventResponse(opening, delta).response);
+      const { onEvent, unsubscribe } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(fetch).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onEvent.mock.calls).toEqual([[opening], [delta]]);
+      unsubscribe();
+    },
+  );
+
+  it("backs off with jitter across transient failures and caps the delay", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const fetch = vi
+      .fn(() => new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new TypeError("Offline"))
+      .mockReturnValueOnce(
+        new Response(null, {
+          status: 429,
+          headers: { "Retry-After": "invalid" },
+        }),
+      )
+      .mockReturnValueOnce(eventResponse())
+      .mockReturnValueOnce(
+        new Response(
+          new ReadableStream({
+            pull() {
+              throw new TypeError("Stream disconnected");
+            },
+          }),
+        ),
+      );
+    const { unsubscribe } = subscribe(fetch);
+    for (const [i, wait] of [
+      1875, 3750, 7500, 15_000, 22_500, 22_500,
+    ].entries()) {
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(fetch).toHaveBeenCalledTimes(i + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetch).toHaveBeenCalledTimes(i + 2);
+    }
+    unsubscribe();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).toHaveBeenCalledTimes(7);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("resets backoff after healthy EOF and reduces the next connection from a fresh state", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const restarted: AgentEvent = {
+      type: "state",
+      state: state({ messages: [{ from: "agent", text: "New snapshot" }] }),
+    };
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(new Response(null, { status: 503 }))
+      .mockReturnValueOnce(new Response(null, { status: 503 }))
+      .mockReturnValueOnce(eventResponse(opening, delta))
+      .mockReturnValueOnce(new Response(null, { status: 503 }))
+      .mockReturnValueOnce(openEventResponse(restarted, delta).response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(1875 + 3750);
+    expect(onEvent.mock.calls).toEqual([[opening], [delta]]);
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1875);
+    expect(onEvent.mock.calls).toEqual([
+      [opening],
+      [delta],
+      [restarted],
+      [delta],
+    ]);
+    unsubscribe();
+  });
+
+  it.each(["SSE invalid_token", "HTTP invalid_token"])(
+    "reconnects with rotated credentials after %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      const next = rotated();
+      const fetch = vi
+        .fn<(url: string, init: RequestInit) => Response>()
+        .mockReturnValueOnce(
+          mode.startsWith("SSE")
+            ? openEventResponse(
+                opening,
+                { type: "session.ended", code: "invalid_token" },
+                delta,
+              ).response
+            : Response.json({ code: "invalid_token" }, { status: 401 }),
+        )
+        .mockReturnValueOnce(Response.json({ ...next, session: "old" }))
+        .mockReturnValueOnce(openEventResponse(opening, delta).response);
+      const { client, onEvent, unsubscribe } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(fetch.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual([
+        "events",
+        "refresh",
+        "events",
+      ]);
+      expect(fetch.mock.calls[2]?.[1].headers).toMatchObject({
+        authorization: "Bearer new-access",
+      });
+      expect(client.getTokens()?.accessToken).toBe("new-access");
+      expect(onEvent.mock.calls).toEqual(
+        (mode.startsWith("SSE")
+          ? [opening, opening, delta]
+          : [opening, delta]
+        ).map((event) => [event]),
+      );
+      unsubscribe();
+    },
+  );
+
+  it.each(["SSE", "HTTP"])(
+    "clears revoked credentials and does not reconnect after %s revocation",
+    async (mode) => {
+      vi.useFakeTimers();
+      const stream = openEventResponse(
+        { type: "session.ended", code: "session_revoked" },
+        delta,
+      );
+      const fetch = vi.fn(() =>
+        mode === "SSE"
+          ? stream.response
+          : Response.json({ code: "session_revoked" }, { status: 401 }),
+      );
+      const { client, onEvent } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(client.getTokens()).toBeNull();
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(onEvent).not.toHaveBeenCalled();
+      if (mode === "SSE") expect(stream.cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["unsubscribe", "credential change"])(
+    "aborts a live connection and drops queued events on %s",
+    async (stop) => {
+      vi.useFakeTimers();
+      const stream = openEventResponse(opening);
+      const fetch = vi.fn(
+        (_url: string, _init: RequestInit) => stream.response,
+      );
+      const { client, onEvent, unsubscribe } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onEvent.mock.calls).toEqual([[opening]]);
+      stream.enqueue(delta);
+      if (stop === "unsubscribe") unsubscribe();
+      else client.setTokens(tokens("replacement"));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+      expect(stream.cancel).toHaveBeenCalledOnce();
+      expect(onEvent.mock.calls).toEqual([[opening]]);
+    },
+  );
+
+  it("discards a response that arrives after replacing the credentials", async () => {
+    vi.useFakeTimers();
+    const late = deferredResponse();
+    const fetch = vi.fn(() => late.promise);
+    const stream = openEventResponse(opening);
+    const { client, onEvent } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(0);
+    client.setTokens(tokens("replacement"));
+    late.resolve(stream.response);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(stream.cancel).toHaveBeenCalledOnce();
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+});
