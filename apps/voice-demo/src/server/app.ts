@@ -1,4 +1,4 @@
-import { APPROVAL, COMPLETE } from "@poppy-lab/pap-agent/system-one";
+import { ACTION_APPROVAL, COMPLETE } from "@poppy-lab/pap-agent/system-one";
 import { Hono } from "hono";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
@@ -798,10 +798,7 @@ export function createApp(options: AppOptions = {}): Hono {
           questions: {
             explicit_approval: {
               type: "noul",
-              instructions: APPROVAL.replace(
-                "Require an explicit instruction to execute the payment. Acknowledging the debt or the amount, or saying yes alone, is not enough.",
-                "Require an explicit instruction to execute the proposed action. Acknowledging the terms or saying yes alone is not enough.",
-              ),
+              instructions: ACTION_APPROVAL,
             },
           },
         }),

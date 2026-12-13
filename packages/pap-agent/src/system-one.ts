@@ -2,8 +2,11 @@
 export const COMPLETE =
   "The user's spoken transcript is a complete thought, answer, or request ready for the assistant to reply now, rather than pausing mid-sentence while thinking.";
 
-export const APPROVAL =
-  "The user's latest spoken words clearly and unambiguously confirm or approve executing this exact proposed action (not hesitation, a question, a change request, or filler noise). Require an explicit instruction to execute the payment. Acknowledging the debt or the amount, or saying yes alone, is not enough.";
+const CONFIRMATION =
+  "The user's latest spoken words clearly and unambiguously confirm or approve executing this exact proposed action (not hesitation, a question, a change request, or filler noise).";
+
+export const APPROVAL = `${CONFIRMATION} Require an explicit instruction to execute the payment. Acknowledging the debt or the amount, or saying yes alone, is not enough.`;
+export const ACTION_APPROVAL = `${CONFIRMATION} Require an explicit instruction to execute the proposed action. Acknowledging the terms or saying yes alone is not enough.`;
 
 export const SIGNALS = {
   correction:
