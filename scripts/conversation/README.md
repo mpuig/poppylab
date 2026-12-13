@@ -29,7 +29,7 @@ node scripts/conversation/run.mjs --live-jev-only > conversation-jev-only.json
 
 ## Compare decision cost and latency
 
-`--live-compare` is a separate, opt-in mode. It compares **small generative**, **advanced generative**, **enhanced Jev alone**, and **enhanced Jev → advanced selectively** on exactly the same labeled tasks. Both generative arms use the same tool-free JSON request and differ only in model. The hybrid makes a fresh advanced call when Jev defers (including multi-company), errors, returns incomplete/invalid output, or produces the route `unsure`. It never escalates based on ground truth; a valid `false` approval or readiness decision is not a failure. If escalation runs, its decision is final, even if it fails; no retries or reuse of another arm's result. One repeat makes 264 primary requests plus up to 66 escalation requests. The legacy modes and their fallback rules are unchanged.
+`--live-compare` is a separate, opt-in mode. It compares **small generative**, **advanced generative**, **enhanced Jev alone**, and **enhanced Jev → advanced selectively** on exactly the same labeled tasks. Both generative arms use the same tool-free JSON request and differ only in model. The hybrid makes a fresh advanced call when Jev defers (including multi-company), errors, returns incomplete/invalid output, or produces the route `unsure`. It never escalates based on ground truth; a valid `false` approval or readiness decision is not a failure. If escalation runs, its decision is final, even if it fails; no retries or reuse of another arm's result. One repeat makes 264 primary requests plus up to 66 escalation requests. Legacy modes retain their own fallback policy: full mode falls back on Jev routing failure or deferral, while Jev-only mode never calls a generative model. Unlike the hybrid, full mode keeps a valid `unsure` route.
 
 ```sh
 # Paid if invoked with real credentials and provider access. Not run for this change.
@@ -52,6 +52,14 @@ The report shows provider-reported usage; it does not count characters or estima
 `comparison` reports aggregate and per-task counts, latency and cost for **correct** (every labeled answer matches), **incorrect** (complete but any answer wrong) and **failed** (at least one labeled answer missing). Exact-task accuracy divides correct by all eligible tasks, including failures. Cost per correct task divides **all** attributable spend (including incorrect and failed tasks and both attempts on escalation) by correct tasks; it is `null` when spend is unknown or there are no correct tasks. Use the separate decision-level `summary` to inspect coverage and false approvals.
 
 `decisionLatencyMs` times the complete **synthetic classifier decision**, including local input construction/decoding, provider round trips and any sequential escalation. Primary and fallback request latency use separate samples. None of these measure end-to-end conversation latency: they exclude audio capture, transcription, playback, user wait between turns, production orchestration, tools and actions. No production quality, cost, or latency claims follow from this synthetic benchmark.
+
+### Rescore an older comparison report offline
+
+```sh
+node scripts/conversation/rescore-comparison.mjs old-comparison.json > rescored-comparison.json
+```
+
+This uses only an existing schema-version 2 `--live-compare` report; no credentials or provider calls are needed. It corrects Jev routing statuses where the stored decision was valid but marked `partial-response`, and removes only the hybrid fallbacks that the corrected policy would not have requested. Fallbacks for `unsure`, deferrals, and missing or invalid routes still count. Both summaries are rebuilt using the original pricing and retained attempts. This is a counterfactual estimate, not a new run or actual spend: for rows where fallback was removed, `decisionLatencyMs` uses the recorded primary request latency (excluding local decision overhead). Keep the input report as the record of the attempts actually made.
 
 ## Legacy designs
 

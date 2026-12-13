@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
@@ -19,8 +22,11 @@ test("comparison CLI emits a decision-only report with metering and no credentia
   const fakeFetch = `globalThis.fetch = async (url, { body }) => {
     const request = JSON.parse(body);
     const result = url.includes('openai')
-      ? { choices: [{ message: { content: '{"approved":false}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }
-      : { answers: {} };
+      ? { choices: [{ message: { content: '{"approved":false,"route":"multiple"}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }
+      : { answers: request.questions.target ? {
+          needs_multiple: { type: 'noul', noul: 0.2 },
+          target: { type: 'choice', choice: 'none', confidence: 0.9 },
+        } : {} };
     return { ok: true, json: async () => ({ model: request.model, ...result }) };
   };`;
   const result = spawnSync(
@@ -50,10 +56,158 @@ test("comparison CLI emits a decision-only report with metering and no credentia
   assert.deepEqual(report.arms, Object.keys(comparisonStrategies));
   assert.equal(report.rows.length, 264);
   const hybrid = report.comparison["selective-escalation"].all;
-  assert.equal(hybrid.fallback.costs.attempts, 66);
-  assert.equal(hybrid.fallback.costs.attemptsWithTokenUsage, 66);
-  assert.equal(hybrid.costs.unknownCostAttempts, 132);
+  assert.equal(hybrid.fallback.costs.attempts, 52);
+  assert.equal(hybrid.fallback.costs.attemptsWithTokenUsage, 52);
+  assert.equal(hybrid.costs.unknownCostAttempts, 118);
   assert.equal(hybrid.costs.totalEstimatedUsd, null);
+  for (const arm of ["enhanced-jev", "selective-escalation"]) {
+    const routing = report.rows.filter(
+      (row) => row.arm === arm && row.task === "routing",
+    );
+    assert.equal(routing.length, 14);
+    for (const row of routing) {
+      assert.equal(row.primary.status, "ok");
+      assert.deepEqual(row.primary.decisions, { route: "none" });
+      assert.equal(row.escalationReason, null);
+      assert.equal(row.fallback, null);
+      assert.equal(
+        row.outcome,
+        row.expected.route === "none" ? "correct" : "incorrect",
+      );
+    }
+  }
+});
+
+test("selective escalation still falls back for missing, deferred, and unsure Jev routes", async () => {
+  const arm = "selective-escalation";
+  const item = fixtures.find(({ id }) => id === "multi-company:es");
+  for (const [answers, status, reason] of [
+    [
+      { needs_multiple: probability(0.2) },
+      "invalid-response",
+      "invalid-response",
+    ],
+    [{ needs_multiple: probability(0.8) }, "multi-company", "multi-company"],
+    [
+      {
+        needs_multiple: probability(0.2),
+        target: { type: "choice", choice: "none", confidence: 0.4 },
+      },
+      "ok",
+      "unsure-route",
+    ],
+  ]) {
+    const rows = await runBenchmark({
+      arms: [arm],
+      strategies: comparisonStrategies,
+      repeats: 1,
+      cases: [item],
+      infer: async (_arm, { questions }) => ({
+        answers: questions.target ? answers : { route: "multiple" },
+      }),
+    });
+    const row = rows.find(({ task }) => task === "routing");
+    assert.equal(row.primary.status, status);
+    assert.deepEqual(
+      row.primary.decisions,
+      status === "ok" ? { route: "unsure" } : {},
+    );
+    assert.equal(row.escalationReason, reason);
+    assert.equal(row.fallback.inferenceArm, "advanced");
+    assert.deepEqual(row.fallback.decisions, { route: "multiple" });
+  }
+});
+
+test("rescore-comparison removes only unnecessary fallback attempts and rebuilds summaries offline", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "conversation-rescore-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "report.json");
+  const fallback = {
+    inferenceArm: "advanced",
+    status: "ok",
+    decisions: { route: "multiple" },
+    latencyMs: 5,
+    httpOk: true,
+    usage: { inputTokens: 3, outputTokens: 2, cachedInputTokens: null },
+  };
+  const row = (status, decisions) => ({
+    arm: "selective-escalation",
+    task: "routing",
+    language: "en",
+    expected: { route: "none" },
+    primary: {
+      inferenceArm: "enhanced-jev",
+      status,
+      decisions,
+      latencyMs: 2,
+      httpOk: true,
+    },
+    fallback,
+    escalationReason: status,
+    decisionLatencyMs: 8,
+  });
+  const oldRows = [
+    row("partial-response", { route: "none" }),
+    row("partial-response", { route: "unsure" }),
+    row("invalid-response", {}),
+    row("multi-company", {}),
+    {
+      ...row("partial-response", { route: "none" }),
+      arm: "enhanced-jev",
+      fallback: null,
+      escalationReason: null,
+      decisionLatencyMs: 3,
+    },
+  ];
+  writeFileSync(
+    path,
+    JSON.stringify({
+      mode: "live-compare",
+      schemaVersion: 2,
+      status: "run",
+      pricing: {
+        "enhanced-jev": { usdPerRequest: 1 },
+        advanced: { inputUsdPerMillion: 1e6, outputUsdPerMillion: 1e6 },
+      },
+      rows: oldRows,
+    }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "data:text/javascript,globalThis.fetch=()=>process.exit(99)",
+      fileURLToPath(new URL("rescore-comparison.mjs", import.meta.url)),
+      path,
+    ],
+    { encoding: "utf8", env: {} },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const { rescore, rows, comparison, summary } = JSON.parse(result.stdout);
+  assert.equal(rescore.discardedFallbackAttempts, 1);
+  assert.deepEqual(
+    rows.map(({ primary }) => primary.status),
+    ["ok", "ok", "invalid-response", "multi-company", "ok"],
+  );
+  assert.deepEqual(
+    rows.map(({ escalationReason }) => escalationReason),
+    [null, "unsure-route", "invalid-response", "multi-company", null],
+  );
+  assert.deepEqual(
+    rows.map(({ decisionLatencyMs }) => decisionLatencyMs),
+    [2, 8, 8, 8, 3],
+  );
+  assert.equal(rows[0].fallback, null);
+  for (const item of rows.slice(1, 4))
+    assert.deepEqual(item.fallback, { ...fallback, estimatedUsd: 5 });
+  const { all } = comparison["selective-escalation"];
+  assert.equal(all.outcomes.correct.tasks, 1);
+  assert.equal(all.fallback.costs.attempts, 3);
+  assert.equal(all.costs.totalEstimatedUsd, 19);
+  assert.equal(
+    summary["selective-escalation"].all.routing.metrics.route.correct,
+    1,
+  );
 });
 
 const injectedUsage = {

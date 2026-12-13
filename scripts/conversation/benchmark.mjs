@@ -46,13 +46,14 @@ async function attempt(
     response.answers,
   );
   const count = Object.keys(decisions).length;
+  // Routing can combine several provider answers into a single decision.
+  const complete =
+    task === "routing"
+      ? Object.hasOwn(decisions, "route")
+      : count === Object.keys(input.questions).length;
   const status =
     fallback ??
-    (count === Object.keys(input.questions).length
-      ? "ok"
-      : count
-        ? "partial-response"
-        : "invalid-response");
+    (complete ? "ok" : count ? "partial-response" : "invalid-response");
   return { status, latencyMs, decisions, model: response.model, ...metadata };
 }
 
