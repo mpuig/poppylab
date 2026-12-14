@@ -116,6 +116,7 @@ export class ProposalReconciler<P extends ChannelProposal> {
   private confirmedPredecessors = new Map<string, Set<string>>();
   private removed = new Set<string>();
   private publication = 0;
+  private withdrawnDuringMutation: Set<string> | undefined;
 
   get proposals(): P[] {
     const view = new Map(this.streamed);
@@ -140,8 +141,14 @@ export class ProposalReconciler<P extends ChannelProposal> {
     removed: readonly string[] = [],
     { snapshot = false }: { snapshot?: boolean } = {},
   ): P[] {
+    const previous = this.streamed;
     this.streamed = bySlot(proposals);
     this.removed = new Set(removed);
+    if (this.withdrawnDuringMutation) {
+      for (const key of previous.keys()) {
+        if (!this.streamed.has(key)) this.withdrawnDuringMutation.add(key);
+      }
+    }
     for (const [key, predecessors] of this.confirmedPredecessors) {
       const seen = this.streamed.get(key);
       if (!seen || this.removed.has(seen.company.origin))
@@ -181,10 +188,13 @@ export class ProposalReconciler<P extends ChannelProposal> {
     const baseline = bySlot(this.proposals);
     const streamed = this.streamed;
     const version = ++this.publication;
+    const withdrawn = new Set<string>();
+    this.withdrawnDuringMutation = withdrawn;
     return {
       publish: (proposals) => {
         if (version !== this.publication) return this.proposals;
         this.publication++;
+        this.withdrawnDuringMutation = undefined;
         for (const p of proposals) {
           if (this.removed.has(p.company.origin)) continue;
           const key = slot(p);
@@ -193,6 +203,8 @@ export class ProposalReconciler<P extends ChannelProposal> {
           const seen = this.streamed.get(key);
           const overlay = this.overlay.get(key);
           if (
+            // The slot may have appeared and disappeared since dispatch.
+            withdrawn.has(key) ||
             // An unseen overlay may have been withdrawn by a fresh snapshot.
             (prior && !seen && !overlay) ||
             newer(seen, p) ||

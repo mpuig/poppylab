@@ -568,3 +568,233 @@ it.each(["succeeded", "forged"])(
       expect(onEvent.mock.calls[0]?.[0]).not.toHaveProperty("operationState");
   },
 );
+
+it("allows a verified local settlement after reported success was not saved", async () => {
+  const client = signedInClient();
+  const uncertain = {
+    ...view,
+    proposals: [{ ...proposal, state: "uncertain" }],
+  };
+  const settled = {
+    ...proposal,
+    state: "succeeded",
+    userSaid: { outcome: "done", at: 1 },
+  };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { code: "conversation_not_saved", operationState: "succeeded" },
+        { status: 503 },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(
+      Response.json({
+        proposal: settled,
+        state: { ...view, proposals: [settled] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const decide = (decision: "approve" | "decline" | "retry" | "settle") =>
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision,
+      ...(decision === "settle" ? { outcome: "done" } : {}),
+    });
+  await expect(decide("approve")).rejects.toMatchObject({
+    operationState: "succeeded",
+  });
+  await expect(decide("retry")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  await expect(decide("settle")).resolves.toMatchObject({ proposal: settled });
+  await expect(decide("approve")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  await expect(decide("decline")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual([
+    "POST",
+    "GET",
+    "GET",
+    "POST",
+  ]);
+});
+
+it.each([
+  { ...proposal, state: "uncertain", revision: "replacement" },
+  { ...proposal, state: "uncertain", informational: true },
+  proposal,
+])(
+  "rejects settlement after success when readback lacks the exact authoritative uncertain card: %j",
+  async (current) => {
+    const client = signedInClient();
+    const currentView = { ...view, proposals: [current] };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          { code: "conversation_not_saved", operationState: "succeeded" },
+          { status: 503 },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json(view))
+      .mockResolvedValueOnce(Response.json(currentView));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      client.decideProposal(view.id, proposal.id, {
+        ...input,
+        decision: "approve",
+      }),
+    ).rejects.toMatchObject({ operationState: "succeeded" });
+    await expect(
+      withDecisionReadback(() =>
+        client.decideProposal(view.id, proposal.id, {
+          ...input,
+          decision: "settle",
+          outcome: "done",
+        }),
+      ),
+    ).resolves.toMatchObject({
+      state: currentView,
+      error: { code: "decision_unconfirmed" },
+    });
+    expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual([
+      "POST",
+      "GET",
+      "GET",
+    ]);
+  },
+);
+
+it.each([
+  () => Promise.reject(new TypeError("Connection lost")),
+  () => Response.json({ code: "conversation_not_saved" }, { status: 503 }),
+])(
+  "does not infer pre-dispatch safety from a proposed reread after an ambiguous write",
+  async (failure) => {
+    const client = signedInClient();
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(failure)
+      .mockResolvedValueOnce(Response.json(view));
+    vi.stubGlobal("fetch", fetcher);
+    const decide = (decision: "approve" | "decline" | "retry") =>
+      client.decideProposal(view.id, proposal.id, { ...input, decision });
+    await expect(
+      withDecisionReadback(() => decide("approve")),
+    ).resolves.toMatchObject({ state: view });
+    for (const decision of ["approve", "decline", "retry"] as const)
+      await expect(decide(decision)).rejects.toMatchObject({
+        code: "decision_unconfirmed",
+      });
+    expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual([
+      "POST",
+      "GET",
+    ]);
+  },
+);
+
+it("restores manual control after a proven pre-dispatch failure only on an exact proposed reread and after cooldown", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const client = signedInClient();
+  const replaced = { ...view, proposals: [{ ...proposal, revision: "r2" }] };
+  const declined = { ...proposal, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          code: "conversation_not_saved",
+          dispatchState: "not_dispatched",
+          error: "Storage unavailable",
+        },
+        { status: 503, headers: { "Retry-After": "60" } },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(view))
+    .mockResolvedValueOnce(Response.json(replaced))
+    .mockResolvedValueOnce(Response.json(view))
+    .mockResolvedValueOnce(
+      Response.json({
+        proposal: declined,
+        state: { ...view, proposals: [declined] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const decide = (decision: "approve" | "decline" | "retry") =>
+    client.decideProposal(view.id, proposal.id, { ...input, decision });
+  await expect(
+    withDecisionReadback(() => decide("approve")),
+  ).resolves.toMatchObject({
+    state: view,
+    error: { dispatchState: "not_dispatched", message: "Storage unavailable" },
+  });
+  await expect(decide("decline")).rejects.toMatchObject({
+    status: 429,
+    retryAfterMs: 60_000,
+  });
+  vi.setSystemTime(Date.now() + 60_000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await expect(decide("retry")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  await expect(
+    withDecisionReadback(() => decide("decline")),
+  ).resolves.toMatchObject({
+    state: replaced,
+    error: { code: "decision_unconfirmed" },
+  });
+  await expect(decide("decline")).resolves.toMatchObject({
+    proposal: declined,
+  });
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual([
+    "POST",
+    "GET",
+    "GET",
+    "GET",
+    "POST",
+  ]);
+});
+
+it("does not start an uncertainty hold for an auth failure before the decision fetch", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const client = signedInClient();
+  vi.setSystemTime(Date.now() + 550_000);
+  const declined = { ...proposal, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ code: "storage_unavailable" }, { status: 503 }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        ...client.getTokens(),
+        accessToken: "next",
+        accessTokenExpiresAt: Date.now() + 600_000,
+        refreshToken: "next-refresh",
+        refreshTokenExpiresAt: Date.now() + 600_000,
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        proposal: declined,
+        state: { ...view, proposals: [declined] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const decide = () =>
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "decline",
+    });
+  await expect(decide()).rejects.toMatchObject({ code: "storage_unavailable" });
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    "/api/poppy/sessions/refresh",
+  ]);
+  await expect(decide()).resolves.toMatchObject({ proposal: declined });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

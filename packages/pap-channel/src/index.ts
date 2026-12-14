@@ -21,6 +21,11 @@ export type {
   ProposalPresence,
   ProposalRef,
 } from "./proposals.ts";
+export {
+  decisionRecovery,
+  decisionRecoveryState,
+} from "./decision-recovery.ts";
+export type { DecisionRecovery } from "./decision-recovery.ts";
 export { ConsentContinuation, consentProgress } from "./consent.ts";
 export type {
   ConsentBaseline,
