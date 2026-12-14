@@ -921,12 +921,14 @@ describe("a conversation stored before the core was a package", () => {
 
   describe("an approval whose outcome is unknown", () => {
     /** The stored conversation, with Harborline's transfer approved and its outcome unknown. */
-    const seedUnknown = async () => {
+    const seedUnknown = async (tracked = true) => {
       vi.useFakeTimers({ now: two.capturedAt, toFake: ["Date"] });
       const run = structuredClone(two.run) as unknown as Run;
       const bank = run.connections[1]!;
       const op = Object.values(bank.operations!)[0]!;
       op.state = "uncertain";
+      if (tracked) op.accountWords = "tracked";
+      else delete op.accountWords;
       op.approval = {
         approver: "user",
         approved_at: Math.floor(two.capturedAt / 1000),
@@ -1015,6 +1017,25 @@ describe("a conversation stored before the core was a package", () => {
         userSaid: { outcome: "not_done", at: two.capturedAt },
       });
       expect(settled.data.proposal).not.toHaveProperty("approvedBy");
+    });
+
+    it("acknowledges a legacy retry without disclosing an unattributable result", async () => {
+      const p = await seedUnknown(false);
+      papMocks.protocolRequest = async () => ({
+        summary: "Private legacy result",
+      });
+      const retried = await decide(p, { decision: "retry" });
+      expect(retried.status).toBe(200);
+      fits("decideProposal", retried);
+      expect(retried.data.proposal).toMatchObject({
+        state: "succeeded",
+        informational: true,
+        terms: {},
+      });
+      expect(JSON.stringify(retried.data)).not.toContain(
+        "Private legacy result",
+      );
+      expect(await shown(p)).toBeUndefined();
     });
 
     it("retries the same approval, as the page does", async () => {

@@ -111,6 +111,7 @@ describe("discovery for a conversation that is going on", () => {
     });
     expect(run.connections).toHaveLength(2);
     expect(run.connections[1]).toEqual({
+      incarnation: expect.any(String),
       url: food,
       user: "",
       visitor,

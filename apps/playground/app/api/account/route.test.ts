@@ -243,6 +243,8 @@ const lost = () => new Error("socket hang up");
 beforeEach(async () => {
   vi.stubEnv("NODE_ENV", "development");
   Object.assign(state.run, { protocol: "1.0", busy: false });
+  // seedRun reuses this object across tests. Never inherit a previous task.
+  delete (state.run as { taskMemory?: unknown }).taskMemory;
   (state.connection as { companyAccount?: string }).companyAccount = ELENA;
   visitor = await seedRun(
     "v".repeat(43),
@@ -252,6 +254,8 @@ beforeEach(async () => {
   await stand(null);
   state.connection.operations.op_test = {
     operation_id: "op_test",
+    account: ELENA,
+    accountWords: "tracked",
     revision: "r1",
     state: "proposed",
     summary: "Move fictional delivery",
@@ -2446,6 +2450,8 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
   const propose = (cents = 1200) => {
     connection.operations.op_rule = {
       operation_id: "op_rule",
+      account: ELENA,
+      accountWords: "tracked",
       revision: "r1",
       state: "proposed",
       summary: "Place the basket order.",
@@ -3251,6 +3257,13 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
           const unknown = op.state === "uncertain";
           // What Retry would resend is the approval that was sent, or nothing.
           if (unknown) expect(op.approval).toMatchObject({ approver: by });
+          if (unknown && name === "access it no longer accepts") {
+            // A retry cannot leave the device until access has been restored.
+            expect((await retry()).status).toBe(401);
+            expect(approvers()).toEqual(Array(sends).fill(by));
+            // Simulate a verified return to the same account.
+            state.connection.accountUnavailable = false;
+          }
           state.request.mockResolvedValue({ summary: "Paid." });
           // A known outcome has nothing to retry: `outcome_known`.
           expect((await retry(op.revision as string)).status).toBe(

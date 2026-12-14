@@ -508,7 +508,12 @@ describe("a reload of a conversation with several Companies", () => {
         name: "Harborline Bank",
         url: "https://bank.example/",
         operations: [
-          card({ ...proposal("https://bank.example"), state: "uncertain" }),
+          {
+            operation_id: "op_1",
+            revision: "r1",
+            state: "uncertain",
+            expires_at: expires,
+          },
         ],
       },
     ]);

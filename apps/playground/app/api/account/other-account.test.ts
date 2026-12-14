@@ -523,9 +523,18 @@ describe("a proposal at one Company, prepared with another Company's account", (
       state: "uncertain",
       terms: { memo: "Lantern order LNB-881" },
     });
-    // Nothing went, so Iris has nothing to say about it.
+    // The internal request stays for reconciliation, but the page must
+    // immediately replace its old card without the signed-out account's memo.
     expect(JSON.stringify(out.answer.history)).not.toContain("no longer");
-    expect(out.answer).not.toHaveProperty("connections");
+    expect(out.answer.connections).toContainEqual(
+      expect.objectContaining({
+        origin: bank,
+        operations: [
+          expect.objectContaining({ state: "uncertain", operation_id: "op_1" }),
+        ],
+      }),
+    );
+    expect(JSON.stringify(out.answer)).not.toContain("LNB-881");
   });
 
   it("leaves a proposal the bank made from its own account alone", async () => {

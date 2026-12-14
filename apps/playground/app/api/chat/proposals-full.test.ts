@@ -113,6 +113,7 @@ const unknownOutcomes = () =>
       `op_sent_${i}`,
       {
         operation_id: `op_sent_${i}`,
+        accountWords: "tracked",
         revision: "r1",
         terms: { total_cents: 100 + i, currency: "USD" },
         expires_at: expires(),

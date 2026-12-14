@@ -7,7 +7,6 @@
  *
  * Plain data and no I/O, for the routes, the stored runs and the tests.
  */
-import { randomId } from "@poppy-lab/pap-client";
 import type { Connection, FormerConnection, Run } from "./runtime";
 
 /**
@@ -225,7 +224,7 @@ export const newConnection = (
 ): Connection => ({
   url,
   user: "",
-  incarnation: randomId(),
+  incarnation: crypto.randomUUID(),
   ...(run.visitor ? { visitor: run.visitor } : {}),
   ...(run.epoch ? { epoch: run.epoch } : {}),
 });

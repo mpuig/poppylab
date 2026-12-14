@@ -818,6 +818,7 @@ describe("a question about how a change ended", () => {
   const unknownOne = () =>
     holding("en", {
       operation_id: "op_1",
+      accountWords: "tracked",
       state: "uncertain",
       approval: { approved_at: Date.now(), reference: "apr_1" },
     });
