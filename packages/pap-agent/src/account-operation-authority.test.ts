@@ -1,0 +1,333 @@
+import { ProtocolError } from "@poppy-lab/pap-client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { accountAction } from "./account";
+import { MAX_ACCOUNT_OPERATION_AUTHORITY } from "./account-operation-authority";
+import { discovered } from "./company-fixture";
+import { recordOperation } from "./operation-store";
+import { transitionOperation } from "./operation-transitions";
+import { nodeBackend, OPERATION_AUTHORITY_PREFIX } from "./run-backend";
+import { configureBackend, createRun, memoryBackend, releaseRun } from "./runs";
+import {
+  recentAgentApprovals,
+  setStandingInstruction,
+} from "./standing-instruction-store";
+import type { Caller } from "./web";
+
+const { sendApproval } = vi.hoisted(() => ({ sendApproval: vi.fn() }));
+vi.mock("./runtime", async (original) => ({
+  ...(await original<typeof import("./runtime")>()),
+  sendApproval,
+}));
+
+const company = "https://food.papsandbox.com";
+const authorityKey = `${OPERATION_AUTHORITY_PREFIX}${company}`;
+const visitor = "account_operation_authority_fixture";
+const caller: Caller = {
+  authentic: true,
+  localDev: true,
+  origin: "http://localhost:3000",
+  ip: "127.0.0.1",
+  user: () => visitor,
+  signIns: { holds: () => false, bind: () => {}, release: () => {} },
+};
+const account = "private-verified-account";
+const operationId = "private-operation-id";
+const offer = (revision: string, id = operationId) => ({
+  operation_id: id,
+  revision,
+  expires_at: "2099-01-01T00:00:00Z",
+  terms: { total_cents: revision === "r1" ? 1000 : 1500, currency: "USD" },
+});
+const rule = { maxCents: 2000, currency: "USD" };
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const receipt = { operation_id: operationId, summary: "Private receipt" };
+const decline = () =>
+  new ProtocolError(403, "approval_declined", undefined, undefined, undefined, {
+    reason: "Private refusal",
+  });
+
+async function start(
+  revision = "r1",
+  id = operationId,
+  companyAccount = account,
+  refused = false,
+) {
+  const held = await createRun(visitor, company);
+  const connection = held.run.connections[0]!;
+  Object.assign(connection, {
+    company: discovered(company, "Sample"),
+    accountToken: "private-token",
+    companyAccount,
+    scopes: "poppy:read poppy:write",
+  });
+  const op = recordOperation(connection, offer(revision, id), {
+    url: `${company}/api/order`,
+    body: { words: "Private request" },
+  });
+  if (refused)
+    transitionOperation(op, {
+      kind: "company_refused",
+      summary: "Legacy refusal",
+    });
+  expect(await releaseRun(visitor, held)).toBe(true);
+  const approve = (automatic = false, action = "approve") =>
+    accountAction(
+      {
+        conversation: held.id,
+        shown: company,
+        read: async () => ({
+          id,
+          revision,
+          action,
+          ...(automatic ? { instruction: true } : {}),
+        }),
+      },
+      caller,
+    ).then((reply) => ({ ...reply, body: reply.body as { code?: string } }));
+  return {
+    id: held.id,
+    approve,
+    connection,
+    setRule: (value: typeof rule | null = rule) =>
+      setStandingInstruction(visitor, connection, value),
+  };
+}
+
+beforeEach(() => {
+  vi.stubEnv("NODE_ENV", "development");
+  configureBackend(memoryBackend());
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  sendApproval.mockReset();
+  configureBackend(memoryBackend());
+});
+
+it.each([false, true])(
+  "keeps a Company refusal manual across runs and rule replacement (agent: %s)",
+  async (automatic) => {
+    const first = await start();
+    const second = await start("r2");
+    await first.setRule();
+    sendApproval.mockRejectedValueOnce(decline());
+    expect((await first.approve(automatic)).body.code).toBe(
+      automatic ? "agent_approval_declined" : "approval_declined",
+    );
+    expect(await recentAgentApprovals(visitor, company)).toEqual([]);
+    await second.setRule(null);
+    await second.setRule();
+    expect(await second.approve(true)).toMatchObject({
+      status: 409,
+      body: { code: "not_covered" },
+    });
+    expect(sendApproval).toHaveBeenCalledTimes(1);
+    sendApproval.mockResolvedValueOnce(receipt);
+    expect((await second.approve()).status).toBe(200);
+  },
+);
+
+it("keeps both IDs manual when the Company's replacement of an agent approval changes IDs", async () => {
+  const first = await start();
+  const other = await start("r2", "replacement-id");
+  const replay = await start("r2");
+  await first.setRule();
+  sendApproval.mockRejectedValueOnce(
+    new ProtocolError(
+      403,
+      "approval_required",
+      undefined,
+      undefined,
+      offer("r2", "replacement-id"),
+    ),
+  );
+  expect((await first.approve(true)).body.code).toBe("terms_changed");
+  expect((await other.approve(true)).body.code).toBe("not_covered");
+  expect((await replay.approve(true)).body.code).toBe("not_covered");
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])(
+  "excludes a second automatic send while the first send is not even checkpointed (agent: %s)",
+  async (automatic) => {
+    const store = memoryBackend();
+    configureBackend(store);
+    const first = await start();
+    const second = await start("r2");
+    await first.setRule();
+    const reserved = gate();
+    const resume = gate();
+    const put = store.put;
+    store.put = async (...args) => {
+      const written = await put(...args);
+      if (written && args[1] === authorityKey) {
+        store.put = put;
+        reserved.resolve();
+        await resume.promise;
+      }
+      return written;
+    };
+    sendApproval.mockResolvedValueOnce(receipt);
+    const pending = first.approve(automatic);
+    try {
+      await reserved.promise;
+      expect((await second.approve(true)).body.code).toBe("not_covered");
+      expect(sendApproval).not.toHaveBeenCalled();
+    } finally {
+      resume.resolve();
+    }
+    expect((await pending).status).toBe(200);
+    expect((await second.approve(true)).body.code).toBe("not_covered");
+    expect(sendApproval).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("releases the fence if the standing-instruction checkpoint loses its authority", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  const second = await start("r2");
+  await first.setRule();
+  const put = store.put;
+  store.put = async (...args) => {
+    if (args[1] === `run:${first.id}` && args[5]) {
+      store.put = put;
+      await first.setRule();
+    }
+    return put(...args);
+  };
+  expect((await first.approve(true)).body.code).toBe("not_covered");
+  expect(sendApproval).not.toHaveBeenCalled();
+  expect(await recentAgentApprovals(visitor, company)).toEqual([]);
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect((await second.approve(true)).status).toBe(200);
+});
+
+it("does not reopen automatic dispatch when the confirmed performance cannot be saved to the run", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  const second = await start("r2");
+  await first.setRule();
+  sendApproval.mockImplementationOnce(async () => {
+    const put = store.put;
+    store.put = async (...args) => {
+      if (args[1] === `run:${first.id}`) {
+        store.put = put;
+        throw Error("Final save failed");
+      }
+      return put(...args);
+    };
+    return receipt;
+  });
+  expect((await first.approve()).status).toBe(503);
+  await store.remove(visitor, `run:${first.id}`);
+  expect((await second.approve(true)).body.code).toBe("not_covered");
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a retry exact and writes its refusal without adding to the quota", async () => {
+  const first = await start();
+  const second = await start("r2");
+  await first.setRule();
+  sendApproval
+    .mockRejectedValueOnce(Error("No reply"))
+    .mockRejectedValueOnce(decline());
+  expect((await first.approve(true)).status).toBe(502);
+  expect((await second.approve(true)).body.code).toBe("not_covered");
+  const before = await recentAgentApprovals(visitor, company);
+  expect(before).toHaveLength(1);
+  expect((await first.approve(false, "retry")).body.code).toBe(
+    "agent_approval_declined",
+  );
+  expect(sendApproval.mock.calls[1]?.[1].approval).toEqual(
+    sendApproval.mock.calls[0]?.[1].approval,
+  );
+  expect(await recentAgentApprovals(visitor, company)).toEqual(before);
+  expect((await second.approve(true)).body.code).toBe("not_covered");
+});
+
+it("returns the fence and the allowance after confirmed nonperformance without a Company approval decline", async () => {
+  const first = await start();
+  const second = await start("r2");
+  await first.setRule();
+  sendApproval.mockRejectedValueOnce(new ProtocolError(409, "out_of_stock"));
+  expect((await first.approve(true)).body.code).toBe("not_performed");
+  expect(await recentAgentApprovals(visitor, company)).toEqual([]);
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect((await second.approve(true)).status).toBe(200);
+  expect(sendApproval).toHaveBeenCalledTimes(2);
+});
+
+it("promotes a surviving legacy refusal but does not apply it to a different verified account", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const legacy = await start("r1", operationId, account, true);
+  const same = await start("r2");
+  const other = await start("r2", operationId, "another-account");
+  await same.setRule();
+  expect(await store.get(visitor, authorityKey)).toBeUndefined();
+  expect((await same.approve(true)).body.code).toBe("not_covered");
+  await store.remove(visitor, `run:${legacy.id}`);
+  expect((await same.approve(true)).body.code).toBe("not_covered");
+  await other.setRule();
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect((await other.approve(true)).status).toBe(200);
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it("does not silently evict blocks to make room for new automatic approvals", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  await first.setRule();
+  await store.put(
+    visitor,
+    authorityKey,
+    Object.fromEntries(
+      Array.from({ length: MAX_ACCOUNT_OPERATION_AUTHORITY }, (_, i) => [
+        `digest-${i}`,
+        true,
+      ]),
+    ),
+    null,
+  );
+  expect((await first.approve(true)).body.code).toBe("not_covered");
+  expect((await store.get(visitor, authorityKey))?.value).toBe("saturated");
+  expect(sendApproval).not.toHaveBeenCalled();
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect((await first.approve()).status).toBe(200);
+});
+
+it("keeps only metadata and restores the block without a run or instruction", async () => {
+  const snapshot = { value: [], save() {} };
+  const store = nodeBackend(snapshot);
+  configureBackend(store);
+  const first = await start();
+  await first.setRule();
+  sendApproval.mockRejectedValueOnce(decline());
+  expect((await first.approve()).body.code).toBe("approval_declined");
+  await first.setRule(null);
+  await store.remove(visitor, `run:${first.id}`);
+  const persisted = await store.get(visitor, authorityKey);
+  expect(Object.entries(persisted?.value as Record<string, unknown>)).toEqual([
+    [expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), true],
+  ]);
+  expect(JSON.stringify(persisted)).not.toMatch(
+    /private|receipt|request|refusal|apr_/i,
+  );
+  const restored = nodeBackend(snapshot);
+  expect((await restored.get(visitor, authorityKey))?.value).toEqual(
+    persisted?.value,
+  );
+  configureBackend(restored);
+  const second = await start("r2");
+  await second.setRule();
+  expect((await second.approve(true)).body.code).toBe("not_covered");
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});

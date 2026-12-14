@@ -5,6 +5,7 @@ import { activeAgentRuntime } from "./runtime-snapshot";
 
 const INSTRUCTION = "instruction:";
 const AGENT_APPROVALS = "agent-approvals:";
+export const OPERATION_AUTHORITY_PREFIX = "operation-authority:";
 
 export type Versioned<T = unknown> = { value: T; version: number };
 /** An additional same-bucket CAS condition, checked at the write, not at the caller. */
@@ -327,8 +328,8 @@ function lastingOfAccount(key: string, value: unknown, now: number) {
 /**
  * The rows a Node process keeps in its encrypted snapshot: the agent
  * accounts and their devices' sessions, the channels' users and links,
- * each visitor's demo epoch and standing instructions, and the
- * conversations still kept, without a sign-in under way.
+ * each visitor's demo epoch, standing instructions and approval evidence,
+ * and the conversations still kept, without a sign-in under way.
  */
 export function snapshotRows(
   data: Map<string, Map<string, Entry>>,
@@ -350,7 +351,8 @@ export function snapshotRows(
       if (
         key === DEMO_KEY ||
         key.startsWith(INSTRUCTION) ||
-        key.startsWith(AGENT_APPROVALS)
+        key.startsWith(AGENT_APPROVALS) ||
+        key.startsWith(OPERATION_AUTHORITY_PREFIX)
       )
         rows.push([bucket, key, entry.value]);
       if (!key.startsWith("run:")) continue;
@@ -408,7 +410,10 @@ export function restoredRows(rows: Row[], now = Date.now()) {
       if (key.startsWith("user:")) restored.push([bucket, key, value]);
       continue;
     }
-    if (key.startsWith(INSTRUCTION)) {
+    if (
+      key.startsWith(INSTRUCTION) ||
+      key.startsWith(OPERATION_AUTHORITY_PREFIX)
+    ) {
       restored.push([bucket, key, value]);
       continue;
     }
@@ -448,7 +453,8 @@ const snapshotted = (bucket: string, key: string) =>
       : key === DEMO_KEY ||
         key.startsWith("run:") ||
         key.startsWith(INSTRUCTION) ||
-        key.startsWith(AGENT_APPROVALS);
+        key.startsWith(AGENT_APPROVALS) ||
+        key.startsWith(OPERATION_AUTHORITY_PREFIX);
 /**
  * Node: memory plus an encrypted snapshot (`snapshotRows`), so the
  * accounts, the channels' links and the conversations still kept outlive
