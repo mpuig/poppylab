@@ -52,8 +52,9 @@ export function pendingProposals(
 
 export function pendingVoiceProposal(
   state: ConversationState | null,
+  now = Date.now(),
 ): Proposal | undefined {
-  const pending = pendingProposals(state);
+  const pending = pendingProposals(state, now);
   return pending.length === 1 ? pending[0] : undefined;
 }
 
@@ -175,6 +176,19 @@ export function isVoiceApprovalEligible(p: Proposal): boolean {
   );
 }
 
+export function canUseVoiceApproval(p: Proposal): boolean {
+  const spoken = p.spoken.trim();
+  return (
+    spoken.length > 0 &&
+    spoken.length <= VOICE_APPROVAL_MAX_CHARS &&
+    isVoiceApprovalEligible(p)
+  );
+}
+
+export function explicitDeclinePhrase(language: "en" | "es"): string {
+  return language === "es" ? "Rechazo esta propuesta" : "Decline this proposal";
+}
+
 export async function voiceDecisionProblem({
   proposal,
   decision,
@@ -194,9 +208,7 @@ export async function voiceDecisionProblem({
     !current() ||
     !text ||
     text.trim().length > VOICE_APPROVAL_MAX_CHARS ||
-    !proposal.spoken.trim() ||
-    proposal.spoken.trim().length > VOICE_APPROVAL_MAX_CHARS ||
-    !isVoiceApprovalEligible(proposal)
+    !canUseVoiceApproval(proposal)
   )
     return "tap";
   const normalized = text.trim().toLowerCase().replace(/\.$/, "");

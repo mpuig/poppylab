@@ -18,6 +18,7 @@ import {
   canSendConversationMessage,
   canStartCompanySignIn,
   explicitApprovalPhrase,
+  explicitDeclinePhrase,
   hasPendingProposal,
   pendingProposals,
   pendingVoiceProposal,
@@ -35,6 +36,41 @@ export interface VoiceCompanyToolPorts {
   buildModelChoice: () => ModelChoice;
   openSignIn: (client: PoppyExternalClient, link: SignInLink) => void;
   turn: Pick<VoiceTurnState, "setTurnBusy" | "setErrorBanner">;
+}
+
+type CompanyTarget = { name: string; origin: string; url: string };
+
+function resolveCompany(
+  hint: string,
+  connected: ConversationState["companies"],
+  offered: OfferedCompany[],
+) {
+  const query = hint.toLowerCase();
+  const candidates = [
+    ...connected,
+    ...offered.flatMap(({ name, url }) => {
+      try {
+        return [{ name, url, origin: new URL(url).origin }];
+      } catch {
+        return [];
+      }
+    }),
+  ];
+  const matchPriority: ((candidate: CompanyTarget) => boolean)[] = [
+    ({ origin, url }) =>
+      origin.toLowerCase() === query || url.toLowerCase() === query,
+    ({ name }) => name.toLowerCase() === query,
+    ({ name }) => name.toLowerCase().includes(query),
+  ];
+  for (const matches of matchPriority) {
+    const byOrigin = new Map<string, CompanyTarget>();
+    for (const candidate of candidates) {
+      if (matches(candidate) && !byOrigin.has(candidate.origin))
+        byOrigin.set(candidate.origin, candidate);
+    }
+    if (byOrigin.size > 0) return [...byOrigin.values()];
+  }
+  return [];
 }
 
 export async function runCompanyTool(
@@ -84,12 +120,41 @@ export async function runCompanyTool(
   }
   if (name === "decide_proposal" && !coordinator.state) return requireTap();
   let activeConv = coordinator.state ?? undefined;
+  const companyHint =
+    typeof args.company === "string" ? args.company.trim() : "";
+  const clarifyCompany = ():
+    | { target: CompanyTarget; clarification?: never }
+    | { target?: never; clarification: Record<string, unknown> } => {
+    const candidates = companyHint
+      ? resolveCompany(
+          companyHint,
+          activeConv?.companies ?? [],
+          companiesCatalogRef.current,
+        )
+      : [];
+    const [target] = candidates;
+    if (target && candidates.length === 1) return { target };
+    return {
+      clarification: finishStep("error", {
+        ok: false,
+        needs_clarification: true,
+        error: candidates.length
+          ? "More than one Company matches. Ask the user for the full name or origin."
+          : "No Company matched. Ask the user for the full name or origin.",
+        companies: candidates.map(({ name, origin }) => ({ name, origin })),
+      }),
+    };
+  };
+  const unavailableCompany = () =>
+    finishStep("error", {
+      ok: false,
+      error:
+        "That Company is not connected in this conversation. Ask the user to connect it first.",
+    });
 
   if (name === "ask_poppy_agent") {
     const requestText =
       typeof args.request === "string" ? args.request.trim() : "";
-    const companyHint =
-      typeof args.company === "string" ? args.company.trim() : "";
     if (!requestText) {
       return finishStep("error", {
         ok: false,
@@ -104,29 +169,17 @@ export async function runCompanyTool(
       });
 
     try {
-      // Resolve company origin if a company name was given
       let companyOrigin: string | undefined;
-      if (companyHint) {
-        const lower = companyHint.toLowerCase();
-        const match = activeConv.companies.find(
-          (c) =>
-            c.name.toLowerCase().includes(lower) ||
-            c.origin.toLowerCase() === lower,
-        );
-        if (match) {
-          companyOrigin = match.origin;
-        } else if (activeConv.companies.length === 0) {
-          const offered = companiesCatalogRef.current.find(
-            (o) =>
-              o.name.toLowerCase().includes(lower) ||
-              o.url.toLowerCase() === lower,
-          );
-          if (offered) {
-            activeConv = await startToolConversation(offered.url);
-            if (!activeConv || !current()) return interrupted;
-            companyOrigin = offered.url;
-          }
+      if (args.company !== undefined) {
+        const { target, clarification } = clarifyCompany();
+        if (!target) return clarification;
+        if (activeConv.companies.length === 0) {
+          activeConv = await startToolConversation(target.url);
+          if (!activeConv || !current()) return interrupted;
         }
+        if (!activeConv.companies.some((c) => c.origin === target.origin))
+          return unavailableCompany();
+        companyOrigin = target.origin;
       }
 
       setTurnBusy(true);
@@ -135,6 +188,11 @@ export async function runCompanyTool(
         if (!current()) return;
         if (!canSendConversationMessage(coordinator.state, convId))
           throw new Error(REVIEW_PENDING);
+        if (
+          companyOrigin &&
+          !coordinator.state?.companies.some((c) => c.origin === companyOrigin)
+        )
+          throw new Error("The requested Company is no longer connected.");
         const model = buildModelChoice();
         return client.sendMessageStream(
           convId,
@@ -256,7 +314,7 @@ export async function runCompanyTool(
             message:
               decision === "approve"
                 ? `Ask the user to say “${explicitApprovalPhrase(pending, languageRef.current)}” or use the proposal card.`
-                : "Ask the user to say ‘decline this proposal’ or ‘rechazo esta propuesta’, or use the proposal card.",
+                : `Ask the user to say “${explicitDeclinePhrase(languageRef.current)}” or use the proposal card.`,
           });
           return;
         }
@@ -296,40 +354,19 @@ export async function runCompanyTool(
         error: "No active Poppy conversation.",
       });
     try {
-      const companyHint =
-        typeof args.company === "string" ? args.company.trim() : "";
       const access = args.access === "write" ? "write" : "read";
-      const lower = companyHint.toLowerCase();
-
-      let targetCompany = activeConv.companies.find(
-        (c) =>
-          !lower ||
-          c.name.toLowerCase().includes(lower) ||
-          c.origin.toLowerCase() === lower,
+      const { target, clarification } = clarifyCompany();
+      if (!target) return clarification;
+      const { origin } = target;
+      if (!activeConv.companies.some((c) => c.origin === origin)) {
+        activeConv = await startToolConversation(target.url);
+        if (!activeConv || !current()) return interrupted;
+      }
+      const targetCompany = activeConv.companies.find(
+        (c) => c.origin === origin,
       );
-
-      if (!targetCompany && lower) {
-        const offered = companiesCatalogRef.current.find(
-          (o) =>
-            o.name.toLowerCase().includes(lower) ||
-            o.url.toLowerCase() === lower,
-        );
-        if (offered) {
-          activeConv = await startToolConversation(offered.url);
-          if (!activeConv || !current()) return interrupted;
-          targetCompany = activeConv.companies[0];
-        }
-      }
-
-      if (!targetCompany) {
-        return finishStep("error", {
-          ok: false,
-          error: "No matching connected Company found for sign-in.",
-        });
-      }
-
+      if (!targetCompany) return unavailableCompany();
       const convId = activeConv.id;
-      const origin = targetCompany.origin;
       const link = await channel.conversation.enqueue(async (signal) => {
         if (
           !current() ||

@@ -55,6 +55,7 @@ export function useVoiceConversationSwitch({
       pendingConversationSwitch.current = { resumeVoice };
       channel.switchConversation();
       clearConversation();
+      setErrorBanner(null);
       setVoiceStarting(true);
       const attempt = channel.beginReplacement();
       try {

@@ -25,6 +25,7 @@ import {
   canChooseAnswer,
   canDecideProposal,
   findProposal,
+  pendingVoiceProposal,
   proposalStateAt,
   proposalRef,
 } from "../lib/voice-approval.ts";
@@ -180,6 +181,7 @@ export function TranscriptFeed({
 
   const proposals = conversation?.proposals ?? [];
   const active = conversation?.active ?? false;
+  const onlyPendingProposal = pendingVoiceProposal(conversation, now);
   const canAct = (p: Proposal) =>
     !!conversation &&
     canDecideProposal(
@@ -296,6 +298,7 @@ export function TranscriptFeed({
                 proposal={proposal}
                 state={proposalStateAt(proposal, now)}
                 active={canAct(proposal)}
+                onlyPendingProposal={proposal === onlyPendingProposal}
                 copy={copy}
                 busy={busy}
                 onDecide={onDecideProposal}
@@ -335,6 +338,7 @@ export function TranscriptFeed({
             proposal={proposal}
             state={proposalStateAt(proposal, now)}
             active={canAct(proposal)}
+            onlyPendingProposal={proposal === onlyPendingProposal}
             copy={copy}
             busy={busy}
             onDecide={onDecideProposal}

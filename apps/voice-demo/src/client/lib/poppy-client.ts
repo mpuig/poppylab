@@ -25,6 +25,7 @@ import type {
   TurnEvent,
   TurnResult,
 } from "../../shared/types.ts";
+import { isConversationState, isTurnResult } from "./conversation-response.ts";
 import { parseSseStream } from "./sse.ts";
 
 import {
@@ -319,19 +320,25 @@ export class PoppyExternalClient {
       if (
         !res.ok ||
         !isSessionTokens(data) ||
-        data.session !== current.session
+        data.session !== current.session ||
+        data.refreshToken === current.refreshToken
       ) {
         const err = data as { code?: string; error?: string } | null;
+        // A successful response may have spent the token even if its body was
+        // lost. Retire the binding under the refresh lock before another tab retries.
         if (
-          res.status === 401 &&
-          (err?.code === "session_revoked" || err?.code === "invalid_token")
+          res.ok ||
+          (res.status === 401 &&
+            (err?.code === "session_revoked" || err?.code === "invalid_token"))
         ) {
           this.clearCurrentSession();
         }
         throw new PoppyApiError(
           res.ok ? 502 : res.status,
-          err?.error ?? "Could not refresh session.",
-          err?.code,
+          res.ok
+            ? "Could not read the renewed session. Sign in again."
+            : (err?.error ?? "Could not refresh session."),
+          res.ok ? undefined : err?.code,
           retryAfterMs(res),
         );
       }
@@ -468,8 +475,8 @@ export class PoppyExternalClient {
       if (!res.ok) {
         throw new PoppyApiError(
           res.status,
-          data.error ?? `Poppy API error (${res.status})`,
-          data.code,
+          data?.error ?? `Poppy API error (${res.status})`,
+          data?.code,
         );
       }
       return data;
@@ -609,21 +616,33 @@ export class PoppyExternalClient {
     company?: string,
     signal?: AbortSignal,
   ): Promise<ConversationState> {
-    return this.jsonRequest<ConversationState>("/conversations", {
+    const state = await this.jsonRequest<unknown>("/conversations", {
       method: "POST",
       body: company ? { company } : {},
       signal,
     });
+    if (!isConversationState(state) || !state.active)
+      throw new PoppyApiError(
+        502,
+        "Invalid response when starting conversation.",
+      );
+    return state;
   }
 
   async getConversation(
     id: string,
     signal?: AbortSignal,
   ): Promise<ConversationState> {
-    return this.jsonRequest<ConversationState>(
+    const state = await this.jsonRequest<unknown>(
       `/conversations/${encodeURIComponent(id)}`,
       { signal },
     );
+    if (!isConversationState(state, id))
+      throw new PoppyApiError(
+        502,
+        "Invalid response when loading conversation.",
+      );
+    return state;
   }
 
   async sendMessageStream(
@@ -638,6 +657,7 @@ export class PoppyExternalClient {
     signal?: AbortSignal,
   ): Promise<TurnResult> {
     return this.streamTurn(
+      conversationId,
       `/conversations/${encodeURIComponent(conversationId)}/messages`,
       payload,
       onEvent,
@@ -656,6 +676,7 @@ export class PoppyExternalClient {
     signal?: AbortSignal,
   ): Promise<TurnResult> {
     return this.streamTurn(
+      conversationId,
       `/conversations/${encodeURIComponent(conversationId)}/answers`,
       payload,
       onEvent,
@@ -664,6 +685,7 @@ export class PoppyExternalClient {
   }
 
   private async streamTurn(
+    conversationId: string,
     path: string,
     body: unknown,
     onEvent: (event: TurnEvent) => void,
@@ -671,13 +693,14 @@ export class PoppyExternalClient {
   ): Promise<TurnResult> {
     const { signal, dispose } = conversationDeadline(parentSignal);
     try {
-      return await this.readTurn(path, body, onEvent, signal);
+      return await this.readTurn(conversationId, path, body, onEvent, signal);
     } finally {
       dispose();
     }
   }
 
   private async readTurn(
+    conversationId: string,
     path: string,
     body: unknown,
     onEvent: (event: TurnEvent) => void,
@@ -703,13 +726,15 @@ export class PoppyExternalClient {
         code?: string;
         error?: string;
       };
-      if (res.ok && "state" in data) {
-        return data as unknown as TurnResult;
+      if (res.ok) {
+        if (!isTurnResult(data, conversationId))
+          throw new PoppyApiError(502, "Invalid turn response from Poppy.");
+        return data;
       }
       throw new PoppyApiError(
         res.status,
-        data.error ?? `Turn failed (${res.status})`,
-        data.code,
+        data?.error ?? `Turn failed (${res.status})`,
+        data?.code,
       );
     }
 
@@ -728,13 +753,28 @@ export class PoppyExternalClient {
             try {
               event = JSON.parse(frame.data) as TurnEvent;
             } catch {
+              if (frame.event === "turn")
+                throw new PoppyApiError(
+                  502,
+                  "Invalid turn response from Poppy.",
+                );
               return;
             }
+            if (frame.event === "turn" && event?.type !== "turn")
+              throw new PoppyApiError(502, "Invalid turn response from Poppy.");
             if (event && typeof event === "object") return consume(event);
           },
           signal,
         ),
       (event) => {
+        if (
+          event.type === "turn" &&
+          !isTurnResult(event.result, conversationId)
+        )
+          return {
+            kind: "error",
+            error: new PoppyApiError(502, "Invalid turn response from Poppy."),
+          };
         onEvent(event);
         if (event.type === "turn")
           return { kind: "result", value: event.result };

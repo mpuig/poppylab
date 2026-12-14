@@ -816,7 +816,12 @@ it("logs out both tabs before a refresh holding the web lock settles", async () 
 });
 
 it("commits a final turn frame without waiting for SSE EOF or repeating the POST", async () => {
-  const result = { state: state(), messages: [] };
+  const result = {
+    conversation: "conv",
+    replaced: false,
+    state: state({ id: "conv" }),
+    messages: [],
+  };
   const cancel = vi.fn();
   const response = new Response(
     new ReadableStream({
@@ -885,3 +890,189 @@ it("bounds best-effort revocation and refuses to restore a late write of the log
     timeout.mockRestore();
   }
 });
+
+it.each([
+  ["truncated JSON", () => new Response("{")],
+  ["missing credential fields", () => Response.json({ session: "shared" })],
+  ["wrong session", () => Response.json(tokens("other"))],
+  ["reused refresh token", () => Response.json(expiredAccess())],
+])(
+  "never replays a spent refresh credential after %s",
+  async (_case, malformed) => {
+    const client = new PoppyExternalClient(target);
+    client.setTokens(expiredAccess());
+    const refresh = vi.fn(malformed);
+    vi.stubGlobal("fetch", refresh);
+    await expect(client.refreshTokens()).rejects.toMatchObject({ status: 502 });
+    expect(client.getTokens()).toBeNull();
+    await expect(client.refreshTokens()).rejects.toMatchObject({ status: 401 });
+    expect(refresh).toHaveBeenCalledOnce();
+  },
+);
+
+it("retires the shared spent credential before another tab acquires the refresh lock", async () => {
+  const initial = expiredAccess();
+  const { tab, saved } = sharedSessionFixture(initial);
+  const response = deferredResponse();
+  const refresh = vi.fn(() => response.promise);
+  vi.stubGlobal("fetch", refresh);
+  const a = tab();
+  const b = tab();
+  const results = Promise.allSettled([
+    a.restoreSession(initial),
+    b.restoreSession(initial),
+  ]);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  response.resolve(new Response("{"));
+  expect(await results).toEqual([
+    { status: "rejected", reason: expect.objectContaining({ status: 502 }) },
+    { status: "rejected", reason: expect.objectContaining({ status: 401 }) },
+  ]);
+  expect(saved()).toBeNull();
+  expect(a.getTokens()).toBeNull();
+  expect(b.getTokens()).toBeNull();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it("leaves a newer saved credential intact when an old refresh returns malformed JSON", async () => {
+  const initial = expiredAccess();
+  const replacement = tokens("replacement");
+  const { tab, saved, storage } = sharedSessionFixture(initial);
+  const response = deferredResponse();
+  const refresh = vi.fn(() => response.promise);
+  vi.stubGlobal("fetch", refresh);
+  const client = tab();
+  const failed = expect(client.restoreSession(initial)).rejects.toMatchObject({
+    code: "session_changed",
+  });
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  saveVoiceSession(storage, target, replacement);
+  response.resolve(new Response("{"));
+  await failed;
+  expect(saved()).toEqual({ target, tokens: replacement });
+  expect(client.getTokens()).toBeNull();
+});
+
+describe("conversation responses", () => {
+  function signedInClient() {
+    const client = new PoppyExternalClient(target);
+    client.setTokens(tokens("live"));
+    return client;
+  }
+
+  it.each([
+    ["truncated JSON", () => new Response("{")],
+    ["empty ID", () => Response.json(state({ id: " " }))],
+    ["missing arrays", () => Response.json({ id: "new", active: true })],
+    [
+      "malformed contents",
+      () => Response.json({ ...state(), proposals: [null] }),
+    ],
+    ["closed new conversation", () => Response.json(state({ active: false }))],
+  ])(
+    "rejects creation with %s and accepts a valid retry",
+    async (_case, malformed) => {
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockImplementationOnce(malformed)
+          .mockImplementationOnce(() => Response.json(state())),
+      );
+      const client = signedInClient();
+      await expect(client.startConversation()).rejects.toMatchObject({
+        status: 502,
+      });
+      await expect(client.startConversation()).resolves.toEqual(state());
+    },
+  );
+
+  it("rejects the wrong conversation ID but can load the requested ended snapshot", async () => {
+    const ended = state({ active: false });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockReturnValueOnce(Response.json(state({ id: "other" })))
+        .mockReturnValueOnce(Response.json(ended)),
+    );
+    const client = signedInClient();
+    await expect(client.getConversation(ended.id)).rejects.toMatchObject({
+      status: 502,
+    });
+    await expect(client.getConversation(ended.id)).resolves.toEqual(ended);
+  });
+
+  it.each(["JSON", "SSE"])(
+    "rejects a cross-conversation %s turn before publishing it",
+    async (transport) => {
+      const result = {
+        conversation: "conversation",
+        replaced: false,
+        messages: [],
+        state: state({ id: "other" }),
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          transport === "JSON"
+            ? Response.json(result)
+            : new Response(
+                `data: ${JSON.stringify({ type: "turn", result })}\n\n`,
+                { headers: { "content-type": "text/event-stream" } },
+              ),
+        ),
+      );
+      const publish = vi.fn();
+      await expect(
+        signedInClient().answerChoiceStream(
+          "conversation",
+          { answer: { resume: alpha.origin } },
+          publish,
+        ),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects malformed JSON turn bodies instead of returning an HTTP 200 error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Response.json(null)),
+    );
+    await expect(
+      signedInClient().sendMessageStream(
+        "conversation",
+        { text: "Read" },
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+it("cancels a named but corrupt final SSE frame without waiting for EOF", async () => {
+  const cancel = vi.fn();
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode("event: turn\ndata: {\n\n"),
+        );
+      },
+      cancel,
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => response),
+  );
+  const client = new PoppyExternalClient(target);
+  client.setTokens(tokens("live"));
+  const publish = vi.fn();
+  await expect(
+    client.sendMessageStream("conv", { text: "Read" }, publish),
+  ).rejects.toMatchObject({ status: 502 });
+  expect(publish).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledOnce();
+}, 500);
