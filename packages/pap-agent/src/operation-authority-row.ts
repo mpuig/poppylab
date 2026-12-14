@@ -1,3 +1,4 @@
+export const OPERATION_AUTHORITY_PREFIX = "operation-authority:";
 export const MAX_ACCOUNT_OPERATION_AUTHORITY = 512;
 
 // prepareUntil exists ONLY before the atomic checkpoint. A legacy claim
@@ -15,7 +16,43 @@ export type Authority = Record<string, true | string[] | Claim | "done">;
 export type Row = Authority | "saturated";
 
 export const authoritySize = (row: Authority) =>
-  Object.keys(row).length - Number(Object.hasOwn(row, OVERFLOW));
+  Object.keys(row).filter((id) => !id.startsWith("!")).length;
+
+export const retryKey = (claim: string) => `!retry:${claim}`;
+export const exitKey = (accountHash: string) => `!exit:${accountHash}`;
+export function accountBlocked(
+  row: Authority,
+  hash: string,
+  automatic: boolean,
+) {
+  const legacy = row[`!legacy:${hash}`];
+  return (
+    !!row[exitKey(hash)] ||
+    legacy === "done" ||
+    (automatic && !!legacy) ||
+    Object.entries(row).some(
+      ([id, value]) =>
+        id.startsWith("!retry:") && Array.isArray(value) && value[0] === hash,
+    )
+  );
+}
+
+/** A late receipt can strengthen a released fence, never release a new owner. */
+export function confirmActions(row: Authority, resolution: Resolution) {
+  const next = { ...row };
+  clearRetry(next, resolution);
+  for (const id of [resolution.action, ...(resolution.linkedActions ?? [])]) {
+    const entry = next[id];
+    if (entry === "done") continue;
+    if (
+      (entry && entry !== true) ||
+      (!entry && authoritySize(next) >= MAX_ACCOUNT_OPERATION_AUTHORITY)
+    )
+      next[OVERFLOW] = "done";
+    else next[id] = "done";
+  }
+  return next;
+}
 
 export function ownerClaim(
   entry: Authority[string] | undefined,
@@ -53,13 +90,20 @@ export type Resolution = {
   action: string;
   claim: string;
   outcome: "performed" | "close" | "release";
+  linkedActions?: string[];
+  nonce?: string;
 };
 
+/** A settlement or older writer cannot acknowledge an in-flight Retry. */
+function clearRetry(row: Authority, { claim, nonce }: Resolution) {
+  const key = retryKey(claim),
+    marker = row[key];
+  if (nonce && Array.isArray(marker) && marker[1] === nonce) delete row[key];
+}
+
 /** Only the owner can retire its fence and the IDs returned on its retries. */
-export function resolveClaim(
-  row: Authority,
-  { action, claim, outcome }: Resolution,
-) {
+export function resolveClaim(row: Authority, resolution: Resolution) {
+  const { action, claim, outcome } = resolution;
   const owner = row[action];
   if (
     (!ownerClaim(owner) && !(owner && preparing(owner))) ||
@@ -67,13 +111,17 @@ export function resolveClaim(
   )
     return;
   const next = { ...row };
+  clearRetry(next, resolution);
   for (const [id, entry] of Object.entries(row)) {
     if (
       !entry ||
       typeof entry !== "object" ||
       Array.isArray(entry) ||
       entry.claim !== claim ||
-      (id !== action && !entry.linked)
+      (id !== action &&
+        (entry.linked !== true ||
+          typeof entry.manual !== "boolean" ||
+          Object.keys(entry).length !== 3))
     )
       continue;
     if (outcome === "performed") next[id] = "done";

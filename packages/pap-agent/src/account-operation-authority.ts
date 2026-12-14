@@ -11,6 +11,10 @@ import {
   MAX_ACCOUNT_OPERATION_AUTHORITY,
   OVERFLOW,
   authoritySize,
+  accountBlocked,
+  exitKey,
+  retryKey,
+  ownerClaim,
   resolveClaim,
   preparing,
   reclaimPreparations,
@@ -31,6 +35,8 @@ type Attempt = {
   account: string;
   claim: string;
   retry: boolean;
+  nonce: string;
+  linkedActions?: string[];
 };
 export const actionKey = (account: string, id: string) =>
   fingerprint(JSON.stringify([account, id]));
@@ -52,6 +58,7 @@ export function accountOperationAttempt(
     // A new decision can reuse its approval reference after known
     // nonperformance. Its fence may not be released by the old save.
     retry,
+    nonce: opaqueId(),
     claim:
       retry && op.authorityClaim
         ? op.authorityClaim
@@ -107,6 +114,18 @@ export async function priorApprovalBlock(
       return "unknown";
     const prior = run && connectionAt(run, originOf(connection));
     if (!prior) continue;
+    // CR12 could discard a replacement identity. Never infer the missing
+    // link from amounts or text; quarantine the verified account instead.
+    if (
+      Object.values(prior.operations ?? {}).some(
+        (p) =>
+          p.state === "uncertain" &&
+          p.authorityClaim &&
+          !p.authorityV2 &&
+          (p.account ?? prior.companyAccount) === account,
+      )
+    )
+      return "unknown";
     const op = storedOperation(prior, id);
     if (
       op &&
@@ -148,6 +167,8 @@ export async function reserveAccountOperation(
       (automatic && current[OVERFLOW])
     )
       return { result: "capacity" };
+    if (accountBlocked(current, fingerprint(attempt.account), automatic))
+      return { result: "blocked" };
     const plan = paired ? reclaimPreparations(current, Date.now()) : undefined;
     const row = plan?.next ?? current;
     const entry = row[action];
@@ -178,7 +199,7 @@ export async function reserveAccountOperation(
 
 /** Fence the exact reservation together with the instruction in the run CAS. */
 export async function accountOperationGuard(
-  { user, key, action, claim }: Attempt,
+  { user, key, action, claim, account }: Attempt,
   automatic: boolean,
 ) {
   const current = await storage().get(user, key);
@@ -189,6 +210,7 @@ export async function accountOperationGuard(
     !entry ||
     row[OVERFLOW] === "done" ||
     (automatic && row[OVERFLOW]) ||
+    accountBlocked(row, fingerprint(account), automatic) ||
     typeof entry !== "object" ||
     Array.isArray(entry) ||
     entry.claim !== claim ||
@@ -206,6 +228,54 @@ export async function accountOperationGuard(
   };
 }
 
+/** Before Retry can reveal a replacement, interlock first sends for this
+ * account. A failed or ambiguous link write leaves the interlock durable. */
+export async function retryGuard(attempt: Attempt) {
+  const { user, key, action, claim, account, nonce } = attempt;
+  const b = storage();
+  const hash = fingerprint(account);
+  for (let i = 0; i < 5; i++) {
+    const current = await b.get(user, key);
+    const row = (current?.value ?? {}) as Row;
+    if (row === "saturated" || row[exitKey(hash)]) return;
+    const owner = row[action];
+    if (owner && (!ownerClaim(owner) || owner.claim !== claim)) return;
+    if (!owner && authoritySize(row) >= MAX_ACCOUNT_OPERATION_AUTHORITY) return;
+    const next = { ...row };
+    if (!owner) next[action] = { claim, manual: true };
+    attempt.linkedActions = Object.keys(row).filter((id) => {
+      const e = row[id];
+      return (
+        typeof e === "object" &&
+        !Array.isArray(e) &&
+        e?.linked === true &&
+        e.claim === claim
+      );
+    });
+    // A previous writer disappeared before durably identifying the reply.
+    // A new response cannot establish what that earlier one named.
+    if (row[retryKey(claim)]) next[`!legacy:${hash}`] = "done";
+    next[retryKey(claim)] = [hash, nonce];
+    if (b.atomicAuthority && current)
+      return { key, version: current.version, replace: next };
+    if (await b.put(user, key, next, current?.version ?? null))
+      return { key, version: (current?.version ?? 0) + 1 };
+  }
+}
+
+export function finishRetry(attempt: Attempt) {
+  return update(attempt, (row) => {
+    if (row === "saturated") return { result: undefined };
+    const key = retryKey(attempt.claim);
+    const marker = row[key];
+    if (!Array.isArray(marker) || marker[1] !== attempt.nonce)
+      return { result: undefined };
+    const next = { ...row };
+    delete next[key];
+    return { next, result: undefined };
+  });
+}
+
 /** A retry returning a new ID establishes a link, not nonperformance (§7).
  * A superseded agent decision also leaves both identities manual-only (§5). */
 export function fenceReplacement(attempt: Attempt, id: string, agent: boolean) {
@@ -216,6 +286,17 @@ export function fenceReplacement(attempt: Attempt, id: string, agent: boolean) {
       return { result: undefined };
     const next = { ...row };
     const owner = row[action];
+    if (retry) {
+      const marker = row[retryKey(claim)];
+      if (Array.isArray(marker) && marker[1] === attempt.nonce)
+        delete next[retryKey(claim)];
+      if (!ownerClaim(owner) || owner.claim !== claim) {
+        // The original was resolved while this response was in flight.
+        if (owner === "done") next[OVERFLOW] = "done";
+        else if (agent && replacement !== action) next[OVERFLOW] = true;
+        return { next, result: undefined };
+      }
+    }
     if (
       agent &&
       typeof owner === "object" &&

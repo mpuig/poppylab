@@ -13,6 +13,8 @@ import { transitionOperation } from "./operation-transitions";
 import { nodeBackend, OPERATION_AUTHORITY_PREFIX } from "./run-backend";
 import {
   configureBackend,
+  acquireRun,
+  moveConversations,
   createRun,
   memoryBackend,
   releaseRun,
@@ -88,7 +90,12 @@ async function start(
       summary: "Legacy refusal",
     });
   expect(await releaseRun(visitor, held)).toBe(true);
-  const approve = (automatic = false, action = "approve", outcome?: string) =>
+  const approve = (
+    automatic = false,
+    action = "approve",
+    outcome?: string,
+    bucket = visitor,
+  ) =>
     accountAction(
       {
         conversation: held.id,
@@ -101,8 +108,11 @@ async function start(
           ...(automatic ? { instruction: true } : {}),
         }),
       },
-      caller,
-    ).then((reply) => ({ ...reply, body: reply.body as { code?: string } }));
+      { ...caller, user: () => bucket },
+    ).then((reply) => ({
+      ...reply,
+      body: reply.body as { code?: string; operationState?: string },
+    }));
   return {
     id: held.id,
     approve,
@@ -616,6 +626,225 @@ it("revokes a replacement preparation already racing with a retry, even on lost 
   expect(sendApproval).toHaveBeenCalledTimes(2);
 });
 
+const destination = "signed_in_destination";
+
+it.each(["both", "partial", "interrupted"])(
+  "stages linked authority before publishing a moved run: %s",
+  async (kind) => {
+    const store = sealedBackend(
+      memoryBackend(),
+      importStateKey(Buffer.alloc(32, 5).toString("base64url")),
+    );
+    configureBackend(store);
+    const first = await start();
+    const second = await start("r2", "replacement");
+    sendApproval
+      .mockRejectedValueOnce(Error("Lost"))
+      .mockRejectedValueOnce(replacementError("replacement"));
+    await first.approve();
+    await first.approve(false, "retry");
+    if (kind === "partial") await acquireRun(visitor, first.id);
+    if (kind === "interrupted") {
+      const put = store.put;
+      store.put = async (...args) => {
+        if (args[0] === destination && args[1] === authorityKey) {
+          store.put = put;
+          throw Error("Interrupted");
+        }
+        return put(...args);
+      };
+      await expect(moveConversations(visitor, destination)).rejects.toThrow(
+        "Interrupted",
+      );
+    }
+    await moveConversations(visitor, destination);
+    expect(
+      (await second.approve(false, "approve", undefined, destination)).body
+        .code,
+    ).toBe("approval_unsettled");
+    await setStandingInstruction(destination, second.connection, rule);
+    expect(
+      (await second.approve(true, "approve", undefined, destination)).body.code,
+    ).toBe("not_covered");
+    expect(sendApproval).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("resolves a replacement learned after transfer without orphaning the claim", async () => {
+  const first = await start();
+  const second = await start("r2", "replacement");
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockRejectedValueOnce(replacementError("replacement"))
+    .mockResolvedValueOnce({ ...receipt, operation_id: "replacement" });
+  await first.approve();
+  await moveConversations(visitor, destination);
+  expect(
+    (await first.approve(false, "retry", undefined, destination)).body.code,
+  ).toBe("new_terms_after_retry");
+  expect(
+    (await first.approve(false, "settle", "not_done", destination)).status,
+  ).toBe(200);
+  expect(
+    (await second.approve(false, "approve", undefined, destination)).status,
+  ).toBe(200);
+});
+
+it("interlocks the account before Retry even if both replacement writes fail", async () => {
+  const s = memoryBackend();
+  configureBackend(s);
+  const first = await start();
+  const second = await start("r2", "replacement");
+  const other = await start("r2", "replacement", "other-account");
+  await first.setRule();
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockRejectedValueOnce(replacementError("replacement"))
+    .mockResolvedValueOnce({ ...receipt, operation_id: "replacement" });
+  await first.approve(true);
+  const put = s.put;
+  let failures = 0;
+  s.put = async (...args) => {
+    if (args[1] === authorityKey && failures < 2) {
+      failures++;
+      throw Error("Offline");
+    }
+    return put(...args);
+  };
+  expect((await first.approve(false, "retry")).status).toBe(503);
+  s.put = put;
+  expect(failures).toBe(2);
+  expect(
+    (await inspectOperationRecovery(s, visitor, company)).counts
+      .retryInterlocks,
+  ).toBe(1);
+  expect((await second.approve(true)).body.code).toBe("not_covered");
+  expect((await second.approve()).body.code).toBe("approval_unsettled");
+  expect((await other.approve()).status).toBe(200);
+});
+
+it("strengthens both IDs when a late receipt wins over a local report", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const snapshot = { value: [], save() {} };
+  const s = nodeBackend(snapshot);
+  configureBackend(s);
+  const first = await start();
+  const second = await start("r2", "replacement");
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockRejectedValueOnce(replacementError("replacement"))
+    .mockResolvedValueOnce(receipt);
+  await first.approve();
+  await first.approve(false, "retry");
+  const pause = gate(),
+    resume = gate(),
+    put = s.put;
+  s.put = async (...args) => {
+    if (
+      args[1] === `run:${first.id}` &&
+      args[5]?.authority &&
+      !(args[2] as { busy: boolean }).busy
+    ) {
+      s.put = put;
+      pause.resolve();
+      await resume.promise;
+    }
+    return put(...args);
+  };
+  const pending = first.approve(false, "retry");
+  try {
+    await pause.promise;
+    vi.setSystemTime(Date.now() + 125000);
+    expect((await first.approve(false, "settle", "not_done")).status).toBe(200);
+  } finally {
+    resume.resolve();
+  }
+  expect((await pending).status).toBe(409);
+  const restored = nodeBackend(snapshot);
+  configureBackend(restored);
+  expect(
+    await inspectOperationRecovery(restored, visitor, company),
+  ).toMatchObject({ counts: { done: 2 }, evidence: { confirmed: 1 } });
+  expect((await second.approve()).body.code).toBe("approval_unsettled");
+});
+
+it.each(["same", "decline"])(
+  "reconciles an exact refusal despite an unrelated merged proposal: %s",
+  async (kind) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = memoryBackend();
+    configureBackend(s);
+    const first = await start();
+    const second = await start("r2");
+    const stale = await acquireRun(visitor, first.id);
+    if (!stale || stale === "busy") throw Error("Expected lease");
+    vi.setSystemTime(Date.now() + 125000);
+    recordOperation(stale.run.connections[0]!, offer("r1", "other"), {
+      url: company + "/api/order",
+      body: {},
+    });
+    sendApproval
+      .mockImplementationOnce(async () => {
+        await releaseRun(visitor, stale);
+        throw kind === "same" ? replacementError(operationId, "r1") : decline();
+      })
+      .mockResolvedValueOnce(receipt);
+    expect((await first.approve()).body.code).toBe(
+      kind === "same" ? "approval_not_accepted" : "approval_declined",
+    );
+    expect(
+      (await inspectOperationRecovery(s, visitor, company)).counts,
+    ).toMatchObject({ manual: 1, pending: 0 });
+    expect((await second.approve()).status).toBe(200);
+  },
+);
+
+it.each(["active", "sweep", "restart"])(
+  "preserves CR12 restrictions at upgrade: %s",
+  async (kind) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const snapshot = { value: [], save() {} };
+    const s = nodeBackend(snapshot);
+    configureBackend(s);
+    const first = await start();
+    await first.setRule();
+    sendApproval.mockRejectedValueOnce(Error("Lost"));
+    await first.approve(true);
+    const held = await acquireRun(visitor, first.id);
+    if (!held || held === "busy") throw Error("Expected lease");
+    const op = held.run.connections[0]!.operations![operationId]!;
+    delete op.authorityV2;
+    if (kind !== "active") {
+      transitionOperation(op, {
+        kind: "retry_unresolved",
+        approver: "agent",
+        summary: "New revision",
+      });
+      transitionOperation(op, {
+        kind: "settled",
+        outcome: "not_done",
+        summary: "Reported",
+      });
+      const current = (await s.get(visitor, authorityKey))!;
+      await s.put(visitor, authorityKey, {}, current.version);
+    }
+    await releaseRun(visitor, held);
+    if (kind !== "active") vi.setSystemTime(Date.now() + 8 * 86400000);
+    if (kind === "restart") configureBackend(nodeBackend(snapshot));
+    else {
+      await listConversations(visitor);
+      await listConversations(visitor);
+    }
+    const second = await start(
+      "r2",
+      kind === "active" ? "replacement" : operationId,
+    );
+    await second.setRule();
+    expect((await second.approve(kind !== "active")).status).toBe(409);
+    expect(sendApproval).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("closes a linked replacement permanently on a confirmed original retry", async () => {
   const first = await start();
   const second = await start("r2", "replacement");
@@ -717,6 +946,7 @@ it("commits settlement together with its authority and never uses a separate rel
 });
 
 it("repairs an old split settlement only against the unchanged run and owner", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   const store = memoryBackend();
   configureBackend(store);
   const first = await start();
@@ -727,6 +957,11 @@ it("repairs an old split settlement only against the unchanged run and owner", a
   expect(
     await store.put(visitor, authorityKey, pending.value, pending.version + 1),
   ).toBe(true);
+  await acquireRun(visitor, first.id);
+  expect(
+    (await inspectOperationRecovery(store, visitor, company)).counts.repairable,
+  ).toBe(0);
+  vi.setSystemTime(Date.now() + 125000);
   expect(
     (await inspectOperationRecovery(store, visitor, company)).counts.repairable,
   ).toBe(1);
@@ -774,9 +1009,9 @@ it("classifies a retry answered by the same terms using the replacement object",
         .mockRejectedValueOnce(Error("Lost"))
         .mockRejectedValueOnce(replacementError(operationId, "r1"));
       await first.approve();
-      expect((await first.approve(false, "retry")).body.code).toBe(
-        "approval_not_accepted",
-      );
+      const response = await first.approve(false, "retry");
+      expect(response.body.code).toBe("approval_not_accepted");
+      expect(response.body.operationState).toBeUndefined();
       expect(events.filter((e) => e.startsWith("operation.retry_"))).toEqual([
         "operation.retry_refused",
       ]);

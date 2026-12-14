@@ -10,7 +10,9 @@
  * compare-and-set on a version, so it holds across Worker isolates.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { randomId } from "@poppy-lab/pap-client";
+import { preserveAuthority, handoffAuthority } from "./authority-handoff";
 import {
   approvalCheckpointConnection,
   keepApprovalEvidence,
@@ -26,6 +28,7 @@ import { needsReconciliation } from "./operation-policy";
 import { observe } from "./observe";
 import {
   resolveClaim,
+  confirmActions,
   type Resolution,
   type Row,
 } from "./operation-authority-row";
@@ -229,6 +232,7 @@ async function inspectRun(
       continue;
     }
     if (attempt === MERGE_ATTEMPTS) return "conflict";
+    if (run && !invalid) await preserveAuthority(b, visitor, run);
     if (drop) {
       if (await b.remove(visitor, key, version)) return undefined;
     } else if (run) {
@@ -275,6 +279,7 @@ async function trimArchived(visitor: string, all: StoredRun[], room = 0) {
     .sort((a, c) => startOf(a.run) - startOf(c.run));
   for (const held of oldest) {
     if (all.length + room <= MAX_CONVERSATIONS) break;
+    await preserveAuthority(b, visitor, held.run);
     if (await b.remove(visitor, `run:${held.id}`, held.version))
       all.splice(all.indexOf(held), 1);
   }
@@ -553,9 +558,45 @@ export async function releaseRun(visitor: string, held: Held) {
           connection && storedOperation(connection, refund.operationId),
         );
       });
+      // An unrelated delta need not strand a known outcome. Only reconcile
+      // the exact winning card against its checkpoint, never refund on merge.
+      // A late Company receipt can strengthen (not release) a settled fence.
+      const outcomes = merge
+        ? (held.approvalRefunds ?? []).filter(
+            ({ origin, operationId, resolution }) => {
+              if (!resolution) return false;
+              const at = (r: Run) => {
+                const c = connectionAt(r, origin);
+                return c && storedOperation(c, operationId);
+              };
+              const winner = at(merge.run),
+                prior = at(stored);
+              if (
+                !winner ||
+                winner.state === "uncertain" ||
+                !isDeepStrictEqual(winner, at(run))
+              )
+                return false;
+              if (
+                resolution.outcome === "performed" &&
+                winner.state === "succeeded" &&
+                !winner.userSaid &&
+                winner.authorityClaim === resolution.claim
+              )
+                return true;
+              return (
+                owns &&
+                resolution.outcome === "close" &&
+                prior?.state === "uncertain" &&
+                prior.authorityClaim === resolution.claim &&
+                prior.revision === winner.revision
+              );
+            },
+          )
+        : refunds;
       const guard =
-        b.atomicAuthority && refunds.length
-          ? await resolutionGuard(b, visitor, refunds)
+        b.atomicAuthority && outcomes.length
+          ? await resolutionGuard(b, visitor, outcomes)
           : undefined;
       if (
         await b.put(
@@ -608,8 +649,10 @@ async function resolutionGuard(
   if (!current || !row || row === "saturated") return;
   for (const resolution of resolutions) {
     const next = resolveClaim(row, resolution);
-    if (!next) return;
-    row = next;
+    if (next) row = next;
+    else if (resolution.outcome === "performed")
+      row = confirmActions(row, resolution);
+    else return;
   }
   const version = current.version;
   return { key, version, authority: { key, version, replace: row } };
@@ -1015,7 +1058,19 @@ export async function moveConversations(from: string, to: string) {
   const b = backend();
   let moved = 0,
     skipped = 0;
-  for (const [key, listed] of await b.list(from, "run:")) {
+  const candidates = await b.list(from, "run:");
+  // A busy legacy sibling may be skipped. Import its restrictions before
+  // publishing any other conversation for that Company account.
+  for (const [, listed] of candidates) {
+    const transfer = readRunTransfer(listed.value);
+    const run = transfer
+      ? transfer.handoff === "outgoing"
+        ? transfer.run
+        : undefined
+      : readRun(listed.value);
+    if (run?.protocol === "1.0") await preserveAuthority(b, from, run);
+  }
+  for (const [key, listed] of candidates) {
     let entry: Versioned | undefined = listed;
     const transfer = readRunTransfer(entry.value);
     if (transfer) {
@@ -1194,6 +1249,9 @@ async function publishTransfer(
     copy?.handoff === "incoming" &&
     copy.place.ticket === retired.place.ticket
   ) {
+    // The source is retired and the destination is still hidden. Publish
+    // the account fences before making any transferred proposal actionable.
+    await handoffAuthority(b, from, to, copy.run);
     const now = Date.now();
     const archive =
       !copy.run.archived &&

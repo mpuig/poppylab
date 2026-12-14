@@ -2,10 +2,15 @@ import { onWorkers, vault } from "@poppy-lab/pap-client";
 import { DEMO_KEY, ended, kept, readRun, wordless } from "./run-record";
 import { readRunTransfer } from "./run-transfer-record";
 import { activeAgentRuntime } from "./runtime-snapshot";
+import { legacyRestrictions, joinRestrictions } from "./authority-handoff";
+import {
+  OPERATION_AUTHORITY_PREFIX,
+  type Row as AuthorityRow,
+} from "./operation-authority-row";
 
 const INSTRUCTION = "instruction:";
 const AGENT_APPROVALS = "agent-approvals:";
-export const OPERATION_AUTHORITY_PREFIX = "operation-authority:";
+export { OPERATION_AUTHORITY_PREFIX };
 
 export type Versioned<T = unknown> = { value: T; version: number };
 /** An additional same-bucket CAS condition, checked at the write, not at the caller. */
@@ -366,6 +371,7 @@ export function snapshotRows(
   now = Date.now(),
 ) {
   const rows: Row[] = [];
+  const retiring: Row[] = [];
   for (const [bucket, entries] of data)
     for (const [key, entry] of entries) {
       if (entry.expires !== undefined && entry.expires <= now) continue;
@@ -388,8 +394,9 @@ export function snapshotRows(
       if (!key.startsWith("run:")) continue;
       const run = lastingRow(entry.value, now);
       if (run) rows.push([bucket, key, run]);
+      else retiring.push([bucket, key, entry.value]);
     }
-  return rows;
+  return preserveRetiring(rows, retiring);
 }
 function withoutTransientState(run: NonNullable<ReturnType<typeof readRun>>) {
   const next = { ...run, busy: false };
@@ -423,9 +430,31 @@ function lastingRun(value: unknown, now: number) {
   return kept(archived, now) ? archived : undefined;
 }
 
+/** A restart can be the first sweep after an upgrade. Promote surviving
+ * restrictions before discarding expired CR12 history, not afterwards. */
+function preserveRetiring(rows: Row[], retiring: Row[]) {
+  for (const [bucket, , value] of retiring) {
+    const transfer = readRunTransfer(value);
+    const run = transfer
+      ? transfer.handoff !== "retired"
+        ? transfer.run
+        : undefined
+      : readRun(value);
+    if (run?.protocol !== "1.0") continue;
+    for (const [key, facts] of legacyRestrictions(run, true)) {
+      const existing = rows.find(([b, k]) => b === bucket && k === key);
+      if (existing)
+        existing[2] = joinRestrictions(existing[2] as AuthorityRow, facts);
+      else rows.push([bucket, key, facts]);
+    }
+  }
+  return rows;
+}
+
 /** The rows of a snapshot still worth restoring, as they are restored. */
 export function restoredRows(rows: Row[], now = Date.now()) {
   const restored: Row[] = [];
+  const retiring: Row[] = [];
   for (const [bucket, key, value] of rows) {
     if (bucket.startsWith("account:")) {
       const kept = lastingOfAccount(key, value, now);
@@ -462,8 +491,9 @@ export function restoredRows(rows: Row[], now = Date.now()) {
           ? lastingRow(value, now)
           : undefined;
     if (restore) restored.push([bucket, key, restore]);
+    else if (key.startsWith("run:")) retiring.push([bucket, key, value]);
   }
-  return restored;
+  return preserveRetiring(restored, retiring);
 }
 /** Whether a bucket's key is one `snapshotRows` can keep at all. */
 const snapshotted = (bucket: string, key: string) =>

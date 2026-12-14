@@ -6,6 +6,8 @@ import { canChange } from "./account-permissions";
 import {
   accountOperationAttempt,
   fenceReplacement,
+  finishRetry,
+  retryGuard,
   accountOperationGuard,
   priorApprovalBlock,
   reconcileAccountOperation,
@@ -524,6 +526,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     if (reservation === "reserved") {
       hour.uncheckpointedAttempt = attempt;
       prepared.authorityClaim = attempt.claim;
+      prepared.authorityV2 = true;
       fence = await accountOperationGuard(attempt, automatic);
     }
     if (reservation === "blocked" || !fence) {
@@ -539,6 +542,10 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
         { status: 409, headers: { "Cache-Control": "no-store" } },
       );
     }
+  } else if (attempt?.retry) {
+    fence = await retryGuard(attempt);
+    if (!fence) throw new RunNotSaved("conflict");
+    prepared.authorityClaim = attempt.claim;
   } else if (automatic) throw new RunNotSaved("conflict");
   const checkpointVersion = await checkpointApproval(
     dispatch.visitor,
@@ -610,6 +617,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
   transitionOperation(op, { kind: "send" }, prepared.changed);
   op.approval = prepared.approval!;
   if (prepared.authorityClaim) op.authorityClaim = prepared.authorityClaim;
+  if (prepared.authorityV2) op.authorityV2 = true;
   // The request that carries the approval, for the page's log: its method
   // and path, as a tool's own line names it. Read now, since an answer
   // that ends the operation forgets the request.
@@ -632,6 +640,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
   if (body.action === "retry") observe("operation.retry");
   request.operationRequested = op;
   let completedSummary: string;
+  let lostLink = false;
   try {
     const result = await sendApproval(
       connection,
@@ -742,6 +751,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
             try {
               await fence().catch(fence);
             } catch {
+              lostLink = true;
               transitionOperation(op, { kind: "unknown" });
               throw new RunNotSaved("failed");
             }
@@ -815,6 +825,9 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
             why: "refused",
             summary: again,
           });
+        // recordOperation replaced the card. All downstream consumers must
+        // classify the refusal from the same canonical operation.
+        request.operationRequested = next;
         reconcileOnSave("close", true);
         return json(
           {
@@ -968,7 +981,9 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     // A retry can leave the old uncertainty untouched (e.g. a closed thread).
     // Classify once at the end of the attempt, not just on state transitions.
     if (body.action === "retry") {
-      const final = storedOperation(connection, op.operation_id) ?? op;
+      const final = request.operationRequested ?? op;
+      if (attempt && final.state === "uncertain" && !lostLink)
+        await finishRetry(attempt).catch(() => undefined);
       if (final.state === "uncertain") observe("operation.retry_unresolved");
       else if (final.state === "succeeded")
         observe("operation.retry_confirmed");

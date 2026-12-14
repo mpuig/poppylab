@@ -89,6 +89,8 @@ export type Operation<State extends OperationState = OperationState> = {
   settledApprovalReference?: string;
   /** Private fence for this checkpoint, never part of the wire approval. */
   authorityClaim?: string;
+  /** This first send was protected by the replacement-aware authority protocol. */
+  authorityV2?: true;
   /**
    * The Company's own names for its terms' fields, from its description
    * of the endpoint that answered with the operation (`term-labels.ts`).

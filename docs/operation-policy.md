@@ -19,6 +19,10 @@ The [account authority index](../packages/pap-agent/src/account-operation-author
 
 A different, valid operation ID returned in response to Retry is linked to the original claim for that account. Neither manual nor automatic approval of the replacement can proceed while the original is uncertain. Performance closes both IDs. A durable `not_done` releases only the matching owner and retains any human-only requirement, including one established when the Company superseded an automatic approval. This relationship comes from the Company response, never from comparing amounts or wording.
 
+A Retry with a verified account installs a temporary account-wide interlock at the checkpoint. Other first sends for that account must wait: the response may name a replacement whose identity is not known yet. On a supporting backend the interlock and the Retry checkpoint commit together. A negative CAS prevents transport. A response naming a replacement narrows the interlock to the linked IDs in one authority write. If that write cannot be confirmed, a 503 alone would not protect a second client, so the interlock remains. A different Retry cannot silently clear an earlier missing link.
+
+A Company receipt that wins a late merge can also close the linked IDs captured at the Retry checkpoint, even after a concurrent local `not_done` report released them. A newer owner is never released to do this. If an unrelated merge preserves the exact refusal, the runtime can close the matching claim to human-only review. A merge does not refund allowance.
+
 The index can hold 512 actions per row and one exclusive claim per action. At capacity it refuses first sends for untracked actions rather than forget evidence. Legacy rows with unidentifiable pending owners remain conservatively blocked. [Operational recovery](operation-recovery.md) can reclaim expired preparations only when the store atomically removes the preparation marker with the checkpoint. A crash after that write can still leave a conservative block. A rule replacement is not a reset. Older records can supply only surviving evidence; all writers need to implement these checks. Each reported balance movement must match the amount counted against the hourly limit and currencies must agree, including nested fields. Two balance changes must be opposite legs of one transfer. Compound movements and repeated debits or credits require manual review.
 
 The runtime [checkpoints](../packages/pap-agent/src/approval-checkpoint.ts) the exact request and approval reference as `uncertain` under the conversation's write lease before contacting the Company. If the checkpoint cannot be verified, the runtime does not dispatch.
@@ -53,6 +57,8 @@ acknowledgment if the card can no longer be disclosed or retained. It is not
 an additional snapshot proposal.
 
 ## Account changes and retention
+
+Claiming browser conversations transfers restrictions before publishing the destination. The source no longer accepts new approvals or Retries for the transferred Company account. A busy conversation left behind may need a subsequent move into the **same** destination. See [the storage contract](portable-runtime.md) and [upgrade guidance](operation-recovery.md#upgrading-an-existing-store).
 
 After an account or consent change, the server can still reconcile a late
 result without exposing the old account's card or supplying receipt data. An

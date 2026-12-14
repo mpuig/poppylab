@@ -48,6 +48,9 @@ export async function inspectOperationRecovery(
     preparing: 0,
     reclaimable: 0,
     repairable: 0,
+    retryInterlocks: 0,
+    quarantined: 0,
+    transferredOut: 0,
     pending: 0,
     unmatched: 0,
     legacy: 0,
@@ -93,7 +96,12 @@ export async function inspectOperationRecovery(
     }
   }
   for (const [id, item] of Object.entries(row ?? {})) {
-    if (id === OVERFLOW) continue;
+    if (id.startsWith("!")) {
+      if (id.startsWith("!retry:")) counts.retryInterlocks++;
+      else if (id.startsWith("!legacy:")) counts.quarantined++;
+      else if (id.startsWith("!exit:")) counts.transferredOut++;
+      continue;
+    }
     if (item === true) counts.manual++;
     else if (item === "done") counts.done++;
     else if (preparing(item)) {
@@ -192,8 +200,13 @@ function* settlements(
   row: Authority,
 ): Generator<Resolution> {
   if (
-    run.busy ||
-    run.visitor !== visitor ||
+    (run.busy &&
+      !(
+        typeof run.busyUntil === "number" &&
+        Number.isFinite(run.busyUntil) &&
+        run.busyUntil <= Date.now()
+      )) ||
+    (run.visitor !== visitor && run.storageEpoch === undefined) ||
     run.archived ||
     run.protocol !== "1.0"
   )
