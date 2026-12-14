@@ -1296,6 +1296,56 @@ describe("conversations (§8) in Iris", () => {
       },
     );
 
+    it.each([false, true])(
+      "binds the unread tail to the next page (contradiction: %s)",
+      async (conflict) => {
+        const tail = conflict
+          ? said(completed.id, { as_of_request: id, ...declined })
+          : completed;
+        const request = vi
+          .fn()
+          .mockResolvedValueOnce(
+            read([
+              ...Array.from({ length: 100 }, (_, i) => ({
+                type: "other",
+                id: `other_${i}`,
+              })),
+              tail,
+            ]),
+          )
+          .mockResolvedValueOnce(read([completed]));
+        const result = approveInConversation(newRun(), op, approval, request);
+        if (conflict)
+          await expect(result).rejects.toMatchObject({ status: 503 });
+        else
+          await expect(result).resolves.toEqual({
+            summary: "Refunded USD 8.00.",
+          });
+      },
+    );
+
+    it("recovers an accepted approval from an expired cursor with reads only", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const request = vi
+        .fn()
+        .mockRejectedValueOnce(new ProtocolError(410, "cursor_expired"))
+        .mockRejectedValueOnce(new ProtocolError(503, undefined))
+        .mockResolvedValueOnce(read([completed]));
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+      expect(request.mock.calls.map((call) => call[2])).toEqual([
+        "POST",
+        "GET",
+        "GET",
+      ]);
+      expect(request.mock.calls[1]![1]).not.toContain("cursor=");
+    });
+
     it("accepts identical evidence repeated in an overlapping approval page", async () => {
       const request = vi
         .fn()

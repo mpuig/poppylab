@@ -30,6 +30,7 @@ const codes = new Set([
   // Conversations (1.0 §8.13).
   "conversation_not_found",
   "conversation_closed",
+  "conversation_capacity",
   "direct_conversation_open",
   "request_id_conflict",
   "invalid_cursor",

@@ -662,7 +662,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
       let used = 0;
       for (const request of Object.values(tenantOf(c).requests))
         if (request.conversation === conv.id && ++used >= bound)
-          throw new Refusal(429, "rate_limited");
+          throw new Refusal(409, "conversation_capacity");
     };
     const remember = (conv: Conversation, status: 201 | 202) => {
       tenantOf(c).requests[key] = {

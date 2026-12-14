@@ -59,6 +59,8 @@ type Thread = {
   cursor?: string;
   /** Event IDs already handled (a read after a reconnect can repeat them). */
   seen: string[];
+  /** A cursor failure after acceptance is recovered with reads, never a new POST. */
+  acceptedApprovals?: string[];
   /** Bounded, exact approval replies, private to this account and thread. */
   approvalReplies?: Array<{
     id: string;
@@ -182,7 +184,7 @@ function validEvent(event: unknown): event is Event {
 function parseRead(
   value: unknown,
   requestCursor: string | undefined,
-  inspected: Map<string, Event>,
+  inspected: Map<string, { event: Event; consumed: boolean }>,
 ) {
   if (
     !object(value) ||
@@ -195,18 +197,16 @@ function parseRead(
   const raw: unknown = value.events;
   if (!Array.isArray(raw)) throw new Error("Invalid conversation events");
   const events: Event[] = [];
-  const page = new Map<string, Event>();
+  // Even the unread tail binds each ID to its content across pages.
   const limit = Math.min(raw.length, 100);
   for (const [index, event] of raw.entries()) {
     if (!validEvent(event)) throw new Error("Invalid conversation events");
-    const previous = page.get(event.id) ?? inspected.get(event.id);
-    if (previous && !isDeepStrictEqual(previous, event))
+    const prior = inspected.get(event.id);
+    if (prior && !isDeepStrictEqual(prior.event, event))
       throw new Error("Conflicting conversation event ID");
-    page.set(event.id, event);
-    if (index < limit && !previous) {
-      events.push(event);
-      inspected.set(event.id, event);
-    }
+    const consumed = index < limit;
+    if (consumed && !prior?.consumed) events.push(event);
+    if (!prior?.consumed) inspected.set(event.id, { event, consumed });
   }
   const truncated = raw.length > limit;
   const last = (raw as Event[]).at(-1)?.id;
@@ -537,7 +537,7 @@ export function conversationSession(connection: Connection, options: Options) {
         throw error;
       value = await send();
     }
-    const inspected = new Map<string, Event>();
+    const inspected = new Map<string, { event: Event; consumed: boolean }>();
     const first = parseRead(value, cursor, inspected);
     // Only creation can supply a new ID; a child cannot be its own parent.
     const id = expectedId || first.id;
@@ -643,6 +643,25 @@ export function conversationSession(connection: Connection, options: Options) {
         return {
           error: error.code,
           note: "That conversation is over. Send again to start a new one.",
+        };
+      }
+      if (error.code === "conversation_capacity") {
+        const parent = state();
+        if (
+          !own &&
+          !parent.direct &&
+          !parent.acceptedApprovals?.length &&
+          !parent.approvalReplies?.some((r) => !r.complete)
+        ) {
+          connection.conversation = { endpoint: options.endpoint, seen: [] };
+          return {
+            error: error.code,
+            note: "This thread is full. Nothing was sent. Ask the user before starting a new conversation.",
+          };
+        }
+        return {
+          error: error.code,
+          note: "This thread is full. Finish outstanding decisions or close the direct conversation. Waiting will not restore capacity.",
         };
       }
       if (error.code === "direct_conversation_open")
@@ -1303,7 +1322,7 @@ export async function approveInConversation(
   let cursor = thread?.cursor;
   const pages: Read[] = [];
   const savedSeen = new Set(thread?.seen);
-  const inspected = new Map<string, Event>();
+  const inspected = new Map<string, { event: Event; consumed: boolean }>();
   const pageCursors = new Set([cursor]);
   let reply = kept?.reply;
   const inspect = (value: unknown) => {
@@ -1331,7 +1350,35 @@ export async function approveInConversation(
   if (cursor) url.searchParams.set("cursor", cursor);
   // If an ordinary read already saw evidence, the approval was accepted.
   // Continue reading instead of resending it, including on closed threads.
-  const value = kept
+  let restarted = false;
+  const recoverCursor = async (error: unknown) => {
+    if (
+      restarted ||
+      !(error instanceof ProtocolError) ||
+      error.code !== "cursor_expired" ||
+      error.status !== 410 ||
+      !cursor
+    )
+      throw error;
+    restarted = true;
+    cursor = undefined;
+    // Do not restore an expired position when committing the recovered read.
+    // Keep the evidence and identities for contradiction detection.
+    pages.length = 0;
+    for (const seen of inspected.values()) seen.consumed = false;
+    if (thread) {
+      delete thread.cursor;
+      thread.seen = [];
+      savedSeen.clear();
+      thread.acceptedApprovals = [
+        ...new Set([...(thread.acceptedApprovals ?? []), id]),
+      ].slice(-64);
+    }
+    pageCursors.clear();
+    return request(connection, eventsUrl(true), "GET");
+  };
+  const readOnly = kept || thread?.acceptedApprovals?.includes(id);
+  const value = readOnly
     ? undefined
     : await request(connection, url.href, "POST", {
         id,
@@ -1343,12 +1390,21 @@ export async function approveInConversation(
               : "The user approved this operation.",
           extensions: { operations: { approval } },
         },
+      }).catch(async (error) => {
+        try {
+          return await recoverCursor(error);
+        } catch (failure) {
+          if (restarted) throw new ProtocolError(503, undefined);
+          throw failure;
+        }
       });
 
   let read: Read;
   try {
     read = inspect(
-      kept ? await request(connection, eventsUrl(true), "GET") : value,
+      readOnly
+        ? await request(connection, eventsUrl(true), "GET").catch(recoverCursor)
+        : value,
     );
     let extraPages = 0;
     let polls = 0;
@@ -1363,7 +1419,9 @@ export async function approveInConversation(
         pageCursors.add(cursor);
       } else if (!read.working || polls++ >= MAX_APPROVAL_POLLS) break;
       read = inspect(
-        await request(connection, eventsUrl(!read.hasMore), "GET"),
+        await request(connection, eventsUrl(!read.hasMore), "GET").catch(
+          recoverCursor,
+        ),
       );
     }
   } catch (error) {
@@ -1402,6 +1460,10 @@ export async function approveInConversation(
           page.events.every((e) => savedSeen.has(e.id)),
       );
     }
+    if (thread.acceptedApprovals)
+      thread.acceptedApprovals = thread.acceptedApprovals.filter(
+        (other) => other !== id,
+      );
     rememberApprovalReply(connection, thread, id, reply, true);
   }
   return approvalResult(connection, reply);

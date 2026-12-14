@@ -19,6 +19,9 @@ async function lab() {
     const r = await x.post(path, body);
     return {
       status: r.status,
+      ...(r.headers.has("Retry-After")
+        ? { retryAfter: r.headers.get("Retry-After") }
+        : {}),
       body: (await r.json()) as { conversation_id?: string; error?: string },
     };
   };
@@ -75,8 +78,12 @@ it("refuses excess requests before acting instead of losing accepted IDs", async
     { error: "request_id_conflict" },
   );
 
-  for (const route of ["handoff", "handoff/cancel", "messages"])
-    expect((await x.post(`${path}/${route}`, message())).status).toBe(429);
+  for (const route of ["handoff", "handoff/cancel", "messages"]) {
+    const full = await x.post(`${path}/${route}`, message());
+    expect(full.status).toBe(409);
+    expect(full.body).toMatchObject({ error: "conversation_capacity" });
+    expect(full.retryAfter).toBeUndefined();
+  }
   expect((await x.post(`${path}/handoff`, { id: first })).status).toBe(202);
   expect((await x.post(`${path}/messages`, original)).status).toBe(202);
   expect((await x.post(BASE, x.start)).body.conversation_id).toBe(x.id);
@@ -93,7 +100,7 @@ it("refuses excess requests before acting instead of losing accepted IDs", async
   expect((await x.post(`${path}/handoff`, { id: closing })).body).toEqual({
     error: "request_id_conflict",
   });
-  expect((await x.post(`${path}/close`, { id: fresh() })).status).toBe(429);
+  expect((await x.post(`${path}/close`, { id: fresh() })).status).toBe(409);
   expect((await x.post(`${path}/messages`, original)).status).toBe(202);
   expect((await x.post(BASE, x.start)).body.conversation_id).toBe(x.id);
   expect(x.stored()).toBe(65);
