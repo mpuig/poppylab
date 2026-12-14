@@ -69,7 +69,7 @@ function harness(...args: Parameters<typeof controllerHarness>) {
   };
   wire.running = true;
   wire.dc = { readyState: "open", send, close: vi.fn() };
-  const audio = { muted: false, pause: vi.fn(), srcObject: null };
+  const audio = { muted: true, pause: vi.fn(), srcObject: null };
   wire.audioEl = audio;
   const event = (type: string, fields = {}) =>
     wire.handleEvent(JSON.stringify({ type, ...fields }));
@@ -128,7 +128,11 @@ function harness(...args: Parameters<typeof controllerHarness>) {
   };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 class SimulatedDataChannel {
   readyState = "connecting";
@@ -228,6 +232,16 @@ function startupHarness() {
   };
 }
 
+async function startWithOpenChannel(h: ReturnType<typeof startupHarness>) {
+  const index = h.channels.length;
+  const start = h.controller.start();
+  await vi.waitFor(() =>
+    expect(h.channels[index]?.onopen).toBeTypeOf("function"),
+  );
+  h.channels[index]!.open();
+  await start;
+}
+
 function liveStateUpdate(summary: string) {
   return {
     type: "session.update",
@@ -241,16 +255,16 @@ function liveStateUpdate(summary: string) {
 }
 
 describe("Realtime updateLiveState", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it("sends only the latest summary when the channel opens after startup", async () => {
     const { controller, channels } = startupHarness();
-    await controller.start();
+    const start = controller.start();
+    await vi.waitFor(() => expect(channels[0]?.onopen).toBeTypeOf("function"));
     const channel = channels[0]!;
     controller.updateLiveState("Connected companies: Juniper");
     controller.updateLiveState("Connected companies: Juniper, Lantern");
     expect(channel.send).not.toHaveBeenCalled();
     channel.open();
+    await start;
     controller.updateLiveState(" Connected companies: Juniper, Lantern ");
     expect(channel.messages()).toEqual([
       liveStateUpdate("Connected companies: Juniper, Lantern"),
@@ -280,11 +294,13 @@ describe("Realtime updateLiveState", () => {
 
   it("drops a cleared pending summary and restores base instructions after a sent summary", async () => {
     const { controller, channels } = startupHarness();
-    await controller.start();
+    const start = controller.start();
+    await vi.waitFor(() => expect(channels[0]?.onopen).toBeTypeOf("function"));
     const channel = channels[0]!;
     controller.updateLiveState("Connected companies: Juniper");
     controller.updateLiveState("");
     channel.open();
+    await start;
     expect(channel.send).not.toHaveBeenCalled();
 
     controller.updateLiveState("Connected companies: Juniper");
@@ -298,7 +314,8 @@ describe("Realtime updateLiveState", () => {
 
   it("discards pending state on stop and ignores a late open from the old channel", async () => {
     const { controller, channels } = startupHarness();
-    await controller.start();
+    const canceled = controller.start().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(channels[0]?.onopen).toBeTypeOf("function"));
     const oldChannel = channels[0]!;
     const lateOpen = oldChannel.onopen;
     controller.updateLiveState("Connected companies: Juniper");
@@ -306,11 +323,14 @@ describe("Realtime updateLiveState", () => {
     expect(oldChannel.onopen).toBeNull();
     controller.updateLiveState("Updated while stopped");
 
-    await controller.start();
+    const start = controller.start();
+    await expect(canceled).resolves.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(channels[1]?.onopen).toBeTypeOf("function"));
     const channel = channels[1]!;
     oldChannel.open();
     lateOpen?.();
     channel.open();
+    await start;
     expect(oldChannel.send).not.toHaveBeenCalled();
     expect(channel.send).not.toHaveBeenCalled();
     controller.updateLiveState("Connected companies: Lantern");
@@ -321,8 +341,6 @@ describe("Realtime updateLiveState", () => {
 });
 
 describe("Realtime transport boundaries", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it.each([
     ["startup", "peer"],
     ["startup", "channel"],
@@ -338,13 +356,17 @@ describe("Realtime transport boundaries", () => {
         }),
       );
     }
-    const start = h.controller.start();
+    const start = h.controller.start().catch((error: unknown) => error);
     if (phase === "startup") {
       await vi.waitFor(() =>
         expect(h.setRemoteDescription).toHaveBeenCalledOnce(),
       );
     } else {
-      await start;
+      await vi.waitFor(() =>
+        expect(h.channels[0]?.onopen).toBeTypeOf("function"),
+      );
+      h.channels[0]!.open();
+      await expect(start).resolves.toBeUndefined();
     }
     const peer = h.peers[0]!;
     const channel = h.channels[0]!;
@@ -369,13 +391,13 @@ describe("Realtime transport boundaries", () => {
     expect(peer.onconnectionstatechange).toBeNull();
     expect(channel.onclose).toBeNull();
 
-    await h.controller.start();
+    await startWithOpenChannel(h);
     peer.connectionState = "failed";
     latePeerChange?.();
     lateClose?.();
     if (phase === "startup") {
       finishStartup();
-      await expect(start).rejects.toMatchObject({ name: "AbortError" });
+      await expect(start).resolves.toMatchObject({ name: "AbortError" });
     }
     expect(h.onTransportFailure).toHaveBeenCalledOnce();
     expect(h.tracks[1]?.stop).not.toHaveBeenCalled();
@@ -392,7 +414,7 @@ describe("Realtime transport boundaries", () => {
     expect(h.peers[0]?.close).toHaveBeenCalledOnce();
     expect(h.channels[0]?.close).toHaveBeenCalledOnce();
     expect(h.closeAudioContext).toHaveBeenCalledOnce();
-    await h.controller.start();
+    await startWithOpenChannel(h);
     expect(h.tracks[1]?.stop).not.toHaveBeenCalled();
     h.controller.stop();
   });
@@ -406,11 +428,10 @@ describe("Realtime transport boundaries", () => {
           finishTool = resolve;
         }),
     );
-    await h.controller.start();
+    await startWithOpenChannel(h);
     const old = h.channels[0]!;
     const lateMessage = old.onmessage!;
     const lateTrack = h.peers[0]?.ontrack;
-    old.open();
     old.event("input_audio_buffer.speech_started", { item_id: "old" });
     old.event("input_audio_buffer.speech_stopped", { item_id: "old" });
     old.event("response.created", { response: { id: "reply" } });
@@ -432,10 +453,9 @@ describe("Realtime transport boundaries", () => {
     expect(h.onToolCall.mock.calls[0]?.[2].current()).toBe(false);
     expect(h.audio.pause).toHaveBeenCalledOnce();
     h.controller.setMuted(true);
-    await h.controller.start();
+    await startWithOpenChannel(h);
     expect(h.tracks[1]?.enabled).toBe(false);
     const current = h.channels[1]!;
-    current.open();
     for (const event of [
       {
         type: "conversation.item.input_audio_transcription.completed",
@@ -1004,7 +1024,7 @@ it("starts and cancels voice without native AbortSignal.any", async () => {
   });
   const h = startupHarness();
   try {
-    await h.controller.start();
+    await startWithOpenChannel(h);
     h.controller.stop();
     expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
   } finally {
@@ -1054,5 +1074,157 @@ it("times out across the whole startup and stops a late microphone stream", asyn
   expect(h.peers).toHaveLength(0);
   await expect(h.controller.start()).rejects.toMatchObject({
     name: "TimeoutError",
+  });
+});
+
+it("times out a negotiated peer whose data channel never opens and ignores its late events", async () => {
+  vi.useFakeTimers();
+  const h = startupHarness();
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const result = h.controller.start().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(h.channels[0]?.onopen).toBeTypeOf("function"));
+  const channel = h.channels[0]!;
+  const lateOpen = channel.onopen!;
+  const lateMessage = channel.onmessage!;
+  const lateTrack = h.peers[0]!.ontrack!;
+  expect(h.setRemoteDescription).toHaveBeenCalledOnce();
+  h.controller.updateLiveState("Pending old state");
+  deadline.abort(new DOMException("Deadline expired", "TimeoutError"));
+  await expect(result).resolves.toMatchObject({ name: "TimeoutError" });
+  expect(h.onTransportFailure).toHaveBeenCalledExactlyOnceWith(
+    "Realtime WebRTC did not become ready in time.",
+  );
+  expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+  expect(h.peers[0]?.close).toHaveBeenCalledOnce();
+  expect(channel.close).toHaveBeenCalledOnce();
+  expect(h.closeAudioContext).toHaveBeenCalledOnce();
+
+  await startWithOpenChannel(h);
+  lateOpen();
+  lateTrack({ streams: [{}] });
+  lateMessage({
+    data: JSON.stringify({ type: "error", error: { message: "Old channel" } }),
+  });
+  expect(channel.send).not.toHaveBeenCalled();
+  expect(h.channels[1]?.send).not.toHaveBeenCalled();
+  expect(h.onError).not.toHaveBeenCalled();
+  expect(h.audio.play).not.toHaveBeenCalled();
+  h.controller.stop();
+});
+
+describe("Realtime response.create acknowledgement", () => {
+  const ackBudget = 5000;
+
+  it("never retries a lost Jev response, releases a newer ready turn, and isolates late output", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1);
+    h.speech("first");
+    h.transcript("first", "Approve that");
+    await vi.advanceTimersByTimeAsync(0);
+    const [expired] = h.responseRequests();
+    h.speech("second");
+    h.transcript("second", "Show my balance instead");
+    await vi.advanceTimersByTimeAsync(ackBudget - 1);
+    expect(h.creates()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.creates()).toBe(2);
+    const current = h.responseRequests()[1];
+    h.event("response.created", {
+      response: { id: "current", metadata: current.response.metadata },
+    });
+    h.event("response.created", {
+      response: { id: "expired", metadata: expired.response.metadata },
+    });
+    h.event("error", {
+      error: { event_id: expired.event_id, message: "Late rejection" },
+    });
+    h.event("output_audio_buffer.started", { response_id: "expired" });
+    h.event("response.output_audio_transcript.done", {
+      response_id: "expired",
+      transcript: "Old reply",
+    });
+    h.tool("expired");
+    expect(h.audio.muted).toBe(true);
+    expect(h.onAssistantTranscript).not.toHaveBeenCalled();
+    expect(h.onAssistantSpeaking).not.toHaveBeenCalledWith(true);
+    expect(h.onToolCall).not.toHaveBeenCalled();
+    expect(h.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual({
+      type: "response.cancel",
+      response_id: "expired",
+    });
+    h.event("output_audio_buffer.started", { response_id: "current" });
+    expect(h.audio.muted).toBe(false);
+    h.event("response.output_audio_transcript.done", {
+      response_id: "current",
+      transcript: "Current reply",
+    });
+    expect(h.onAssistantTranscript).toHaveBeenCalledExactlyOnceWith(
+      "Current reply",
+    );
+    await vi.advanceTimersByTimeAsync(ackBudget);
+    expect(h.creates()).toBe(2);
+    expect(h.onError).not.toHaveBeenCalled();
+    h.controller.stop();
+  });
+
+  it.each([false, true])(
+    "expires a manual continuation without repeating its tool or blocking native turns (parallel: %s)",
+    async (parallel) => {
+      vi.useFakeTimers();
+      const h = harness(async () => 1, false, undefined, parallel);
+      h.speech("one");
+      h.transcript("one", "First request");
+      h.created("native-one", true);
+      h.tool("native-one");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.creates()).toBe(1);
+      await vi.advanceTimersByTimeAsync(ackBudget);
+      expect(h.onError).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("not acknowledged"),
+      );
+      h.created("late-continuation");
+      h.tool("late-continuation");
+      expect(h.onToolCall).toHaveBeenCalledOnce();
+      expect(h.creates()).toBe(1);
+      h.speech("two");
+      h.transcript("two", "Next request");
+      h.created("native-two", true);
+      h.tool("native-two");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.onToolCall).toHaveBeenCalledTimes(2);
+      expect(h.creates()).toBe(2);
+      h.controller.stop();
+      await vi.advanceTimersByTimeAsync(ackBudget);
+      expect(h.onError).toHaveBeenCalledOnce();
+      expect(h.creates()).toBe(2);
+    },
+  );
+
+  it("only a matching error retires a pending notification", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1, false);
+    h.controller.notifyEvent("First notice");
+    h.event("error", {
+      error: { event_id: "other_event", message: "Other error" },
+    });
+    h.controller.notifyEvent("While the first acknowledgement is pending");
+    expect(h.creates()).toBe(1);
+    const [request] = h.responseRequests();
+    h.event("error", {
+      error: { event_id: request.event_id, message: "Rejected" },
+    });
+    h.controller.notifyEvent("New notice");
+    expect(h.creates()).toBe(2);
+    const [, next] = h.responseRequests();
+    h.event("response.created", {
+      response: { id: "notice", metadata: next.response.metadata },
+    });
+    await vi.advanceTimersByTimeAsync(ackBudget);
+    expect(h.onError.mock.calls.flat()).toEqual([
+      "OpenAI Realtime: Other error",
+      "OpenAI Realtime: Rejected",
+    ]);
+    h.controller.stop();
   });
 });

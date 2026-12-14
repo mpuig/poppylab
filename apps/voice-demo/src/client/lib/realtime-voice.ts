@@ -40,8 +40,12 @@ type ResponseRequest = {
   eventId: string;
   epoch: number;
   source: { turn: InputTurn } | { notification: string };
+  timer: ReturnType<typeof setTimeout>;
 };
 
+const STARTUP_BUDGET_MS = 20_000;
+const RESPONSE_ACK_BUDGET_MS = 5_000;
+const RESPONSE_EVENT_PREFIX = "voice_demo_response_";
 const TURN_END_BUDGET_MS = 1500;
 const TRANSCRIPT_MAX_AGE_MS = 12_000;
 
@@ -130,10 +134,8 @@ export class RealtimeWebRtcController {
     }
 
     const startup = new AbortController();
-    const { signal, dispose } = composeAbortSignals([
-      startup.signal,
-      AbortSignal.timeout(20_000),
-    ]);
+    const deadline = AbortSignal.timeout(STARTUP_BUDGET_MS);
+    const { signal, dispose } = composeAbortSignals([startup.signal, deadline]);
     this.startup = startup;
     try {
       await abortable(signal, () => this.connect(signal));
@@ -143,7 +145,14 @@ export class RealtimeWebRtcController {
       this.flushLiveState();
       this.startup = undefined;
     } catch (err) {
-      if (this.startup === startup) this.stop();
+      if (this.startup === startup) {
+        this.stop();
+        if (deadline.aborted && err === deadline.reason) {
+          const message = "Realtime WebRTC did not become ready in time.";
+          this.callbacks.onTransportFailure(message);
+          throw new DOMException(message, "TimeoutError");
+        }
+      }
       throw err;
     } finally {
       dispose();
@@ -211,10 +220,11 @@ export class RealtimeWebRtcController {
 
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
+    audioEl.muted = true;
     this.audioEl = audioEl;
 
     const failTransport = (message: string) => {
-      if (this.pc !== pc) return;
+      if (this.pc !== pc || signal.aborted) return;
       this.stop();
       this.callbacks.onTransportFailure(message);
     };
@@ -223,7 +233,7 @@ export class RealtimeWebRtcController {
         failTransport("Realtime WebRTC connection failed.");
     };
     pc.ontrack = (ev) => {
-      if (this.pc !== pc) return;
+      if (this.pc !== pc || signal.aborted) return;
       audioEl.srcObject = ev.streams[0] ?? null;
       void audioEl.play().catch(() => {});
     };
@@ -235,16 +245,14 @@ export class RealtimeWebRtcController {
 
     const dc = pc.createDataChannel("oai-events");
     this.dc = dc;
-    dc.onopen = () => {
-      if (this.dc === dc) this.flushLiveState();
-    };
     dc.onmessage = (ev) => {
       if (this.dc === dc && this.running && typeof ev.data === "string") {
         this.handleEvent(ev.data);
       }
     };
     dc.onerror = () => {
-      if (this.dc === dc) this.callbacks.onError("Realtime DataChannel error.");
+      if (this.dc === dc && !signal.aborted)
+        this.callbacks.onError("Realtime DataChannel error.");
     };
     dc.onclose = () => {
       failTransport("Realtime DataChannel closed unexpectedly.");
@@ -275,6 +283,19 @@ export class RealtimeWebRtcController {
     const answerSdp = await sdpRes.text();
     signal.throwIfAborted();
     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    signal.throwIfAborted();
+
+    // SDP can succeed even if the event channel never opens. Keep the startup
+    // deadline and cancellation in force until both are ready.
+    if (dc.readyState !== "open") {
+      await new Promise<void>((resolve) => {
+        dc.onopen = () => {
+          if (this.dc !== dc || signal.aborted) return;
+          dc.onopen = null;
+          resolve();
+        };
+      });
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -385,7 +406,7 @@ export class RealtimeWebRtcController {
     this.desiredStateSummary = "";
     this.sentStateSummary = "";
     this.invalidateTurn();
-    this.responseRequest = undefined;
+    this.clearResponseRequest();
     this.activeResponseId = undefined;
     this.awaitingOutput = undefined;
     this.playingOutput = undefined;
@@ -505,8 +526,20 @@ export class RealtimeWebRtcController {
   }
 
   private requestResponse(source: ResponseRequest["source"]): void {
-    const eventId = `voice_demo_response_${++this.requestNumber}`;
-    this.responseRequest = { eventId, epoch: this.epoch, source };
+    const eventId = `${RESPONSE_EVENT_PREFIX}${++this.requestNumber}`;
+    const epoch = this.epoch;
+    const timer = setTimeout(() => {
+      if (this.responseRequest?.eventId !== eventId) return;
+      this.clearResponseRequest();
+      // The original turn stays responded: retrying could speak twice or
+      // repeat a tool continuation. A ready, newer turn can proceed.
+      if (this.epoch === epoch)
+        this.callbacks.onError(
+          "Realtime response was not acknowledged. Please try again.",
+        );
+      this.flushReadyTurn();
+    }, RESPONSE_ACK_BUDGET_MS);
+    this.responseRequest = { eventId, epoch, source, timer };
     // Native VAD can also create a response. Only the echoed metadata binds a
     // manually created response to its source, not the order of arrival.
     this.send({
@@ -521,6 +554,11 @@ export class RealtimeWebRtcController {
         }),
       },
     });
+  }
+
+  private clearResponseRequest(): void {
+    clearTimeout(this.responseRequest?.timer);
+    this.responseRequest = undefined;
   }
 
   private finishParallel(turn: InputTurn, complete: boolean): void {
@@ -689,15 +727,31 @@ export class RealtimeWebRtcController {
         const response = ev.response as
           | { id?: string; metadata?: { voice_demo_request?: string } }
           | undefined;
-        if (!response?.id) break;
-        this.activeResponseId = response.id;
-        this.awaitingOutput = undefined;
+        if (
+          !response?.id ||
+          response.id === this.activeResponseId ||
+          response.id === this.awaitingOutput?.id ||
+          response.id === this.playingOutput?.id
+        )
+          break;
         const requestId = response.metadata?.voice_demo_request;
         const request =
           requestId && this.responseRequest?.eventId === requestId
             ? this.responseRequest
             : undefined;
-        if (request) this.responseRequest = undefined;
+        if (
+          requestId &&
+          (!request || (request.epoch !== this.epoch && this.activeResponseId))
+        ) {
+          // An expired/rejected manual request must not replace a current
+          // response or inherit its speech authority. Cancel only that ID.
+          if (request) this.clearResponseRequest();
+          this.send({ type: "response.cancel", response_id: response.id });
+          break;
+        }
+        if (request) this.clearResponseRequest();
+        this.activeResponseId = response.id;
+        this.awaitingOutput = undefined;
         this.responseEpoch = request?.epoch ?? this.epoch;
         if (this.responseEpoch !== this.epoch) {
           this.cancelOutput();
@@ -723,7 +777,11 @@ export class RealtimeWebRtcController {
       }
       case "output_audio_buffer.started": {
         const output = this.awaitingOutput;
-        if (!output || output.id !== ev.response_id) break;
+        if (!output || output.id !== ev.response_id) {
+          if (this.audioEl && this.playingOutput?.id !== ev.response_id)
+            this.audioEl.muted = true;
+          break;
+        }
         this.awaitingOutput = undefined;
         this.playingOutput = output;
         if (output.lab?.responseMs === null && output.stoppedAt !== undefined)
@@ -740,6 +798,7 @@ export class RealtimeWebRtcController {
         const output = this.playingOutput;
         if (!output || output.id !== ev.response_id) break;
         this.playingOutput = undefined;
+        if (this.audioEl) this.audioEl.muted = true;
         const lab = output.lab;
         if (lab?.interruptionMs === null && output.interruptedAt !== undefined)
           lab.interruptionMs = Math.round(
@@ -876,8 +935,11 @@ export class RealtimeWebRtcController {
           this.responseRequest &&
           errObj?.event_id === this.responseRequest.eventId
         ) {
-          this.responseRequest = undefined;
+          this.clearResponseRequest();
           this.flushReadyTurn();
+        } else if (errObj?.event_id?.startsWith(RESPONSE_EVENT_PREFIX)) {
+          // The error belongs to a manual request we no longer own.
+          break;
         }
         if (errObj?.message) {
           this.callbacks.onError(`OpenAI Realtime: ${errObj.message}`);
