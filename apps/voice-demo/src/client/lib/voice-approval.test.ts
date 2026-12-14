@@ -1,13 +1,21 @@
+import { eventsBetween } from "@poppy-lab/pap-agent/api-events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationState, Proposal } from "../../shared/types.ts";
 import {
   canAutoContinue,
+  canChooseAnswer,
+  canDecideProposal,
   canSendConversationMessage,
+  hasPendingProposal,
   includePendingProposals,
   isVoiceApprovalEligible,
   proposalKey,
+  proposalRef,
   voiceDecisionProblem,
+  withVoiceProposalExpiry,
 } from "./voice-approval.ts";
+
+import { applyAgentEvent } from "./poppy-client.ts";
 
 const proposal: Proposal = {
   id: "op_hash",
@@ -35,7 +43,19 @@ const settings = {
   jevKey: "ts_byok",
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const conversation = (p: Proposal): ConversationState => ({
+  id: "conv",
+  active: true,
+  companies: [],
+  removed: [],
+  messages: [],
+  proposals: [p],
+});
 
 describe("voice proposal authorization", () => {
   it("allows only exact zero-fee demo delivery moves", () => {
@@ -220,5 +240,69 @@ describe("voice proposal authorization", () => {
         proposals: [{ ...proposal, revision: "updated" }],
       }),
     ).not.toBe(proposalKey(state));
+  });
+  it("unblocks turns when proposal.expired still carries proposed, even before the device clock reaches expiry", () => {
+    const expires = Date.parse(proposal.expiresAt);
+    const state = conversation(proposal);
+    vi.useFakeTimers({ now: expires - 1 });
+    expect(hasPendingProposal(state)).toBe(true);
+    const events = eventsBetween(state, state, {
+      since: expires - 1,
+      now: expires,
+    });
+    expect(events).toEqual([{ type: "proposal.expired", proposal }]);
+    const voice = events.reduce<ConversationState | null>(
+      (prev, event) => applyAgentEvent(prev, withVoiceProposalExpiry(event)),
+      state,
+    );
+    expect(voice?.proposals[0]?.state).toBe("expired");
+    expect(canSendConversationMessage(voice, state.id)).toBe(true);
+    expect(proposalKey(voice)).toBeUndefined();
+    expect(
+      canDecideProposal(voice, state.id, proposalRef(proposal), "approve"),
+    ).toBe(false);
+  });
+
+  it("rechecks the current revision, expiry and ended state for decisions already queued", () => {
+    const expires = Date.parse(proposal.expiresAt);
+    vi.useFakeTimers({ now: expires - 1 });
+    const initial = conversation(proposal);
+    const ref = proposalRef(proposal);
+    const answer = { approve: ref };
+    let current: ConversationState | null = initial;
+    const tap = () => canDecideProposal(current, initial.id, ref, "approve");
+    const choice = () => canChooseAnswer(current, initial.id, answer);
+    expect(tap()).toBe(true);
+    expect(choice()).toBe(true);
+    current = conversation({ ...proposal, revision: "updated" });
+    expect(tap()).toBe(false);
+    expect(choice()).toBe(false);
+    current = applyAgentEvent(initial, { type: "conversation.ended" });
+    expect(tap()).toBe(false);
+    expect(choice()).toBe(false);
+    expect(proposalKey(current)).toBeUndefined();
+    expect(canSendConversationMessage(current, initial.id)).toBe(false);
+    current = initial;
+    vi.advanceTimersByTime(1);
+    expect(tap()).toBe(false);
+    expect(choice()).toBe(false);
+    expect(proposalKey(current)).toBeUndefined();
+    expect(canSendConversationMessage(current, initial.id)).toBe(true);
+  });
+
+  it("leaves unknown outcomes retryable and settleable after the terms' deadline, except in an ended conversation", () => {
+    vi.useFakeTimers({ now: Date.parse(proposal.expiresAt) + 1 });
+    const state = conversation({ ...proposal, state: "uncertain" });
+    const ref = proposalRef(proposal);
+    expect(canSendConversationMessage(state, state.id)).toBe(true);
+    for (const decision of ["retry", "settle"] as const) {
+      expect(canDecideProposal(state, state.id, ref, decision)).toBe(true);
+      expect(
+        canDecideProposal({ ...state, active: false }, state.id, ref, decision),
+      ).toBe(false);
+    }
+    for (const decision of ["approve", "decline"] as const) {
+      expect(canDecideProposal(state, state.id, ref, decision)).toBe(false);
+    }
   });
 });
