@@ -721,6 +721,144 @@ describe("conversations (§8) in Iris", () => {
     ).resolves.toEqual({ summary: "Refunded USD 8.00." });
   });
 
+  describe("approval reply attribution", () => {
+    const op: Operation = {
+      ...operation,
+      state: "proposed",
+      request: { conversation: { endpoint, id: "cnv_1" } },
+    };
+    const id = approvalRequestId(approval);
+    const echo = said("e10", { id, role: "user", text: "Approved." });
+    const completed = said("e11", {
+      as_of_request: id,
+      text: "Refunded USD 8.00.",
+    });
+    const oldError = said("e8", {
+      text: "The previous request failed.",
+      data: { error: "previous_request" },
+    });
+    const declined = {
+      extensions: { operations: { declined: { reason: "Not performed." } } },
+    };
+    const newTerms = {
+      extensions: {
+        operations: { operation: { ...operation, revision: "2" } },
+      },
+    };
+
+    it("uses the attributed result instead of an old error before the echo or an unattributed follow-up", async () => {
+      const run = newRun();
+      const followup = said("e12", { text: "Anything else?" });
+      await expect(
+        approveInConversation(run, op, approval, async () =>
+          read([oldError, echo, completed, followup, said("e13", declined)]),
+        ),
+      ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+      expect(run.conversation).toMatchObject({
+        cursor: "e13",
+        seen: ["e8", "e10", "e11", "e12", "e13"],
+      });
+    });
+
+    it.each([
+      ["error", { data: { error: "no_pending_operation" } }],
+      ["decline", declined],
+      ["new terms", newTerms],
+      ["text", { text: "Anything else?" }],
+    ])(
+      "prefers an attributed reply on a later page to an unattributed %s after the echo",
+      async (_kind, message) => {
+        const request = vi
+          .fn()
+          .mockResolvedValueOnce(
+            read([echo, said("e12", message)], { has_more: true }),
+          )
+          .mockResolvedValueOnce(read([said("e13", completed.message)]));
+        await expect(
+          approveInConversation(newRun(), op, approval, request),
+        ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+        expect(request).toHaveBeenNthCalledWith(
+          2,
+          expect.anything(),
+          `${endpoint}/cnv_1/events?cursor=e12`,
+          "GET",
+        );
+      },
+    );
+
+    it("prefers an attributed decline to an unattributed success and new terms", async () => {
+      await expect(
+        approveInConversation(newRun(), op, approval, async () =>
+          read([
+            echo,
+            said("e11", { text: "Refunded USD 8.00." }),
+            said("e12", newTerms),
+            said("e13", { ...declined, as_of_request: id }),
+          ]),
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: "approval_declined",
+        declined: { reason: "Not performed." },
+      });
+    });
+
+    it("discards legacy messages before the echo across pages and keeps a legacy reply after it", async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(
+          read([oldError, said("e9", newTerms)], { has_more: true }),
+        )
+        .mockResolvedValueOnce(
+          read([echo, said("e11", { text: "Refunded USD 8.00." })]),
+        );
+      await expect(
+        approveInConversation(newRun(), op, approval, request),
+      ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+
+      await expect(
+        approveInConversation(newRun(), op, approval, async () =>
+          read([oldError, said("e9", declined), echo]),
+        ),
+      ).rejects.toMatchObject({ status: 503, code: undefined });
+    });
+
+    it.each(["POST", "page", "poll"] as const)(
+      "rejects a reply in the wrong conversation on %s and restores the approval thread's position",
+      async (wrongRead) => {
+        const run = newRun();
+        const before = {
+          endpoint,
+          id: "cnv_1",
+          cursor: "e5",
+          seen: ["e5"],
+          direct: { id: "cnv_d", cursor: "e7", seen: ["e7"] },
+        };
+        run.conversation = structuredClone(before);
+        const directOp = {
+          ...op,
+          request: { conversation: { endpoint, id: "cnv_d" } },
+        };
+        const request = vi.fn();
+        if (wrongRead !== "POST")
+          request.mockResolvedValueOnce(
+            read([oldError], {
+              conversation_id: "cnv_d",
+              has_more: wrongRead === "page",
+              working: wrongRead === "poll",
+            }),
+          );
+        // Even an explicitly attributed reply from the parent isn't valid here.
+        request.mockResolvedValueOnce(read([completed]));
+        await expect(
+          approveInConversation(run, directOp, approval, request),
+        ).rejects.toMatchObject({ status: 503, code: undefined });
+        expect(run.conversation).toEqual(before);
+        expect(request).toHaveBeenCalledTimes(wrongRead === "POST" ? 1 : 2);
+      },
+    );
+  });
+
   it("follows has_more pages on approval until the matching as_of_request reply arrives and updates the cursor", async () => {
     const run = newRun();
     run.conversation = { endpoint, id: "cnv_1", cursor: "e7", seen: ["e7"] };
