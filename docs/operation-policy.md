@@ -15,19 +15,23 @@ A normal removal stops with `409 approval_unsettled` if the connection already h
 
 ## Before sending an approval
 
+The [account authority index](../packages/pap-agent/src/account-operation-authority.ts) uses a row per visitor and Company origin. Keys hash the verified Company account and operation ID. It reserves an attempt by compare-and-swap before checkpointing. A pending attempt blocks another automatic send, including in another conversation. A Company refusal of either a human or agent approval, superseded agent approval, or confirmed performance blocks future automation of that action. A late proposal cannot displace confirmed performance in a run. The index does not copy terms, credentials or receipt text between conversations. It does not replace the original approval needed for Retry.
+
+The index can hold 512 actions per row and eight concurrent claims per action. At capacity it disables new automatic approvals rather than forget evidence. A crash can also leave a conservative block. A rule replacement is not a reset. Older records can supply only surviving evidence; all writers need to implement these checks. Each reported balance movement must match the amount counted against the hourly limit and currencies must agree, including nested fields.
+
 The runtime [checkpoints](../packages/pap-agent/src/approval-checkpoint.ts) the exact request and approval reference as `uncertain` under the conversation's write lease before contacting the Company. If the checkpoint cannot be verified, the runtime does not dispatch.
 
 For a first automatic approval, the checkpoint is the authorization point. Its atomic write checks the version of the standing instruction the runtime evaluated, in the same storage bucket. Removing an instruction leaves a versioned tombstone. Replacing it, even with identical terms, invalidates an in-flight decision that has not checkpointed. A later withdrawal does not revoke an approval already checkpointed.
 
 The client checks the first-send deadline immediately before each outbound approval request, including a DPoP nonce replay, after asynchronous preparation. This bounds dispatch, not arrival at the Company. An explicit retry uses the original evidence even after expiry, without borrowing authority from a new instruction or reserving the same allowance twice.
 
-For an HTTP approval the agent requires a 200 response with the expected `operation_id` and a nonblank `summary`. A supplied revision must match. An acceptance, contradictory fields or a malformed response do not produce a receipt. [Conversation approvals](conversations.md) use correlated terminal evidence instead. Closing a thread can refuse a first submission, but a refusal on Retry cannot rule out an earlier execution: the gateway retains only a bounded request history.
+For HTTP approvals the Lab requires a 200 response with a nonblank `summary` and the **performed** `operation_id`, `revision`, `approver` and `reference`. The Company snapshots terms and the result, and replays the identity that actually performed the action. The agent cannot credit a different approval for that result. Older or third-party responses without sufficient evidence remain uncertain. Upgrade Company producers before the agent. A `403 approval_declined` must match both operation ID and revision. [Conversation approvals](conversations.md) use correlated terminal evidence instead. Closing a thread can refuse a first submission but cannot disprove earlier execution on Retry.
 
 A crash between the checkpoint and dispatch can therefore leave an `uncertain` record even if nothing left the agent. A failed final save can leave the same record after the Company performed the change. Neither case permits a new approval or an ordinary decline. A standing instruction's hourly reservation stays counted while its checkpoint may still be retryable. A refusal can return that place after a confirmed save replaces the checkpoint; ambiguous writes can conservatively keep the place until it ages out.
 
 ## What clients receive
 
-An error's optional `operationState` describes what the handler observed. It is not a receipt or proof that the result was saved. Read the conversation again before offering recovery, honor `Retry-After`, and never repeat a write just because its response was lost.
+`dispatchState: "not_dispatched"` on a save failure means **this request** stopped before approval transport. It says nothing about prior attempts or whether storage committed a checkpoint. Only a fresh read of the exact `proposed` revision can restore manual control. An error's optional `operationState` describes what the handler observed. It is not a receipt or proof that the result was saved. Read the conversation again before offering recovery, honor `Retry-After`, and never repeat a write just because its response was lost.
 
 `Proposal.changedAt?: number` is the server's stored operation change time in
 Unix milliseconds. It appears in a conversation snapshot and in proposal event

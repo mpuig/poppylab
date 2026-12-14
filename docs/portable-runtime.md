@@ -191,6 +191,10 @@ The same Next.js app runs with `next dev`/`next start` on Node and on Cloudflare
 
 ### Conversation storage and conflicts
 
+Node snapshot and restore apply the same archive transition as a live read when an active run expires. Read-only evidence survives until the original retention deadline, without credentials or replayable requests. The snapshot also persists the `operation-authority:` rows described in [operation policy](operation-policy.md). An older writer that drops those rows cannot safely share this store.
+
+A read that exhausts its conflict retries returns `409 conversation_read_conflict`. Retry the read, not the operation. Only authoritative absence warrants retiring a missing conversation. Targeted API v1 account actions must not fall back to a new conversation if the named one disappears between lookup and lock acquisition.
+
 The [run size limits](../packages/pap-agent/src/run-size.ts) apply to UTF-8 JSON before sealing. They leave space for encryption and base64 encoding in a Worker's 2 MB row.
 
 | Resource                    | Limit           | When full                                                                                                                   |

@@ -100,6 +100,10 @@ complete restore without reconstructing history from chat replies.
 
 ## Proposals and ordered SSE (Voice)
 
+A slot can be created and withdrawn entirely during a mutation. Its withdrawal still outranks a late HTTP overlay. Voice validates the stream base and each delta before publication. A malformed delta or 15 seconds without activity forces a fresh subscription; keepalive comments count as activity. An archived snapshot never restarts audio. The sequential Jev controller also bounds the wait for cancellation acknowledgement to five seconds and isolates late events from newer speech.
+
+On failed writes, reload rather than replay. A Company success hint followed by an authoritative `uncertain` record permits explicit local settlement only. It never authorizes Retry. A save error alone cannot reopen a decision: require `dispatchState: "not_dispatched"` and a fresh exact `proposed` record before allowing another manual decision. The SDK's `decisionRecoveryState` describes the required state; the channel verifies scope, revision, eligibility and cooldown.
+
 Require a valid `state` for the requested conversation at the start of every subscription. A failed or mismatched opening snapshot invalidates that stream, including subsequent messages without their own conversation ID. Reconnect rather than applying them to the previous base. A missing or gone conversation (`404` or `410`) retires the conversation and its audio, not the account session.
 
 Keep a `ProposalReconciler<P>` for one conversation scope; discard it when the
