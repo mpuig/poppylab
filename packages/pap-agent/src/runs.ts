@@ -18,6 +18,8 @@ import {
   newConnection,
   originOf,
 } from "./connections";
+import { needsReconciliation } from "./operation-policy";
+import { normalizeOperations } from "./operation-store";
 import { memoryBackend, storage as backend, type Backend } from "./run-backend";
 import { planOperationMerge } from "./run-operation-merge";
 import { DEMO_KEY, kept, readRun } from "./run-record";
@@ -101,12 +103,17 @@ const locked = (run: Run, now = Date.now()) =>
   run.busy && (run.busyUntil ?? 0) > now;
 const startOf = (run: Run) => run.created ?? run.expires - RUN_MS;
 /**
- * Nothing said, or nothing of it left: a sign-in or a sign-out can take
- * back everything the conversation showed.
+ * Nothing said or left to show, apart from ordinary proposals. A sign-in
+ * or sign-out can take back the words without resolving an approval.
  */
 const wordless = (run: Run) =>
-  !run.title && !run.history.length && !run.transcript?.length;
-/** Nothing said, no account, no sign-in under way at any Company. */
+  !run.title &&
+  !run.history.length &&
+  !run.transcript?.length &&
+  ![...run.connections, ...(run.former ?? [])].some((company) =>
+    Object.values(company.operations ?? {}).some(needsReconciliation),
+  );
+/** Nothing said or unresolved, no account or sign-in under way at any Company. */
 const untouched = (run: Run) =>
   wordless(run) && !run.connections.some((c) => c.accountToken || c.auth);
 
@@ -434,6 +441,9 @@ export async function releaseRun(visitor: string, held: Held) {
           : owns
             ? planOperationMerge(run, stored, held.baseline)
             : planOperationMerge(stored, run, held.baseline);
+      if (!merge)
+        for (const connection of run.connections)
+          normalizeOperations(connection);
       if (
         merge?.kind === "too_large" ||
         (!merge && bytesOf(run) > RUN_LIMITS.bytes)

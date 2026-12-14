@@ -997,3 +997,47 @@ it("releases a microphone that resolves after Realtime voice has been stopped", 
     vi.unstubAllGlobals();
   }
 });
+
+it("cancels startup and releases the microphone even if the SDP fetch ignores abort", async () => {
+  const h = startupHarness();
+  const stalled = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/api/realtime/session"
+      ? Promise.resolve(Response.json({ token: "fixture" }))
+      : stalled(),
+  );
+  const result = h.controller.start().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(stalled).toHaveBeenCalledOnce());
+  h.controller.stop();
+  expect(await result).toMatchObject({ name: "AbortError" });
+  expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+  expect(h.peers[0]?.close).toHaveBeenCalledOnce();
+}, 500);
+
+it("times out across the whole startup and stops a late microphone stream", async () => {
+  const h = startupHarness();
+  const deadline = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(deadline.signal);
+  const lateTrack = { enabled: true, stop: vi.fn() };
+  let resolveStream!: (stream: { getTracks(): (typeof lateTrack)[] }) => void;
+  const getUserMedia = vi.fn(
+    () =>
+      new Promise((resolve: typeof resolveStream) => {
+        resolveStream = resolve;
+      }),
+  );
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  const result = h.controller.start().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+  expect(timeout).toHaveBeenCalledExactlyOnceWith(20_000);
+  deadline.abort(new DOMException("Startup limit reached", "TimeoutError"));
+  expect(await result).toMatchObject({ name: "TimeoutError" });
+  resolveStream({ getTracks: () => [lateTrack] });
+  await vi.waitFor(() => expect(lateTrack.stop).toHaveBeenCalledOnce());
+  expect(h.peers).toHaveLength(0);
+  await expect(h.controller.start()).rejects.toMatchObject({
+    name: "TimeoutError",
+  });
+});

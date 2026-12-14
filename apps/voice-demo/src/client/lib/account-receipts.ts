@@ -44,10 +44,24 @@ function unionReceipts(...lists: ActionReceipt[][]): ActionReceipt[] {
   const byId = new Map<string, ActionReceipt>();
   for (const list of lists) {
     for (const receipt of list) {
-      if (!byId.has(receipt.id)) byId.set(receipt.id, receipt);
+      const known = byId.get(receipt.id);
+      if (!known) byId.set(receipt.id, receipt);
+      else if (
+        !Number.isFinite(known.changedAt) &&
+        receipt.changedAt !== undefined &&
+        Number.isFinite(receipt.changedAt)
+      )
+        byId.set(receipt.id, { ...known, changedAt: receipt.changedAt });
     }
   }
-  return [...byId.values()].sort((a, b) => b.recordedAt - a.recordedAt);
+  return [...byId.values()].sort((a, b) => {
+    const aTime = Number.isFinite(a.changedAt) ? a.changedAt : undefined;
+    const bTime = Number.isFinite(b.changedAt) ? b.changedAt : undefined;
+    if (aTime !== undefined && bTime !== undefined) return bTime - aTime;
+    if (aTime !== undefined) return -1;
+    if (bTime !== undefined) return 1;
+    return b.recordedAt - a.recordedAt;
+  });
 }
 
 function reuseReceipts(
@@ -66,17 +80,27 @@ export function recordAccountReceipts(
   const stored = readAccountReceipts(storage, key);
   // Trust the persisted copy of a known receipt, including its original time.
   const known = unionReceipts(stored ?? [], previous);
-  const seen = new Set(known.map((receipt) => receipt.id));
+  const seen = new Map(known.map((receipt) => [receipt.id, receipt]));
   const added: ActionReceipt[] = [];
   for (const p of conversation.proposals) {
-    if (p.state !== "succeeded") continue;
+    if (p.state !== "succeeded" || p.informational) continue;
     const id = `${p.company.origin}::${p.id}::${p.revision}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
+    const prior = seen.get(id);
+    const changedAt =
+      p.changedAt !== undefined &&
+      Number.isFinite(p.changedAt) &&
+      Number.isFinite(new Date(p.changedAt).getTime())
+        ? p.changedAt
+        : undefined;
+    if (prior) {
+      if (!Number.isFinite(prior.changedAt) && changedAt !== undefined)
+        seen.set(id, { ...prior, changedAt });
+      continue;
+    }
     const reference =
       p.approvedBy?.reference ??
       p.result?.match(/\b(NW[A-Z0-9]{4}|[A-Z]{2,4}-\d{3,})\b/)?.[1];
-    added.unshift({
+    const receipt: ActionReceipt = {
       id,
       conversationId: conversation.id,
       company: p.company,
@@ -88,10 +112,13 @@ export function recordAccountReceipts(
       ...(reference ? { reference } : {}),
       ...(p.approvedBy?.approver ? { approver: p.approvedBy.approver } : {}),
       terms: p.terms,
+      ...(changedAt !== undefined ? { changedAt } : {}),
       recordedAt: Date.now(),
-    });
+    };
+    seen.set(id, receipt);
+    added.unshift(receipt);
   }
-  const next = unionReceipts(added, known).slice(0, RECEIPT_LIMIT);
+  const next = unionReceipts(added, [...seen.values()]).slice(0, RECEIPT_LIMIT);
   // If storage could not be read, do not overwrite data we could not merge.
   if (
     stored !== undefined &&
@@ -132,7 +159,12 @@ export class AccountReceiptSession {
   }
 
   async record(conversation: ConversationState): Promise<void> {
-    if (!conversation.proposals.some((p) => p.state === "succeeded")) return;
+    if (
+      !conversation.proposals.some(
+        (p) => p.state === "succeeded" && !p.informational,
+      )
+    )
+      return;
     let started = false;
     const write = () => {
       started = true;

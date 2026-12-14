@@ -195,6 +195,7 @@ describe("PoppyExternalClient.refreshTokens", () => {
         code: "session_changed",
       });
 
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       const replacement = tokens("new");
       client.setTokens(replacement);
       const newRefresh = client.refreshTokens();
@@ -208,7 +209,7 @@ describe("PoppyExternalClient.refreshTokens", () => {
       expect(onTokens).toHaveBeenCalledTimes(2);
 
       const sameFlight = client.refreshTokens();
-      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
       const refreshed = { ...replacement, refreshToken: "rotated" };
       newResponse.resolve(Response.json(refreshed));
       await expect(newRefresh).resolves.toEqual(refreshed);
@@ -745,4 +746,104 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
     expect(stream.cancel).toHaveBeenCalledOnce();
     expect(onEvent).not.toHaveBeenCalled();
   });
+});
+
+it("logs out both tabs before a refresh holding the web lock settles", async () => {
+  const initial = expiredAccess();
+  const { tab, saved } = sharedSessionFixture(initial);
+  const pending = deferredResponse();
+  const refresh = vi.fn(() => pending.promise);
+  vi.stubGlobal("fetch", (url: string) =>
+    url.endsWith("/refresh") ? refresh() : Response.json(account),
+  );
+  const a = tab();
+  const b = tab();
+  const restores = Promise.allSettled([
+    a.restoreSession(initial),
+    b.restoreSession(initial),
+  ]);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const logout = a.signOut();
+  try {
+    expect(saved()).toBeNull();
+    b.syncSharedSession();
+    expect(b.getTokens()).toBeNull();
+  } finally {
+    pending.resolve(Response.json(rotated()));
+    await restores;
+    await logout;
+  }
+  expect(saved()).toBeNull();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it("commits a final turn frame without waiting for SSE EOF or repeating the POST", async () => {
+  const result = { state: state(), messages: [] };
+  const cancel = vi.fn();
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `data: ${JSON.stringify({ type: "turn", result })}\n\n`,
+          ),
+        );
+      },
+      cancel,
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+  const fetch = vi.fn(async () => response);
+  vi.stubGlobal("fetch", fetch);
+  const client = new PoppyExternalClient(target);
+  client.setTokens(tokens("live"));
+  const onEvent = vi.fn();
+  await expect(
+    client.sendMessageStream("conv", { text: "Read" }, onEvent),
+  ).resolves.toEqual(result);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(onEvent).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+}, 500);
+
+it("bounds best-effort revocation and refuses to restore a late write of the logged-out identity", async () => {
+  const initial = tokens("shared");
+  const { tab, saved, storage } = sharedSessionFixture(initial);
+  const deadline = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(deadline.signal);
+  const revoke = vi.fn<
+    (signal: AbortSignal | null | undefined) => Promise<Response>
+  >(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    url.endsWith("/sign-out") ? revoke(init.signal) : Response.json(account),
+  );
+  try {
+    const client = tab();
+    await client.restoreSession(initial);
+    const logout = client.signOut();
+    await vi.waitFor(() =>
+      expect(revoke).toHaveBeenCalledExactlyOnceWith(deadline.signal),
+    );
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
+    // Simulate an older writer that passed its storage guard before logout.
+    storage
+      .local()
+      .setItem(
+        VOICE_SESSION_STORAGE_KEY,
+        JSON.stringify({ target, tokens: rotated() }),
+      );
+    expect(saved()).toBeNull();
+    await expect(tab().restoreSession(rotated())).rejects.toMatchObject({
+      code: "not_signed_in",
+    });
+    deadline.abort(
+      new DOMException("Revocation limit reached", "TimeoutError"),
+    );
+    await logout;
+    expect(client.getTokens()).toBeNull();
+  } finally {
+    timeout.mockRestore();
+  }
 });

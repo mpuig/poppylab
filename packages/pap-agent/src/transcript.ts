@@ -21,6 +21,11 @@ import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { outcomeHistoryTurn } from "./operation-disclosure";
 import {
+  formerEvidence,
+  loseOperationContext,
+  needsReconciliation,
+} from "./operation-policy";
+import {
   keepUncertainOperations,
   operationAccounts,
   retireAction,
@@ -629,13 +634,15 @@ function withdrawProposals(run: Run, connection: Connection) {
     if (other === connection || !other.operationAccounts) continue;
     let waited = 0;
     let ended = 0;
+    let masked = false;
     for (const id of Object.keys(other.operationAccounts)) {
       if (!operationAccounts(other, id).includes(origin)) continue;
       const op = other.operations?.[id];
-      if (op?.state === "uncertain") {
+      if (needsReconciliation(op)) {
         // Keep the exact approval for reconciliation, not permission to
         // describe its terms or eventual Company result to a model.
-        op.accountWords = "withheld";
+        loseOperationContext(op);
+        masked = true;
         continue;
       }
       if (op) {
@@ -648,8 +655,8 @@ function withdrawProposals(run: Run, connection: Connection) {
     }
     if (!Object.keys(other.operationAccounts).length)
       delete other.operationAccounts;
+    withdrew ||= masked || !!waited || !!ended;
     if (!waited && !ended) continue;
-    withdrew = true;
     show(run, other, [], {
       role: "assistant",
       content: withdrawnNote(
@@ -784,13 +791,10 @@ export function forgetCompany(run: Run, connection: Connection) {
 export function removeConnection(run: Run, connection: Connection) {
   const place = run.connections.indexOf(connection);
   if (place < 0) return;
-  const unknown = Object.entries(connection.operations ?? {})
-    .filter(([, op]) => op.state === "uncertain")
-    .map(([id, op]) => {
-      const rest = { ...op };
-      delete rest.request;
-      return [id, rest] as const;
-    });
+  const unknown = Object.entries(connection.operations ?? {}).flatMap(
+    ([id, op]) =>
+      needsReconciliation(op) ? [[id, formerEvidence(op)] as const] : [],
+  );
   backToPublic(run, connection);
   run.connections.splice(place, 1);
   noteFormer(run, {
@@ -830,7 +834,7 @@ export function forgetLostAccount(
   const withdrew = backToPublic(run, connection);
   return {
     history: shownTranscript(run),
-    operations: shownOperations(connection.operations),
+    operations: shownOperations(connection, run),
     withdrew,
   };
 }

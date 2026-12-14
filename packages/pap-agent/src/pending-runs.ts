@@ -6,6 +6,7 @@ import { RESUME_MS, signInAnswer } from "./chat-questions";
 import { companyRef, originOf } from "./connections";
 import { languageOf } from "./language";
 import { pendingItems, type OpenAsk, type PendingItem } from "./pending";
+import { shownOperations } from "./shown-operation";
 import { storedConversations } from "./runs";
 import type { Run } from "./runtime";
 
@@ -59,7 +60,7 @@ export function pendingOf(
     id,
     run.connections.map((c) => ({
       company: companyRef(run, originOf(c)),
-      operations: Object.values(c.operations ?? {}),
+      operations: shownOperations(c, run),
       ...(c.auth ? { signingIn: c.auth.expires } : {}),
       signedIn: !!c.accountToken && !c.accountUnavailable,
       ...(c.accountToken && c.accountUnavailable ? { accessLost: true } : {}),

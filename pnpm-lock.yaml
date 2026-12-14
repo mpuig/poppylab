@@ -243,6 +243,9 @@ importers:
       '@poppy-lab/pap-agent':
         specifier: workspace:*
         version: link:../../packages/pap-agent
+      '@poppy-lab/pap-channel':
+        specifier: workspace:*
+        version: link:../../packages/pap-channel
       '@poppy-lab/pap-client':
         specifier: workspace:*
         version: link:../../packages/pap-client
@@ -304,6 +307,9 @@ importers:
       '@poppy-lab/pap-agent':
         specifier: workspace:*
         version: link:../../packages/pap-agent
+      '@poppy-lab/pap-channel':
+        specifier: workspace:*
+        version: link:../../packages/pap-channel
       '@simplewebauthn/browser':
         specifier: 14.0.0
         version: 14.0.0
@@ -391,6 +397,15 @@ importers:
       '@types/node':
         specifier: ^24.19.4
         version: 24.19.4
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@24.19.4)(vite@8.3.4(@types/node@24.19.4)(esbuild@0.28.2)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/pap-channel:
+    devDependencies:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3

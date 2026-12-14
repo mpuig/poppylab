@@ -10,7 +10,16 @@ function offeredSignInContinuation(state: ConversationState | null):
   const message = state?.messages.at(-1);
   const answer = message?.goOn;
   // Only the agent's explicit read-resume instruction, never an offered choice.
-  if (message?.from !== "agent" || !answer || !("resume" in answer)) return;
+  if (
+    message?.from !== "agent" ||
+    !answer ||
+    !("resume" in answer) ||
+    !message.choices?.some(
+      ({ answer: choice }) =>
+        "resume" in choice && choice.resume === answer.resume,
+    )
+  )
+    return;
   return {
     answer,
     key: JSON.stringify([

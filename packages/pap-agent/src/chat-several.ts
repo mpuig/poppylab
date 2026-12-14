@@ -357,7 +357,7 @@ function severalAnswer(
       mode: turn.provider,
       from,
       ...(scope.did.before ? { before: scope.did.before } : {}),
-      ...turnState(at),
+      ...turnState(at, conversation),
       company: parts.flatMap((part) =>
         part.shown.map((entry) => ({ ...entry, from: part.ref })),
       ),

@@ -23,8 +23,10 @@ import type { Copy } from "../lib/i18n.ts";
 import { ProposalCard } from "./ProposalCard.tsx";
 import {
   canChooseAnswer,
+  canDecideProposal,
   findProposal,
   proposalStateAt,
+  proposalRef,
 } from "../lib/voice-approval.ts";
 
 const revisionKey = (p: Proposal) =>
@@ -178,6 +180,15 @@ export function TranscriptFeed({
 
   const proposals = conversation?.proposals ?? [];
   const active = conversation?.active ?? false;
+  const canAct = (p: Proposal) =>
+    !!conversation &&
+    canDecideProposal(
+      conversation,
+      conversation.id,
+      proposalRef(p),
+      p.state === "uncertain" ? "settle" : "approve",
+      now,
+    );
 
   // Track which exact revisions were rendered inline with a message.
   const shownProposalKeys = new Set<string>();
@@ -284,7 +295,7 @@ export function TranscriptFeed({
                 key={revisionKey(proposal)}
                 proposal={proposal}
                 state={proposalStateAt(proposal, now)}
-                active={active}
+                active={canAct(proposal)}
                 copy={copy}
                 busy={busy}
                 onDecide={onDecideProposal}
@@ -323,7 +334,7 @@ export function TranscriptFeed({
             key={`orphan-${revisionKey(proposal)}`}
             proposal={proposal}
             state={proposalStateAt(proposal, now)}
-            active={active}
+            active={canAct(proposal)}
             copy={copy}
             busy={busy}
             onDecide={onDecideProposal}

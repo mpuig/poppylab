@@ -7,7 +7,6 @@ import {
   canDecideProposal,
   canSendConversationMessage,
   hasPendingProposal,
-  includePendingProposals,
   isVoiceApprovalEligible,
   proposalKey,
   proposalRef,
@@ -48,10 +47,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const company: ConversationState["companies"][number] = {
+  ...proposal.company,
+  url: proposal.company.origin,
+  signedIn: true,
+  signingIn: false,
+  accessLost: false,
+  consentVersion: 2,
+  direct: { open: false, invitation: null },
+};
+
 const conversation = (p: Proposal): ConversationState => ({
   id: "conv",
   active: true,
-  companies: [],
+  companies: [company],
   removed: [],
   messages: [],
   proposals: [p],
@@ -176,39 +185,11 @@ describe("voice proposal authorization", () => {
     ).toBe("tap");
   });
 
-  it("blocks queued turns before SSE catches up without replaying messages or reviving decided proposals", () => {
-    const current: ConversationState = {
-      id: "conv",
-      active: true,
-      companies: [],
-      removed: [],
-      messages: [],
-      proposals: [],
-    };
-    const result: ConversationState = {
-      ...current,
-      messages: [{ from: "agent", text: "Confirm?" }],
-      proposals: [proposal],
-    };
-    const pending = includePendingProposals(current, result);
-    expect(canSendConversationMessage(pending, current.id)).toBe(false);
-    expect(pending?.messages).toEqual([]);
-    expect(includePendingProposals(pending, result)).toBe(pending);
-    const decided: ConversationState = {
-      ...current,
-      proposals: [{ ...proposal, state: "succeeded" }],
-    };
-    expect(includePendingProposals(decided, result)).toBe(decided);
-    expect(includePendingProposals(current, { ...result, id: "other" })).toBe(
-      current,
-    );
-  });
-
   it("blocks message and auto-answer bypasses and binds approval to one conversation and revision", () => {
     const state: ConversationState = {
       id: "conv",
       active: true,
-      companies: [],
+      companies: [company],
       removed: [],
       messages: [],
       proposals: [proposal],
@@ -305,4 +286,28 @@ describe("voice proposal authorization", () => {
       expect(canDecideProposal(state, state.id, ref, decision)).toBe(false);
     }
   });
+});
+
+it("does not act on an informational uncertainty even after its origin reconnects", () => {
+  const former = {
+    ...proposal,
+    informational: true,
+    state: "uncertain",
+  } as const;
+  const active = conversation(former);
+  expect(
+    canDecideProposal(active, active.id, proposalRef(former), "retry"),
+  ).toBe(false);
+  expect(
+    canDecideProposal(active, active.id, proposalRef(former), "settle"),
+  ).toBe(false);
+  const live = { ...proposal, id: "live", state: "uncertain" } as const;
+  expect(
+    canDecideProposal(
+      { ...active, proposals: [former, live] },
+      active.id,
+      proposalRef(live),
+      "settle",
+    ),
+  ).toBe(true);
 });

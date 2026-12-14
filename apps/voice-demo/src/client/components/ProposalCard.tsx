@@ -98,6 +98,9 @@ export function ProposalCard({
       )}
 
       {proposal.result && <p className="proposal-result">{proposal.result}</p>}
+      {proposal.informational && state === "uncertain" && (
+        <p className="proposal-result">{copy.checkCompanyOutcome}</p>
+      )}
 
       {active && state === "proposed" && (
         <>

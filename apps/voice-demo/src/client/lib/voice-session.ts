@@ -2,6 +2,7 @@ import type { ServerConfig, SessionTokens } from "../../shared/types.ts";
 
 export const SETTINGS_STORAGE_KEY = "poppy_voice_settings_v1";
 export const VOICE_SESSION_STORAGE_KEY = "poppy_voice_tokens_v2";
+export const VOICE_LOGOUT_STORAGE_KEY = "poppy_voice_logged_out_v2";
 const LEGACY_TOKENS_KEY = "poppy_voice_tokens_v1";
 
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -51,15 +52,69 @@ export function sameVoiceSession(
   return a.target === b.target && a.tokens.session === b.tokens.session;
 }
 
+function sessionBinding(target: string, tokens: SessionTokens): string {
+  return JSON.stringify([target, tokens.session]);
+}
+
+export function voiceSessionWasForgotten(
+  storage: VoiceSessionStorage,
+  target: string,
+  tokens: SessionTokens,
+): boolean {
+  try {
+    return (
+      storage.local().getItem(VOICE_LOGOUT_STORAGE_KEY) ===
+      sessionBinding(target, tokens)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function forgetVoiceSession(
+  storage: VoiceSessionStorage,
+  expected: StoredVoiceSession,
+): void {
+  const saved = readVoiceSession(storage);
+  if (!saved || !sameVoiceSession(saved, expected)) return;
+  // Logout bypasses the refresh lock. Keep the revoked identity (not its
+  // credentials) so even a competing rotation cannot restore it on reload.
+  // Replacing the shared binding with another login still requires the lock.
+  try {
+    storage
+      .local()
+      .setItem(
+        VOICE_LOGOUT_STORAGE_KEY,
+        sessionBinding(expected.target, expected.tokens),
+      );
+  } catch {
+    // Best effort if the browser denies writes.
+  }
+  try {
+    const raw = storage.local().getItem(VOICE_SESSION_STORAGE_KEY);
+    const latest = raw ? (JSON.parse(raw) as StoredVoiceSession) : null;
+    if (latest && sameVoiceSession(latest, expected))
+      discard(storage.local, VOICE_SESSION_STORAGE_KEY);
+  } catch {
+    // The logout marker still prevents restoration when storage is readable.
+  }
+}
+
 export function saveVoiceSession(
   storage: VoiceSessionStorage,
   target: string,
   tokens: SessionTokens,
 ): boolean {
   try {
-    storage
-      .local()
-      .setItem(VOICE_SESSION_STORAGE_KEY, JSON.stringify({ target, tokens }));
+    const local = storage.local();
+    if (
+      local.getItem(VOICE_LOGOUT_STORAGE_KEY) === sessionBinding(target, tokens)
+    )
+      return false;
+    local.setItem(
+      VOICE_SESSION_STORAGE_KEY,
+      JSON.stringify({ target, tokens }),
+    );
     return true;
   } catch {
     return false;
@@ -98,8 +153,11 @@ export function readVoiceSession(
   storage: VoiceSessionStorage,
 ): StoredVoiceSession | null | undefined {
   let raw: string | null;
+  let logout: string | null;
   try {
-    raw = storage.local().getItem(VOICE_SESSION_STORAGE_KEY);
+    const local = storage.local();
+    raw = local.getItem(VOICE_SESSION_STORAGE_KEY);
+    logout = local.getItem(VOICE_LOGOUT_STORAGE_KEY);
   } catch {
     return undefined;
   }
@@ -107,7 +165,11 @@ export function readVoiceSession(
     const saved = raw
       ? (JSON.parse(raw) as Partial<StoredVoiceSession> | null)
       : null;
-    if (typeof saved?.target === "string" && isSessionTokens(saved.tokens))
+    if (
+      typeof saved?.target === "string" &&
+      isSessionTokens(saved.tokens) &&
+      logout !== sessionBinding(saved.target, saved.tokens)
+    )
       return { target: saved.target, tokens: saved.tokens };
   } catch {
     // An invalid record is not a restorable session.
