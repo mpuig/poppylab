@@ -1,6 +1,6 @@
 import { randomId } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
-import { runModel } from "@poppy-lab/llm-adapters/server";
+import { runModel } from "./observed-model";
 import { agentName } from "./agent";
 import { accountNote } from "./account-permissions";
 import { forgetNeed } from "./account-needs";

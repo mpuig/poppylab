@@ -52,6 +52,7 @@ import { say } from "./lines";
 import { recordOutcome, settleQuestion, shownTranscript } from "./transcript";
 import { RunNotSaved } from "./run-size";
 import { checkpointApproval } from "./runs";
+import { observe } from "./observe";
 import { json } from "./web";
 
 /**
@@ -517,7 +518,8 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
       prepared.authorityClaim = attempt.claim;
       if (automatic) fence = await accountOperationGuard(attempt);
     }
-    if (reservation === "blocked" || (automatic && !fence))
+    if (reservation === "blocked" || (automatic && !fence)) {
+      observe("operation.blocked");
       return json(
         {
           code: automatic ? "not_covered" : "approval_unsettled",
@@ -528,6 +530,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
         },
         { status: 409, headers: { "Cache-Control": "no-store" } },
       );
+    }
   } else if (automatic) throw new RunNotSaved("conflict");
   const checkpointVersion = await checkpointApproval(
     dispatch.visitor,
@@ -553,6 +556,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
       },
       { status: 409, headers: { "Cache-Control": "no-store" } },
     );
+  if (checkpointVersion !== undefined) observe("operation.checkpoint");
   const reconcileOnSave = (
     automaticOutcome: "release" | "close" | "performed",
     refund: boolean,
@@ -611,6 +615,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     );
   };
   dispatch.dispatchState = "attempted";
+  if (body.action === "retry") observe("operation.retry");
   request.operationRequested = op;
   let completedSummary: string;
   try {
@@ -933,6 +938,15 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
       refundOnSave();
     }
     throw error;
+  } finally {
+    // A retry can leave the old uncertainty untouched (e.g. a closed thread).
+    // Classify once at the end of the attempt, not just on state transitions.
+    if (body.action === "retry") {
+      if (op.state === "uncertain") observe("operation.retry_unresolved");
+      else if (op.state === "succeeded") observe("operation.retry_confirmed");
+      else if (op.state === "superseded") observe("operation.retry_superseded");
+      else observe("operation.retry_refused");
+    } else if (op.state === "uncertain") observe("operation.uncertain");
   }
   recordOutcome(
     run,

@@ -1,6 +1,7 @@
 import { beginRoutedTask, dropWaitingRequest } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { askModel } from "@poppy-lab/llm-adapters/server";
+import { askModel } from "./observed-model";
+import { observe, hasAnswerText } from "./observe";
 import { consentFor, forgetNeed, needOfError } from "./account-needs";
 import {
   answerStream,
@@ -172,9 +173,27 @@ export async function chatTurn(
   input: ChatInput,
   caller: Caller,
 ): Promise<ChatTurn> {
+  const startTime = performance.now();
   const started: Outcome = {};
-  const answer = await reply(input, caller, started);
+  let answer: Reply;
+  try {
+    answer = await reply(input, caller, started);
+  } catch (error) {
+    observe("turn.error", startTime);
+    throw error;
+  }
   const failed = started.unsaved;
+  const status = failed?.status ?? answer.status;
+  observe(
+    status >= 500
+      ? "turn.error"
+      : status >= 400
+        ? "turn.refused"
+        : "turn.success",
+    startTime,
+  );
+  if (!input.stream && status < 400 && hasAnswerText(answer.body))
+    observe("first_text.final", startTime);
   // What Iris remembers of the earlier part, for the Inspector to show.
   const remembered =
     started.summary !== undefined &&

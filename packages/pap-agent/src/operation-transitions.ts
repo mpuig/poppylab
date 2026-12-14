@@ -1,5 +1,6 @@
 import { accountWordsWithheld } from "./operation-store";
 import type { Operation } from "./run-types";
+import { observe } from "./observe";
 
 type Approver = NonNullable<Operation["approvedBy"]>["approver"];
 
@@ -124,6 +125,11 @@ export function transitionOperation(
       op.result = { summary: event.summary };
       break;
     case "settled":
+      observe(
+        event.outcome === "done"
+          ? "operation.settled_done"
+          : "operation.settled_not_done",
+      );
       op.userSaid = { outcome: event.outcome, at: now };
       op.changed = now;
       if (event.outcome === "done")

@@ -12,7 +12,7 @@
  * The answer is Iris's own, from no Company, kept with the accounts whose
  * words the turns it was sent could hold, as any model turn's.
  */
-import { runModel } from "@poppy-lab/llm-adapters/server";
+import { runModel } from "./observed-model";
 import { agentName } from "./agent";
 import { amountCheck } from "./amount-check";
 import { calculateTool } from "./calculate-tool";

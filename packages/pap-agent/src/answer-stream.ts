@@ -11,6 +11,7 @@
  * source holds as written comes without its marks (`quotes.ts`).
  */
 import { opaqueId } from "./account-store";
+import { hasAnswerText, requestObserver } from "./observe";
 import { sentenceSplitter, sentencesOf } from "./sentences";
 import type { Language } from "./language";
 import { spokenText } from "./spoken";
@@ -198,6 +199,9 @@ export async function turnEvents(
     send: (event: Event) => void,
   ) => Promise<{ last: Event; instead?: (() => Response) | undefined }>,
 ): Promise<Response> {
+  const observe = requestObserver();
+  const started = performance.now();
+  let measured = false;
   const queued: Event[] = [];
   let write: ((event: Event) => void) | undefined;
   let begin!: () => void;
@@ -211,7 +215,16 @@ export async function turnEvents(
   };
   const ended = run(send);
   const first = await Promise.race([begun, ended]);
-  if (first?.instead && !queued.length) return first.instead();
+  if (first?.instead && !queued.length) {
+    // A non-streaming Playground answer may use the JSON response instead.
+    if (
+      first.last.type === "answer" &&
+      "body" in first.last &&
+      hasAnswerText(first.last.body)
+    )
+      observe("first_text.final", started);
+    return first.instead();
+  }
   const encoder = new TextEncoder();
   let gone = false;
   const body = new ReadableStream<Uint8Array>({
@@ -224,6 +237,14 @@ export async function turnEvents(
               `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
             ),
           );
+          if (
+            !measured &&
+            event.type === "message.delta" &&
+            hasAnswerText(event)
+          ) {
+            measured = true;
+            observe("first_text.delta", started);
+          }
         } catch {
           gone = true;
         }
@@ -246,6 +267,7 @@ export async function turnEvents(
       }
     },
     cancel() {
+      observe("stream.cancelled");
       gone = true;
     },
   });

@@ -183,6 +183,12 @@ export async function startServers({ playgroundOnly = false } = {}): Promise<
           // Over any of a developer's .env.local, which next dev still reads.
           AGENT_PUBLIC_ORIGIN: PLAYGROUND,
           POPPY_PUBLIC: "false",
+          // Never send scripted conversations to a developer's Jev account.
+          TYPESAFE_API_KEY: "",
+          POPPY_CONVERSATION_METRICS:
+            process.env.POPPY_CONVERSATION_METRICS === "true"
+              ? "true"
+              : "false",
           OPENAI_API_KEY: "scripted-model-no-key",
           OPENAI_BASE_URL: `http://127.0.0.1:${MODEL_PORT}/v1`,
           OPENAI_MODEL: "scripted",

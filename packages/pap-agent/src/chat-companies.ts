@@ -1,4 +1,4 @@
-import { askModel } from "@poppy-lab/llm-adapters/server";
+import { askModel } from "./observed-model";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
 import { severalTurn } from "./chat-several";

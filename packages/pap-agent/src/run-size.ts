@@ -1,4 +1,5 @@
 import type { OperationState } from "./run-types";
+import { observe } from "./observe";
 
 /**
  * How large a stored conversation may be. A run is sealed into one stored
@@ -40,12 +41,20 @@ export class RunNotSaved extends Error {
   constructor(public reason: "too_large" | "failed" | "conflict") {
     super(`Conversation not saved (${reason})`);
     this.name = "RunNotSaved";
+    observe(
+      reason === "conflict"
+        ? "storage.save_conflict"
+        : reason === "failed"
+          ? "storage.failed"
+          : "storage.too_large",
+    );
   }
 }
 
 /** What a request is answered when its conversation couldn't be stored. */
 export function notSaved(error: unknown, operationState?: OperationState) {
   const sent = operationState === "succeeded" || operationState === "uncertain";
+  if (sent) observe("operation.outcome_unsaved");
   const approvalWarning =
     "The approval may already have been performed. Reload and check its outcome before trying again. Don't ask for a new proposal.";
   if (error instanceof RunNotSaved) {

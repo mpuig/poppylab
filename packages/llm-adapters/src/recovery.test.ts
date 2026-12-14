@@ -377,10 +377,15 @@ for (const backend of backends)
         balance: "USD 17.35",
         source: "balance_check_marker",
       });
+      const metrics: string[] = [];
       const { text } = await run(
         [{ role: "user", content: "Balance?" }],
         { balances },
         {
+          onMetric: (name) => {
+            metrics.push(name);
+            throw new Error("Broken exporter");
+          },
           recheck: () => ({
             instruction: "Verify the amount from the result.",
             tools: [],
@@ -390,6 +395,11 @@ for (const backend of backends)
       expect(text).toBe("It is $17.35.");
       expect(balances.execute).toHaveBeenCalledTimes(1);
       expect(sent(3).split("balance_check_marker")).toHaveLength(2);
+      expect(metrics).toEqual([
+        "recovery.continue",
+        "tool.success",
+        "recovery.recheck",
+      ]);
     });
 
     it("goes on when the answer stops at what it was about to do", async () => {

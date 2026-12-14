@@ -17,6 +17,7 @@ vi.mock("@poppy-lab/llm-adapters/server", async (original) => ({
 }));
 
 import { accountAction, actOn } from "./account";
+import { runWithAgentRuntime } from "./runtime-config";
 import { putStandingInstruction } from "./api";
 import { v1 } from "./api-http";
 import { chatTurn } from "./chat";
@@ -189,6 +190,44 @@ describe("accountAction persistence failure handling", () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     configureBackend(memoryBackend());
+  });
+
+  it("counts uncertain attempts, not provisional checkpoints, without identifying the account", async () => {
+    const { action, store } = await approvalRun();
+    const samples: unknown[] = [];
+    await runWithAgentRuntime(
+      {
+        storage: store,
+        serving: true,
+        accountOrigins: [COMPANY],
+        observe: (sample) => samples.push(sample),
+      },
+      async () => {
+        runtimeMocks.sendApproval
+          .mockRejectedValueOnce(new Error("private"))
+          .mockRejectedValueOnce(new Error("private"))
+          .mockResolvedValueOnce({
+            operation_id: "op_1",
+            revision: "r1",
+            summary: "private",
+          });
+        expect((await action("approve")).status).toBe(502);
+        expect((await action("retry")).status).toBe(502);
+        expect((await action("retry")).status).toBe(200);
+      },
+    );
+    expect(samples).toEqual(
+      [
+        "operation.checkpoint",
+        "operation.uncertain",
+        "operation.checkpoint",
+        "operation.retry",
+        "operation.retry_unresolved",
+        "operation.checkpoint",
+        "operation.retry",
+        "operation.retry_confirmed",
+      ].map((metric) => ({ schema: "poppy.conversation.v1", metric })),
+    );
   });
 
   it.each([

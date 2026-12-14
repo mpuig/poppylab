@@ -23,6 +23,7 @@ import {
   originOf,
 } from "./connections";
 import { needsReconciliation } from "./operation-policy";
+import { observe } from "./observe";
 import {
   normalizeOperations,
   operationAccounts,
@@ -354,6 +355,7 @@ export class ConversationReadConflict extends Error {
   constructor() {
     super(conversationReadConflict.error);
     this.name = "ConversationReadConflict";
+    observe("storage.read_conflict");
   }
 }
 
@@ -411,7 +413,10 @@ export async function resetDemo(visitor: string): Promise<boolean> {
       break;
     }
   }
-  if (!complete) return false;
+  if (!complete) {
+    observe("storage.reset_conflict");
+    return false;
+  }
   // Publishing the epoch fences the old runs even if cleanup loses a CAS.
   for (const [key, entry] of await b.list(visitor, "run:")) {
     // Re-read the epoch rather than ending a run created after a later reset.
@@ -421,6 +426,7 @@ export async function resetDemo(visitor: string): Promise<boolean> {
     )
       complete = false;
   }
+  if (!complete) observe("storage.reset_conflict");
   return complete;
 }
 
@@ -431,10 +437,13 @@ export async function acquireRun(
 ): Promise<Held | "busy" | undefined> {
   const held = await loadRun(visitor, id);
   if (!held) return undefined;
-  if (held.run.busy && (held.run.busyUntil ?? 0) > Date.now()) return "busy";
-  const acquired = await lockRun(visitor, held);
-  if (acquired) return acquired;
-  return (await loadRun(visitor, id)) ? "busy" : undefined;
+  if (!(held.run.busy && (held.run.busyUntil ?? 0) > Date.now())) {
+    const acquired = await lockRun(visitor, held);
+    if (acquired) return acquired;
+    if (!(await loadRun(visitor, id))) return undefined;
+  }
+  observe("storage.busy");
+  return "busy";
 }
 
 async function lockRun(
@@ -531,6 +540,7 @@ export async function releaseRun(visitor: string, held: Held) {
       }
       if (!owns && merge?.kind === "unchanged") return false;
       if (await b.put(visitor, key, merge?.run ?? run, current.version)) {
+        if (merge) observe("storage.merge");
         if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
         const refunds = held.approvalRefunds ?? [];
         // Only an unmerged save replacing this exact checkpoint can return
@@ -546,6 +556,7 @@ export async function releaseRun(visitor: string, held: Held) {
         }
         return true;
       }
+      if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
     } catch (error) {
       if (ownsLock) {
         const failure =
@@ -620,8 +631,11 @@ export async function checkpointApproval(
             (instructionGuard.authority &&
               (await b.get(visitor, instructionGuard.authority.key))
                 ?.version !== instructionGuard.authority.version))
-        )
+        ) {
+          observe("storage.guard_changed");
           return "instruction_changed";
+        }
+        if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
         continue;
       }
       const savedEntry = await b.get(visitor, key);

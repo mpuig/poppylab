@@ -6,6 +6,8 @@ import {
   jevSystemOne,
 } from "./jev";
 import type { SemanticClassifier } from "./semantic-classifier";
+import { runWithAgentRuntime } from "./runtime-config";
+import type { ConversationObservation } from "./conversation-metrics";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -153,6 +155,38 @@ const neutralAnswers = {
 } as const;
 
 describe("jevRouteCompany with an injected SemanticClassifier", () => {
+  it("distinguishes decisions, abstentions and timeouts without logging the choice or scoring a disabled route", async () => {
+    vi.stubEnv("TYPESAFE_API_KEY", "");
+    const events: ConversationObservation[] = [];
+    await runWithAgentRuntime({ observe: (s) => events.push(s) }, async () => {
+      await jevRouteCompany(routeInput);
+      await jevRouteCompany(routeInput, {
+        classify: async () => neutralAnswers,
+      });
+      await jevRouteCompany(routeInput, {
+        classify: async () => ({
+          ...neutralAnswers,
+          target: { ...neutralAnswers.target, choice: "none" },
+        }),
+      });
+      await jevRouteCompany(routeInput, { classify: async () => ({}) });
+      await jevRouteCompany(routeInput, { classify: async () => undefined });
+      await jevRouteCompany(
+        { ...routeInput, timeoutMs: 5 },
+        { classify: () => new Promise(() => {}) },
+      );
+    });
+    expect(events.map((s) => s.metric)).toEqual([
+      "system_one.company",
+      "system_one.none",
+      "system_one.defer",
+      "system_one.unavailable",
+      "system_one.timeout",
+    ]);
+    expect(events.every((s) => typeof s.ms === "number")).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/fernwick|electricity/i);
+  });
+
   it("uses provider-neutral questions and answers without a TypeSafe key", async () => {
     vi.stubEnv("TYPESAFE_API_KEY", "");
     const classify = vi.fn<SemanticClassifier["classify"]>(

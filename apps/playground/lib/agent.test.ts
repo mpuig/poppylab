@@ -50,6 +50,27 @@ afterEach(() => {
 });
 
 describe("playground Worker runtime provider", () => {
+  it("exports only when the operator explicitly enables conversation metrics", () => {
+    state.env = {
+      POPPY_STATE_KEY: "private",
+      POPPY_VISITORS: fakeNamespace(),
+      POPPY_ACCOUNTS: fakeNamespace(),
+    };
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      expect(buildPlaygroundRuntimeConfig().observe).toBeUndefined();
+      state.env.POPPY_CONVERSATION_METRICS = "true";
+      const sample = {
+        schema: "poppy.conversation.v1",
+        metric: "turn.success",
+        ms: 100,
+      } as const;
+      buildPlaygroundRuntimeConfig().observe?.(sample);
+      expect(info.mock.calls).toEqual([[JSON.stringify(sample)]]);
+    } finally {
+      info.mockRestore();
+    }
+  });
   it("builds the full request snapshot from Cloudflare bindings and caches importStateKey by secret", () => {
     const ai = { run: vi.fn() };
     state.env = {

@@ -440,6 +440,16 @@ export function alternated(
   return out;
 }
 
+type ModelMetric =
+  | "tool.success"
+  | "tool.error"
+  | "recovery.continue"
+  | "recovery.answer"
+  | "recovery.recheck"
+  | "recovery.empty"
+  | "recovery.tool_timeout"
+  | "recovery.stream_fallback";
+
 export async function runModel(
   provider: string,
   messages: Array<{ role: "user" | "assistant"; content: string }>,
@@ -452,6 +462,8 @@ export async function runModel(
     }
   >,
   config?: ModelConfig & {
+    /** Operational signals only: no tool names, arguments, errors or model output. */
+    onMetric?: (metric: ModelMetric, started?: number) => void;
     /** The agent's name, as its channel configures it. */
     name?: string | undefined;
     /**
@@ -490,6 +502,14 @@ export async function runModel(
   },
 ) {
   const { options: selected } = selectedModel(provider, config);
+  const metric = (name: ModelMetric, started?: number) => {
+    try {
+      const result: unknown = config?.onMetric?.(name, started);
+      if (result) void Promise.resolve(result).catch(() => undefined);
+    } catch {
+      // An exporter failure must never cause another model or tool call.
+    }
+  };
   // Whether a tool has run: after one, the turn can't be asked again.
   let used = false;
   const tools = Object.fromEntries(
@@ -506,8 +526,16 @@ export async function runModel(
         ),
         execute: async (input) => {
           used = true;
-          const result = await definition.execute(input);
-          return (JSON.stringify(result) ?? "null").slice(0, 16000);
+          const start = performance.now();
+          try {
+            const result = await definition.execute(input);
+            const text = (JSON.stringify(result) ?? "null").slice(0, 16000);
+            metric("tool.success", start);
+            return text;
+          } catch (error) {
+            metric("tool.error", start);
+            throw error;
+          }
         },
       }),
     ]),
@@ -554,18 +582,20 @@ export async function runModel(
     const stalled = !!text && !!last && !last.called && promises(last.text);
     if (text && !stalled) return checked(text, made);
     const left = budget - steps.length;
-    const recovery =
-      left > 0 && (used || stalled)
-        ? await generateText({
-            ...options,
-            system: `${system}\n\n${stalled ? GO_ON : ANSWER_NOW}`,
-            messages: [...options.messages, ...(await made())],
-            stopWhen: stepCountIs(left),
-            ...(stalled ? {} : { toolChoice: "none" as const }),
-            abortSignal: AbortSignal.timeout(30000),
-          }).catch(() => undefined)
-        : undefined;
+    const recovering = left > 0 && (used || stalled);
+    if (recovering) metric(stalled ? "recovery.continue" : "recovery.answer");
+    const recovery = recovering
+      ? await generateText({
+          ...options,
+          system: `${system}\n\n${stalled ? GO_ON : ANSWER_NOW}`,
+          messages: [...options.messages, ...(await made())],
+          stopWhen: stepCountIs(left),
+          ...(stalled ? {} : { toolChoice: "none" as const }),
+          abortSignal: AbortSignal.timeout(30000),
+        }).catch(() => undefined)
+      : undefined;
     const added = recovery && said(recovery.steps.map((s) => s.text));
+    if (recovering && !added) metric("recovery.empty");
     const late = added || unanswered();
     if (late) more?.(late);
     const answer = said([text, late]);
@@ -595,6 +625,7 @@ export async function runModel(
     const ask = config?.recheck?.(answer);
     if (!ask) return answer;
     rechecked = true;
+    metric("recovery.recheck");
     const again = await generateText({
       ...options,
       messages: [
@@ -639,6 +670,7 @@ export async function runModel(
         failed.code === "provider_timeout" &&
         (used || completed.some((s) => s.called))
       ) {
+        metric("recovery.tool_timeout");
         return said([...completed.map((s) => s.text), unanswered()]);
       }
       throw failed;
@@ -706,6 +738,7 @@ export async function runModel(
       failed.code === "provider_timeout" &&
       (used || called || written.some((s) => s.called))
     ) {
+      metric("recovery.tool_timeout");
       const late = unanswered();
       onText.step();
       onText.text(late);
@@ -725,11 +758,15 @@ export async function runModel(
       ].includes(failed.code)
     )
       throw failed;
+    metric("recovery.stream_fallback");
     return whole();
   }
   // A stream that ended with nothing in it, from a provider that answered
   // a stream with something else, is asked again the same way.
-  if (nothing()) return whole();
+  if (nothing()) {
+    metric("recovery.stream_fallback");
+    return whole();
+  }
   return finish(written, made!, (late) => {
     onText.step();
     onText.text(late);

@@ -25,7 +25,8 @@ import { clearTaskRecording } from "./task-memory";
  *   whose summary fails answers from its recent turns alone, and keeps
  *   the others for the next try.
  */
-import { ModelRequestError, summarize } from "@poppy-lab/llm-adapters/server";
+import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
+import { summarize } from "./observed-model";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
 import { connectionAt, originOf } from "./connections";
