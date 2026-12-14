@@ -1,3 +1,4 @@
+import type { Approval } from "@poppy-lab/pap-client";
 import type { Operation } from "./runtime";
 export const compareCodeUnits = (a: string, b: string) =>
   a < b ? -1 : a > b ? 1 : 0;
@@ -15,7 +16,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 /** The Operations gate returns the performed operation's ID and summary.
  * A successful HTTP exchange alone is not evidence of performance. */
 export function confirmedApprovalSummary(
-  op: Operation,
+  op: Pick<Operation, "operation_id" | "revision">,
   value: unknown,
 ): string {
   if (
@@ -36,6 +37,23 @@ export function confirmedApprovalSummary(
   )
     throw new Error("Unconfirmed approval result");
   return value.summary.slice(0, 2000);
+}
+
+/** §7 may return an earlier receipt for the operation, not this attempt. */
+export function validateHttpApprovalResult(approval: Approval, value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("revision" in value) ||
+    value.revision !== approval.revision ||
+    !("approver" in value) ||
+    value.approver !== approval.approver ||
+    !approval.reference ||
+    !("reference" in value) ||
+    value.reference !== approval.reference
+  )
+    throw new Error("Unconfirmed approval result");
+  confirmedApprovalSummary(approval, value);
 }
 
 export type RemoteOperation = Pick<

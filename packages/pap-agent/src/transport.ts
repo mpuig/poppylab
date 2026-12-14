@@ -19,6 +19,7 @@ import { clientFor, identity } from "./agent-keys";
 import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { approveInConversation } from "./conversations";
 import { allowedLocalOrigins } from "./deployment";
+import { validateHttpApprovalResult } from "./operation-validation";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation } from "./run-types";
 import { accountConfiguration, newSession, sessionHeaders } from "./session";
@@ -634,11 +635,30 @@ export async function sendApproval(
   if (!op.request) throw new Error("Operation request unavailable");
   // As for the request itself: a refusal's own body is kept on the error,
   // so the card can show a number from it (never its words).
-  return papRequest(connection, op.request.url, "POST", op.request.body, {
-    approval,
-    ...(beforeSend ? { beforeSend } : {}),
-    errorBody: true,
+  const result = await papRequest(
+    connection,
+    op.request.url,
+    "POST",
+    op.request.body,
+    {
+      approval,
+      ...(beforeSend ? { beforeSend } : {}),
+      errorBody: true,
+    },
+  ).catch((error: unknown) => {
+    if (
+      error instanceof ProtocolError &&
+      error.code === "approval_declined" &&
+      (error.status !== 403 ||
+        error.declined?.operation_id !== approval.operation_id ||
+        error.declined.revision !== approval.revision)
+    )
+      // Not a refusal of this approval, so the send's outcome is unknown.
+      throw new Error("Unconfirmed approval decline");
+    throw error;
   });
+  validateHttpApprovalResult(approval, result);
+  return result;
 }
 
 /** RFC 7009 revocation of one refresh token (§4.6). */
