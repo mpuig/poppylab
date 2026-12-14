@@ -20,7 +20,12 @@ import {
 } from "./connections";
 import { needsReconciliation } from "./operation-policy";
 import { normalizeOperations } from "./operation-store";
-import { memoryBackend, storage as backend, type Backend } from "./run-backend";
+import {
+  memoryBackend,
+  storage as backend,
+  type Backend,
+  type Versioned,
+} from "./run-backend";
 import { planOperationMerge } from "./run-operation-merge";
 import { DEMO_KEY, kept, readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
@@ -117,16 +122,32 @@ const wordless = (run: Run) =>
 const untouched = (run: Run) =>
   wordless(run) && !run.connections.some((c) => c.accountToken || c.auth);
 
+async function demoEpoch(b: Backend, visitor: string) {
+  return (
+    (await b.get(visitor, DEMO_KEY))?.value as { epoch?: string } | undefined
+  )?.epoch;
+}
+
+function runEpoch(visitor: string, run: Run) {
+  if (run.storageEpoch !== undefined) return run.storageEpoch ?? undefined;
+  // Older moved conversations still carry their original Company identity.
+  return !run.visitor || run.visitor === visitor ? run.epoch : undefined;
+}
+
 export async function loadRun(visitor: string, id: string | undefined) {
   if (!isConversationId(id)) return undefined;
-  const entry = await backend().get(visitor, `run:${id}`);
+  const b = backend();
+  const entry = await b.get(visitor, `run:${id}`);
   const run = readRun(entry?.value);
-  return run &&
+  if (
+    entry &&
+    run &&
     !run.archived &&
+    run.protocol === "1.0" &&
     run.expires > Date.now() &&
-    run.protocol === "1.0"
-    ? { id, run, version: entry!.version }
-    : undefined;
+    runEpoch(visitor, run) === (await demoEpoch(b, visitor))
+  )
+    return { id, run, version: entry.version };
 }
 
 /** What stays of a conversation once it ends: its words, never its keys. */
@@ -163,42 +184,66 @@ function ended(run: Run, now = Date.now()): Run {
   };
 }
 
+/** Re-read a lost CAS before reporting state; never expose a stale active row. */
+async function inspectRun(
+  b: Backend,
+  visitor: string,
+  key: string,
+  entry: Versioned | undefined,
+  mode: "read" | "sweep" | "reset",
+): Promise<StoredRun | "conflict" | undefined> {
+  for (let attempt = 0; entry; attempt++) {
+    const run = readRun(entry.value);
+    const now = Date.now();
+    const id = key.slice(4);
+    const version = entry.version;
+    const invalid = !run || run.protocol !== "1.0";
+    const stale =
+      !invalid &&
+      !run.archived &&
+      runEpoch(visitor, run) !== (await demoEpoch(b, visitor));
+    const expired =
+      !invalid && !run.archived && run.expires <= now && !locked(run, now);
+    const drop =
+      (stale && untouched(run)) ||
+      (mode === "sweep" &&
+        (invalid ||
+          (run.archived &&
+            !locked(run, now) &&
+            (!kept(run, now) || untouched(run))) ||
+          (expired && wordless(run))));
+    const archive = stale || (mode !== "reset" && expired);
+    if (!drop && !archive) {
+      if (!invalid && (!run.archived || kept(run, now)))
+        return { id, run, version };
+      return undefined;
+    }
+    if (attempt === MERGE_ATTEMPTS) return "conflict";
+    if (drop) {
+      if (await b.remove(visitor, key, version)) return undefined;
+    } else if (run) {
+      const next = ended(run, now);
+      if (await b.put(visitor, key, next, version))
+        return kept(next, now)
+          ? { id, run: next, version: version + 1 }
+          : undefined;
+    }
+    entry = await b.get(visitor, key);
+  }
+}
+
 /** The visitor's conversations, after ending or dropping expired ones. */
 async function sweep(visitor: string) {
-  const b = backend(),
-    now = Date.now();
+  const b = backend();
   const all: StoredRun[] = [];
-  for (const [key, listed] of await b.list(visitor, "run:")) {
-    let entry = listed;
-    let run = readRun(entry.value);
-    if (!run || !locked(run, now)) {
-      if (
-        !run ||
-        run.protocol !== "1.0" ||
-        (run.archived && (!kept(run, now) || untouched(run))) ||
-        (!run.archived && run.expires <= now && wordless(run))
-      ) {
-        if (await b.remove(visitor, key, entry.version)) continue;
-      } else if (!run.archived && run.expires <= now) {
-        const next = ended(run, now);
-        if (await b.put(visitor, key, next, entry.version)) {
-          all.push({ id: key.slice(4), run: next, version: entry.version + 1 });
-          continue;
-        }
-      } else {
-        all.push({ id: key.slice(4), run, version: entry.version });
-        continue;
-      }
-      // The listing lost a race: count the newer record, not the stale one.
-      const current = await b.get(visitor, key);
-      if (!current) continue;
-      entry = current;
-      run = readRun(entry.value);
-    }
-    if (run) all.push({ id: key.slice(4), run, version: entry.version });
+  let conflicts = 0;
+  for (const [key, entry] of await b.list(visitor, "run:")) {
+    const found = await inspectRun(b, visitor, key, entry, "sweep");
+    if (found === "conflict") conflicts++;
+    else if (found) all.push(found);
   }
-  await trimArchived(visitor, all);
-  return all;
+  await trimArchived(visitor, all, conflicts);
+  return { all, conflicts };
 }
 
 /** Drop the oldest idle archives first, leaving `room` for reserved starts. */
@@ -246,7 +291,8 @@ export type ConversationSummary = {
 export async function listConversations(
   visitor: string,
 ): Promise<ConversationSummary[]> {
-  return (await sweep(visitor))
+  const { all } = await sweep(visitor);
+  return all
     .map(({ id, run }) => ({
       id,
       // For a list that shows one name and one address: with several
@@ -285,23 +331,23 @@ export async function listConversations(
  * in them (`pending-runs.ts`). Read as the list reads them.
  */
 export async function storedConversations(visitor: string) {
-  return (await sweep(visitor)).map(({ id, run }) => ({ id, run }));
+  const { all } = await sweep(visitor);
+  return all.map(({ id, run }) => ({ id, run }));
 }
 
 /** A conversation to show: running, or ended and read-only. */
 export async function readConversation(visitor: string, id: unknown) {
   if (!isConversationId(id)) return undefined;
-  const b = backend(),
-    now = Date.now();
-  const entry = await b.get(visitor, `run:${id}`);
-  let run = readRun(entry?.value);
-  if (!run || run.protocol !== "1.0") return undefined;
-  if (run.archived) return kept(run, now) ? run : undefined;
-  if (run.expires <= now && !locked(run, now)) {
-    const next = ended(run, now);
-    if (await b.put(visitor, `run:${id}`, next, entry!.version)) run = next;
-  }
-  return run;
+  const b = backend();
+  const key = `run:${id}`;
+  const found = await inspectRun(
+    b,
+    visitor,
+    key,
+    await b.get(visitor, key),
+    "read",
+  );
+  return found === "conflict" ? undefined : found?.run;
 }
 
 /**
@@ -336,26 +382,11 @@ export async function resetDemo(visitor: string): Promise<boolean> {
     }
   }
   if (!complete) return false;
-  for (const { id, run, version } of await sweep(visitor)) {
-    if (run.archived || run.epoch === epoch) continue;
-    const key = `run:${id}`;
-    let current = run;
-    let expected = version;
-    // Explicit reset ends even an in-flight turn. Re-read if a save or an
-    // operation merge won the CAS, instead of leaving the old session open.
-    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
-      const reset = untouched(current)
-        ? await b.remove(visitor, key, expected)
-        : await b.put(visitor, key, ended(current), expected);
-      if (reset) break;
-      const entry = await b.get(visitor, key);
-      const next = readRun(entry?.value);
-      if (!entry || !next || next.archived || next.epoch !== run.epoch) break;
-      // Keep ending the other conversations even if this one stays busy.
-      if (attempt + 1 === MERGE_ATTEMPTS) complete = false;
-      current = next;
-      expected = entry.version;
-    }
+  // Publishing the epoch fences the old runs even if cleanup loses a CAS.
+  for (const [key, entry] of await b.list(visitor, "run:")) {
+    // Re-read the epoch rather than ending a run created after a later reset.
+    if ((await inspectRun(b, visitor, key, entry, "reset")) === "conflict")
+      complete = false;
   }
   return complete;
 }
@@ -368,7 +399,9 @@ export async function acquireRun(
   const held = await loadRun(visitor, id);
   if (!held) return undefined;
   if (held.run.busy && (held.run.busyUntil ?? 0) > Date.now()) return "busy";
-  return (await lockRun(visitor, held)) ?? "busy";
+  const acquired = await lockRun(visitor, held);
+  if (acquired) return acquired;
+  return (await loadRun(visitor, id)) ? "busy" : undefined;
 }
 
 async function lockRun(
@@ -381,7 +414,13 @@ async function lockRun(
     busyUntil: Date.now() + BUSY_MS,
     lockId,
   });
-  if (await backend().put(visitor, `run:${held.id}`, run, held.version))
+  const b = backend();
+  if (await b.put(visitor, `run:${held.id}`, run, held.version)) {
+    if (
+      !run.archived &&
+      runEpoch(visitor, run) !== (await demoEpoch(b, visitor))
+    )
+      return undefined;
     return {
       id: held.id,
       run,
@@ -389,6 +428,7 @@ async function lockRun(
       lockId,
       baseline: held.run,
     };
+  }
 }
 
 function unlockRun(run: Run): Run {
@@ -431,7 +471,11 @@ export async function releaseRun(visitor: string, held: Held) {
       const current = await b.get(visitor, key);
       const stored = readRun(current?.value);
       if (!current || !stored || stored.archived) return false;
-      const owns = !!stored.busy && stored.lockId === held.lockId;
+      const epoch = runEpoch(visitor, stored);
+      const owns =
+        !!stored.busy &&
+        stored.lockId === held.lockId &&
+        epoch === (await demoEpoch(b, visitor));
       if (ownsLock && !owns)
         console.error("run_lock_lost", held.id.slice(0, 6));
       ownsLock = owns;
@@ -454,7 +498,7 @@ export async function releaseRun(visitor: string, held: Held) {
       }
       if (!owns && merge?.kind === "unchanged") return false;
       if (await b.put(visitor, key, merge?.run ?? run, current.version))
-        return owns;
+        return owns && epoch === (await demoEpoch(b, visitor));
     } catch (error) {
       if (ownsLock) {
         const failure =
@@ -517,9 +561,7 @@ async function storeNewRun(
   url: string | undefined,
 ): Promise<Held> {
   const b = backend();
-  const epoch = (
-    (await b.get(visitor, DEMO_KEY))?.value as { epoch?: string } | undefined
-  )?.epoch;
+  const epoch = await demoEpoch(b, visitor);
   const lockId = randomId();
   const run: Run = {
     lockId,
@@ -538,7 +580,13 @@ async function storeNewRun(
     ...(epoch ? { epoch } : {}),
   };
   if (!(await b.put(visitor, `run:${id}`, run, null)))
-    throw new Error("Run conflict");
+    throw new RunNotSaved("conflict");
+  // Reset's scan may have passed before the first CAS made this row visible.
+  if (epoch !== (await demoEpoch(b, visitor))) {
+    const key = `run:${id}`;
+    await inspectRun(b, visitor, key, await b.get(visitor, key), "reset");
+    throw new RunNotSaved("conflict");
+  }
   return { id, run, version: 1, lockId, baseline: structuredClone(run) };
 }
 
@@ -597,8 +645,8 @@ async function holdPlaces(
     // The record first: a conversation stored after this read had its
     // place in the record before it, so it is counted either way.
     const record = await b.get(visitor, STARTING);
-    const all = await sweep(visitor);
-    stored = all.length;
+    const { all, conflicts } = await sweep(visitor);
+    stored = all.length + conflicts;
     const now = Date.now();
     const known = new Set(all.map((held) => held.id));
     const running = all.filter((held) => !held.run.archived);
@@ -606,7 +654,7 @@ async function holdPlaces(
       (place) =>
         place.until > now && !ids.includes(place.id) && !known.has(place.id),
     );
-    const free = MAX_RUNS - running.length - starting.length;
+    const free = MAX_RUNS - running.length - starting.length - conflicts;
     const held = ids.slice(0, Math.max(0, free));
     if (options.start && !held.length) {
       // Room by ending idle ones, when there are enough of them. If a
@@ -639,8 +687,12 @@ async function holdPlaces(
     }
     if (!held.length) return { held, stored };
     if (options.start) {
-      await trimArchived(visitor, all, starting.length + held.length);
-      stored = all.length;
+      await trimArchived(
+        visitor,
+        all,
+        conflicts + starting.length + held.length,
+      );
+      stored = all.length + conflicts;
       if (stored + starting.length + held.length > MAX_CONVERSATIONS) continue;
     }
     if (
@@ -678,10 +730,18 @@ async function freePlaces(visitor: string, ids: readonly string[]) {
  * (callback). `connectionForState` says at which of its Companies.
  */
 export async function runForState(visitor: string, state: string) {
-  for (const [key, entry] of await backend().list(visitor, "run:")) {
+  const b = backend();
+  for (const [key, entry] of await b.list(visitor, "run:")) {
     const run = readRun(entry.value);
     const auth = run && connectionForState(run, state)?.auth;
-    if (run && auth && auth.expires > Date.now() && run.expires > Date.now())
+    if (
+      run &&
+      !run.archived &&
+      auth &&
+      auth.expires > Date.now() &&
+      run.expires > Date.now() &&
+      runEpoch(visitor, run) === (await demoEpoch(b, visitor))
+    )
       return { id: key.slice(4), run, version: entry.version };
   }
   return undefined;
@@ -693,10 +753,19 @@ export async function runForState(visitor: string, state: string) {
  */
 export async function pendingSignIns(visitor: string) {
   const states: string[] = [];
-  for (const [, entry] of await backend().list(visitor, "run:"))
-    for (const connection of readRun(entry.value)?.connections ?? [])
+  const b = backend();
+  for (const [, entry] of await b.list(visitor, "run:")) {
+    const run = readRun(entry.value);
+    if (
+      !run ||
+      run.archived ||
+      runEpoch(visitor, run) !== (await demoEpoch(b, visitor))
+    )
+      continue;
+    for (const connection of run.connections)
       if (connection.auth && connection.auth.expires > Date.now())
         states.push(connection.auth.state);
+  }
   return states;
 }
 
@@ -711,7 +780,7 @@ export async function pendingSignIns(visitor: string) {
  */
 export async function moveConversations(from: string, to: string) {
   const b = backend();
-  const mine = await sweep(from);
+  const { all: mine, conflicts } = await sweep(from);
   // The running ones take places among the destination's, held as a new
   // conversation's is, so one started there meanwhile counts them; none
   // of the destination's own is ended for them.
@@ -721,7 +790,7 @@ export async function moveConversations(from: string, to: string) {
   );
   let total = stored;
   let moved = 0,
-    skipped = 0;
+    skipped = conflicts;
   try {
     for (const { id } of mine) {
       const held = await acquireStored(from, id);
@@ -738,10 +807,15 @@ export async function moveConversations(from: string, to: string) {
         continue;
       }
       const run = unlockRun(held.run);
+      if (!run.archived) run.storageEpoch = (await demoEpoch(b, to)) ?? null;
       if (await b.put(to, `run:${id}`, run, null)) {
         if (await b.remove(from, `run:${id}`, held.version)) {
           moved++;
           total++;
+          if (!run.archived && runEpoch(to, run) !== (await demoEpoch(b, to))) {
+            const key = `run:${id}`;
+            await inspectRun(b, to, key, await b.get(to, key), "reset");
+          }
         } else {
           // The source lock lapsed during the copy. Take back only the
           // destination as we wrote it, not one it has started using.
@@ -761,9 +835,16 @@ export async function moveConversations(from: string, to: string) {
 }
 /** A conversation locked for the move, running or ended. */
 async function acquireStored(visitor: string, id: string) {
-  const entry = await backend().get(visitor, `run:${id}`);
+  const b = backend();
+  const entry = await b.get(visitor, `run:${id}`);
   const run = readRun(entry?.value);
-  if (!entry || !run || locked(run)) return undefined;
+  if (
+    !entry ||
+    !run ||
+    locked(run) ||
+    (!run.archived && runEpoch(visitor, run) !== (await demoEpoch(b, visitor)))
+  )
+    return undefined;
   return lockRun(visitor, { id, run, version: entry.version });
 }
 

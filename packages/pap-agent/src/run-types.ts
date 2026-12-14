@@ -436,6 +436,8 @@ export type Run = {
   title?: string;
   /** The visitor's demo epoch when it started (see `userFor`). */
   epoch?: string;
+  /** After a move, the destination’s reset epoch, apart from Company identity. */
+  storageEpoch?: string | null;
   /**
    * An ended conversation: readable until `keepUntil`, with every token,
    * key and Session removed. It can't be continued.

@@ -71,6 +71,12 @@ export async function overBudget(
   );
 }
 
+export const conversationNotFound = {
+  status: 404,
+  code: "conversation_not_found",
+  error: "There is no such conversation for this user. Start a new one.",
+} as const;
+
 /**
  * 410 when the request names a conversation of this visitor that has ended
  * and is kept read-only, otherwise undefined. The tab that named it still

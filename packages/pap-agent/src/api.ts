@@ -19,12 +19,12 @@ import { connectCompany } from "./connecting";
 import { originOf, type CompanyRef } from "./connections";
 import type { ConnectionView, FormerView } from "./conversation-view";
 import { allowedLocalOrigins, serving } from "./deployment";
-import { overBudget } from "./limits";
+import { conversationNotFound, overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
 import { spokenText } from "./spoken";
 import { isLanguage, languageOf, type Language } from "./language";
-import { notSaved } from "./run-size";
+import { notSaved, RunNotSaved } from "./run-size";
 import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
 import {
@@ -439,11 +439,7 @@ const refused = (
   code: string,
   error: string,
 ): { ok: false } & ApiError => ({ ok: false, status, code, error });
-const NOT_FOUND = refused(
-  404,
-  "conversation_not_found",
-  "There is no such conversation for this user. Start a new one.",
-);
+const NOT_FOUND = { ok: false, ...conversationNotFound } as const;
 
 // ---- Conversations ---------------------------------------------------------
 
@@ -500,8 +496,15 @@ export async function startConversation(
   try {
     held = await createRun(user);
   } catch (error) {
-    if (!(error instanceof ConversationLimit)) throw error;
-    const { status, code, error: words } = conversationLimit;
+    if (!(error instanceof ConversationLimit || error instanceof RunNotSaved))
+      throw error;
+    const {
+      status,
+      code,
+      error: words,
+    } = error instanceof ConversationLimit
+      ? conversationLimit
+      : notSaved(error);
     return refused(status, code, words);
   }
   if (input.company !== undefined) {
@@ -563,13 +566,14 @@ async function turn(
     {
       read: async () => ({ ...body, companies: true }),
       conversation: id,
+      requireConversation: true,
       stream: options.stream,
       voice: options.voice,
     },
     caller,
   );
   if (done.status !== 200) return failure(done);
-  const state = await getConversation(caller, done.conversation ?? id);
+  const state = await getConversation(caller, id);
   if (!state.ok) return state;
   const doneBody = done.body && typeof done.body === "object" ? done.body : {};
   const replaced = "history" in doneBody;

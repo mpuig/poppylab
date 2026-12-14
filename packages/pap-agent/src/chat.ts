@@ -70,12 +70,12 @@ import {
   type Reading,
 } from "./message-reading";
 import { say } from "./lines";
-import { conversationEnded, overBudget } from "./limits";
+import { conversationEnded, conversationNotFound, overBudget } from "./limits";
 import { noteOperationAccounts } from "./operation-store";
 import { afterDeclines } from "./decline-tool";
 import { keepForgotten, type Forgot } from "./forget-tool";
 import { offeredTools } from "./routing";
-import { notSaved } from "./run-size";
+import { notSaved, RunNotSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, saveRun, type Held } from "./runs";
 import {
   connect,
@@ -145,6 +145,8 @@ type Outcome = {
 export type ChatInput = {
   read: () => Promise<unknown>;
   conversation?: string | undefined;
+  /** API turns must stay in the named conversation, even if it disappears. */
+  requireConversation?: boolean;
   /** Where the model's answer goes as it is written, for a client that streams it. */
   stream?: TurnStream | undefined;
   /** Live spoken voice client: ask the model for concise conversational prose. */
@@ -325,6 +327,10 @@ async function reply(
     // that isn't connected to the Company the page shows.
     const fresh =
       !held || (body.url !== undefined && !connectionAt(held.run, body.url));
+    if (input.requireConversation && fresh) {
+      const { status, ...body } = conversationNotFound;
+      return json(body, { status, headers: { "Cache-Control": "no-store" } });
+    }
     // The Companies of the conversation the turn would be in: the one
     // named, or a new one's, which starts with the Company at `url`.
     const within: Pick<Run, "connections"> =
@@ -867,6 +873,7 @@ async function reply(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    if (error instanceof RunNotSaved) started.unsaved = notSaved(error);
     // "Try again", typed next, asks the same request again.
     if (scope.run && scope.retry) {
       scope.run.asking = { retry: scope.retry };
