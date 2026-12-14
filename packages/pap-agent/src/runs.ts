@@ -317,14 +317,18 @@ export async function endedConversation(
  * conversations end, since their Sessions belong to the person before.
  * The Companies' old copies lapse on their own idle clocks.
  */
-export async function resetDemo(visitor: string) {
+export async function resetDemo(visitor: string): Promise<boolean> {
   const b = backend();
   const epoch = randomId();
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let complete = false;
+  for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
     const current = await b.get(visitor, DEMO_KEY);
-    if (await b.put(visitor, DEMO_KEY, { epoch }, current?.version ?? null))
+    if (await b.put(visitor, DEMO_KEY, { epoch }, current?.version ?? null)) {
+      complete = true;
       break;
+    }
   }
+  if (!complete) return false;
   for (const { id, run, version } of await sweep(visitor)) {
     if (run.archived || run.epoch === epoch) continue;
     const key = `run:${id}`;
@@ -332,7 +336,7 @@ export async function resetDemo(visitor: string) {
     let expected = version;
     // Explicit reset ends even an in-flight turn. Re-read if a save or an
     // operation merge won the CAS, instead of leaving the old session open.
-    for (;;) {
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
       const reset = untouched(current)
         ? await b.remove(visitor, key, expected)
         : await b.put(visitor, key, ended(current), expected);
@@ -340,10 +344,13 @@ export async function resetDemo(visitor: string) {
       const entry = await b.get(visitor, key);
       const next = readRun(entry?.value);
       if (!entry || !next || next.archived || next.epoch !== run.epoch) break;
+      // Keep ending the other conversations even if this one stays busy.
+      if (attempt + 1 === MERGE_ATTEMPTS) complete = false;
       current = next;
       expected = entry.version;
     }
   }
+  return complete;
 }
 
 /** Locks a run for one request; `busy` when another request holds it. */
@@ -460,7 +467,7 @@ export async function saveRun(visitor: string, held: Held) {
   if (!(await releaseRun(visitor, held))) throw new RunNotSaved("conflict");
 }
 
-/** How many times a lost lock's operations are merged before giving up. */
+/** Bound retries when another writer repeatedly wins the version check. */
 const MERGE_ATTEMPTS = 3;
 
 /**

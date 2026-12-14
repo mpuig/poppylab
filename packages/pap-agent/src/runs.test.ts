@@ -441,6 +441,30 @@ it("keeps reset archives unchanged when a stale holder has private session state
   expect(await acquireRun("v", created.id)).toBeUndefined();
 });
 
+it("bounds reset conflicts and still archives the other conversations", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await createRun("v");
+  first.run.title = "Contended";
+  await releaseRun("v", first);
+  const second = await createRun("v");
+  second.run.title = "Uncontended";
+  await releaseRun("v", second);
+  const put = store.put;
+  let attempts = 0;
+  store.put = async (...args) => {
+    if (args[1] !== `run:${first.id}`) return put(...args);
+    if (++attempts > 3) throw new Error("unbounded reset");
+    return false;
+  };
+  expect(await resetDemo("v")).toBe(false);
+  expect(attempts).toBe(3);
+  expect((await readConversation("v", second.id))?.archived).toBe(true);
+  store.put = put;
+  expect(await resetDemo("v")).toBe(true);
+  expect((await readConversation("v", first.id))?.archived).toBe(true);
+});
+
 it("retries reset when a stale merge races the archive write", async () => {
   const store = memoryBackend();
   configureBackend(store);

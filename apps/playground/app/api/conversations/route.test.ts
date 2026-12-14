@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const deployment = vi.hoisted(() => ({ serving: true }));
-const reset = vi.hoisted(() => vi.fn(async () => {}));
+const reset = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-agent/deployment")>()),
   serving: () => deployment.serving,
@@ -56,6 +56,14 @@ describe("/api/conversations", () => {
     const done = await action('{"action":"reset-demo"}');
     expect(done.status).toBe(200);
     expect(reset).toHaveBeenCalledOnce();
+  });
+  it("reports a conflict if the reset could not finish", async () => {
+    reset.mockResolvedValueOnce(false);
+    const response = await action('{"action":"reset-demo"}');
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: "conversation_reset_conflict",
+    });
   });
   it("is disabled on a deployment that isn't configured", async () => {
     deployment.serving = false;

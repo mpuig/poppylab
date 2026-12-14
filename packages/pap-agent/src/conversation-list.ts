@@ -73,8 +73,16 @@ export async function conversationAction(
     );
   if (body?.action !== "reset-demo")
     return Response.json({ error: "Unknown action" }, { status: 400, headers });
-  await resetDemo(visitor);
-  // The rules were given for the old test customers' accounts.
+  const complete = await resetDemo(visitor);
+  // Even a partial reset may have changed the test customers' accounts.
   await clearStandingInstructions(visitor);
+  if (!complete)
+    return Response.json(
+      {
+        code: "conversation_reset_conflict",
+        error: "The reset could not finish. Reload and try again.",
+      },
+      { status: 409, headers },
+    );
   return Response.json({ reset: true }, { headers });
 }
