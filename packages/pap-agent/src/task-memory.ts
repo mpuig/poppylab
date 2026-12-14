@@ -46,7 +46,7 @@ const sameGroup = (a: RoutingTask, companies: readonly string[]) =>
   a.companies.every((c, i) => c === companies[i]);
 const requestKey = (text: string) => text.trim().slice(0, 2000);
 const liveWait = (c: Connection, now: number) =>
-  c.resume && c.resume.at + RESUME_MS >= now;
+  c.resume && c.resume.at + RESUME_MS > now;
 const makeTask = (
   hint: RoutingTask,
   accounts: string[],
@@ -262,12 +262,12 @@ function taskWaitingForLogin(
 export function keepWaitingRequest(
   run: TaskRun,
   c: Connection,
-  pending: Omit<NonNullable<Connection["resume"]>, "taskId">,
+  pending: Omit<NonNullable<Connection["resume"]>, "taskId" | "resumeId">,
   accounts: readonly string[],
 ) {
   const taskId = taskWaitingForLogin(run, c, pending.asked, accounts);
   if (!taskId) return false;
-  c.resume = { ...pending, taskId };
+  c.resume = { ...pending, taskId, resumeId: crypto.randomUUID() };
   const task = focus(memoryOf(run));
   if (task?.id === taskId)
     task.accounts = [...new Set([...task.accounts, ...accounts])].filter(
@@ -291,11 +291,9 @@ export function waitingRequest(run: TaskRun, c: Connection, now = Date.now()) {
 export function isCurrentWaitingRequest(
   run: TaskRun,
   c: Connection,
-  until: number,
   now: number,
 ) {
-  if (!c.resume || c.resume.at + RESUME_MS !== until || until < now)
-    return false;
+  if (!c.resume || !liveWait(c, now)) return false;
   if (!run.taskMemory) {
     const connections = run.connections.map((at) => ({
       ...at,

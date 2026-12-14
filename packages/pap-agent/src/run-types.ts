@@ -262,6 +262,8 @@ export type Connection = {
    */
   resume?: {
     asked: string;
+    /** Opaque token for this wait's Continue button; absent on old records. */
+    resumeId?: string;
     taskId?: string;
     access: "read" | "write";
     at: number;

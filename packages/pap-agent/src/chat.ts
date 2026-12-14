@@ -17,6 +17,7 @@ import {
   freshProposals,
 } from "./chat-decisions";
 import { keepRequest } from "./chat-questions";
+import { currentResume, matchesResumeAnswer } from "./chat-resume";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
@@ -41,6 +42,7 @@ import {
 import { newCompaniesUse, type CompaniesUse } from "./companies-tool";
 import { answerLabel, type Choice } from "./company-commands";
 import {
+  companyName,
   companyRef,
   connectionAt,
   connectionNamed,
@@ -385,6 +387,35 @@ async function reply(
             ? "That question is no longer open, so nothing was removed or connected. To connect that company, give its address again."
             : "That button is for a company this agent doesn't offer. To connect another company, give its address in a message.",
       });
+    // An obsolete Continue is not the next answer to the current question.
+    // Check under the lock, before starting a turn or consuming anything.
+    if (pressed && "resume" in pressed) {
+      const run = held?.run;
+      if (
+        fresh ||
+        !run ||
+        !matchesResumeAnswer(run.asking, pressed) ||
+        !currentResume(run, run.asking)
+      ) {
+        if (held) started.id = held.id;
+        started.entries = [];
+        started.language = run ? languageOf(run) : "en";
+        const connection = run && connectionAt(run, pressed.resume);
+        const text = say(started.language, "nothingToResume", {
+          name: connection ? companyName(connection) : undefined,
+        });
+        return json(
+          {
+            text,
+            spoken: spokenText(text, started.language),
+            mode: "own",
+            language: started.language,
+            trace: [],
+          },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
     // A conversation with no Company yet is for a page that can show one
     // and let the User choose its Companies. A page that shows one
     // Company names it, as it always had to.

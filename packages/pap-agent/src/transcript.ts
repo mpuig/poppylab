@@ -2,9 +2,9 @@ import {
   clearTaskRecording,
   recordTaskTurn,
   resetCompanyTasks,
-  isCurrentWaitingRequest,
   rememberedTasks,
 } from "./task-memory";
+import { currentResume, matchesResumeAnswer } from "./chat-resume";
 import { agentName } from "./agent";
 import { agentStep, type AgentStep } from "./agent-steps";
 import type { ProposalRef } from "./approval-question";
@@ -455,6 +455,7 @@ const shownEntries = (
     | "former"
     | "language"
     | "taskMemory"
+    | "asking"
   >,
   entries: readonly TranscriptEntry[],
   now = Date.now(),
@@ -463,7 +464,11 @@ const shownEntries = (
     run,
     entries.map((entry) =>
       withoutTurnTag(
-        goesOn(run, entry, now) ? entry : noLongerAsked(run, entry),
+        goesOn(run, entry, now)
+          ? entry
+          : entry.goOn
+            ? noLongerAsked(run, entry)
+            : withoutChoices(entry),
       ),
     ),
   ).map(({ using, kind, again, ...entry }) => {
@@ -487,6 +492,7 @@ export const shownTranscript = (
     | "former"
     | "language"
     | "taskMemory"
+    | "asking"
   >,
   now = Date.now(),
 ) => shownEntries(run, transcriptOf(run), now);
@@ -497,13 +503,23 @@ export const shownTranscript = (
  * answered has no button, and stays as it was asked.
  */
 function goesOn(
-  run: Pick<Run, "connections" | "history" | "transcript" | "taskMemory">,
+  run: Pick<
+    Run,
+    "connections" | "history" | "transcript" | "taskMemory" | "asking"
+  >,
   entry: TranscriptEntry,
   now: number,
 ) {
-  if (!entry.goOn || !entry.choices) return true;
-  const at = run.connections.find((c) => originOf(c) === entry.company);
-  return !!at && isCurrentWaitingRequest(run, at, entry.goOn.until, now);
+  const answer = entry.choices?.find(
+    ({ answer }) => "resume" in answer,
+  )?.answer;
+  if (!answer || !("resume" in answer)) return true;
+  const waiting = currentResume(run, run.asking, now);
+  return (
+    !!waiting &&
+    matchesResumeAnswer(run.asking, answer) &&
+    (!entry.goOn || waiting.until === entry.goOn.until)
+  );
 }
 
 /** A question to go on that a newer one replaced: no words, no buttons. */

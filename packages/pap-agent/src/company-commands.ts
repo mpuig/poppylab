@@ -26,6 +26,7 @@ import {
   questionCents,
   type ProposalRef,
 } from "./approval-question";
+import { RESUME_ID_PATTERN, type ResumeAnswer } from "./resume-answer";
 import { money } from "./operation-presentation";
 import { consentKind, type CompanyRef } from "./pending";
 import type { Nameable } from "./company-names";
@@ -102,7 +103,7 @@ export type Answer =
       };
     }
   | { signout: string }
-  | { resume: string }
+  | ResumeAnswer
   | { invitation: { company: string; accept: boolean } };
 
 /**
@@ -197,6 +198,17 @@ export function readAnswer(value: unknown): Answer | undefined {
       ? { message, ...(company !== undefined ? { company } : {}) }
       : undefined;
   }
+  if ("resume" in value) {
+    const { resume, resumeId, ...other } = value as Record<string, unknown>;
+    if (
+      !origin(resume) ||
+      Object.keys(other).length ||
+      (resumeId !== undefined &&
+        (typeof resumeId !== "string" || !RESUME_ID_PATTERN.test(resumeId)))
+    )
+      return undefined;
+    return { resume, ...(resumeId !== undefined ? { resumeId } : {}) };
+  }
   const [[kind, named] = [], ...more] = Object.entries(value);
   if (more.length) return undefined;
   const fields = (one: unknown) =>
@@ -258,12 +270,7 @@ export function readAnswer(value: unknown): Answer | undefined {
       ? { invitation: { company: asked.company, accept: asked.accept } }
       : undefined;
   }
-  if (kind === "signout" || kind === "resume")
-    return !origin(named)
-      ? undefined
-      : kind === "signout"
-        ? { signout: named }
-        : { resume: named };
+  if (kind === "signout") return origin(named) ? { signout: named } : undefined;
   if (kind === "swap") {
     const asked = fields(named);
     const keys = asked ? Object.keys(asked) : [];

@@ -4,9 +4,8 @@
  * a Company before a consent and after one, and the answers that go on
  * with the request that waited there or with a Company's invitation.
  */
-import { companyProfile } from "@poppy-lab/pap-core";
 import { boundedScopes, consentFor, type Need } from "./account-needs";
-import { canChange } from "./account-permissions";
+import { canResume, currentResume, matchesResumeAnswer } from "./chat-resume";
 import type { ProposalRef } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
@@ -69,7 +68,12 @@ export type Asking =
   | { correction: { approve: ProposalRef; rest?: string } }
   | { signin: { company: string; access: "read" | "write" } }
   | { signout: string[] }
-  | { resume: string; taskId?: string; waitingSince?: number }
+  | {
+      resume: string;
+      resumeId?: string;
+      taskId?: string;
+      waitingSince?: number;
+    }
   | { invitation: string }
   | { retry: { asked: string; company?: string } }
   | { connect: { company: string; name: string; asked: string } }
@@ -295,23 +299,6 @@ export function signInQuestion(
   };
 }
 
-function canResume(
-  connection: Connection,
-  resume: NonNullable<Connection["resume"]>,
-) {
-  const profile = connection.company
-    ? companyProfile(connection.company)
-    : undefined;
-  const granted = (connection.scopes ?? "").split(" ");
-  return (
-    !!connection.accountToken &&
-    !connection.accountUnavailable &&
-    (resume.access !== "write" ||
-      canChange(profile, connection.scopes ?? "")) &&
-    !resume.scopes?.some((scope) => !granted.includes(scope))
-  );
-}
-
 /**
  * After a sign-in or a second consent completes at a Company: the request
  * that waited for it, asked about again. Nothing is sent until the User
@@ -335,6 +322,7 @@ export function askToResume(
   // read what they asked to read is one question too many. A change still
   // asks, though it ends in a proposal they approve.
   const read = !!resume.read;
+  const resumeId = (resume.resumeId ??= crypto.randomUUID());
   const words = { name, request: quoted(resume.asked) };
   const text = read
     ? say(language, "resumeReading", words)
@@ -345,11 +333,15 @@ export function askToResume(
       ? spokenText(text, language)
       : say(language, "resumeAskSpoken", { name }),
     choices: [
-      { label: say(language, "resumeButton"), answer: { resume: origin } },
+      {
+        label: say(language, "resumeButton"),
+        answer: { resume: origin, resumeId },
+      },
     ],
   };
   run.asking = {
     resume: origin,
+    resumeId,
     ...(resume.taskId
       ? { taskId: resume.taskId, waitingSince: resume.at }
       : {}),
@@ -454,17 +446,15 @@ export function resume(
 ): Answered {
   const run = turn.conversation;
   const connection = connectionAt(run, company);
-  const waited = connection && waitingRequest(run, connection);
-  if (
-    !connection ||
-    !waited?.taskId ||
-    !open ||
-    !("resume" in open) ||
-    originOf(connection) !== open.resume ||
-    (open.taskId !== undefined &&
-      (open.taskId !== waited.taskId || open.waitingSince !== waited.at)) ||
-    !canResume(connection, waited)
-  )
+  const pressed = request.pressed;
+  const current = currentResume(run, open);
+  const waited =
+    connection &&
+    current?.connection === connection &&
+    (!pressed || ("resume" in pressed && matchesResumeAnswer(open, pressed)))
+      ? waitingRequest(run, connection)
+      : undefined;
+  if (!connection || !waited?.taskId)
     return says(
       turn,
       connection,

@@ -1263,6 +1263,50 @@ describe("Iris's other questions, answered by their options", () => {
     expect(turn.typed).toBe("alpha");
   });
 
+  it.each(["button", "typed", "legacy button"] as const)(
+    "continues the current login wait by %s",
+    async (how) => {
+      const run = {
+        ...conversation(),
+        connections: [connected(bank, "Harborline Bank", "poppy:read")],
+      };
+      const c = run.connections[0]!;
+      const asked = "Check my checking balance";
+      let choice: Answer;
+      let open: Asking | undefined;
+      if (how === "legacy button") {
+        c.resume = { asked, access: "read", at: Date.now() };
+        choice = { resume: bank };
+        open = { resume: bank };
+      } else {
+        keepRequest(run, c, asked, { access: "read" });
+        choice = askToResume(run, c)!.choices[0]!.answer;
+        open = taken(run);
+      }
+      if (how === "typed") {
+        const { turn, answered } = await answer(
+          run,
+          "alpha",
+          picks("resume", "alpha"),
+          open,
+        );
+        expect(answered).toBeUndefined();
+        expect(turn.asked).toBe(asked);
+      } else {
+        if (!("resume" in choice))
+          throw new Error("Expected a Continue choice");
+        const turn = turnOf(run, "Yes, go on");
+        const request = requestOf("", { pressed: choice });
+        expect(
+          await answerQuestion(turn, request, open, caller),
+        ).toBeUndefined();
+        expect(turn.asked).toBe(asked);
+        expect(request.body.company).toBe(bank);
+      }
+      expect(c.resume).toBeUndefined();
+    },
+  );
+
   it("does not let an open login question resume a newer task at the same company", async () => {
     const run = {
       ...conversation(),

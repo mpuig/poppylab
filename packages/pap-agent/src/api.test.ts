@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   answerChoice,
   getConversation,
+  listPending,
   sendMessage,
   startConversation,
 } from "./api";
@@ -137,6 +138,60 @@ it.each(["open", "cleared", "unrelated"] as const)(
     expect((await loadRun(visitor, id))?.run.calls).toBe(0);
   },
 );
+
+it("does not let a stale Continue button answer a new wait at the same Company", async () => {
+  const bank = "https://bank.example";
+  const initial = await createRun(visitor, bank);
+  const { id, run } = initial;
+  const c = run.connections[0]!;
+  c.accountToken = "refresh-token";
+  c.scopes = "read";
+  keepRequest(run, c, "Show my balance", { access: "read" }, true);
+  const old = askToResume(run, c)!.choices[0]!.answer;
+  expect(await releaseRun(visitor, initial)).toBe(true);
+  expect(
+    await sendMessage(caller, id, { text: "Cancel this task" }),
+  ).toMatchObject({ ok: true });
+
+  const next = await acquireRun(visitor, id);
+  if (!next || next === "busy")
+    throw new Error("Expected the conversation lock");
+  const bankAfter = next.run.connections[0]!;
+  keepRequest(
+    next.run,
+    bankAfter,
+    "Show my statement",
+    { access: "read" },
+    true,
+  );
+  const current = askToResume(next.run, bankAfter)!.choices[0]!.answer;
+  const waiting = bankAfter.resume;
+  const asking = next.run.asking;
+  expect(await releaseRun(visitor, next)).toBe(true);
+  const pending = await listPending(caller);
+  expect(pending).toMatchObject({
+    ok: true,
+    value: { items: [{ kind: "question" }] },
+  });
+
+  for (const answer of [old, { resume: bank }]) {
+    expect(await answerChoice(caller, id, { answer })).toMatchObject({
+      ok: true,
+      value: { messages: [], replaced: false },
+    });
+    const stored = (await loadRun(visitor, id))!.run;
+    expect(stored.connections[0]?.resume).toEqual(waiting);
+    expect(stored.asking).toEqual(asking);
+    expect(stored.calls).toBe(0);
+    expect(await listPending(caller)).toEqual(pending);
+    const view = await getConversation(caller, id);
+    if (!view.ok) throw new Error("Expected the conversation");
+    expect(view.value.messages.at(-1)?.goOn).toEqual(current);
+  }
+  expect(old).not.toEqual(current);
+  expect(current).toMatchObject({ resume: bank, resumeId: expect.any(String) });
+  expect(JSON.stringify(current)).not.toContain(waiting!.taskId);
+});
 
 it("reports a save conflict rather than returning an unsaved turn", async () => {
   const store = memoryBackend();

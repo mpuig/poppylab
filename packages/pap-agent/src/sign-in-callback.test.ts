@@ -244,7 +244,13 @@ describe("signInCallback persistence failure handling", () => {
       if (!view.ok) throw new Error("Expected a readable conversation");
       if (mode === "first") {
         expect(stored.connections[0]?.resume?.taskId).toBe(taskId);
-        expect(view.value.messages.at(-1)?.goOn).toEqual({ resume: COMPANY });
+        expect(view.value.messages.at(-1)?.goOn).toEqual({
+          resume: COMPANY,
+          resumeId: expect.any(String),
+        });
+        expect(view.value.messages.at(-1)?.goOn).toEqual(
+          view.value.messages.at(-1)?.choices?.[0]?.answer,
+        );
       } else {
         expect(stored.connections[0]?.resume).toBeUndefined();
         expect(view.value.messages.every((message) => !message.goOn)).toBe(

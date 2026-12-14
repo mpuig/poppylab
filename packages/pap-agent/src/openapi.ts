@@ -323,7 +323,7 @@ function buildSchemas(): Record<string, Schema> {
       answerInputSchema,
       {
         description:
-          "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
+          "Structured payload carried by a quick-reply `Choice`. Carries exactly one command, with only that command’s allowed fields; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in when its opaque `resumeId` matches the open wait; `invitation` accepts or declines a Direct Conversation.",
         oneOfByKey: {
           company: "Selects an already-connected Company by origin.",
           together:
@@ -361,8 +361,14 @@ function buildSchemas(): Record<string, Schema> {
             },
           },
           signout: "Origin URL of the Company to sign out from.",
-          resume:
-            "Origin URL of the Company whose pending request should resume after sign-in.",
+          resume: {
+            description:
+              "Origin URL of the Company whose pending request should resume after sign-in.",
+            beside: {
+              resumeId:
+                "Opaque nonce for this wait. Send the complete answer unchanged, including this value. Only pre-existing waits and questions issued without a nonce accept its absence. A stale or mismatched answer does not consume the current wait.",
+            },
+          },
           invitation: {
             description:
               "Responds to a Company's invitation to speak directly with the user.",

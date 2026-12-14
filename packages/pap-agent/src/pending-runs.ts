@@ -2,7 +2,8 @@
  * What waits for the User in their stored conversations (`pending.ts`),
  * for `GET /api/v1/pending`: the running ones only, the newest first.
  */
-import { RESUME_MS, signInAnswer } from "./chat-questions";
+import { signInAnswer } from "./chat-questions";
+import { currentResume } from "./chat-resume";
 import { companyRef, originOf } from "./connections";
 import { languageOf } from "./language";
 import { pendingItems, type OpenAsk, type PendingItem } from "./pending";
@@ -23,11 +24,8 @@ export function openAsk(run: Run, now = Date.now()): OpenAsk | undefined {
       : { signin: asking.signin };
   }
   if (asking && "resume" in asking) {
-    const at = run.connections.find((c) => originOf(c) === asking.resume)
-      ?.resume?.at;
-    // Without the request that waited, there is nothing to go on with.
-    if (at === undefined || at + RESUME_MS <= now) return undefined;
-    return { resume: asking.resume, until: at + RESUME_MS };
+    const waiting = currentResume(run, asking, now);
+    return waiting && { resume: asking.resume, until: waiting.until };
   }
   if (asking && "invitation" in asking)
     return { invitation: asking.invitation };
