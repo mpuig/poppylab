@@ -122,6 +122,10 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 
 vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
   allowedLocalOrigins: () => ["http://juniper.localhost:4100"],
+  // The checkpoint, not the mock transport, now creates the reference.
+  approvalFor: (
+    await vi.importActual<typeof Runtime>("@poppy-lab/pap-agent/runtime")
+  ).approvalFor,
   sendApproval: state.request,
   recordOperation: (
     await vi.importActual<typeof OperationStore>(
@@ -227,20 +231,23 @@ function request(body: unknown, origin = "http://localhost:3000") {
     body: JSON.stringify(body),
   });
 }
-/**
- * The next approval is sent and then fails with `error`. As sendApproval
- * does before it sends, the approval stays with the operation.
- */
+let sentReference: string | undefined;
+/** Capture the first actual reference before the simulated failure. */
 function sendThenFail(error: () => unknown) {
   state.request.mockImplementationOnce(
-    async (_run: unknown, op: Record<string, unknown>, approver = "user") => {
-      op.approval ??= { approver, approved_at: 1791487260, reference: "a1" };
+    async (_run: unknown, op: Runtime.Operation) => {
+      sentReference ??= op.approval?.reference;
       throw error();
     },
   );
 }
+function firstReference() {
+  expect(sentReference).toMatch(/^apr_/);
+  return sentReference;
+}
 const lost = () => new Error("socket hang up");
 beforeEach(async () => {
+  sentReference = undefined;
   vi.stubEnv("NODE_ENV", "development");
   Object.assign(state.run, { protocol: "1.0", busy: false });
   // seedRun reuses this fixture. Do not carry a task or a decision about
@@ -628,13 +635,14 @@ describe("Human-controlled account boundary", () => {
         state: "declined",
         changed: time,
       });
-      // An approval the Company performs.
+      // A new revision: declining r1 closed it permanently.
+      op().revision = "r2";
       op().state = "proposed";
       op().request = { url: "http://juniper.localhost:4100/x", body: {} };
       time = at(3000);
       state.request.mockResolvedValueOnce({ summary: "Done" });
       const approved = await POST(
-        request({ action: "approve", id: "op_test", revision: "r1" }),
+        request({ action: "approve", id: "op_test", revision: "r2" }),
       );
       expect((await approved.json()).operation).toMatchObject({
         state: "succeeded",
@@ -1127,7 +1135,7 @@ describe("Human-controlled account boundary", () => {
       expect(state.request).toHaveBeenCalledTimes(2);
       expect(state.request.mock.calls[1]![1]).toMatchObject({
         revision: "r1",
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -1173,7 +1181,7 @@ describe("Human-controlled account boundary", () => {
       expect(again.status).toBe(200);
       expect((await again.json()).operation.state).toBe("succeeded");
       expect(state.request.mock.calls[1]![1]).toMatchObject({
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -1293,7 +1301,7 @@ describe("Human-controlled account boundary", () => {
     expect((await r.json()).code).toBe("outcome_unknown");
     expect(state.connection.operations.op_test).toMatchObject({
       state: "uncertain",
-      approval: { approver: "user", reference: "a1" },
+      approval: { approver: "user", reference: firstReference() },
     });
     expect((await act("approve")).status).toBe(409);
   });
@@ -1356,7 +1364,7 @@ describe("Human-controlled account boundary", () => {
       });
       expect(state.request.mock.calls[2]![1]).toMatchObject({
         revision: "r1",
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -1382,7 +1390,7 @@ describe("Human-controlled account boundary", () => {
         revision: "r1",
         state: "uncertain",
         terms: { to: "Saturday" },
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
       // No revision of it can be approved, by the User or by a rule.
       for (const revision of ["r1", "r2"])
@@ -1407,7 +1415,7 @@ describe("Human-controlled account boundary", () => {
       expect((await retried.json()).operation.state).toBe("succeeded");
       expect(state.request.mock.calls[1]![1]).toMatchObject({
         revision: "r1",
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -2127,7 +2135,7 @@ describe("An operation whose conversation refuses the approval (§8.10, §8.12)"
       state.request.mockResolvedValueOnce({ summary: "Refunded." });
       expect((await act("retry")).status).toBe(200);
       expect(state.request.mock.calls[1]![1]).toMatchObject({
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -3279,7 +3287,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
           );
           if (unknown)
             expect(state.request.mock.calls[sends]![1]).toMatchObject({
-              approval: { approver: by, reference: "a1" },
+              approval: { approver: by, reference: firstReference() },
             });
         },
       );

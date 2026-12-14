@@ -966,7 +966,7 @@ describe("a conversation stored before the core was a package", () => {
         expect(answer.data.code).toBe("outcome_unknown");
         // Never "ask for the change again": it may have been made.
         expect(answer.data.error).toBe(
-          "An approval of this change was already sent to Harborline Bank, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which Harborline Bank performs at most once, or check with Harborline Bank and say whether the change was done.",
+          "An approval of this change may already have reached Harborline Bank, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which Harborline Bank performs at most once, or check with Harborline Bank and say whether the change was done.",
         );
       }
       expect((await shown(p)).state).toBe("uncertain");

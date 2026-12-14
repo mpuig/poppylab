@@ -38,7 +38,12 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
 import { agentStep } from "@poppy-lab/pap-agent/agent-steps";
 import { logEntry } from "@poppy-lab/pap-agent/protocol-log";
-import { listConversations, seedRun } from "@poppy-lab/pap-agent/runs";
+import {
+  configureBackend,
+  listConversations,
+  memoryBackend,
+  seedRun,
+} from "@poppy-lab/pap-agent/runs";
 import type { Connection, Run } from "@poppy-lab/pap-agent/runtime";
 import { onlyConnection as at } from "@poppy-lab/pap-agent/connections";
 import { POST } from "./route";
@@ -179,6 +184,8 @@ async function say(run: Run, message: string) {
   };
 }
 beforeEach(() => {
+  // Seeding bypasses admission; never count another case's seeded runs.
+  configureBackend(memoryBackend({ seeds: true }));
   transport.mockReset().mockImplementation(async (url) => {
     if (url === origin + "/poppy/openapi.json") return api;
     return { ok: true };
