@@ -4,6 +4,7 @@ import type { ChatRequest } from "./chat-body";
 import { chooseCompany } from "./chat-companies";
 import { recordCompanyTurn, type HeldTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
+import { jevRoutingContext } from "./jev-routing-context";
 import type { Reading } from "./message-reading";
 import { turnConnection } from "./routing";
 import type { Operation, Run } from "./runtime";
@@ -226,6 +227,96 @@ describe("history-derived task routing", () => {
     });
     expect(run.calls).toBe(0);
   });
+
+  it.each([false, true])(
+    "keeps a structured topic past the routing window (several Companies: %s)",
+    async (several) => {
+      const run = conversation();
+      const at = run.connections[1]!;
+      const group = several ? run.connections.slice(0, 2) : [at];
+      const companies = group.map(({ url }) => url);
+      recordTurn(run, at, "Check my balance", "OK", { turn: group });
+      for (const day of [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+      ]) {
+        const asked = `And ${day}?`;
+        recordCompanyTurn(
+          {
+            written: asked,
+            asked,
+            typed: undefined,
+            conversation: run,
+            reading: followsOn,
+          },
+          at,
+          "OK",
+          { turn: group },
+        );
+      }
+      const history = run.history.slice(-12);
+      expect(
+        history
+          .filter(({ role }) => role === "user")
+          .map(({ continuingTopic }) => continuingTopic),
+      ).toEqual(Array(6).fill("balance"));
+      expect(history.some(({ content }) => content.includes("balance"))).toBe(
+        false,
+      );
+      const connected = new Set(run.connections.map(({ url }) => url));
+      expect(jevRoutingContext(history, connected)).toEqual({
+        active_task: { company: bank, topic: "balance" },
+        recent_tasks: [],
+      });
+      expect(context(run).active).toEqual({ companies, topic: "balance" });
+      if (several) {
+        expect(
+          taskRoutingContext(history, new Set([bank, shop])).active,
+        ).toBeUndefined();
+        expect(
+          await turnConnection(
+            run,
+            "Could you compare that with last year?",
+            undefined,
+            {
+              ask: async () => "unsure",
+              reading: async () => followsOn,
+            },
+          ),
+        ).toEqual({ connection: at, also: [group[0]] });
+      }
+
+      await typed(run, "Resume the balance");
+      expect(run.history.at(-1)?.resumedTask).toEqual({
+        companies,
+        topic: "balance",
+      });
+      await typed(run, "Cancel this task");
+      expect(context(run)).toEqual({
+        active: undefined,
+        suspended: [],
+        cancelled: true,
+      });
+      expect(await turnConnection(run, "Resume the balance")).toEqual({
+        taskControl: "noMatch",
+      });
+      expect(await turnConnection(run, "Do it")).toEqual({
+        taskControl: "needRequest",
+      });
+      forgetEarlier(run);
+      expect(context(run)).toEqual({
+        active: undefined,
+        suspended: [],
+        cancelled: false,
+      });
+      expect(run.calls).toBe(0);
+    },
+  );
 
   it.each([
     {
@@ -651,6 +742,28 @@ describe("history-derived task routing", () => {
       cancelled: false,
     });
     expect(run.calls).toBe(0);
+  });
+
+  it("drops the waiting request on a non-primary group member, not a different request on its primary", async () => {
+    const run = conversation();
+    bill(run);
+    const [utility, bankConnection] = run.connections;
+    utility!.resume = {
+      at: Date.now(),
+      access: "read",
+      asked: run.history[0]!.content,
+      read: true,
+    };
+    const unrelated = {
+      at: Date.now(),
+      access: "read" as const,
+      asked: "Show a separate invoice from last year",
+      read: true as const,
+    };
+    bankConnection!.resume = unrelated;
+    await typed(run, "Cancel this task");
+    expect(utility!.resume).toBeUndefined();
+    expect(bankConnection!.resume).toEqual(unrelated);
   });
 
   it("does not widen a named correction back to the earlier group", async () => {
