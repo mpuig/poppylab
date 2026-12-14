@@ -24,6 +24,7 @@
 import { agentName } from "./agent";
 import { needNote, noteNeed, type Need } from "./account-needs";
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   ProtocolError,
   type ApiTool,
@@ -62,6 +63,7 @@ type Thread = {
   approvalReplies?: Array<{
     id: string;
     account?: string;
+    evidenceVersion: 1;
     reply: ApprovalReply;
     /** False until the bounded read reaches a quiet, fully drained page. */
     complete: boolean;
@@ -177,7 +179,11 @@ function validEvent(event: unknown): event is Event {
 }
 
 /** §8.5: a read response, checked before anything in it is used. */
-function parseRead(value: unknown) {
+function parseRead(
+  value: unknown,
+  requestCursor: string | undefined,
+  inspected: Map<string, Event>,
+) {
   if (
     !object(value) ||
     !validId(value.conversation_id) ||
@@ -188,20 +194,32 @@ function parseRead(value: unknown) {
     throw new Error("Invalid conversation response");
   const raw: unknown = value.events;
   if (!Array.isArray(raw)) throw new Error("Invalid conversation events");
-  for (const event of raw)
+  const events: Event[] = [];
+  const page = new Map<string, Event>();
+  const limit = Math.min(raw.length, 100);
+  for (const [index, event] of raw.entries()) {
     if (!validEvent(event)) throw new Error("Invalid conversation events");
-  const events = (raw as Event[]).slice(0, 100);
-  const truncated = raw.length > events.length;
+    const previous = page.get(event.id) ?? inspected.get(event.id);
+    if (previous && !isDeepStrictEqual(previous, event))
+      throw new Error("Conflicting conversation event ID");
+    page.set(event.id, event);
+    if (index < limit && !previous) {
+      events.push(event);
+      inspected.set(event.id, event);
+    }
+  }
+  const truncated = raw.length > limit;
   const last = (raw as Event[]).at(-1)?.id;
   const remoteCursor = value.cursor;
   if (
     (remoteCursor != null && !validId(remoteCursor)) ||
-    (last && remoteCursor != null && remoteCursor !== last)
+    (last && remoteCursor != null && remoteCursor !== last) ||
+    (!last && (remoteCursor ?? undefined) !== requestCursor)
   )
     throw new Error("Invalid conversation cursor");
   // Every event ID is also a cursor (§8.5). Never jump to the remote
   // cursor when local processing has left part of its page unread.
-  const cursor = events.at(-1)?.id ?? remoteCursor ?? undefined;
+  const cursor = (raw as Event[])[limit - 1]?.id ?? requestCursor;
   return {
     id: value.conversation_id,
     events,
@@ -519,7 +537,8 @@ export function conversationSession(connection: Connection, options: Options) {
         throw error;
       value = await send();
     }
-    const first = parseRead(value);
+    const inspected = new Map<string, Event>();
+    const first = parseRead(value, cursor, inspected);
     // Only creation can supply a new ID; a child cannot be its own parent.
     const id = expectedId || first.id;
     if (first.id !== id || id === parentId)
@@ -536,7 +555,11 @@ export function conversationSession(connection: Connection, options: Options) {
       cursor = nextCursor;
       const next = new URL(`${options.endpoint}/${id}/events`);
       if (cursor) next.searchParams.set("cursor", cursor);
-      read = parseRead(await options.request(connection, next.href, "GET"));
+      read = parseRead(
+        await options.request(connection, next.href, "GET"),
+        cursor,
+        inspected,
+      );
       if (read.id !== id) throw new UnexpectedConversationId();
       pages.push(read);
     }
@@ -937,14 +960,13 @@ const MAX_APPROVAL_POLLS = 3;
 type ApprovalReply =
   | {
       kind: "performed";
-      operationId: string;
-      revision?: string | undefined;
+      receipt: Record<string, unknown>;
       summary?: string | undefined;
     }
   | {
       kind: "declined";
-      operationId?: string | undefined;
-      revision?: string | undefined;
+      operationId: string;
+      revision: string;
       reason?: string | undefined;
     }
   | { kind: "terms"; operation: RemoteOperation }
@@ -961,24 +983,129 @@ function attributedApprovalId(message: Record<string, unknown>) {
     : undefined;
 }
 
-/** The result shapes used by the allowlisted conversation operation providers. */
-function conversationOperationReceipt(data: Record<string, unknown>) {
-  const refund = (value: unknown) =>
-    object(value) && Number.isFinite(value.amount_cents);
-  return (
-    refund(data.refund) ||
-    (Array.isArray(data.refunds) &&
-      data.refunds.length > 0 &&
-      data.refunds.every(refund)) ||
-    (object(data.card) &&
-      validId(data.card.id) &&
-      data.card.status === "frozen") ||
-    validId(data.case_id) ||
-    (object(data.change) &&
-      validId(data.change.usage_point_id) &&
-      typeof data.change.to_plan === "string" &&
-      typeof data.change.effective_date === "string")
-  );
+const RECEIPT_FIELDS = [
+  "refund",
+  "refunds",
+  "case_id",
+  "card",
+  "change",
+] as const;
+
+const positiveInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const plan = (value: unknown) => value === "flat" || value === "time-of-use";
+const day = (value: unknown) =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  new Date(`${value}T00:00:00Z`).toJSON()?.slice(0, 10) === value;
+
+/** Operations v3 has no conversation success envelope. Match the result
+ * fields these Lab providers actually return against the approved terms. */
+function receiptMatchesTerms(
+  data: Record<string, unknown>,
+  terms: Record<string, unknown>,
+) {
+  const fields = RECEIPT_FIELDS.filter((key) => key in data);
+  if (fields.length !== 1) return false;
+  switch (fields[0]) {
+    case "case_id": // Juniper support case
+      return (
+        terms.kind === "support_case" &&
+        validId(data.case_id) &&
+        data.case_id === terms.case_id
+      );
+    case "card": // Harborline card freeze
+      return (
+        object(data.card) &&
+        validId(data.card.id) &&
+        terms.card_id === data.card.id &&
+        terms.from_status === "active" &&
+        terms.to_status === "frozen" &&
+        data.card.status === terms.to_status &&
+        typeof terms.card_label === "string" &&
+        data.card.label === terms.card_label &&
+        typeof terms.card_last4 === "string" &&
+        /^\d{4}$/.test(terms.card_last4) &&
+        data.card.last4 === terms.card_last4 &&
+        positiveInteger(terms.card_version) &&
+        positiveInteger(data.card.version) &&
+        data.card.version === terms.card_version + 1
+      );
+    case "change": // Fernwick plan change
+      return (
+        object(data.change) &&
+        validId(data.change.usage_point_id) &&
+        data.change.usage_point_id === terms.usage_point_id &&
+        plan(terms.from_plan) &&
+        plan(terms.to_plan) &&
+        terms.from_plan !== terms.to_plan &&
+        data.change.from_plan === terms.from_plan &&
+        data.change.to_plan === terms.to_plan &&
+        day(terms.effective_date) &&
+        data.change.effective_date === terms.effective_date
+      );
+    case "refund":
+    case "refunds": {
+      // Lantern single-item and whole-order refunds
+      if (
+        !validId(terms.order_id) ||
+        !positiveInteger(terms.refund_cents) ||
+        typeof terms.currency !== "string" ||
+        !/^[A-Z]{3}$/.test(terms.currency) ||
+        data.currency !== terms.currency
+      )
+        return false;
+      const refundLine = (line: unknown) =>
+        object(line) &&
+        line.order_id === terms.order_id &&
+        validId(line.dish_id) &&
+        positiveInteger(line.quantity) &&
+        positiveInteger(line.amount_cents)
+          ? {
+              dish: line.dish_id,
+              quantity: line.quantity,
+              cents: line.amount_cents,
+            }
+          : undefined;
+      if (fields[0] === "refund") {
+        const line = refundLine(data.refund);
+        return (
+          !!line &&
+          !("lines" in terms) &&
+          line.dish === terms.dish_id &&
+          line.quantity === terms.quantity &&
+          line.cents === terms.refund_cents
+        );
+      }
+      const lines = terms.lines;
+      if (
+        !object(lines) ||
+        "dish_id" in terms ||
+        "quantity" in terms ||
+        !Array.isArray(data.refunds) ||
+        data.refunds.length === 0 ||
+        data.refunds.length !== Object.keys(lines).length
+      )
+        return false;
+      const seen = new Set<string>();
+      let total = 0;
+      for (const item of data.refunds) {
+        const line = refundLine(item);
+        if (
+          !line ||
+          seen.has(line.dish) ||
+          !Object.hasOwn(lines, line.dish) ||
+          line.quantity !== lines[line.dish]
+        )
+          return false;
+        seen.add(line.dish);
+        total += line.cents;
+      }
+      return total === terms.refund_cents;
+    }
+    default:
+      return false;
+  }
 }
 
 function approvalReply(
@@ -990,7 +1117,7 @@ function approvalReply(
   const next = object(ext) ? ext.operation : undefined;
   const declined = object(ext) ? ext.declined : undefined;
   const data = message.data;
-  const receipt = object(data) && conversationOperationReceipt(data);
+  const receipt = object(data) && RECEIPT_FIELDS.some((field) => field in data);
   if (
     (next !== undefined && declined !== undefined) ||
     (receipt &&
@@ -1005,13 +1132,14 @@ function approvalReply(
     if (!object(declined)) return { kind: "invalid" };
     const operationId = declined.operation_id;
     const revision = declined.revision;
-    if (
-      (operationId !== undefined && !validId(operationId)) ||
-      (revision !== undefined && !validId(revision))
-    )
-      return { kind: "invalid" };
+    if (!validId(operationId) || !validId(revision)) return { kind: "invalid" };
     const reason = clip(declined.reason, 500);
-    return { kind: "declined", operationId, revision, reason };
+    return {
+      kind: "declined",
+      operationId,
+      revision,
+      ...(reason ? { reason } : {}),
+    };
   }
   if (next !== undefined) {
     try {
@@ -1020,31 +1148,16 @@ function approvalReply(
       return { kind: "invalid" };
     }
   }
-  if (!object(data)) return undefined;
-  const operationId = data.operation_id;
-  const revision = data.revision;
+  if (!receipt) return undefined;
+  const { operation_id, revision } = data;
   if (
-    (operationId !== undefined && !validId(operationId)) ||
-    (revision !== undefined && !validId(revision))
+    !validId(operation_id) ||
+    (revision !== undefined && !validId(revision)) ||
+    bytesOf(data) > 4000
   )
     return { kind: "invalid" };
-  if (typeof data.error === "string" && data.error.trim())
-    return {
-      kind: "declined",
-      operationId,
-      revision,
-      reason: clip(message.text, 500),
-    };
-  // Operations v3 doesn't define a success envelope for conversations.
-  // Attribution only says the request was considered (§8.4). Require a
-  // structured receipt for this operation, not prose or an acknowledgement.
-  if (operationId && receipt)
-    return {
-      kind: "performed",
-      operationId,
-      revision,
-      summary: clip(message.text, 2000),
-    };
+  const summary = clip(message.text, 2000);
+  return { kind: "performed", receipt: data, ...(summary ? { summary } : {}) };
 }
 
 function mergeApprovalReply(
@@ -1053,7 +1166,7 @@ function mergeApprovalReply(
 ) {
   // Progress contributes no evidence. Contradictory terminal results must
   // never be resolved by ordering, including across a saved page boundary.
-  if (previous && JSON.stringify(previous) !== JSON.stringify(next))
+  if (previous && !isDeepStrictEqual(previous, next))
     return { kind: "invalid" } as const;
   return next;
 }
@@ -1063,8 +1176,8 @@ function keptApprovalReply(connection: Connection, thread: Thread, id: string) {
     (entry) =>
       entry.id === id &&
       entry.account === connection.companyAccount &&
-      // Older snapshots treated plain acknowledgement as execution.
-      typeof entry.complete === "boolean",
+      // Older snapshots could not establish the result or how it was inferred.
+      entry.evidenceVersion === 1,
   );
 }
 
@@ -1080,13 +1193,20 @@ function rememberApprovalReply(
     ...(thread.approvalReplies ?? []).filter(
       (entry) => entry.id !== id || entry.account !== account,
     ),
-    { id, ...(account !== undefined ? { account } : {}), reply, complete },
+    {
+      id,
+      ...(account !== undefined ? { account } : {}),
+      evidenceVersion: 1 as const,
+      reply,
+      complete,
+    },
   ].slice(-8);
   while (entries.length && bytesOf(entries) > 32_768) entries.shift();
   thread.approvalReplies = entries;
 }
 
 function matchesApproval(
+  op: Operation,
   approval: Approval,
   reply: ApprovalReply,
 ): reply is Exclude<ApprovalReply, { kind: "invalid" }> {
@@ -1096,10 +1216,17 @@ function matchesApproval(
       reply.operation.operation_id === approval.operation_id &&
       reply.operation.revision !== approval.revision
     );
+  if (reply.kind === "declined")
+    return (
+      reply.operationId === approval.operation_id &&
+      reply.revision === approval.revision
+    );
+  const { receipt } = reply;
   return (
-    (reply.operationId === undefined ||
-      reply.operationId === approval.operation_id) &&
-    (reply.revision === undefined || reply.revision === approval.revision)
+    receipt.operation_id === approval.operation_id &&
+    (!("revision" in receipt) || receipt.revision === approval.revision) &&
+    !!op.terms &&
+    receiptMatchesTerms(receipt, op.terms)
   );
 }
 
@@ -1143,6 +1270,11 @@ export async function approveInConversation(
   approval: Approval,
   request: Request,
 ) {
+  if (
+    op.operation_id !== approval.operation_id ||
+    op.revision !== approval.revision
+  )
+    throw new ProtocolError(503, undefined);
   const target = op.request?.conversation;
   if (!target) throw new Error("Operation request unavailable");
   // Do not replace a newer conversation to reconcile an older operation.
@@ -1161,7 +1293,7 @@ export async function approveInConversation(
   const id = approvalRequestId(approval);
   const kept = thread && keptApprovalReply(connection, thread, id);
   if (kept?.complete) {
-    if (!matchesApproval(approval, kept.reply))
+    if (!matchesApproval(op, approval, kept.reply))
       throw new ProtocolError(503, undefined);
     return approvalResult(connection, kept.reply);
   }
@@ -1169,17 +1301,15 @@ export async function approveInConversation(
   let cursor = thread?.cursor;
   const pages: Read[] = [];
   const savedSeen = new Set(thread?.seen);
-  const inspected = new Set<string>();
+  const inspected = new Map<string, Event>();
   const pageCursors = new Set([cursor]);
   let reply = kept?.reply;
   const inspect = (value: unknown) => {
-    const read = parseRead(value);
+    const read = parseRead(value, cursor, inspected);
     if (read.id !== target.id) throw new ProtocolError(503, undefined);
     cursor = read.cursor ?? cursor;
     pages.push(read);
     for (const e of read.events) {
-      if (inspected.has(e.id)) continue;
-      inspected.add(e.id);
       const m = companyMessage(e);
       if (m && attributedApprovalId(m) === id) {
         const evidence = approvalReply(m);
@@ -1245,7 +1375,7 @@ export async function approveInConversation(
     throw new ProtocolError(503, undefined);
   }
 
-  if (!reply || !read.drained || !matchesApproval(approval, reply))
+  if (!reply || !read.drained || !matchesApproval(op, approval, reply))
     throw new ProtocolError(503, undefined);
 
   if (thread) {
