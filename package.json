@@ -17,6 +17,7 @@
     "test": "node --test scripts/conversation/*.test.mjs scripts/read-preparation/*.test.mjs && pnpm --workspace-concurrency=1 -r test --maxWorkers=2",
     "e2e": "pnpm --filter @poppy-lab/playground e2e",
     "scenarios": "node scripts/scenarios.mjs",
+    "metrics:conversation": "node scripts/conversation/metrics.mjs",
     "lint": "eslint apps packages scripts eslint.config.mjs",
     "format": "prettier --write apps packages scripts docs .github *.json *.yaml *.md eslint.config.mjs",
     "format:check": "prettier --check apps packages scripts docs .github *.json *.yaml *.md eslint.config.mjs",
