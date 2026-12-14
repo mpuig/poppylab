@@ -5,11 +5,10 @@ import { agentName } from "./agent";
 import { canChange } from "./account-permissions";
 import {
   accountOperationAttempt,
-  closeAutomaticApproval,
+  fenceReplacement,
   accountOperationGuard,
-  completeAccountOperation,
   priorApprovalBlock,
-  releaseAccountOperation,
+  reconcileAccountOperation,
   reserveAccountOperation,
 } from "./account-operation-authority";
 import { accountRecovery } from "./account-recovery";
@@ -182,16 +181,23 @@ function settle(request: AccountRequest, op: Operation) {
       dispatch.held.id,
       true,
     );
-    if (attempt)
+    if (attempt) {
+      const result =
+        outcome === "done"
+          ? "performed"
+          : op.agentSuperseded || op.requiresHumanApproval || op.agentDeclined
+            ? "close"
+            : "release";
       (dispatch.held.approvalRefunds ??= []).push({
         checkpointVersion: dispatch.held.version,
         origin: originOf(connection),
         operationId: op.operation_id,
-        release: () =>
-          outcome === "done"
-            ? completeAccountOperation(attempt)
-            : releaseAccountOperation(attempt),
+        resolution: { ...attempt, outcome: result },
+        release: async (paired) => {
+          if (!paired) await reconcileAccountOperation(attempt, result);
+        },
       });
+    }
   }
   transitionOperation(op, {
     kind: "settled",
@@ -242,9 +248,10 @@ export async function decide(request: AccountRequest) {
   } finally {
     if (!hour.mayBeCheckpointed) {
       if (hour.uncheckpointedAttempt)
-        await releaseAccountOperation(hour.uncheckpointedAttempt).catch(
-          () => undefined,
-        );
+        await reconcileAccountOperation(
+          hour.uncheckpointedAttempt,
+          "release",
+        ).catch(() => undefined);
       const user = request.caller.user();
       if (hour.place && user)
         await releaseAgentApproval(
@@ -552,6 +559,9 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
           ),
         }
       : undefined,
+    attempt && !attempt.retry && !automatic
+      ? () => accountOperationGuard(attempt, false)
+      : undefined,
   );
   if (checkpointVersion === "guard_changed")
     return json(
@@ -577,16 +587,12 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
       checkpointVersion,
       origin,
       operationId: op.operation_id,
-      release: async () => {
-        if (attempt) {
-          const reconcile =
-            automaticOutcome === "performed"
-              ? completeAccountOperation
-              : automaticOutcome === "close"
-                ? closeAutomaticApproval
-                : releaseAccountOperation;
-          await reconcile(attempt).catch(() => undefined);
-        }
+      ...(attempt && { resolution: { ...attempt, outcome: automaticOutcome } }),
+      release: async (paired) => {
+        if (attempt && !paired)
+          await reconcileAccountOperation(attempt, automaticOutcome).catch(
+            () => undefined,
+          );
         if (place && user) await releaseAgentApproval(user, origin, place);
       },
     });
@@ -712,7 +718,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
         operation_id?: unknown;
         revision?: unknown;
       };
-      if (attempt && approver === "agent") {
+      if (attempt && (approver === "agent" || attempt.retry)) {
         // Even if the Company supplies terms we can't present or the run
         // save loses its lease, their ID must not regain automatic approval.
         let replacement: ReturnType<typeof validateOperation> | undefined;
@@ -722,12 +728,24 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
           // A malformed response establishes no new operation identity.
         }
         if (replacement) {
-          agentAnswer = true;
-          if (replacement.operation_id !== op.operation_id)
-            await closeAutomaticApproval(
-              attempt,
-              replacement.operation_id,
-            ).catch(() => undefined);
+          agentAnswer = approver === "agent";
+          if (
+            replacement.operation_id !== op.operation_id ||
+            (attempt.retry &&
+              agentAnswer &&
+              replacement.revision !== op.revision)
+          ) {
+            // A failed acknowledgement is ambiguous. Only re-read and strengthen
+            // the row; never resend an approval or offer a replacement on error.
+            const fence = () =>
+              fenceReplacement(attempt, replacement.operation_id, agentAnswer);
+            try {
+              await fence().catch(fence);
+            } catch {
+              transitionOperation(op, { kind: "unknown" });
+              throw new RunNotSaved("failed");
+            }
+          }
         }
       }
       if (
@@ -950,9 +968,12 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     // A retry can leave the old uncertainty untouched (e.g. a closed thread).
     // Classify once at the end of the attempt, not just on state transitions.
     if (body.action === "retry") {
-      if (op.state === "uncertain") observe("operation.retry_unresolved");
-      else if (op.state === "succeeded") observe("operation.retry_confirmed");
-      else if (op.state === "superseded") observe("operation.retry_superseded");
+      const final = storedOperation(connection, op.operation_id) ?? op;
+      if (final.state === "uncertain") observe("operation.retry_unresolved");
+      else if (final.state === "succeeded")
+        observe("operation.retry_confirmed");
+      else if (final.state === "superseded")
+        observe("operation.retry_superseded");
       else observe("operation.retry_refused");
     } else if (op.state === "uncertain") observe("operation.uncertain");
   }

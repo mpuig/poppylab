@@ -1,6 +1,12 @@
 import { originOf } from "./connections";
+import { actionKey } from "./account-operation-authority";
 import {
   MAX_ACCOUNT_OPERATION_AUTHORITY,
+  OVERFLOW,
+  authoritySize,
+  ownerClaim,
+  type Resolution,
+  resolveClaim,
   preparing,
   reclaimPreparations,
   type Authority,
@@ -13,6 +19,7 @@ import {
 import { OPERATION_AUTHORITY_PREFIX, type Backend } from "./run-backend";
 import { readRun } from "./run-record";
 import { readRunTransfer } from "./run-transfer-record";
+import type { Run } from "./run-types";
 
 const authorityKey = (origin: string) => {
   if (new URL(origin).origin !== origin)
@@ -40,6 +47,7 @@ export async function inspectOperationRecovery(
     done: 0,
     preparing: 0,
     reclaimable: 0,
+    repairable: 0,
     pending: 0,
     unmatched: 0,
     legacy: 0,
@@ -58,6 +66,8 @@ export async function inspectOperationRecovery(
     if (transfer?.handoff === "retired") continue;
     const run = transfer ? transfer.run : readRun(stored.value);
     if (!run) continue;
+    if (!transfer && row)
+      counts.repairable += [...settlements(run, visitor, origin, row)].length;
     for (const displaced of run.displacedApprovals ?? [])
       if (displaced.origin === origin) evidence.readOnly++;
     for (const former of run.former ?? []) {
@@ -82,7 +92,8 @@ export async function inspectOperationRecovery(
       }
     }
   }
-  for (const item of Object.values(row ?? {})) {
+  for (const [id, item] of Object.entries(row ?? {})) {
+    if (id === OVERFLOW) continue;
     if (item === true) counts.manual++;
     else if (item === "done") counts.done++;
     else if (preparing(item)) {
@@ -100,16 +111,19 @@ export async function inspectOperationRecovery(
       if (!claims.has(item.claim)) counts.unmatched++;
     } else counts.legacy++;
   }
-  const used = row ? Object.keys(row).length : null;
+  const used = row ? authoritySize(row) : null;
   return {
     status:
-      entry?.value === "saturated"
+      entry?.value === "saturated" || row?.[OVERFLOW]
         ? "saturated"
         : used === null
           ? "unavailable"
           : used >= MAX_ACCOUNT_OPERATION_AUTHORITY
             ? "full"
             : "tracked",
+    ...(row?.[OVERFLOW] && {
+      overflow: row[OVERFLOW] === true ? "automatic" : "all",
+    }),
     limit: MAX_ACCOUNT_OPERATION_AUTHORITY,
     used,
     counts,
@@ -129,8 +143,101 @@ export async function recoverOperationReservations(
   const row = authorityRow(entry?.value);
   if (!entry || !row) return { status: "unavailable", recovered: 0 };
   const { next, recovered } = reclaimPreparations(row, Date.now());
-  if (!next) return { status: "unchanged", recovered: 0 };
+  if (!next)
+    return repairSettlement(backend, visitor, origin, key, row, entry.version);
   if (!(await backend.put(visitor, key, next, entry.version)))
     return { status: "conflict", recovered: 0 };
   return { status: "recovered", recovered };
+}
+
+// Older writers saved a settlement before publishing its authority outcome.
+// Repair at most one exact owner per call. Never act on an absent or moved run.
+async function repairSettlement(
+  backend: Backend,
+  visitor: string,
+  origin: string,
+  key: string,
+  row: Authority,
+  version: number,
+) {
+  if (!Object.values(row).some(ownerClaim))
+    return { status: "unchanged", recovered: 0 };
+  for (const [runKey, stored] of await backend.list(visitor, "run:")) {
+    if (readRunTransfer(stored.value)) continue;
+    const run = readRun(stored.value);
+    if (!run) continue;
+    for (const resolution of settlements(run, visitor, origin, row)) {
+      const next = resolveClaim(row, resolution);
+      if (!next) continue;
+      const committed = await backend.put(
+        visitor,
+        key,
+        next,
+        version,
+        undefined,
+        { key: runKey, version: stored.version, before: run.expires },
+      );
+      return committed
+        ? { status: "recovered", recovered: 1 }
+        : { status: "conflict", recovered: 0 };
+    }
+  }
+  return { status: "unchanged", recovered: 0 };
+}
+
+function* settlements(
+  run: Run,
+  visitor: string,
+  origin: string,
+  row: Authority,
+): Generator<Resolution> {
+  if (
+    run.busy ||
+    run.visitor !== visitor ||
+    run.archived ||
+    run.protocol !== "1.0"
+  )
+    return;
+  for (const connection of run.connections) {
+    if (originOf(connection) !== origin) continue;
+    for (const [id, op] of Object.entries(connection.operations ?? {})) {
+      if (
+        !op.account ||
+        !op.authorityClaim ||
+        !op.userSaid ||
+        id !== op.operation_id ||
+        !operationActionable(run, connection, op) ||
+        run.displacedApprovals?.some(
+          (e) => e.origin === origin && e.operation_id === id,
+        )
+      )
+        continue;
+      const action = actionKey(op.account, id);
+      const owner = row[action];
+      if (!ownerClaim(owner) || owner.claim !== op.authorityClaim) continue;
+      const base = {
+        key: authorityKey(origin),
+        action,
+        claim: op.authorityClaim,
+      };
+      if (
+        op.state === "succeeded" &&
+        op.userSaid.outcome === "done" &&
+        op.approvedBy?.reference
+      )
+        yield { ...base, outcome: "performed" };
+      else if (
+        op.state === "expired" &&
+        op.userSaid.outcome === "not_done" &&
+        op.settledApprovalReference
+      )
+        yield {
+          ...base,
+          outcome:
+            op.agentSuperseded || op.agentDeclined || op.requiresHumanApproval
+              ? "close"
+              : "release",
+        };
+    }
+  }
 }

@@ -9,6 +9,9 @@ import type { Connection, Operation } from "./run-types";
 
 import {
   MAX_ACCOUNT_OPERATION_AUTHORITY,
+  OVERFLOW,
+  authoritySize,
+  resolveClaim,
   preparing,
   reclaimPreparations,
   type Row,
@@ -29,7 +32,7 @@ type Attempt = {
   claim: string;
   retry: boolean;
 };
-const actionKey = (account: string, id: string) =>
+export const actionKey = (account: string, id: string) =>
   fingerprint(JSON.stringify([account, id]));
 
 export function accountOperationAttempt(
@@ -139,12 +142,17 @@ export async function reserveAccountOperation(
   const result = await update<
     "blocked" | "reserved" | "recovered" | "capacity"
   >(attempt, (current) => {
-    if (current === "saturated") return { result: "capacity" };
+    if (
+      current === "saturated" ||
+      current[OVERFLOW] === "done" ||
+      (automatic && current[OVERFLOW])
+    )
+      return { result: "capacity" };
     const plan = paired ? reclaimPreparations(current, Date.now()) : undefined;
     const row = plan?.next ?? current;
     const entry = row[action];
     if (entry !== undefined && entry !== true) return { result: "blocked" };
-    if (!entry && Object.keys(row).length >= MAX_ACCOUNT_OPERATION_AUTHORITY)
+    if (!entry && authoritySize(row) >= MAX_ACCOUNT_OPERATION_AUTHORITY)
       return { result: "capacity" };
     if (automatic && entry) return { result: "blocked" };
     if (automatic && manual)
@@ -179,9 +187,12 @@ export async function accountOperationGuard(
   if (
     !current ||
     !entry ||
+    row[OVERFLOW] === "done" ||
+    (automatic && row[OVERFLOW]) ||
     typeof entry !== "object" ||
     Array.isArray(entry) ||
     entry.claim !== claim ||
+    entry.linked ||
     (automatic && entry.manual)
   )
     return undefined;
@@ -195,52 +206,87 @@ export async function accountOperationGuard(
   };
 }
 
-/** Make an operation manual-only, and fence a replacement ID if supplied. */
-export function closeAutomaticApproval(
-  attempt: Attempt,
-  replacementId?: string,
-) {
-  const { action, account } = attempt;
+/** A retry returning a new ID establishes a link, not nonperformance (§7).
+ * A superseded agent decision also leaves both identities manual-only (§5). */
+export function fenceReplacement(attempt: Attempt, id: string, agent: boolean) {
+  const { action, account, claim, retry } = attempt;
+  const replacement = actionKey(account, id);
   return update(attempt, (row) => {
-    if (row === "saturated") return { result: undefined };
-    const replacement =
-      replacementId === undefined ? action : actionKey(account, replacementId);
-    const next = { ...row };
-    const entry = row[replacement];
-    if (entry === "done" || Array.isArray(entry)) return { result: undefined };
-    if (typeof entry === "object" && entry.claim !== attempt.claim) {
-      next[replacement] = { ...entry, manual: true };
-    } else next[replacement] = true;
-    // Never discard a pending claim to make room for a replacement.
-    if (Object.keys(next).length > MAX_ACCOUNT_OPERATION_AUTHORITY)
+    if (row === "saturated" || row[OVERFLOW] === "done")
       return { result: undefined };
+    const next = { ...row };
+    const owner = row[action];
+    if (
+      agent &&
+      typeof owner === "object" &&
+      !Array.isArray(owner) &&
+      owner.claim === claim
+    )
+      next[action] = { ...owner, manual: true };
+    if (replacement !== action) {
+      const entry = row[replacement];
+      if (entry !== "done" && !Array.isArray(entry)) {
+        if (!entry && authoritySize(row) >= MAX_ACCOUNT_OPERATION_AUTHORITY) {
+          next[OVERFLOW] = retry ? "done" : true;
+        } else if (retry) {
+          if (
+            typeof entry === "object" &&
+            !preparing(entry) &&
+            entry.claim !== claim
+          ) {
+            // Two independent owners cannot safely release one another's link.
+            next[OVERFLOW] = "done";
+          } else {
+            next[replacement] = {
+              claim,
+              linked: true,
+              manual: agent || entry === true || !!entry?.manual,
+            };
+          }
+        } else if (agent) {
+          next[replacement] =
+            typeof entry === "object" ? { ...entry, manual: true } : true;
+        }
+      }
+    }
     return { next, result: undefined };
   });
 }
 
-export function completeAccountOperation(attempt: Attempt) {
-  return update(attempt, (row) =>
-    row === "saturated" || row[attempt.action] === "done"
-      ? { result: undefined }
-      : { next: { ...row, [attempt.action]: "done" }, result: undefined },
-  );
-}
-
-export function releaseAccountOperation(attempt: Attempt) {
-  const { action, claim } = attempt;
+export function reconcileAccountOperation(
+  attempt: Attempt,
+  outcome: "performed" | "close" | "release",
+) {
   return update(attempt, (row) => {
     if (row === "saturated") return { result: undefined };
-    const entry = row[action];
-    if (
-      !entry ||
-      typeof entry !== "object" ||
-      Array.isArray(entry) ||
-      entry.claim !== claim
-    )
+    const next = resolveClaim(row, { ...attempt, outcome });
+    if (next) return { next, result: undefined };
+    // Legacy attempts without a matching owner may strengthen, never remove, a fence.
+    const entry = row[attempt.action];
+    if (outcome === "release" || entry === "done" || Array.isArray(entry))
       return { result: undefined };
-    const next = { ...row };
-    if (entry.manual) next[action] = true;
-    else delete next[action];
-    return { next, result: undefined };
+    if (!entry && authoritySize(row) >= MAX_ACCOUNT_OPERATION_AUTHORITY)
+      return {
+        next: {
+          ...row,
+          [OVERFLOW]:
+            outcome === "performed" || row[OVERFLOW] === "done" ? "done" : true,
+        },
+        result: undefined,
+      };
+    if (typeof entry === "object" && outcome === "performed")
+      return { next: { ...row, [OVERFLOW]: "done" }, result: undefined };
+    return {
+      next: {
+        ...row,
+        [attempt.action]:
+          outcome === "performed"
+            ? "done"
+            : typeof entry === "object"
+              ? { ...entry, manual: true }
+              : true,
+      },
+      result: undefined,
+    };
   });
 }

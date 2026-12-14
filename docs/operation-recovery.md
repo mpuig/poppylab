@@ -14,7 +14,7 @@ import {
 
 const report = await inspectOperationRecovery(backend, visitor, origin);
 // Optional maintenance, never needed to retry or settle an existing approval.
-if (report.counts.reclaimable > 0) {
+if (report.counts.reclaimable > 0 || report.counts.repairable > 0) {
   const result = await recoverOperationReservations(backend, visitor, origin);
   // Inspect again after a conflict or an ambiguous acknowledgement.
 }
@@ -38,4 +38,8 @@ A supporting backend reserves a fresh random claim with `prepareUntil` set to th
 
 Recovery compares the exact authority version. If it wins, an older writer cannot checkpoint; if the checkpoint wins, recovery cannot erase it. Only an expired marker in the recognized format is eligible. Age, a missing run, an expired Company replay window or an absent receipt cannot release an unmarked claim. A manual restriction survives reclamation. The empty row remains versioned. Quota reservations are separate and age out on their normal hourly schedule.
 
-Explicit maintenance returns `recovered` with the number of preparations changed, `unchanged`, `conflict`, `unavailable` or `unsupported`. Storage errors propagate: read again before taking further action. It never calls a Company, edits a conversation, returns allowance, or synthesizes a settlement. See the [storage contract](portable-runtime.md) before adding an adapter.
+On supporting stores the final unmerged save also resolves the matching claim and any linked replacements atomically. Older writers could save an explicit settlement but fail to update authority. `repairable` counts surviving candidates for that specific mismatch. When no preparations are reclaimable, maintenance can apply one such settlement per call. It requires a live, idle, non-transferring run, the exact account, action, approval evidence and claim, and a comparison of both versions before expiry. A user report is not a Company receipt. Inspect again after each change; counters alone never permit recovery.
+
+If a replacement cannot fit, `saturated` with `overflow: "automatic"` blocks automatic first sends across this bucket and origin. `overflow: "all"` blocks every first send when an uncertain link cannot be represented safely. Neither marker consumes an action slot or disappears when slots become free. Do not remove it to restore service.
+
+Explicit maintenance returns `recovered` with the number of preparations changed or settlements reconciled, `unchanged`, `conflict`, `unavailable` or `unsupported`. Storage errors propagate: read again before taking further action. It never calls a Company, edits a conversation, returns allowance, or synthesizes a settlement. See the [storage contract](portable-runtime.md) before adding an adapter.

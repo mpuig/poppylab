@@ -25,6 +25,11 @@ import {
 import { needsReconciliation } from "./operation-policy";
 import { observe } from "./observe";
 import {
+  resolveClaim,
+  type Resolution,
+  type Row,
+} from "./operation-authority-row";
+import {
   normalizeOperations,
   operationAccounts,
   storedOperation,
@@ -129,7 +134,8 @@ export type Held = StoredRun & {
     checkpointVersion: number;
     origin: string;
     operationId: string;
-    release: () => Promise<void>;
+    resolution?: Resolution;
+    release: (paired: boolean) => Promise<void>;
   }>;
 };
 export const isConversationId = (id: unknown): id is string =>
@@ -539,21 +545,32 @@ export async function releaseRun(visitor: string, held: Held) {
         break;
       }
       if (!owns && merge?.kind === "unchanged") return false;
-      if (await b.put(visitor, key, merge?.run ?? run, current.version)) {
+      // Only an unmerged save replacing this exact checkpoint may retire it.
+      const refunds = (held.approvalRefunds ?? []).filter((refund) => {
+        if (merge || current.version !== refund.checkpointVersion) return false;
+        const connection = connectionAt(run, refund.origin);
+        return !needsReconciliation(
+          connection && storedOperation(connection, refund.operationId),
+        );
+      });
+      const guard =
+        b.atomicAuthority && refunds.length
+          ? await resolutionGuard(b, visitor, refunds)
+          : undefined;
+      if (
+        await b.put(
+          visitor,
+          key,
+          merge?.run ?? run,
+          current.version,
+          undefined,
+          guard,
+        )
+      ) {
         if (merge) observe("storage.merge");
         if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
-        const refunds = held.approvalRefunds ?? [];
-        // Only an unmerged save replacing this exact checkpoint can return
-        // its place. A reconciliation can preserve the uncertain approval
-        // instead of the held refusal, even when the save succeeds.
-        for (const refund of refunds) {
-          if (merge || current.version !== refund.checkpointVersion) continue;
-          const connection = connectionAt(run, refund.origin);
-          const op =
-            connection && storedOperation(connection, refund.operationId);
-          if (!needsReconciliation(op))
-            await refund.release().catch(() => undefined);
-        }
+        for (const refund of refunds)
+          await refund.release(!!guard).catch(() => undefined);
         return true;
       }
       if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
@@ -574,6 +591,30 @@ export async function releaseRun(visitor: string, held: Held) {
   return false;
 }
 
+/** Publish final state and matching claim changes in the same bucket CAS.
+ * An older, unowned attempt must never be used to release an existing claim. */
+async function resolutionGuard(
+  b: Backend,
+  visitor: string,
+  refunds: NonNullable<Held["approvalRefunds"]>,
+): Promise<PutGuard | undefined> {
+  const resolutions = refunds.flatMap((r) =>
+    r.resolution ? [r.resolution] : [],
+  );
+  const key = resolutions[0]?.key;
+  if (!key || resolutions.some((r) => r.key !== key)) return;
+  const current = await b.get(visitor, key);
+  let row = current?.value as Row | undefined;
+  if (!current || !row || row === "saturated") return;
+  for (const resolution of resolutions) {
+    const next = resolveClaim(row, resolution);
+    if (!next) return;
+    row = next;
+  }
+  const version = current.version;
+  return { key, version, authority: { key, version, replace: row } };
+}
+
 /** Checkpoint an approval before dispatch, without releasing the run's lease. */
 export async function checkpointApproval(
   visitor: string,
@@ -583,6 +624,7 @@ export async function checkpointApproval(
   beforeWrite: () => boolean,
   onPossibleWrite: (possible: boolean) => void,
   guard?: PutGuard,
+  refreshManual?: () => Promise<PutGuard["authority"]>,
 ): Promise<number | "guard_changed" | undefined> {
   const b = backend();
   if (guard?.authority?.replace !== undefined && !b.atomicAuthority)
@@ -627,8 +669,22 @@ export async function checkpointApproval(
               (await b.get(visitor, guard.authority.key))?.version !==
                 guard.authority.version))
         ) {
-          observe("storage.guard_changed");
-          return "guard_changed";
+          // A different action may have advanced this shared row. Only a
+          // negative CAS permits rebuilding the same manual reservation.
+          const fresh =
+            refreshManual && attempt + 1 < MERGE_ATTEMPTS
+              ? await refreshManual()
+              : undefined;
+          if (
+            !fresh ||
+            !guard.authority ||
+            fresh.key !== guard.authority.key ||
+            guard.key !== fresh.key
+          ) {
+            observe("storage.guard_changed");
+            return "guard_changed";
+          }
+          guard = { ...guard, version: fresh.version, authority: fresh };
         }
         if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
         continue;

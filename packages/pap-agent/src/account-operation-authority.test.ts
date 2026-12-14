@@ -11,7 +11,14 @@ import {
 import { importStateKey, sealedBackend } from "./sealed";
 import { transitionOperation } from "./operation-transitions";
 import { nodeBackend, OPERATION_AUTHORITY_PREFIX } from "./run-backend";
-import { configureBackend, createRun, memoryBackend, releaseRun } from "./runs";
+import {
+  configureBackend,
+  createRun,
+  memoryBackend,
+  releaseRun,
+  listConversations,
+} from "./runs";
+import { runWithAgentRuntime } from "./runtime-config";
 import {
   recentAgentApprovals,
   setStandingInstruction,
@@ -533,6 +540,248 @@ it("preserves a sealed checkpoint after a lost response and permits only the ori
     (await inspectOperationRecovery(store, visitor, company)).evidence
       .confirmed,
   ).toBe(1);
+});
+
+const replacementError = (id: string, revision = "r2") =>
+  new ProtocolError(
+    403,
+    "approval_required",
+    undefined,
+    undefined,
+    offer(revision, id),
+  );
+
+it.each([true, false])(
+  "ties replacement IDs to the unresolved retry until exact settlement (agent: %s)",
+  async (automatic) => {
+    const first = await start();
+    const second = await start("r2", "replacement");
+    await first.setRule();
+    sendApproval
+      .mockRejectedValueOnce(Error("Lost"))
+      .mockRejectedValueOnce(replacementError("replacement"))
+      .mockResolvedValueOnce({ ...receipt, operation_id: "replacement" });
+    expect((await first.approve(automatic)).status).toBe(502);
+    expect((await first.approve(false, "retry")).body.code).toBe(
+      "new_terms_after_retry",
+    );
+    expect((await second.approve()).body.code).toBe("approval_unsettled");
+    expect((await second.approve(true)).body.code).toBe("not_covered");
+    expect(sendApproval).toHaveBeenCalledTimes(2);
+    expect((await first.approve(false, "settle", "not_done")).status).toBe(200);
+    if (automatic)
+      expect((await second.approve(true)).body.code).toBe("not_covered");
+    expect((await second.approve(!automatic)).status).toBe(200);
+  },
+);
+
+it("revokes a replacement preparation already racing with a retry, even on lost fence acknowledgement", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  const second = await start("r2", "replacement");
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockRejectedValueOnce(replacementError("replacement"));
+  await first.approve();
+  const paused = gate(),
+    resume = gate();
+  const put = store.put;
+  store.put = async (...args) => {
+    if (args[1] === `run:${second.id}` && args[5]?.authority) {
+      paused.resolve();
+      await resume.promise;
+    }
+    const wrote = await put(...args);
+    if (
+      wrote &&
+      args[1] === authorityKey &&
+      JSON.stringify(args[2]).includes('"linked":true')
+    ) {
+      store.put = put;
+      throw Error("Lost fence acknowledgement");
+    }
+    return wrote;
+  };
+  const racing = second.approve();
+  try {
+    await paused.promise;
+    expect((await first.approve(false, "retry")).body.code).toBe(
+      "new_terms_after_retry",
+    );
+  } finally {
+    resume.resolve();
+  }
+  expect((await racing).body.code).toBe("approval_unsettled");
+  expect(sendApproval).toHaveBeenCalledTimes(2);
+});
+
+it("closes a linked replacement permanently on a confirmed original retry", async () => {
+  const first = await start();
+  const second = await start("r2", "replacement");
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockRejectedValueOnce(replacementError("replacement"))
+    .mockResolvedValueOnce(receipt);
+  await first.approve();
+  await first.approve(false, "retry");
+  expect((await first.approve(false, "retry")).status).toBe(200);
+  expect((await second.approve()).body.code).toBe("approval_unsettled");
+});
+
+it.each(["overflow", "superseded"])(
+  "keeps replacement restrictions after history retirement: %s",
+  async (kind) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const store = sealedBackend(
+      memoryBackend(),
+      importStateKey(Buffer.alloc(32, 3).toString("base64url")),
+    );
+    configureBackend(store);
+    const first = await start();
+    await first.setRule();
+    const id = kind === "overflow" ? "replacement" : operationId;
+    if (kind === "overflow") {
+      const prior = Object.fromEntries(
+        Array.from({ length: 510 }, (_, i) => [`prior-${i}`, "done"]),
+      );
+      await store.put(
+        visitor,
+        authorityKey,
+        {
+          ...prior,
+          abandoned: {
+            claim: "a".repeat(43),
+            manual: false,
+            prepareUntil: Date.now() + 30000,
+          },
+        },
+        null,
+      );
+    } else {
+      sendApproval.mockRejectedValueOnce(Error("Lost"));
+      expect((await first.approve(true)).status).toBe(502);
+    }
+    sendApproval.mockRejectedValueOnce(replacementError(id));
+    if (kind === "overflow") {
+      expect((await first.approve(true)).body.code).toBe("terms_changed");
+      expect(
+        (await inspectOperationRecovery(store, visitor, company)).status,
+      ).toBe("saturated");
+    } else {
+      expect((await first.approve(false, "retry")).body.code).toBe(
+        "new_terms_after_retry",
+      );
+      expect((await first.approve(false, "settle", "not_done")).status).toBe(
+        200,
+      );
+    }
+    vi.setSystemTime(Date.now() + 8 * 86400000);
+    await listConversations(visitor);
+    await listConversations(visitor);
+    await recoverOperationReservations(store, visitor, company);
+    expect(await store.get(visitor, `run:${first.id}`)).toBeUndefined();
+    const second = await start("r2", id);
+    expect((await second.approve(true)).body.code).toBe("not_covered");
+    if (kind === "overflow") {
+      expect(
+        (await inspectOperationRecovery(store, visitor, company)).overflow,
+      ).toBe("automatic");
+      sendApproval.mockResolvedValueOnce({ ...receipt, operation_id: id });
+      expect((await second.approve()).status).toBe(200);
+    }
+  },
+);
+
+it("commits settlement together with its authority and never uses a separate release write", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  const second = await start("r2");
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockResolvedValueOnce(receipt);
+  await first.approve();
+  const put = store.put;
+  store.put = async (...args) => {
+    if (args[1] === authorityKey)
+      throw Error("Separate authority write failed");
+    return put(...args);
+  };
+  expect((await first.approve(false, "settle", "not_done")).status).toBe(200);
+  store.put = put;
+  expect(
+    (await inspectOperationRecovery(store, visitor, company)).counts.pending,
+  ).toBe(0);
+  expect((await second.approve()).status).toBe(200);
+});
+
+it("repairs an old split settlement only against the unchanged run and owner", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  sendApproval.mockRejectedValueOnce(Error("Lost"));
+  await first.approve();
+  const pending = (await store.get(visitor, authorityKey))!;
+  await first.approve(false, "settle", "not_done");
+  expect(
+    await store.put(visitor, authorityKey, pending.value, pending.version + 1),
+  ).toBe(true);
+  expect(
+    (await inspectOperationRecovery(store, visitor, company)).counts.repairable,
+  ).toBe(1);
+  const put = store.put;
+  store.put = async (...args) => {
+    store.put = put;
+    const key = `run:${first.id}`;
+    const current = (await store.get(visitor, key))!;
+    await put(visitor, key, current.value, current.version);
+    return put(...args);
+  };
+  expect(
+    (await recoverOperationReservations(store, visitor, company)).status,
+  ).toBe("conflict");
+  expect(
+    (await recoverOperationReservations(store, visitor, company)).recovered,
+  ).toBe(1);
+  expect(
+    (await recoverOperationReservations(store, visitor, company)).recovered,
+  ).toBe(0);
+});
+
+it("rebases independent manual reservations without resending either", async () => {
+  const first = await start();
+  const second = await start("r2", "other");
+  sendApproval.mockImplementation(async (_c, op) => ({
+    ...receipt,
+    operation_id: op.operation_id,
+  }));
+  expect(
+    (await Promise.all([first.approve(), second.approve()])).map(
+      (r) => r.status,
+    ),
+  ).toEqual([200, 200]);
+  expect(sendApproval).toHaveBeenCalledTimes(2);
+});
+
+it("classifies a retry answered by the same terms using the replacement object", async () => {
+  const events: string[] = [];
+  await runWithAgentRuntime(
+    { storage: memoryBackend(), observe: (e) => events.push(e.metric) },
+    async () => {
+      const first = await start();
+      sendApproval
+        .mockRejectedValueOnce(Error("Lost"))
+        .mockRejectedValueOnce(replacementError(operationId, "r1"));
+      await first.approve();
+      expect((await first.approve(false, "retry")).body.code).toBe(
+        "approval_not_accepted",
+      );
+      expect(events.filter((e) => e.startsWith("operation.retry_"))).toEqual([
+        "operation.retry_refused",
+      ]);
+    },
+  );
 });
 
 it("keeps only metadata and restores the block without a run or instruction", async () => {
