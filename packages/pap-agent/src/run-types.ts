@@ -145,7 +145,7 @@ export type Operation<State extends OperationState = OperationState> = {
  * Company it was issued by.
  */
 export type Connection = {
-  /** Distinguishes a reconnect from the connection it replaced, independently of sign-in. */
+  /** Stable for a connection's lifetime, including sign-ins; absent on legacy records. */
   incarnation?: string;
   /** Digests only: a completed action must not reopen after its card is discarded. */
   retiredActions?: string[];

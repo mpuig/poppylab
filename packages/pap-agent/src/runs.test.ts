@@ -888,7 +888,12 @@ it("starts a conversation at whatever address was typed: discovery says whether 
   configureBackend(memoryBackend());
   const held = await createRun("v", "juniper.example");
   expect(held.run.connections).toEqual([
-    { url: "juniper.example", user: "", visitor: "v" },
+    {
+      url: "juniper.example",
+      user: "",
+      visitor: "v",
+      incarnation: expect.any(String),
+    },
   ]);
 });
 
