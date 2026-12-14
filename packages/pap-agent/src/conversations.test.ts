@@ -1781,6 +1781,32 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     }
   });
 
+  it("keeps the invitation when decline answers for another parent", async () => {
+    const { run, s } = session((url) =>
+      url.startsWith(`${endpoint}?`)
+        ? read([invite])
+        : read([], { conversation_id: "cnv_other" }),
+    );
+    await s.tools.company_agent_send!.execute({ text: "Help" });
+    const before = structuredClone(run.conversation);
+    expect(before?.invitation?.event).toBe(invite.id);
+    await expect(s.direct("decline")).rejects.toThrow(
+      "Unexpected conversation ID",
+    );
+    expect(run.conversation).toEqual(before);
+  });
+
+  it("keeps a new invitation delivered while declining the previous one", async () => {
+    const { run, s } = session((url) =>
+      url.startsWith(`${endpoint}?`)
+        ? read([invite])
+        : read([{ ...invite, id: "evt_next" }]),
+    );
+    await s.tools.company_agent_send!.execute({ text: "Help" });
+    await s.direct("decline");
+    expect(run.conversation?.invitation?.event).toBe("evt_next");
+  });
+
   it("tells the Company in the parent when the User declines", async () => {
     const { run, s, request } = session((url) =>
       url.startsWith(`${endpoint}?`)

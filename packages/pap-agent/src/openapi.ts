@@ -560,6 +560,15 @@ function buildSchemas(): Record<string, Schema> {
         expiresAt: str(
           "ISO 8601 timestamp after which the proposal cannot be approved.",
         ),
+        changedAt: int(
+          "When the recorded state last changed, as a Unix timestamp (ms). Not the time the Company executed the operation.",
+        ),
+        informational: {
+          type: "boolean",
+          enum: [true],
+          description:
+            "This record is for information only. Do not offer decisions, retries or settlement, or create a receipt from it.",
+        },
         result: str("Outcome message or refusal reason once resolved."),
         approvedBy: object(
           {

@@ -172,6 +172,21 @@ it("documents every request parameter and property in the generated OpenAPI docu
   ]);
 });
 
+it("documents optional proposal timing and informational-only results", () => {
+  const { properties, required } = openApiDocument().components.schemas
+    .Proposal as {
+    properties: Record<string, unknown>;
+    required: string[];
+  };
+  expect(properties.changedAt).toMatchObject({ type: "integer" });
+  expect(properties.informational).toMatchObject({
+    type: "boolean",
+    enum: [true],
+  });
+  expect(required).not.toContain("changedAt");
+  expect(required).not.toContain("informational");
+});
+
 it("bounds a proposal's labels as the agent keeps them: 64 at most, one short line each", () => {
   const schemas = openApiDocument().components.schemas as Record<
     string,

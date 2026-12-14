@@ -641,13 +641,15 @@ export function conversationSession(connection: Connection, options: Options) {
     return guarded(async () => {
       if (action === "decline") {
         if (!s.invitation) return { note: "Nothing is waiting for an answer." };
-        delete s.invitation;
-        options.trace("Direct Conversation declined · told the Company");
-        // The User decides; the parent hears it from the Personal Agent.
-        return send({
+        const declined = s.invitation;
+        // Wait for a validated reply; it may itself carry a new invitation.
+        const reply = await send({
           text: "The user isn't available to talk directly right now.",
           data: { user_requested: "declined" },
         });
+        if (s.invitation === declined) delete s.invitation;
+        options.trace("Direct Conversation declined · told the Company");
+        return reply;
       }
       if (action === "accept" || action === "start") {
         if (s.direct && !s.direct.closed)
