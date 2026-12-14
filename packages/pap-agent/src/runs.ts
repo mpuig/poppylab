@@ -36,7 +36,15 @@ import {
   type Versioned,
 } from "./run-backend";
 import { planOperationMerge } from "./run-operation-merge";
-import { DEMO_KEY, kept, readRun } from "./run-record";
+import {
+  DEMO_KEY,
+  ended,
+  kept,
+  readRun,
+  RUN_MS,
+  startOf,
+  wordless,
+} from "./run-record";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
 import {
   readRunTransfer,
@@ -110,10 +118,7 @@ export function visitorOf(store: CookieStore, create = false) {
 // who started it can name it.
 /** How many conversations a user has running at most. */
 export const MAX_RUNS = 5;
-const RUN_MS = 1800000,
-  BUSY_MS = 120000,
-  /** An ended conversation stays readable this long, counted from its start. */
-  KEEP_MS = 7 * 86400000,
+const BUSY_MS = 120000,
   MAX_CONVERSATIONS = 20;
 type StoredRun = { id: string; run: Run; version: number };
 export type Held = StoredRun & {
@@ -130,19 +135,6 @@ export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
 const locked = (run: Run, now = Date.now()) =>
   run.busy && (run.busyUntil ?? 0) > now;
-const startOf = (run: Run) => run.created ?? run.expires - RUN_MS;
-/**
- * Nothing said or left to show, apart from ordinary proposals. A sign-in
- * or sign-out can take back the words without resolving an approval.
- */
-const wordless = (run: Run) =>
-  !run.title &&
-  !run.history.length &&
-  !run.transcript?.length &&
-  !run.displacedApprovals?.length &&
-  ![...run.connections, ...(run.former ?? [])].some((company) =>
-    Object.values(company.operations ?? {}).some(needsReconciliation),
-  );
 /** Nothing said or unresolved, no account or sign-in under way at any Company. */
 const untouched = (run: Run) =>
   wordless(run) && !run.connections.some((c) => c.accountToken || c.auth);
@@ -182,43 +174,6 @@ export async function loadRun(visitor: string, id: string | undefined) {
     return { id, run, version: entry.version };
 }
 
-/** What stays of a conversation once it ends: its words, never its keys. */
-function ended(run: Run, now = Date.now()): Run {
-  return {
-    protocol: "1.0",
-    ...(run.visitor ? { visitor: run.visitor } : {}),
-    expires: Math.min(run.expires, now),
-    calls: run.calls,
-    busy: false,
-    // Each Company and how its proposals ended; no Session, key or token.
-    connections: run.connections.map((connection) => ({
-      url: connection.url,
-      user: "",
-      ...(connection.company ? { company: connection.company } : {}),
-      operations: Object.fromEntries(
-        Object.entries(connection.operations ?? {}).map(([id, op]) => {
-          // The stored request could be sent again; an ended one never is.
-          const rest = { ...op };
-          delete rest.request;
-          return [id, rest];
-        }),
-      ),
-    })),
-    // The Companies that had left it, and what they left unanswered.
-    ...(run.former ? { former: run.former } : {}),
-    ...(run.displacedApprovals?.length
-      ? { displacedApprovals: run.displacedApprovals }
-      : {}),
-    history: [],
-    transcript: run.transcript ?? run.history,
-    ...(run.log ? { log: run.log } : {}),
-    ...(run.title ? { title: run.title } : {}),
-    created: startOf(run),
-    archived: true,
-    keepUntil: startOf(run) + KEEP_MS,
-  };
-}
-
 /** Re-read a lost CAS before reporting state; never expose a stale active row. */
 async function inspectRun(
   b: Backend,
@@ -228,8 +183,13 @@ async function inspectRun(
   mode: "read" | "sweep" | "reset",
 ): Promise<StoredRun | "conflict" | undefined> {
   for (let attempt = 0; entry; attempt++) {
-    if (readRunTransfer(entry.value))
-      return mode === "reset" ? undefined : "conflict";
+    if (readRunTransfer(entry.value)) {
+      // Hidden transfer rows aren't conversations. A transfer that races
+      // a visible read, however, prevents that read from finishing.
+      return mode === "reset" || (mode === "read" && attempt === 0)
+        ? undefined
+        : "conflict";
+    }
     const run = readRun(entry.value);
     const now = Date.now();
     const id = key.slice(4);
@@ -255,7 +215,8 @@ async function inspectRun(
       if (mode === "reset") return { id, run, version };
       // A listing or read may have raced a freeze during the epoch lookup.
       const current = await b.get(visitor, key);
-      if (current?.version === version) return { id, run, version };
+      if (!current) return undefined;
+      if (current.version === version) return { id, run, version };
       if (attempt === MERGE_ATTEMPTS) return "conflict";
       entry = current;
       continue;
@@ -387,7 +348,21 @@ export async function storedConversations(visitor: string) {
   return all.map(({ id, run }) => ({ id, run }));
 }
 
-/** A conversation to show: running, or ended and read-only. */
+export class ConversationReadConflict extends Error {
+  constructor() {
+    super(conversationReadConflict.error);
+    this.name = "ConversationReadConflict";
+  }
+}
+
+export const conversationReadConflict = {
+  status: 409,
+  code: "conversation_read_conflict",
+  error:
+    "This conversation changed while it was being read. Try again in a moment.",
+} as const;
+
+/** A conversation to show, or `ConversationReadConflict` if it changed repeatedly. */
 export async function readConversation(visitor: string, id: unknown) {
   if (!isConversationId(id)) return undefined;
   const b = backend();
@@ -399,7 +374,8 @@ export async function readConversation(visitor: string, id: unknown) {
     await recoverOnAccess(b, visitor, key, await b.get(visitor, key)),
     "read",
   );
-  return found === "conflict" ? undefined : found?.run;
+  if (found === "conflict") throw new ConversationReadConflict();
+  return found?.run;
 }
 
 /**

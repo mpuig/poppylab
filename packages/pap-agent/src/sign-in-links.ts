@@ -32,7 +32,11 @@ import {
   isHttpsOrigin,
   publicMode,
 } from "./deployment";
-import { readConversation } from "./runs";
+import {
+  ConversationReadConflict,
+  conversationReadConflict,
+  readConversation,
+} from "./runs";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import { APP_SIGN_IN_END, rememberAppSignIn } from "./sign-in-cookie";
 import {
@@ -121,7 +125,14 @@ export async function createSignInLink(
       "rate_limited",
       "Too many attempts. Wait a minute and try again.",
     );
-  const run = await readConversation(user, id);
+  let run;
+  try {
+    run = await readConversation(user, id);
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { ok: false, ...conversationReadConflict };
+    throw error;
+  }
   if (!run)
     return refused(
       404,

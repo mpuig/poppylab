@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { addressKey } from "@poppy-lab/pap-client";
-import { allow, endedConversation, type Limit } from "./runs";
+import {
+  allow,
+  ConversationReadConflict,
+  conversationReadConflict,
+  readConversation,
+  type Limit,
+} from "./runs";
 import { publicMode } from "./deployment";
 import { json } from "./web";
 
@@ -77,26 +83,45 @@ export const conversationNotFound = {
   error: "There is no such conversation for this user. Start a new one.",
 } as const;
 
+export function conversationReadConflictReply() {
+  const { status, ...body } = conversationReadConflict;
+  return json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
 /**
  * 410 when the request names a conversation of this visitor that has ended
  * and is kept read-only, otherwise undefined. The tab that named it still
  * shows it, with a message box: an answer from a new conversation would
  * land under the old messages, signed out. Nothing is sent or started, and
  * the header lets the page tell this from any other refusal and show the
- * conversation read-only, as History does.
+ * conversation read-only, as History does. A strictly targeted account
+ * action also refuses a missing conversation or one it couldn't lock.
  */
 export async function conversationEnded(
   visitor: string,
   id: string | undefined,
+  requireConversation = false,
 ) {
-  const ended = await endedConversation(visitor, id);
-  if (!ended || !id) return undefined;
+  let run;
+  try {
+    run = await readConversation(visitor, id);
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return conversationReadConflictReply();
+    throw error;
+  }
+  if (!run?.archived || !id) {
+    if (!requireConversation) return undefined;
+    if (run) return conversationReadConflictReply();
+    const { status, ...body } = conversationNotFound;
+    return json(body, { status, headers: { "Cache-Control": "no-store" } });
+  }
   return json(
     {
       code: "conversation_ended",
       error:
         "This conversation has ended and is read-only, so nothing was sent to any company. Start a new conversation to go on.",
-      keptUntil: ended.keptUntil,
+      keptUntil: run.keepUntil,
     },
     {
       status: 410,
