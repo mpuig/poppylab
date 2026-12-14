@@ -25,7 +25,7 @@ export function useChat(
   s: PlaygroundStore,
   {
     conversationChange,
-    supersedeInitialRestore,
+    canMutate,
     restore,
     takeConversation,
   }: ConversationLifecycle,
@@ -60,7 +60,7 @@ export function useChat(
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!task.trim() || busy || ended || missing) return;
+    if (!task.trim() || busy || ended || missing || !canMutate()) return;
     const message = task.trim();
     setTask("");
     // §8.10: in a Direct Conversation, the User's words go to the Company.
@@ -87,7 +87,7 @@ export function useChat(
    * What the message box holds stays there.
    */
   async function suggest(text: string, origin: string) {
-    if (busy || ended || missing) return;
+    if (busy || ended || missing || !canMutate()) return;
     const said: Message[] = [{ role: "You", text }];
     setMessages((old) => [...old, ...said]);
     // A scripted example, sent as its button's answer: the demo's rules
@@ -98,7 +98,7 @@ export function useChat(
 
   /** One of Iris's buttons: its answer goes as it came, its label is shown. */
   async function choose(choice: Choice) {
-    if (busy || ended || missing) return;
+    if (busy || ended || missing || !canMutate()) return;
     const said: Message[] = [{ role: "You", text: choice.label }];
     setMessages((old) => [...old, ...said]);
     // A sign-in opens the Company's page now, in this click.
@@ -130,7 +130,7 @@ export function useChat(
     action: "accept" | "decline" | "close",
     origin: string,
   ) {
-    if (busy || ended || missing) return;
+    if (busy || ended || missing || !canMutate()) return;
     const label = {
       accept: "Talk to the Company directly",
       decline: "Not now",
@@ -146,7 +146,9 @@ export function useChat(
     /** The turn may be asked of a model, not only of Iris's own rules. */
     model = true,
   ) {
-    const { isCurrent, adopt } = conversationChange();
+    const work = conversationChange();
+    if (!work) return;
+    const { isCurrent, adopt } = work;
     setSending(true);
     setError("");
     setBarNote("");
@@ -160,6 +162,7 @@ export function useChat(
       if (!isCurrent()) return;
       const sent = await fetch("/api/chat", {
         method: "POST",
+        signal: work.signal,
         headers: {
           "Content-Type": "application/json",
           // The model's answer as it is written, sentence by sentence.
@@ -184,9 +187,13 @@ export function useChat(
         }),
       });
       if (!isCurrent()) return;
-      const response = await readAnswer(sent, (delta) => {
-        if (isCurrent()) setMessages((old) => withDelta(old, delta));
-      });
+      const response = await readAnswer(
+        sent,
+        (delta) => {
+          if (isCurrent()) setMessages((old) => withDelta(old, delta));
+        },
+        work.signal,
+      );
       if (!isCurrent()) return;
       if (!response) {
         // The stream stopped before the turn's answer: what was written of
@@ -207,17 +214,19 @@ export function useChat(
       }
       const data = (await response.json()) as ChatReply;
       if (!isCurrent()) return;
-      const moved = adopt(response);
       if (data.code === "conversation_ended") {
         // Nothing was sent. The words go back to the box, and not into a
         // conversation that is over.
         if (said.length) {
-          setMessages((old) => old.slice(0, -said.length));
+          setMessages((old) => withoutStreamed(old).slice(0, -said.length));
           // Only what the User typed: never a button's label.
           if (request.message !== undefined) setTask(request.message);
         }
+        adopt(response);
         return;
       }
+      const moved = adopt(response);
+      if (!isCurrent()) return;
       // The request was answered in another conversation than the one the
       // page showed: show that one as the server keeps it.
       if (moved && current.current) {
@@ -304,13 +313,13 @@ export function useChat(
 
   /** Puts the message that failed back in the composer and drops it and the error. */
   function retryMessage(index: number) {
-    supersedeInitialRestore();
+    if (!canMutate()) return;
     const next = applyRetryMessage(messages, index);
     if (next.task !== undefined) setTask(next.task);
     setMessages(next.messages);
   }
   function removeMessage(index: number) {
-    supersedeInitialRestore();
+    if (!canMutate()) return;
     setMessages((old) => old.filter((_, i) => i !== index));
   }
 

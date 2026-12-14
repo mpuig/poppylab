@@ -113,3 +113,30 @@ describe("the page's messages as the answer is written", () => {
     expect(shown.at(-1)).toMatchObject({ role: "Own", streaming: "own-1" });
   });
 });
+
+it("finishes on the answer frame and cancels a stream that stays open", async () => {
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        new TextEncoder().encode(
+          'event: answer\ndata: {"body":{"text":"Done"}}\n\n' +
+            'event: message.delta\ndata: {"text":"Late"}\n\n',
+        ),
+      );
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const seen: AnswerDelta[] = [];
+  const answer = await readAnswer(
+    new Response(body, {
+      headers: { "content-type": "text/event-stream" },
+    }),
+    (delta) => seen.push(delta),
+  );
+  expect(await answer?.json()).toEqual({ text: "Done" });
+  expect(seen).toEqual([]);
+  expect(canceled).toBe(true);
+});

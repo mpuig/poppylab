@@ -201,6 +201,28 @@ export function Workspace() {
                 <a href="/playground">Start a new conversation</a>
               </p>
             )}
+            {p.restoring && (
+              <p className="conversation-note" role="status">
+                {p.restoreFailed ? (
+                  <>
+                    {p.language === "es"
+                      ? "No se pudo abrir la conversación."
+                      : "Could not open this conversation."}{" "}
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => void p.retryRestore()}
+                    >
+                      {p.language === "es" ? "Reintentar" : "Try again"}
+                    </button>
+                  </>
+                ) : p.language === "es" ? (
+                  "Abriendo la conversación…"
+                ) : (
+                  "Opening conversation…"
+                )}
+              </p>
+            )}
             {p.readOnly && (
               <p className="conversation-note" role="status">
                 {pageSay(p.language, "endedNote", {

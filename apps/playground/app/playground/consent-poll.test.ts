@@ -25,6 +25,7 @@ const conversation = (bankNow: Record<string, unknown>) => ({
 const pending = conversation({
   signedIn: false,
   authPending: true,
+  signInExpiresAt: started + SIGN_IN_WAIT,
   consentVersion: 1,
 });
 const signedIn = conversation({
@@ -75,6 +76,11 @@ describe("where a sign-in stands after a check", () => {
       afterCheck([wait], { kind: "answered", data }, at).get(bank);
     expect(phase(signedIn)).toBe("completed");
     expect(phase(declined)).toBe("declined");
+    expect(
+      phase(
+        conversation({ signedIn: true, authPending: true, consentVersion: 1 }),
+      ),
+    ).toBe("declined");
     expect(phase(pending)).toBe("waiting");
     // A Company the conversation no longer has can't finish signing in.
     expect(phase({ ...signedIn, connections: [] })).toBe("declined");
@@ -140,7 +146,7 @@ describe("the poll", () => {
     await p.check();
     expect(p.phases().get(bank)).toBe("completed");
     expect(settled).toEqual([
-      { completed: true, declined: [], late: [], data: signedIn },
+      { completed: [bank], declined: [], late: [], data: signedIn },
     ]);
     expect(fetcher).toHaveBeenCalledTimes(5);
     expect(fetcher).toHaveBeenCalledWith(
@@ -168,7 +174,7 @@ describe("the poll", () => {
     // Five minutes on, a check that never answers still ends the wait.
     at = started + SIGN_IN_WAIT + 1;
     await p.check();
-    expect(settled).toEqual([{ completed: false, declined: [], late: [bank] }]);
+    expect(settled).toEqual([{ completed: [], declined: [], late: [bank] }]);
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
@@ -181,7 +187,7 @@ describe("the poll", () => {
     expect(settled).toEqual([]);
     await p.check();
     expect(settled).toEqual([
-      { completed: false, declined: [bank], late: [], data: declined },
+      { completed: [], declined: [bank], late: [], data: declined },
     ]);
   });
 
@@ -191,7 +197,7 @@ describe("the poll", () => {
       started + SIGN_IN_WAIT + 1,
     );
     await p.check();
-    expect(settled).toEqual([{ completed: false, declined: [], late: [bank] }]);
+    expect(settled).toEqual([{ completed: [], declined: [], late: [bank] }]);
   });
 
   it("says the conversation is gone when the server says so, and asks once at a time", async () => {

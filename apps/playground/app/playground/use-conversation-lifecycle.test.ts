@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { initialModel } from "@/lib/model-options";
 import { companyFromView } from "./company-state";
 import { useAccountActions } from "./use-account-actions";
+import { useStandingInstructions } from "./use-standing-instructions";
 import { useChat } from "./use-chat";
 import { useConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
@@ -25,8 +26,12 @@ const nextId = "conversation_0002";
 const origin = "https://bank.example";
 const oldMessage = { role: "Own" as const, text: "Old account answer" };
 
-function page(conversation?: string) {
-  const popup = { location: { href: "about:blank" }, sessionStorage: {} };
+function page(conversation?: string, waiting = false) {
+  const popup = {
+    location: { href: "about:blank" },
+    sessionStorage: {},
+    close: vi.fn(),
+  };
   const replaceState = vi.fn();
   const addEventListener = vi.fn();
   vi.stubGlobal("window", {
@@ -53,9 +58,15 @@ function page(conversation?: string) {
         : {},
     messages: conversation ? [oldMessage] : [],
     companies: conversation ? [companyFromView({ origin, name: "Bank" })] : [],
+    shownCompanies: {
+      get current() {
+        return state.companies ?? [];
+      },
+    },
     ended: undefined,
     busy: false,
     missing: false,
+    phase: "open",
     sending: false,
     accountBusy: false,
     modelConfig: initialModel,
@@ -64,6 +75,8 @@ function page(conversation?: string) {
     decided: { current: new Map() },
     grantRead: { current: new Map() },
   };
+  if (waiting)
+    state.companies![0]!.signingIn = { baseline: 3, since: Date.now() };
   const store = new Proxy(state, {
     get(target, key: string) {
       if (Reflect.has(target, key)) return Reflect.get(target, key);
@@ -83,6 +96,7 @@ function page(conversation?: string) {
     lifecycle: ReturnType<typeof useConversationLifecycle>;
     chat: ReturnType<typeof useChat>;
     account: ReturnType<typeof useAccountActions>;
+    setLimit: ReturnType<typeof useStandingInstructions>["setLimit"];
   };
   const effects: EffectCallback[] = [];
   function Harness() {
@@ -90,12 +104,13 @@ function page(conversation?: string) {
     const lifecycle = useConversationLifecycle(store, {
       connectTo: async () => {},
     });
-    lifecycleEffects = undefined;
     const account = useAccountActions(store, lifecycle, {
       post: (...args) => chat.post(...args),
     });
     const chat = useChat(store, lifecycle, account);
-    hooks = { lifecycle, chat, account };
+    const { setLimit } = useStandingInstructions(store, lifecycle, account);
+    lifecycleEffects = undefined;
+    hooks = { lifecycle, chat, account, setLimit };
     return null;
   }
   renderToString(createElement(Harness));
@@ -106,6 +121,7 @@ function page(conversation?: string) {
     addEventListener,
     open: effects[0]!,
     watchForEnd: effects[1]!,
+    pollConsent: effects[2]!,
     ...hooks,
   };
 }
@@ -131,7 +147,10 @@ const restored = (text: string) =>
     history: [{ role: "user", content: text }],
   });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it("does not reattach a conversation when a chat answer arrives after logout", async () => {
   const { state, lifecycle, chat, replaceState } = page(id);
@@ -164,6 +183,7 @@ it("clears before a same-address account restore and ignores older restores when
     vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise),
   );
   const stale = lifecycle.restore(id);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   lifecycle.reloadConversation();
   expect(state.messages).toEqual([]);
   expect(state.companies).toEqual([]);
@@ -322,87 +342,103 @@ it("restores the opening transcript when nothing newer has changed", async () =>
   );
 });
 
-it.each(["during streaming", "after the answer", "after stream recovery"])(
-  "ignores the opening snapshot %s in the same conversation",
-  async (timing) => {
-    const { state, chat, open } = page(id);
-    const initialBody = deferredResponse<unknown>();
-    const snapshot = Response.json({});
-    const json = vi
-      .spyOn(snapshot, "json")
-      .mockReturnValue(initialBody.promise);
-    let stream!: ReadableStreamDefaultController<Uint8Array>;
-    const body = new ReadableStream<Uint8Array>({
-      start: (controller) => {
-        stream = controller;
-      },
-    });
-    const event = (type: string, data: unknown) =>
-      stream.enqueue(
-        new TextEncoder().encode(
-          `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`,
-        ),
-      );
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce(snapshot)
-      .mockResolvedValueOnce(
-        new Response(body, {
-          headers: { "content-type": "text/event-stream" },
-        }),
-      )
-      .mockResolvedValueOnce(restored("Recovered transcript"));
-    vi.stubGlobal("fetch", fetcher);
+it("keeps typed input and mutations behind a complete opening snapshot, including after a failed read", async () => {
+  const { state, chat, account, lifecycle, open, setLimit } = page(id);
+  const initial = deferredResponse();
+  const fetcher = vi.fn().mockReturnValueOnce(initial.promise);
+  vi.stubGlobal("fetch", fetcher);
+  const event = { preventDefault() {} } as Parameters<typeof chat.send>[0];
+  open();
+  await chat.send(event);
+  await account.accountAction("signin", origin);
+  await setLimit(origin, null);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(state.task).toBe("New question");
+  expect(state.messages).toEqual([oldMessage]);
 
-    open();
-    await vi.waitFor(() => expect(json).toHaveBeenCalledOnce());
-    const sent = chat.send({ preventDefault() {} } as Parameters<
-      typeof chat.send
-    >[0]);
-    event("message.delta", { message: "new", index: 0, text: "New sentence" });
-    await vi.waitFor(() =>
-      expect(state.messages?.at(-1)?.text).toBe("New sentence"),
-    );
-    const settleOpening = async () => {
-      initialBody.resolve({
-        history: [{ role: "assistant", content: "Old snapshot" }],
-        connections: [{ origin: "https://old.example", name: "Removed bank" }],
-        readOnly: true,
-      });
-      await initialBody.promise;
-    };
-    if (timing === "during streaming") {
-      await settleOpening();
-      expect(state.messages?.slice(-2).map((m) => m.text)).toEqual([
-        "New question",
-        "New sentence",
-      ]);
-      expect(state.sending).toBe(true);
-    }
-    if (timing !== "after stream recovery")
-      event("answer", {
-        headers: { "X-Poppy-Conversation": id },
-        body: { mode: "own", text: "New answer" },
-      });
-    stream.close();
-    await sent;
-    if (timing !== "during streaming") await settleOpening();
-    expect(state.messages?.at(-1)?.text).toBe(
-      timing === "after stream recovery"
-        ? "Recovered transcript"
-        : "New answer",
-    );
-    expect(state.companies?.some((c) => c.name === "Removed bank")).toBe(false);
-    expect(state.ended).toBeUndefined();
+  initial.resolve(Response.json({ connections: [] }));
+  await vi.waitFor(() => expect(state.phase).toBe("restore-failed"));
+  await chat.send(event);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(state.task).toBe("New question");
+
+  fetcher
+    .mockResolvedValueOnce(
+      Response.json({
+        connections: [{ origin, name: "Bank" }],
+        history: [{ role: "user", content: "Saved question" }],
+      }),
+    )
+    .mockResolvedValueOnce(reply(id, "New answer"));
+  await lifecycle.retryRestore();
+  await chat.send(event);
+  expect(state.messages?.map((m) => m.text)).toEqual([
+    "Saved question",
+    "New question",
+    "New answer",
+  ]);
+  expect(state.companies?.map((c) => c.origin)).toEqual([origin]);
+});
+
+it.each([undefined, id])(
+  "invalidates a chat response when the demo resets with address %s",
+  async (address) => {
+    const { state, lifecycle, chat, replaceState } = page(address);
+    const old = deferredResponse();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(old.promise));
+    const sent = chat.post({ message: "An old request" }, []);
+    lifecycle.demoReset();
     expect(state.sending).toBe(false);
-    expect(fetcher).toHaveBeenCalledTimes(
-      timing === "after stream recovery" ? 3 : 2,
-    );
+    old.resolve(reply(id, "Old answer"));
+    await sent;
+    expect(state.messages?.some((m) => m.text === "Old answer")).toBe(false);
+    expect(replaceState).not.toHaveBeenCalled();
   },
 );
 
+it("restores only an explicit in-flight Company login, with its own baseline", async () => {
+  const { state, open } = page(id);
+  const expires = Date.now() + 60_000;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      Response.json({
+        history: [],
+        connections: [
+          {
+            origin,
+            name: "Bank",
+            signedIn: true,
+            consentVersion: 3,
+            authPending: true,
+            signInExpiresAt: expires,
+          },
+          { origin: "https://busy.example", name: "Busy", authPending: true },
+          {
+            origin: "https://expired.example",
+            name: "Expired",
+            authPending: true,
+            signInExpiresAt: Date.now() - 1,
+          },
+        ],
+      }),
+    ),
+  );
+  open();
+  await vi.waitFor(() => expect(state.companies).toHaveLength(3));
+  expect(state.companies?.[0]?.signingIn).toMatchObject({
+    baseline: 3,
+    expiresAt: expires,
+  });
+  expect(state.companies?.slice(1).map((c) => c.signingIn)).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect(window.open).not.toHaveBeenCalled();
+});
+
 it("does not restore private history after signing out at the same address", async () => {
-  const { state, account, open } = page(id);
+  const { state, account, lifecycle } = page(id);
   const snapshot = deferredResponse();
   vi.stubGlobal(
     "fetch",
@@ -417,10 +453,11 @@ it("does not restore private history after signing out at the same address", asy
         }),
       ),
   );
-  open();
+  const stale = lifecycle.restore(id);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   await account.accountAction("signout", origin);
   snapshot.resolve(restored("Private history"));
-  await new Promise(setImmediate);
+  await stale;
   expect(state.current?.current).toBe(id);
   expect(state.messages).toEqual([]);
 });
@@ -437,6 +474,7 @@ it("keeps the newer read-only transcript when an end check beats the opening res
       .mockResolvedValueOnce(
         Response.json({
           history: [{ role: "user", content: "Archived transcript" }],
+          connections: [],
           readOnly: true,
           keptUntil,
         }),
@@ -455,4 +493,132 @@ it("keeps the newer read-only transcript when an end check beats the opening res
     { role: "You", text: "Archived transcript" },
   ]);
   expect(state.ended).toEqual({ keptUntil });
+});
+
+it("ignores instruction writes and sign-in replies after a confirmed end", async () => {
+  const { state, account, setLimit, watchForEnd, addEventListener, popup } =
+    page(id);
+  const instruction = deferredResponse();
+  const signin = deferredResponse();
+  const fetcher = vi
+    .fn()
+    .mockReturnValueOnce(instruction.promise)
+    .mockReturnValueOnce(signin.promise)
+    .mockResolvedValueOnce(
+      Response.json({
+        readOnly: true,
+        history: [],
+        connections: [{ origin, name: "Bank" }],
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  watchForEnd();
+  const setting = setLimit(origin, { maxCents: 1200, currency: "USD" });
+  const signing = account.accountAction("signin", origin);
+  const focus = addEventListener.mock.calls.find(
+    ([name]) => name === "focus",
+  )?.[1];
+  focus();
+  await vi.waitFor(() => expect(state.ended).toEqual({}));
+  expect(state.accountBusy).toBe(false);
+  instruction.resolve(
+    Response.json({
+      instructions: [
+        { company: { origin }, maxCents: 1200, currency: "USD", status: "on" },
+      ],
+    }),
+  );
+  signin.resolve(Response.json({ url: `${origin}/consent` }));
+  await Promise.all([setting, signing]);
+  expect(state.instructionsShown).toEqual({});
+  expect(state.companies?.[0]?.signingIn).toBeUndefined();
+  expect(popup.location.href).toBe("about:blank");
+  expect(popup.close).toHaveBeenCalled();
+  await account.accountAction("signin", origin);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  ["matching automatic read", origin, true, 4, true],
+  ["a different Company's offer", "https://other.example", true, 4, false],
+  ["a manual choice", origin, false, 4, false],
+  ["old consent", origin, true, 3, false],
+] as const)(
+  "continues restored consent only for a valid go-on: %s",
+  async (_, resume, auto, version, sent) => {
+    vi.useFakeTimers();
+    const { state, pollConsent } = page(id, true);
+    const until = Date.now() + 60_000;
+    const fetcher = vi.fn((url: string) =>
+      Promise.resolve(
+        url === "/api/chat"
+          ? reply(id, "Continued")
+          : Response.json({
+              connections: [
+                {
+                  origin,
+                  name: "Bank",
+                  signedIn: true,
+                  consentVersion: version,
+                },
+              ],
+              history: [
+                {
+                  role: "assistant",
+                  content: "Can go on.",
+                  goOn: { until, auto },
+                  choices: [{ label: "Go on", answer: { resume } }],
+                },
+              ],
+            }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    const cleanup = pollConsent();
+    try {
+      await vi.advanceTimersByTimeAsync(4000);
+      const calls = fetcher.mock.calls.filter(([url]) => url === "/api/chat");
+      expect(calls).toHaveLength(sent ? 1 : 0);
+      expect(state.companies?.[0]?.signingIn).toBeUndefined();
+      if (sent) expect(state.messages?.at(-1)?.text).toBe("Continued");
+    } finally {
+      cleanup?.();
+    }
+  },
+);
+
+it("does not replace the transcript or resume from a consent snapshot overtaken by a turn", async () => {
+  vi.useFakeTimers();
+  const { state, pollConsent, chat } = page(id, true);
+  const stale = deferredResponse();
+  const fetcher = vi
+    .fn()
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(reply(id, "New turn"));
+  vi.stubGlobal("fetch", fetcher);
+  const cleanup = pollConsent();
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    await chat.post({ message: "Different task" }, []);
+    stale.resolve(
+      Response.json({
+        connections: [
+          { origin, name: "Bank", signedIn: true, consentVersion: 4 },
+        ],
+        history: [
+          {
+            role: "assistant",
+            content: "Old snapshot",
+            goOn: { auto: true, until: Date.now() + 60_000 },
+            choices: [{ label: "Go on", answer: { resume: origin } }],
+          },
+        ],
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.messages?.at(-1)?.text).toBe("New turn");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    cleanup?.();
+  }
 });

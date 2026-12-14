@@ -7,6 +7,7 @@
  * keeps a copy of its own.
  */
 import { useCallback, useMemo, useRef, useState } from "react";
+import type { ConversationPhase } from "@poppy-lab/pap-channel";
 import type { DiscoveryTraceStep } from "@poppy-lab/pap-core";
 import { initialModel, type ModelConfig } from "@/lib/model-options";
 import { isLanguage, type Language } from "@poppy-lab/pap-agent/language";
@@ -49,6 +50,7 @@ export function usePlaygroundStore() {
   /** Ended conversations are read-only; `keptUntil` is when they go. */
   const [ended, setEnded] = useState<{ keptUntil?: number } | undefined>();
   /** The address names a conversation this browser can't open. */
+  const [phase, setPhase] = useState<ConversationPhase>("open");
   const [missing, setMissing] = useState(false);
   const named = (): Record<string, string> =>
     current.current ? { [CONVERSATION]: current.current } : {};
@@ -154,7 +156,12 @@ export function usePlaygroundStore() {
   const [heldBack, setHeldBack] = useState<Record<string, string>>({});
   // Each grant's status and what it shares, read once for each id.
   const grantRead = useRef(new Map<string, string>());
-  const busy = sending || discovering || accountBusy;
+  const busy =
+    sending ||
+    discovering ||
+    accountBusy ||
+    phase === "opening" ||
+    phase === "restore-failed";
   const refOf = (origin: string): CompanyRef => ({
     origin,
     name: companies.find((c) => c.origin === origin)?.name ?? origin,
@@ -174,6 +181,8 @@ export function usePlaygroundStore() {
     current,
     ended,
     setEnded,
+    phase,
+    setPhase,
     missing,
     setMissing,
     named,

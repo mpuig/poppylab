@@ -30,7 +30,8 @@ export function useStandingInstructions(
   {
     conversationWork,
     conversationChange,
-    conversationVersion,
+    canMutate,
+    scope,
   }: ConversationLifecycle,
   { accountRequest, showOperations, accountAction }: AccountActions,
 ) {
@@ -49,6 +50,7 @@ export function useStandingInstructions(
     decided,
     setHeldBack,
     busy,
+    phase,
     refOf,
   } = s;
   const decidedAt = (origin: string) => {
@@ -64,12 +66,12 @@ export function useStandingInstructions(
    * account signed in.
    */
   async function readInstructions(id: string) {
-    if (id !== current.current) return;
-    const { isCurrent } = conversationWork();
+    if (id !== current.current || !canMutate()) return;
+    const { isCurrent, signal } = conversationWork();
     try {
       const response = await fetch(
         `/api/v1/conversations/${id}/standing-instructions`,
-        { headers: { Accept: "application/json" } },
+        { headers: { Accept: "application/json" }, signal },
       );
       if (!response.ok || !isCurrent()) return;
       const data = await response.json();
@@ -89,18 +91,22 @@ export function useStandingInstructions(
     }
     void readInstructions(conversation);
     // readInstructions reads the conversation from a ref and only sets state.
-  }, [conversation, missing, signIns, conversationVersion]);
+  }, [conversation, missing, signIns, scope, phase]);
   // An instruction this browser kept before the agent kept them goes to the
   // agent once, unconfirmed, and the browser's copy goes.
   useEffect(() => {
+    if (!canMutate()) return;
     const kept = browserInstructions();
     if (!Object.keys(kept).length) {
       forgetBrowserInstructions();
       return;
     }
-    const { isCurrent } = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
+    const { isCurrent, signal } = work;
     void fetch("/api/conversations", {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "import-instructions",
@@ -108,14 +114,14 @@ export function useStandingInstructions(
       }),
     })
       .then((response) => {
-        if (!response.ok) return;
+        if (!response.ok || !isCurrent()) return;
         forgetBrowserInstructions();
         if (isCurrent() && current.current)
           void readInstructions(current.current);
       })
       .catch(() => {});
-    // Once, when the page opens.
-  }, []);
+    // After the page has a complete view.
+  }, [phase]);
   /**
    * Sets the instruction at a Company for the account signed in there, or
    * removes it (null). The same limit again confirms one that is off.
@@ -123,7 +129,9 @@ export function useStandingInstructions(
   async function setLimit(origin: string, next: Instruction | null) {
     const id = current.current;
     if (!id || busy || ended || missing) return;
-    const { isCurrent } = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
+    const { isCurrent, signal } = work;
     setAccountBusy(true);
     setInstructionError(undefined);
     try {
@@ -131,6 +139,7 @@ export function useStandingInstructions(
         `/api/v1/conversations/${id}/standing-instructions`,
         {
           method: "PUT",
+          signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ company: origin, instruction: next }),
         },
@@ -171,18 +180,24 @@ export function useStandingInstructions(
     op: Operation,
     allowance?: Allowance,
   ) {
-    const { isCurrent } = conversationChange();
+    const work = conversationChange();
+    if (!work) return;
+    const { isCurrent, signal } = work;
     setAccountBusy(true);
     try {
       const response = await fetch(
         "/api/account",
-        accountRequest(origin, {
-          action: "not_applied",
-          id: op.operation_id,
-          revision: op.revision,
-          instruction: instructions[origin],
-          ...(allowance ? { allowance } : {}),
-        }),
+        accountRequest(
+          origin,
+          {
+            action: "not_applied",
+            id: op.operation_id,
+            revision: op.revision,
+            instruction: instructions[origin],
+            ...(allowance ? { allowance } : {}),
+          },
+          signal,
+        ),
       );
       const data = await response.json();
       if (!isCurrent()) return;
@@ -199,7 +214,7 @@ export function useStandingInstructions(
   // for the User on its card in the transcript, which says why
   // (`leftToUser`), and the Inspector says it too.
   useEffect(() => {
-    if (ended || missing) return;
+    if (!canMutate() || ended || missing) return;
     const { heldBack: held, action } = pickAutoApproval(
       companies,
       instructions,

@@ -5,6 +5,11 @@
  * access it took back), a sign-in the server started, and the wait for a
  * consent tab (`consent-poll.ts`), which is the page's third effect.
  */
+import { useMemo } from "react";
+import {
+  ConsentContinuation,
+  hasPendingProposal,
+} from "@poppy-lab/pap-channel";
 import { say as sayLine } from "@poppy-lab/pap-agent/lines";
 import { isLanguage } from "@poppy-lab/pap-agent/language";
 import type { ApprovalAnswer } from "@poppy-lab/pap-agent/auto-approval";
@@ -33,10 +38,10 @@ import type { PlaygroundStore } from "./use-playground-store";
 export function useAccountActions(
   s: PlaygroundStore,
   {
-    conversationWork,
     conversationChange,
-    supersedeInitialRestore,
-    conversationVersion,
+    canMutate,
+    scope,
+    markEnded,
     markMissing,
     restore,
     takeConversation,
@@ -56,6 +61,7 @@ export function useAccountActions(
     missing,
     named,
     companies,
+    phase,
     setCompanies,
     shownCompanies,
     setFormer,
@@ -81,8 +87,12 @@ export function useAccountActions(
     .filter((c) => c.signingIn)
     .map((c) => `${c.origin}:${c.signingIn!.baseline}`)
     .join();
-  useConsentPoll(signingKey && `${conversationVersion}:${signingKey}`, {
-    isCurrent: conversationWork().isCurrent,
+  const continuation = useMemo(() => new ConsentContinuation(scope), [scope]);
+  useConsentPoll(phase === "open" ? signingKey : "", {
+    isCurrent: scope.isCurrent,
+    signal: scope.signal,
+    canCheck: () => !busy && canMutate(),
+    beginRead: () => scope.beginRestore(),
     conversation: () => current.current,
     // Read from the Companies as the page shows them now: an update
     // function runs later, so it can't tell this callback anything.
@@ -94,13 +104,19 @@ export function useAccountActions(
                 origin: c.origin,
                 baseline: c.signingIn.baseline,
                 since: c.signingIn.since,
+                ...(c.signingIn.expiresAt === undefined
+                  ? {}
+                  : { expiresAt: c.signingIn.expiresAt }),
               },
             ]
           : [],
       ),
     onMissing: markMissing,
+    onEnded: (keptUntil) => {
+      markEnded(keptUntil);
+      if (scope.id) void restore(scope.id);
+    },
     onSettled: ({ completed, declined, late, data }) => {
-      supersedeInitialRestore();
       setCompanies((before) => {
         const stop = (c: CompanyState) => {
           if (!declined.includes(c.origin) && !late.includes(c.origin))
@@ -109,7 +125,7 @@ export function useAccountActions(
           delete next.signingIn;
           return next;
         };
-        return completed && data
+        return completed.length && data
           ? companiesFrom(data.connections as ConnectionView[], before).map(
               (c) => {
                 // A completed sign-in leaves the grant it replaced.
@@ -120,7 +136,7 @@ export function useAccountActions(
             )
           : before.map(stop);
       });
-      if (completed && data) {
+      if (completed.length && data && Array.isArray(data.history)) {
         // A sign-in may be for another account: the page shows what the
         // conversation still shows, and the lines that follow it.
         setMessages(
@@ -134,8 +150,38 @@ export function useAccountActions(
         setFormer(formerFrom(data.former));
         // A read the User asked for goes on by itself: the agent said
         // so, and the page sends its answer, as an app does.
-        const goOn = autoGoOn(data.history);
-        if (goOn) void later.post({ answer: goOn }, [], true);
+        const answer = autoGoOn(data.history);
+        const until = data.history.at(-1)?.goOn?.until;
+        const now = Date.now();
+        const proposals = (data.connections as ConnectionView[]).flatMap((c) =>
+          (c.operations ?? []).map((op) => ({
+            company: c,
+            id: op.operation_id,
+            revision: op.revision,
+            state: op.state,
+            expiresAt: op.expires_at,
+          })),
+        );
+        if (
+          typeof until === "number" &&
+          until >= now &&
+          typeof answer?.resume === "string" &&
+          completed.includes(answer.resume)
+        ) {
+          const goOn = continuation.claim(
+            {
+              key: `${answer.resume}:${until}:${data.connections.find((c) => c.origin === answer.resume)?.consentVersion}`,
+              answer,
+            },
+            {
+              signedIn: data.connections
+                .filter((c) => c.signedIn === true)
+                .map((c) => c.origin),
+              pendingProposal: hasPendingProposal(true, proposals, now),
+            },
+          );
+          if (goOn) void later.post({ answer: goOn }, [], true);
+        }
       }
       const nameOf = (origin: string) =>
         data?.connections.find((v) => v.origin === origin)?.name ??
@@ -198,6 +244,7 @@ export function useAccountActions(
     consentVersion = 0,
     said: unknown = language,
   ) {
+    if (!canMutate()) return;
     const lang = isLanguage(said) ? said : language;
     const company = companies.find((c) => c.origin === started.company);
     if (!company) return;
@@ -233,7 +280,12 @@ export function useAccountActions(
   }
 
   /** The body and headers of an account action for one Company. */
-  const accountRequest = (origin: string, body: Record<string, unknown>) => ({
+  const accountRequest = (
+    origin: string,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => ({
+    signal,
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -275,11 +327,27 @@ export function useAccountActions(
     const company = companies.find((c) => c.origin === origin);
     if (!company) return;
     const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     // One tab for each Company, so two sign-ins can be under way at once.
     // Opened now, in the click or keystroke: a browser opens one only then.
     const tab = `company-signin-${new URL(origin).host}`;
     const popup = action === "signin" ? window.open("about:blank", tab) : null;
+    const signal = work.signal;
+    // Only close a blank tab that this pending sign-in never got to use.
+    let blankTab = popup;
+    const closePending = () => {
+      const opened = blankTab;
+      blankTab = null;
+      try {
+        if (opened?.location.href === "about:blank") opened.close();
+      } catch {
+        // The visitor already navigated this tab elsewhere.
+      }
+    };
+    // Adoption also aborts the old scope; a validated response transfers
+    // the popup along with the request before adoption.
+    signal.addEventListener("abort", closePending, { once: true });
     setAccountBusy(true);
     setError("");
     setCardError(undefined);
@@ -296,22 +364,31 @@ export function useAccountActions(
     try {
       const response = await fetch(
         "/api/account",
-        accountRequest(origin, {
-          action: settled ? "settle" : action,
-          ...(settled ? { outcome: settled } : {}),
-          ...(action === "signin" ? { access } : {}),
-          id: op?.operation_id,
-          revision: op?.revision,
-          ...(byInstruction ? { instruction: byInstruction } : {}),
-          // Only when the tab opened: the server's line says it did.
-          ...(said !== undefined && popup ? { said } : {}),
-        }),
+        accountRequest(
+          origin,
+          {
+            action: settled ? "settle" : action,
+            ...(settled ? { outcome: settled } : {}),
+            ...(action === "signin" ? { access } : {}),
+            id: op?.operation_id,
+            revision: op?.revision,
+            ...(byInstruction ? { instruction: byInstruction } : {}),
+            // Only when the tab opened: the server's line says it did.
+            ...(said !== undefined && popup ? { said } : {}),
+          },
+          work.signal,
+        ),
       );
       if (!isCurrent()) return;
       const data = await response.json();
       if (!isCurrent()) return;
-      await adoptAccountResponse(response, work);
-      if (!isCurrent()) return;
+      signal.removeEventListener("abort", closePending);
+      if (response.ok) await adoptAccountResponse(response, work);
+      else work.adopt(response);
+      if (!isCurrent()) {
+        closePending();
+        return;
+      }
       answer = { status: response.status, operation: data.operation };
       // The route's lines for the log: how an approval went, a sign-out.
       if (action !== "signout") addTrace(data.trace, refOf(origin));
@@ -401,6 +478,8 @@ export function useAccountActions(
       if (card) setCardError({ key: card, text });
       else setError(text);
     } finally {
+      signal.removeEventListener("abort", closePending);
+      if (!isCurrent()) closePending();
       // Before the page is idle again, so the next decision already sees it.
       if (isCurrent()) {
         answered?.(answer);
