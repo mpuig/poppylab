@@ -21,6 +21,8 @@ export type ChatBody = {
   /** The Company this turn is for, by origin, when the User chose it. */
   company?: unknown;
   message?: unknown;
+  /** The client is waiting to reconcile a decision. Text cannot decide one. */
+  noDecisions?: unknown;
   /**
    * In place of `message`: what one of the buttons under Iris's own
    * answer carries (`Choice.answer`). It names Companies by origin and

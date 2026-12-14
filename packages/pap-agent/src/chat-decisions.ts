@@ -507,6 +507,11 @@ export async function decide(
   }
   if (op.state !== "proposed" || (decision === "decline" && !live(op)))
     return record(settled(op, what, name, done.approve, language));
+  if (turn.noDecisions) {
+    const text = say(language, "notSent", { name, ...done });
+    recordAsked(run, connection, accounts, { said, text });
+    return { reply: ownAnswer(turn, text, []) };
+  }
   const answer = await actOn(
     run,
     connection,

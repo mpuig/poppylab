@@ -528,6 +528,7 @@ async function reply(
       conversation: run,
       id: held.id,
       approval: { visitor, held },
+      noDecisions: body.noDecisions === true,
       catalog,
       provider,
       modelConfig,

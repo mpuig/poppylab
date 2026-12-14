@@ -121,6 +121,7 @@ export type HeldTurn = {
   scope: TurnScope;
   conversation: Run;
   approval?: ApprovalDispatch;
+  noDecisions?: boolean;
   /** The conversation's ID, once the turn holds it. */
   id?: string;
   catalog: readonly CatalogCompany[];

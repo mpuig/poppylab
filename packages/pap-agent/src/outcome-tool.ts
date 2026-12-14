@@ -60,7 +60,7 @@ export function outcomeTool(
   accounts: readonly string[],
 ): ApiTool | undefined {
   const run = turn.conversation;
-  if (run.asking) return undefined;
+  if (run.asking || turn.noDecisions) return undefined;
   const unknown = unknownOutcomes(run.connections);
   if (!unknown.length) return undefined;
   const listed = unknown
@@ -159,6 +159,7 @@ export function outcomeTool(
           outcome,
         },
         caller,
+        turn.approval,
       );
       const body = (answer.body ?? {}) as {
         code?: unknown;

@@ -366,6 +366,32 @@ for (const backend of backends)
       );
     });
 
+    it("includes tool results from the continuation in an amount recheck", async () => {
+      script = [
+        { text: "I'll check your balance for you now." },
+        { call: "balances" },
+        { text: "The balance is $400." },
+        { text: "It is $17.35." },
+      ];
+      const balances = tool({
+        balance: "USD 17.35",
+        source: "balance_check_marker",
+      });
+      const { text } = await run(
+        [{ role: "user", content: "Balance?" }],
+        { balances },
+        {
+          recheck: () => ({
+            instruction: "Verify the amount from the result.",
+            tools: [],
+          }),
+        },
+      );
+      expect(text).toBe("It is $17.35.");
+      expect(balances.execute).toHaveBeenCalledTimes(1);
+      expect(sent(3).split("balance_check_marker")).toHaveLength(2);
+    });
+
     it("goes on when the answer stops at what it was about to do", async () => {
       script = [
         { text: "I'll check your balance for you now." },

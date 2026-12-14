@@ -54,7 +54,11 @@ import {
   neuronsToday,
 } from "@poppy-lab/pap-agent/free-model";
 import { buildPlaygroundRuntimeConfig } from "@/lib/agent";
-import { seedRun } from "@poppy-lab/pap-agent/runs";
+import {
+  configureBackend,
+  memoryBackend,
+  seedRun,
+} from "@poppy-lab/pap-agent/runs";
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
 
@@ -197,6 +201,7 @@ const say = async (
 // when the module loads, and a fake clock behind it would never reset it.
 let now = Math.ceil(Date.now() / 86400000) * 86400000;
 beforeEach(async () => {
+  configureBackend(memoryBackend({ seeds: true }));
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 2 * 3600000 + 1) });
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
@@ -373,7 +378,7 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
         ],
       });
     }
-    const approve = async (turnstile?: string) => {
+    const approve = async (turnstile?: string, noDecisions = false) => {
       const response = await POST(
         new Request("http://localhost:3000/api/chat", {
           method: "POST",
@@ -383,7 +388,9 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
             "X-Poppy-Conversation": id,
           },
           body: JSON.stringify({
-            answer: { approve: ref },
+            ...(noDecisions
+              ? { message: "Yes", noDecisions }
+              : { answer: { approve: ref } }),
             provider: "free",
             apiKey: "",
             companies: true,
@@ -397,6 +404,13 @@ describe("a turn the free model doesn't take runs in demo mode", () => {
       transport.mock.calls.filter(([, init]) =>
         JSON.stringify(init ?? {}).includes("Poppy-Approval"),
       );
+
+    it("cannot turn a text reply into approval during decision recovery", async () => {
+      await held();
+      const turn = await approve("good", true);
+      expect(turn.status).toBe(200);
+      expect(approvals()).toHaveLength(0);
+    });
 
     it("passes the check and the limits, approves, and goes on with the message on the free model", async () => {
       await held();

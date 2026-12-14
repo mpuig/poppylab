@@ -118,6 +118,68 @@ test("malformed chat stream restores instead of rendering a corrupt delta or fin
   expect(errors).toEqual([]);
 });
 
+test("a decision hold still allows questions without authorizing a typed decision", async ({
+  page,
+}) => {
+  const origin = "https://bank.example";
+  const ref = { company: origin, proposal: "operation_1", revision: "r1" };
+  const posts: unknown[] = [];
+  let reads = 0;
+  await page.route(`**/api/account?conversation=${id}`, (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        ...restored,
+        connections: [
+          {
+            origin,
+            name: "Bank",
+            signedIn: true,
+            operations: [
+              {
+                operation_id: ref.proposal,
+                revision: ref.revision,
+                state: "proposed",
+                expires_at: "2099-01-01T00:00:00Z",
+                terms: { note: "Bank terms" },
+              },
+            ],
+          },
+        ],
+        history: [
+          {
+            role: "assistant",
+            content: "Review this change.",
+            proposals: [ref],
+            choices: [{ label: "Approve", answer: { approve: ref } }],
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/chat", (route) => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 503,
+      json: { code: "conversation_not_saved", error: "Conversation not saved" },
+    });
+  });
+  await page.goto(`/playground/${id}`);
+  await expect(page.getByText("Review this change.")).toBeVisible();
+  const composer = page.locator("textarea");
+  await composer.fill("Show my balance");
+  await composer.press("Enter");
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(page.getByText("Review this change.")).toBeVisible();
+  await composer.fill("What are the delivery options?");
+  await composer.press("Enter");
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]).toMatchObject({
+    message: "What are the delivery options?",
+    noDecisions: true,
+  });
+});
+
 test("typed chat decision reads back an unsaved success and permits only explicit local settlement", async ({
   page,
 }) => {

@@ -177,7 +177,7 @@ export function useChat(
             ({ answer }) => decisionRef(answer) ?? [],
           )
         : [];
-    const refs = [
+    const potential = [
       ...new Map(
         candidates.map((ref) => [
           JSON.stringify([ref.company, ref.proposal, ref.revision]),
@@ -185,13 +185,34 @@ export function useChat(
         ]),
       ).values(),
     ];
-    for (const ref of refs) {
-      const blocked = decisionBlocked(ref, "approve");
-      if (blocked) {
-        setError(blocked);
-        return;
-      }
+    const blocked = potential
+      .map((ref) => decisionBlocked(ref, "approve"))
+      .find(Boolean);
+    if (blocked && explicit) {
+      setError(blocked);
+      return;
     }
+    // Only the server interprets free text. During reconciliation let it
+    // answer unrelated questions, but prohibit decisions on this turn.
+    const noDecisions =
+      !!blocked ||
+      (request.message !== undefined &&
+        !request.direct &&
+        companies.some((company) =>
+          company.operations.some(
+            (op) =>
+              (op.state === "proposed" || op.state === "uncertain") &&
+              decisionBlocked(
+                {
+                  company: company.origin,
+                  proposal: op.operation_id,
+                  revision: op.revision,
+                },
+                "approve",
+              ),
+          ),
+        ));
+    const refs = noDecisions ? [] : potential;
     const work = conversationChange();
     if (!work) return;
     if (fromComposer) setTask("");
@@ -200,7 +221,8 @@ export function useChat(
     setSending(true);
     setError("");
     setBarNote("");
-    const retry = refs.length ? undefined : retryOriginFor(request, said);
+    const retry =
+      refs.length || noDecisions ? undefined : retryOriginFor(request, said);
     let dispatched = false;
     let retryAt: number | undefined;
     try {
@@ -230,6 +252,7 @@ export function useChat(
                 : {}),
               ...(request.answer ? { answer: request.answer } : {}),
               ...modelConfig,
+              ...(noDecisions ? { noDecisions: true } : {}),
               ...(turnstile ? { turnstile } : {}),
               ...(request.direct ? { direct: request.direct } : {}),
               ...(request.company ? { company: request.company } : {}),

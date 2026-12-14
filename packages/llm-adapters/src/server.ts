@@ -554,7 +554,7 @@ export async function runModel(
     const stalled = !!text && !!last && !last.called && promises(last.text);
     if (text && !stalled) return checked(text, made);
     const left = budget - steps.length;
-    const added =
+    const recovery =
       left > 0 && (used || stalled)
         ? await generateText({
             ...options,
@@ -563,16 +563,19 @@ export async function runModel(
             stopWhen: stepCountIs(left),
             ...(stalled ? {} : { toolChoice: "none" as const }),
             abortSignal: AbortSignal.timeout(30000),
-          })
-            .then((response) => said(response.steps.map((s) => s.text)))
-            .catch(() => "")
-        : "";
+          }).catch(() => undefined)
+        : undefined;
+    const added = recovery && said(recovery.steps.map((s) => s.text));
     const late = added || unanswered();
     if (late) more?.(late);
     const answer = said([text, late]);
     // Only the model's own words are checked: the caller's line is its own.
-    return added
-      ? checked(answer, made, [{ role: "assistant", content: added }])
+    return added && recovery
+      ? checked(
+          answer,
+          made,
+          recovery.steps.flatMap((step) => step.response.messages),
+        )
       : answer;
   };
   /**
