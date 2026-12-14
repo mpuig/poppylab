@@ -70,7 +70,15 @@ export class PoppyApiError extends Error {
 }
 
 type Decision = "approve" | "decline" | "retry" | "settle";
-type DecisionResult = { proposal: Proposal; state: ConversationState };
+type DecisionResult = {
+  proposal: Proposal;
+  state: ConversationState;
+  code?: "agent_approval_declined";
+};
+type DecisionHold = {
+  unconfirmed?: { state?: ProposalState; retryAt: number };
+  cooldown?: { until: number; message: string };
+};
 
 class DecisionResponseError extends PoppyApiError {
   constructor(
@@ -130,10 +138,7 @@ export class PoppyExternalClient {
   private credentialLifetime = new AbortController();
   private refreshPromise: Promise<SessionTokens> | null = null;
   private readonly conversationSubscriptions = new Set<AbortController>();
-  private readonly heldDecisions = new Map<
-    string,
-    { state?: ProposalState; retryAt?: number }
-  >();
+  private readonly heldDecisions = new Map<string, DecisionHold>();
   private shared = false;
 
   constructor(
@@ -830,13 +835,13 @@ export class PoppyExternalClient {
         : "decline" in answer
           ? answer.decline
           : undefined;
-    if (
-      ref &&
-      this.heldDecisions.has(
+    if (ref) {
+      const hold = this.heldDecisions.get(
         decisionKey(conversationId, ref.company, ref.proposal, ref.revision),
-      )
-    )
-      throw heldDecision();
+      );
+      checkDecisionCooldown(hold);
+      if (hold?.unconfirmed) throw heldDecision();
+    }
     return this.streamTurn(
       conversationId,
       `/conversations/${encodeURIComponent(conversationId)}/answers`,
@@ -928,14 +933,24 @@ export class PoppyExternalClient {
             kind: "error",
             error: new PoppyApiError(502, "Invalid turn response from Poppy."),
           };
+        if (event.type === "error") {
+          const { operationState: hint, ...rest } = event;
+          const operationState = isOperationState(hint) ? hint : undefined;
+          onEvent(operationState ? { ...rest, operationState } : rest);
+          return {
+            kind: "error",
+            error: new PoppyApiError(
+              event.status,
+              event.error,
+              event.code,
+              undefined,
+              operationState,
+            ),
+          };
+        }
         onEvent(event);
         if (event.type === "turn")
           return { kind: "result", value: event.result };
-        if (event.type === "error")
-          return {
-            kind: "error",
-            error: new PoppyApiError(event.status, event.error, event.code),
-          };
       },
     );
 
@@ -964,27 +979,25 @@ export class PoppyExternalClient {
       p.revision === input.revision &&
       p.company.origin === origin;
     const hold = this.heldDecisions.get(key);
+    checkDecisionCooldown(hold);
+    const unconfirmedHold = hold?.unconfirmed;
     const read = () =>
       this.readWithDeadline(signal, (signal) =>
         this.getConversation(conversationId, signal),
       );
-    if (hold) {
+    if (unconfirmedHold) {
       if (
-        (hold.state !== undefined && hold.state !== "uncertain") ||
+        unconfirmedHold.state === "succeeded" ||
         (input.decision !== "retry" && input.decision !== "settle")
       )
         throw heldDecision();
-      if (
-        input.decision === "retry" &&
-        hold.retryAt &&
-        hold.retryAt > Date.now()
-      )
+      if (input.decision === "retry" && unconfirmedHold.retryAt > Date.now())
         throw new PoppyApiError(
           429,
           "Wait before retrying this approval.",
           undefined,
-          hold.retryAt - Date.now(),
-          hold.state,
+          unconfirmedHold.retryAt - Date.now(),
+          unconfirmedHold.state,
         );
       const view = await read();
       if (
@@ -1034,6 +1047,11 @@ export class PoppyExternalClient {
               spoken: "",
             }
           : undefined);
+      const manualDecision =
+        input.decision === "retry" &&
+        data.code === "agent_approval_declined" &&
+        inView?.state === "proposed" &&
+        !reply.informational;
       if (
         !proposal ||
         proposal.state !== reply.state ||
@@ -1045,14 +1063,36 @@ export class PoppyExternalClient {
               proposal.userSaid?.outcome !== input.outcome))) ||
         ((input.decision === "approve" || input.decision === "retry") &&
           proposal.state !== "succeeded" &&
-          proposal.state !== "refused")
+          proposal.state !== "refused" &&
+          !manualDecision)
       )
         throw invalidResponse();
       this.heldDecisions.delete(key);
-      return { proposal, state: data.state };
+      return {
+        proposal,
+        state: data.state,
+        ...(manualDecision ? { code: "agent_approval_declined" } : {}),
+      };
     } catch (caught) {
       const error =
         caught instanceof PoppyApiError ? caught : invalidResponse();
+      if (version !== this.credentialVersion) throw caught;
+      if (
+        error.status === 429 &&
+        error.code === "account_rate_limited" &&
+        error.operationState === undefined &&
+        error.retryAfterMs !== undefined
+      ) {
+        // This request never dispatched. Do not replace any earlier uncertainty.
+        this.heldDecisions.set(key, {
+          ...this.heldDecisions.get(key),
+          cooldown: {
+            until: Date.now() + error.retryAfterMs,
+            message: error.message,
+          },
+        });
+        throw error;
+      }
       const unconfirmed =
         error.operationState !== undefined ||
         error.code === "outcome_unknown" ||
@@ -1060,13 +1100,18 @@ export class PoppyExternalClient {
         error.status === 429 ||
         error.status === 408 ||
         error.status >= 500;
-      if (version !== this.credentialVersion) throw caught;
       if (unconfirmed)
         this.heldDecisions.set(key, {
-          ...(error.operationState ? { state: error.operationState } : {}),
-          ...(error.retryAfterMs !== undefined
-            ? { retryAt: Date.now() + error.retryAfterMs }
-            : {}),
+          ...this.heldDecisions.get(key),
+          unconfirmed: {
+            ...(error.operationState ? { state: error.operationState } : {}),
+            retryAt: Math.max(
+              this.heldDecisions.get(key)?.unconfirmed?.retryAt ?? 0,
+              error.retryAfterMs === undefined
+                ? 0
+                : Date.now() + error.retryAfterMs,
+            ),
+          },
         });
       if (signal?.aborted) throw caught;
       if (
@@ -1319,6 +1364,17 @@ function invalidResponse() {
     "Invalid response from Poppy.",
     "invalid_response",
   );
+}
+
+function checkDecisionCooldown(hold: DecisionHold | undefined) {
+  const cooldown = hold?.cooldown;
+  if (cooldown && cooldown.until > Date.now())
+    throw new PoppyApiError(
+      429,
+      cooldown.message,
+      "account_rate_limited",
+      cooldown.until - Date.now(),
+    );
 }
 
 function heldDecision() {

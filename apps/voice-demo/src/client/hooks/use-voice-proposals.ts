@@ -96,7 +96,8 @@ export function useVoiceProposals({
         current() &&
         res &&
         "proposal" in res &&
-        !res.proposal.informational
+        !res.proposal.informational &&
+        res.code !== "agent_approval_declined"
       ) {
         notifyVoice(
           `The user clicked ${decision} on the ${proposal.company.name} proposal. Result: ${res.proposal.result ?? res.proposal.state}. Inform the user briefly.`,

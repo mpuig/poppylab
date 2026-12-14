@@ -219,7 +219,13 @@ async function letIn(
     };
   const visitor = caller.user(true);
   const limited = await overBudget(caller.ip, visitor, "account");
-  if (limited) return { refused: limited };
+  if (limited)
+    return {
+      refused: {
+        ...limited,
+        body: { ...(limited.body as object), code: "account_rate_limited" },
+      },
+    };
   const named = input.conversation;
   const current = await acquireRun(visitor, named);
   if (current === "busy")

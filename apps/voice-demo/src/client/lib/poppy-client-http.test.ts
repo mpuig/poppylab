@@ -396,3 +396,175 @@ it("accepts a status-only decision acknowledgment without creating a visible rec
     },
   });
 });
+
+it("waits out a pre-dispatch limit without replaying the decision", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const client = signedInClient();
+  const declined = { ...proposal, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { code: "account_rate_limited", error: "Wait and try again." },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        proposal: declined,
+        state: { ...view, proposals: [declined] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const decide = () =>
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "decline",
+    });
+  await expect(decide()).rejects.toMatchObject({
+    code: "account_rate_limited",
+  });
+  await expect(decide()).rejects.toMatchObject({ status: 429 });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(Date.now() + 60_000);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(decide()).resolves.toMatchObject({ proposal: declined });
+});
+
+it("keeps the Company's uncertainty and longer Retry-After after a pre-dispatch refusal", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const client = signedInClient();
+  const uncertain = {
+    ...view,
+    proposals: [{ ...proposal, state: "uncertain" }],
+  };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { operationState: "uncertain", error: "Company rate limited" },
+        { status: 429, headers: { "Retry-After": "120" } },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(
+      Response.json(
+        { code: "account_rate_limited", error: "Wait and try again." },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const decide = (decision: "approve" | "retry" | "settle") =>
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision,
+      ...(decision === "settle" ? { outcome: "not_done" } : {}),
+    });
+  await expect(decide("approve")).rejects.toMatchObject({
+    operationState: "uncertain",
+  });
+  await expect(decide("settle")).rejects.toMatchObject({
+    code: "account_rate_limited",
+  });
+  vi.setSystemTime(Date.now() + 60_000);
+  await expect(decide("approve")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  await expect(decide("retry")).rejects.toMatchObject({
+    status: 429,
+    retryAfterMs: 60_000,
+  });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("recovers a durable uncertain approval despite an unsaved refusal hint", async () => {
+  const client = signedInClient();
+  const uncertain = {
+    ...view,
+    proposals: [{ ...proposal, state: "uncertain" }],
+  };
+  const manual = { ...proposal };
+  const declined = { ...proposal, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { operationState: "refused", code: "conversation_not_saved" },
+        { status: 503 },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(
+      Response.json({
+        code: "agent_approval_declined",
+        proposal: manual,
+        state: { ...view, proposals: [manual] },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        proposal: declined,
+        state: { ...view, proposals: [declined] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  const decide = (decision: "approve" | "retry" | "decline") =>
+    client.decideProposal(view.id, proposal.id, { ...input, decision });
+  await expect(
+    withDecisionReadback(() => decide("approve")),
+  ).resolves.toMatchObject({
+    state: uncertain,
+    error: { operationState: "refused" },
+  });
+  await expect(decide("approve")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  await expect(decide("retry")).resolves.toMatchObject({
+    code: "agent_approval_declined",
+    proposal: manual,
+  });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  await expect(decide("decline")).resolves.toMatchObject({
+    proposal: declined,
+  });
+});
+
+it.each(["succeeded", "forged"])(
+  "validates a streamed turn error's operationState (%s)",
+  async (operationState) => {
+    const client = signedInClient();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            `event: error\ndata: ${JSON.stringify({ type: "error", status: 503, code: "conversation_not_saved", error: "unsaved", operationState })}\n\n`,
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+        ),
+    );
+    const onEvent = vi.fn();
+    await expect(
+      client.answerChoiceStream(
+        view.id,
+        { answer: { approve: { ...input, proposal: proposal.id } } },
+        onEvent,
+      ),
+    ).rejects.toMatchObject({
+      code: "conversation_not_saved",
+      operationState:
+        operationState === "succeeded" ? operationState : undefined,
+    });
+    expect(onEvent).toHaveBeenCalledOnce();
+    if (operationState === "succeeded")
+      expect(onEvent.mock.calls[0]?.[0]).toHaveProperty(
+        "operationState",
+        "succeeded",
+      );
+    else
+      expect(onEvent.mock.calls[0]?.[0]).not.toHaveProperty("operationState");
+  },
+);
