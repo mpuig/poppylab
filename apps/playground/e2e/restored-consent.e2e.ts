@@ -5,6 +5,10 @@ test("continues a read once after observing completion of a restored Company log
 }) => {
   const id = "conversation_0001";
   const origin = "https://bank.example";
+  const answer = {
+    resume: origin,
+    resumeId: "62ed0184-b46c-4e12-9b22-bb6726472662",
+  };
   await page.clock.install();
   const until = await page.evaluate(() => Date.now() + 60_000);
   let completed = false;
@@ -35,7 +39,7 @@ test("continues a read once after observing completion of a restored Company log
             ...(completed
               ? {
                   goOn: { auto: true, until },
-                  choices: [{ label: "Go on", answer: { resume: origin } }],
+                  choices: [{ label: "Go on", answer }],
                 }
               : {}),
           },
@@ -62,5 +66,5 @@ test("continues a read once after observing completion of a restored Company log
   const afterCompletion = completedReads;
   await page.clock.runFor(8000);
   expect(completedReads).toBe(afterCompletion);
-  expect(chat).toEqual([{ resume: origin }]);
+  expect(chat).toEqual([answer]);
 });

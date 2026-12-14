@@ -16,7 +16,9 @@ function offeredSignInContinuation(state: ConversationState | null):
     !("resume" in answer) ||
     !message.choices?.some(
       ({ answer: choice }) =>
-        "resume" in choice && choice.resume === answer.resume,
+        "resume" in choice &&
+        choice.resume === answer.resume &&
+        choice.resumeId === answer.resumeId,
     )
   )
     return;
@@ -27,6 +29,7 @@ function offeredSignInContinuation(state: ConversationState | null):
       message.company?.origin,
       message.text,
       answer.resume,
+      answer.resumeId,
     ]),
   };
 }

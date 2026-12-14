@@ -63,6 +63,23 @@ it("only claims a still-current explicit read continuation once", () => {
   expect(
     continuation.claim(offer, { ...ready, pendingProposal: true }),
   ).toBeUndefined();
+  const bound = {
+    resume: company,
+    resumeId: "62ed0184-b46c-4e12-9b22-bb6726472662",
+  };
+  for (const invalid of [
+    { ...bound, approve: "x" },
+    { ...bound, resumeId: "malformed" },
+    { ...bound, resumeId: null },
+  ]) {
+    expect(
+      continuation.claim({ ...offer, answer: invalid }, ready),
+    ).toBeUndefined();
+  }
+  expect(continuation.claim({ ...offer, answer: bound }, ready)).toBe(bound);
+  expect(
+    continuation.claim({ key: "new-message", answer: bound }, ready),
+  ).toBeUndefined();
   expect(continuation.claim(offer, ready)).toBe(answer);
   expect(continuation.claim(offer, ready)).toBeUndefined();
   channel.endConversation(scope);

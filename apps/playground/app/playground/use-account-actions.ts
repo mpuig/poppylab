@@ -170,7 +170,13 @@ export function useAccountActions(
         ) {
           const goOn = continuation.claim(
             {
-              key: `${answer.resume}:${until}:${data.connections.find((c) => c.origin === answer.resume)?.consentVersion}`,
+              key: JSON.stringify([
+                answer.resume,
+                answer.resumeId,
+                until,
+                data.connections.find((c) => c.origin === answer.resume)
+                  ?.consentVersion,
+              ]),
               answer,
             },
             {

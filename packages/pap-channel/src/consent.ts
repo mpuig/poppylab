@@ -23,6 +23,10 @@ export function consentProgress(
 }
 
 export type ContinuationOffer = { key: string; answer: unknown };
+type ResumeAnswer = { resume: string; resumeId?: string };
+// Match the agent's wire contract without importing server code into the channel.
+const waitId =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** At most one dispatch per explicit go-on offer, within the conversation that supplied it. */
 export class ConsentContinuation {
@@ -33,13 +37,12 @@ export class ConsentContinuation {
   claim(
     offer: ContinuationOffer | undefined,
     readiness: { signedIn: readonly string[]; pendingProposal: boolean },
-  ): { resume: string } | undefined {
+  ): ResumeAnswer | undefined {
     if (
       !this.scope.isCurrent() ||
       this.scope.phase !== "open" ||
       readiness.pendingProposal ||
-      !offer?.key ||
-      this.claimed.has(offer.key)
+      !offer?.key
     )
       return;
     const answer = offer.answer;
@@ -47,7 +50,7 @@ export class ConsentContinuation {
       !answer ||
       typeof answer !== "object" ||
       !Object.hasOwn(answer, "resume") ||
-      Object.keys(answer).length !== 1
+      Object.keys(answer).some((key) => key !== "resume" && key !== "resumeId")
     )
       return;
     const resume = (answer as { resume: unknown }).resume;
@@ -57,7 +60,18 @@ export class ConsentContinuation {
       !readiness.signedIn.includes(resume)
     )
       return;
-    this.claimed.add(offer.key);
-    return answer as { resume: string };
+    const id = (answer as { resumeId?: unknown }).resumeId;
+    if (
+      "resumeId" in answer &&
+      (!Object.hasOwn(answer, "resumeId") ||
+        typeof id !== "string" ||
+        !waitId.test(id))
+    )
+      return;
+    // The same wait may be repeated in another snapshot with a new message ID.
+    const key = id ? `wait:${id}` : `legacy:${offer.key}`;
+    if (this.claimed.has(key)) return;
+    this.claimed.add(key);
+    return answer as ResumeAnswer;
   }
 }
