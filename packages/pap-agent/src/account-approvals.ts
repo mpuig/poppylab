@@ -3,6 +3,13 @@ import { companyProfile } from "@poppy-lab/pap-core";
 import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { agentName } from "./agent";
 import { canChange } from "./account-permissions";
+import {
+  accountOperationAttempt,
+  closeAutomaticApproval,
+  legacyAutomaticApprovalBlock,
+  releaseAccountOperation,
+  reserveAccountOperation,
+} from "./account-operation-authority";
 import { accountRecovery } from "./account-recovery";
 import type { AccountRequest } from "./account-request";
 import { allowanceReason, BUDGET_FACTOR, MAX_PER_HOUR } from "./auto-approval";
@@ -25,7 +32,10 @@ import {
   sendApproval,
   type Operation,
 } from "./runtime";
-import { confirmedApprovalSummary } from "./operation-validation";
+import {
+  confirmedApprovalSummary,
+  validateOperation,
+} from "./operation-validation";
 import { shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
@@ -202,23 +212,35 @@ function settle(request: AccountRequest, op: Operation) {
  * only when a save durably replaces that evidence with nonperformance.
  */
 export async function decide(request: AccountRequest) {
-  const hour: AgentPlace = { mayBeCheckpointed: false };
+  const hour: ApprovalReservation = { mayBeCheckpointed: false };
   try {
     return await decideOn(request, hour);
   } finally {
-    const user = request.caller.user();
-    if (hour.place && !hour.mayBeCheckpointed && user)
-      await releaseAgentApproval(
-        user,
-        originOf(request.connection),
-        hour.place,
-      ).catch(() => undefined);
+    if (!hour.mayBeCheckpointed) {
+      if (hour.uncheckpointedAttempt)
+        await releaseAccountOperation(hour.uncheckpointedAttempt).catch(
+          () => undefined,
+        );
+      const user = request.caller.user();
+      if (hour.place && user)
+        await releaseAgentApproval(
+          user,
+          originOf(request.connection),
+          hour.place,
+        ).catch(() => undefined);
+    }
   }
 }
 
-type AgentPlace = { place?: string; mayBeCheckpointed: boolean };
+type ApprovalReservation = {
+  place?: string;
+  mayBeCheckpointed: boolean;
+  uncheckpointedAttempt?: NonNullable<
+    ReturnType<typeof accountOperationAttempt>
+  >;
+};
 
-async function decideOn(request: AccountRequest, hour: AgentPlace) {
+async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
   const { run, connection, body, trace, said, written } = request;
   const op = storedOperation(connection, body.id ?? "");
   if (
@@ -437,6 +459,40 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   const prepared = structuredClone(op);
   transitionOperation(prepared, { kind: "send" });
   approvalFor(prepared, approver, input);
+  const automatic = !!hour.place;
+  const attempt = accountOperationAttempt(
+    dispatch.visitor,
+    connection,
+    prepared,
+    dispatch.held.id,
+    body.action === "retry",
+  );
+  if (attempt) {
+    const legacy =
+      automatic &&
+      (await legacyAutomaticApprovalBlock(
+        dispatch.visitor,
+        connection,
+        op.operation_id,
+      ));
+    if (legacy === "closed") await closeAutomaticApproval(attempt);
+    const reservation = legacy
+      ? "blocked"
+      : await reserveAccountOperation(attempt, automatic);
+    if (reservation === "blocked")
+      return json(
+        {
+          code: "not_covered",
+          operation: shownOperation(op),
+          error:
+            "We can't safely submit this change on your standing instruction. Check its status with the Company before deciding yourself.",
+          trace,
+        },
+        { status: 409, headers: { "Cache-Control": "no-store" } },
+      );
+    if (reservation === "reserved" && body.action === "approve")
+      hour.uncheckpointedAttempt = attempt;
+  } else if (automatic) throw new RunNotSaved("conflict");
   const checkpointVersion = await checkpointApproval(
     dispatch.visitor,
     dispatch.held,
@@ -459,17 +515,31 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       },
       { status: 409, headers: { "Cache-Control": "no-store" } },
     );
-  const refundOnSave = () => {
-    const place = hour.place;
-    if (checkpointVersion === undefined || !place || !user) return;
+  const reconcileOnSave = (
+    automaticOutcome: "release" | "close",
+    refund: boolean,
+  ) => {
+    const place = refund ? hour.place : undefined;
+    if (checkpointVersion === undefined || (!attempt && !(place && user)))
+      return;
     const origin = originOf(connection);
     dispatch.held.approvalRefund = {
       checkpointVersion,
       origin,
       operationId: op.operation_id,
-      release: () => releaseAgentApproval(user, origin, place),
+      release: async () => {
+        if (attempt) {
+          const reconcile =
+            automaticOutcome === "close"
+              ? closeAutomaticApproval
+              : releaseAccountOperation;
+          await reconcile(attempt).catch(() => undefined);
+        }
+        if (place && user) await releaseAgentApproval(user, origin, place);
+      },
     };
   };
+  const refundOnSave = () => reconcileOnSave("release", true);
   // A first approval can expire while storage is checkpointing it. A
   // retry answers a different question: what became of that same send.
   if (checkpointVersion === undefined || expired()) {
@@ -510,6 +580,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       deadline,
     );
     completedSummary = confirmedApprovalSummary(op, result);
+    reconcileOnSave("close", false);
     transitionOperation(op, {
       kind: "performed",
       approver,
@@ -528,6 +599,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       error.status === 403 &&
       error.code === "approval_declined"
     ) {
+      reconcileOnSave("close", approver === "agent");
       if (approver === "agent") {
         // §6: the Company won't take Iris's approval. Nothing was done;
         // the User decides now, with an approval of their own.
@@ -543,7 +615,6 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
           "declined",
           `The Company declined the approval ${agentName()} sent on the user's standing instruction; nothing was performed, and it's waiting for the user.${statedReason(error.declined?.reason)}`,
         );
-        refundOnSave();
         return json(
           {
             operation: shownOperation(op),
@@ -576,6 +647,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     }
     // §6: the Company returned other terms. Never approve them for the User.
     let next: ReturnType<typeof recordOperation> | undefined;
+    let agentAnswer = false;
     if (
       error instanceof ProtocolError &&
       error.status === 403 &&
@@ -585,6 +657,24 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         operation_id?: unknown;
         revision?: unknown;
       };
+      if (attempt && approver === "agent") {
+        // Even if the Company supplies terms we can't present or the run
+        // save loses its lease, their ID must not regain automatic approval.
+        let replacement: ReturnType<typeof validateOperation> | undefined;
+        try {
+          replacement = validateOperation(error.operation);
+        } catch {
+          // A malformed response establishes no new operation identity.
+        }
+        if (replacement) {
+          agentAnswer = true;
+          if (replacement.operation_id !== op.operation_id)
+            await closeAutomaticApproval(
+              attempt,
+              replacement.operation_id,
+            ).catch(() => undefined);
+        }
+      }
       if (
         body.action === "retry" &&
         (named.operation_id !== op.operation_id ||
@@ -652,7 +742,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
             why: "refused",
             summary: again,
           });
-        refundOnSave();
+        reconcileOnSave("close", true);
         return json(
           {
             code: "approval_not_accepted",
@@ -681,7 +771,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         approver,
         summary: changed,
       });
-      refundOnSave();
+      reconcileOnSave(approver === "agent" ? "close" : "release", true);
       return json(
         {
           code: "terms_changed",
@@ -716,7 +806,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
           why: "refused",
           summary: waits,
         });
-      refundOnSave();
+      if (body.action === "approve") refundOnSave();
       return json(
         {
           code: refusal,
@@ -782,7 +872,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         why: "refused",
         summary: refused,
       });
-      refundOnSave();
+      reconcileOnSave(agentAnswer ? "close" : "release", true);
       return json(
         {
           code: "not_performed",
