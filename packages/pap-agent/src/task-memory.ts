@@ -44,11 +44,14 @@ const routedGroup = new WeakMap<
   TaskRun,
   { asked: string; companies: readonly string[] }
 >();
-export function recordRoutedTaskGroup(
+/** Supersede the focused group's wait before any participant can stop the turn. */
+export function beginRoutedTask(
   run: TaskRun,
   asked: string,
   companies: readonly string[],
 ) {
+  const active = focus(memoryOf(run));
+  if (active && sameGroup(active, companies)) invalidateTaskWaits(run, active);
   routedGroup.set(run, { asked: taskRequestKey(asked), companies });
 }
 export function clearTaskRecording(run: TaskRun) {
@@ -81,7 +84,7 @@ function migrate(
   connected: Set<string>,
   now: number,
 ): TaskMemory {
-  const { context, requests } = scanTasks(
+  const { context, latestRequests } = scanTasks(
     run.history,
     connected,
     run.transcript,
@@ -120,7 +123,7 @@ function migrate(
     const origin = originOf(c);
     const matches = hints.flatMap((hint, index) =>
       hint.companies.includes(origin) &&
-      requests.get(hint)?.some((text) => taskRequestKey(text) === pending.asked)
+      latestRequests.get(hint) === pending.asked
         ? [tasks[index]!]
         : [],
     );
@@ -194,6 +197,13 @@ function waitingGroup(
   const waiting = c.resume!;
   const origin = originOf(c);
   if (!waiting.companies && task.transition === "correction") return undefined;
+  // A run saved before dispatch invalidated waits can still carry one
+  // whose task has since recorded a different request.
+  const latest = run.history
+    .filter((turn) => turn.role === "user" && turn.taskId === task.id)
+    .at(-1);
+  if (latest && taskRequestKey(latest.content) !== waiting.asked)
+    return undefined;
   const companies = waiting.companies ?? legacyRequestGroup(run, waiting.asked);
   const group =
     companies === undefined && task.companies.length === 1
@@ -255,14 +265,13 @@ export function recordTaskTurn(
   const key = taskRequestKey(asked);
   const topic = topicOf(asked);
   const correction = isTaskCorrection(asked);
-  if (
-    active &&
-    correction &&
-    !(current?.id === active.id && current.asked === key)
-  )
-    invalidateLoginContinuation(run, asked);
   const sameWait =
-    current?.waiting && current.id === active?.id && current.asked === key;
+    current?.waiting &&
+    current.id === active?.id &&
+    current.asked === key &&
+    sameGroup(active, companies);
+  if (active && !sameWait && (correction || sameGroup(active, companies)))
+    invalidateTaskWaits(run, active);
   const continues =
     active &&
     sameGroup(active, companies) &&
@@ -350,15 +359,18 @@ export function invalidateLoginContinuation(run: TaskRun, asked: string) {
   if (!isTaskCorrection(asked) || !run.connections.some((c) => c.resume))
     return false;
   const active = focus(memoryOf(run));
-  if (!active) return false;
+  return !!active && invalidateTaskWaits(run, active);
+}
+
+function invalidateTaskWaits(run: TaskRun, task: Task) {
   let invalidated = false;
   for (const c of run.connections) {
-    if (c.resume?.taskId === active.id) {
+    if (c.resume?.taskId === task.id) {
       delete c.resume;
       invalidated = true;
     }
   }
-  if (invalidated) active.state = "active";
+  if (invalidated) task.state = "active";
   return invalidated;
 }
 

@@ -1,18 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { signedOutLocally } from "./account-sign-in";
 import { askToResume, keepRequest } from "./chat-questions";
+import { currentResume, matchesResumeAnswer } from "./chat-resume";
+import { recordCompanyTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
 import { readRun } from "./run-record";
 import type { Run } from "./run-types";
 import { forgetEarlier } from "./session-memory";
 import {
+  beginRoutedTask,
   changeTask,
   rememberedTasks,
   RESUME_MS,
   TASK_IDLE_MS,
 } from "./task-memory";
 import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
-import { recordTurn, removeConnection, shownTranscript } from "./transcript";
+import {
+  beginTurn,
+  endTurn,
+  recordTurn,
+  removeConnection,
+  shownTranscript,
+} from "./transcript";
 
 const bank = "https://bank.example";
 const power = "https://power.example";
@@ -204,6 +213,154 @@ describe("persisted task memory", () => {
     expect(askToResume(run, at)).toBeUndefined();
     expect(at.resume).toBeUndefined();
   });
+
+  describe.each([
+    ["English", "I meant Wednesday, not Tuesday"],
+    ["Spanish", "Quería decir el miércoles, no el martes"],
+    ["French", "En fait, mercredi"],
+    ["Catalan", "De fet, dimecres"],
+  ])("new input in %s", (_language, correction) => {
+    it.each([0, 1])(
+      "disarms a wait at participant %i when an answer is recorded",
+      (index) => {
+        const run = conversation();
+        const at = run.connections[index]!;
+        const primary = run.connections[1]!;
+        const asked = "Compare my balances as of Tuesday";
+        recordTurn(run, primary, asked, "Sign in first", {
+          turn: run.connections,
+        });
+        keepRequest(run, at, asked, { access: "read" }, index === 0);
+        at.accountToken = "granted";
+        const question = askToResume(run, at);
+        const stale = question?.choices[0]?.answer;
+        if (!stale || !("resume" in stale))
+          throw new Error("Expected Continue");
+        expect(shownTranscript(run).at(-1)?.goOn?.auto).toBe(
+          index === 0 ? true : undefined,
+        );
+        const open = run.asking;
+        expect(currentResume(run, open)?.connection).toBe(at);
+        const previousTask = rememberedTasks(run).active?.id;
+
+        recordCompanyTurn(
+          {
+            written: correction,
+            asked: correction,
+            typed: undefined,
+            conversation: run,
+            reading: {
+              language: null,
+              kind: "request",
+              answer: null,
+              besides: null,
+              command: null,
+              mentions: [],
+              follows_on: true,
+              outcome: null,
+              only_acknowledges: null,
+              because: null,
+            },
+          },
+          primary,
+          "Noted",
+          { turn: run.connections },
+        );
+        expect(rememberedTasks(run).active?.id).toBe(previousTask);
+        expect(at.resume).toBeUndefined();
+        expect(currentResume(run, open)).toBeUndefined();
+        expect(askToResume(run, at)).toBeUndefined();
+        expect(shownTranscript(run).some((entry) => entry.goOn)).toBe(false);
+
+        keepRequest(run, at, correction, { access: "read" }, index === 0);
+        expect(at.resume?.companies).toEqual([bank, power]);
+        expect(askToResume(run, at)?.text).toContain(correction);
+        expect(matchesResumeAnswer(run.asking, stale)).toBe(false);
+        expect(currentResume(run, run.asking)?.connection).toBe(at);
+      },
+    );
+  });
+
+  it("clears every wait on the focused group at dispatch, even before an answer, but not a suspended wait", () => {
+    const run = conversation();
+    const [secondary, primary] = run.connections;
+    const shop = connected("https://shop.example", "Shop");
+    run.connections.push(shop);
+    const unrelated = "Show my orders";
+    recordTurn(run, shop, unrelated, "Sign in first");
+    keepRequest(run, shop, unrelated, { access: "read" });
+    const suspendedId = shop.resume!.taskId;
+    const group = [secondary!, primary!];
+    const asked = "Compare balances as of Tuesday";
+    recordTurn(run, primary!, asked, "Sign in first", { turn: group });
+    keepRequest(run, secondary!, asked, { access: "read" }, true);
+    keepRequest(run, primary!, asked, { access: "read" });
+    const staleId = secondary!.resume!.resumeId;
+    const turn = beginTurn(run);
+    beginRoutedTask(run, asked, [bank, power]);
+    expect(group.map((at) => at.resume)).toEqual([undefined, undefined]);
+    expect(shop.resume?.taskId).toBe(suspendedId);
+    keepRequest(run, secondary!, asked, { access: "read" }, true);
+    const freshId = secondary!.resume!.resumeId;
+    expect(freshId).not.toBe(staleId);
+    recordTurn(run, primary!, asked, "Sign in again", { turn: group });
+    expect(secondary!.resume?.resumeId).toBe(freshId);
+    endTurn(run, turn);
+    shop.accountToken = "granted";
+    changeTask(run, "resumed", suspendedId);
+    expect(askToResume(run, shop)?.text).toContain(unrelated);
+  });
+
+  it("preserves a suspended wait even when a newer task shares its sign-in Company", () => {
+    const run = conversation();
+    const [at, primary] = run.connections;
+    const asked = "Compare my balances";
+    recordTurn(run, primary!, asked, "Sign in first", {
+      turn: run.connections,
+    });
+    keepRequest(run, at!, asked, { access: "read" });
+    const taskId = at!.resume!.taskId;
+    const turn = beginTurn(run);
+    beginRoutedTask(run, "Show invoices", [bank]);
+    recordTurn(run, at!, "Show invoices", "OK");
+    endTurn(run, turn);
+    at!.accountToken = "granted";
+    expect(askToResume(run, at!)).toBeUndefined();
+    expect(at!.resume?.taskId).toBe(taskId);
+    changeTask(run, "resumed", taskId);
+    expect(askToResume(run, at!)?.text).toContain(asked);
+    expect(at!.resume?.companies).toEqual([bank, power]);
+  });
+
+  it.each([true, false])(
+    "rejects an older persisted anchor after a newer task turn (task ID: %s)",
+    (hasTaskId) => {
+      const run = conversation();
+      const [at, primary] = run.connections;
+      const asked = "Compare my balances";
+      recordTurn(run, primary!, asked, "Sign in first", {
+        turn: run.connections,
+      });
+      keepRequest(run, at!, asked, { access: "read" }, true);
+      const wait = at!.resume!;
+      recordTurn(run, primary!, "En fait, mercredi", "OK", {
+        turn: run.connections,
+        continuingTopic: "balance",
+      });
+      if (!hasTaskId) {
+        delete run.taskMemory;
+        delete wait.taskId;
+        delete wait.companies;
+        delete wait.resumeId;
+      }
+      at!.resume = wait;
+      const restored = readRun(JSON.parse(JSON.stringify(run)))!;
+      const account = restored.connections[0]!;
+      account.accountToken = "granted";
+      expect(askToResume(restored, account)).toBeUndefined();
+      expect(account.resume).toBeUndefined();
+    },
+  );
 
   it("binds an exact legacy request with an unambiguous ordered group", () => {
     const run = conversation();

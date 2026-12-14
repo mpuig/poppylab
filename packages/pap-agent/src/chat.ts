@@ -1,4 +1,4 @@
-import { dropWaitingRequest } from "./task-memory";
+import { beginRoutedTask, dropWaitingRequest } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { askModel } from "@poppy-lab/llm-adapters/server";
 import { consentFor, forgetNeed, needOfError } from "./account-needs";
@@ -624,11 +624,10 @@ async function reply(
         : undefined;
     if (turn.provider === "demo" && !direct && (!example || turn.also.length))
       return demoGuided(turn);
-    // The turn's Company, ready for the request: a newer request here
-    // takes the place of one that waited for a sign-in, and this one is
-    // kept if it stops for one too.
+    // The turn's Company, ready for the request. Task waits are replaced
+    // only once the request's final participant group is known.
     const begin = (at: Connection) => {
-      dropWaitingRequest(run, at);
+      if (direct) dropWaitingRequest(run, at);
       forgetNeed(at);
       // What "try again" asks again, should the turn fail. A User's words
       // to a Company in a Direct Conversation are theirs to send again.
@@ -702,6 +701,7 @@ async function reply(
     }
     if (turn.also.length && !direct)
       return await severalTurn(turn, [...turn.also, connection], connection);
+    if (!direct) beginRoutedTask(run, turn.asked, [originOf(connection)]);
     const tools = early ? await early.value() : await connecting();
     // What it offers stays with the connection, for the next turn's choice.
     connection.offered = offeredTools(tools);

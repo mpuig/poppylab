@@ -346,13 +346,9 @@ export function scanTasks(
     suspended: [],
     cancelled: false,
   };
-  let activeRequests: string[] = [];
-  // Keep request text local to this scan. Only a confirmed resume restores
-  // the suspended request set, never a new request with the same coarse topic.
-  const requests = new Map<RoutingTask, string[]>();
+  // Only the latest request in a task can anchor a legacy login wait.
+  const latestRequests = new Map<RoutingTask, string>();
   const activate = (task: RoutingTask) => {
-    activeRequests = requests.get(task) ?? [];
-    requests.set(task, activeRequests);
     context.suspended = [
       ...(context.active ? [context.active] : []),
       ...context.suspended,
@@ -376,7 +372,6 @@ export function scanTasks(
           answer.content === TASK_CANCELLED
         ) {
           context.active = undefined;
-          activeRequests = [];
           context.cancelled = true;
         } else if (control && "resume" in control) {
           const task = confirmedResume(answer, control.resume, connected);
@@ -410,11 +405,12 @@ export function scanTasks(
       )
         topic = previous.topic;
     }
-    const task = { companies, topic };
-    if (!previous || !sameTask(previous, task)) activate(task);
-    activeRequests.push(turn.content);
+    const hint = { companies, topic };
+    const task = previous && sameTask(previous, hint) ? previous : hint;
+    if (task !== previous) activate(task);
+    latestRequests.set(task, taskRequestKey(turn.content));
   }
-  return { context, requests };
+  return { context, latestRequests };
 }
 
 /** The compatible single-origin projection consumed by the Jev classifier. */
