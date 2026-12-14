@@ -17,6 +17,7 @@ vi.mock("@poppy-lab/llm-adapters/server", async (original) => ({
 }));
 
 import { accountAction, actOn } from "./account";
+import { putStandingInstruction } from "./api";
 import { v1 } from "./api-http";
 import { chatTurn } from "./chat";
 import type { HeldTurn } from "./chat-turn";
@@ -60,8 +61,15 @@ function copyingBackend(): Backend {
       const entry = await inner.get(visitor, key);
       return entry ? structuredClone(entry) : undefined;
     },
-    put(visitor, key, value, expected, expires) {
-      return inner.put(visitor, key, structuredClone(value), expected, expires);
+    put(visitor, key, value, expected, expires, guard) {
+      return inner.put(
+        visitor,
+        key,
+        structuredClone(value),
+        expected,
+        expires,
+        guard,
+      );
     },
     remove: (visitor, key, expected) => inner.remove(visitor, key, expected),
     async list(visitor, prefix) {
@@ -292,6 +300,95 @@ describe("accountAction persistence failure handling", () => {
     },
   );
 
+  it.each([
+    ["reservation", "remove"],
+    ["reservation", "change"],
+    ["checkpoint", "same value"],
+    ["checkpoint", "remove and restore"],
+    ["after checkpoint", "remove"],
+  ] as const)(
+    "authorizes only the checked instruction at the checkpoint (%s: %s)",
+    async (phase, change) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { store, visitor, caller, key, connection, action, read } =
+        await approvalRun();
+      const rule = { maxCents: 1500, currency: "USD" };
+      // Legacy account-bound instruction at version 1, with no generation ID.
+      expect(
+        await store.put(
+          visitor,
+          `instruction:${COMPANY}`,
+          {
+            ...rule,
+            companyAccount: connection.companyAccount,
+            at: Date.now(),
+          },
+          null,
+        ),
+      ).toBe(true);
+      const second = await createRun(visitor, COMPANY);
+      second.run.connections[0] = structuredClone(connection);
+      expect(await releaseRun(visitor, second)).toBe(true);
+      const edit = async () => {
+        if (change === "remove" || change === "remove and restore")
+          expect(
+            (
+              await putStandingInstruction(caller, second.id, {
+                company: COMPANY,
+                instruction: null,
+              })
+            ).ok,
+          ).toBe(true);
+        if (change !== "remove")
+          expect(
+            (
+              await putStandingInstruction(caller, second.id, {
+                company: COMPANY,
+                instruction:
+                  change === "change" ? { ...rule, maxCents: 1300 } : rule,
+              })
+            ).ok,
+          ).toBe(true);
+      };
+      const put = store.put;
+      store.put = async (...args) => {
+        const matches =
+          phase === "reservation"
+            ? args[1].startsWith("agent-approvals:")
+            : args[1] === key &&
+              (args[2] as Run).connections[0]?.operations?.op_1?.state ===
+                "uncertain";
+        if (!matches) return put(...args);
+        store.put = put;
+        if (phase !== "after checkpoint") await edit();
+        const saved = await put(...args);
+        if (phase === "after checkpoint") await edit();
+        return saved;
+      };
+      if (phase === "after checkpoint") {
+        runtimeMocks.sendApproval.mockResolvedValueOnce({
+          operation_id: "op_1",
+          summary: "Order placed",
+        });
+        expect((await action("approve", { instruction: true })).status).toBe(
+          200,
+        );
+        expect(runtimeMocks.sendApproval).toHaveBeenCalledOnce();
+        expect(await read()).toMatchObject({ state: "succeeded" });
+        expect(await recentAgentApprovals(visitor, COMPANY)).toHaveLength(1);
+      } else {
+        expect(await action("approve", { instruction: true })).toMatchObject({
+          status: 409,
+          body: { code: "not_covered", operation: { state: "proposed" } },
+        });
+        expect(runtimeMocks.sendApproval).not.toHaveBeenCalled();
+        expect(await read()).toMatchObject({ state: "proposed" });
+        expect((await read()).approval).toBeUndefined();
+        expect(await recentAgentApprovals(visitor, COMPANY)).toEqual([]);
+      }
+    },
+  );
+
   it("does not dispatch after losing the lock just after checkpointing a standing approval", async () => {
     const { store, visitor, key, connection, action, read } =
       await approvalRun();
@@ -513,6 +610,7 @@ describe("accountAction persistence failure handling", () => {
     const allowance = await recentAgentApprovals(visitor, COMPANY);
     expect(allowance).toHaveLength(1);
     vi.setSystemTime(deadline);
+    await setStandingInstruction(visitor, connection, null);
     runtimeMocks.sendApproval.mockResolvedValueOnce({
       summary: "Order placed",
     });

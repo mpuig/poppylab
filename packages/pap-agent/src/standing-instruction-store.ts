@@ -24,7 +24,7 @@
 import { opaqueId } from "./account-store";
 import { companyName, originOf } from "./connections";
 import { isAccountCompany } from "./deployment";
-import { storage } from "./runs";
+import { storage, type PutGuard } from "./run-backend";
 import type { Connection, Run } from "./run-types";
 import { parseInstruction, type Instruction } from "./standing-instructions";
 
@@ -87,7 +87,9 @@ export class InstructionConflict extends Error {
 
 /** Whether one more instruction, at a Company with none, would be too many. */
 async function full(user: string, origin: string) {
-  const kept = await storage().list(user, PREFIX);
+  const kept = (await storage().list(user, PREFIX)).filter(
+    ([, row]) => row.value !== null,
+  );
   return (
     kept.length >= MAX_INSTRUCTIONS &&
     !kept.some(([name]) => name === key(origin))
@@ -120,15 +122,20 @@ export async function saveStandingInstruction(
   value: StoredInstruction | null,
 ) {
   const store = storage();
-  if (!value) {
-    await store.remove(user, key(origin));
-    return;
-  }
+  const name = key(origin);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const current = await store.get(user, key(origin));
-    if (!current && (await full(user, origin))) throw new TooManyInstructions();
-    if (await store.put(user, key(origin), value, current?.version ?? null))
-      return;
+    const current = await store.get(user, name);
+    if (value === null && (!current || current.value === null)) return;
+    if (
+      value &&
+      (!current || current.value === null) &&
+      (await full(user, origin))
+    )
+      throw new TooManyInstructions();
+    // Keep the row version when removing. Deleting the row would let a
+    // replacement restart at version 1 and satisfy an old approval guard,
+    // including one read from a legacy instruction with no generation ID.
+    if (await store.put(user, name, value, current?.version ?? null)) return;
   }
   throw new InstructionConflict();
 }
@@ -138,9 +145,9 @@ export async function saveStandingInstruction(
  * the rules were given for the old test customers' accounts.
  */
 export async function clearStandingInstructions(user: string) {
-  const store = storage();
-  for (const [name] of await store.list(user, PREFIX))
-    await store.remove(user, name);
+  for (const [name, row] of await storage().list(user, PREFIX))
+    if (row.value !== null)
+      await saveStandingInstruction(user, name.slice(PREFIX.length), null);
   // The hour's record stays: a reset never widens the allowance.
 }
 
@@ -172,7 +179,17 @@ export async function importStandingInstructions(
     const instruction = parseInstruction(value);
     if (!instruction || (await full(user, origin))) continue;
     const store = storage();
-    if (await store.put(user, key(origin), { ...instruction, at: now }, null))
+    const name = key(origin);
+    const current = await store.get(user, name);
+    if (current && current.value !== null) continue;
+    if (
+      await store.put(
+        user,
+        name,
+        { ...instruction, at: now },
+        current?.version ?? null,
+      )
+    )
       taken++;
   }
   return taken;
@@ -200,11 +217,24 @@ export async function activeInstruction(
   user: string | undefined,
   connection: Connection,
 ): Promise<Instruction | undefined> {
+  return (await readInstructionAuthority(user, connection))?.instruction;
+}
+
+/** The exact stored generation whose terms were checked for a first approval. */
+export async function readInstructionAuthority(
+  user: string | undefined,
+  connection: Connection,
+): Promise<{ instruction: Instruction; guard: PutGuard } | undefined> {
   if (!user) return undefined;
-  const stored = await loadStandingInstruction(user, originOf(connection));
-  if (!stored || instructionStatus(stored, connection) !== "on")
+  const name = key(originOf(connection));
+  const row = await storage().get(user, name);
+  const stored = read(row?.value);
+  if (!row || !stored || instructionStatus(stored, connection) !== "on")
     return undefined;
-  return { maxCents: stored.maxCents, currency: stored.currency };
+  return {
+    instruction: { maxCents: stored.maxCents, currency: stored.currency },
+    guard: { key: name, version: row.version },
+  };
 }
 
 /**
