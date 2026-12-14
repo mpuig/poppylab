@@ -18,7 +18,7 @@ export function useCompanies(
     restore,
     takeConversation,
   }: ConversationLifecycle,
-  { accountRequest, adoptAccountResponse, showOperations }: AccountActions,
+  { postAccount, adoptAccountResponse, showOperations }: AccountActions,
   options: { onConnected?: () => void },
 ) {
   const {
@@ -68,12 +68,11 @@ export function useCompanies(
     setBarNote("");
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, { action: "remove" }, work.signal),
+      const { response, data } = await postAccount(
+        origin,
+        { action: "remove" },
+        work,
       );
-      if (!isCurrent()) return;
-      const data = await response.json();
       if (!isCurrent()) return;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;

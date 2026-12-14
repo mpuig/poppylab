@@ -314,6 +314,7 @@ export function useConversationLifecycle(
 
       setFormer(formerFrom(data.former));
       if (words || opening || data.readOnly || completed) restoreWords(data);
+      if (!data.readOnly) return data;
     } catch {
       if (read.finish(false)) setPhase(scope.phase);
     }

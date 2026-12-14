@@ -5,6 +5,7 @@
  * types: the server's reading does, so a typed yes to a sign-in comes
  * back with the sign-in's page and its button (`signIn`). Plain data.
  */
+import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
 import type { Choice, Message } from "./companies";
 import type { CompanyState } from "./company-state";
 
@@ -23,6 +24,21 @@ export function openQuestion(messages: readonly Message[] | undefined) {
     last.choices?.length
     ? last.choices
     : undefined;
+}
+
+/** An explicit decision names one exact revision. */
+export function decisionRef(
+  answer: Choice["answer"] | undefined,
+): ProposalRef | undefined {
+  const ref = answer?.approve ?? answer?.decline;
+  if (!ref || typeof ref !== "object") return;
+  const { company, proposal, revision } = ref as Partial<ProposalRef>;
+  if (
+    typeof company === "string" &&
+    typeof proposal === "string" &&
+    typeof revision === "string"
+  )
+    return { company, proposal, revision };
 }
 
 /** The sign-in a button opens, if it is a sign-in button. */

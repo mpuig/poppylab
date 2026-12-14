@@ -12,11 +12,13 @@ import {
 } from "@poppy-lab/pap-agent/operation-presentation";
 import { say as sayLine } from "@poppy-lab/pap-agent/lines";
 import { isLanguage } from "@poppy-lab/pap-agent/language";
+import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
 import type { ApprovalAnswer } from "@poppy-lab/pap-agent/auto-approval";
 import type { Instruction } from "@poppy-lab/pap-agent/standing-instructions";
 import { withOperations } from "@/lib/operation-list";
 import { pageSay } from "@/lib/page-lines";
 import { historyToMessages } from "./companies";
+import { confirmedPreDispatch, decisionRetryAt } from "./decision-recovery";
 import {
   accessLost,
   patchCompany,
@@ -28,9 +30,18 @@ import { rememberSignInCompany } from "./sign-in/company";
 import type { ChatReply } from "./playground-state";
 import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
+import {
+  ACCOUNT_POST_TIMEOUT,
+  PostTimeout,
+  withPostDeadline,
+} from "./post-deadline";
 
 type DecisionHold = {
-  unconfirmed?: { state: OperationState | undefined; retryAt: number };
+  unconfirmed?: {
+    state: OperationState | undefined;
+    retryAt: number;
+    canSettle?: boolean;
+  };
   cooldown?: { until: number; message: string };
 };
 
@@ -123,6 +134,109 @@ export function useAccountActions(
   const decisionHolds = useRef(
     new WeakMap<typeof scope, Map<string, Map<string, DecisionHold>>>(),
   );
+
+  const keyOf = ({ company, proposal }: ProposalRef) =>
+    JSON.stringify([company, proposal]);
+  const holdsFor = (ref: ProposalRef) =>
+    decisionHolds.current.get(scope)?.get(keyOf(ref));
+
+  function preventAutomaticDecision(ref: ProposalRef) {
+    let automatic = decided.current.get(ref.company);
+    if (!automatic) decided.current.set(ref.company, (automatic = new Set()));
+    automatic.add(`${ref.proposal}:${ref.revision}`);
+  }
+
+  function holdDecision(ref: ProposalRef, hold: DecisionHold) {
+    let holds = decisionHolds.current.get(scope);
+    if (!holds) decisionHolds.current.set(scope, (holds = new Map()));
+    const key = keyOf(ref);
+    let revisions = holds.get(key);
+    if (!revisions) holds.set(key, (revisions = new Map()));
+    revisions.set(ref.revision, hold);
+    preventAutomaticDecision(ref);
+  }
+
+  const unconfirmedText = (state: OperationState | undefined) =>
+    pageSay(
+      language,
+      state === "succeeded" ? "decisionSaveUnconfirmed" : "decisionUnconfirmed",
+    );
+
+  function decisionBlocked(
+    ref: ProposalRef,
+    action: string,
+    automatic = false,
+  ) {
+    const holds = holdsFor(ref);
+    const hold = holds?.get(ref.revision);
+    if (hold?.cooldown && hold.cooldown.until > Date.now())
+      return hold.cooldown.message;
+    const pending = hold?.unconfirmed;
+    const settle = action === "done" || action === "not_done";
+    if (
+      pending &&
+      ((pending.state === "succeeded" && (!settle || !pending.canSettle)) ||
+        (!settle && (action !== "retry" || pending.retryAt > Date.now())))
+    )
+      return unconfirmedText(pending.state);
+    if (automatic && holds?.size) return unconfirmedText(undefined);
+  }
+
+  async function reconcileDecision(
+    refs: readonly ProposalRef[],
+    {
+      state,
+      beforeSend,
+      cooldown,
+      retryAt,
+    }: {
+      state?: OperationState | undefined;
+      beforeSend?: boolean;
+      cooldown?: DecisionHold["cooldown"];
+      retryAt?: number | undefined;
+    } = {},
+  ) {
+    const pending = refs.map((ref) => {
+      const earlier = holdsFor(ref)?.get(ref.revision);
+      const previous = earlier?.unconfirmed;
+      const hold: DecisionHold = {
+        ...earlier,
+        ...(cooldown ? { cooldown } : {}),
+        unconfirmed: {
+          state: previous?.state === "succeeded" ? "succeeded" : state,
+          retryAt: Math.max(previous?.retryAt ?? 0, retryAt ?? 0),
+        },
+      };
+      holdDecision(ref, hold);
+      return { ref, hold, previous };
+    });
+    const view = scope.id ? await restore(scope.id) : undefined;
+    if (!scope.isCurrent()) return;
+    for (const { ref, hold, previous } of pending) {
+      const operations = view?.connections.find(
+        (c) => c.origin === ref.company,
+      )?.operations;
+      const op = Array.isArray(operations)
+        ? operations.find(
+            (op) =>
+              operation(op) &&
+              op.operation_id === ref.proposal &&
+              op.revision === ref.revision,
+          )
+        : undefined;
+      if (beforeSend && !previous && op?.state === "proposed") {
+        delete hold.unconfirmed;
+      } else if (
+        hold.unconfirmed?.state === "succeeded" &&
+        op?.state === "uncertain"
+      ) {
+        hold.unconfirmed.canSettle = true;
+      }
+    }
+    return pending[0]?.hold.unconfirmed
+      ? unconfirmedText(pending[0].hold.unconfirmed.state)
+      : undefined;
+  }
 
   // While a consent tab is open at any Company, poll until each completes
   // or is declined. Two can be under way at once, at two Companies. A check
@@ -244,6 +358,38 @@ export function useAccountActions(
     body: JSON.stringify({ ...body, company: origin }),
   });
 
+  async function readAccountPost<T>(
+    origin: string,
+    body: Record<string, unknown>,
+    work: ReturnType<ConversationLifecycle["conversationWork"]>,
+    read: (response: Response) => Promise<T>,
+  ) {
+    try {
+      return await withPostDeadline(
+        work.signal,
+        ACCOUNT_POST_TIMEOUT,
+        async (signal) => {
+          const response = await fetch(
+            "/api/account",
+            accountRequest(origin, body, signal),
+          );
+          signal.throwIfAborted();
+          return { response, data: await read(response) };
+        },
+      );
+    } catch (error) {
+      if (error instanceof PostTimeout && work.isCurrent() && current.current)
+        await restore(current.current);
+      throw error;
+    }
+  }
+
+  const postAccount = (
+    origin: string,
+    body: Record<string, unknown>,
+    work: ReturnType<ConversationLifecycle["conversationWork"]>,
+  ) => readAccountPost(origin, body, work, (response) => response.json());
+
   // An account action can start a conversation if the one it named is gone.
   // Read its Companies before applying the action's more limited reply.
   async function adoptAccountResponse(
@@ -275,11 +421,11 @@ export function useAccountActions(
     const company = shownCompanies.current.find((c) => c.origin === origin);
     if (!company) return;
     const card = op ? `${origin} ${op.operation_id}` : undefined;
-    const revisionKey = op && `${op.operation_id}:${op.revision}`;
-    const operationKey = op && JSON.stringify([origin, op.operation_id]);
-    const operationHolds = operationKey
-      ? decisionHolds.current.get(scope)?.get(operationKey)
-      : undefined;
+    const ref = op && {
+      company: origin,
+      proposal: op.operation_id,
+      revision: op.revision,
+    };
     const displayed =
       op &&
       company.operations.find(
@@ -290,30 +436,10 @@ export function useAccountActions(
     const recovery =
       action === "retry" || action === "done" || action === "not_done";
     const deciding = recovery || action === "approve" || action === "decline";
-    if (deciding && byInstruction && operationHolds?.size) return;
-    const hold = op && operationHolds?.get(op.revision);
-    if (deciding && hold?.cooldown && hold.cooldown.until > Date.now()) {
-      if (card && displayed)
-        setCardError({ key: card, text: hold.cooldown.message });
-      return;
-    }
-    const unconfirmed = hold?.unconfirmed;
-    const unconfirmedText = (state: OperationState | undefined) =>
-      pageSay(
-        language,
-        state === "succeeded"
-          ? "decisionSaveUnconfirmed"
-          : "decisionUnconfirmed",
-      );
-    if (
-      deciding &&
-      unconfirmed &&
-      (!recovery ||
-        unconfirmed.state === "succeeded" ||
-        (action === "retry" && (unconfirmed.retryAt ?? 0) > Date.now()))
-    ) {
-      if (card && displayed)
-        setCardError({ key: card, text: unconfirmedText(unconfirmed.state) });
+    const blocked =
+      deciding && ref && decisionBlocked(ref, action, !!byInstruction);
+    if (blocked) {
+      if (card && displayed) setCardError({ key: card, text: blocked });
       return;
     }
     if (deciding && displayed?.state !== (recovery ? "uncertain" : "proposed"))
@@ -352,51 +478,36 @@ export function useAccountActions(
     let readBack = deciding;
     let operationState: OperationState | undefined;
     let retryAt: number | undefined;
-    function holdDecision(update: DecisionHold) {
-      if (!op || !operationKey) return;
-      let holds = decisionHolds.current.get(scope);
-      if (!holds) decisionHolds.current.set(scope, (holds = new Map()));
-      let revisions = holds.get(operationKey);
-      if (!revisions) holds.set(operationKey, (revisions = new Map()));
-      revisions.set(op.revision, { ...revisions.get(op.revision), ...update });
-      preventAutomaticDecision();
-    }
-    function preventAutomaticDecision() {
-      if (!revisionKey) return;
-      // This set is also consulted by the standing-instruction effect.
-      let automatic = decided.current.get(origin);
-      if (!automatic) decided.current.set(origin, (automatic = new Set()));
-      automatic.add(revisionKey);
-    }
+    let beforeSend = false;
+    let cooldown: DecisionHold["cooldown"];
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(
-          origin,
-          {
-            action: settled ? "settle" : action,
-            ...(settled ? { outcome: settled } : {}),
-            ...(action === "signin" ? { access } : {}),
-            id: op?.operation_id,
-            revision: op?.revision,
-            ...(byInstruction ? { instruction: byInstruction } : {}),
-            // Only when the tab opened: the server's line says it did.
-            ...(said !== undefined && popup ? { said } : {}),
-          },
-          work.signal,
-        ),
+      const { response, data } = await withPostDeadline(
+        signal,
+        ACCOUNT_POST_TIMEOUT,
+        async (postSignal) => {
+          const response = await fetch(
+            "/api/account",
+            accountRequest(
+              origin,
+              {
+                action: settled ? "settle" : action,
+                ...(settled ? { outcome: settled } : {}),
+                ...(action === "signin" ? { access } : {}),
+                id: op?.operation_id,
+                revision: op?.revision,
+                ...(byInstruction ? { instruction: byInstruction } : {}),
+                // Only when the tab opened: the server's line says it did.
+                ...(said !== undefined && popup ? { said } : {}),
+              },
+              postSignal,
+            ),
+          );
+          postSignal.throwIfAborted();
+          retryAt = decisionRetryAt(response);
+          const data: unknown = await response.json().catch(() => undefined);
+          return { response, data };
+        },
       );
-      if (!isCurrent()) return;
-      if (response.status === 429) {
-        const retryAfter = response.headers.get("Retry-After")?.trim();
-        if (retryAfter) {
-          const deadline = /^\d+$/.test(retryAfter)
-            ? Date.now() + Number(retryAfter) * 1000
-            : Date.parse(retryAfter);
-          if (Number.isSafeInteger(deadline)) retryAt = deadline;
-        }
-      }
-      const data: unknown = await response.json().catch(() => undefined);
       if (!isCurrent()) return;
       const returnedConversation = response.headers.get("X-Poppy-Conversation");
       if (
@@ -421,9 +532,9 @@ export function useAccountActions(
         // This request never dispatched. Do not replace any earlier uncertainty.
         const error =
           typeof data.error === "string" ? new Error(data.error) : invalid();
-        holdDecision({ cooldown: { until: retryAt, message: error.message } });
+        beforeSend = true;
+        cooldown = { until: retryAt, message: error.message };
         answer = { status: response.status };
-        readBack = false;
         throw error;
       }
       const answeredOperation = operation(data.operation)
@@ -495,10 +606,14 @@ export function useAccountActions(
           response.status === 429 ||
           response.status >= 500 ||
           data.code === "outcome_unknown" ||
-          data.code === "conversation_save_conflict")
+          data.code === "conversation_save_conflict" ||
+          confirmedPreDispatch(data))
       ) {
+        beforeSend = confirmedPreDispatch(data);
         answer = { status: response.status };
-        throw invalid();
+        throw typeof data.error === "string"
+          ? new Error(data.error)
+          : invalid();
       }
       readBack = false;
       signal.removeEventListener("abort", closePending);
@@ -533,8 +648,8 @@ export function useAccountActions(
           ? new Error(data.error)
           : invalid();
       }
-      if (op) operationHolds?.delete(op.revision);
-      if (manualDecision) preventAutomaticDecision();
+      if (ref) holdsFor(ref)?.delete(ref.revision);
+      if (manualDecision && ref) preventAutomaticDecision(ref);
       takeLanguage(data.language);
       if (action === "signin" && signInUrl(data.url)) {
         const url = data.url;
@@ -602,21 +717,24 @@ export function useAccountActions(
     } catch (caught) {
       if (!isCurrent()) return;
       closePending();
-      if (readBack) {
-        holdDecision({
-          unconfirmed: {
-            state: operationState,
-            retryAt: Math.max(unconfirmed?.retryAt ?? 0, retryAt ?? 0),
-          },
-        });
-        if (scope.id) await restore(scope.id);
-      }
+      const message =
+        readBack && ref
+          ? await reconcileDecision([ref], {
+              state: operationState,
+              beforeSend,
+              cooldown,
+              retryAt,
+            })
+          : undefined;
+      if (!readBack && caught instanceof PostTimeout && scope.id)
+        await restore(scope.id);
       if (!isCurrent()) return;
-      const text = readBack
-        ? unconfirmedText(operationState)
-        : caught instanceof Error && caught.message
+      const text =
+        cooldown?.message ??
+        message ??
+        (caught instanceof Error && caught.message
           ? caught.message
-          : pageSay(language, "accountActionFailed");
+          : pageSay(language, "accountActionFailed"));
       if (card) setCardError({ key: card, text });
       else setError(text);
     } finally {
@@ -634,9 +752,12 @@ export function useAccountActions(
     showOperations,
     lostAt,
     openStartedSignIn,
-    accountRequest,
+    postAccount,
+    readAccountPost,
     adoptAccountResponse,
     accountAction,
+    decisionBlocked,
+    reconcileDecision,
   };
 }
 export type AccountActions = ReturnType<typeof useAccountActions>;
