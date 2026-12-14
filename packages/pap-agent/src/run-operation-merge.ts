@@ -4,11 +4,11 @@ import {
   accountWordsWithheld,
   operationAccounts,
   mergeRetiredActions,
-  mergeClosedRevisions,
   normalizeOperations,
   retiredAction,
   storedOperation,
 } from "./operation-store";
+import { mergeOperationEvidence } from "./operation-evidence";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import {
   approvalReference,
@@ -91,7 +91,7 @@ function mergeOperations(
     const mine = connectionAt(incoming, origin);
     if (!mine || mine.incarnation !== theirs.incarnation) continue;
     const base = connectionAt(baseline, origin);
-    mergeClosedRevisions(theirs, mine);
+    mergeOperationEvidence(theirs, mine);
     const retired = mine.retiredActions?.filter(
       (id) => !base?.retiredActions?.includes(id),
     );

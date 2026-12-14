@@ -56,17 +56,17 @@ export function validateOperation(
   return clean;
 }
 
+export const immutableRevisionTerms = (
+  op: Pick<Operation, "terms" | "expires_at">,
+) => canonical({ terms: op.terms, expires_at: op.expires_at });
+
 export function validateRevision(clean: RemoteOperation, previous?: Operation) {
   if (!previous) return;
   if (clean.operation_id !== previous.operation_id)
     throw Error("Operation identity mismatch");
-  const fixed = (o: Pick<Operation, "terms" | "expires_at">) => ({
-    terms: o.terms,
-    expires_at: o.expires_at,
-  });
   if (
     clean.revision === previous.revision &&
-    canonical(fixed(clean)) !== canonical(fixed(previous))
+    immutableRevisionTerms(clean) !== immutableRevisionTerms(previous)
   )
     throw Error("Company changed immutable revision");
   if (previous.state === "succeeded" && clean.revision !== previous.revision)

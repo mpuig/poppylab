@@ -98,6 +98,7 @@ export function transitionOperation(
       finish("refused", event.summary);
       break;
     case "superseded":
+      if (op.approval?.approver === "agent") op.agentSuperseded = true;
       finish("superseded", event.summary);
       if (op.approval) op.settledApprovalReference = op.approval.reference;
       delete op.approval;

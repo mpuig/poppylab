@@ -1,5 +1,14 @@
-import { createHash } from "node:crypto";
 import { originOf } from "./connections";
+import {
+  applyManualOnly,
+  assertHistoricalRevision,
+  ClosedRevisionReplay,
+  fingerprint,
+  rememberOperation,
+  rememberOperations,
+  rememberSupersededAgentApproval,
+  revisionUnavailable,
+} from "./operation-evidence";
 import {
   closesRevision,
   loseOperationContext,
@@ -12,6 +21,12 @@ import {
   validateOperation,
   validateRevision,
 } from "./operation-validation";
+
+export {
+  ClosedRevisionReplay,
+  MAX_CLOSED_REVISIONS,
+  revisionUnavailable,
+} from "./operation-evidence";
 
 /**
  * A proposal whose terms change nothing: its before is its after. It is
@@ -31,13 +46,12 @@ type Operations = Pick<
   | "companyAccount"
   | "retiredActions"
   | "closedRevisions"
+  | "operationEvidence"
 >;
 
 // Never rotate away replay protection. At capacity stop accepting new actions
 // on this connection, but allow outstanding approvals to be reconciled.
 const MAX_RETIRED = 256;
-const fingerprint = (id: string) =>
-  createHash("sha256").update(id).digest("base64url");
 
 export function retiredAction(connection: Operations, id: string) {
   return connection.retiredActions?.includes(fingerprint(id)) ?? false;
@@ -51,59 +65,12 @@ export function mergeRetiredActions(current: Operations, stale: Operations) {
 }
 
 export function retireAction(connection: Operations, op: Operation) {
+  rememberOperation(connection, op);
   if (op.state !== "succeeded") return;
   const retired = (connection.retiredActions ??= []);
   const key = fingerprint(op.operation_id);
   if (retired.length < MAX_RETIRED && !retired.includes(key)) retired.push(key);
 }
-
-// Keep closed revisions for the connection's lifetime: a replay can arrive
-// after its card was evicted. At capacity accept no more proposals, but keep
-// reading and reconciling approvals already sent.
-export const MAX_CLOSED_REVISIONS = 256;
-const revisionFingerprint = (id: string, revision: string) =>
-  fingerprint(JSON.stringify([id, revision]));
-
-export class ClosedRevisionReplay extends Error {
-  constructor() {
-    super("Operation revision is not open for approval on this connection");
-    this.name = "ClosedRevisionReplay";
-  }
-}
-
-function rememberClosedRevisions(
-  connection: Operations,
-  digests: readonly string[] = [],
-) {
-  const closed = new Set(connection.closedRevisions);
-  for (const digest of digests) {
-    if (closed.size >= MAX_CLOSED_REVISIONS) break;
-    closed.add(digest);
-  }
-  for (const op of Object.values(connection.operations ?? {})) {
-    if (closed.size >= MAX_CLOSED_REVISIONS) break;
-    if (closesRevision(op))
-      closed.add(revisionFingerprint(op.operation_id, op.revision));
-  }
-  if (closed.size) connection.closedRevisions = [...closed];
-}
-
-export function mergeClosedRevisions(
-  current: Operations,
-  incoming: Operations,
-) {
-  const recorded = { ...incoming };
-  rememberClosedRevisions(recorded);
-  rememberClosedRevisions(current, recorded.closedRevisions);
-}
-
-export const revisionUnavailable = (
-  connection: Operations,
-  id: string,
-  revision: string,
-) =>
-  (connection.closedRevisions?.length ?? 0) >= MAX_CLOSED_REVISIONS ||
-  connection.closedRevisions?.includes(revisionFingerprint(id, revision));
 
 type OfferContext = {
   answers?: Operation;
@@ -158,7 +125,8 @@ export function recordOperation(
     return answers;
   if (needsReconciliation(previous) && answers !== previous) return previous;
 
-  rememberClosedRevisions(connection);
+  rememberOperations(connection);
+  assertHistoricalRevision(connection, clean);
   if (revisionUnavailable(connection, clean.operation_id, clean.revision))
     throw new ClosedRevisionReplay();
 
@@ -232,6 +200,20 @@ export function recordOperation(
       ...operationAccounts(connection, op.operation_id),
     ]),
   ];
+  rememberOperation(connection, op);
+  if (
+    answers?.approval?.approver === "agent" &&
+    (answers.operation_id !== op.operation_id ||
+      answers.revision !== op.revision)
+  ) {
+    // The old card can be evicted before the caller marks it superseded.
+    rememberSupersededAgentApproval(connection, answers.operation_id);
+    rememberSupersededAgentApproval(connection, op.operation_id);
+  }
+  if (revisionUnavailable(connection, op.operation_id, op.revision)) {
+    normalizeOperations(connection);
+    throw new ClosedRevisionReplay();
+  }
   (connection.operations ??= ops)[op.operation_id] = op;
   if (accounts?.length)
     (connection.operationAccounts ??= {})[op.operation_id] = accounts;
@@ -241,14 +223,13 @@ export function recordOperation(
 
 /** Evict ordinary records first; only already-sent approvals may overflow. */
 export function normalizeOperations(connection: Operations, added?: Operation) {
-  rememberClosedRevisions(connection);
+  rememberOperations(connection);
   const operations = connection.operations ?? {};
-  for (const [id, op] of Object.entries(operations))
-    if (
-      op.state === "proposed" &&
-      revisionUnavailable(connection, id, op.revision)
-    )
-      delete operations[id];
+  for (const [id, op] of Object.entries(operations)) {
+    if (op.state !== "proposed") continue;
+    if (revisionUnavailable(connection, id, op.revision)) delete operations[id];
+    else applyManualOnly(connection, op);
+  }
   const entries = Object.values(operations);
   const over = entries.length - MAX_OPERATIONS;
   if (over > 0) {
@@ -351,7 +332,6 @@ export function noteOperationAccounts(
  * (Operations v3 §7).
  */
 export function keepUncertainOperations(connection: Operations) {
-  rememberClosedRevisions(connection);
   for (const op of Object.values(connection.operations ?? {}))
     retireAction(connection, op);
   connection.operations = Object.fromEntries(

@@ -183,8 +183,12 @@ it.each([true, false])(
     const current = onlyConnection((await loadRun("v", first.id))!.run);
     expect(storedOperation(current, "op_1")).toEqual(fresh);
     expect(current.closedRevisions).toHaveLength(1);
-    expect(() => recordOperation(current, proposal("r1"), request)).toThrow(
-      ClosedRevisionReplay,
-    );
+    expect(() =>
+      recordOperation(
+        current,
+        { ...proposal("r1"), expires_at: older.expires_at },
+        request,
+      ),
+    ).toThrow(ClosedRevisionReplay);
   },
 );

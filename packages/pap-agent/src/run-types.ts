@@ -158,6 +158,13 @@ export type Connection = {
   retiredActions?: string[];
   /** Digests of explicitly closed (operation ID, revision) pairs, scoped to this connection. */
   closedRevisions?: string[];
+  /** Server-only digests and flags; must survive the loss of proposal cards. */
+  operationEvidence?: {
+    /** Null means concurrent records disagreed about these immutable terms. */
+    revisions: Record<string, string | null>;
+    manual: Record<string, { declined?: true; superseded?: true }>;
+    saturated?: true;
+  };
   /** The Company's address, as it was connected. Its origin names it. */
   url: string;
   /**
