@@ -18,7 +18,12 @@ import { operationAccounts, storedOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
 import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
-import { recordOperation, sendApproval, type Operation } from "./runtime";
+import {
+  approvalFor,
+  recordOperation,
+  sendApproval,
+  type Operation,
+} from "./runtime";
 import { shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
@@ -31,6 +36,8 @@ import { companyName, originOf } from "./connections";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { recordOutcome, settleQuestion, shownTranscript } from "./transcript";
+import { RunNotSaved } from "./run-size";
+import { checkpointApproval } from "./runs";
 import { json } from "./web";
 
 /**
@@ -103,9 +110,10 @@ function outcomeUnknown(
   return json(
     {
       code: "outcome_unknown",
+      operationState: "uncertain",
       next: "status",
       operation: shownOperation(op),
-      error: `An approval of this change was already sent to ${name}, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which ${name} performs at most once, or check with ${name} and say whether the change was done.`,
+      error: `An approval of this change may already have reached ${name}, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which ${name} performs at most once, or check with ${name} and say whether the change was done.`,
     },
     { status: 409, headers: { "Cache-Control": "no-store" } },
   );
@@ -190,7 +198,8 @@ function settle(request: AccountRequest, op: Operation) {
  * (`reserveAgentApproval`), and keeps it when it is performed or possibly
  * performed (`keep`). Its retry is the same approval (§7) and takes none.
  * Any other answer shows nothing was performed, and the place is given
- * back. A store that fails then fails nothing the Company already did.
+ * back. If the checkpoint is stored but the lease check fails, keep the
+ * place: that approval can now be retried.
  */
 export async function decide(request: AccountRequest) {
   const hour: AgentPlace = { keep: false };
@@ -408,9 +417,28 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     approver = "agent";
     rule = covered.text;
   }
-  // This approval gets its own answer, and however the Company answers
-  // it, this operation is the one something happened to last.
-  transitionOperation(op, { kind: "send" });
+  const dispatch = request.approval;
+  if (!dispatch || dispatch.held.run !== run || !op.request)
+    throw new RunNotSaved("conflict");
+  const input = body.input === "typed" ? "typed" : "tap";
+  const prepared = structuredClone(op);
+  transitionOperation(prepared, { kind: "send" });
+  approvalFor(prepared, approver, input);
+  await checkpointApproval(
+    dispatch.visitor,
+    dispatch.held,
+    connection,
+    { ...prepared, state: "uncertain" },
+    // Once durable, it can be retried even if the final lease check fails.
+    () => {
+      hour.keep = true;
+    },
+  );
+  hour.keep = false;
+  // Only storage calls it uncertain provisionally. The answer handler
+  // still distinguishes a first send from a retry of an earlier approval.
+  transitionOperation(op, { kind: "send" }, prepared.changed);
+  op.approval = prepared.approval!;
   // The request that carries the approval, for the page's log: its method
   // and path, as a tool's own line names it. Read now, since an answer
   // that ends the operation forgets the request.
@@ -429,12 +457,15 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       `POST ${sent ? new URL(sent).pathname : "approval"} · refused by the Company · HTTP ${error.status}${code ? ` ${code}` : ""}`,
     );
   };
-  request.operationRequested = true;
+  request.operationRequested = op;
   let completedSummary: string;
   try {
-    // How the User answered: in words in the chat, or with a button.
-    const input = body.input === "typed" ? "typed" : "tap";
-    const result = (await sendApproval(connection, op, approver, input)) as {
+    const result = (await sendApproval(
+      connection,
+      prepared,
+      approver,
+      input,
+    )) as {
       summary?: unknown;
     } | null;
     hour.keep = true;

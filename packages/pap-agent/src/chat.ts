@@ -81,6 +81,7 @@ import {
   connect,
   directConversation,
   type Connection,
+  type Operation,
   type Run,
 } from "./runtime";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -126,6 +127,7 @@ type Outcome = {
   language?: Language;
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
   unsaved?: ReturnType<typeof notSaved>;
+  operationState?: Operation["state"];
   /** Whether the conversation had a summary the page could show before the turn. */
   summarized?: boolean;
   /**
@@ -182,7 +184,15 @@ export async function chatTurn(
   return {
     ...(failed
       ? json(
-          { code: failed.code, error: failed.error, stage: "save", trace: [] },
+          {
+            code: failed.code,
+            error: failed.error,
+            stage: "save",
+            trace: [],
+            ...(started.operationState
+              ? { operationState: started.operationState }
+              : {}),
+          },
           { status: failed.status, headers: { "Cache-Control": "no-store" } },
         )
       : remembered),
@@ -513,6 +523,7 @@ async function reply(
       scope,
       conversation: run,
       id: held.id,
+      approval: { visitor, held },
       catalog,
       provider,
       modelConfig,
@@ -981,7 +992,9 @@ async function reply(
     }
     if (held && visitor)
       await saveRun(visitor, held).catch((error: unknown) => {
-        started.unsaved = notSaved(error);
+        started.unsaved = notSaved(error, heldTurn?.approval?.operationState);
+        if (heldTurn?.approval?.operationState)
+          started.operationState = heldTurn.approval.operationState;
       });
     // What the free model cost, however the turn ended.
     if (free) await free.settle().catch(() => {});

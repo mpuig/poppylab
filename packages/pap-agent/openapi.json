@@ -690,8 +690,46 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limited. If `operationState` is `uncertain`, the approval may already have been performed. Wait for `Retry-After`, then retry the same approval or settle it.",
+            "headers": {
+              "Retry-After": {
+                "description": "Number of seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "502": {
             "description": "The approval (or its retry) was sent and the Company's answer was lost (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Conversation storage unavailable (`conversation_not_saved`). If present, `operationState` is the observed outcome of a dispatched approval; reload before any further decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Conversation storage size limit exceeded (`conversation_too_large`). If present, `operationState` is the observed outcome of a dispatched approval; reload before any further decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3833,6 +3871,19 @@
               "error": {
                 "type": "string",
                 "description": "User-facing explanation that can be shown as is."
+              },
+              "operationState": {
+                "type": "string",
+                "enum": [
+                  "proposed",
+                  "succeeded",
+                  "declined",
+                  "refused",
+                  "expired",
+                  "superseded",
+                  "uncertain"
+                ],
+                "description": "Optional status of an approval already dispatched. After a save failure, this is the observed outcome, not a guarantee it was saved. Reload to check; an uncertain approval must be retried as the same approval or settled, not replaced."
               }
             },
             "required": [
@@ -4059,6 +4110,19 @@
           "error": {
             "type": "string",
             "description": "Plain-language error message safe to show to the user."
+          },
+          "operationState": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "succeeded",
+              "declined",
+              "refused",
+              "expired",
+              "superseded",
+              "uncertain"
+            ],
+            "description": "Optional status of an approval already dispatched. After a save failure, this is the observed outcome, not a guarantee it was saved. Reload to check; an uncertain approval must be retried as the same approval or settled, not replaced."
           }
         },
         "required": [

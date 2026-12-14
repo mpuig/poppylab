@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const runtimeMocks = vi.hoisted(() => ({
   sendApproval: vi.fn(),
+  askModel: vi.fn(),
 }));
 
 vi.mock("./runtime", async (original) => ({
@@ -10,7 +11,14 @@ vi.mock("./runtime", async (original) => ({
   sendApproval: runtimeMocks.sendApproval,
 }));
 
-import { accountAction } from "./account";
+vi.mock("@poppy-lab/llm-adapters/server", async (original) => ({
+  ...(await original<typeof import("@poppy-lab/llm-adapters/server")>()),
+  askModel: runtimeMocks.askModel,
+}));
+
+import { accountAction, actOn } from "./account";
+import { v1 } from "./api-http";
+import { chatTurn } from "./chat";
 import type { HeldTurn } from "./chat-turn";
 import { addConnection } from "./connections";
 import { discovered } from "./company-fixture";
@@ -21,17 +29,25 @@ import { noteOperationAccounts, recordOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
 import { outcomeTool } from "./outcome-tool";
 import { planOperationMerge } from "./run-operation-merge";
+import { answering } from "./reading-fixture";
 import { RUN_LIMITS } from "./run-size";
 import {
+  acquireRun,
   configureBackend,
   createRun,
   loadRun,
   memoryBackend,
   releaseRun,
+  visitorCookie,
+  visitorOf,
   type Backend,
 } from "./runs";
 import type { Operation, Run } from "./runtime";
 import { modelTurns } from "./session-memory";
+import {
+  recentAgentApprovals,
+  setStandingInstruction,
+} from "./standing-instruction-store";
 import { keepEarlierSignIn, recordOutcome, recordTurn } from "./transcript";
 import type { Caller } from "./web";
 
@@ -83,15 +99,446 @@ function proposal(id = "op_1"): Operation {
   };
 }
 
+async function approvalRun() {
+  const cookies = {
+    get: (name: string) =>
+      name === visitorCookie() ? { value: "a".repeat(43) } : undefined,
+    set: () => {},
+  };
+  const visitor = visitorOf(cookies)!;
+  const caller = makeCaller(visitor);
+  const store = copyingBackend();
+  configureBackend(store);
+  const { id, run, ...lock } = await createRun(visitor, COMPANY);
+  const connection = run.connections[0]!;
+  Object.assign(connection, {
+    company: discovered(COMPANY, "Lantern Noodle Bar"),
+    companyAccount: "private_company_account",
+    accountToken: "private_refresh_token",
+    scopes: "poppy:read poppy:write",
+    operations: {
+      op_1: { ...proposal(), terms: { total_cents: 1200, currency: "USD" } },
+    },
+  });
+  await releaseRun(visitor, { id, run, ...lock });
+  const key = `run:${id}`;
+  const load = async () => (await loadRun(visitor, id))!.run;
+  const read = async () => (await load()).connections[0]!.operations!.op_1!;
+  const action = (action: string, extra = {}) =>
+    accountAction(
+      {
+        conversation: id,
+        shown: COMPANY,
+        read: async () => ({ action, id: "op_1", revision: "r1", ...extra }),
+      },
+      caller,
+    );
+  const decision = (decision: string) =>
+    v1(
+      new Request(
+        `http://localhost:3000/api/v1/conversations/${id}/proposals/op_1/decision`,
+        {
+          method: "POST",
+          headers: {
+            origin: "http://localhost:3000",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ company: COMPANY, revision: "r1", decision }),
+        },
+      ),
+      cookies,
+    );
+  const failNextWrite = () => {
+    const put = store.put;
+    store.put = async (...args) => {
+      store.put = put;
+      throw new Error(`storage interrupted: ${args[1]}`);
+    };
+  };
+  return {
+    visitor,
+    caller,
+    store,
+    key,
+    id,
+    connection,
+    load,
+    read,
+    action,
+    decision,
+    failNextWrite,
+  };
+}
+
 describe("accountAction persistence failure handling", () => {
   beforeEach(() => {
     vi.stubEnv("NODE_ENV", "development");
     runtimeMocks.sendApproval.mockReset();
+    runtimeMocks.askModel.mockReset();
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     configureBackend(memoryBackend());
+  });
+
+  it.each(["succeeded", "uncertain"] as const)(
+    "keeps an exact retry after the Company's %s answer is not saved",
+    async (outcome) => {
+      const { read, action, decision, failNextWrite } = await approvalRun();
+      let original: Operation | undefined;
+      runtimeMocks.sendApproval.mockImplementationOnce(
+        async (_connection, op: Operation) => {
+          original = structuredClone(op);
+          const durable = await read();
+          expect(durable).toMatchObject({
+            state: "uncertain",
+            approval: op.approval!,
+            request: op.request!,
+          });
+          expect(op.approval?.reference).toMatch(/^apr_/);
+          expect((await action("decline")).status).toBe(409);
+          failNextWrite();
+          if (outcome === "uncertain") throw new Error("Lost the reply");
+          return { summary: "Private Company receipt" };
+        },
+      );
+      const first = await decision("approve");
+      expect(first.status).toBe(503);
+      const body = await first.json();
+      expect(body).toEqual({
+        code: "conversation_not_saved",
+        error: expect.any(String),
+        operationState: outcome,
+      });
+      expect(JSON.stringify(body)).not.toMatch(
+        /private_|ramen|apr_|Private Company receipt/i,
+      );
+      expect(await read()).toMatchObject({
+        state: "uncertain",
+        approval: original!.approval!,
+        request: original!.request!,
+      });
+      expect(await action("decline")).toMatchObject({
+        status: 409,
+        body: { code: "outcome_unknown" },
+      });
+      expect(await action("approve")).toMatchObject({
+        status: 409,
+        body: { code: "outcome_unknown" },
+      });
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+      runtimeMocks.sendApproval.mockImplementationOnce(
+        async (_connection, op: Operation) => {
+          expect(op.approval).toEqual(original!.approval);
+          expect(op.request).toEqual(original!.request);
+          return { summary: "Order placed" };
+        },
+      );
+      expect(await action("retry")).toMatchObject({
+        status: 200,
+        body: { operation: { state: "succeeded" } },
+      });
+      expect(await read()).toMatchObject({
+        state: "succeeded",
+        approvedBy: { reference: original!.approval!.reference },
+      });
+      expect((await read()).request).toBeUndefined();
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["storage failure", "lost lock"] as const)(
+    "does not dispatch on initial checkpoint %s",
+    async (scenario) => {
+      const { store, visitor, id, key, action, read, load } =
+        await approvalRun();
+      const put = store.put;
+      store.put = async (...args) => {
+        const [v, name, value] = args;
+        if (
+          name === key &&
+          (value as Run).connections[0]?.operations?.op_1?.state === "uncertain"
+        ) {
+          store.put = put;
+          if (scenario === "storage failure")
+            throw new Error("Failed checkpoint");
+          const current = (await store.get(v, key))!;
+          await put(
+            v,
+            key,
+            { ...(current.value as Run), lockId: "new-lock" },
+            current.version,
+          );
+        }
+        return put(...args);
+      };
+      const answer = await action("approve");
+      expect(answer.status).toBe(scenario === "storage failure" ? 503 : 409);
+      expect(answer.body).not.toHaveProperty("operationState");
+      expect(runtimeMocks.sendApproval).not.toHaveBeenCalled();
+      expect(await read()).toMatchObject({ state: "proposed" });
+      expect((await read()).approval).toBeUndefined();
+      if (scenario === "lost lock") {
+        expect(await acquireRun(visitor, id)).toBe("busy");
+        expect((await load()).lockId).toBe("new-lock");
+      } else {
+        expect(await action("decline")).toMatchObject({
+          status: 200,
+          body: { operation: { state: "declined" } },
+        });
+      }
+    },
+  );
+
+  it("does not dispatch after losing the lock just after checkpointing a standing approval", async () => {
+    const { store, visitor, key, connection, action, read } =
+      await approvalRun();
+    await setStandingInstruction(visitor, connection, {
+      maxCents: 1500,
+      currency: "USD",
+    });
+    const put = store.put;
+    store.put = async (...args) => {
+      const written = await put(...args);
+      if (
+        written &&
+        args[1] === key &&
+        (args[2] as Run).connections[0]?.operations?.op_1?.state === "uncertain"
+      ) {
+        store.put = put;
+        const current = (await store.get(visitor, key))!;
+        await put(
+          visitor,
+          key,
+          { ...(current.value as Run), lockId: "new-lock" },
+          current.version,
+        );
+      }
+      return written;
+    };
+    const answer = await action("approve", { instruction: true });
+    expect(answer).toMatchObject({
+      status: 409,
+      body: { code: "conversation_save_conflict" },
+    });
+    expect(answer.body).not.toHaveProperty("operationState");
+    expect(runtimeMocks.sendApproval).not.toHaveBeenCalled();
+    expect(await read()).toMatchObject({
+      state: "uncertain",
+      approval: { approver: "agent" },
+    });
+    expect(await recentAgentApprovals(visitor, COMPANY)).toHaveLength(1);
+  });
+
+  it("preserves Retry-After and only the uncertain state over API v1", async () => {
+    const { read, action, decision } = await approvalRun();
+    const retryAfter = () =>
+      Object.assign(new ProtocolError(429, "rate_limited"), {
+        retryAt: Date.now() + 60_000,
+      });
+    runtimeMocks.sendApproval
+      .mockRejectedValueOnce(retryAfter())
+      .mockRejectedValueOnce(retryAfter());
+    const first = await action("approve");
+    expect(first).toMatchObject({
+      status: 429,
+      headers: { "Retry-After": "60" },
+      body: {
+        code: "outcome_unknown",
+        next: "status",
+        operationState: "uncertain",
+      },
+    });
+    expect(first.body).not.toHaveProperty("operation");
+    const retry = await decision("retry");
+    expect(retry.status).toBe(429);
+    expect(retry.headers.get("Retry-After")).toBe("60");
+    expect(await retry.json()).toEqual({
+      code: "outcome_unknown",
+      error: expect.any(String),
+      operationState: "uncertain",
+    });
+    expect(await read()).toMatchObject({ state: "uncertain" });
+  });
+
+  it("checkpoints standing approvals with the agent's identity", async () => {
+    const { action, read, visitor, connection } = await approvalRun();
+    await setStandingInstruction(visitor, connection, {
+      maxCents: 1500,
+      currency: "USD",
+    });
+    runtimeMocks.sendApproval.mockImplementationOnce(
+      async (_connection, op: Operation) => {
+        expect(await read()).toMatchObject({
+          state: "uncertain",
+          approval: { approver: "agent", reference: op.approval!.reference },
+        });
+        expect(op.approval).not.toHaveProperty("input_type");
+        return { summary: "Order placed" };
+      },
+    );
+    expect(await action("approve", { instruction: true })).toMatchObject({
+      status: 200,
+      body: {
+        operation: { state: "succeeded", approvedBy: { approver: "agent" } },
+      },
+    });
+    expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["tap", "typed"] as const)(
+    "checkpoints a %s approval through chat before acknowledging it",
+    async (input) => {
+      const { caller, id, visitor, load, read, failNextWrite } =
+        await approvalRun();
+      const held = await acquireRun(visitor, id);
+      if (!held || held === "busy") throw new Error("Expected the run lock");
+      const ref = { company: COMPANY, proposal: "op_1", revision: "r1" };
+      held.run.asking = { approve: [ref] };
+      await releaseRun(visitor, held);
+      const words = "Yes, approve it";
+      runtimeMocks.askModel.mockImplementationOnce(
+        async (_provider, question: { prompt: string }) =>
+          answering(question, "approve", words),
+      );
+      runtimeMocks.sendApproval.mockImplementationOnce(async () => {
+        expect((await load()).busy).toBe(true);
+        const stored = await read();
+        expect(stored.state).toBe("uncertain");
+        expect(stored.approval?.input_type ?? "tap").toBe(input);
+        failNextWrite();
+        return { summary: "Order placed" };
+      });
+      const answer = await chatTurn(
+        {
+          conversation: id,
+          read: async () =>
+            input === "tap"
+              ? { answer: { approve: ref } }
+              : {
+                  message: words,
+                  provider: "anthropic",
+                  apiKey: "unused-test-key",
+                },
+        },
+        caller,
+      );
+      expect(answer).toMatchObject({
+        status: 503,
+        body: { code: "conversation_not_saved", operationState: "succeeded" },
+      });
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+      expect((await read()).state).toBe("uncertain");
+    },
+  );
+
+  it("retains the exact conversation approval when the holder never writes a final save", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { caller, visitor, id, action, read } = await approvalRun();
+    const held = await acquireRun(visitor, id);
+    if (!held || held === "busy") throw new Error("Expected the run lock");
+    const connection = held.run.connections[0]!;
+    const request = {
+      conversation: { endpoint: `${COMPANY}/conversations`, id: "thread" },
+    };
+    connection.operations!.op_1!.request = request;
+    runtimeMocks.sendApproval.mockResolvedValueOnce({
+      summary: "Order placed",
+    });
+    const answer = await actOn(
+      held.run,
+      connection,
+      { action: "approve", id: "op_1", revision: "r1" },
+      caller,
+      { visitor, held },
+    );
+    expect(answer.status).toBe(200);
+    const saved = await read();
+    expect(saved).toMatchObject({ state: "uncertain", request });
+    // The process disappeared without saving or unlocking the run.
+    vi.setSystemTime(held.run.busyUntil! + 1);
+    expect(await action("decline")).toMatchObject({
+      status: 409,
+      body: { code: "outcome_unknown" },
+    });
+    runtimeMocks.sendApproval.mockImplementationOnce(
+      async (_connection, op: Operation) => {
+        expect(op.request).toEqual(request);
+        expect(op.approval).toEqual(saved.approval);
+        return { summary: "Original result" };
+      },
+    );
+    expect(await action("retry")).toMatchObject({
+      status: 200,
+      body: { operation: { state: "succeeded" } },
+    });
+    expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it("checkpoints a proposal made within a typed turn, without saving partial state or overwriting a concurrent merge", async () => {
+    const { store, key, caller, id, visitor, load } = await approvalRun();
+    const held = await acquireRun(visitor, id);
+    if (!held || held === "busy") throw new Error("Expected the run lock");
+    const connection = held.run.connections[0]!;
+    connection.operations!.op_new = proposal("op_new");
+    held.run.title = "Local turn title";
+    connection.token = "Local rotated access token";
+    const put = store.put;
+    store.put = async (...args) => {
+      const [, name, value] = args;
+      if (
+        name === key &&
+        (value as Run).connections[0]?.operations?.op_new?.state === "uncertain"
+      ) {
+        store.put = put;
+        const current = (await store.get(visitor, key))!;
+        const run = current.value as Run;
+        run.connections[0]!.operations!.op_1!.state = "succeeded";
+        expect(await put(visitor, key, run, current.version)).toBe(true);
+      }
+      return put(...args);
+    };
+    runtimeMocks.sendApproval.mockImplementationOnce(
+      async (_connection, op: Operation) => {
+        const stored = await load();
+        expect(stored.title).toBeUndefined();
+        expect(stored.connections[0]!.token).toBeUndefined();
+        expect(stored.connections[0]!.user).toBe(connection.user);
+        expect(stored.connections[0]!.companyAccount).toBe(
+          connection.companyAccount,
+        );
+        expect(stored.lockId).toBe(held.lockId);
+        expect(stored.connections[0]!.operations).toMatchObject({
+          op_new: {
+            state: "uncertain",
+            approval: {
+              reference: op.approval!.reference,
+              input_type: "typed",
+            },
+          },
+          op_1: { state: "succeeded" },
+        });
+        return { summary: "Order placed" };
+      },
+    );
+    const answer = await actOn(
+      held.run,
+      connection,
+      { action: "approve", id: "op_new", revision: "r1", input: "typed" },
+      caller,
+      { visitor, held },
+    );
+    expect(answer.status).toBe(200);
+    expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+    expect(await releaseRun(visitor, held)).toBe(true);
+    const final = await load();
+    expect(final.title).toBe(held.run.title);
+    expect(final.connections[0]!.operations).toMatchObject({
+      op_new: { state: "succeeded" },
+      op_1: { state: "succeeded" },
+    });
   });
 
   it("does not return success when releaseRun fails with RunNotSaved (failed)", async () => {
@@ -256,7 +703,7 @@ describe("accountAction persistence failure handling", () => {
       let puts = 0;
       store.put = async (v, key, value, expected, expires) => {
         puts += 1;
-        if (puts === 2) {
+        if (puts === 3) {
           if (status === 503) throw new Error("storage unavailable");
           const current = (await store.get(v, key))!;
           await realPut(
@@ -323,7 +770,8 @@ describe("accountAction persistence failure handling", () => {
     let puts = 0;
     store.put = async (v, key, value, expected, expires) => {
       puts += 1;
-      if (puts === 2) throw new Error("storage unavailable");
+      // Acquire, checkpoint, then try to save the result and unlock.
+      if (puts === 3) throw new Error("storage unavailable");
       return realPut(v, key, value, expected, expires);
     };
 
