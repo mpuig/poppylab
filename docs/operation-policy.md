@@ -15,7 +15,13 @@ A normal removal stops with `409 approval_unsettled` if the connection already h
 
 ## Before sending an approval
 
-The runtime [checkpoints](../packages/pap-agent/src/approval-checkpoint.ts) the exact request and approval reference as `uncertain` under the conversation's write lease before contacting the Company. If the checkpoint cannot be verified, the runtime does not dispatch. It checks the deadline again before a first send. A retry reuses the original evidence, even if the proposal's original deadline has since passed.
+The runtime [checkpoints](../packages/pap-agent/src/approval-checkpoint.ts) the exact request and approval reference as `uncertain` under the conversation's write lease before contacting the Company. If the checkpoint cannot be verified, the runtime does not dispatch.
+
+For a first automatic approval, the checkpoint is the authorization point. Its atomic write checks the version of the standing instruction the runtime evaluated, in the same storage bucket. Removing an instruction leaves a versioned tombstone. Replacing it, even with identical terms, invalidates an in-flight decision that has not checkpointed. A later withdrawal does not revoke an approval already checkpointed.
+
+The client checks the first-send deadline immediately before each outbound approval request, including a DPoP nonce replay, after asynchronous preparation. This bounds dispatch, not arrival at the Company. An explicit retry uses the original evidence even after expiry, without borrowing authority from a new instruction or reserving the same allowance twice.
+
+For an HTTP approval the agent requires a 200 response with the expected `operation_id` and a nonblank `summary`. A supplied revision must match. An acceptance, contradictory fields or a malformed response do not produce a receipt. [Conversation approvals](conversations.md) use correlated terminal evidence instead. Closing a thread can refuse a first submission, but a refusal on Retry cannot rule out an earlier execution: the gateway retains only a bounded request history.
 
 A crash between the checkpoint and dispatch can therefore leave an `uncertain` record even if nothing left the agent. A failed final save can leave the same record after the Company performed the change. Neither case permits a new approval or an ordinary decline. A standing instruction's hourly reservation stays counted while its checkpoint may still be retryable. A refusal can return that place after a confirmed save replaces the checkpoint; ambiguous writes can conservatively keep the place until it ages out.
 
@@ -70,7 +76,9 @@ storage, company, and archive limits still apply. A late release cannot reopen
 or write to an archived or deleted conversation.
 
 An explicit decline or a user settlement of `not_done` closes that exact
-revision. A connection remembers up to 256 digests of closed operation ID
+revision. The [revision ledger](../packages/pap-agent/src/operation-evidence.ts) also binds an operation ID and revision to a fingerprint of canonical terms and expiry. A different summary or object key order is harmless. Substitution or card eviction cannot erase that binding or restore automatic approval after the Company declined or superseded it. The two indexes hold up to 512 entries each, without retaining the original request or refusal text. Conflicting histories block the affected revision. Overflow blocks new proposals, not reconciliation. Older records can only be indexed from surviving evidence.
+
+A connection remembers up to 256 digests of closed operation ID
 and revision pairs, even if the card is replaced or evicted. A different
 revision can still be offered. At capacity the connection stops accepting
 proposals rather than forgetting a closure; reads and reconciliation still

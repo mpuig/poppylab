@@ -202,6 +202,8 @@ The [run size limits](../packages/pap-agent/src/run-size.ts) apply to UTF-8 JSON
 
 A start or transfer reserves capacity for 60 seconds. The backend checks the reservation row's version and deadline atomically with the guarded write in the same bucket. Custom storage adapters must enforce the optional `put` guard at commit time; a separate read followed by an unconditional write is insufficient.
 
+The same guard protects automatic approvals. The checkpoint compares the standing-instruction row's version as well as the run's version, and checks the deadline. Preserve a deleted instruction as a versioned `null` value. A physical delete followed by reinsertion can reuse a version and authorize stale work. Upgrade all writers before relying on this guarantee.
+
 A visitor-to-account transfer freezes the source, stages a hidden copy, retires the source and only then publishes the destination. These are separate writes, not a transaction across two Durable Objects. An interruption can temporarily hide the conversation. A retry or eligible access can finish recovery using the recorded transfer ticket and destination. Staged copies are not ordinary conversations and cannot be used to send requests.
 
 A request that loses its write lease cannot replace the newer conversation. The runtime tries to merge operation evidence into the live record. If that merge is too large, it tries again with only uncertain changes. It cannot restore an archived or deleted run. See [operation policy](operation-policy.md).

@@ -121,7 +121,7 @@ See [continuity](chat-continuity.md#task-identity-and-channel-lifetime) and [con
 
 ## When the person asks to pay instead
 
-Reading a bill grants no authority to pay it. The Company can propose a change. Iris records the revision and shows its terms. A decision must name that exact Company, operation and revision. A new revision requires a new decision.
+Reading a bill grants no authority to pay it. The Company can propose a change. Iris records the revision and shows its terms. A decision must name that exact Company, operation and revision. A new revision requires a new decision. The [operation policy](operation-policy.md) binds revisions to terms even after card eviction, checks standing authority at the durable checkpoint and distinguishes that checkpoint from a Company receipt. Neither Jev nor the language model decides whether execution is confirmed.
 
 Suppose a person approves a payment and the connection drops. The client must not create a second payment. Refresh the conversation. If the outcome is `uncertain`, the person can check with the Company. When permitted, retry sends the **same approval**. Settlement records what the person found without sending a payment. A disconnected Company's evidence can be visible but not actionable.
 
