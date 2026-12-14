@@ -6,6 +6,14 @@ import { accountRecovery } from "./account-recovery";
 import type { AccountRequest } from "./account-request";
 import { allowanceReason, BUDGET_FACTOR, MAX_PER_HOUR } from "./auto-approval";
 import { applyingLine, notAppliedLine } from "./inspector-log";
+import {
+  canDecideOperation,
+  canSettleOperation,
+  hasRetryEvidence,
+  operationActionable,
+  operationDisclosure,
+  retryAccountAllowed,
+} from "./operation-policy";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
 import { statedReason } from "./operation-presentation";
@@ -139,7 +147,7 @@ function settle(request: AccountRequest, op: Operation) {
   const { run, connection, body, said } = request;
   const outcome = body.outcome;
   if (outcome !== "done" && outcome !== "not_done") throw new Error();
-  if (op.state !== "uncertain") return outcomeKnown(op, "settle");
+  if (!canSettleOperation(op)) return outcomeKnown(op, "settle");
   const name = companyName(connection);
   transitionOperation(op, {
     kind: "settled",
@@ -205,7 +213,11 @@ type AgentPlace = { place?: string; keep: boolean };
 async function decideOn(request: AccountRequest, hour: AgentPlace) {
   const { run, connection, body, trace, said, written } = request;
   const op = storedOperation(connection, body.id ?? "");
-  if (!op)
+  if (
+    !op ||
+    !operationActionable(run, connection, op) ||
+    operationDisclosure(op) === "hidden"
+  )
     return json(
       {
         code: "proposal_not_found",
@@ -280,16 +292,17 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   // approval, in the User's name or Iris's, is only ever made by "approve".
   if (
     body.action === "retry" &&
-    (op.state === "proposed" || (op.state === "uncertain" && !op.approval))
+    (op.state === "proposed" ||
+      (canSettleOperation(op) && !hasRetryEvidence(op)))
   )
     return nothingToRetry(op);
-  if (body.action === "retry" && op.state !== "uncertain")
+  if (body.action === "retry" && !canSettleOperation(op))
     return outcomeKnown(op, "retry");
   // Terms already decided or answered are never decided again; terms
   // that ran out are asked for again.
   if (
     (body.action === "approve" || body.action === "decline") &&
-    op.state !== "proposed"
+    !canDecideOperation(op)
   )
     return ranOut(op) ? noLongerWaits(op) : outcomeKnown(op, body.action);
   // Declining is local: the Company kept nothing to cancel (Operations v3).
@@ -303,7 +316,19 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       { headers: { "Cache-Control": "no-store" } },
     );
   }
-  if (!connection.accountToken) throw new ProtocolError(401, undefined);
+  if (!connection.accountToken || connection.accountUnavailable)
+    throw new ProtocolError(401, undefined);
+  if (body.action === "retry" && !retryAccountAllowed(connection, op))
+    return json(
+      {
+        code: "approval_account_changed",
+        next: "status",
+        operation: shownOperation(op),
+        error:
+          "This approval cannot be retried with this sign-in. Check with the Company to find out what happened. Nothing was sent.",
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
   // Approving needs a scope that can change something (Company hints).
   if (!canChange(companyProfile(connection.company!), connection.scopes ?? ""))
     throw new ProtocolError(403, "insufficient_scope");

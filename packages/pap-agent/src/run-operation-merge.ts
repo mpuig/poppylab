@@ -1,13 +1,20 @@
 import { isDeepStrictEqual } from "node:util";
-import { connectionAt, originOf } from "./connections";
+import { companyName, connectionAt, noteFormer, originOf } from "./connections";
 import {
   accountWordsWithheld,
   operationAccounts,
   mergeRetiredActions,
+  normalizeOperations,
   retiredAction,
 } from "./operation-store";
 import { bytesOf, RUN_LIMITS } from "./run-size";
-import type { Connection, Operation, Run } from "./runtime";
+import {
+  formerEvidence,
+  loseOperationContext,
+  needsReconciliation,
+  sameOperationConsent,
+} from "./operation-policy";
+import type { Operation, Run } from "./runtime";
 
 type OperationMergePolicy = "all" | "uncertain-only";
 type OperationMerge =
@@ -23,6 +30,7 @@ export function planOperationMerge(
   for (const policy of ["all", "uncertain-only"] as const) {
     const run = structuredClone(target);
     mergeOperations(run, incoming, baseline, policy);
+    for (const connection of run.connections) normalizeOperations(connection);
     run.calls = Math.max(run.calls, incoming.calls);
     if (bytesOf(run) <= RUN_LIMITS.bytes)
       return isDeepStrictEqual(run, target)
@@ -32,45 +40,48 @@ export function planOperationMerge(
   return { kind: "too_large" };
 }
 
-/** Token rotation alone does not change the account or its consent. */
-function sameConsent(
-  earlier: Connection | undefined,
-  current: Connection | undefined,
-) {
-  return (
-    !!earlier &&
-    !!current &&
-    earlier.companyAccount === current.companyAccount &&
-    !!earlier.accountToken === !!current.accountToken &&
-    (!!earlier.companyAccount ||
-      earlier.accountToken === current.accountToken) &&
-    !earlier.accountUnavailable &&
-    !current.accountUnavailable &&
-    earlier.consentVersion === current.consentVersion
-  );
-}
-
 function mergeOperations(
   latest: Run,
   incoming: Run,
   baseline: Run,
   policy: OperationMergePolicy,
 ) {
+  // A removal can win before or after the stale approval is merged into
+  // the still-locked run. Both orders leave the same minimal evidence.
+  for (const mine of incoming.connections) {
+    const origin = originOf(mine);
+    const active = connectionAt(latest, origin);
+    if (active && active.incarnation === mine.incarnation) continue;
+    const base = connectionAt(baseline, origin);
+    if (!base || base.incarnation !== mine.incarnation) continue;
+    const left = latest.former?.find((company) => originOf(company) === origin);
+    const unknown = Object.entries(mine.operations ?? {}).flatMap(([id, op]) =>
+      needsReconciliation(op) &&
+      !isDeepStrictEqual(op, base.operations?.[id]) &&
+      !Object.hasOwn(left?.operations ?? {}, id)
+        ? [[id, formerEvidence(op)] as const]
+        : [],
+    );
+    if (unknown.length)
+      noteFormer(latest, {
+        url: left?.url ?? mine.url,
+        name: left?.name ?? companyName(mine),
+        operations: Object.fromEntries(unknown),
+      });
+  }
   for (const theirs of latest.connections) {
     const origin = originOf(theirs);
     const mine = connectionAt(incoming, origin);
-    if (!mine) continue;
+    if (!mine || mine.incarnation !== theirs.incarnation) continue;
     const base = connectionAt(baseline, origin);
     const retired = mine.retiredActions?.filter(
       (id) => !base?.retiredActions?.includes(id),
     );
     if (retired?.length)
       mergeRetiredActions(theirs, { retiredActions: retired });
-    const removed: string[] = [];
     for (const [id, op] of Object.entries(theirs.operations ?? {})) {
       if (op.state !== "proposed" || !retiredAction(theirs, id)) continue;
       delete theirs.operations![id];
-      removed.push(id);
     }
     for (const [id, op] of Object.entries(mine.operations ?? {})) {
       if (policy === "uncertain-only" && op.state !== "uncertain") continue;
@@ -81,7 +92,7 @@ function mergeOperations(
       )
         continue;
       const other = theirs.operations?.[id];
-      const consentChanged = !sameConsent(mine, theirs);
+      const consentChanged = !sameOperationConsent(mine, theirs);
       const foreignConsentChanged = listed.some((account) => {
         if (account === origin) return false;
         const earlier = connectionAt(incoming, account);
@@ -89,7 +100,7 @@ function mergeOperations(
         return (
           !earlier?.accountToken ||
           !earlier.companyAccount ||
-          !sameConsent(earlier, current)
+          !sameOperationConsent(earlier, current)
         );
       });
       // An ordinary proposal has not sent approval and must not cross an
@@ -106,9 +117,17 @@ function mergeOperations(
         accountWordsWithheld(op) ||
         (other && accountWordsWithheld(other)) ||
         (take && (consentChanged || foreignConsentChanged));
-      (theirs.operations ??= {})[id] = withheld
-        ? { ...winner, accountWords: "withheld" }
-        : winner;
+      const result = withheld
+        ? { ...winner, accountWords: "withheld" as const }
+        : { ...winner };
+      if (
+        (take && (consentChanged || foreignConsentChanged)) ||
+        (other &&
+          op.revision === other.revision &&
+          (op.accountContextLost || other.accountContextLost))
+      )
+        loseOperationContext(result);
+      (theirs.operations ??= {})[id] = result;
       if (listed.length) {
         const accounts = (theirs.operationAccounts ??= {});
         accounts[id] = [
@@ -116,9 +135,6 @@ function mergeOperations(
         ];
       }
     }
-    for (const id of removed)
-      if (!theirs.operations?.[id] && theirs.operationAccounts)
-        delete theirs.operationAccounts[id];
   }
 }
 

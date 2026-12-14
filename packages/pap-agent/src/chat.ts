@@ -827,7 +827,7 @@ async function reply(
         ...(own ? { mode: "own" } : { mode: turn.provider, from }),
         // Iris's own line from before it asked the Company, to show first.
         ...(scope.did.before ? { before: scope.did.before } : {}),
-        ...turnState(connection),
+        ...turnState(connection, run),
         company: shown.map((entry) => ({ ...entry, from })),
         ...companiesNow(turn),
         ...lost,
@@ -874,7 +874,7 @@ async function reply(
             question: brought,
             proposals: brought.proposals,
             // For the cards: the turn's Company's proposals as they are.
-            operations: shownOperations(scope.connection?.operations),
+            operations: shownOperations(scope.connection, scope.run),
           },
         }
       : failed;
@@ -1069,7 +1069,7 @@ async function directReply(
       from,
       signedIn: !!connection.accountToken && !connection.accountUnavailable,
       scopes: connection.scopes,
-      operations: shownOperations(connection.operations),
+      operations: shownOperations(connection, run),
       company: shown.map((entry) => ({ ...entry, from })),
       excludedTasks: shownTasks(connection),
       skills: shownSkills(connection),

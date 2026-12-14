@@ -1,0 +1,35 @@
+# Operation views and reconciliation
+
+`Proposal.changedAt?: number` is the server's stored operation change time in
+Unix milliseconds. It appears in a conversation snapshot and in proposal event
+payloads when the operation has a stored `changed` value. The field is absent
+for older records without that value. It is not evidence of execution or the
+time the client first saw the operation. Use it to order receipts when present;
+keep a separate local recording time if needed.
+
+`Proposal.informational?: true` is not a decision target or receipt input. In
+snapshots and events it identifies evidence from a removed connection: an
+approval might have been performed, but the user must check with the company.
+Even if that origin is later connected again, the server will not approve,
+decline, retry, or settle the former operation ID on the new connection. An
+unrelated operation (including the same ID at a different company) is not
+blocked. A successful decision may also return a metadata-only informational
+acknowledgment if the card can no longer be disclosed or retained. It is not
+an additional snapshot proposal.
+
+After an account or consent change, the server can still reconcile a late
+result without exposing the old account's card or supplying receipt data. An
+uncertain active operation can remain visible without its terms or result and
+can still be settled locally. A retry requires the stored request and approval,
+a valid sign-in with change permission, and no switch to a different account.
+Former records do not keep the request, terms, credentials, or result; the
+internal approval ledger reference is not returned to clients.
+
+Normal recording and lost-lease merges use the same eviction order and remove
+metadata belonging to evicted records. `MAX_OPERATIONS` is the ordinary
+per-connection limit. Concurrent requests can each observe room and produce
+more uncertain approvals than fit under that limit. In that exceptional case
+only uncertain approvals may exceed it, new offers have no space until an
+outcome makes room, and settlement normalizes the store again. Existing global
+storage, company, and archive limits still apply. A late release cannot reopen
+or write to an archived or deleted conversation.

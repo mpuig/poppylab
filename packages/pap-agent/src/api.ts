@@ -38,7 +38,7 @@ import {
 } from "./runs";
 import type { Operation, Run } from "./runtime";
 import { summaryView } from "./session-memory";
-import type { ShownOperation } from "./shown-operation";
+import { shownOperationStatus, type ShownOperation } from "./shown-operation";
 import {
   standingInstructionsView,
   type InstructionView,
@@ -88,6 +88,10 @@ export type Proposal = {
   labels?: Record<string, string>;
   state: Operation["state"];
   expiresAt: string;
+  /** Stored operation change time, in milliseconds; not an execution time. */
+  changedAt?: number;
+  /** Evidence not available for action (for example, from a removed connection). */
+  informational?: true;
   /** How it ended, in the Company's words or the agent's. */
   result?: string;
   /**
@@ -340,6 +344,7 @@ const proposalOf = (
   company: CompanyRef,
   op: ShownOperation,
   language: Language = "en",
+  informational?: true,
 ): Proposal => ({
   id: op.operation_id,
   company,
@@ -349,11 +354,17 @@ const proposalOf = (
   ...(op.labels ? { labels: op.labels } : {}),
   state: op.state,
   expiresAt: op.expires_at,
+  ...(op.changed !== undefined ? { changedAt: op.changed } : {}),
+  ...(informational ? { informational } : {}),
   ...(op.result?.summary ? { result: op.result.summary } : {}),
   ...(op.approvedBy ? { approvedBy: op.approvedBy } : {}),
   ...(op.declinedBy ? { declinedBy: op.declinedBy } : {}),
   ...(op.userSaid ? { userSaid: op.userSaid } : {}),
-  spoken: spokenProposal(op, company.name, language),
+  spoken: informational
+    ? language === "es"
+      ? `Estado de una operación en ${company.name}.`
+      : `Status of an operation at ${company.name}.`
+    : spokenProposal(op, company.name, language),
 });
 /**
  * A sign-in waiting for its callback there, and only that. The page's
@@ -403,7 +414,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
       ),
       ...view.former.flatMap((f) =>
         f.operations.map((op) =>
-          proposalOf({ origin: f.origin, name: f.name }, op, language),
+          proposalOf({ origin: f.origin, name: f.name }, op, language, true),
         ),
       ),
     ],
@@ -759,22 +770,32 @@ export async function decideProposal(
   if (!done.ok) return done;
   const read = await readState(caller, id);
   if (!read.ok) return read;
-  const { state, language } = read.value;
+  const { state } = read.value;
   const op = done.value.operation as ShownOperation;
-  // The Company the decision named: an operation ID is only that
-  // Company's own, and another one can use the same.
   const origin = originOf({ url: input.company });
+  const proposal = state.proposals.find(
+    (p) =>
+      p.company.origin === origin &&
+      p.id === op.operation_id &&
+      p.revision === op.revision &&
+      !p.informational,
+  );
+  // Another request may have revoked disclosure after the decision saved.
+  // The completed handler's old card is not authority to disclose it.
+  if (proposal) return { ok: true, value: { proposal, state } };
+  // A privacy reset or retention may take back the card after the decision
+  // was saved. Acknowledge only its status, with no receipt-bearing words.
   const company = [...state.companies, ...state.removed].find(
     (c) => c.origin === origin,
-  ) ?? { origin, name: origin };
+  );
   return {
     ok: true,
     value: {
-      // Said as the conversation's proposals are, in its language.
       proposal: proposalOf(
-        { origin: company.origin, name: company.name },
-        op,
-        language,
+        { origin, name: company?.name ?? origin },
+        shownOperationStatus(op),
+        read.value.language,
+        true,
       ),
       state,
     },

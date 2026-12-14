@@ -9,6 +9,7 @@ import { companiesView, wordsView } from "./conversation-view";
 import { keepLines } from "./inspector-log";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
+import { needsReconciliation } from "./operation-policy";
 import {
   revokeRefreshToken,
   type Connection,
@@ -23,9 +24,7 @@ import { removeConnection } from "./transcript";
  * again (Operations v3 §7), which takes the connection's Session.
  */
 export const unsettled = (connection: Pick<Connection, "operations">) =>
-  Object.values(connection.operations ?? {}).filter(
-    (op) => op.state === "uncertain",
-  );
+  Object.values(connection.operations ?? {}).filter(needsReconciliation);
 
 /** What to say when the Company's grant couldn't be revoked on the way out. */
 const notRevokedNotice = (name: string) =>

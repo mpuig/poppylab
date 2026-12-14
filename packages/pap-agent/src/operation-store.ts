@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { originOf } from "./connections";
+import { loseOperationContext, needsReconciliation } from "./operation-policy";
 import { changesNothing } from "./operation-presentation";
 import type { Connection, Operation, OperationState } from "./run-types";
 import {
@@ -90,14 +91,14 @@ export function recordOperation(
   validateRevision(clean, previous);
   if (hasState(previous, "succeeded")) return previous;
   // §7: an answer to a retry with different terms does not resolve it.
-  const answeringUncertain = mustReconcile(answers);
+  const answeringUncertain = needsReconciliation(answers);
   if (
     answeringUncertain &&
     (answers.operation_id !== clean.operation_id ||
       answers.revision !== clean.revision)
   )
     return answers;
-  if (mustReconcile(previous) && answers !== previous) return previous;
+  if (needsReconciliation(previous) && answers !== previous) return previous;
 
   const now = Date.now();
   if (Date.parse(clean.expires_at) <= now)
@@ -123,11 +124,13 @@ export function recordOperation(
   const agentSuperseded = answers?.agentSuperseded || previous?.agentSuperseded;
   const ops = connection.operations ?? {};
   const entries = Object.values(ops);
-  const over = entries.length + (previous ? 0 : 1) - MAX_OPERATIONS;
-  const evictable = entries.filter(
-    (entry) => entry !== previous && !mustReconcile(entry),
-  );
-  if (!previous && over > evictable.length) throw new ProposalsFull();
+  // A raced merge can fill even the nominal limit with uncertain approvals.
+  // An offer cannot replace one of those or displace it with a new ID.
+  if (
+    entries.filter(needsReconciliation).length >= MAX_OPERATIONS &&
+    !(previous && needsReconciliation(previous) && previous === answers)
+  )
+    throw new ProposalsFull();
 
   const op: Operation<"proposed"> = {
     ...clean,
@@ -145,6 +148,9 @@ export function recordOperation(
       : same.offered !== undefined
         ? { offered: same.offered }
         : {}),
+    ...(provenance?.accountContextLost || previous?.accountContextLost
+      ? { accountContextLost: true }
+      : {}),
     ...(termLabels ? { labels: termLabels } : {}),
     ...(account ? { account } : {}),
     ...(withheld
@@ -164,18 +170,36 @@ export function recordOperation(
       ...operationAccounts(connection, op.operation_id),
     ]),
   ];
-  if (over > 0) {
-    for (const entry of evictable.sort(compareOperationAge).slice(0, over)) {
-      retireAction(connection, entry);
-      delete ops[entry.operation_id];
-      if (connection.operationAccounts)
-        delete connection.operationAccounts[entry.operation_id];
-    }
-  }
   (connection.operations ??= ops)[op.operation_id] = op;
   if (accounts?.length)
     (connection.operationAccounts ??= {})[op.operation_id] = accounts;
+  normalizeOperations(connection, op);
   return op;
+}
+
+/** Evict ordinary records first; only already-sent approvals may overflow. */
+export function normalizeOperations(connection: Operations, added?: Operation) {
+  const operations = connection.operations ?? {};
+  const entries = Object.values(operations);
+  const over = entries.length - MAX_OPERATIONS;
+  if (over > 0) {
+    const evictable = entries.filter((op) => !needsReconciliation(op));
+    evictable.sort(
+      (a, b) =>
+        Number(a === added) - Number(b === added) || compareOperationAge(a, b),
+    );
+    for (const op of evictable.slice(0, over)) {
+      retireAction(connection, op);
+      delete operations[op.operation_id];
+    }
+  }
+  if (connection.operationAccounts) {
+    for (const id of Object.keys(connection.operationAccounts))
+      if (!Object.hasOwn(operations, id))
+        delete connection.operationAccounts[id];
+    if (!Object.keys(connection.operationAccounts).length)
+      delete connection.operationAccounts;
+  }
 }
 
 function compareOperationAge(a: Operation, b: Operation) {
@@ -186,15 +210,8 @@ function compareOperationAge(a: Operation, b: Operation) {
   );
 }
 
-/** How many proposals a connection keeps. */
+/** Ordinary per-connection limit; a raced merge can leave only uncertain approvals above it. */
 export const MAX_OPERATIONS = 20;
-/**
- * An operation the agent has to find out about before anything new is
- * approved for its action (§7): an approval of it was sent, and what came
- * of it isn't known.
- */
-const mustReconcile = (op: Operation | undefined) => hasState(op, "uncertain");
-
 function hasState<State extends OperationState>(
   op: Operation | undefined,
   state: State,
@@ -267,17 +284,12 @@ export function noteOperationAccounts(
 export function keepUncertainOperations(connection: Operations) {
   for (const op of Object.values(connection.operations ?? {}))
     retireAction(connection, op);
-  const unknown = Object.entries(connection.operations ?? {}).filter(([, op]) =>
-    mustReconcile(op),
-  );
-  connection.operations = Object.fromEntries(unknown);
-  const accounts = connection.operationAccounts;
-  const listed = Object.fromEntries(
-    unknown.flatMap(([id]) => {
-      const held = own(accounts, id);
-      return held ? [[id, held] as const] : [];
+  connection.operations = Object.fromEntries(
+    Object.entries(connection.operations ?? {}).filter(([, op]) => {
+      if (!needsReconciliation(op)) return false;
+      loseOperationContext(op);
+      return true;
     }),
   );
-  if (Object.keys(listed).length) connection.operationAccounts = listed;
-  else delete connection.operationAccounts;
+  normalizeOperations(connection);
 }
