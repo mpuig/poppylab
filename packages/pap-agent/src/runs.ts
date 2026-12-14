@@ -32,6 +32,7 @@ import {
   memoryBackend,
   storage as backend,
   type Backend,
+  type PutGuard,
   type Versioned,
 } from "./run-backend";
 import { planOperationMerge } from "./run-operation-merge";
@@ -591,7 +592,8 @@ export async function checkpointApproval(
   evidence: Operation<"uncertain">,
   beforeWrite: () => boolean,
   onPossibleWrite: (possible: boolean) => void,
-): Promise<number | undefined> {
+  instructionGuard?: PutGuard,
+): Promise<number | "instruction_changed" | undefined> {
   const b = backend();
   const key = `run:${held.id}`;
   try {
@@ -619,8 +621,25 @@ export async function checkpointApproval(
       // A thrown write can have committed. Only a negative CAS result
       // proves that this attempt did not persist any retry evidence.
       onPossibleWrite(true);
-      if (!(await b.put(visitor, key, stored, current.version))) {
+      // The guarded CAS is the authorization point. A change before it
+      // prevents the checkpoint; one after it cannot revoke this send.
+      if (
+        !(await b.put(
+          visitor,
+          key,
+          stored,
+          current.version,
+          undefined,
+          instructionGuard,
+        ))
+      ) {
         onPossibleWrite(false);
+        if (
+          instructionGuard &&
+          (await b.get(visitor, instructionGuard.key))?.version !==
+            instructionGuard.version
+        )
+          return "instruction_changed";
         continue;
       }
       const savedEntry = await b.get(visitor, key);

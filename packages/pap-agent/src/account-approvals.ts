@@ -1,5 +1,6 @@
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
+import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { agentName } from "./agent";
 import { canChange } from "./account-permissions";
 import { accountRecovery } from "./account-recovery";
@@ -27,7 +28,7 @@ import {
 import { shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
-  activeInstruction,
+  readInstructionAuthority,
   releaseAgentApproval,
   reserveAgentApproval,
 } from "./standing-instruction-store";
@@ -250,10 +251,12 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   // keeps it, never from the request: the one set for the account this
   // sign-in is for, or none (`standing-instruction-store.ts`).
   const user = request.caller.user();
-  const standing =
-    body.instruction !== undefined
-      ? await activeInstruction(user, connection)
+  const authority =
+    body.instruction !== undefined &&
+    (body.action === "approve" || body.action === "not_applied")
+      ? await readInstructionAuthority(user, connection)
       : undefined;
+  const standing = authority?.instruction;
   if (body.action === "not_applied") {
     // The page runs the instruction's check as proposals arrive, so it is
     // the one to see that it leaves these terms to the User. The check is
@@ -339,8 +342,9 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   if (!canChange(companyProfile(connection.company!), connection.scopes ?? ""))
     throw new ProtocolError(403, "insufficient_scope");
   // Terms whose time ran out while they waited.
-  const expired = () =>
-    body.action === "approve" && Date.parse(op.expires_at) <= Date.now();
+  const deadline =
+    body.action === "approve" ? Date.parse(op.expires_at) : undefined;
+  const expired = () => deadline !== undefined && !(Date.now() < deadline);
   if (expired()) {
     transitionOperation(op, { kind: "expired" });
     return noLongerWaits(op);
@@ -423,6 +427,11 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   const dispatch = request.approval;
   if (!dispatch || dispatch.held.run !== run || !op.request)
     throw new RunNotSaved("conflict");
+  const instructionGuard =
+    authority && deadline !== undefined && dispatch.visitor === user
+      ? { ...authority.guard, before: deadline }
+      : undefined;
+  if (hour.place && !instructionGuard) throw new RunNotSaved("conflict");
   const input = body.input === "typed" ? "typed" : "tap";
   const prepared = structuredClone(op);
   transitionOperation(prepared, { kind: "send" });
@@ -436,7 +445,19 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     (possible) => {
       hour.mayBeCheckpointed = possible;
     },
+    hour.place ? instructionGuard : undefined,
   );
+  if (checkpointVersion === "instruction_changed")
+    return json(
+      {
+        code: "not_covered",
+        operation: shownOperation(op),
+        error:
+          "Your standing instruction changed before this approval. Nothing was submitted. Review these terms and approve them yourself if you want them.",
+        trace,
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
   const refundOnSave = () => {
     const place = hour.place;
     if (checkpointVersion === undefined || !place || !user) return;
@@ -485,6 +506,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       prepared,
       approver,
       input,
+      deadline,
     )) as {
       summary?: unknown;
     } | null;
@@ -499,6 +521,12 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       summary: completedSummary,
     });
   } catch (error) {
+    if (deadline !== undefined && error instanceof ApprovalDeadlineExceeded) {
+      delete request.operationRequested;
+      transitionOperation(op, { kind: "expired" });
+      refundOnSave();
+      return noLongerWaits(op);
+    }
     if (
       error instanceof ProtocolError &&
       error.status === 403 &&

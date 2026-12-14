@@ -196,6 +196,10 @@ it("takes only Companies the agent may sign in to, and keeps at most a few", asy
   expect(
     await loadStandingInstruction("user-1", "https://c0.example"),
   ).toMatchObject({ maxCents: 100 });
+  // A removed instruction's version is still fenced, but its slot is free.
+  await saveStandingInstruction("user-1", "https://c0.example", null);
+  await setStandingInstruction("user-1", signedIn("a"), rule);
+  expect(await activeInstruction("user-1", signedIn("a"))).toEqual(rule);
 });
 
 it("keeps the hour's agent approvals per user and Company, whatever the conversation", async () => {

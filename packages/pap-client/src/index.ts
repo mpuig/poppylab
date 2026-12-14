@@ -188,6 +188,7 @@ async function pinnedRequest(
   url: URL,
   init: RequestInit,
   addresses: Array<{ address: string; family: number }>,
+  beforeSend?: () => void,
 ) {
   const { Agent, fetch: pinnedFetch } = await import("undici");
   const agent = new Agent({
@@ -200,6 +201,7 @@ async function pinnedRequest(
     },
   });
   try {
+    beforeSend?.();
     const response = (await pinnedFetch(url, {
       ...init,
       dispatcher: agent,
@@ -362,6 +364,7 @@ async function fetchJsonSafely(
     stream?: (
       reader: ReadableStreamDefaultReader<Uint8Array>,
     ) => Promise<unknown>;
+    beforeSend?: () => void;
     /** Reuse one deadline across attempts of a conversation stream. */
     signal?: AbortSignal;
   },
@@ -401,13 +404,19 @@ async function fetchJsonSafely(
           ),
         },
       };
-      response =
-        options.fetchImpl !== fetch || workers
-          ? await options.fetchImpl(currentUrl, init)
-          : await pinnedRequest(currentUrl, init, addresses).then((r) => {
-              close = r.close;
-              return r.response;
-            });
+      if (options.fetchImpl !== fetch || workers) {
+        options.beforeSend?.();
+        response = await options.fetchImpl(currentUrl, init);
+      } else {
+        const pinned = await pinnedRequest(
+          currentUrl,
+          init,
+          addresses,
+          options.beforeSend,
+        );
+        close = pinned.close;
+        response = pinned.response;
+      }
 
       const retryAt = !response.ok
         ? recordCooldown(currentUrl.origin, response.headers.get("retry-after"))
@@ -1057,6 +1066,8 @@ export async function protocolRequest(
   },
   options?: {
     acceptEmpty?: boolean;
+    /** Synchronous check immediately before each fetch, including nonce replay. */
+    beforeSend?: () => void;
     /**
      * A ProtocolError keeps the parsed body of an error that is no Poppy or
      * OAuth error (no known `error` code, no `WWW-Authenticate`), as `body`.
@@ -1076,6 +1087,7 @@ export async function protocolRequest(
       acceptEmpty: options?.acceptEmpty ?? false,
       errorBody: options?.errorBody ?? false,
       ...(options?.binary ? { binary: options.binary } : {}),
+      ...(options?.beforeSend ? { beforeSend: options.beforeSend } : {}),
       allowedPrivateOrigins,
       fetchImpl: fetch,
       timeoutMs: 15000,
