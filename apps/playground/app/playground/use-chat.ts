@@ -28,6 +28,7 @@ export function useChat(
     canMutate,
     restore,
     takeConversation,
+    showPendingMessages,
   }: ConversationLifecycle,
   { showOperations, lostAt, openStartedSignIn, accountAction }: AccountActions,
 ) {
@@ -73,7 +74,6 @@ export function useChat(
     const said: Message[] = [
       { role: "You", text: message, ...(action ? { direct: true } : {}) },
     ];
-    setMessages((old) => [...old, ...said]);
     await post(
       { message, ...(action ? { direct: action } : {}), company },
       said,
@@ -89,7 +89,6 @@ export function useChat(
   async function suggest(text: string, origin: string) {
     if (busy || ended || missing || !canMutate()) return;
     const said: Message[] = [{ role: "You", text }];
-    setMessages((old) => [...old, ...said]);
     // A scripted example, sent as its button's answer: the demo's rules
     // run it, with no browser check. The same words typed go to the
     // selected model.
@@ -100,17 +99,20 @@ export function useChat(
   async function choose(choice: Choice) {
     if (busy || ended || missing || !canMutate()) return;
     const said: Message[] = [{ role: "You", text: choice.label }];
-    setMessages((old) => [...old, ...said]);
     // A sign-in opens the Company's page now, in this click.
     const signIn = signInOf(choice);
     if (signIn) {
+      const confirm = showPendingMessages(said);
       void accountAction(
         "signin",
         signIn.company,
         undefined,
         signIn.access,
         undefined,
-        undefined,
+        (answer) => {
+          if (answer !== "lost" && answer.status >= 200 && answer.status < 300)
+            confirm();
+        },
         true,
       );
       return;
@@ -149,6 +151,7 @@ export function useChat(
     const work = conversationChange();
     if (!work) return;
     const { isCurrent, adopt } = work;
+    const confirm = showPendingMessages(said);
     setSending(true);
     setError("");
     setBarNote("");
@@ -218,7 +221,9 @@ export function useChat(
         // Nothing was sent. The words go back to the box, and not into a
         // conversation that is over.
         if (said.length) {
-          setMessages((old) => withoutStreamed(old).slice(0, -said.length));
+          setMessages((old) =>
+            withoutStreamed(old).filter((m) => !said.includes(m)),
+          );
           // Only what the User typed: never a button's label.
           if (request.message !== undefined) setTask(request.message);
         }
@@ -268,6 +273,7 @@ export function useChat(
           showOperations(from.origin, ...data.operations);
         return;
       }
+      confirm();
       // The answer, in the place of what was written of it.
       setMessages((old) => [...withoutStreamed(old), ...turnMessages(data)]);
       if (data.signIn)

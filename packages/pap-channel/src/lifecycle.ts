@@ -1,4 +1,4 @@
-import { abortable } from "./cancellation.ts";
+import { abortable, composeAbortSignals } from "./cancellation.ts";
 
 export type ChannelWork = {
   readonly signal: AbortSignal;
@@ -161,7 +161,7 @@ export class ChannelSession {
     const active = this.shown;
     const attempt = (this.replacement = new AbortController());
     const signal = parent
-      ? AbortSignal.any([attempt.signal, parent])
+      ? composeAbortSignals([attempt.signal, parent]).signal
       : attempt.signal;
     old?.abort();
     const isCurrent = () =>

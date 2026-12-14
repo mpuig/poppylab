@@ -69,6 +69,7 @@ function page(conversation?: string, waiting = false) {
     phase: "open",
     sending: false,
     accountBusy: false,
+    startingDirect: undefined,
     modelConfig: initialModel,
     language: "en",
     task: "New question",
@@ -149,6 +150,7 @@ const restored = (text: string) =>
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -333,13 +335,42 @@ it("restores a replacement conversation before showing a Company sign-in", async
   expect(state.accountBusy).toBe(false);
 });
 
-it("restores the opening transcript when nothing newer has changed", async () => {
+it("restores the opening transcript without AbortSignal.any", async () => {
+  const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+    throw new Error("AbortSignal.any is unavailable");
+  });
   const { state, open } = page(id);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(restored("Saved question")));
   open();
   await vi.waitFor(() =>
     expect(state.messages).toEqual([{ role: "You", text: "Saved question" }]),
   );
+  expect(any).not.toHaveBeenCalled();
+});
+
+it("aborts a stalled opening restore on deadline and clears the retry's timer on success", async () => {
+  vi.useFakeTimers();
+  const { state, open, lifecycle } = page(id);
+  const hung = deferredResponse();
+  const signals: AbortSignal[] = [];
+  const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => {
+    signals.push(signal);
+    return signals.length === 1
+      ? hung.promise
+      : Promise.resolve(restored("Saved question"));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  open();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(signals[0]?.aborted).toBe(true);
+  expect(state.phase).toBe("restore-failed");
+  await lifecycle.retryRestore();
+  expect(state.phase).toBe("open");
+  expect(vi.getTimerCount()).toBe(0);
+  expect(signals[1]?.aborted).toBe(false);
+  hung.resolve(restored("Stale transcript"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.messages).toEqual([{ role: "You", text: "Saved question" }]);
 });
 
 it("keeps typed input and mutations behind a complete opening snapshot, including after a failed read", async () => {
@@ -395,6 +426,29 @@ it.each([undefined, id])(
     expect(replaceState).not.toHaveBeenCalled();
   },
 );
+
+it("drops a pending send but keeps an identical acknowledged message when the demo ends", async () => {
+  const { state, lifecycle, chat } = page(id);
+  const old = deferredResponse();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(reply(id, "Acknowledged"))
+    .mockReturnValueOnce(old.promise);
+  vi.stubGlobal("fetch", fetcher);
+  const event = { preventDefault() {} } as Parameters<typeof chat.send>[0];
+  await chat.send(event);
+  const saved = [...state.messages!];
+  state.task = "New question";
+  const sent = chat.send(event);
+  expect(state.messages?.at(-1)).toEqual({ role: "You", text: "New question" });
+  lifecycle.demoReset();
+  expect(state.ended).toEqual({});
+  expect(state.sending).toBe(false);
+  expect(state.messages).toEqual(saved);
+  old.resolve(reply(id, "Late answer"));
+  await sent;
+  expect(state.messages).toEqual(saved);
+});
 
 it("restores only an explicit in-flight Company login, with its own baseline", async () => {
   const { state, open } = page(id);

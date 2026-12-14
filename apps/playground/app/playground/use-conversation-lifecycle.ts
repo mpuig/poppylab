@@ -9,9 +9,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   abortable,
   ChannelSession,
+  composeAbortSignals,
   type ConversationWork,
 } from "@poppy-lab/pap-channel";
-import { withoutStreamed } from "./answer-events";
 import { historyToMessages, labCompany, type Message } from "./companies";
 import { companiesFrom, formerFrom, type CompanyState } from "./company-state";
 import { keptLines } from "./answers";
@@ -65,6 +65,7 @@ export function useConversationLifecycle(
   /** The `?company=` link was followed once (effects run twice in development). */
   const arrived = useRef(false);
   const addressChecked = useRef(false);
+  const [unconfirmed] = useState(() => new WeakSet<Message>());
   const [channel] = useState(() => {
     const session = new ChannelSession();
     if (current.current) session.switchConversation(current.current);
@@ -134,6 +135,16 @@ export function useConversationLifecycle(
     clearConversation();
   }
 
+  function showPendingMessages(said: Message[]) {
+    if (said.length) {
+      for (const message of said) unconfirmed.add(message);
+      setMessages((old) => [...old, ...said]);
+    }
+    return () => {
+      for (const message of said) unconfirmed.delete(message);
+    };
+  }
+
   function end(scope: ConversationWork, keptUntil?: number) {
     const next = channel.endConversation(scope);
     if (!next) return;
@@ -143,7 +154,9 @@ export function useConversationLifecycle(
     setDiscovering(false);
     setAccountBusy(false);
     setStartingDirect(undefined);
-    setMessages(withoutStreamed);
+    setMessages((old) =>
+      old.filter((m) => !m.streaming && !unconfirmed.has(m)),
+    );
     setCompanies((before) => before.map(readOnlyCompany));
     setInstructionsShown({});
     setInstructionError(undefined);
@@ -189,20 +202,24 @@ export function useConversationLifecycle(
   }
 
   async function readView(id: string, signal: AbortSignal) {
-    const requestSignal = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(10_000),
-    ]);
-    return abortable(requestSignal, async () => {
-      const response = await fetch(`/api/account?conversation=${id}`, {
-        signal: requestSignal,
+    const deadline = new AbortController();
+    const request = composeAbortSignals([signal, deadline.signal]);
+    const timer = setTimeout(() => deadline.abort(), 10_000);
+    try {
+      return await abortable(request.signal, async () => {
+        const response = await fetch(`/api/account?conversation=${id}`, {
+          signal: request.signal,
+        });
+        if (!response.ok) throw new Error("Conversation restore failed");
+        const data = await response.json();
+        if (data?.conversation !== undefined && data.conversation !== id)
+          throw new Error("Unexpected conversation view");
+        return data;
       });
-      if (!response.ok) throw new Error("Conversation restore failed");
-      const data = await response.json();
-      if (data?.conversation !== undefined && data.conversation !== id)
-        throw new Error("Unexpected conversation view");
-      return data;
-    });
+    } finally {
+      clearTimeout(timer);
+      request.dispose();
+    }
   }
 
   function hasBase(data: unknown): data is Parameters<
@@ -456,6 +473,7 @@ export function useConversationLifecycle(
     restore,
     retryRestore,
     takeConversation,
+    showPendingMessages,
     reloadConversation,
     demoReset,
   };
