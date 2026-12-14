@@ -179,6 +179,8 @@ export class ProposalReconciler<P extends ChannelProposal> {
           const seen = this.streamed.get(key);
           const overlay = this.overlay.get(key);
           if (
+            // An unseen overlay may have been withdrawn by a fresh snapshot.
+            (prior && !seen && !overlay) ||
             sameDecision(p, prior) ||
             sameDecision(p, seen) ||
             this.confirmedPredecessors.get(key)?.has(p.revision) ||

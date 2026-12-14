@@ -28,6 +28,7 @@ export function useVoiceEvents({
   refreshPendingInbox,
   runAnswerChoice,
   setPendingSignIn,
+  onConversationUnavailable,
 }: {
   account: Account | null;
   verifiedAccountRef: { current: Account | null };
@@ -42,6 +43,7 @@ export function useVoiceEvents({
   ) => Promise<PendingItem[] | undefined> | undefined;
   runAnswerChoice: ReturnType<typeof useVoiceTurns>["runAnswerChoice"];
   setPendingSignIn: VoiceTurnState["setPendingSignIn"];
+  onConversationUnavailable: () => void;
 }) {
   const { channel } = coordinator;
   // Only /events advances the transcript. New pending proposals can block the queue immediately.
@@ -58,14 +60,14 @@ export function useVoiceEvents({
     )
       return;
     const scope = subscribedScope;
-    const observe = coordinator.observe(scope, convId);
-    if (!observe) return;
+    const observer = coordinator.observe(scope, convId);
+    if (!observer) return;
     let active = true;
     const unsubscribe = client.subscribeConversationEvents(
       convId,
       (ev) => {
         if (!active) return;
-        const update = observe(ev);
+        const update = observer.receive(ev);
         if (!update) return;
         const { previous, next, authoritative } = update;
         if (
@@ -98,6 +100,9 @@ export function useVoiceEvents({
         }
       },
       scope.signal,
+      () => {
+        if (active && observer.unavailable()) onConversationUnavailable();
+      },
     );
     return () => {
       active = false;
@@ -113,6 +118,7 @@ export function useVoiceEvents({
     isVoiceRunning,
     receiptSessionRef,
     setPendingSignIn,
+    onConversationUnavailable,
     verifiedAccountRef,
     refreshPendingInbox,
     runAnswerChoice,

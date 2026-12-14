@@ -71,6 +71,12 @@ export function App(): React.JSX.Element {
     coordinator.setConversation(null);
     clearHistory();
   }, [clearHistory, coordinator, stopVoice]);
+  const onConversationUnavailable = useCallback(() => {
+    stopVoice();
+    window.speechSynthesis?.cancel();
+    clearHistory();
+    setErrorBanner("This conversation is no longer available.");
+  }, [clearHistory, setErrorBanner, stopVoice]);
   const onReset = useCallback(() => {
     pendingConversationSwitch.current = null;
     clearConversation();
@@ -144,6 +150,7 @@ export function App(): React.JSX.Element {
     refreshPendingInbox,
     runAnswerChoice,
     setPendingSignIn: turn.setPendingSignIn,
+    onConversationUnavailable,
   });
   useRealtimeLiveState(
     voice.updateLiveState,

@@ -26,7 +26,7 @@ import type {
   TurnResult,
 } from "../../shared/types.ts";
 import { isConversationState, isTurnResult } from "./conversation-response.ts";
-import { parseSseStream } from "./sse.ts";
+import { parseSseStream, type SseFrame } from "./sse.ts";
 
 import {
   forgetVoiceSession,
@@ -842,6 +842,7 @@ export class PoppyExternalClient {
     conversationId: string,
     onEvent: (event: AgentEvent) => void,
     parentSignal?: AbortSignal,
+    onUnavailable?: () => void,
   ): () => void {
     const controller = new AbortController();
     this.conversationSubscriptions.add(controller);
@@ -863,11 +864,15 @@ export class PoppyExternalClient {
           });
           if (signal.aborted || !res.ok || !res.body) {
             void res.body?.cancel().catch(() => {});
-            if (signal.aborted || (!res.ok && !retryableStatus(res.status))) {
+            if (signal.aborted) return;
+            if (res.status === 404 || res.status === 410) {
+              onUnavailable?.();
               return;
             }
+            if (!res.ok && !retryableStatus(res.status)) return;
             retryAfter = retryAfterMs(res) ?? 0;
           } else {
+            let opened = false;
             let conversationEnded = false;
             const sessionEnd: { code?: "session_revoked" | "invalid_token" } =
               {};
@@ -875,20 +880,39 @@ export class PoppyExternalClient {
               res.body,
               (frame) => {
                 if (signal.aborted) return false;
-                try {
-                  const event = JSON.parse(frame.data) as AgentEvent;
-                  if (event.type === "session.ended") {
+                const event = readConversationEvent(frame);
+                // An auth terminal controls the credential binding, not the
+                // conversation reducer. It can arrive before the snapshot.
+                if (event?.type === "session.ended") {
+                  if (
+                    event.code === "session_revoked" ||
+                    event.code === "invalid_token"
+                  )
                     sessionEnd.code = event.code;
-                    return false;
-                  }
-                  if (event.type === "state") healthy = event.state.active;
-                  conversationEnded =
-                    event.type === "conversation.ended" ||
-                    (event.type === "state" && event.state.active === false);
-                  onEvent(event);
-                } catch {
-                  // Ignore malformed event frames.
+                  else healthy = false;
+                  return false;
                 }
+                const snapshot =
+                  event?.type === "state" ||
+                  event?.type === "messages.replaced";
+                if (
+                  !event ||
+                  (!opened && event.type !== "state") ||
+                  (snapshot &&
+                    !isConversationState(event.state, conversationId)) ||
+                  (event.type === "conversation.ended" &&
+                    event.keptUntil !== undefined &&
+                    !Number.isFinite(event.keptUntil))
+                ) {
+                  healthy = false;
+                  return false;
+                }
+                opened = true;
+                healthy = true;
+                conversationEnded =
+                  event.type === "conversation.ended" ||
+                  (snapshot && !event.state.active);
+                onEvent(event);
                 if (conversationEnded) return false;
               },
               signal,
@@ -928,6 +952,20 @@ export class PoppyExternalClient {
     };
     void connect().finally(unsubscribe);
     return unsubscribe;
+  }
+}
+
+function readConversationEvent(frame: SseFrame): AgentEvent | undefined {
+  try {
+    const event = JSON.parse(frame.data) as AgentEvent | null;
+    // Data-only frames get the SSE default name, "message".
+    if (
+      typeof event?.type === "string" &&
+      (frame.event === "message" || frame.event === event.type)
+    )
+      return event;
+  } catch {
+    // The next connection supplies a new reduction base.
   }
 }
 
