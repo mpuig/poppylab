@@ -18,6 +18,7 @@ function controllerHarness(
   const onTransportFailure = vi.fn();
   const onUserTranscript = vi.fn();
   const onAssistantTranscript = vi.fn();
+  const onAssistantPartialCleared = vi.fn();
   const onGateWaiting = vi.fn();
   const onInterruption = vi.fn();
   const onAssistantSpeaking = vi.fn();
@@ -40,6 +41,7 @@ function controllerHarness(
     onUserTranscript,
     onAssistantDelta: vi.fn(),
     onAssistantTranscript,
+    onAssistantPartialCleared,
     onError,
     onTransportFailure,
     onToolCall,
@@ -50,6 +52,7 @@ function controllerHarness(
     onTransportFailure,
     onUserTranscript,
     onAssistantTranscript,
+    onAssistantPartialCleared,
     onToolCall,
     onGateWaiting,
     onInterruption,
@@ -135,6 +138,105 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("attributes late cancellation and clear without revoking the new playback owner", async () => {
+  vi.useFakeTimers();
+  const capture = new VoiceLabCapture();
+  const h = harness(
+    async () => 1,
+    false,
+    (m) => capture.beginTurn(m),
+  );
+  h.speech("a");
+  h.created("r1", true);
+  h.event("output_audio_buffer.started", { response_id: "r1" });
+  h.speech("b");
+  h.created("r2", true);
+  h.event("output_audio_buffer.started", { response_id: "r2" });
+  await vi.advanceTimersByTimeAsync(50);
+  h.event("response.done", { response: { id: "r1", status: "cancelled" } });
+  h.event("output_audio_buffer.cleared", { response_id: "r1" });
+  const [a, b] = JSON.parse(capture.exportJson()).turns;
+  expect(a).toMatchObject({
+    cancelled: true,
+    interruptionMs: 50,
+    interruptionSource: "speech",
+  });
+  expect(b.cancelled).toBeUndefined();
+  expect(h.audio.muted).toBe(false);
+  expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
+});
+
+it("forgets pending measurement acknowledgements immediately on opt-out", () => {
+  const capture = new VoiceLabCapture();
+  const h = harness(
+    async () => 1,
+    false,
+    (m) => capture.beginTurn(m),
+  );
+  h.speech("a");
+  h.created("r", true);
+  h.event("output_audio_buffer.started", { response_id: "r" });
+  h.controller.interrupt();
+  h.controller.discardMeasurements();
+  const before = capture.exportJson();
+  h.event("response.done", { response: { id: "r", status: "cancelled" } });
+  h.event("output_audio_buffer.cleared", { response_id: "r" });
+  expect(capture.exportJson()).toBe(before);
+});
+
+it("does not carry an incomplete response into the next notification", () => {
+  const h = harness(async () => 1, false);
+  h.speech("a");
+  h.created("a", true);
+  h.event("response.output_audio_transcript.delta", {
+    response_id: "a",
+    delta: "old",
+  });
+  h.event("response.done", { response: { id: "a", status: "cancelled" } });
+  expect(h.onAssistantPartialCleared).toHaveBeenCalledOnce();
+  h.controller.notifyEvent("notice");
+  h.created("b");
+  h.event("response.output_audio_transcript.delta", {
+    response_id: "b",
+    delta: "new",
+  });
+  h.event("response.output_audio_transcript.done", { response_id: "b" });
+  expect(h.onAssistantTranscript).toHaveBeenCalledWith("new");
+});
+
+it("distinguishes conflicting final transcripts from timeouts and still blocks tools", async () => {
+  vi.useFakeTimers();
+  const capture = new VoiceLabCapture();
+  const h = harness(
+    async () => 1,
+    false,
+    (m) => capture.beginTurn(m),
+    true,
+  );
+  h.speech("a");
+  h.transcript("a", "first");
+  h.transcript("a", "different");
+  h.created("r", true);
+  h.tool("r");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(JSON.parse(capture.exportJson()).turns[0]).toMatchObject({
+    verdict: "conflict",
+    gateMs: 0,
+    toolsBlocked: true,
+  });
+  expect(h.onToolCall).not.toHaveBeenCalled();
+});
+
+it("handles malformed error IDs without retiring the pending notification", () => {
+  vi.useFakeTimers();
+  const h = harness(async () => 1, false);
+  h.controller.notifyEvent("first");
+  h.event("error", { error: { event_id: 12, message: {} } });
+  expect(h.onError).not.toHaveBeenCalled();
+  h.controller.notifyEvent("second");
+  expect(h.creates()).toBe(1);
 });
 
 class SimulatedDataChannel {
@@ -974,6 +1076,7 @@ describe("Realtime voice lab events", () => {
   });
 
   it("cuts playback locally on Stop, blocks the stale approval and unmutes only on the next reply", () => {
+    vi.useFakeTimers();
     const capture = new VoiceLabCapture();
     const h = harness(
       async () => 1,
@@ -995,13 +1098,15 @@ describe("Realtime voice lab events", () => {
     h.speech("new");
     h.created("second");
     h.event("output_audio_buffer.started", { response_id: "second" });
+    vi.advanceTimersByTime(40);
     h.event("output_audio_buffer.cleared", { response_id: "first" });
     expect(h.audio.muted).toBe(false);
     expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
     expect(h.onInterruption).toHaveBeenLastCalledWith(null);
     expect(JSON.parse(capture.exportJson()).turns[0]).toMatchObject({
       interrupted: true,
-      interruptionMs: null,
+      interruptionSource: "stop",
+      interruptionMs: 40,
     });
   });
 

@@ -16,6 +16,7 @@ const verdicts = [
   "timeout",
   "no_transcript",
   "cancelled",
+  "conflict",
 ];
 const validTime = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
 
@@ -119,7 +120,8 @@ export function report() {
     };
     for (const mode of modes.slice(1)) {
       const n = (v) => count(`voice.${mode}.verdict.${v}`);
-      const unavailable = n("unavailable") + n("timeout") + n("no_transcript");
+      const unavailable =
+        n("unavailable") + n("timeout") + n("no_transcript") + n("conflict");
       rates[`${mode}GateUnavailable`] = ratio(
         unavailable,
         unavailable + n("complete") + n("hold"),

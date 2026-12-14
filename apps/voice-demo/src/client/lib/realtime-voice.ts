@@ -47,6 +47,11 @@ const STARTUP_BUDGET_MS = 20_000;
 const RESPONSE_ACK_BUDGET_MS = 5_000;
 const RESPONSE_CANCEL_BUDGET_MS = 5_000;
 const RESPONSE_EVENT_PREFIX = "voice_demo_response_";
+// Retain only measurement references, never audio, transcripts or turn authority.
+function rememberMeasurement<T>(pending: Map<string, T>, id: string, value: T) {
+  pending.set(id, value);
+  if (pending.size > 32) pending.delete(pending.keys().next().value!);
+}
 const TURN_END_BUDGET_MS = 1500;
 const TRANSCRIPT_MAX_AGE_MS = 12_000;
 
@@ -76,6 +81,7 @@ export type RealtimeCallbacks = {
   onUserPartialTranscript: (text: string) => void;
   onUserTranscript: (text: string) => void;
   onAssistantDelta: (delta: string) => void;
+  onAssistantPartialCleared?: () => void;
   onAssistantTranscript: (text: string) => void;
   onToolCall: RealtimeToolHandler;
   onError: (message: string) => void;
@@ -111,8 +117,12 @@ export class RealtimeWebRtcController {
   private toolResponseEpoch: number | undefined;
   private requestNumber = 0;
   private responseTurn: InputTurn | undefined;
-  // A cancellation acknowledgement may arrive after the speech authority was revoked.
-  private responseLab: VoiceLabTurn | undefined;
+  // Acknowledgements can arrive after a different response owns playback.
+  private readonly responseLabs = new Map<string, VoiceLabTurn>();
+  private readonly interruptions = new Map<
+    string,
+    { lab: VoiceLabTurn; at: number }
+  >();
   private responseEpoch = 0;
   private activeResponseId: string | undefined;
   private responseCancelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -302,6 +312,15 @@ export class RealtimeWebRtcController {
     }
   }
 
+  discardMeasurements(): void {
+    this.responseLabs.clear();
+    this.interruptions.clear();
+    if (this.turn) this.turn.lab = undefined;
+    if (this.responseTurn) this.responseTurn.lab = undefined;
+    if (this.awaitingOutput) this.awaitingOutput.lab = undefined;
+    if (this.playingOutput) this.playingOutput.lab = undefined;
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.stream) {
@@ -328,6 +347,10 @@ export class RealtimeWebRtcController {
     if (output.lab) {
       output.lab.interrupted = true;
       output.lab.interruptionSource = source;
+      rememberMeasurement(this.interruptions, output.id, {
+        lab: output.lab,
+        at: output.interruptedAt,
+      });
     }
     this.callbacks.onInterruption?.(source);
   }
@@ -354,7 +377,6 @@ export class RealtimeWebRtcController {
           // was already invalidated and muted; only retire its blocking slot.
           this.clearResponseCancelTimer();
           this.activeResponseId = undefined;
-          this.responseLab = undefined;
           this.responseTurn = undefined;
           if (this.playingOutput?.id === id) this.playingOutput = undefined;
           this.flushReadyTurn();
@@ -438,7 +460,7 @@ export class RealtimeWebRtcController {
     this.clearResponseRequest();
     this.clearResponseCancelTimer();
     this.activeResponseId = undefined;
-    this.responseLab = undefined;
+    this.discardMeasurements();
     this.awaitingOutput = undefined;
     this.playingOutput = undefined;
     this.callbacks.onInterruption?.(null);
@@ -515,7 +537,14 @@ export class RealtimeWebRtcController {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  private clearAssistantPartial(): void {
+    if (!this.currentAssistantText) return;
+    this.currentAssistantText = "";
+    this.callbacks.onAssistantPartialCleared?.();
+  }
+
   invalidateTurn(): void {
+    this.clearAssistantPartial();
     this.epoch += 1;
     this.turnLifetime.abort();
     this.turnLifetime = new AbortController();
@@ -644,7 +673,13 @@ export class RealtimeWebRtcController {
   }
 
   private checkTranscript(turn: InputTurn): void {
-    if (!turn.timer || turn.check || !turn.transcript) return;
+    if (
+      !turn.timer ||
+      turn.check ||
+      !turn.transcript ||
+      turn.transcriptionFailed
+    )
+      return;
     const check = new AbortController();
     turn.check = check;
     const started = performance.now();
@@ -706,7 +741,6 @@ export class RealtimeWebRtcController {
           if (this.audioEl) this.audioEl.muted = true;
           this.callbacks.onAssistantSpeaking(false);
         }
-        this.currentAssistantText = "";
         if (typeof ev.item_id === "string") {
           this.pendingTranscriptions.add(ev.item_id);
           this.turn = {
@@ -773,7 +807,12 @@ export class RealtimeWebRtcController {
         // A second, conflicting final transcript cannot inherit the first verdict.
         if (turn.transcript !== undefined && turn.transcript !== transcript) {
           turn.transcriptionFailed = true;
-          this.finishParallel(turn, false);
+          if (turn.lab && this.mode !== "vad") turn.lab.verdict = "conflict";
+          if (turn.parallel) this.finishParallel(turn, false);
+          else if (turn.timer) {
+            turn.check?.abort();
+            delete turn.check;
+          }
           break;
         }
         if (!transcript) {
@@ -822,8 +861,8 @@ export class RealtimeWebRtcController {
         }
         if (request) this.clearResponseRequest();
         this.clearResponseCancelTimer();
+        this.clearAssistantPartial();
         this.activeResponseId = response.id;
-        this.responseLab = undefined;
         this.awaitingOutput = undefined;
         this.responseEpoch = request?.epoch ?? this.epoch;
         if (this.responseEpoch !== this.epoch) {
@@ -841,7 +880,12 @@ export class RealtimeWebRtcController {
             ? this.turn
             : undefined;
         if (this.responseTurn) this.responseTurn.responded = true;
-        this.responseLab = this.responseTurn?.lab;
+        if (this.responseTurn?.lab)
+          rememberMeasurement(
+            this.responseLabs,
+            response.id,
+            this.responseTurn.lab,
+          );
         this.awaitingOutput = {
           id: response.id,
           lab: this.responseTurn?.lab,
@@ -869,15 +913,16 @@ export class RealtimeWebRtcController {
       }
       case "output_audio_buffer.stopped":
       case "output_audio_buffer.cleared": {
-        const output = this.playingOutput;
-        if (!output || output.id !== ev.response_id) break;
+        if (typeof ev.response_id !== "string") break;
+        const interrupted = this.interruptions.get(ev.response_id);
+        this.interruptions.delete(ev.response_id);
+        if (interrupted?.lab.interruptionMs === null)
+          interrupted.lab.interruptionMs = Math.round(
+            performance.now() - interrupted.at,
+          );
+        if (this.playingOutput?.id !== ev.response_id) break;
         this.playingOutput = undefined;
         if (this.audioEl) this.audioEl.muted = true;
-        const lab = output.lab;
-        if (lab?.interruptionMs === null && output.interruptedAt !== undefined)
-          lab.interruptionMs = Math.round(
-            performance.now() - output.interruptedAt,
-          );
         this.callbacks.onAssistantSpeaking(false);
         break;
       }
@@ -917,10 +962,12 @@ export class RealtimeWebRtcController {
               }>;
             }
           | undefined;
-        if (!response?.id || response.id !== this.activeResponseId) break;
-        if (response.status === "cancelled" && this.responseLab)
-          this.responseLab.cancelled = true;
-        this.responseLab = undefined;
+        if (typeof response?.id !== "string" || !response.id) break;
+        const lab = this.responseLabs.get(response.id);
+        this.responseLabs.delete(response.id);
+        if (response.status === "cancelled" && lab) lab.cancelled = true;
+        if (response.id !== this.activeResponseId) break;
+        this.clearAssistantPartial();
         this.clearResponseCancelTimer();
         this.activeResponseId = undefined;
         const epoch = this.responseEpoch;
@@ -1033,11 +1080,14 @@ export class RealtimeWebRtcController {
         ) {
           this.clearResponseRequest();
           this.flushReadyTurn();
-        } else if (errObj?.event_id?.startsWith(RESPONSE_EVENT_PREFIX)) {
+        } else if (
+          typeof errObj?.event_id === "string" &&
+          errObj.event_id.startsWith(RESPONSE_EVENT_PREFIX)
+        ) {
           // The error belongs to a manual request we no longer own.
           break;
         }
-        if (errObj?.message) {
+        if (typeof errObj?.message === "string" && errObj.message) {
           this.callbacks.onError(`OpenAI Realtime: ${errObj.message}`);
         }
         break;

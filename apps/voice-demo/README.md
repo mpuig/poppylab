@@ -82,7 +82,7 @@ pnpm --filter @poppy-lab/voice-demo build
 2. Start voice in **Semantic VAD / A**. Try a short question, a question with a mid-sentence pause, and speaking over a reply. Also try the existing stop-speaking button while a reply is playing: it cuts playback locally and requests Realtime cancellation/clear. A status message distinguishes spoken barge-in from pressing Stop.
 3. Stop voice, select serial **Jev turn end / B** in Settings, and restart. Leave the separate Jev approval setting unchanged. Repeat the same prompts on the same browser and device. The Jev waiting indicator is visible while the gate is holding the turn. The export labels each turn with its running session's mode, including Jev fallback turns.
 4. Optionally repeat in **Parallel Jev (experimental)**. In this mode speech does not wait for Jev, so compare the gate and response timings separately.
-5. Select **Download JSON** before turning measurement off. You can use one capture across all three modes. Turning measurement off, reloading or signing out discards the in-memory capture. Only the last 500 observed turns are kept. The Playground's Conversation Lab keeps the manual clip comparison in A/B and accepts all three modes in imported timing JSON.
+5. Select **Download JSON** before turning measurement off. You can use one capture across all three modes. Turning measurement off, reloading or signing out discards the in-memory capture. Only the last 500 observed turns are kept. The v1 export includes `droppedTurns`; start a fresh capture before reaching the limit for paired benchmarks. The Playground's Conversation Lab keeps the manual clip comparison in A/B and accepts all three modes in imported timing JSON.
 
 The file contains exactly this v1 shape (example values):
 

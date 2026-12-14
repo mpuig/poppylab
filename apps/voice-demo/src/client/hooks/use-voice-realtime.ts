@@ -136,6 +136,9 @@ export function useVoiceRealtime({
           if (!voiceCurrent()) return;
           setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
         },
+        onAssistantPartialCleared: () => {
+          if (voiceCurrent()) setStreamingText("");
+        },
         onAssistantDelta: (delta) => {
           if (voiceCurrent()) setStreamingText((prev) => prev + delta);
         },
@@ -216,6 +219,7 @@ export function useVoiceRealtime({
     setLabEnabled(false);
   }, []);
   const changeLabEnabled = (enabled: boolean) => {
+    realtimeRef.current?.discardMeasurements();
     labCaptureRef.current = enabled ? new VoiceLabCapture() : null;
     setLabEnabled(enabled);
   };

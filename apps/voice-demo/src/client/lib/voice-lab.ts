@@ -7,6 +7,7 @@ const verdicts = [
   "timeout",
   "no_transcript",
   "cancelled",
+  "conflict",
 ] as const;
 
 export type VoiceLabTurn = {
@@ -31,6 +32,7 @@ function timing(value: number | null | undefined) {
 
 export class VoiceLabCapture {
   private turns: VoiceLabTurn[] = [];
+  private dropped = 0;
 
   beginTurn(mode: VoiceMode): VoiceLabTurn {
     const turn: VoiceLabTurn = {
@@ -40,7 +42,10 @@ export class VoiceLabCapture {
       gateMs: null,
       interrupted: false,
     };
-    if (this.turns.length === 500) this.turns.shift();
+    if (this.turns.length === 500) {
+      this.turns.shift();
+      this.dropped++;
+    }
     this.turns.push(turn);
     return turn;
   }
@@ -48,6 +53,7 @@ export class VoiceLabCapture {
   exportJson(): string {
     return JSON.stringify({
       version: 1,
+      ...(this.turns.length === 500 && { droppedTurns: this.dropped }),
       // Project each field; never serialize the live record or response metadata.
       turns: this.turns.map((turn) => ({
         mode:

@@ -49,6 +49,7 @@ test("separates voice modes, missing playback, blocked tools and confirmed cance
         { ...base, verdict: "hold", toolsBlocked: true },
         { ...base, verdict: "timeout", cancelled: true },
         { ...base, verdict: "cancelled" },
+        { ...base, verdict: "conflict" },
         {
           ...base,
           mode: "vad",
@@ -61,12 +62,14 @@ test("separates voice modes, missing playback, blocked tools and confirmed cance
     }),
   );
   const { metrics, rates } = r.summary();
-  assert.equal(metrics["voice.parallel.turn"].count, 3);
+  assert.equal(metrics["voice.parallel.turn"].count, 4);
+  assert.equal(metrics["voice.parallel.verdict.conflict"].count, 1);
+  assert.equal(metrics["voice.parallel.verdict.timeout"].count, 1);
   assert.equal(metrics["voice.parallel.first_audio"], undefined);
   assert.equal(metrics["voice.parallel.cancelled"].count, 1);
   assert.equal(metrics["voice.parallel.tools_blocked"].count, 1);
   assert.equal(metrics["voice.vad.first_audio"].p50Ms, 350);
   assert.deepEqual(metrics["voice.vad.interruption"], { count: 1 });
-  assert.equal(rates.parallelGateUnavailable, 0.5);
+  assert.equal(rates.parallelGateUnavailable, 2 / 3);
   assert.ok(!JSON.stringify(metrics).includes("private"));
 });
