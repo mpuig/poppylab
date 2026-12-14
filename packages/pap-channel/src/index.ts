@@ -1,4 +1,4 @@
-export { abortable } from "./cancellation.ts";
+export { abortable, composeAbortSignals } from "./cancellation.ts";
 export { ChannelSession } from "./lifecycle.ts";
 export type {
   ChannelWork,

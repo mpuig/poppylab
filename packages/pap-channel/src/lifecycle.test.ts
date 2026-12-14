@@ -68,6 +68,30 @@ describe("ChannelSession", () => {
     expect(oldSessionLoad.commit("five")).toBeUndefined();
   });
 
+  it("composes parent cancellation without AbortSignal.any and detaches the parent on commit", () => {
+    const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+      throw new Error("AbortSignal.any is unavailable");
+    });
+    try {
+      const channel = new ChannelSession();
+      const parent = new AbortController();
+      const add = vi.spyOn(parent.signal, "addEventListener");
+      const remove = vi.spyOn(parent.signal, "removeEventListener");
+      const replacement = channel.beginReplacement(parent.signal);
+      expect(replacement.isCurrent()).toBe(true);
+      expect(replacement.commit("saved")?.id).toBe("saved");
+      expect(replacement.signal.aborted).toBe(true);
+      expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]?.[1]);
+      parent.abort("parent canceled");
+      const canceled = channel.beginReplacement(parent.signal);
+      expect(canceled.signal.reason).toBe("parent canceled");
+      expect(canceled.commit("other")).toBeUndefined();
+      expect(any).not.toHaveBeenCalled();
+    } finally {
+      any.mockRestore();
+    }
+  });
+
   it("preserves the opening snapshot or blocks mutation until a complete retry", async () => {
     const channel = new ChannelSession();
     const scope = channel.switchConversation("saved", "opening");

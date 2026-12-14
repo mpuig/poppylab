@@ -75,18 +75,31 @@ const sameDecision = (
 const bySlot = <P extends ChannelProposal>(proposals: readonly P[]) =>
   new Map(proposals.map((p) => [slot(p), p]));
 
-type Overlay<P> = { proposal: P; predecessors: Set<string>; observed: boolean };
+type Overlay<P> = {
+  proposal: P;
+  predecessorRevisions: Set<string>;
+  predecessorDecisions: Set<string>;
+  observed: boolean;
+};
 const decision = (p: ChannelProposal) =>
   JSON.stringify([p.revision, p.state, p.expiresAt]);
-const revision = (p: ChannelProposal) => JSON.stringify([p.revision]);
 const precedes = (overlay: Overlay<ChannelProposal>, p: ChannelProposal) =>
-  overlay.predecessors.has(decision(p)) ||
-  overlay.predecessors.has(revision(p));
+  overlay.predecessorDecisions.has(decision(p)) ||
+  overlay.predecessorRevisions.has(p.revision);
+
+const MAX_PREDECESSORS_PER_SLOT = 32;
+function rememberPredecessor(predecessors: Set<string>, value: string) {
+  predecessors.delete(value);
+  predecessors.add(value);
+  if (predecessors.size > MAX_PREDECESSORS_PER_SLOT)
+    predecessors.delete(predecessors.values().next().value!);
+}
 
 /** Keep the transport reducer's ordered view separate from mutation-only proposal updates. */
 export class ProposalReconciler<P extends ChannelProposal> {
   private streamed = new Map<string, P>();
   private overlay = new Map<string, Overlay<P>>();
+  private confirmedPredecessors = new Map<string, Set<string>>();
   private removed = new Set<string>();
   private publication = 0;
 
@@ -99,6 +112,12 @@ export class ProposalReconciler<P extends ChannelProposal> {
   observe(proposals: readonly P[], removed: readonly string[] = []): P[] {
     this.streamed = bySlot(proposals);
     this.removed = new Set(removed);
+    for (const [key, predecessors] of this.confirmedPredecessors) {
+      const seen = this.streamed.get(key);
+      if (!seen || this.removed.has(seen.company.origin))
+        this.confirmedPredecessors.delete(key);
+      else predecessors.delete(seen.revision);
+    }
     for (const [key, update] of this.overlay) {
       const seen = this.streamed.get(key);
       if (
@@ -108,6 +127,18 @@ export class ProposalReconciler<P extends ChannelProposal> {
           : update.observed)
       ) {
         this.overlay.delete(key);
+        // SSE acknowledging the overlay doesn't make old mutation snapshots fresh.
+        if (
+          seen &&
+          !this.removed.has(seen.company.origin) &&
+          seen.revision === update.proposal.revision
+        ) {
+          const predecessors =
+            this.confirmedPredecessors.get(key) ?? new Set<string>();
+          for (const previous of update.predecessorRevisions)
+            rememberPredecessor(predecessors, previous);
+          this.confirmedPredecessors.set(key, predecessors);
+        }
       } else if (seen) {
         update.observed = true;
       }
@@ -134,6 +165,7 @@ export class ProposalReconciler<P extends ChannelProposal> {
           if (
             sameDecision(p, prior) ||
             sameDecision(p, seen) ||
+            this.confirmedPredecessors.get(key)?.has(p.revision) ||
             (overlay && precedes(overlay, p))
           )
             continue;
@@ -149,18 +181,18 @@ export class ProposalReconciler<P extends ChannelProposal> {
             )
           )
             continue;
-          const predecessors = new Set(overlay?.predecessors);
+          const predecessorRevisions = new Set(overlay?.predecessorRevisions);
+          const predecessorDecisions = new Set(overlay?.predecessorDecisions);
           for (const previous of [prior, seen]) {
             if (!previous) continue;
-            predecessors.add(
-              previous.revision === p.revision
-                ? decision(previous)
-                : revision(previous),
-            );
+            if (previous.revision === p.revision)
+              rememberPredecessor(predecessorDecisions, decision(previous));
+            else rememberPredecessor(predecessorRevisions, previous.revision);
           }
           this.overlay.set(key, {
             proposal: p,
-            predecessors,
+            predecessorDecisions,
+            predecessorRevisions,
             observed: seen !== undefined,
           });
         }

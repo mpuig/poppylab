@@ -1,0 +1,66 @@
+import { expect, test } from "./fixtures.ts";
+
+test("continues a read once after observing completion of a restored Company login", async ({
+  page,
+}) => {
+  const id = "conversation_0001";
+  const origin = "https://bank.example";
+  await page.clock.install();
+  const until = await page.evaluate(() => Date.now() + 60_000);
+  let completed = false;
+  let pendingReads = 0;
+  let completedReads = 0;
+  const chat: unknown[] = [];
+  await page.route(`**/api/account?conversation=${id}`, async (route) => {
+    if (completed) completedReads++;
+    else pendingReads++;
+    await route.fulfill({
+      json: {
+        conversation: id,
+        connections: [
+          {
+            origin,
+            name: "Bank",
+            signedIn: true,
+            consentVersion: completed ? 4 : 3,
+            ...(completed ? {} : { authPending: true, signInExpiresAt: until }),
+          },
+        ],
+        history: [
+          {
+            role: "assistant",
+            content: completed
+              ? "Ready to continue."
+              : "Waiting for Company consent.",
+            ...(completed
+              ? {
+                  goOn: { auto: true, until },
+                  choices: [{ label: "Go on", answer: { resume: origin } }],
+                }
+              : {}),
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/chat", async (route) => {
+    chat.push(route.request().postDataJSON().answer);
+    await route.fulfill({
+      headers: { "X-Poppy-Conversation": id },
+      json: { mode: "own", text: "Your read is complete." },
+    });
+  });
+  await page.goto(`/playground/${id}`);
+  await expect(page.getByText("Waiting for Company consent.")).toBeVisible();
+  // See an actual consent poll while the saved login is still pending.
+  await expect.poll(() => pendingReads).toBeGreaterThan(1);
+  expect(chat).toEqual([]);
+  completed = true;
+  await expect(page.getByText("Your read is complete.")).toBeVisible();
+  expect(completedReads).toBeGreaterThan(0);
+  // Cross several poll intervals; the same server offer remains available.
+  const afterCompletion = completedReads;
+  await page.clock.runFor(8000);
+  expect(completedReads).toBe(afterCompletion);
+  expect(chat).toEqual([{ resume: origin }]);
+});

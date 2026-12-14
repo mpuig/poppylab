@@ -99,6 +99,39 @@ describe("ProposalReconciler", () => {
     expect(channel.beginMutation().publish([old])).toEqual([next]);
   });
 
+  it("keeps blocking on the SSE-confirmed revision when a later mutation returns its predecessor", () => {
+    const channel = new ProposalReconciler<ChannelProposal>();
+    const other = proposal(old.revision, old.state, two);
+    const pendingOther = { ...other, state: "proposed" };
+    channel.observe([old, pendingOther]);
+    channel.beginMutation().publish([next]);
+    channel.observe([next, pendingOther]);
+    expect(channel.beginMutation().publish([old, other])).toEqual([
+      next,
+      other,
+    ]);
+    expect(hasPendingProposal(true, channel.proposals, 0)).toBe(true);
+    expect(channel.beginMutation().publish([later, other])).toEqual([
+      later,
+      other,
+    ]);
+    expect(channel.observe([later])).toEqual([later]);
+    expect(channel.beginMutation().publish([old])).toEqual([later]);
+    expect(channel.observe([old])).toEqual([old]); // Ordered SSE is authoritative.
+  });
+
+  it("remembers an acknowledged revision even if SSE already advanced its decision, until the slot is removed", () => {
+    const channel = new ProposalReconciler<ChannelProposal>();
+    channel.observe([old]);
+    channel.beginMutation().publish([next]);
+    const declined = { ...next, state: "declined" };
+    expect(channel.observe([declined])).toEqual([declined]);
+    expect(channel.beginMutation().publish([old])).toEqual([declined]);
+    channel.observe([], [one]);
+    channel.observe([]);
+    expect(channel.beginMutation().publish([old])).toEqual([old]);
+  });
+
   it("does not accept proposals from a mutation after removal, even if the stream never saw them", () => {
     const channel = new ProposalReconciler<ChannelProposal>();
     const mutation = channel.beginMutation();
