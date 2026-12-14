@@ -191,9 +191,9 @@ The same Next.js app runs with `next dev`/`next start` on Node and on Cloudflare
 
 ### Conversation storage and conflicts
 
-Node snapshot and restore apply the same archive transition as a live read when an active run expires. Read-only evidence survives until the original retention deadline, without credentials or replayable requests. The snapshot also persists the `operation-authority:` rows described in [operation policy](operation-policy.md). An older writer that drops those rows cannot safely share this store.
+Node snapshot and restore apply the same archive transition as a live read when an active run expires, including the hidden payload of either side of an interrupted transfer. Retirement proofs contain no run payload. Read-only evidence survives until the original retention deadline, without credentials or replayable requests. The snapshot also persists the `operation-authority:` rows described in [operation policy](operation-policy.md). An older writer that drops those rows cannot safely share this store.
 
-A read that exhausts its conflict retries returns `409 conversation_read_conflict`. Retry the read, not the operation. Only authoritative absence warrants retiring a missing conversation. Targeted API v1 account actions must not fall back to a new conversation if the named one disappears between lookup and lock acquisition.
+A read that exhausts its conflict retries returns `409 conversation_read_conflict`. Conversation and inbox lists also reject incomplete sweeps instead of returning apparently empty results. Retry the read, not the operation. Only authoritative absence warrants retiring a missing conversation. Targeted API v1 account actions must not fall back to a new conversation if the named one disappears between lookup and lock acquisition.
 
 The [run size limits](../packages/pap-agent/src/run-size.ts) apply to UTF-8 JSON before sealing. They leave space for encryption and base64 encoding in a Worker's 2 MB row.
 
@@ -206,7 +206,7 @@ The [run size limits](../packages/pap-agent/src/run-size.ts) apply to UTF-8 JSON
 
 A start or transfer reserves capacity for 60 seconds. The backend checks the reservation row's version and deadline atomically with the guarded write in the same bucket. Custom storage adapters must enforce the optional `put` guard at commit time; a separate read followed by an unconditional write is insufficient.
 
-The same guard protects automatic approvals. The checkpoint compares the standing-instruction row's version as well as the run's version, and checks the deadline. Preserve a deleted instruction as a versioned `null` value. A physical delete followed by reinsertion can reuse a version and authorize stale work. Upgrade all writers before relying on this guarantee.
+The same guard protects automatic approvals. The checkpoint compares the standing-instruction row's version, the version in `guard.authority` when supplied, and the run's version, and checks the deadline. Preserve a deleted instruction as a versioned `null` value. A physical delete followed by reinsertion can reuse a version and authorize stale work. Upgrade all writers before relying on this guarantee.
 
 A visitor-to-account transfer freezes the source, stages a hidden copy, retires the source and only then publishes the destination. These are separate writes, not a transaction across two Durable Objects. An interruption can temporarily hide the conversation. A retry or eligible access can finish recovery using the recorded transfer ticket and destination. Staged copies are not ordinary conversations and cannot be used to send requests.
 
