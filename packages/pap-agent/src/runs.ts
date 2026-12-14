@@ -12,6 +12,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { randomId } from "@poppy-lab/pap-client";
 import {
+  approvalCheckpointConnection,
+  keepApprovalEvidence,
+} from "./approval-checkpoint";
+import {
   companyName,
   connectionAt,
   connectionForState,
@@ -19,7 +23,11 @@ import {
   originOf,
 } from "./connections";
 import { needsReconciliation } from "./operation-policy";
-import { normalizeOperations } from "./operation-store";
+import {
+  normalizeOperations,
+  operationAccounts,
+  storedOperation,
+} from "./operation-store";
 import {
   memoryBackend,
   storage as backend,
@@ -30,7 +38,7 @@ import { planOperationMerge } from "./run-operation-merge";
 import { DEMO_KEY, kept, readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
 import { activeAgentRuntime } from "./runtime-snapshot";
-import type { Connection, Run } from "./runtime";
+import type { Connection, Operation, Run } from "./runtime";
 
 export {
   configureBackend,
@@ -518,6 +526,80 @@ export async function releaseRun(visitor: string, held: Held) {
   if (ownsLock) await unlockStored(visitor, held);
   console.error("run_lock_not_merged", held.id.slice(0, 6), reason);
   return false;
+}
+
+/** Checkpoint an approval before dispatch, without releasing the run's lease. */
+export async function checkpointApproval(
+  visitor: string,
+  held: Held,
+  connection: Connection,
+  evidence: Operation<"uncertain">,
+  onStored: () => void,
+) {
+  const b = backend();
+  const key = `run:${held.id}`;
+  try {
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
+      const current = await b.get(visitor, key);
+      const stored = readRun(current?.value);
+      if (!current || !stored || stored.lockId !== held.lockId)
+        throw new RunNotSaved("conflict");
+      const epoch = runEpoch(visitor, stored);
+      const target = approvalCheckpointConnection(
+        stored,
+        held.run,
+        held.baseline,
+        connection,
+        evidence,
+      );
+      if (!target || epoch !== (await demoEpoch(b, visitor)) || !locked(stored))
+        throw new RunNotSaved("conflict");
+      const accounts = operationAccounts(connection, evidence.operation_id);
+      keepApprovalEvidence(target, evidence, accounts);
+      if (bytesOf(stored) > RUN_LIMITS.bytes)
+        throw new RunNotSaved("too_large");
+      if (!locked(stored)) throw new RunNotSaved("conflict");
+      if (!(await b.put(visitor, key, stored, current.version))) continue;
+      onStored();
+      const savedEntry = await b.get(visitor, key);
+      const saved = readRun(savedEntry?.value);
+      const origin = originOf(connection);
+      const savedAt = saved && connectionAt(saved, origin);
+      const persisted =
+        savedAt && storedOperation(savedAt, evidence.operation_id);
+      if (
+        !savedEntry ||
+        !saved ||
+        !savedAt ||
+        !needsReconciliation(persisted) ||
+        saved.lockId !== held.lockId ||
+        epoch !== (await demoEpoch(b, visitor)) ||
+        !locked(saved) ||
+        (savedEntry.version !== current.version + 1 &&
+          !approvalCheckpointConnection(
+            saved,
+            held.run,
+            stored,
+            connection,
+            evidence,
+          ))
+      )
+        throw new RunNotSaved("conflict");
+      // Advance past our own CAS only: a concurrent operation merge still
+      // has to be folded into the final save, not overwritten by it.
+      if (current.version === held.version) held.version = current.version + 1;
+      const base = connectionAt(held.baseline, origin)!;
+      keepApprovalEvidence(
+        base,
+        persisted,
+        operationAccounts(savedAt, evidence.operation_id),
+      );
+      return;
+    }
+    throw new RunNotSaved("conflict");
+  } catch (error) {
+    throw error instanceof RunNotSaved ? error : new RunNotSaved("failed");
+  }
 }
 
 /** Saves a run before reporting success; operation reconciliation alone isn't a save. */

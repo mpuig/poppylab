@@ -1,3 +1,4 @@
+import type { ApprovalDispatch } from "./account-request";
 import { accountUnavailableNotice } from "./account-recovery";
 import type { Addressed } from "./addressed";
 import type { ProposalRef } from "./approval-question";
@@ -119,6 +120,7 @@ export const VOICE_STYLE_NOTE = [
 export type HeldTurn = {
   scope: TurnScope;
   conversation: Run;
+  approval?: ApprovalDispatch;
   /** The conversation's ID, once the turn holds it. */
   id?: string;
   catalog: readonly CatalogCompany[];

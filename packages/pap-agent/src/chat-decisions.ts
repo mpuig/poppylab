@@ -519,6 +519,7 @@ export async function decide(
       ...(typed ? { input: "typed" } : {}),
     },
     caller,
+    turn.approval,
   );
   const result = (answer.body ?? {}) as {
     operation?: ShownOperation;

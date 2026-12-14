@@ -97,7 +97,7 @@ export function mergeClosedRevisions(
   rememberClosedRevisions(current, recorded.closedRevisions);
 }
 
-const revisionUnavailable = (
+export const revisionUnavailable = (
   connection: Operations,
   id: string,
   revision: string,

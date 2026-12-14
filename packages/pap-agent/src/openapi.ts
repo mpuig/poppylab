@@ -7,6 +7,7 @@
  * `api-http.ts`, and the tests hold every route and real answer to it.
  */
 import { z, type ZodType } from "zod";
+import { OPERATION_STATES } from "./run-types";
 import { MAX_LABEL_LENGTH, MAX_LABELS } from "./term-labels";
 import {
   accountOperations,
@@ -21,6 +22,12 @@ import {
 } from "./api-contract/index.ts";
 
 type Schema = Record<string, unknown>;
+const operationStateOnError = {
+  type: "string",
+  enum: OPERATION_STATES,
+  description:
+    "Optional status of an approval already dispatched. After a save failure, this is the observed outcome, not a guarantee it was saved. Reload to check; an uncertain approval must be retried as the same approval or settled, not replaced.",
+};
 type DescriptionOverlay = {
   description?: string;
   properties?: Record<string, string | DescriptionOverlay>;
@@ -552,15 +559,7 @@ function buildSchemas(): Record<string, Schema> {
         },
         state: {
           type: "string",
-          enum: [
-            "proposed",
-            "succeeded",
-            "declined",
-            "refused",
-            "expired",
-            "superseded",
-            "uncertain",
-          ],
+          enum: OPERATION_STATES,
           description: "Current lifecycle state of the operation.",
         },
         expiresAt: str(
@@ -755,6 +754,7 @@ function buildSchemas(): Record<string, Schema> {
             status: int("The HTTP status the JSON answer would have had."),
             code: str("Machine-readable error code, when there is one."),
             error: str("User-facing explanation that can be shown as is."),
+            operationState: operationStateOnError,
           },
           ["type", "status", "error"],
           "The turn failed after its first sentence: drop the sentences shown and show `error`.",
@@ -894,6 +894,7 @@ function buildSchemas(): Record<string, Schema> {
           "Stable machine-readable error code for programmatic handling.",
         ),
         error: str("Plain-language error message safe to show to the user."),
+        operationState: operationStateOnError,
       },
       ["error"],
       "Standard error envelope returned on 4xx and 5xx responses.",
@@ -1471,6 +1472,21 @@ export function openApiDocument() {
             "410": {
               description:
                 "The conversation has ended (`conversation_ended`), or the proposal's terms ran out before it was approved (`proposal_expired`): nothing was sent. Ask for the change again to get fresh terms.",
+              ...json(ref("Error")),
+            },
+            "429": {
+              ...accountErrors["429"],
+              description:
+                "Rate limited. If `operationState` is `uncertain`, the approval may already have been performed. Wait for `Retry-After`, then retry the same approval or settle it.",
+            },
+            "503": {
+              description:
+                "Conversation storage unavailable (`conversation_not_saved`). If present, `operationState` is the observed outcome of a dispatched approval; reload before any further decision.",
+              ...json(ref("Error")),
+            },
+            "507": {
+              description:
+                "Conversation storage size limit exceeded (`conversation_too_large`). If present, `operationState` is the observed outcome of a dispatched approval; reload before any further decision.",
               ...json(ref("Error")),
             },
             "502": {

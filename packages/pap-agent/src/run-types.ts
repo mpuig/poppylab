@@ -15,14 +15,18 @@ import type { TranscriptEntry } from "./transcript";
  * `declined`: by the User, locally. `refused`: the Company declined it.
  * `superseded`: the Company answered its approval with another operation.
  */
-export type OperationState =
-  | "proposed"
-  | "succeeded"
-  | "declined"
-  | "refused"
-  | "expired"
-  | "superseded"
-  | "uncertain";
+export const OPERATION_STATES = [
+  "proposed",
+  "succeeded",
+  "declined",
+  "refused",
+  "expired",
+  "superseded",
+  "uncertain",
+] as const;
+export type OperationState = (typeof OPERATION_STATES)[number];
+export const isOperationState = (value: unknown): value is OperationState =>
+  OPERATION_STATES.some((state) => state === value);
 
 /**
  * An Operations v3 operation (§3) plus this playground's local state. The

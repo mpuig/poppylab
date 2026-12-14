@@ -36,6 +36,7 @@ import {
   releaseRun,
   saveRun,
 } from "./runs";
+import { isOperationState } from "./run-types";
 import type { Operation, Run } from "./runtime";
 import { summaryView } from "./session-memory";
 import { shownOperationStatus, type ShownOperation } from "./shown-operation";
@@ -50,7 +51,13 @@ import { PapDiscoveryError } from "@poppy-lab/pap-core";
 export type { Answer, Choice, CompanyRef, PendingItem };
 
 /** What went wrong, in words a channel can show the User as they are. */
-export type ApiError = { status: number; code?: string; error: string };
+export type ApiError = {
+  status: number;
+  code?: string;
+  error: string;
+  operationState?: Operation["state"];
+  retryAfter?: string;
+};
 export type Result<T> = { ok: true; value: T } | ({ ok: false } & ApiError);
 
 /** One of the conversation's Companies, and where the User stands there. */
@@ -423,10 +430,19 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
 }
 
 const failure = (reply: Reply): { ok: false } & ApiError => {
-  const body = (reply.body ?? {}) as { code?: unknown; error?: unknown };
+  const body = (reply.body ?? {}) as {
+    code?: unknown;
+    error?: unknown;
+    operationState?: unknown;
+  };
+  const retryAfter = reply.headers["Retry-After"];
   return {
     ok: false,
     status: reply.status,
+    ...(isOperationState(body.operationState)
+      ? { operationState: body.operationState }
+      : {}),
+    ...(retryAfter ? { retryAfter } : {}),
     ...(typeof body.code === "string" ? { code: body.code } : {}),
     error:
       typeof body.error === "string"
