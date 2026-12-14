@@ -33,7 +33,12 @@ export class PoppyVisitor extends DurableObject {
     value: unknown,
     expected: number | null,
     expires?: number,
-    guard?: { key: string; version: number | null; before?: number },
+    guard?: {
+      key: string;
+      version: number | null;
+      before?: number;
+      authority?: { key: string; version: number };
+    },
   ) {
     if (guard) {
       return this.ctx.storage.transaction(async (txn) => {
@@ -41,7 +46,10 @@ export class PoppyVisitor extends DurableObject {
         const fence = await txn.get<Versioned>(`e:${guard.key}`);
         if (
           (current?.version ?? null) !== expected ||
-          (fence?.version ?? null) !== guard.version
+          (fence?.version ?? null) !== guard.version ||
+          (guard.authority &&
+            (await txn.get<Versioned>(`e:${guard.authority.key}`))?.version !==
+              guard.authority.version)
         )
           return false;
         const alarm = await txn.getAlarm();

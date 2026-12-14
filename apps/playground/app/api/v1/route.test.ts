@@ -1197,47 +1197,50 @@ describe("a conversation stored before the core was a package", () => {
         ...body,
       });
 
-    it("exposes a failed pre-dispatch checkpoint and leaves the exact proposal available for a manual decision", async () => {
-      const p = await transfer();
-      const store = storage();
-      const put = store.put;
-      const send = vi.fn();
-      papMocks.protocolRequest = send;
-      store.put = async (...args) => {
-        const [, key, value] = args;
-        if (
-          key === `run:${two.id}` &&
-          (value as Run).connections[1]?.operations?.[p.id]?.state ===
-            "uncertain"
-        ) {
+    it.each(["approve", "decline"] as const)(
+      "proves no dispatch after a failed %s write and leaves the proposal available",
+      async (decision) => {
+        const p = await transfer();
+        const store = storage();
+        const put = store.put;
+        const send = vi.fn();
+        papMocks.protocolRequest = send;
+        store.put = async (...args) => {
+          const [, key, value] = args;
+          if (
+            key === `run:${two.id}` &&
+            (value as Run).connections[1]?.operations?.[p.id]?.state ===
+              (decision === "approve" ? "uncertain" : "declined")
+          ) {
+            store.put = put;
+            throw new Error("Checkpoint unavailable");
+          }
+          return put(...args);
+        };
+        try {
+          const failed = await decide(p, { decision });
+          expect(failed.status).toBe(503);
+          fits("decideProposal", failed);
+          expect(failed.data).toMatchObject({
+            code: "conversation_not_saved",
+            dispatchState: "not_dispatched",
+          });
+          expect(failed.data).not.toHaveProperty("operationState");
+          const fresh = await call("GET", `/conversations/${two.id}`);
+          expect(fresh.data.proposals).toContainEqual(
+            expect.objectContaining({
+              id: p.id,
+              revision: p.revision,
+              state: "proposed",
+            }),
+          );
+          expect((await decide(p, { decision: "decline" })).status).toBe(200);
+          expect(send).not.toHaveBeenCalled();
+        } finally {
           store.put = put;
-          throw new Error("Checkpoint unavailable");
         }
-        return put(...args);
-      };
-      try {
-        const failed = await decide(p, { decision: "approve" });
-        expect(failed.status).toBe(503);
-        fits("decideProposal", failed);
-        expect(failed.data).toMatchObject({
-          code: "conversation_not_saved",
-          dispatchState: "not_dispatched",
-        });
-        expect(failed.data).not.toHaveProperty("operationState");
-        const fresh = await call("GET", `/conversations/${two.id}`);
-        expect(fresh.data.proposals).toContainEqual(
-          expect.objectContaining({
-            id: p.id,
-            revision: p.revision,
-            state: "proposed",
-          }),
-        );
-        expect((await decide(p, { decision: "decline" })).status).toBe(200);
-        expect(send).not.toHaveBeenCalled();
-      } finally {
-        store.put = put;
-      }
-    });
+      },
+    );
 
     it("says a decided proposal's outcome is known, and never to ask again", async () => {
       const p = await transfer();

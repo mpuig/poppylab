@@ -197,6 +197,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conversation is busy with another request, a consistent read could not be obtained (`conversation_read_conflict`; retry the read, not a mutation), or the Company cannot be added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -681,7 +691,7 @@
             }
           },
           "409": {
-            "description": "Another request holds the conversation; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
+            "description": "Another request holds the conversation; the account-wide approval fence prevented a new decision (`approval_unsettled`): no new request was sent, check the original conversation and do not ask for a new approval; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
             "content": {
               "application/json": {
                 "schema": {

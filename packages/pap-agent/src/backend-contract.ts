@@ -124,6 +124,31 @@ export function backendContract(
       });
     });
 
+    it("checks operation authority in the same CAS as instruction and run", async () => {
+      const { backend } = await open();
+      const guard = {
+        key: "instruction:bank",
+        version: 1,
+        authority: { key: "operation-authority:bank", version: 1 },
+      };
+      await backend.put(visitor, guard.key, "instruction", null);
+      expect(
+        await backend.put(visitor, "run:a", "missing", null, undefined, guard),
+      ).toBe(false);
+      await backend.put(visitor, guard.authority.key, "reserved", null);
+      expect(
+        await backend.put(visitor, "run:a", "first", null, undefined, guard),
+      ).toBe(true);
+      await backend.put(visitor, guard.authority.key, "closed", 1);
+      expect(
+        await backend.put(visitor, "run:a", "stale", 1, undefined, guard),
+      ).toBe(false);
+      expect(await backend.get(visitor, "run:a")).toEqual({
+        version: 1,
+        value: "first",
+      });
+    });
+
     it("lists by prefix, and forgets what was removed", async () => {
       const { backend } = await open();
       await backend.put(visitor, "run:a", 1, null);

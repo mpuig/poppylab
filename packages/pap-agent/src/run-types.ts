@@ -87,6 +87,8 @@ export type Operation<State extends OperationState = OperationState> = {
   userSaid?: { outcome: "done" | "not_done"; at: number };
   /** Identifies a settled send without keeping an approval that could be retried. */
   settledApprovalReference?: string;
+  /** Private fence for this checkpoint, never part of the wire approval. */
+  authorityClaim?: string;
   /**
    * The Company's own names for its terms' fields, from its description
    * of the endpoint that answered with the operation (`term-labels.ts`).

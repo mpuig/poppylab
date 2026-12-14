@@ -6,8 +6,8 @@
  * a conversation's words come from `/api/account?conversation=`.
  */
 import { serving } from "./deployment";
-import { listConversations, resetDemo } from "./runs";
-import { overBudget } from "./limits";
+import { ConversationReadConflict, listConversations, resetDemo } from "./runs";
+import { overBudget, conversationReadConflictReply } from "./limits";
 import {
   clearStandingInstructions,
   importStandingInstructions,
@@ -31,10 +31,16 @@ const disabled = () =>
 export async function conversationList(cookies: CookieStore) {
   if (!serving()) return disabled();
   const visitor = await browserUser(cookies);
-  return Response.json(
-    { conversations: visitor ? await listConversations(visitor) : [] },
-    { headers },
-  );
+  try {
+    return Response.json(
+      { conversations: visitor ? await listConversations(visitor) : [] },
+      { headers },
+    );
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return toResponse(conversationReadConflictReply());
+    throw error;
+  }
 }
 
 /**

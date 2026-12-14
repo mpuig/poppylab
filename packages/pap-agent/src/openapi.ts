@@ -1325,6 +1325,7 @@ export function openApiDocument() {
                 }),
               ),
             },
+            "409": errors["409"],
             "403": {
               description: "The agent is disabled on this deployment.",
               ...json(ref("Error")),
@@ -1482,7 +1483,7 @@ export function openApiDocument() {
             },
             "409": {
               description:
-                "Another request holds the conversation; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
+                "Another request holds the conversation; the account-wide approval fence prevented a new decision (`approval_unsettled`): no new request was sent, check the original conversation and do not ask for a new approval; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
               ...json(ref("Error")),
             },
             "410": {

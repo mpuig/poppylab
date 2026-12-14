@@ -3,6 +3,7 @@ import { accountAction, readAccount } from "./account";
 import {
   decideProposal,
   getConversation,
+  listPending,
   getStandingInstructions,
   putStandingInstruction,
   sendMessage,
@@ -13,6 +14,7 @@ import {
   configureBackend,
   createRun,
   memoryBackend,
+  listConversations,
   readConversation,
   releaseRun,
 } from "./runs";
@@ -81,6 +83,16 @@ const approval = {
   decision: "approve",
   revision: "r1",
 } as const;
+
+it("does not turn an incomplete sweep into an empty inbox or conversation list", async () => {
+  const { key } = await seed();
+  contend(key, 8);
+  await expect(listConversations(visitor)).rejects.toMatchObject({
+    name: "ConversationReadConflict",
+  });
+  expect(await listPending(caller)).toMatchObject({ ok: false, ...conflict });
+  expect(await listConversations(visitor)).toHaveLength(1);
+});
 
 it("re-reads the latest row after one lost version check", async () => {
   const { id, key } = await seed();

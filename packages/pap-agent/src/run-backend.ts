@@ -9,7 +9,12 @@ export const OPERATION_AUTHORITY_PREFIX = "operation-authority:";
 
 export type Versioned<T = unknown> = { value: T; version: number };
 /** An additional same-bucket CAS condition, checked at the write, not at the caller. */
-export type PutGuard = { key: string; version: number | null; before?: number };
+export type PutGuard = {
+  key: string;
+  version: number | null;
+  before?: number;
+  authority?: { key: string; version: number };
+};
 /**
  * Where the conversations and everything beside them are kept, in buckets
  * (a visitor, an account) of keyed values. Every store keeps the same
@@ -223,7 +228,10 @@ export function memoryBackend(
       if (
         guard &&
         ((guard.before !== undefined && now >= guard.before) ||
-          (live(visitor, guard.key, now)?.version ?? null) !== guard.version)
+          (live(visitor, guard.key, now)?.version ?? null) !== guard.version ||
+          (guard.authority &&
+            live(visitor, guard.authority.key, now)?.version !==
+              guard.authority.version))
       )
         return false;
       if (expires !== undefined && expires <= now) {
@@ -356,21 +364,7 @@ export function snapshotRows(
       )
         rows.push([bucket, key, entry.value]);
       if (!key.startsWith("run:")) continue;
-      const transfer = readRunTransfer(entry.value);
-      if (transfer) {
-        rows.push([
-          bucket,
-          key,
-          transfer.handoff === "retired"
-            ? transfer
-            : {
-                ...transfer,
-                run: withoutTransientState(transfer.run),
-              },
-        ]);
-        continue;
-      }
-      const run = lastingRun(entry.value, now);
+      const run = lastingRow(entry.value, now);
       if (run) rows.push([bucket, key, run]);
     }
   return rows;
@@ -383,6 +377,16 @@ function withoutTransientState(run: NonNullable<ReturnType<typeof readRun>>) {
     ...next,
     connections: run.connections.map((c) => ({ ...c, auth: undefined })),
   };
+}
+
+// Transfer proofs must survive a restart, but hidden payloads have exactly
+// the same privacy deadlines as the visible run on either side of a move.
+function lastingRow(value: unknown, now: number) {
+  const transfer = readRunTransfer(value);
+  if (!transfer) return lastingRun(value, now);
+  if (transfer.handoff === "retired") return transfer;
+  const run = lastingRun(transfer.run, now);
+  return run && { ...transfer, run };
 }
 
 function lastingRun(value: unknown, now: number) {
@@ -429,16 +433,11 @@ export function restoredRows(rows: Row[], now = Date.now()) {
         restored.push([bucket, key, value]);
       continue;
     }
-    // Keep both the hidden payload and the retirement proof through a restart.
-    if (key.startsWith("run:") && readRunTransfer(value)) {
-      restored.push([bucket, key, value]);
-      continue;
-    }
     const restore =
       key === DEMO_KEY
         ? value
         : key.startsWith("run:")
-          ? lastingRun(value, now)
+          ? lastingRow(value, now)
           : undefined;
     if (restore) restored.push([bucket, key, restore]);
   }

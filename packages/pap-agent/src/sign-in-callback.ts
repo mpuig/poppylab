@@ -18,7 +18,13 @@ import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
 import { keepTokenFields, tokenResponse } from "./token-response";
 import { serving } from "./deployment";
-import { acquireRun, saveRun, runForState, storedConversations } from "./runs";
+import {
+  acquireRun,
+  saveRun,
+  runForState,
+  storedConversations,
+  ConversationReadConflict,
+} from "./runs";
 import type { Run } from "./run-types";
 import { browserCaller, type CookieStore } from "./web";
 import {
@@ -132,7 +138,13 @@ async function instructionAfterSignIn(
   // the token is refused there and the Session stays the earlier
   // account's; at any other Company nothing is sent and the rule is off.
   if (stored.companyAccount && enforces) {
-    const signedIn = (await storedConversations(visitor))
+    const signedIn = (
+      await storedConversations(visitor).catch((error) => {
+        // If a consistent scan is unavailable, do not infer account continuity.
+        if (error instanceof ConversationReadConflict) return [];
+        throw error;
+      })
+    )
       .filter((other) => other.id !== id)
       .flatMap((other) => other.run.connections)
       .filter(

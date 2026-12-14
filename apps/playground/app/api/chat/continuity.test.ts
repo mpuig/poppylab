@@ -85,7 +85,11 @@ import {
   readingAnswer,
   readingSent,
 } from "@poppy-lab/pap-agent/testing";
-import { seedRun } from "@poppy-lab/pap-agent/runs";
+import {
+  configureBackend,
+  memoryBackend,
+  seedRun,
+} from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
 
@@ -268,6 +272,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 beforeEach(() => {
+  // Each test reuses the same account and order identifiers.
+  configureBackend(memoryBackend({ seeds: true }));
   read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url, init) => {

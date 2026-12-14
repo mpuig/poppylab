@@ -8,13 +8,14 @@ import { readRunTransfer } from "./run-transfer-record";
 import type { Connection, Operation } from "./run-types";
 
 export const MAX_ACCOUNT_OPERATION_AUTHORITY = 512;
-const MAX_PENDING_PER_OPERATION = 8;
+type Claim = { claim: string; manual: boolean };
 // Normally at most 20 run rows. Do not truncate a scan and miss older evidence.
 const MAX_LEGACY_ROWS = 64;
 
-// Digests only. true means no new automatic approval, at any revision.
-// Otherwise the entry lists attempts whose nonperformance is not yet known.
-type Authority = { [action: string]: true | string[] };
+// Digests only. true allows a manual decision; done blocks all first sends.
+// A Claim excludes new sends until reconciled. Legacy arrays are unresolved
+// claims with no provable owner, so we cannot remove one for a new send.
+type Authority = { [action: string]: true | string[] | Claim | "done" };
 type Row = Authority | "saturated";
 
 type Attempt = {
@@ -23,6 +24,7 @@ type Attempt = {
   action: string;
   account: string;
   claim: string;
+  retry: boolean;
 };
 const actionKey = (account: string, id: string) =>
   fingerprint(JSON.stringify([account, id]));
@@ -34,8 +36,8 @@ export function accountOperationAttempt(
   runId: string,
   retry: boolean,
 ): Attempt | undefined {
-  const account = connection.companyAccount;
-  if (!account || !connection.accountToken || !op.approval) return undefined;
+  const account = op.account ?? connection.companyAccount;
+  if (!account || !op.approval) return undefined;
   return {
     user,
     key: `${OPERATION_AUTHORITY_PREFIX}${originOf(connection)}`,
@@ -43,9 +45,15 @@ export function accountOperationAttempt(
     account,
     // A new decision can reuse its approval reference after known
     // nonperformance. Its fence may not be released by the old save.
-    claim: fingerprint(
-      JSON.stringify(retry ? [runId, op.approval.reference] : [opaqueId()]),
-    ),
+    retry,
+    claim:
+      retry && op.authorityClaim
+        ? op.authorityClaim
+        : fingerprint(
+            JSON.stringify(
+              retry ? [runId, op.approval.reference] : [opaqueId()],
+            ),
+          ),
   };
 }
 
@@ -69,7 +77,7 @@ async function update<Result>(
 }
 
 /** Read the evidence that survived from before account-wide tracking. */
-export async function legacyAutomaticApprovalBlock(
+export async function priorApprovalBlock(
   user: string,
   connection: Connection,
   id: string,
@@ -77,7 +85,7 @@ export async function legacyAutomaticApprovalBlock(
   const account = connection.companyAccount;
   const rows = await storage().list(user, "run:");
   if (rows.length > MAX_LEGACY_ROWS) return "unknown";
-  let unknown = false;
+  let closed = false;
   for (const [, row] of rows) {
     const transfer = readRunTransfer(row.value);
     const run = transfer
@@ -85,52 +93,80 @@ export async function legacyAutomaticApprovalBlock(
         ? undefined
         : transfer.run
       : readRun(row.value);
+    if (
+      run?.displacedApprovals?.some(
+        (a) => a.origin === originOf(connection) && a.operation_id === id,
+      )
+    )
+      return "unknown";
     const prior = run && connectionAt(run, originOf(connection));
     if (!prior) continue;
     const op = storedOperation(prior, id);
     if (
       op &&
       (op.account ?? prior.companyAccount) === account &&
-      (op.state === "refused" ||
-        op.agentDeclined ||
-        op.agentSuperseded ||
-        (op.state === "succeeded" && !op.userSaid))
+      (op.state === "uncertain" || op.state === "succeeded")
     )
-      return "closed";
+      return "unknown";
+    if (
+      op &&
+      (op.account ?? prior.companyAccount) === account &&
+      (op.state === "refused" || op.agentDeclined || op.agentSuperseded)
+    )
+      closed = true;
     if (
       prior.companyAccount === account &&
       (prior.operationEvidence?.manual[fingerprint(id)] ||
         retiredAction(prior, id))
     )
-      return "closed";
-    if (
-      op?.state === "uncertain" &&
-      (op.account ?? prior.companyAccount) === account
-    )
-      unknown = true;
+      closed = true;
   }
-  return unknown ? "unknown" : undefined;
+  return closed ? "closed" : undefined;
 }
 
-/** Reserve before the run checkpoint. A human decision is never refused by this index. */
-export function reserveAccountOperation(attempt: Attempt, automatic: boolean) {
+/** All first sends are exclusive. Retry reuses only its durable checkpoint. */
+export function reserveAccountOperation(
+  attempt: Attempt,
+  automatic: boolean,
+  manual: boolean,
+) {
   const { action, claim } = attempt;
-  return update<"blocked" | "reserved" | "existing">(attempt, (row) => {
-    const entry = row === "saturated" ? true : row[action];
-    if (automatic && entry !== undefined) return { result: "blocked" };
-    if (row === "saturated" || entry === true || entry?.includes(claim))
-      return { result: "existing" };
-    if (
-      (entry === undefined &&
-        Object.keys(row).length >= MAX_ACCOUNT_OPERATION_AUTHORITY) ||
-      (entry?.length ?? 0) >= MAX_PENDING_PER_OPERATION
-    )
-      return { next: "saturated", result: automatic ? "blocked" : "existing" };
+  return update<"blocked" | "reserved">(attempt, (row) => {
+    if (row === "saturated") return { result: "blocked" };
+    const entry = row[action];
+    if (entry !== undefined && entry !== true) return { result: "blocked" };
+    if (!entry && Object.keys(row).length >= MAX_ACCOUNT_OPERATION_AUTHORITY)
+      return { result: "blocked" };
+    if (automatic && entry) return { result: "blocked" };
+    if (automatic && manual)
+      return { next: { ...row, [action]: true }, result: "blocked" };
     return {
-      next: { ...row, [action]: [...(entry ?? []), claim] },
+      next: { ...row, [action]: { claim, manual: manual || !!entry } },
       result: "reserved",
     };
   });
+}
+
+/** Fence the exact reservation together with the instruction in the run CAS. */
+export async function accountOperationGuard({
+  user,
+  key,
+  action,
+  claim,
+}: Attempt) {
+  const current = await storage().get(user, key);
+  const row = current?.value as Row | undefined;
+  const entry = row && row !== "saturated" && row[action];
+  if (
+    !current ||
+    !entry ||
+    typeof entry !== "object" ||
+    Array.isArray(entry) ||
+    entry.claim !== claim ||
+    entry.manual
+  )
+    return undefined;
+  return { key, version: current.version };
 }
 
 /** Make an operation manual-only, and fence a replacement ID if supplied. */
@@ -143,21 +179,25 @@ export function closeAutomaticApproval(
     if (row === "saturated") return { result: undefined };
     const replacement =
       replacementId === undefined ? action : actionKey(account, replacementId);
-    if (row[action] === true && row[replacement] === true)
+    const next = { ...row };
+    const entry = row[replacement];
+    if (entry === "done" || Array.isArray(entry)) return { result: undefined };
+    if (typeof entry === "object" && entry.claim !== attempt.claim) {
+      next[replacement] = { ...entry, manual: true };
+    } else next[replacement] = true;
+    // Never discard a pending claim to make room for a replacement.
+    if (Object.keys(next).length > MAX_ACCOUNT_OPERATION_AUTHORITY)
       return { result: undefined };
-    const next = {
-      ...row,
-      [action]: true as const,
-      [replacement]: true as const,
-    };
-    return {
-      next:
-        Object.keys(next).length > MAX_ACCOUNT_OPERATION_AUTHORITY
-          ? "saturated"
-          : next,
-      result: undefined,
-    };
+    return { next, result: undefined };
   });
+}
+
+export function completeAccountOperation(attempt: Attempt) {
+  return update(attempt, (row) =>
+    row === "saturated" || row[attempt.action] === "done"
+      ? { result: undefined }
+      : { next: { ...row, [attempt.action]: "done" }, result: undefined },
+  );
 }
 
 export function releaseAccountOperation(attempt: Attempt) {
@@ -165,11 +205,15 @@ export function releaseAccountOperation(attempt: Attempt) {
   return update(attempt, (row) => {
     if (row === "saturated") return { result: undefined };
     const entry = row[action];
-    if (!Array.isArray(entry) || !entry.includes(claim))
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      Array.isArray(entry) ||
+      entry.claim !== claim
+    )
       return { result: undefined };
     const next = { ...row };
-    const remaining = entry.filter((id) => id !== claim);
-    if (remaining.length) next[action] = remaining;
+    if (entry.manual) next[action] = true;
     else delete next[action];
     return { next, result: undefined };
   });

@@ -124,6 +124,52 @@ it.each(["live archive", "restart", "unrelated write then restart"])(
   },
 );
 
+it.each(["incoming", "outgoing"])(
+  "applies normal retention to a stranded %s payload",
+  async (handoff) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
+    const file = snapshot();
+    const live = nodeBackend(file);
+    configureBackend(live);
+    const held = await createRun(visitor, company);
+    held.run.title = "Private title";
+    held.run.connections[0]!.accountToken = "secret-token";
+    const key = `run:${held.id}`;
+    const current = (await live.get(visitor, key))!;
+    await live.put(
+      visitor,
+      key,
+      {
+        handoff,
+        peer: "other",
+        run: held.run,
+        place: {
+          id: held.id,
+          ticket: "ticket",
+          until: now + 60000,
+          active: true,
+        },
+      },
+      current.version,
+    );
+    expect(JSON.stringify(file.value)).toContain("secret-token");
+    vi.setSystemTime(now + activeMs + 1);
+    const restored = nodeBackend(snapshot(file.value));
+    for (const rows of [snapshotRows(live.data), snapshotRows(restored.data)]) {
+      expect(JSON.stringify(rows)).not.toContain("secret-token");
+      expect(JSON.stringify(rows)).toContain("Private title");
+    }
+    vi.setSystemTime(now + keepMs + activeMs + 1);
+    expect(
+      await nodeBackend(snapshot(file.value)).get(visitor, key),
+    ).toBeUndefined();
+    expect(JSON.stringify(snapshotRows(live.data))).not.toContain(
+      "Private title",
+    );
+  },
+);
+
 it("drops empty expired conversations, but preserves words through a restart", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const file = snapshot();

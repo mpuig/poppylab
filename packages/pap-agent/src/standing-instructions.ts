@@ -41,8 +41,14 @@ const named = (key: string) => fieldLabel(key).toLowerCase();
  */
 function amounts(
   terms: Record<string, unknown>,
-): { label: string; cents: number; balance?: true }[] | { why: string } {
-  const found: { label: string; cents: number; balance?: true }[] = [];
+):
+  | { label: string; cents: number; balance?: "debit" | "credit" }[]
+  | { why: string } {
+  const found: {
+    label: string;
+    cents: number;
+    balance?: "debit" | "credit";
+  }[] = [];
   let visited = 0,
     why = "";
   const fail = (reason: string) => {
@@ -95,7 +101,7 @@ function amounts(
         found.push({
           label: `the change to the ${named(side.name)}`,
           cents: Math.abs(after - before),
-          balance: true,
+          balance: after < before ? "debit" : "credit",
         });
     }
     return true;
@@ -165,6 +171,14 @@ function check(
   // a transfer each describe that same movement, not two smaller amounts.
   if (all.some((amount) => amount.balance && amount.cents !== cents))
     return { why: "a balance change does not match the amount to pay or move" };
+  const legs = all.filter((amount) => amount.balance);
+  if (
+    legs.length > 2 ||
+    (legs.length === 2 && legs[0]!.balance === legs[1]!.balance)
+  )
+    return {
+      why: "the balance changes do not describe a single payment or transfer",
+    };
   if (summaryDisagreements(op).length)
     return {
       why: "the Company's summary names an amount its terms don't hold",

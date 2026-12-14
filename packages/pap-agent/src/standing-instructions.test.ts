@@ -196,6 +196,18 @@ it("compares the limit with the amount paid or moved, not with a balance", () =>
   expect(coveredBy(op(lanternOrder), upTo(50))?.cents).toBe(4300);
 });
 
+it("does not charge two debits or two credits as a single transfer", () => {
+  for (const change of [
+    { source_balance_after_cents: transfer.source_balance_before_cents + 2500 },
+    {
+      destination_balance_after_cents:
+        transfer.destination_balance_before_cents - 2500,
+    },
+  ]) {
+    expect(coveredBy(op({ ...transfer, ...change }), upTo(50))).toBeNull();
+  }
+});
+
 it("requires the budgeted amount and currency to agree with every balance movement", () => {
   for (const change of [
     { amount_cents: 100 },

@@ -726,7 +726,13 @@ export async function listPending(
       "The agent is disabled on this deployment.",
     );
   const user = caller.user();
-  return { ok: true, value: { items: user ? await pendingFor(user) : [] } };
+  try {
+    return { ok: true, value: { items: user ? await pendingFor(user) : [] } };
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { ok: false, ...conversationReadConflict };
+    throw error;
+  }
 }
 
 // ---- Proposals and sign-in -------------------------------------------------

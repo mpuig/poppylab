@@ -6,7 +6,9 @@ import { canChange } from "./account-permissions";
 import {
   accountOperationAttempt,
   closeAutomaticApproval,
-  legacyAutomaticApprovalBlock,
+  accountOperationGuard,
+  completeAccountOperation,
+  priorApprovalBlock,
   releaseAccountOperation,
   reserveAccountOperation,
 } from "./account-operation-authority";
@@ -169,6 +171,27 @@ function settle(request: AccountRequest, op: Operation) {
   if (outcome !== "done" && outcome !== "not_done") throw new Error();
   if (!canSettleOperation(op)) return outcomeKnown(op, "settle");
   const name = companyName(connection);
+  const dispatch = request.approval;
+  if (dispatch) {
+    dispatch.dispatchState ??= "not_dispatched";
+    const attempt = accountOperationAttempt(
+      dispatch.visitor,
+      connection,
+      op,
+      dispatch.held.id,
+      true,
+    );
+    if (attempt)
+      (dispatch.held.approvalRefunds ??= []).push({
+        checkpointVersion: dispatch.held.version,
+        origin: originOf(connection),
+        operationId: op.operation_id,
+        release: () =>
+          outcome === "done"
+            ? completeAccountOperation(attempt)
+            : releaseAccountOperation(attempt),
+      });
+  }
   transitionOperation(op, {
     kind: "settled",
     outcome,
@@ -340,6 +363,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     return ranOut(op) ? noLongerWaits(op) : outcomeKnown(op, body.action);
   // Declining is local: the Company kept nothing to cancel (Operations v3).
   if (body.action === "decline") {
+    if (request.approval) request.approval.dispatchState ??= "not_dispatched";
     transitionOperation(op, { kind: "declined" });
     return json(
       {
@@ -473,31 +497,37 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     dispatch.held.id,
     body.action === "retry",
   );
-  if (attempt) {
-    const legacy =
-      automatic &&
-      (await legacyAutomaticApprovalBlock(
-        dispatch.visitor,
-        connection,
-        op.operation_id,
-      ));
-    if (legacy === "closed") await closeAutomaticApproval(attempt);
-    const reservation = legacy
-      ? "blocked"
-      : await reserveAccountOperation(attempt, automatic);
-    if (reservation === "blocked")
+  let fence;
+  if (attempt && !attempt.retry) {
+    const legacy = await priorApprovalBlock(
+      dispatch.visitor,
+      connection,
+      op.operation_id,
+    );
+    const reservation =
+      legacy === "unknown"
+        ? "blocked"
+        : await reserveAccountOperation(
+            attempt,
+            automatic,
+            legacy === "closed",
+          );
+    if (reservation === "reserved") {
+      hour.uncheckpointedAttempt = attempt;
+      prepared.authorityClaim = attempt.claim;
+      if (automatic) fence = await accountOperationGuard(attempt);
+    }
+    if (reservation === "blocked" || (automatic && !fence))
       return json(
         {
-          code: "not_covered",
+          code: automatic ? "not_covered" : "approval_unsettled",
           operation: shownOperation(op),
           error:
-            "We can't safely submit this change on your standing instruction. Check its status with the Company before deciding yourself.",
+            "Nothing was sent. Check earlier approvals of this change and resolve any unknown outcome in its original conversation.",
           trace,
         },
         { status: 409, headers: { "Cache-Control": "no-store" } },
       );
-    if (reservation === "reserved" && body.action === "approve")
-      hour.uncheckpointedAttempt = attempt;
   } else if (automatic) throw new RunNotSaved("conflict");
   const checkpointVersion = await checkpointApproval(
     dispatch.visitor,
@@ -508,7 +538,9 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     (possible) => {
       hour.mayBeCheckpointed = possible;
     },
-    hour.place ? instructionGuard : undefined,
+    instructionGuard && fence
+      ? { ...instructionGuard, authority: fence }
+      : undefined,
   );
   if (checkpointVersion === "instruction_changed")
     return json(
@@ -516,34 +548,36 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
         code: "not_covered",
         operation: shownOperation(op),
         error:
-          "Your standing instruction changed before this approval. Nothing was submitted. Review these terms and approve them yourself if you want them.",
+          "Your standing instruction or the approval status changed before this approval. Nothing was submitted. Check the current status before deciding.",
         trace,
       },
       { status: 409, headers: { "Cache-Control": "no-store" } },
     );
   const reconcileOnSave = (
-    automaticOutcome: "release" | "close",
+    automaticOutcome: "release" | "close" | "performed",
     refund: boolean,
   ) => {
     const place = refund ? hour.place : undefined;
     if (checkpointVersion === undefined || (!attempt && !(place && user)))
       return;
     const origin = originOf(connection);
-    dispatch.held.approvalRefund = {
+    (dispatch.held.approvalRefunds ??= []).push({
       checkpointVersion,
       origin,
       operationId: op.operation_id,
       release: async () => {
         if (attempt) {
           const reconcile =
-            automaticOutcome === "close"
-              ? closeAutomaticApproval
-              : releaseAccountOperation;
+            automaticOutcome === "performed"
+              ? completeAccountOperation
+              : automaticOutcome === "close"
+                ? closeAutomaticApproval
+                : releaseAccountOperation;
           await reconcile(attempt).catch(() => undefined);
         }
         if (place && user) await releaseAgentApproval(user, origin, place);
       },
-    };
+    });
   };
   const refundOnSave = () => reconcileOnSave("release", true);
   // A first approval can expire while storage is checkpointing it. A
@@ -557,6 +591,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
   // still distinguishes a first send from a retry of an earlier approval.
   transitionOperation(op, { kind: "send" }, prepared.changed);
   op.approval = prepared.approval!;
+  if (prepared.authorityClaim) op.authorityClaim = prepared.authorityClaim;
   // The request that carries the approval, for the page's log: its method
   // and path, as a tool's own line names it. Read now, since an answer
   // that ends the operation forgets the request.
@@ -587,7 +622,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
       deadline,
     );
     completedSummary = confirmedApprovalSummary(op, result);
-    reconcileOnSave("close", false);
+    reconcileOnSave("performed", false);
     transitionOperation(op, {
       kind: "performed",
       approver,
@@ -830,10 +865,13 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
       // history may have evicted an earlier success; never settle a retry here.
       body.action === "approve" &&
       (refusal === "conversation_closed" ||
+        refusal === "conversation_capacity" ||
         refusal === "conversation_not_found")
     ) {
       const summary =
-        "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.";
+        refusal === "conversation_capacity"
+          ? "This conversation is full. Nothing was performed. Ask for fresh terms in a new conversation."
+          : "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.";
       transitionOperation(op, { kind: "expired", summary });
       refundOnSave();
       return json(

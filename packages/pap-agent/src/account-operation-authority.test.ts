@@ -76,7 +76,7 @@ async function start(
       summary: "Legacy refusal",
     });
   expect(await releaseRun(visitor, held)).toBe(true);
-  const approve = (automatic = false, action = "approve") =>
+  const approve = (automatic = false, action = "approve", outcome?: string) =>
     accountAction(
       {
         conversation: held.id,
@@ -85,6 +85,7 @@ async function start(
           id,
           revision,
           action,
+          ...(outcome ? { outcome } : {}),
           ...(automatic ? { instruction: true } : {}),
         }),
       },
@@ -177,6 +178,7 @@ it.each([false, true])(
     try {
       await reserved.promise;
       expect((await second.approve(true)).body.code).toBe("not_covered");
+      expect((await second.approve()).body.code).toBe("approval_unsettled");
       expect(sendApproval).not.toHaveBeenCalled();
     } finally {
       resume.resolve();
@@ -229,6 +231,50 @@ it("does not reopen automatic dispatch when the confirmed performance cannot be 
   await store.remove(visitor, `run:${first.id}`);
   expect((await second.approve(true)).body.code).toBe("not_covered");
   expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it.each(["done", "not_done"])(
+  "holds a manual send across conversations until durable settlement: %s",
+  async (outcome) => {
+    const first = await start();
+    const second = await start("r2");
+    sendApproval
+      .mockRejectedValueOnce(Error("Response lost"))
+      .mockResolvedValueOnce(receipt);
+    expect((await first.approve()).status).toBe(502);
+    expect((await second.approve()).body.code).toBe("approval_unsettled");
+    expect((await first.approve(false, "settle", outcome)).status).toBe(200);
+    expect((await second.approve()).status).toBe(
+      outcome === "done" ? 409 : 200,
+    );
+    expect(sendApproval).toHaveBeenCalledTimes(outcome === "done" ? 1 : 2);
+  },
+);
+
+it("fences an automatic send if account authority changes during the checkpoint", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  await first.setRule();
+  const put = store.put;
+  store.put = async (...args) => {
+    if (args[1] === `run:${first.id}` && args[5]?.authority) {
+      store.put = put;
+      const row = (await store.get(visitor, authorityKey))!;
+      await put(
+        visitor,
+        authorityKey,
+        Object.fromEntries(
+          Object.keys(row.value as object).map((key) => [key, true]),
+        ),
+        row.version,
+      );
+    }
+    return put(...args);
+  };
+  expect((await first.approve(true)).body.code).toBe("not_covered");
+  expect(sendApproval).not.toHaveBeenCalled();
+  expect(await recentAgentApprovals(visitor, company)).toEqual([]);
 });
 
 it("keeps a retry exact and writes its refusal without adding to the quota", async () => {
@@ -298,10 +344,11 @@ it("does not silently evict blocks to make room for new automatic approvals", as
     null,
   );
   expect((await first.approve(true)).body.code).toBe("not_covered");
-  expect((await store.get(visitor, authorityKey))?.value).toBe("saturated");
+  expect((await first.approve()).body.code).toBe("approval_unsettled");
+  expect(
+    Object.keys((await store.get(visitor, authorityKey))!.value as object),
+  ).toHaveLength(MAX_ACCOUNT_OPERATION_AUTHORITY);
   expect(sendApproval).not.toHaveBeenCalled();
-  sendApproval.mockResolvedValueOnce(receipt);
-  expect((await first.approve()).status).toBe(200);
 });
 
 it("keeps only metadata and restores the block without a run or instruction", async () => {

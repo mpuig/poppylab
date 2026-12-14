@@ -124,12 +124,12 @@ type StoredRun = { id: string; run: Run; version: number };
 export type Held = StoredRun & {
   lockId: string;
   baseline: Run;
-  approvalRefund?: {
+  approvalRefunds?: Array<{
     checkpointVersion: number;
     origin: string;
     operationId: string;
     release: () => Promise<void>;
-  };
+  }>;
 };
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
@@ -304,7 +304,8 @@ export type ConversationSummary = {
 export async function listConversations(
   visitor: string,
 ): Promise<ConversationSummary[]> {
-  const { all } = await sweep(visitor);
+  const { all, conflicts } = await sweep(visitor);
+  if (conflicts) throw new ConversationReadConflict();
   return all
     .map(({ id, run }) => ({
       id,
@@ -344,7 +345,8 @@ export async function listConversations(
  * in them (`pending-runs.ts`). Read as the list reads them.
  */
 export async function storedConversations(visitor: string) {
-  const { all } = await sweep(visitor);
+  const { all, conflicts } = await sweep(visitor);
+  if (conflicts) throw new ConversationReadConflict();
   return all.map(({ id, run }) => ({ id, run }));
 }
 
@@ -530,11 +532,12 @@ export async function releaseRun(visitor: string, held: Held) {
       if (!owns && merge?.kind === "unchanged") return false;
       if (await b.put(visitor, key, merge?.run ?? run, current.version)) {
         if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
-        const refund = held.approvalRefund;
+        const refunds = held.approvalRefunds ?? [];
         // Only an unmerged save replacing this exact checkpoint can return
         // its place. A reconciliation can preserve the uncertain approval
         // instead of the held refusal, even when the save succeeds.
-        if (!merge && refund && current.version === refund.checkpointVersion) {
+        for (const refund of refunds) {
+          if (merge || current.version !== refund.checkpointVersion) continue;
           const connection = connectionAt(run, refund.origin);
           const op =
             connection && storedOperation(connection, refund.operationId);
@@ -612,8 +615,11 @@ export async function checkpointApproval(
         onPossibleWrite(false);
         if (
           instructionGuard &&
-          (await b.get(visitor, instructionGuard.key))?.version !==
-            instructionGuard.version
+          ((await b.get(visitor, instructionGuard.key))?.version !==
+            instructionGuard.version ||
+            (instructionGuard.authority &&
+              (await b.get(visitor, instructionGuard.authority.key))
+                ?.version !== instructionGuard.authority.version))
         )
           return "instruction_changed";
         continue;
