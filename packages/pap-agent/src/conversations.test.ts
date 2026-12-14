@@ -1152,6 +1152,8 @@ describe("conversations (§8) in Iris", () => {
         mismatches: [
           { currency: "EUR" },
           { refunds: [refundLine] },
+          { reference: "foreign_approval" },
+          { approver: "unrelated" },
           { case_id: "case_unrelated" },
           ...[
             { amount_cents: -0.25 },

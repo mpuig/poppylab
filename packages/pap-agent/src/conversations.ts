@@ -1225,6 +1225,8 @@ function matchesApproval(
   return (
     receipt.operation_id === approval.operation_id &&
     (!("revision" in receipt) || receipt.revision === approval.revision) &&
+    (!("reference" in receipt) || receipt.reference === approval.reference) &&
+    (!("approver" in receipt) || receipt.approver === approval.approver) &&
     !!op.terms &&
     receiptMatchesTerms(receipt, op.terms)
   );
