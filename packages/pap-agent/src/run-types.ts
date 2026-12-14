@@ -129,6 +129,8 @@ export type Operation<State extends OperationState = OperationState> = {
   account?: string;
   /** Whether the terms can still be attributed to the accounts that supplied them. */
   accountWords?: "tracked" | "withheld";
+  /** Reconciliation no longer grants access to the earlier account’s cards or receipts. */
+  accountContextLost?: true;
   /** An API request to resend, or the conversation the operation is in (§8). */
   request?:
     | { url: string; body: unknown; conversation?: undefined }
@@ -143,6 +145,8 @@ export type Operation<State extends OperationState = OperationState> = {
  * Company it was issued by.
  */
 export type Connection = {
+  /** Distinguishes a reconnect from the connection it replaced, independently of sign-in. */
+  incarnation?: string;
   /** Digests only: a completed action must not reopen after its card is discarded. */
   retiredActions?: string[];
   /** The Company's address, as it was connected. Its origin names it. */

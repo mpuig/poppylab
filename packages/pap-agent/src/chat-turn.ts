@@ -411,14 +411,14 @@ export function companyTools<T extends { readOnly?: boolean | undefined }>(
  * proposals, what its Session read (§9.1, §9.4; never for the model) and
  * its Direct Conversation. For a conversation with no Company, none.
  */
-export const turnState = (connection: Connection | undefined) => ({
+export const turnState = (connection: Connection | undefined, run: Run) => ({
   sessionId: connection?.sessionId,
   signedIn: !!connection?.accountToken && !connection.accountUnavailable,
   scopes: connection?.scopes,
   recovery: connection?.accountUnavailable
     ? accountUnavailableNotice
     : undefined,
-  operations: shownOperations(connection?.operations),
+  operations: shownOperations(connection, run),
   excludedTasks: connection ? shownTasks(connection) : [],
   skills: connection ? shownSkills(connection) : [],
   ...directState(connection ?? {}),
@@ -462,7 +462,7 @@ export function ownAnswer(
       // The conversation's language, for the page's own lines in it.
       language: languageOf(conversation),
       ...(choices.length ? { choices } : {}),
-      ...turnState(conversation.connections[0]),
+      ...turnState(conversation.connections[0], conversation),
       company: [],
       ...companiesNow(turn),
       ...extra,

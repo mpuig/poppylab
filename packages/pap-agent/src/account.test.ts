@@ -459,9 +459,12 @@ describe("accountAction persistence failure handling", () => {
         caller,
       );
       expect(reply.status).toBe(200);
-      expect(reply.body).toMatchObject({
-        operation: { state: "succeeded", result: { summary: result } },
-      });
+      expect(reply.body).toMatchObject({ operation: { state: "succeeded" } });
+      if (scenario === "unchanged")
+        expect(reply.body).toMatchObject({
+          operation: { result: { summary: result } },
+        });
+      else expect(JSON.stringify(reply.body)).not.toContain(details);
       expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
       const after = (await loadRun(visitor, held.id))!.run;
       const afterA = after.connections[0]!;

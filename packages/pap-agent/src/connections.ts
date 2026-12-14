@@ -7,6 +7,7 @@
  *
  * Plain data and no I/O, for the routes, the stored runs and the tests.
  */
+import { randomId } from "@poppy-lab/pap-client";
 import type { Connection, FormerConnection, Run } from "./runtime";
 
 /**
@@ -245,6 +246,8 @@ export function addConnection(run: Run, url: string): Connection {
       `The conversation has its ${MAX_CONNECTIONS} Companies already`,
     );
   const connection = newConnection(run, url);
+  if (run.former?.some((left) => originOf(left) === originOf(connection)))
+    connection.incarnation = randomId();
   run.connections.push(connection);
   // Its name comes from the connection again.
   const former = run.former?.filter(
@@ -265,7 +268,7 @@ const MAX_FORMER = 8;
  */
 export function noteFormer(run: Run, left: FormerConnection) {
   const before = run.former?.find((f) => originOf(f) === originOf(left));
-  const operations = { ...before?.operations, ...left.operations };
+  const operations = { ...left.operations, ...before?.operations };
   const former = [
     ...(run.former ?? []).filter((f) => f !== before),
     {

@@ -62,7 +62,7 @@ export function askAfterLostAccess(
     // (a removal's line, what the conversation shows after it, and its
     // lines), with that Company's state, no longer signed in.
     ...facts,
-    ...turnState(at),
+    ...turnState(at, run),
     ...companiesView(run),
     ...lost,
   });

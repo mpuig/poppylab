@@ -12,7 +12,11 @@ import { languageOf } from "./language";
 import { shownLog } from "./inspector-log";
 import { summaryView } from "./session-memory";
 import { espiAuthorizationTarget, type Connection, type Run } from "./runtime";
-import { shownOperations, type ShownOperation } from "./shown-operation";
+import {
+  shownFormerOperations,
+  shownOperations,
+  type ShownOperation,
+} from "./shown-operation";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { forgetLostAccount, shownTranscript } from "./transcript";
 
@@ -62,7 +66,7 @@ export function connectionState(
     // An ended conversation shows how its proposals ended.
     operations:
       run && connection && (run.archived || run.expires > Date.now())
-        ? shownOperations(connection.operations)
+        ? shownOperations(connection, run)
         : [],
   };
 }
@@ -101,7 +105,7 @@ export function companiesView(run: Run): {
       origin: originOf(left),
       name: left.name,
       url: left.url,
-      operations: shownOperations(left.operations),
+      operations: shownFormerOperations(left.operations),
     })),
   };
 }
