@@ -1,6 +1,14 @@
-import type { ConversationState, TurnResult } from "../../shared/types.ts";
+import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
+import type {
+  Account,
+  ConversationState,
+  OfferedCompany,
+  PendingItem,
+  Proposal,
+  TurnResult,
+} from "../../shared/types.ts";
 
-function record(value: unknown): value is Record<string, unknown> {
+export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -15,13 +23,21 @@ const list = (value: unknown, valid: (value: unknown) => boolean) =>
   Array.isArray(value) && value.every(valid);
 
 function companyRef(value: unknown): value is Record<string, unknown> {
-  return record(value) && nonempty(value.origin) && string(value.name);
+  return record(value) && origin(value.origin) && string(value.name);
+}
+
+function origin(value: unknown): value is string {
+  return (
+    isWebUrl(value) && !value.startsWith("/") && new URL(value).origin === value
+  );
 }
 
 function company(value: unknown): boolean {
   return (
     companyRef(value) &&
-    nonempty(value.url) &&
+    isWebUrl(value.url) &&
+    !value.url.startsWith("/") &&
+    new URL(value.url).origin === value.origin &&
     boolean(value.signedIn) &&
     boolean(value.signingIn) &&
     finite(value.consentVersion) &&
@@ -103,7 +119,7 @@ function message(value: unknown): boolean {
   );
 }
 
-function proposal(value: unknown): boolean {
+export function isProposal(value: unknown): value is Proposal {
   return (
     record(value) &&
     companyRef(value.company) &&
@@ -113,15 +129,24 @@ function proposal(value: unknown): boolean {
     string(value.spoken) &&
     typeof value.expiresAt === "string" &&
     Number.isFinite(Date.parse(value.expiresAt)) &&
-    [
-      "proposed",
-      "succeeded",
-      "declined",
-      "expired",
-      "superseded",
-      "refused",
-      "uncertain",
-    ].some((state) => value.state === state) &&
+    isOperationState(value.state) &&
+    optional(value.changedAt, finite) &&
+    optional(
+      value.approvedBy,
+      (by) =>
+        record(by) &&
+        (by.approver === "user" || by.approver === "agent") &&
+        optional(by.rule, string) &&
+        optional(by.reference, string),
+    ) &&
+    optional(value.declinedBy, (by) => record(by) && by.decider === "agent") &&
+    optional(
+      value.userSaid,
+      (said) =>
+        record(said) &&
+        (said.outcome === "done" || said.outcome === "not_done") &&
+        finite(said.at),
+    ) &&
     optional(value.summary, string) &&
     optional(value.result, string) &&
     optional(
@@ -144,7 +169,7 @@ export function isConversationState(
     list(value.companies, company) &&
     list(value.removed, companyRef) &&
     list(value.messages, message) &&
-    list(value.proposals, proposal)
+    list(value.proposals, isProposal)
   );
 }
 
@@ -155,9 +180,9 @@ function signIn(value: unknown): boolean {
     record(value) &&
     nonempty(value.company) &&
     access(value.access) &&
-    nonempty(value.url) &&
+    isWebUrl(value.url) &&
     optional(value.expiresAt, finite) &&
-    optional(value.endUrl, nonempty)
+    optional(value.endUrl, isWebUrl)
   );
 }
 
@@ -169,5 +194,77 @@ export function isTurnResult(value: unknown, id: string): value is TurnResult {
     isConversationState(value.state, id) &&
     list(value.messages, message) &&
     optional(value.signIn, signIn)
+  );
+}
+
+export function isWebUrl(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.trim() !== value ||
+    !value ||
+    /[\s\\]/.test(value)
+  )
+    return false;
+  try {
+    if (!/^https?:\/\//i.test(value) && !/^\/(?!\/)/.test(value)) return false;
+    const url = value.startsWith("/")
+      ? new URL(value, "https://poppy.invalid")
+      : new URL(value);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isPendingItem(value: unknown): value is PendingItem {
+  return (
+    record(value) &&
+    nonempty(value.conversation) &&
+    nonempty(value.text) &&
+    optional(value.company, companyRef) &&
+    optional(
+      value.expiresAt,
+      (date) => typeof date === "string" && Number.isFinite(Date.parse(date)),
+    ) &&
+    (value.kind === "proposal"
+      ? record(value.proposal) &&
+        nonempty(value.proposal.id) &&
+        nonempty(value.proposal.revision)
+      : (value.kind === "signin" || value.kind === "question") &&
+        value.proposal === undefined)
+  );
+}
+
+export function isOfferedCompany(value: unknown): value is OfferedCompany {
+  return (
+    record(value) &&
+    isWebUrl(value.url) &&
+    !value.url.startsWith("/") &&
+    nonempty(value.name) &&
+    optional(value.area, string)
+  );
+}
+
+export function isAccount(value: unknown): value is Account {
+  return (
+    record(value) &&
+    nonempty(value.id) &&
+    optional(value.label, string) &&
+    optional(value.session, nonempty) &&
+    optional(value.unclaimed, finite) &&
+    list(
+      value.passkeys,
+      (key) =>
+        record(key) &&
+        nonempty(key.id) &&
+        string(key.name) &&
+        finite(key.created) &&
+        boolean(key.synced) &&
+        optional(key.lastUsed, finite),
+    )
   );
 }

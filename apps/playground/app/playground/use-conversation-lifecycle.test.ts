@@ -501,6 +501,7 @@ it("does not restore private history after signing out at the same address", asy
       .mockReturnValueOnce(snapshot.promise)
       .mockResolvedValueOnce(
         Response.json({
+          signedIn: false,
           history: [],
           connections: [{ origin, name: "Bank" }],
           log: [],
@@ -830,4 +831,206 @@ it("keeps the newer sign-in deadline through an unanswered poll", async () => {
   } finally {
     cleanup?.();
   }
+});
+
+const decisionOp = {
+  operation_id: "operation_1",
+  revision: "r1",
+  state: "proposed",
+  terms: { note: "Account terms" },
+  expires_at: "2099-01-01T00:00:00Z",
+};
+
+const decisionView = (op = decisionOp) =>
+  Response.json({
+    conversation: id,
+    connections: [{ origin, name: "Bank", signedIn: true, operations: [op] }],
+    history: [],
+  });
+
+it.each([
+  () => new Response("{"),
+  () => Response.json({ trace: [] }),
+  () => Response.json({ url: "javascript:void(0)" }),
+])(
+  "closes a blank sign-in tab without reporting success for an invalid response",
+  async (reply) => {
+    const { account, popup, state } = page(id);
+    const answered = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(reply));
+    await account.accountAction(
+      "signin",
+      origin,
+      undefined,
+      "read",
+      undefined,
+      answered,
+    );
+    expect(popup.location.href).toBe("about:blank");
+    expect(popup.close).toHaveBeenCalledOnce();
+    expect(state.companies?.[0]?.signingIn).toBeUndefined();
+    expect(state.error).toBe("Account action failed.");
+    expect(answered).toHaveBeenCalledExactlyOnceWith("lost");
+  },
+);
+
+it.each([
+  ["truncated success", () => new Response("{")],
+  [
+    "wrong operation",
+    () =>
+      Response.json({
+        operation: {
+          ...decisionOp,
+          operation_id: "foreign",
+          state: "succeeded",
+        },
+      }),
+  ],
+  [
+    "unsaved success",
+    () =>
+      Response.json(
+        {
+          operationState: "succeeded",
+          trace: ["not authoritative"],
+          code: "conversation_not_saved",
+        },
+        { status: 503 },
+      ),
+  ],
+  [
+    "unsaved uncertainty",
+    () =>
+      Response.json(
+        { operationState: "uncertain", code: "conversation_not_saved" },
+        { status: 503 },
+      ),
+  ],
+] as const)(
+  "reconciles %s without inventing a receipt or repeating approval",
+  async (kind, reply) => {
+    const { account, lifecycle, state } = page(id);
+    const answered = vi.fn();
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(() => decisionView())
+      .mockImplementationOnce(reply)
+      .mockImplementationOnce(() => decisionView());
+    vi.stubGlobal("fetch", fetcher);
+    await lifecycle.restore(id);
+    await account.accountAction(
+      "approve",
+      origin,
+      decisionOp,
+      "read",
+      undefined,
+      answered,
+    );
+    expect(state.companies?.[0]?.operations).toEqual([decisionOp]);
+    expect(state.cardError?.text).toMatch(
+      kind === "unsaved success"
+        ? /reported success.*could not confirm/
+        : /could not confirm the decision/,
+    );
+    expect(state.decided?.current.get(origin)?.has("operation_1:r1")).toBe(
+      true,
+    );
+    expect(answered).toHaveBeenCalledTimes(1);
+    await account.accountAction("approve", origin, decisionOp);
+    await account.accountAction("decline", origin, decisionOp);
+    await account.accountAction("retry", origin, decisionOp);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      `/api/account?conversation=${id}`,
+      "/api/account",
+      `/api/account?conversation=${id}`,
+    ]);
+  },
+);
+
+it("reads back uncertainty on rate limiting and allows only explicit, compatible recovery", async () => {
+  const { account, lifecycle, state } = page(id);
+  const uncertain = { ...decisionOp, state: "uncertain" };
+  const settled = {
+    ...decisionOp,
+    state: "expired",
+    userSaid: { outcome: "not_done", at: 123 },
+  };
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(() => decisionView())
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: "Wait before trying again" },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    )
+    .mockImplementationOnce(() => decisionView(uncertain))
+    .mockResolvedValueOnce(Response.json({ operation: settled }));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id);
+  await account.accountAction("approve", origin, decisionOp);
+  expect(state.companies?.[0]?.operations).toEqual([uncertain]);
+  await account.accountAction("approve", origin, decisionOp);
+  await account.accountAction("decline", origin, uncertain);
+  await account.accountAction("retry", origin, uncertain);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await account.accountAction("not_done", origin, uncertain);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(fetcher.mock.calls[3]?.[1].body)).toMatchObject({
+    action: "settle",
+    outcome: "not_done",
+  });
+  expect(state.companies?.[0]?.operations).toEqual([settled]);
+});
+
+it("drops a decision readback after the conversation scope changes", async () => {
+  const { account, lifecycle, state } = page(id);
+  const oldRead = deferredResponse();
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(() => decisionView())
+    .mockResolvedValueOnce(
+      Response.json({ operationState: "uncertain" }, { status: 503 }),
+    )
+    .mockReturnValueOnce(oldRead.promise)
+    .mockImplementationOnce(() => restored("New session"));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id);
+  const approving = account.accountAction("approve", origin, decisionOp);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  lifecycle.reloadConversation();
+  oldRead.resolve(decisionView({ ...decisionOp, state: "uncertain" }));
+  await approving;
+  await vi.waitFor(() =>
+    expect(state.messages).toEqual([{ role: "You", text: "New session" }]),
+  );
+  expect(state.companies).toEqual([]);
+  expect(state.cardError).toBeUndefined();
+});
+
+it("does not let a standing instruction reapprove a revision found during recovery", async () => {
+  const { account, lifecycle, state } = page(id);
+  const revised = { ...decisionOp, revision: "r2" };
+  const confirmed = { ...revised, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(() => decisionView())
+    .mockResolvedValueOnce(
+      Response.json({ code: "conversation_save_conflict" }, { status: 409 }),
+    )
+    .mockImplementationOnce(() => decisionView(revised))
+    .mockResolvedValueOnce(Response.json({ operation: confirmed }));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id);
+  await account.accountAction("approve", origin, decisionOp);
+  expect(state.companies?.[0]?.operations).toEqual([revised]);
+  await account.accountAction("approve", origin, revised, "read", {
+    maxCents: 500,
+    currency: "USD",
+  });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await account.accountAction("decline", origin, revised);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(state.companies?.[0]?.operations).toEqual([confirmed]);
 });

@@ -11,7 +11,11 @@ import type {
   VoiceLanguageRef,
   VoiceTurnState,
 } from "./voice-coordinator-types.ts";
-import type { PoppyExternalClient } from "./poppy-client.ts";
+import {
+  withDecisionReadback,
+  type PoppyExternalClient,
+  type PoppyApiError,
+} from "./poppy-client.ts";
 import type { VoiceToolCall } from "./voice-tools.ts";
 import {
   canDecideProposal,
@@ -283,6 +287,7 @@ export async function runCompanyTool(
     setTurnBusy(true);
     try {
       let rejection: Record<string, unknown> | undefined;
+      let failed: PoppyApiError | undefined;
       const res = await enqueueMutation(async (signal) => {
         if (!current()) return;
         const problem = await voiceDecisionProblem({
@@ -318,19 +323,26 @@ export async function runCompanyTool(
           });
           return;
         }
-        return client.decideProposal(
-          convId,
-          pending.id,
-          {
-            company: pending.company.origin,
-            revision: pending.revision,
-            decision,
-          },
-          signal,
+        const decisionResult = await withDecisionReadback(() =>
+          client.decideProposal(
+            convId,
+            pending.id,
+            {
+              company: pending.company.origin,
+              revision: pending.revision,
+              decision,
+            },
+            signal,
+          ),
         );
+        failed = decisionResult.error;
+        return decisionResult;
       }, context.signal);
       if (!current()) return interrupted;
-      if (!res) return rejection ?? interrupted;
+      if (failed) throw failed;
+      if (!res || !("proposal" in res)) return rejection ?? interrupted;
+      if (res.proposal.informational)
+        return finishStep("done", { ok: true, state: res.proposal.state });
       return finishStep("done", {
         ok: true,
         state: res.proposal.state,
@@ -338,10 +350,11 @@ export async function runCompanyTool(
       });
     } catch (err) {
       handleSessionError(err, client);
-      return finishStep("error", {
-        ok: false,
-        error: err instanceof Error ? err.message : "Proposal decision failed.",
-      });
+      if (!current()) return interrupted;
+      const error =
+        err instanceof Error ? err.message : "Proposal decision failed.";
+      setErrorBanner(error);
+      return finishStep("error", { ok: false, error });
     } finally {
       if (currentConversation()) setTurnBusy(false);
     }

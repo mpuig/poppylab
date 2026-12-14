@@ -1470,6 +1470,26 @@ export const PAGE_LINES = {
     fr: () =>
       "Cela n'est pas parvenu à l'entreprise. Rien n'a changé ; réessayez.",
   }),
+  decisionUnconfirmed: line({
+    en: () =>
+      "Poppy could not confirm the decision. Check the outcome with the Company before taking another action.",
+    es: () =>
+      "Poppy no pudo confirmar la decisión. Comprueba el resultado con la empresa antes de hacer nada más.",
+    ca: () =>
+      "Poppy no ha pogut confirmar la decisió. Comprova el resultat amb l’empresa abans de fer res més.",
+    fr: () =>
+      "Poppy n’a pas pu confirmer la décision. Vérifiez le résultat auprès de l’entreprise avant toute autre action.",
+  }),
+  decisionSaveUnconfirmed: line({
+    en: () =>
+      "The Company reported success, but Poppy could not confirm that the decision was saved. Do not approve it again.",
+    es: () =>
+      "La empresa comunicó que la acción se realizó, pero Poppy no pudo confirmar que se guardara la decisión. No vuelvas a aprobarla.",
+    ca: () =>
+      "L’empresa ha comunicat que l’acció s’ha fet, però Poppy no ha pogut confirmar que s’hagi desat la decisió. No la tornis a aprovar.",
+    fr: () =>
+      "L’entreprise a signalé que l’action avait réussi, mais Poppy n’a pas pu confirmer l’enregistrement de la décision. Ne l’approuvez pas de nouveau.",
+  }),
   accountActionFailed: line({
     en: () => "Account action failed.",
     es: () => "La acción de la cuenta falló.",

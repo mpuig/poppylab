@@ -41,11 +41,12 @@ export type Account = {
   label?: string;
   passkeys: Array<{
     id: string;
-    device?: string;
-    addedAt: number;
-    lastUsedAt?: number;
+    name: string;
+    created: number;
+    lastUsed?: number;
+    synced: boolean;
   }>;
-  sessions?: number;
+  session?: string;
   unclaimed?: number;
 };
 

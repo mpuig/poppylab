@@ -1,0 +1,398 @@
+import { PendingReader } from "@poppy-lab/pap-channel";
+import { afterEach, expect, it, vi } from "vitest";
+import type {
+  ConversationState,
+  PendingItem,
+  Proposal,
+} from "../../shared/types.ts";
+import { PoppyExternalClient, withDecisionReadback } from "./poppy-client.ts";
+
+const company = {
+  origin: "https://company.example",
+  name: "Company",
+  url: "https://company.example",
+  signedIn: true,
+  signingIn: false,
+  accessLost: false,
+  consentVersion: 1,
+  direct: { open: false, invitation: null },
+};
+const proposal: Proposal = {
+  company,
+  id: "operation_1",
+  revision: "r1",
+  state: "proposed",
+  terms: { note: "Account terms" },
+  spoken: "Review the change",
+  expiresAt: "2099-01-01T00:00:00Z",
+};
+const view: ConversationState = {
+  id: "conversation_001",
+  active: true,
+  companies: [company],
+  removed: [],
+  messages: [],
+  proposals: [proposal],
+};
+const input = { company: company.origin, revision: proposal.revision };
+const pendingItem: PendingItem = {
+  conversation: view.id,
+  kind: "proposal",
+  company,
+  text: "A change awaits",
+  proposal: { id: proposal.id, revision: proposal.revision },
+};
+
+function signedInClient() {
+  const client = new PoppyExternalClient("https://agent.example");
+  client.setTokens({
+    session: "session",
+    accessToken: "access",
+    accessTokenExpiresAt: Date.now() + 600_000,
+    refreshToken: "refresh",
+    refreshTokenExpiresAt: Date.now() + 600_000,
+  });
+  return client;
+}
+
+const truncated = () => new Response("{", { status: 200 });
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  ["truncated JSON", truncated],
+  ["missing link", () => Response.json({})],
+  ["non-web link", () => Response.json({ url: "javascript:void(0)" })],
+  [
+    "foreign identity",
+    () => Response.json({ url: "/consent", company: "https://other.example" }),
+  ],
+])(
+  "rejects a sign-in response with %s rather than opening a page",
+  async (_, body) => {
+    const client = signedInClient();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementationOnce(body)
+        .mockResolvedValueOnce(Response.json({ url: "/consent" })),
+    );
+    await expect(
+      client.startSignIn(view.id, company.origin),
+    ).rejects.toMatchObject({ status: 502 });
+    const link = await client.startSignIn(view.id, company.origin);
+    expect(client.resolveSignInUrl(link.url)).toBe(
+      "https://agent.example/consent",
+    );
+  },
+);
+
+it.each([
+  ["truncated JSON", truncated],
+  ["a missing item array", () => Response.json({})],
+  [
+    "an unusable proposal identity",
+    () =>
+      Response.json({
+        items: [{ ...pendingItem, proposal: { id: proposal.id } }],
+      }),
+  ],
+])(
+  "rejects %s in the inbox without publishing a false empty result",
+  async (_, body) => {
+    const client = signedInClient();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementationOnce(body)
+        .mockResolvedValueOnce(Response.json({ items: [] })),
+    );
+    const inbox = new PendingReader<PendingItem[]>(10);
+    const read = {
+      load: (signal: AbortSignal) => client.listPending(signal),
+      publish: vi.fn(),
+      onError: vi.fn(),
+    };
+    await expect(inbox.refresh(read)).resolves.toBeUndefined();
+    expect(read.publish).toHaveBeenLastCalledWith(undefined);
+    expect(read.onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 502 }),
+    );
+    await expect(inbox.refresh(read)).resolves.toEqual([]);
+    expect(read.publish).toHaveBeenLastCalledWith([]);
+  },
+);
+
+it.each(["headers", "body"])(
+  "times out a pending read stalled at the %s and releases the coalesced readers",
+  async (stalledAt) => {
+    vi.useFakeTimers();
+    const client = signedInClient();
+    let signal: AbortSignal | undefined;
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce((_url, options: RequestInit) => {
+        signal = options.signal ?? undefined;
+        return stalledAt === "headers"
+          ? new Promise(() => {})
+          : new Response(new ReadableStream());
+      })
+      .mockResolvedValueOnce(Response.json({ items: [pendingItem] }));
+    vi.stubGlobal("fetch", fetcher);
+    const inbox = new PendingReader<PendingItem[]>(10);
+    const read = {
+      load: (signal: AbortSignal) => client.listPending(signal),
+      publish: vi.fn(),
+      onError: vi.fn(),
+    };
+    const first = inbox.refresh(read);
+    expect(inbox.refresh(read)).toBe(first);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(first).resolves.toBeUndefined();
+    expect(signal?.aborted).toBe(true);
+    expect(read.onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 504 }),
+    );
+    await expect(inbox.refresh(read)).resolves.toEqual([pendingItem]);
+    expect(read.publish.mock.calls).toEqual([[undefined], [[pendingItem]]]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  ["truncated", truncated],
+  [
+    "foreign conversation",
+    () =>
+      Response.json({
+        proposal: { ...proposal, state: "declined" },
+        state: { ...view, id: "other" },
+      }),
+  ],
+  [
+    "foreign proposal",
+    () =>
+      Response.json({
+        proposal: { ...proposal, state: "declined", revision: "unseen" },
+        state: view,
+      }),
+  ],
+  ["unconfirmed decision", () => Response.json({ proposal, state: view })],
+])(
+  "reconciles a %s decision with a read, without reporting success or resending",
+  async (_, body) => {
+    const client = signedInClient();
+    const declined = { ...proposal, state: "declined" };
+    const actual = { ...view, proposals: [declined] };
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(body)
+      .mockResolvedValueOnce(Response.json(actual));
+    vi.stubGlobal("fetch", fetcher);
+    const decide = () =>
+      client.decideProposal(view.id, proposal.id, {
+        ...input,
+        decision: "decline",
+      });
+    await expect(withDecisionReadback(decide)).resolves.toEqual({
+      state: actual,
+      error: expect.objectContaining({ status: 502 }),
+    });
+    await expect(decide()).rejects.toMatchObject({
+      code: "decision_unconfirmed",
+    });
+    expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual([
+      "POST",
+      "GET",
+    ]);
+  },
+);
+
+it("surfaces a succeeded persistence hint without fabricating a receipt or sending another decision", async () => {
+  const client = signedInClient();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          code: "conversation_not_saved",
+          operationState: "succeeded",
+          error: "unsaved",
+        },
+        { status: 503 },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(view));
+  vi.stubGlobal("fetch", fetcher);
+  const decide = (decision: "approve" | "decline" | "retry") =>
+    client.decideProposal(view.id, proposal.id, { ...input, decision });
+  await expect(withDecisionReadback(() => decide("approve"))).resolves.toEqual({
+    state: view,
+    error: expect.objectContaining({
+      code: "conversation_not_saved",
+      operationState: "succeeded",
+      message: expect.stringContaining("Do not approve it again"),
+    }),
+  });
+  await expect(decide("decline")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  await expect(decide("retry")).rejects.toMatchObject({
+    code: "decision_unconfirmed",
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("allows explicit settlement only after verifying the same uncertain proposal, without treating it as company confirmation", async () => {
+  const client = signedInClient();
+  const uncertain = {
+    ...view,
+    proposals: [{ ...proposal, state: "uncertain" }],
+  };
+  const settled = {
+    ...proposal,
+    state: "succeeded",
+    userSaid: { outcome: "done", at: 1 },
+  };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { operationState: "uncertain", error: "Wait before trying again" },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(Response.json(uncertain))
+    .mockResolvedValueOnce(
+      Response.json({
+        proposal: settled,
+        state: { ...view, proposals: [settled] },
+      }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "approve",
+    }),
+  ).rejects.toMatchObject({
+    status: 429,
+    retryAfterMs: 60_000,
+    operationState: "uncertain",
+  });
+  await expect(
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "retry",
+    }),
+  ).rejects.toMatchObject({ status: 429 });
+  await expect(
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "settle",
+      outcome: "done",
+    }),
+  ).resolves.toMatchObject({ proposal: { userSaid: settled.userSaid } });
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual([
+    "POST",
+    "GET",
+    "GET",
+    "POST",
+  ]);
+});
+
+it("does not publish reconciliation after the account changes", async () => {
+  const client = signedInClient();
+  let resolve!: (response: Response) => void;
+  const reply = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(truncated)
+    .mockReturnValueOnce(reply);
+  vi.stubGlobal("fetch", fetcher);
+  const sent = withDecisionReadback(() =>
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "approve",
+    }),
+  );
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  client.setTokens(null);
+  resolve(Response.json(view));
+  await expect(sent).rejects.toMatchObject({ code: "session_changed" });
+});
+
+it("preserves the sign-out no-content response", async () => {
+  const client = signedInClient();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
+  );
+  await expect(client.signOut()).resolves.toBeUndefined();
+  expect(client.getTokens()).toBeNull();
+});
+
+it("validates the server's account session and passkey metadata", async () => {
+  const client = signedInClient();
+  const account = {
+    id: "account",
+    session: "session",
+    passkeys: [{ id: "key", name: "Browser", created: 123, synced: true }],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ...account, session: "other" }))
+      .mockResolvedValueOnce(Response.json(account)),
+  );
+  await expect(client.getAccount()).rejects.toMatchObject({ status: 502 });
+  await expect(client.getAccount()).resolves.toEqual(account);
+});
+
+it("accepts a status-only decision acknowledgment without creating a visible receipt", async () => {
+  const client = signedInClient();
+  const redacted = {
+    ...view,
+    proposals: [],
+    companies: [],
+    removed: [company],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(
+      Response.json({
+        state: redacted,
+        proposal: {
+          ...proposal,
+          state: "succeeded",
+          terms: {},
+          informational: true,
+          spoken: "Operation status",
+        },
+      }),
+    ),
+  );
+  await expect(
+    client.decideProposal(view.id, proposal.id, {
+      ...input,
+      decision: "approve",
+    }),
+  ).resolves.toMatchObject({
+    state: redacted,
+    proposal: {
+      state: "succeeded",
+      terms: {},
+      informational: true,
+      spoken: "",
+    },
+  });
+});
