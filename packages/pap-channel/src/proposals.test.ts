@@ -193,6 +193,22 @@ describe("ProposalReconciler", () => {
     expect(channel.observe([])).toEqual([]);
   });
 
+  it.each([true, false])(
+    "does not resurrect a slot created and withdrawn during a mutation (snapshot: %s)",
+    (snapshot) => {
+      const channel = new ProposalReconciler<ChannelProposal>();
+      const created = { ...next, id: "mutation-only" };
+      channel.observe([]);
+      const mutation = channel.beginMutation();
+      channel.observe([old]);
+      channel.observe([], [], { snapshot });
+      channel.observe([], [], { snapshot: true });
+      expect(mutation.publish([next, created])).toEqual([created]);
+      // A later mutation starts a new observation window.
+      expect(channel.beginMutation().publish([next])).toEqual([created, next]);
+    },
+  );
+
   it("does not republish unchanged baseline entries, resurrect removals, or apply a mutation twice", () => {
     const channel = new ProposalReconciler<ChannelProposal>();
     channel.observe([old]);

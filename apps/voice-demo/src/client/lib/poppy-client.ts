@@ -1,7 +1,10 @@
 import {
   abortable,
   composeAbortSignals,
+  decisionRecovery,
+  decisionRecoveryState,
   readTerminalEvent,
+  type DecisionRecovery,
 } from "@poppy-lab/pap-channel";
 import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
 import { applyEvent } from "@poppy-lab/pap-agent/conversation-events";
@@ -61,6 +64,7 @@ export class PoppyApiError extends Error {
     code?: string,
     readonly retryAfterMs?: number,
     readonly operationState?: ProposalState,
+    readonly dispatchState?: "not_dispatched",
   ) {
     super(message);
     this.name = "PoppyApiError";
@@ -76,7 +80,11 @@ type DecisionResult = {
   code?: "agent_approval_declined";
 };
 type DecisionHold = {
-  unconfirmed?: { state?: ProposalState; retryAt: number };
+  unconfirmed?: {
+    recovery: DecisionRecovery;
+    state?: ProposalState;
+    retryAt: number;
+  };
   cooldown?: { until: number; message: string };
 };
 
@@ -91,6 +99,7 @@ class DecisionResponseError extends PoppyApiError {
       error.code,
       error.retryAfterMs,
       error.operationState,
+      error.dispatchState,
     );
   }
 }
@@ -441,6 +450,7 @@ export class PoppyExternalClient {
       accept?: string;
       voice?: boolean;
       signal?: AbortSignal | undefined;
+      onDispatch?: () => void;
     } = {},
     retried = false,
   ): Promise<{ response: Response; accessToken?: string }> {
@@ -472,6 +482,7 @@ export class PoppyExternalClient {
       fetchInit.signal = init.signal;
     }
 
+    init.onDispatch?.();
     const res = await fetch(`/api/poppy${path}`, fetchInit);
 
     const checkRequest = () => {
@@ -491,7 +502,7 @@ export class PoppyExternalClient {
           .json()
           .catch(() => null)) as { code?: string } | null;
         checkRequest();
-        if (!retried && errBody?.code === "invalid_token") {
+        if (!retried && !init.onDispatch && errBody?.code === "invalid_token") {
           void res.body?.cancel().catch(() => {});
           await this.refreshTokens(accessToken);
           checkRequest();
@@ -515,6 +526,7 @@ export class PoppyExternalClient {
       body?: unknown;
       auth?: boolean;
       signal?: AbortSignal | undefined;
+      onDispatch?: () => void;
     } = {},
   ): Promise<unknown> {
     const version = this.credentialVersion;
@@ -986,11 +998,11 @@ export class PoppyExternalClient {
         this.getConversation(conversationId, signal),
       );
     if (unconfirmedHold) {
-      if (
-        unconfirmedHold.state === "succeeded" ||
-        (input.decision !== "retry" && input.decision !== "settle")
-      )
-        throw heldDecision();
+      const expected = decisionRecoveryState(
+        unconfirmedHold.recovery,
+        input.decision,
+      );
+      if (!expected) throw heldDecision();
       if (input.decision === "retry" && unconfirmedHold.retryAt > Date.now())
         throw new PoppyApiError(
           429,
@@ -1000,21 +1012,36 @@ export class PoppyExternalClient {
           unconfirmedHold.state,
         );
       const view = await read();
+      const currentHold = this.heldDecisions.get(key);
+      checkDecisionCooldown(currentHold);
       if (
+        currentHold?.unconfirmed !== unconfirmedHold ||
         !view.active ||
         !view.companies.some((c) => c.origin === origin) ||
         !view.proposals.some(
-          (p) => matches(p) && p.state === "uncertain" && !p.informational,
+          (p) =>
+            matches(p) &&
+            p.state === expected &&
+            !p.informational &&
+            (expected !== "proposed" || Date.parse(p.expiresAt) > Date.now()),
         )
       )
         throw new DecisionResponseError(heldDecision(), view);
     }
     this.assertCurrentCredentials(version);
     signal?.throwIfAborted();
+    let dispatched = false;
     try {
       const data = await this.jsonRequest(
         `/conversations/${encodeURIComponent(conversationId)}/proposals/${encodeURIComponent(proposalId)}/decision`,
-        { method: "POST", body: input, signal },
+        {
+          method: "POST",
+          body: input,
+          signal,
+          onDispatch: () => {
+            dispatched = true;
+          },
+        },
       );
       if (
         !record(data) ||
@@ -1067,7 +1094,18 @@ export class PoppyExternalClient {
           !manualDecision)
       )
         throw invalidResponse();
-      this.heldDecisions.delete(key);
+      if (
+        proposal.state === "succeeded" ||
+        unconfirmedHold?.state === "succeeded"
+      )
+        this.heldDecisions.set(key, {
+          unconfirmed: {
+            recovery: "settle_only",
+            state: "succeeded",
+            retryAt: 0,
+          },
+        });
+      else this.heldDecisions.delete(key);
       return {
         proposal,
         state: data.state,
@@ -1076,7 +1114,7 @@ export class PoppyExternalClient {
     } catch (caught) {
       const error =
         caught instanceof PoppyApiError ? caught : invalidResponse();
-      if (version !== this.credentialVersion) throw caught;
+      if (!dispatched || version !== this.credentialVersion) throw caught;
       if (
         error.status === 429 &&
         error.code === "account_rate_limited" &&
@@ -1093,28 +1131,65 @@ export class PoppyExternalClient {
         });
         throw error;
       }
+      const notDispatched =
+        error.dispatchState === "not_dispatched" &&
+        error.operationState === undefined &&
+        error.code !== "outcome_unknown";
+      const previous = this.heldDecisions.get(key);
       const unconfirmed =
-        error.operationState !== undefined ||
-        error.code === "outcome_unknown" ||
-        error.code === "conversation_save_conflict" ||
-        error.status === 429 ||
-        error.status === 408 ||
-        error.status >= 500;
-      if (unconfirmed)
+        !notDispatched &&
+        (error.operationState !== undefined ||
+          error.code === "outcome_unknown" ||
+          error.code === "conversation_save_conflict" ||
+          error.status === 429 ||
+          error.status === 408 ||
+          error.status >= 500);
+      if (notDispatched) {
+        // A refusal of this request cannot resolve an earlier ambiguous write.
         this.heldDecisions.set(key, {
-          ...this.heldDecisions.get(key),
+          ...previous,
+          unconfirmed: previous?.unconfirmed ?? {
+            recovery:
+              input.decision === "approve" || input.decision === "decline"
+                ? "manual"
+                : "same_approval",
+            retryAt: 0,
+          },
+          ...(error.retryAfterMs !== undefined && {
+            cooldown: {
+              until: Math.max(
+                previous?.cooldown?.until ?? 0,
+                Date.now() + error.retryAfterMs,
+              ),
+              message: error.message,
+            },
+          }),
+        });
+      } else if (unconfirmed) {
+        const state =
+          previous?.unconfirmed?.state === "succeeded"
+            ? "succeeded"
+            : error.operationState;
+        this.heldDecisions.set(key, {
+          ...previous,
           unconfirmed: {
-            ...(error.operationState ? { state: error.operationState } : {}),
+            recovery:
+              previous?.unconfirmed?.recovery === "settle_only"
+                ? "settle_only"
+                : decisionRecovery(state),
+            ...(state ? { state } : {}),
             retryAt: Math.max(
-              this.heldDecisions.get(key)?.unconfirmed?.retryAt ?? 0,
+              previous?.unconfirmed?.retryAt ?? 0,
               error.retryAfterMs === undefined
                 ? 0
                 : Date.now() + error.retryAfterMs,
             ),
           },
         });
+      }
       if (signal?.aborted) throw caught;
       if (
+        !notDispatched &&
         !unconfirmed &&
         !["terms_changed", "outcome_known", "proposal_expired"].includes(
           error.code ?? "",
@@ -1134,6 +1209,7 @@ export class PoppyExternalClient {
               error.code,
               error.retryAfterMs,
               error.operationState,
+              error.dispatchState,
             )
           : error,
         view,
@@ -1329,8 +1405,12 @@ function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status < 600);
 }
 
-function retryAfterMs(response: Response): number | undefined {
-  if (response.status !== 429) return;
+function retryAfterMs(
+  response: Response,
+  unavailable = false,
+): number | undefined {
+  if (response.status !== 429 && !(unavailable && response.status === 503))
+    return;
   const value = response.headers.get("retry-after")?.trim() ?? "";
   const delay = /^\d+$/.test(value)
     ? Number(value) * 1000
@@ -1387,13 +1467,15 @@ function heldDecision() {
 
 function responseError(response: Response, value: unknown) {
   const data = record(value) ? value : {};
+  const notDispatched = data.dispatchState === "not_dispatched";
   return new PoppyApiError(
     response.status,
     typeof data.error === "string"
       ? data.error
       : `Poppy API error (${response.status})`,
     typeof data.code === "string" ? data.code : undefined,
-    retryAfterMs(response),
+    retryAfterMs(response, notDispatched),
     isOperationState(data.operationState) ? data.operationState : undefined,
+    notDispatched ? "not_dispatched" : undefined,
   );
 }
