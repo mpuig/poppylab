@@ -61,4 +61,17 @@ outcome makes room, and settlement normalizes the store again. Existing global
 storage, company, and archive limits still apply. A late release cannot reopen
 or write to an archived or deleted conversation.
 
+An explicit decline or a user settlement of `not_done` closes that exact
+revision. A connection remembers up to 256 digests of closed operation ID
+and revision pairs, even if the card is replaced or evicted. A different
+revision can still be offered. At capacity the connection stops accepting
+proposals rather than forgetting a closure; reads and reconciliation still
+work. The limit is separate from completed-operation replay protection.
+
+If two approval sends contend for the same operation slot after a lost lease,
+the server retains distinct unresolved references without turning the displaced
+send into an actionable card. A newer successful revision stays authoritative.
+Displaced evidence is internal and carries no terms, request or account data;
+it is subject to the same stored-run byte limit.
+
 See [storage limits and conflicts](portable-runtime.md#conversation-storage-and-conflicts) for the byte budget and [ordered proposals](channel-sdk.md#proposals-and-ordered-sse-voice) for client-side reconciliation.

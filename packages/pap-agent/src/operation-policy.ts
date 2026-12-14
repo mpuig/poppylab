@@ -1,11 +1,49 @@
 import { originOf } from "./connections";
-import type { Connection, Operation, Run } from "./run-types";
+import type {
+  Connection,
+  DisplacedApproval,
+  Operation,
+  Run,
+} from "./run-types";
 
 /** The approval was sent; retention is required even if no action is permitted. */
 export function needsReconciliation(
   op: Operation | undefined,
 ): op is Operation<"uncertain"> {
   return op?.state === "uncertain";
+}
+
+export const closesRevision = (
+  op: Operation,
+): op is Operation<"declined"> | Operation<"expired"> =>
+  op.state === "declined" ||
+  (op.state === "expired" && op.userSaid?.outcome === "not_done");
+
+export const approvalReference = (op: Operation) =>
+  op.approval?.reference ??
+  op.settledApprovalReference ??
+  op.approvedBy?.reference;
+
+/** Older records may have no reference; retain their same-revision merge precedence. */
+export function sameApprovalAttempt(a: Operation, b: Operation) {
+  const first = approvalReference(a);
+  const second = approvalReference(b);
+  return a.revision === b.revision && (!first || !second || first === second);
+}
+
+export function displacedApproval(
+  origin: string,
+  op: Operation<"uncertain">,
+): DisplacedApproval {
+  return {
+    origin,
+    operation_id: op.operation_id,
+    revision: op.revision,
+    ...(op.approval && {
+      reference: op.approval.reference,
+      approved_at: op.approval.approved_at,
+    }),
+  };
 }
 
 /** A token rotation alone changes neither the account nor its consent. */

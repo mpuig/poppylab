@@ -4,17 +4,23 @@ import {
   accountWordsWithheld,
   operationAccounts,
   mergeRetiredActions,
+  mergeClosedRevisions,
   normalizeOperations,
   retiredAction,
+  storedOperation,
 } from "./operation-store";
 import { bytesOf, RUN_LIMITS } from "./run-size";
 import {
+  approvalReference,
+  closesRevision,
+  displacedApproval,
   formerEvidence,
   loseOperationContext,
   needsReconciliation,
+  sameApprovalAttempt,
   sameOperationConsent,
 } from "./operation-policy";
-import type { Operation, Run } from "./runtime";
+import type { DisplacedApproval, Operation, Run } from "./run-types";
 
 type OperationMergePolicy = "all" | "uncertain-only";
 type OperationMerge =
@@ -46,6 +52,10 @@ function mergeOperations(
   baseline: Run,
   policy: OperationMergePolicy,
 ) {
+  for (const evidence of incoming.displacedApprovals ?? [])
+    if (!baseline.displacedApprovals?.some((op) => sameEvidence(op, evidence)))
+      keepEvidence(latest, evidence);
+
   // A removal can win before or after the stale approval is merged into
   // the still-locked run. Both orders leave the same minimal evidence.
   for (const mine of incoming.connections) {
@@ -55,12 +65,19 @@ function mergeOperations(
     const base = connectionAt(baseline, origin);
     if (!base || base.incarnation !== mine.incarnation) continue;
     const left = latest.former?.find((company) => originOf(company) === origin);
-    const unknown = Object.entries(mine.operations ?? {}).flatMap(([id, op]) =>
-      needsReconciliation(op) &&
-      !isDeepStrictEqual(op, base.operations?.[id]) &&
-      !Object.hasOwn(left?.operations ?? {}, id)
-        ? [[id, formerEvidence(op)] as const]
-        : [],
+    const unknown = Object.entries(mine.operations ?? {}).flatMap(
+      ([id, op]) => {
+        if (
+          !needsReconciliation(op) ||
+          isDeepStrictEqual(op, storedOperation(base, id))
+        )
+          return [];
+        const previous = left && storedOperation(left, id);
+        if (!previous) return [[id, formerEvidence(op)] as const];
+        if (!sameApprovalAttempt(op, previous))
+          keepEvidence(latest, displacedApproval(origin, op));
+        return [];
+      },
     );
     if (unknown.length)
       noteFormer(latest, {
@@ -74,6 +91,7 @@ function mergeOperations(
     const mine = connectionAt(incoming, origin);
     if (!mine || mine.incarnation !== theirs.incarnation) continue;
     const base = connectionAt(baseline, origin);
+    mergeClosedRevisions(theirs, mine);
     const retired = mine.retiredActions?.filter(
       (id) => !base?.retiredActions?.includes(id),
     );
@@ -87,11 +105,11 @@ function mergeOperations(
       if (policy === "uncertain-only" && op.state !== "uncertain") continue;
       const listed = operationAccounts(mine, id);
       if (
-        isDeepStrictEqual(op, base?.operations?.[id]) &&
+        isDeepStrictEqual(op, base && storedOperation(base, id)) &&
         isDeepStrictEqual(listed, operationAccounts(base ?? {}, id))
       )
         continue;
-      const other = theirs.operations?.[id];
+      const other = storedOperation(theirs, id);
       const consentChanged = !sameOperationConsent(mine, theirs);
       const foreignConsentChanged = listed.some((account) => {
         if (account === origin) return false;
@@ -110,68 +128,138 @@ function mergeOperations(
         (op.state === "proposed" && retiredAction(theirs, id))
       )
         continue;
-      const take = !other || keepsMine(op, other);
+      const contextChanged = consentChanged || foreignConsentChanged;
+      if (progress(op) >= 2) discardEvidence(latest, origin, op);
+      // A late old-account outcome cannot displace today's record. An
+      // uncertain send still blocks a repeat under the same local consent.
+      const reference = approvalReference(op);
+      const reconcilesOther =
+        progress(op) >= 2 &&
+        needsReconciliation(other) &&
+        op.revision === other.revision &&
+        !!reference &&
+        reference === approvalReference(other);
+      const unchangedOffer =
+        other?.state === "proposed" &&
+        base &&
+        isDeepStrictEqual(other, storedOperation(base, id));
+      const take =
+        !other ||
+        ((!contextChanged ||
+          reconcilesOther ||
+          unchangedOffer ||
+          (!consentChanged &&
+            needsReconciliation(op) &&
+            other.state === "proposed")) &&
+          keepsMine(op, other));
       const winner = take ? op : other;
+      const displaced = take ? other : op;
+      if (
+        needsReconciliation(displaced) &&
+        (contextChanged || !sameApprovalAttempt(displaced, winner))
+      )
+        keepEvidence(latest, displacedApproval(origin, displaced));
+      const linked =
+        !!other && !contextChanged && sameApprovalAttempt(op, other);
       // Preserve reconciliation, not permission to disclose old account words.
       const withheld =
-        accountWordsWithheld(op) ||
-        (other && accountWordsWithheld(other)) ||
-        (take && (consentChanged || foreignConsentChanged));
+        accountWordsWithheld(winner) ||
+        (linked && (accountWordsWithheld(op) || accountWordsWithheld(other))) ||
+        (take && contextChanged);
       const result = withheld
         ? { ...winner, accountWords: "withheld" as const }
         : { ...winner };
       if (
-        (take && (consentChanged || foreignConsentChanged)) ||
-        (other &&
-          op.revision === other.revision &&
-          (op.accountContextLost || other.accountContextLost))
+        (take && contextChanged) ||
+        (linked && (op.accountContextLost || other.accountContextLost))
       )
         loseOperationContext(result);
       (theirs.operations ??= {})[id] = result;
-      if (listed.length) {
-        const accounts = (theirs.operationAccounts ??= {});
-        accounts[id] = [
-          ...new Set([...operationAccounts(theirs, id), ...listed]),
+      if (take || !contextChanged) {
+        const accounts = [
+          ...new Set([
+            ...(other && !consentChanged ? operationAccounts(theirs, id) : []),
+            ...listed,
+          ]),
         ];
+        if (accounts.length) (theirs.operationAccounts ??= {})[id] = accounts;
       }
     }
   }
+  if (latest.displacedApprovals) {
+    latest.displacedApprovals = latest.displacedApprovals.filter((evidence) => {
+      const connection = connectionAt(latest, evidence.origin);
+      const op =
+        connection && storedOperation(connection, evidence.operation_id);
+      return (
+        !op ||
+        !evidence.reference ||
+        evidence.revision !== op.revision ||
+        evidence.reference !== approvalReference(op) ||
+        (!needsReconciliation(op) && progress(op) < 2)
+      );
+    });
+    if (!latest.displacedApprovals.length) delete latest.displacedApprovals;
+  }
+}
+
+function sameEvidence(a: DisplacedApproval, b: DisplacedApproval) {
+  return (
+    a.origin === b.origin &&
+    a.operation_id === b.operation_id &&
+    a.revision === b.revision &&
+    a.reference === b.reference
+  );
+}
+
+function discardEvidence(run: Run, origin: string, op: Operation) {
+  const reference = approvalReference(op);
+  if (!reference || !run.displacedApprovals) return;
+  run.displacedApprovals = run.displacedApprovals.filter(
+    (entry) =>
+      !sameEvidence(entry, {
+        origin,
+        operation_id: op.operation_id,
+        revision: op.revision,
+        reference,
+      }),
+  );
+}
+
+function keepEvidence(run: Run, evidence: DisplacedApproval) {
+  const entries = (run.displacedApprovals ??= []);
+  if (!entries.some((op) => sameEvidence(op, evidence))) entries.push(evidence);
 }
 
 /**
- * Of this request's copy of an operation and the newer run's, whether
- * this request's is kept (Operations v3 §7).
- *
- * The same revision: the one further along (`progress`), else the one
- * changed last, else the newer run's.
- *
- * Two revisions (a Company offers new terms under the same ID once the
- * earlier ones are proposed, declined or refused): an approval out with
- * an unknown outcome is never the one dropped. Otherwise the later
- * revision, the one the Company offered last (`offered`, when it came
- * here: not `changed`, which a late change to the earlier one moves, nor
- * `expires_at`, since a Company may hold later terms for less time). For
- * one stored before revisions were timed, the one that expires last. On
- * a tie, the one changed last. Both out with an unknown outcome: the later
- * revision, since the Company holds those terms now and answers a retry
- * of their approval, where a retry of the earlier one's is answered with
- * new terms and stays unknown. The User, checking with the Company before
- * it is settled, finds a change the earlier one made there too.
+ * Keep one authoritative record per ID. A replay can't outrank a decision
+ * on its revision. An unknown approval outranks an ordinary different
+ * revision, but never displaces a newer successful one.
  */
 function keepsMine(mine: Operation, theirs: Operation) {
   const changed = (mine.changed ?? 0) > (theirs.changed ?? 0);
-  if (mine.revision === theirs.revision)
-    return progress(mine) === progress(theirs)
-      ? changed
-      : progress(mine) > progress(theirs);
-  const unknown = (op: Operation) => op.state === "uncertain";
-  if (unknown(mine) !== unknown(theirs)) return unknown(mine);
+  if (mine.revision === theirs.revision) {
+    if (progress(mine) !== progress(theirs))
+      return progress(mine) > progress(theirs);
+    if (closesRevision(mine) !== closesRevision(theirs))
+      return closesRevision(mine);
+    return changed;
+  }
   // When each revision came; for one stored before revisions were timed,
   // when it expires, the next best sign of which came last.
   const timed = mine.offered !== undefined && theirs.offered !== undefined;
   const came = (op: Operation) =>
     (timed ? op.offered : Date.parse(op.expires_at)) || 0;
-  return came(mine) === came(theirs) ? changed : came(mine) > came(theirs);
+  const recency =
+    came(mine) - came(theirs) ||
+    (timed ? (mine.recordedOrder ?? 0) - (theirs.recordedOrder ?? 0) : 0) ||
+    (mine.changed ?? 0) - (theirs.changed ?? 0);
+  if (needsReconciliation(mine) !== needsReconciliation(theirs)) {
+    if (mine.state === "succeeded" && recency >= 0) return true;
+    if (theirs.state === "succeeded" && recency <= 0) return false;
+    return needsReconciliation(mine);
+  }
+  return recency > 0;
 }
 
 /**

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextAutoApproval } from "./auto-approval";
 import {
+  ClosedRevisionReplay,
+  MAX_CLOSED_REVISIONS,
+  MAX_OPERATIONS,
+  normalizeOperations,
   ProposalsFull,
   recordOperation,
   UnchangedProposal,
@@ -152,7 +156,7 @@ it("takes the operation as proposed when it answers the approval itself: that ou
   expect(next).not.toHaveProperty("approval");
 });
 
-it.each(["proposed", "declined", "refused", "expired"] as const)(
+it.each(["proposed", "refused", "expired"] as const)(
   "offers a %s operation again when the Company proposes it again",
   (state) => {
     for (const again of [remote, dearer]) {
@@ -511,4 +515,96 @@ it("keeps an unresolved send intact until a known answer, then requires a fresh 
   });
   expect(next).not.toHaveProperty("approval");
   expect(next).not.toHaveProperty("userSaid");
+});
+
+it.each(["declined", "not_done"] as const)(
+  "does not reopen an identical revision after %s, even on a new turn",
+  (decision) => {
+    const connection = { companyAccount: "a" };
+    const op: Operation = recordOperation(connection, remote, request);
+    if (decision === "declined") {
+      transitionOperation(op, { kind: "declined" });
+    } else {
+      op.approval = approval;
+      transitionOperation(op, { kind: "unknown" });
+      transitionOperation(op, {
+        kind: "settled",
+        outcome: "not_done",
+        summary: "Checked with the Company",
+      });
+    }
+    const before = structuredClone(op);
+    const replay = recordOperation(connection, remote, {
+      ...request,
+      body: { replay: true },
+    });
+    expect(replay).toBe(op);
+    expect(replay).toEqual(before);
+    expect(
+      nextAutoApproval({
+        operations: [replay],
+        instruction: { maxCents: 3000, currency: "USD" },
+        signedIn: true,
+        busy: false,
+        decided: new Set(),
+      }),
+    ).toBeNull();
+    expect(recordOperation(connection, dearer, request).state).toBe("proposed");
+  },
+);
+
+it.each(["replacement", "eviction"] as const)(
+  "retains an explicit closure after %s of the card",
+  (loss) => {
+    const connection: Parameters<typeof recordOperation>[0] = {};
+    const op = recordOperation(connection, remote, request);
+    transitionOperation(op, { kind: "declined" });
+    if (loss === "replacement") {
+      expect(recordOperation(connection, dearer, request).state).toBe(
+        "proposed",
+      );
+    } else {
+      op.changed = 0;
+      for (let i = 0; i < MAX_OPERATIONS; i++)
+        recordOperation(
+          connection,
+          { ...remote, operation_id: `new_${i}` },
+          request,
+        );
+      expect(connection.operations?.[remote.operation_id]).toBeUndefined();
+    }
+    expect(() => recordOperation(connection, remote, request)).toThrow(
+      ClosedRevisionReplay,
+    );
+    expect(connection.closedRevisions).toHaveLength(1);
+  },
+);
+
+it("bounds closed revisions without dropping unresolved sends", () => {
+  const connection: Parameters<typeof recordOperation>[0] = {};
+  const pending = recordOperation(connection, remote, request);
+  transitionOperation(pending, { kind: "unknown" });
+  for (let i = 0; i < MAX_CLOSED_REVISIONS; i++) {
+    const op = recordOperation(
+      connection,
+      { ...remote, operation_id: `closed_${i}` },
+      request,
+    );
+    transitionOperation(op, { kind: "declined" });
+    normalizeOperations(connection);
+  }
+  expect(connection.closedRevisions).toHaveLength(MAX_CLOSED_REVISIONS);
+  expect(() => recordOperation(connection, dearer, request)).not.toThrow();
+  expect(recordOperation(connection, dearer, request)).toBe(pending);
+  expect(() =>
+    recordOperation(connection, { ...remote, operation_id: "fresh" }, request),
+  ).toThrow(ClosedRevisionReplay);
+  transitionOperation(pending, {
+    kind: "settled",
+    outcome: "not_done",
+    summary: "Checked",
+  });
+  normalizeOperations(connection);
+  expect(pending.state).toBe("expired");
+  expect(connection.closedRevisions).toHaveLength(MAX_CLOSED_REVISIONS);
 });
