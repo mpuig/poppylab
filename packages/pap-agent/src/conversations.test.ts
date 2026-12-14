@@ -69,6 +69,10 @@ const approval = {
   input_type: "tap",
   reference: "apr_test",
 };
+const refundResult = (text = "Refunded USD 8.00.") => ({
+  text,
+  data: { operation_id: approval.operation_id, refund: { amount_cents: 800 } },
+});
 /** Twenty approvals sent, each with no word back: no place for another. */
 const unknownOutcomes = (): NonNullable<Connection["operations"]> =>
   Object.fromEntries(
@@ -291,6 +295,72 @@ describe("conversations (§8) in Iris", () => {
       "send text only when a request it listed asks for it",
     ])
       expect(description).toContain(words);
+  });
+
+  it.each([
+    undefined,
+    null,
+    {},
+    [null],
+    [{ id: "bad cursor", type: "future_event" }],
+    [{ id: "e2" }],
+    [{ id: "e2", type: "message", message: [] }],
+    [
+      ...Array.from({ length: 100 }, (_, index) => ({
+        id: `known_${index}`,
+        type: "future_event",
+      })),
+      null,
+    ],
+  ])(
+    "rejects a malformed events batch without moving the cursor (%j)",
+    async (events) => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const { t, shown } = tools(run, (url) =>
+        new URL(url).searchParams.get("cursor") === "e0"
+          ? read([said("e1", { text: "Do not apply even this page." })], {
+              has_more: true,
+            })
+          : read([], { cursor: "e9", events }),
+      );
+      await expect(t.company_agent_read!.execute()).rejects.toThrow(
+        "Invalid conversation events",
+      );
+      expect(run.conversation).toEqual({
+        endpoint,
+        id: "cnv_1",
+        cursor: "e0",
+        seen: [],
+      });
+      expect(shown).toEqual([]);
+    },
+  );
+
+  it("rejects a cursor that skips beyond the last event", async () => {
+    const run = newRun();
+    run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+    const { t, shown } = tools(run, () =>
+      read([said("e1", { text: "Unread" })], { cursor: "e9" }),
+    );
+    await expect(t.company_agent_read!.execute()).rejects.toThrow(
+      "Invalid conversation cursor",
+    );
+    expect(run.conversation.cursor).toBe("e0");
+    expect(shown).toEqual([]);
+  });
+
+  it("advances through a well-formed unknown event without displaying it", async () => {
+    const run = newRun();
+    run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+    const { t, shown } = tools(run, () =>
+      read([{ id: "e1", type: "future_event", new_field: { future: true } }]),
+    );
+    await expect(t.company_agent_read!.execute()).resolves.toMatchObject({
+      replies: [],
+    });
+    expect(run.conversation).toMatchObject({ cursor: "e1", seen: ["e1"] });
+    expect(shown).toEqual([]);
   });
 
   it("starts a conversation, keeps the cursor, skips repeated events and shows Company content", async () => {
@@ -702,7 +772,12 @@ describe("conversations (§8) in Iris", () => {
       request: { conversation: { endpoint, id: "cnv_1" } },
     };
     const request = vi.fn(async () =>
-      read([said("e9", { text: "Refunded USD 8.00." })]),
+      read([
+        said("e9", {
+          as_of_request: approvalRequestId(approval),
+          ...refundResult(),
+        }),
+      ]),
     );
     expect(await approveInConversation(run, op, approval, request)).toEqual({
       summary: "Refunded USD 8.00.",
@@ -734,6 +809,7 @@ describe("conversations (§8) in Iris", () => {
     const terms = vi.fn(async () =>
       read([
         said("e10", {
+          as_of_request: approvalRequestId(approval),
           text: "New terms.",
           extensions: {
             operations: { operation: { ...operation, revision: "2-new" } },
@@ -748,6 +824,7 @@ describe("conversations (§8) in Iris", () => {
     const declined = vi.fn(async () =>
       read([
         said("e11", {
+          as_of_request: approvalRequestId(approval),
           text: "We can't do that.",
           extensions: {
             operations: {
@@ -811,7 +888,7 @@ describe("conversations (§8) in Iris", () => {
                   },
                 },
               })
-            : said("e12", { as_of_request: id, text: "Refunded USD 8.00." }),
+            : said("e12", { as_of_request: id, ...refundResult() }),
         ]);
       },
     );
@@ -909,7 +986,7 @@ describe("conversations (§8) in Iris", () => {
     const echo = said("e10", { id, role: "user", text: "Approved." });
     const completed = said("e11", {
       as_of_request: id,
-      text: "Refunded USD 8.00.",
+      ...refundResult(),
     });
     const oldError = said("e8", {
       text: "The previous request failed.",
@@ -924,8 +1001,167 @@ describe("conversations (§8) in Iris", () => {
       },
     };
 
+    it.each(["agent", "human"])(
+      "ignores unattributed %s chatter",
+      async (type) => {
+        await expect(
+          approveInConversation(newRun(), op, approval, async () =>
+            read([
+              said("e1", {
+                author: { type },
+                text: "Please wait for the outcome.",
+              }),
+            ]),
+          ),
+        ).rejects.toMatchObject({ status: 503 });
+      },
+    );
+
     it.each([
-      ["success", { text: "Refunded." }, { summary: "Refunded." }],
+      { text: "Refunded." },
+      { data: { operation_id: approval.operation_id, status: "pending" } },
+      { data: { operation_id: "op_other", refund: { amount_cents: 800 } } },
+      { data: { ...refundResult().data, revision: "wrong_revision" } },
+    ])(
+      "does not treat attributed non-receipts as success (%j)",
+      async (message) => {
+        await expect(
+          approveInConversation(newRun(), op, approval, async () =>
+            read([said("e1", { as_of_request: id, ...message })]),
+          ),
+        ).rejects.toMatchObject({ status: 503 });
+      },
+    );
+
+    it.each(["same page", "next page", "poll"])(
+      "returns an attributed refusal after progress (%s)",
+      async (delivery) => {
+        const progress = said("e1", { as_of_request: id, text: "Processing." });
+        const refusal = said("e2", { as_of_request: id, ...declined });
+        const request = vi
+          .fn()
+          .mockResolvedValueOnce(
+            read(delivery === "same page" ? [progress, refusal] : [progress], {
+              has_more: delivery === "next page",
+              working: delivery === "poll",
+            }),
+          )
+          .mockResolvedValueOnce(read([refusal]));
+        await expect(
+          approveInConversation(newRun(), op, approval, request),
+        ).rejects.toMatchObject({
+          code: "approval_declined",
+          declined: { reason: "Not performed." },
+        });
+        expect(request).toHaveBeenCalledTimes(delivery === "same page" ? 1 : 2);
+      },
+    );
+
+    it.each([
+      { refunds: [{ amount_cents: 800 }] },
+      { card: { id: "card_HLB_A401", status: "frozen" } },
+      { case_id: "case_Juniper1" },
+      {
+        change: {
+          usage_point_id: "UP-R1",
+          to_plan: "flat",
+          effective_date: "2026-12-01",
+        },
+      },
+    ])("accepts the Lab's supported structured results (%j)", async (data) => {
+      await expect(
+        approveInConversation(newRun(), op, approval, async () =>
+          read([
+            said("e1", {
+              as_of_request: id,
+              data: { operation_id: approval.operation_id, ...data },
+            }),
+          ]),
+        ),
+      ).resolves.toEqual({
+        summary: "Lantern Noodle Bar performed the approved operation.",
+      });
+    });
+
+    it("does not settle a receipt when has_more is missing", async () => {
+      const request = vi.fn(async () =>
+        read([completed], { has_more: undefined }),
+      );
+      await expect(
+        approveInConversation(newRun(), op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(request).toHaveBeenCalledOnce();
+    });
+
+    it("does not resolve from a receipt before exhausting unread pages", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      let page = 0;
+      const request = vi.fn(async () => {
+        const events =
+          ++page === 1
+            ? [completed]
+            : [{ id: `p${page}`, type: "future_event" }];
+        return read(events, { has_more: true });
+      });
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(run.conversation).toEqual({
+        endpoint,
+        id: "cnv_1",
+        cursor: "e0",
+        seen: [],
+      });
+    });
+
+    it("does not consume an apparently successful approval with a malformed continuation", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(read([completed], { has_more: true }))
+        .mockResolvedValueOnce(read([null], { cursor: "e13" }));
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(run.conversation).toEqual({
+        endpoint,
+        id: "cnv_1",
+        cursor: "e0",
+        seen: [],
+      });
+    });
+
+    it("does not reuse a snapshot written before terminal evidence was required", async () => {
+      const run = newRun();
+      const restored: Connection = JSON.parse(
+        JSON.stringify({
+          ...run,
+          conversation: {
+            endpoint,
+            id: "cnv_1",
+            cursor: "e0",
+            seen: [],
+            approvalReplies: [
+              {
+                id,
+                reply: { kind: "performed", summary: "Still processing." },
+              },
+            ],
+          },
+        }),
+      );
+      const request = vi.fn(async () => read([]));
+      await expect(
+        approveInConversation(restored, op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(request).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["success", refundResult("Refunded."), { summary: "Refunded." }],
       [
         "decline",
         declined,
@@ -961,6 +1197,41 @@ describe("conversations (§8) in Iris", () => {
         expect(send).not.toHaveBeenCalled();
       },
     );
+
+    it("resumes a bounded ordinary read from retained evidence and sees the later refusal", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      let page = 0;
+      const { t } = tools(run, () => {
+        const events =
+          ++page === 1
+            ? [completed]
+            : [{ id: `p${page}`, type: "future_event" }];
+        return read(events, { has_more: true });
+      });
+      await expect(t.company_agent_read!.execute()).resolves.toMatchObject({
+        has_more: true,
+      });
+      const request = vi.fn(async () =>
+        read([said("e12", { as_of_request: id, ...declined })]),
+      );
+      await expect(
+        approveInConversation(
+          JSON.parse(JSON.stringify(run)),
+          op,
+          approval,
+          request,
+        ),
+      ).rejects.toMatchObject({
+        code: "approval_declined",
+        declined: { reason: "Not performed." },
+      });
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        `${endpoint}/cnv_1/events?wait=10&cursor=p4`,
+        "GET",
+      );
+    });
 
     it("applies invitations and state before saving the approval page, including after a decline", async () => {
       const run = newRun();
@@ -1089,18 +1360,16 @@ describe("conversations (§8) in Iris", () => {
       });
     });
 
-    it("discards legacy messages before the echo across pages and keeps a legacy reply after it", async () => {
+    it("does not turn legacy messages into a receipt before or after an echo", async () => {
       const request = vi
         .fn()
         .mockResolvedValueOnce(
           read([oldError, said("e9", newTerms)], { has_more: true }),
         )
-        .mockResolvedValueOnce(
-          read([echo, said("e11", { text: "Refunded USD 8.00." })]),
-        );
+        .mockResolvedValueOnce(read([echo, said("e11", refundResult())]));
       await expect(
         approveInConversation(newRun(), op, approval, request),
-      ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+      ).rejects.toMatchObject({ status: 503 });
 
       await expect(
         approveInConversation(newRun(), op, approval, async () =>
@@ -1173,10 +1442,9 @@ describe("conversations (§8) in Iris", () => {
             { has_more: true },
           );
         expect(url).toBe(`${endpoint}/cnv_1/events?cursor=e8`);
-        return read(
-          [said("e9", { as_of_request: reqId, text: "Refunded USD 8.00." })],
-          { has_more: false },
-        );
+        return read([said("e9", { as_of_request: reqId, ...refundResult() })], {
+          has_more: false,
+        });
       },
     );
     await expect(
@@ -1211,10 +1479,9 @@ describe("conversations (§8) in Iris", () => {
         pollCalls++;
         if (method === "POST") return read([], { cursor: "e8", working: true });
         expect(url).toBe(`${endpoint}/cnv_1/events?wait=10&cursor=e8`);
-        return read(
-          [said("e9", { as_of_request: reqId, text: "Refunded USD 8.00." })],
-          { working: false },
-        );
+        return read([said("e9", { as_of_request: reqId, ...refundResult() })], {
+          working: false,
+        });
       },
     );
     await expect(
@@ -1247,62 +1514,30 @@ describe("conversations (§8) in Iris", () => {
     expect(workingRun.conversation.seen).toEqual(["e7"]);
   });
 
-  it("settles immediately on a matching as_of_request reply even while working is true (§8.4)", async () => {
-    const op = {
-      ...operation,
-      state: "proposed" as const,
-      request: { conversation: { endpoint, id: "cnv_1" } },
-    };
-    const reqId = approvalRequestId(approval);
-
-    // Matching reply on the approval POST itself while working stays true.
-    const onPostRun = newRun();
-    onPostRun.conversation = {
-      endpoint,
-      id: "cnv_1",
-      cursor: "e7",
-      seen: ["e7"],
-    };
-    const onPost = vi.fn(async () =>
-      read([said("e8", { as_of_request: reqId, text: "Refunded USD 8.00." })], {
-        working: true,
-      }),
-    );
-    await expect(
-      approveInConversation(onPostRun, op, approval, onPost),
-    ).resolves.toEqual({ summary: "Refunded USD 8.00." });
-    expect(onPost).toHaveBeenCalledTimes(1);
-    expect(onPostRun.conversation.cursor).toBe("e8");
-    expect(onPostRun.conversation.seen).toContain("e8");
-
-    // Matching reply on a follow-up poll while working stays true.
-    const onPollRun = newRun();
-    onPollRun.conversation = {
-      endpoint,
-      id: "cnv_1",
-      cursor: "e7",
-      seen: ["e7"],
-    };
-    const onPoll = vi.fn(
-      async (_r: Connection, _url: string, method: string) =>
-        method === "POST"
-          ? read([], { cursor: "e8", working: true })
-          : read(
-              [
-                said("e9", {
-                  as_of_request: reqId,
-                  text: "Refunded USD 8.00.",
-                }),
-              ],
-              { working: true },
-            ),
-    );
-    await expect(
-      approveInConversation(onPollRun, op, approval, onPoll),
-    ).resolves.toEqual({ summary: "Refunded USD 8.00." });
-    expect(onPoll).toHaveBeenCalledTimes(2);
-    expect(onPollRun.conversation.cursor).toBe("e9");
-  });
+  it.each([true, false])(
+    "requires the working thread to drain before settling a structured result (on POST: %s)",
+    async (onPost) => {
+      const run = newRun();
+      const op: Operation = {
+        ...operation,
+        state: "proposed",
+        request: { conversation: { endpoint, id: "cnv_1" } },
+      };
+      const receipt = said("e8", {
+        as_of_request: approvalRequestId(approval),
+        ...refundResult(),
+      });
+      const request = vi.fn();
+      if (!onPost) request.mockResolvedValueOnce(read([], { working: true }));
+      request.mockResolvedValueOnce(read([receipt], { working: true }));
+      request.mockResolvedValueOnce(read([], { cursor: "e8" }));
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+      expect(request).toHaveBeenCalledTimes(onPost ? 2 : 3);
+      expect(run.conversation).toMatchObject({ cursor: "e8", seen: ["e8"] });
+    },
+  );
 
   it("restores cursor and seen on page read failure or working timeout so a retry sees the reply and succeeds", async () => {
     const op = {
@@ -1333,10 +1568,9 @@ describe("conversations (§8) in Iris", () => {
         }
         expect(url).toBe(`${endpoint}/cnv_1/events?cursor=e8`);
         if (pageFailAttempt === 1) throw new Error("socket hang up");
-        return read(
-          [said("e9", { as_of_request: reqId, text: "Refunded USD 8.00." })],
-          { has_more: false },
-        );
+        return read([said("e9", { as_of_request: reqId, ...refundResult() })], {
+          has_more: false,
+        });
       },
     );
     await expect(
@@ -1351,7 +1585,7 @@ describe("conversations (§8) in Iris", () => {
     expect(pageFailRun.conversation.cursor).toBe("e7");
     expect(pageFailRun.conversation.seen).toEqual(["e7", "e9"]);
 
-    // 2. Stays working with an unattributed reply -> restores cursor/seen, retry reads it again and succeeds.
+    // 2. Stays working with an attributed receipt -> restores cursor/seen, retry reads it again and succeeds.
     const retryWorkingRun = newRun();
     retryWorkingRun.conversation = {
       endpoint,
@@ -1365,9 +1599,12 @@ describe("conversations (§8) in Iris", () => {
         if (method === "POST") {
           workingAttempt++;
           expect(url).toBe(`${endpoint}/cnv_1/messages?wait=10&cursor=e7`);
-          return read([said("e8", { text: "Refunded USD 8.00." })], {
-            working: workingAttempt === 1,
-          });
+          return read(
+            [said("e8", { as_of_request: reqId, ...refundResult() })],
+            {
+              working: workingAttempt === 1,
+            },
+          );
         }
         // Polls after the first POST read from cursor=e8 and see nothing new yet.
         expect(url).toBe(`${endpoint}/cnv_1/events?wait=10&cursor=e8`);
@@ -1637,7 +1874,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
   it("retains an approval outcome read on Direct Conversation close without exposing it to the parent", async () => {
     const directReply = said("e1", {
       as_of_request: approvalRequestId(approval),
-      text: "Direct reply",
+      ...refundResult("Direct reply"),
     });
     const { run, s, shown } = session(() =>
       read([directReply], {
@@ -1682,6 +1919,43 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
+  it("does not settle a retained Direct Conversation receipt while the thread is working", async () => {
+    const id = approvalRequestId(approval);
+    const { run, s } = session(() =>
+      read([said("e1", { as_of_request: id, ...refundResult() })], {
+        conversation_id: "cnv_d",
+        working: true,
+      }),
+    );
+    run.conversation = {
+      endpoint,
+      id: "cnv_1",
+      cursor: "e0",
+      seen: [],
+      direct: { id: "cnv_d", seen: [] },
+    };
+    await s.direct("say", "Any update?");
+    const op: Operation = {
+      ...operation,
+      state: "uncertain",
+      request: { conversation: { endpoint, id: "cnv_d" } },
+    };
+    const request = vi.fn(async () =>
+      read([], { conversation_id: "cnv_d", working: true, cursor: "e1" }),
+    );
+    await expect(
+      approveInConversation(run, op, approval, request),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(request).toHaveBeenCalledTimes(4);
+    for (const call of request.mock.calls)
+      expect(call).toEqual([
+        run,
+        `${endpoint}/cnv_d/events?wait=10&cursor=e1`,
+        "GET",
+      ]);
+    expect(run.conversation.cursor).toBe("e0");
+  });
+
   it("approves an operation from the Direct Conversation, ignoring the earlier proposal in the read", async () => {
     const run = newRun();
     run.conversation = {
@@ -1710,7 +1984,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
           proposal,
           said("evt_d4", {
             as_of_request: approvalRequestId(approval),
-            text: "Refunded USD 37.00.",
+            ...refundResult("Refunded USD 37.00."),
           }),
         ],
         { conversation_id: "cnv_d" },

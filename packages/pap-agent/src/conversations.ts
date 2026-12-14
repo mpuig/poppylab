@@ -63,6 +63,8 @@ type Thread = {
     id: string;
     account?: string;
     reply: ApprovalReply;
+    /** False until the bounded read reaches a quiet, fully drained page. */
+    complete: boolean;
   }>;
   handoff?: string;
   responder?: string;
@@ -132,37 +134,74 @@ export function conversationEndpoint(company: DiscoveredCompany) {
     : undefined;
 }
 
+type Event = Record<string, unknown> & { id: string; type: string };
+const validId = (value: unknown): value is string =>
+  typeof value === "string" && ID.test(value);
+
+function validEvent(event: unknown): event is Event {
+  if (
+    !object(event) ||
+    !validId(event.id) ||
+    typeof event.type !== "string" ||
+    !event.type.trim()
+  )
+    return false;
+  switch (event.type) {
+    case "message":
+      return object(event.message);
+    case "authorization":
+      return typeof event.scope === "string";
+    case "state":
+      return (
+        typeof event.handoff === "string" &&
+        typeof event.responder === "string" &&
+        typeof event.closed === "boolean"
+      );
+    case "direct_opened":
+    case "direct_closed":
+      return validId(event.conversation_id);
+    case "user_requested":
+      return event.reason === undefined || typeof event.reason === "string";
+    default:
+      // §8.5: unknown event types still occupy a position in the log.
+      return true;
+  }
+}
+
 /** §8.5: a read response, checked before anything in it is used. */
 function parseRead(value: unknown) {
   if (
     !object(value) ||
-    typeof value.conversation_id !== "string" ||
-    !ID.test(value.conversation_id) ||
+    !validId(value.conversation_id) ||
     typeof value.working !== "boolean" ||
-    typeof value.closed !== "boolean"
+    typeof value.closed !== "boolean" ||
+    (value.has_more !== undefined && typeof value.has_more !== "boolean")
   )
     throw new Error("Invalid conversation response");
-  const raw = Array.isArray(value.events) ? value.events : [];
-  const truncated = raw.length > 100;
-  const events = raw
-    .slice(0, 100)
-    .filter(
-      (e): e is Record<string, unknown> & { id: string } =>
-        object(e) && typeof e.id === "string" && ID.test(e.id),
-    );
+  const raw: unknown = value.events;
+  if (!Array.isArray(raw)) throw new Error("Invalid conversation events");
+  for (const event of raw)
+    if (!validEvent(event)) throw new Error("Invalid conversation events");
+  const events = (raw as Event[]).slice(0, 100);
+  const truncated = raw.length > events.length;
+  const last = (raw as Event[]).at(-1)?.id;
+  const remoteCursor = value.cursor;
+  if (
+    (remoteCursor != null && !validId(remoteCursor)) ||
+    (last && remoteCursor != null && remoteCursor !== last)
+  )
+    throw new Error("Invalid conversation cursor");
   // Every event ID is also a cursor (§8.5). Never jump to the remote
   // cursor when local processing has left part of its page unread.
-  const cursor = truncated
-    ? events.at(-1)?.id
-    : typeof value.cursor === "string" && ID.test(value.cursor)
-      ? value.cursor
-      : undefined;
-  if (truncated && !cursor) throw new Error("Invalid conversation events");
+  const cursor = events.at(-1)?.id ?? remoteCursor ?? undefined;
   return {
     id: value.conversation_id,
     events,
     cursor,
     hasMore: truncated || value.has_more === true,
+    // A legacy read can show messages without has_more, but it doesn't
+    // prove there are no unread pages for an approval decision.
+    drained: !truncated && value.has_more === false && !value.working,
     // §8.7: an unknown handoff counts as pending, an unknown responder as human.
     working: value.working,
     handoff: value.handoff === "none" ? "none" : "pending",
@@ -172,7 +211,6 @@ function parseRead(value: unknown) {
 }
 
 type Read = ReturnType<typeof parseRead>;
-type Event = Read["events"][number];
 const companyMessage = (e: Event) =>
   e.type === "message" && object(e.message) && e.message.role !== "user"
     ? e.message
@@ -269,7 +307,16 @@ export function conversationSession(connection: Connection, options: Options) {
       const m = companyMessage(e);
       if (m) {
         const approvalId = attributedApprovalId(m);
-        if (approvalId) rememberApprovalReply(connection, s, approvalId, m);
+        if (approvalId) {
+          const evidence = approvalReply(m);
+          if (evidence) {
+            const reply = mergeApprovalReply(
+              keptApprovalReply(connection, s, approvalId)?.reply,
+              evidence,
+            );
+            rememberApprovalReply(connection, s, approvalId, reply, false);
+          }
+        }
         // An unknown author type counts as an agent: a person only when said.
         const author = object(m.author) ? m.author : {};
         const human = author.type === "human";
@@ -490,6 +537,14 @@ export function conversationSession(connection: Connection, options: Options) {
     for (const page of pages.slice(1)) {
       const more = handle(page, s, !!target);
       out = { ...out, ...more, replies: [...out.replies, ...more.replies] };
+    }
+    if (read.drained) {
+      for (const entry of s.approvalReplies ?? [])
+        if (
+          entry.account === connection.companyAccount &&
+          entry.complete === false
+        )
+          entry.complete = true;
     }
     const note = read.hasMore
       ? target
@@ -872,76 +927,163 @@ const MAX_APPROVAL_PAGES = 3;
 const MAX_APPROVAL_POLLS = 3;
 
 type ApprovalReply =
-  | { kind: "performed"; summary?: string }
-  | { kind: "declined"; reason?: string }
-  | { kind: "terms"; operation: RemoteOperation | null };
+  | {
+      kind: "performed";
+      operationId: string;
+      revision?: string | undefined;
+      summary?: string | undefined;
+    }
+  | {
+      kind: "declined";
+      operationId?: string | undefined;
+      revision?: string | undefined;
+      reason?: string | undefined;
+    }
+  | { kind: "terms"; operation: RemoteOperation }
+  | { kind: "invalid" };
 
 function attributedApprovalId(message: Record<string, unknown>) {
   const id = message.as_of_request;
   return typeof id === "string" &&
     /^apv_[A-Za-z0-9_-]{24}$/.test(id) &&
-    !(object(message.author) && message.author.type === "human")
+    message.role === "company" &&
+    object(message.author) &&
+    message.author.type !== "human"
     ? id
     : undefined;
 }
 
+/** The result shapes used by the allowlisted conversation operation providers. */
+function conversationOperationReceipt(data: Record<string, unknown>) {
+  const refund = (value: unknown) =>
+    object(value) && Number.isFinite(value.amount_cents);
+  return (
+    refund(data.refund) ||
+    (Array.isArray(data.refunds) &&
+      data.refunds.length > 0 &&
+      data.refunds.every(refund)) ||
+    (object(data.card) &&
+      validId(data.card.id) &&
+      data.card.status === "frozen") ||
+    validId(data.case_id) ||
+    (object(data.change) &&
+      validId(data.change.usage_point_id) &&
+      typeof data.change.to_plan === "string" &&
+      typeof data.change.effective_date === "string")
+  );
+}
+
 function approvalReply(
   message: Record<string, unknown>,
-  previous?: ApprovalReply,
 ): ApprovalReply | undefined {
-  if (previous && previous.kind !== "performed") return previous;
   const ext = object(message.extensions)
     ? message.extensions.operations
     : undefined;
   const next = object(ext) ? ext.operation : undefined;
   const declined = object(ext) ? ext.declined : undefined;
-  if (object(declined)) {
+  if (declined !== undefined) {
+    if (!object(declined)) return { kind: "invalid" };
+    const operationId = declined.operation_id;
+    const revision = declined.revision;
+    if (
+      (operationId !== undefined && !validId(operationId)) ||
+      (revision !== undefined && !validId(revision))
+    )
+      return { kind: "invalid" };
     const reason = clip(declined.reason, 500);
-    return { kind: "declined", ...(reason ? { reason } : {}) };
+    return { kind: "declined", operationId, revision, reason };
   }
   if (next !== undefined) {
-    // Keep only the bounded fields the existing approval path can use.
     try {
       return { kind: "terms", operation: validateOperation(next) };
     } catch {
-      return { kind: "terms", operation: null };
+      return { kind: "invalid" };
     }
   }
-  if (object(message.data) && message.data.error) {
-    const reason = clip(message.text, 500);
-    return { kind: "declined", ...(reason ? { reason } : {}) };
-  }
-  const summary = clip(message.text, 2000) ?? previous?.summary;
-  return summary || object(message.data)
-    ? { kind: "performed", ...(summary ? { summary } : {}) }
-    : previous;
+  const data = message.data;
+  if (!object(data)) return undefined;
+  const operationId = data.operation_id;
+  const revision = data.revision;
+  if (
+    (operationId !== undefined && !validId(operationId)) ||
+    (revision !== undefined && !validId(revision))
+  )
+    return { kind: "invalid" };
+  if (typeof data.error === "string" && data.error.trim())
+    return {
+      kind: "declined",
+      operationId,
+      revision,
+      reason: clip(message.text, 500),
+    };
+  // Operations v3 doesn't define a success envelope for conversations.
+  // Attribution only says the request was considered (§8.4). Require a
+  // structured receipt for this operation, not prose or an acknowledgement.
+  if (operationId && !("error" in data) && conversationOperationReceipt(data))
+    return {
+      kind: "performed",
+      operationId,
+      revision,
+      summary: clip(message.text, 2000),
+    };
+}
+
+function mergeApprovalReply(
+  previous: ApprovalReply | undefined,
+  next: ApprovalReply,
+) {
+  return previous && previous.kind !== "performed" ? previous : next;
 }
 
 function keptApprovalReply(connection: Connection, thread: Thread, id: string) {
   return thread.approvalReplies?.find(
-    (entry) => entry.id === id && entry.account === connection.companyAccount,
-  )?.reply;
+    (entry) =>
+      entry.id === id &&
+      entry.account === connection.companyAccount &&
+      // Older snapshots treated plain acknowledgement as execution.
+      typeof entry.complete === "boolean",
+  );
 }
 
 function rememberApprovalReply(
   connection: Connection,
   thread: Thread,
   id: string,
-  message: Record<string, unknown>,
+  reply: ApprovalReply,
+  complete: boolean,
 ) {
-  const previous = keptApprovalReply(connection, thread, id);
-  const reply = approvalReply(message, previous);
-  if (!reply || reply === previous) return;
   const account = connection.companyAccount;
   const entries = [
-    ...(thread.approvalReplies ?? []).filter((entry) => entry.id !== id),
-    { id, ...(account !== undefined ? { account } : {}), reply },
+    ...(thread.approvalReplies ?? []).filter(
+      (entry) => entry.id !== id || entry.account !== account,
+    ),
+    { id, ...(account !== undefined ? { account } : {}), reply, complete },
   ].slice(-8);
   while (entries.length && bytesOf(entries) > 32_768) entries.shift();
   thread.approvalReplies = entries;
 }
 
-function approvalResult(connection: Connection, reply: ApprovalReply) {
+function matchesApproval(
+  approval: Approval,
+  reply: ApprovalReply,
+): reply is Exclude<ApprovalReply, { kind: "invalid" }> {
+  if (reply.kind === "invalid") return false;
+  if (reply.kind === "terms")
+    return (
+      reply.operation.operation_id === approval.operation_id &&
+      reply.operation.revision !== approval.revision
+    );
+  return (
+    (reply.operationId === undefined ||
+      reply.operationId === approval.operation_id) &&
+    (reply.revision === undefined || reply.revision === approval.revision)
+  );
+}
+
+function approvalResult(
+  connection: Connection,
+  reply: Exclude<ApprovalReply, { kind: "invalid" }>,
+) {
   if (reply.kind === "declined")
     throw new ProtocolError(
       403,
@@ -957,7 +1099,7 @@ function approvalResult(connection: Connection, reply: ApprovalReply) {
       "approval_required",
       undefined,
       undefined,
-      reply.operation ?? undefined,
+      reply.operation,
     );
   return {
     summary:
@@ -995,86 +1137,79 @@ export async function approveInConversation(
     s.id === target.id ? s : s.direct?.id === target.id ? s.direct : undefined;
   const id = approvalRequestId(approval);
   const kept = thread && keptApprovalReply(connection, thread, id);
-  if (kept) return approvalResult(connection, kept);
+  if (kept?.complete) {
+    if (!matchesApproval(approval, kept.reply))
+      throw new ProtocolError(503, undefined);
+    return approvalResult(connection, kept.reply);
+  }
 
   let cursor = thread?.cursor;
   const pages: Read[] = [];
   const savedSeen = new Set(thread?.seen);
   const inspected = new Set<string>();
-  let attributed: ApprovalReply | undefined;
-  let legacy: { event: string; reply: ApprovalReply } | undefined;
-  // An older Company without echoes can answer in the POST read and its
-  // continuation. An echo narrows this window; a different request's
-  // echo or attribution must not turn subsequent chatter into a receipt.
-  let legacyWindow = true;
+  const pageCursors = new Set([cursor]);
+  let reply = kept?.reply;
   const inspect = (value: unknown) => {
     const read = parseRead(value);
     if (read.id !== target.id) throw new ProtocolError(503, undefined);
-    const oldCursor = cursor;
-    cursor = read.cursor ?? read.events.at(-1)?.id ?? cursor;
+    cursor = read.cursor ?? cursor;
     pages.push(read);
     for (const e of read.events) {
       if (inspected.has(e.id)) continue;
       inspected.add(e.id);
       const m = companyMessage(e);
       if (m && attributedApprovalId(m) === id) {
-        attributed = approvalReply(m, attributed);
-        continue;
-      }
-      if (
-        e.type === "message" &&
-        object(e.message) &&
-        e.message.role === "user"
-      ) {
-        legacy = undefined;
-        legacyWindow = e.message.id === id;
-        continue;
-      }
-      if (m && m.as_of_request !== undefined) {
-        legacy = undefined;
-        legacyWindow = false;
-      } else if (
-        m &&
-        legacyWindow &&
-        !savedSeen.has(e.id) &&
-        e.id !== oldCursor
-      ) {
-        const reply = approvalReply(m, legacy?.reply);
-        if (reply && reply !== legacy?.reply) legacy = { event: e.id, reply };
+        const evidence = approvalReply(m);
+        if (evidence) reply = mergeApprovalReply(reply, evidence);
       }
     }
     return read;
   };
+  const eventsUrl = (wait: boolean) => {
+    const next = new URL(`${target.endpoint}/${target.id}/events`);
+    if (wait) next.searchParams.set("wait", "10");
+    if (cursor) next.searchParams.set("cursor", cursor);
+    return next.href;
+  };
   const url = new URL(`${target.endpoint}/${target.id}/messages`);
   url.searchParams.set("wait", "10");
   if (cursor) url.searchParams.set("cursor", cursor);
-  const value = await request(connection, url.href, "POST", {
-    id,
-    message: {
-      author: { type: "agent" },
-      text:
-        approval.approver === "agent"
-          ? "Approved on the user's standing instruction."
-          : "The user approved this operation.",
-      extensions: { operations: { approval } },
-    },
-  });
+  // If an ordinary read already saw evidence, the approval was accepted.
+  // Continue reading instead of resending it, including on closed threads.
+  const value = kept
+    ? undefined
+    : await request(connection, url.href, "POST", {
+        id,
+        message: {
+          author: { type: "agent" },
+          text:
+            approval.approver === "agent"
+              ? "Approved on the user's standing instruction."
+              : "The user approved this operation.",
+          extensions: { operations: { approval } },
+        },
+      });
 
   let read: Read;
   try {
-    read = inspect(value);
+    read = inspect(
+      kept ? await request(connection, eventsUrl(true), "GET") : value,
+    );
     let extraPages = 0;
     let polls = 0;
-    while (!attributed) {
-      const wait = !read.hasMore && read.working;
+    while (!read.drained) {
       if (read.hasMore) {
-        if (!cursor || extraPages >= MAX_APPROVAL_PAGES) break;
-        extraPages++;
-      } else if (!wait || polls++ >= MAX_APPROVAL_POLLS) break;
-      const next = new URL(`${target.endpoint}/${target.id}/events`);
-      if (wait) next.searchParams.set("wait", "10");
-      if (cursor) next.searchParams.set("cursor", cursor);
-      read = inspect(await request(connection, next.href, "GET"));
+        if (
+          !cursor ||
+          pageCursors.has(cursor) ||
+          extraPages++ >= MAX_APPROVAL_PAGES
+        )
+          break;
+        pageCursors.add(cursor);
+      } else if (!read.working || polls++ >= MAX_APPROVAL_POLLS) break;
+      read = inspect(
+        await request(connection, eventsUrl(!read.hasMore), "GET"),
+      );
     }
   } catch (error) {
     if (
@@ -1087,10 +1222,8 @@ export async function approveInConversation(
     throw new ProtocolError(503, undefined);
   }
 
-  const fallback =
-    !attributed && !read.working && !read.hasMore ? legacy : undefined;
-  const reply = attributed ?? fallback?.reply;
-  if (!reply) throw new ProtocolError(503, undefined);
+  if (!reply || !read.drained || !matchesApproval(approval, reply))
+    throw new ProtocolError(503, undefined);
 
   if (thread) {
     let contiguous = true;
@@ -1103,11 +1236,7 @@ export async function approveInConversation(
         contiguous,
         (e) => {
           const m = companyMessage(e);
-          if (m && attributedApprovalId(m) === id) {
-            rememberApprovalReply(connection, thread, id, m);
-            return true;
-          }
-          if (e.id === fallback?.event) return true;
+          if (m && attributedApprovalId(m) === id) return true;
           // Nothing in the approval response can deliver ordinary messages,
           // proposals or authorization prompts. Leave them for the next read.
           return !m && e.type !== "authorization";
@@ -1118,6 +1247,7 @@ export async function approveInConversation(
           page.events.every((e) => savedSeen.has(e.id)),
       );
     }
+    rememberApprovalReply(connection, thread, id, reply, true);
   }
   return approvalResult(connection, reply);
 }
