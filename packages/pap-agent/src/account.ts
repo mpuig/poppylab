@@ -51,7 +51,7 @@ import {
   saveRun,
   type Held,
 } from "./runs";
-import type { Operation, Run } from "./run-types";
+import type { Run } from "./run-types";
 import { forgetLostAccount } from "./transcript";
 import { shownOperation } from "./shown-operation";
 const issuer = "http://juniper.localhost:4100";

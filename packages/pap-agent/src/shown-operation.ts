@@ -31,6 +31,7 @@ export type ShownOperation = Pick<
   | "declinedBy"
   | "agentDeclined"
   | "agentSuperseded"
+  | "requiresHumanApproval"
   | "notApplied"
   | "userSaid"
   | "labels"
@@ -82,6 +83,9 @@ export function shownOperation(op: Operation): ShownOperation {
         }
       : {}),
     ...(op.agentSuperseded ? { agentSuperseded: true as const } : {}),
+    ...(op.requiresHumanApproval
+      ? { requiresHumanApproval: true as const }
+      : {}),
     ...(op.notApplied !== undefined ? { notApplied: op.notApplied } : {}),
     ...(op.userSaid
       ? { userSaid: { outcome: op.userSaid.outcome, at: op.userSaid.at } }

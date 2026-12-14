@@ -94,6 +94,21 @@ it.each(["replacement", "eviction"])(
   },
 );
 
+it("leaves later terms to the User after the Company refused their own approval", () => {
+  const company = connection();
+  const first = recordOperation(company, offer, request);
+  transitionOperation(first, {
+    kind: "company_refused",
+    summary: "secret reason",
+  });
+  evict(company);
+  const next = recordOperation(company, { ...offer, revision: "r2" }, request);
+  expect(next.requiresHumanApproval).toBe(true);
+  expect(next.agentDeclined).toBeUndefined();
+  expect(select(next)).toBeNull();
+  expect(JSON.stringify(company.operationEvidence)).not.toContain("secret");
+});
+
 it.each(["declined", "superseded"] as const)(
   "restores a legacy %s barrier without retaining private words",
   (event) => {

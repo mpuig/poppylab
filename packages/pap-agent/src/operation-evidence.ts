@@ -84,6 +84,7 @@ export function applyManualOnly(ledger: Ledger, op: Operation) {
   const flags = ledger.operationEvidence?.manual[fingerprint(op.operation_id)];
   if (flags?.declined) op.agentDeclined ??= {};
   if (flags?.superseded) op.agentSuperseded = true;
+  if (flags?.refused) op.requiresHumanApproval = true;
 }
 
 function rememberClosure(ledger: Ledger, key: string) {
@@ -96,8 +97,10 @@ export function rememberOperation(ledger: Ledger, op: Operation) {
   const key = revisionKey(op.operation_id, op.revision);
   rememberRevision(ledger, key, termsDigest(op));
   if (closesRevision(op)) rememberClosure(ledger, key);
-  if (op.agentDeclined || op.agentSuperseded)
+  const refused = op.state === "refused" || op.requiresHumanApproval;
+  if (op.agentDeclined || op.agentSuperseded || refused)
     rememberManualOnly(ledger, fingerprint(op.operation_id), {
+      ...(refused ? { refused: true } : {}),
       ...(op.agentDeclined ? { declined: true } : {}),
       ...(op.agentSuperseded ? { superseded: true } : {}),
     });

@@ -269,6 +269,13 @@ beforeEach(async () => {
     "run_fixture_0001",
     state.run as never,
   );
+  // The same account and action IDs are minted anew by every test. Reset
+  // both the shared guard and the sibling conversation used for races.
+  await storage().remove(
+    visitor,
+    "operation-authority:http://juniper.localhost:4100",
+  );
+  await storage().remove(visitor, "run:run_fixture_0002");
   await stand(null);
   state.connection.operations.op_test = {
     operation_id: "op_test",

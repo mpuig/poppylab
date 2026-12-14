@@ -666,13 +666,13 @@ it("never drops an approval with an unknown outcome for another revision of the 
     revision: "r2",
     state: "uncertain",
   });
-  // Otherwise the later revision, whatever either copy did to it.
+  // A confirmed execution closes the operation, not just that revision.
   expect(
     await merged(
       operation("succeeded", 5),
       operation("proposed", 4, { revision: "r2", expires_at: later }),
     ),
-  ).toMatchObject({ revision: "r2", state: "proposed" });
+  ).toMatchObject({ revision: "r1", state: "succeeded" });
   // Both out with an unknown outcome: the later revision, whose retry the
   // Company answers about the terms it now holds.
   expect(

@@ -110,6 +110,8 @@ export type Operation<State extends OperationState = OperationState> = {
    * a new approval of their own. Iris never resends the declined one.
    */
   agentDeclined?: { reason?: string };
+  /** The Company rejected the User's approval. Do not delegate a new revision. */
+  requiresHumanApproval?: true;
   /**
    * The Company answered an agent approval with a new revision (§5). Iris
    * doesn't approve the new terms on the same instruction: the User decides.
@@ -162,7 +164,10 @@ export type Connection = {
   operationEvidence?: {
     /** Null means concurrent records disagreed about these immutable terms. */
     revisions: Record<string, string | null>;
-    manual: Record<string, { declined?: true; superseded?: true }>;
+    manual: Record<
+      string,
+      { declined?: true; superseded?: true; refused?: true }
+    >;
     saturated?: true;
   };
   /** The Company's address, as it was connected. Its origin names it. */

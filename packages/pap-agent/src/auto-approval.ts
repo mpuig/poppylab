@@ -69,7 +69,8 @@ export function nextAutoApproval(input: {
     // The Company declined an agent approval for it, or answered one with
     // new terms (§5): the User decides now. `decided` is lost on a reload;
     // this is not.
-    if (op.agentDeclined || op.agentSuperseded) continue;
+    if (op.agentDeclined || op.agentSuperseded || op.requiresHumanApproval)
+      continue;
     const covered = coveredBy(op, instruction, now);
     if (!covered) {
       const reason = notCovered(op, instruction, now);
@@ -132,6 +133,8 @@ export function leftToUser(
     !(Date.parse(op.expires_at) > now)
   )
     return null;
+  if (op.requiresHumanApproval)
+    return `${company} declined your earlier approval and needs a new decision from you`;
   if (op.agentDeclined)
     return `${company} declined the approval ${agentName()} sent on it`;
   if (op.agentSuperseded)

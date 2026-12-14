@@ -36,6 +36,7 @@ export type ReviewOperation = {
   agentDeclined?: { reason?: string };
   /** The Company answered one with new terms instead (§5). */
   agentSuperseded?: true;
+  requiresHumanApproval?: true;
   /**
    * An approval was sent and nothing was performed: the Company `refused`
    * it, or answered it with these `new_terms` (see `Operation` in

@@ -1141,7 +1141,7 @@ const errors = {
   },
   "409": {
     description:
-      "Conversation is busy with another request, or the Company cannot be added.",
+      "Conversation is busy with another request, a consistent read could not be obtained (`conversation_read_conflict`; retry the read, not a mutation), or the Company cannot be added.",
     ...json(ref("Error")),
   },
   "410": {
@@ -1389,6 +1389,7 @@ export function openApiDocument() {
               ...json(ref("ConversationState")),
             },
             "404": errors["404"],
+            "409": errors["409"],
           },
         },
       },
@@ -1591,6 +1592,7 @@ export function openApiDocument() {
               ...json(ref("Error")),
             },
             "404": errors["404"],
+            "409": errors["409"],
           },
         },
         put: {
@@ -1657,6 +1659,7 @@ export function openApiDocument() {
               content: { "text/event-stream": { schema: ref("AgentEvent") } },
             },
             "404": errors["404"],
+            "409": errors["409"],
             "429": accountErrors["429"],
           },
         },

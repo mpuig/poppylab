@@ -289,7 +289,8 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     if (!instruction) throw new Error();
     // An approval the Company declined or answered with new terms got
     // its own line then.
-    const answered = op.agentDeclined || op.agentSuperseded;
+    const answered =
+      op.agentDeclined || op.agentSuperseded || op.requiresHumanApproval;
     // Only the hour's allowance can hold back terms the instruction
     // covers. The page counts it, over every conversation with the
     // Company as the server does, so the page says which limit.
@@ -384,15 +385,17 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     const covered = instruction && coveredBy(op, instruction);
     // The page wrote this line before it asked.
     if (covered) written.push(applyingLine(covered.text));
-    let refusal = op.agentDeclined
-      ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
-      : op.agentSuperseded
-        ? "The Company answered an approval on your standing instruction with new terms. Approve them yourself if you want them."
-        : !instruction
-          ? "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them."
-          : !covered
-            ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
-            : undefined;
+    let refusal = op.requiresHumanApproval
+      ? "The Company declined your earlier approval. Review these terms yourself before deciding again."
+      : op.agentDeclined
+        ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
+        : op.agentSuperseded
+          ? "The Company answered an approval on your standing instruction with new terms. Approve them yourself if you want them."
+          : !instruction
+            ? "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them."
+            : !covered
+              ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
+              : undefined;
     // The hour's approvals on the User's instructions at this Company, in
     // every conversation of theirs: kept with the instruction, so a client
     // that skips the page's own count can't spread them over several. The
