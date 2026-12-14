@@ -134,8 +134,13 @@ export function createVoiceToolHandler(
         if (!current()) return interrupted;
         const recentReceipts = receiptsRef.current.slice(0, 10).map((r) => ({
           company: r.company.name,
-          summary: r.result || r.summary,
-          reference: r.reference,
+          summary: r.userSaid ? r.spoken : r.result || r.summary,
+          ...(r.userSaid
+            ? {
+                userSaid: r.userSaid,
+                outcomeNote: "User-reported done (not company-confirmed)",
+              }
+            : { reference: r.reference }),
           recordedAt: new Date(r.recordedAt).toISOString(),
           ...(r.changedAt !== undefined
             ? { changedAt: new Date(r.changedAt).toISOString() }

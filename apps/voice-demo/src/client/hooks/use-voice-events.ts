@@ -73,6 +73,7 @@ export function useVoiceEvents({
           ev.type === "messages.replaced" ||
           ev.type === "proposal.created" ||
           ev.type === "proposal.updated" ||
+          ev.type === "proposal.expired" ||
           ev.type === "proposal.replaced"
         )
           void receiptSessionRef.current?.record(authoritative);

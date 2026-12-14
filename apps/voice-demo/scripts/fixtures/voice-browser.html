@@ -61,6 +61,13 @@
     let terminalCanceled = 0;
     let expired = false;
     let lockRelease;
+    const otherCompany = {
+      ...company,
+      name: "Other",
+      origin: "https://other.example",
+      signedIn: true,
+      consentVersion: 1,
+    };
     const button = (text) =>
       [...document.querySelectorAll("button")].find(
         (b) => b.textContent.trim() === text,
@@ -122,6 +129,36 @@
         streams
           .get("conv1")
           .enqueue(eventBytes({ type: "state", state: state("conv1", extra) }));
+      },
+      reconnectWithoutProposal() {
+        streams.get("conv1").close();
+        streams.delete("conv1");
+      },
+      observeSignOut() {
+        streams.get("conv1").enqueue(
+          eventBytes({
+            type: "signout",
+            company: otherCompany,
+          }),
+        );
+        streams.get("conv1").enqueue(
+          eventBytes({
+            type: "company.updated",
+            company: { ...otherCompany, signedIn: false, consentVersion: 2 },
+          }),
+        );
+      },
+      observeReceipt(state, changedAt) {
+        const userSaid =
+          state === "succeeded"
+            ? { outcome: "done", at: changedAt }
+            : undefined;
+        streams.get("conv1").enqueue(
+          eventBytes({
+            type: "proposal.updated",
+            proposal: proposal("r1", state, { changedAt, userSaid, terms: {} }),
+          }),
+        );
       },
       finishCreate() {
         creating.resolve(
@@ -251,14 +288,44 @@
       if (match) {
         const [, id, route] = match;
         if (route === "events")
-          return stream((controller) => streams.set(id, controller));
+          return stream((controller) => {
+            streams.set(id, controller);
+            if (mode === "withdrawn-overlay") {
+              const reconnecting = messages.includes(id);
+              controller.enqueue(
+                eventBytes({
+                  type: "state",
+                  state: state(id, {
+                    companies: [
+                      company,
+                      reconnecting
+                        ? {
+                            ...otherCompany,
+                            name: "Other (reconnected)",
+                            signedIn: false,
+                            consentVersion: 2,
+                          }
+                        : otherCompany,
+                    ],
+                    messages: [
+                      {
+                        from: "agent",
+                        text: reconnecting ? "Reconnected" : "Initial state",
+                      },
+                    ],
+                  }),
+                }),
+              );
+            }
+          });
         if (route === "messages") {
           messages.push(id);
           const result = {
             messages: [],
             state: state(id, {
-              proposals:
-                mode === "revision" ? [proposal("r2", "proposed")] : [],
+              proposals: ["revision", "withdrawn-overlay"].includes(mode)
+                ? [proposal("r2", "proposed")]
+                : [],
             }),
           };
           if (mode === "queue" && id === "conv1") {

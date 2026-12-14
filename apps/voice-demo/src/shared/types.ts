@@ -115,6 +115,7 @@ export type ActionReceipt = {
   result?: string;
   reference?: string;
   approver?: "user" | "agent";
+  userSaid?: Proposal["userSaid"];
   terms: Record<string, unknown>;
   changedAt?: number;
   recordedAt: number;
