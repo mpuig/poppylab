@@ -191,6 +191,10 @@ export type HeldTurn = {
    * the order it uses them.
    */
   also: Connection[];
+  /** The exact ordered participants of an accepted login continuation. */
+  resumeCompanies?: readonly string[];
+  /** Typed words replaced a login continuation rather than answering it. */
+  correctedLogin?: true;
   /**
    * Iris asked whether to connect this Company, one of the catalog's, and go
    * on with the request that waited (`Asking`'s `connect`): the User said
@@ -286,9 +290,10 @@ export function dropRequest(run: Pick<Run, "waiting" | "waitingTyped">) {
  * reading found it: an answer to a question, a command, or a request.
  */
 export function messageKind(
-  turn: Pick<HeldTurn, "written" | "reading">,
+  turn: Pick<HeldTurn, "written" | "reading" | "correctedLogin">,
 ): ReadKind {
   if (turn.written === undefined) return "answer";
+  if (turn.correctedLogin) return "request";
   const reading = turn.reading;
   if (reading?.answer && "option" in reading.answer) return "answer";
   if (reading?.only_acknowledges) return "answer";
@@ -301,7 +306,10 @@ export function messageKind(
  * it, or a request of theirs that waited for it, or the rest of it.
  */
 export const askedKind = (
-  turn: Pick<HeldTurn, "written" | "reading" | "asked" | "message">,
+  turn: Pick<
+    HeldTurn,
+    "written" | "reading" | "asked" | "message" | "correctedLogin"
+  >,
 ): ReadKind => (turn.asked === turn.message ? messageKind(turn) : "request");
 
 /** Whether these words are the User's own, typed this turn. */

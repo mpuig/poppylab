@@ -3,7 +3,9 @@ import type { Connection, Run } from "./run-types";
 import {
   implicitFollowUp,
   isTaskCorrection,
+  legacyRequestGroup,
   scanTasks,
+  taskRequestKey,
   topicOf,
   type RoutingTask,
 } from "./task-routing-context";
@@ -35,16 +37,30 @@ export type TaskMemory = {
 // after its answer is recorded. The association stored in the run is the ID.
 const recording = new WeakMap<
   TaskRun,
-  { asked: string; id: string; waiting?: true }
+  { asked: string; id: string; companies: readonly string[]; waiting?: true }
 >();
-export const clearTaskRecording = (run: TaskRun) => recording.delete(run);
+// The routed group is known even if a Company stops the turn before an answer.
+const routedGroup = new WeakMap<
+  TaskRun,
+  { asked: string; companies: readonly string[] }
+>();
+export function recordRoutedTaskGroup(
+  run: TaskRun,
+  asked: string,
+  companies: readonly string[],
+) {
+  routedGroup.set(run, { asked: taskRequestKey(asked), companies });
+}
+export function clearTaskRecording(run: TaskRun) {
+  recording.delete(run);
+  routedGroup.delete(run);
+}
 
 const focus = (memory: TaskMemory) =>
   memory.tasks.find((t) => t.state !== "suspended");
 const sameGroup = (a: RoutingTask, companies: readonly string[]) =>
   a.companies.length === companies.length &&
   a.companies.every((c, i) => c === companies[i]);
-const requestKey = (text: string) => text.trim().slice(0, 2000);
 const liveWait = (c: Connection, now: number) =>
   c.resume && c.resume.at + RESUME_MS > now;
 const makeTask = (
@@ -104,19 +120,26 @@ function migrate(
     const origin = originOf(c);
     const matches = hints.flatMap((hint, index) =>
       hint.companies.includes(origin) &&
-      requests.get(hint)?.some((text) => requestKey(text) === pending.asked)
+      requests.get(hint)?.some((text) => taskRequestKey(text) === pending.asked)
         ? [tasks[index]!]
         : [],
     );
-    if (matches.length === 1) pending.taskId = matches[0]!.id;
+    const group = legacyRequestGroup(run, pending.asked);
+    if (matches.length === 1 && group && sameGroup(matches[0]!, group))
+      pending.taskId = matches[0]!.id;
     else if (
       matches.length ||
+      group !== undefined ||
       context.cancelled ||
       hints.some((hint) => hint.companies.includes(origin))
     ) {
       // A missing or ambiguous anchor must not replay an old request.
       delete c.resume;
-    } else if (!focus(memory) && liveWait(c, now)) {
+    } else if (
+      !focus(memory) &&
+      run.connections.length === 1 &&
+      liveWait(c, now)
+    ) {
       // A legacy sign-in prompt may be the only thing ever recorded.
       const task = makeTask(
         { companies: [origin], topic: topicOf(pending.asked) },
@@ -146,14 +169,12 @@ function prune(
     .slice(0, RETAINED_TASKS);
   if (memory.ended && memory.ended.at + TASK_IDLE_MS < now) delete memory.ended;
   for (const c of run.connections) {
+    const waiting = c.resume;
+    if (!waiting) continue;
+    const task = memory.tasks.find((t) => t.id === waiting.taskId);
     if (
-      c.resume &&
-      (!liveWait(c, now) ||
-        (c.resume.taskId &&
-          !memory.tasks.some(
-            (t) =>
-              t.id === c.resume?.taskId && t.companies.includes(originOf(c)),
-          )))
+      !liveWait(c, now) ||
+      (waiting.taskId && (!task || !waitingGroup(run, c, task, connected)))
     )
       delete c.resume;
   }
@@ -162,6 +183,37 @@ function prune(
     active.state = run.connections.some((c) => c.resume?.taskId === active.id)
       ? "waiting-login"
       : "active";
+}
+
+function waitingGroup(
+  run: TaskRun,
+  c: Connection,
+  task: Task,
+  connected: Set<string>,
+) {
+  const waiting = c.resume!;
+  const origin = originOf(c);
+  if (!waiting.companies && task.transition === "correction") return undefined;
+  const companies = waiting.companies ?? legacyRequestGroup(run, waiting.asked);
+  const group =
+    companies === undefined && task.companies.length === 1
+      ? task.companies
+      : companies;
+  return group &&
+    validGroup(group, connected) &&
+    group.includes(origin) &&
+    group.every((at) => task.companies.includes(at))
+    ? group
+    : undefined;
+}
+
+function validGroup(companies: readonly string[], connected: Set<string>) {
+  return (
+    companies.length > 0 &&
+    companies.length <= MAX_TURN_COMPANIES &&
+    new Set(companies).size === companies.length &&
+    companies.every((at) => connected.has(at))
+  );
 }
 
 function memoryOf(run: TaskRun, now = Date.now()) {
@@ -197,83 +249,117 @@ export function recordTaskTurn(
   const now = Date.now();
   const memory = memoryOf(run, now);
   const connected = new Set(run.connections.map(originOf));
-  if (
-    !companies.length ||
-    companies.length > MAX_TURN_COMPANIES ||
-    new Set(companies).size !== companies.length ||
-    !companies.every((c) => connected.has(c))
-  )
-    return undefined;
+  if (!validGroup(companies, connected)) return undefined;
   const active = focus(memory);
   const current = recording.get(run);
+  const key = taskRequestKey(asked);
   const topic = topicOf(asked);
   const correction = isTaskCorrection(asked);
+  if (
+    active &&
+    correction &&
+    !(current?.id === active.id && current.asked === key)
+  )
+    invalidateLoginContinuation(run, asked);
+  const sameWait =
+    current?.waiting && current.id === active?.id && current.asked === key;
   const continues =
     active &&
-    ((current?.id === active.id &&
-      current.waiting &&
-      current.asked === requestKey(asked) &&
-      companies.every((origin) => active.companies.includes(origin))) ||
-      (sameGroup(active, companies) &&
-        (topic === "other" || topic === active.topic) &&
+    sameGroup(active, companies) &&
+    (sameWait ||
+      ((topic === "other" || topic === active.topic) &&
         (continuingTopic === active.topic ||
           correction ||
           implicitFollowUp(asked))));
   const task = continues ? active : makeTask({ companies, topic }, [], now);
-  if (continues && !current?.waiting)
+  if (continues && !sameWait)
     task.transition = correction ? "correction" : "continuation";
   task.touched = now;
   task.accounts = [...new Set([...task.accounts, ...accounts])].filter((c) =>
     connected.has(c),
   );
   activate(memory, task);
-  recording.set(run, { id: task.id, asked: requestKey(asked) });
+  recording.set(run, { id: task.id, asked: key, companies });
   prune(run, memory, connected, now);
   return task.id;
-}
-
-function taskWaitingForLogin(
-  run: TaskRun,
-  c: Connection,
-  asked: string,
-  accounts: readonly string[],
-): string | undefined {
-  const origin = originOf(c);
-  if (!run.connections.includes(c)) return undefined;
-  const active = focus(memoryOf(run));
-  const current = recording.get(run);
-  if (
-    active?.companies.includes(origin) &&
-    current?.id === active.id &&
-    current.asked === requestKey(asked)
-  )
-    return active.id;
-  if (
-    active &&
-    c.resume?.taskId === active.id &&
-    c.resume.asked === requestKey(asked)
-  )
-    return active.id;
-  const id = recordTaskTurn(run, [origin], accounts, asked);
-  if (id) recording.set(run, { id, asked: requestKey(asked), waiting: true });
-  return id;
 }
 
 export function keepWaitingRequest(
   run: TaskRun,
   c: Connection,
-  pending: Omit<NonNullable<Connection["resume"]>, "taskId" | "resumeId">,
+  pending: Omit<
+    NonNullable<Connection["resume"]>,
+    "taskId" | "resumeId" | "companies"
+  >,
   accounts: readonly string[],
 ) {
-  const taskId = taskWaitingForLogin(run, c, pending.asked, accounts);
+  if (!run.connections.includes(c)) return false;
+  const memory = memoryOf(run);
+  const active = focus(memory);
+  const origin = originOf(c);
+  const connected = new Set(run.connections.map(originOf));
+  const current = recording.get(run);
+  const routed = routedGroup.get(run);
+  const existing =
+    c.resume?.taskId === active?.id && c.resume?.asked === pending.asked;
+  const companies = (current?.id === active?.id &&
+  current?.asked === pending.asked
+    ? current.companies
+    : undefined) ??
+    (routed?.asked === pending.asked ? routed.companies : undefined) ??
+    (active && existing
+      ? waitingGroup(run, c, active, connected)
+      : undefined) ?? [origin];
+  if (!companies.includes(origin) || !validGroup(companies, connected))
+    return false;
+  const provenance = [
+    ...accounts,
+    ...run.connections.flatMap((at) =>
+      at.accountToken && companies.includes(originOf(at)) ? [originOf(at)] : [],
+    ),
+  ];
+  const taskId =
+    active &&
+    sameGroup(active, companies) &&
+    (existing || (current?.id === active.id && current.asked === pending.asked))
+      ? active.id
+      : recordTaskTurn(run, companies, provenance, pending.asked);
   if (!taskId) return false;
-  c.resume = { ...pending, taskId, resumeId: crypto.randomUUID() };
+  c.resume = {
+    ...pending,
+    companies: [...companies],
+    taskId,
+    resumeId: crypto.randomUUID(),
+  };
+  recording.set(run, {
+    id: taskId,
+    asked: pending.asked,
+    companies,
+    waiting: true,
+  });
   const task = focus(memoryOf(run));
   if (task?.id === taskId)
-    task.accounts = [...new Set([...task.accounts, ...accounts])].filter(
-      (origin) => run.connections.some((at) => originOf(at) === origin),
+    task.accounts = [...new Set([...task.accounts, ...provenance])].filter(
+      (at) => connected.has(at),
     );
   return true;
+}
+
+/** The correction is a new input, not an answer to the old continuation. */
+export function invalidateLoginContinuation(run: TaskRun, asked: string) {
+  if (!isTaskCorrection(asked) || !run.connections.some((c) => c.resume))
+    return false;
+  const active = focus(memoryOf(run));
+  if (!active) return false;
+  let invalidated = false;
+  for (const c of run.connections) {
+    if (c.resume?.taskId === active.id) {
+      delete c.resume;
+      invalidated = true;
+    }
+  }
+  if (invalidated) active.state = "active";
+  return invalidated;
 }
 
 export function dropWaitingRequest(run: TaskRun, c: Connection) {
@@ -284,7 +370,14 @@ export function dropWaitingRequest(run: TaskRun, c: Connection) {
 export function waitingRequest(run: TaskRun, c: Connection, now = Date.now()) {
   const active = focus(memoryOf(run, now));
   const waiting = c.resume;
-  return waiting?.taskId && active?.id === waiting.taskId ? waiting : undefined;
+  if (!waiting?.taskId || active?.id !== waiting.taskId) return undefined;
+  const companies = waitingGroup(
+    run,
+    c,
+    active,
+    new Set(run.connections.map(originOf)),
+  );
+  return companies ? Object.assign(waiting, { companies }) : undefined;
 }
 
 /** Rendering a question cannot bind or consume its continuation. */
@@ -292,7 +385,7 @@ export function isCurrentWaitingRequest(
   run: TaskRun,
   c: Connection,
   now: number,
-) {
+): boolean {
   if (!c.resume || !liveWait(c, now)) return false;
   if (!run.taskMemory) {
     const connections = run.connections.map((at) => ({
@@ -300,26 +393,49 @@ export function isCurrentWaitingRequest(
       ...(at.resume ? { resume: { ...at.resume } } : {}),
     }));
     const copy = connections[run.connections.indexOf(c)];
-    return !!copy && !!waitingRequest({ ...run, connections }, copy, now);
+    const migrated = { ...run, connections };
+    memoryOf(migrated, now);
+    return !!copy && isCurrentWaitingRequest(migrated, copy, now);
   }
   const active = focus(run.taskMemory);
-  const connected = (origin: string) =>
-    run.connections.some((at) => originOf(at) === origin);
+  if (
+    !active ||
+    active.id !== c.resume.taskId ||
+    active.touched + TASK_IDLE_MS < now
+  )
+    return false;
+  const connected = new Map(run.connections.map((at) => [originOf(at), at]));
+  const companies = waitingGroup(run, c, active, new Set(connected.keys()));
   return (
-    !!active &&
-    active.id === c.resume.taskId &&
-    active.touched + TASK_IDLE_MS >= now &&
-    active.companies.includes(originOf(c)) &&
-    active.companies.every(connected) &&
-    active.accounts.every(connected)
+    !!companies &&
+    active.companies.every((at) => connected.has(at)) &&
+    active.accounts.every((at) => connected.has(at)) &&
+    companies.every((at) => {
+      const participant = connected.get(at)!;
+      return (
+        participant === c ||
+        (!participant.accountUnavailable &&
+          (!active.accounts.includes(at) || !!participant.accountToken))
+      );
+    })
   );
 }
 
-export function continueLoginTask(run: TaskRun, taskId: string, asked: string) {
+export function continueLoginTask(
+  run: TaskRun,
+  taskId: string,
+  asked: string,
+  companies: readonly string[],
+) {
   const active = focus(memoryOf(run));
-  if (active?.id !== taskId) return;
+  if (active?.id !== taskId || !sameGroup(active, companies)) return;
   active.transition = "resume";
-  recording.set(run, { id: taskId, asked: requestKey(asked), waiting: true });
+  recording.set(run, {
+    id: taskId,
+    asked: taskRequestKey(asked),
+    companies,
+    waiting: true,
+  });
 }
 
 export function changeTask(
@@ -351,7 +467,8 @@ export function changeTask(
         active.companies.includes(originOf(c)) &&
         run.history.some(
           (t) =>
-            t.taskId === active.id && requestKey(t.content) === c.resume?.asked,
+            t.taskId === active.id &&
+            taskRequestKey(t.content) === c.resume?.asked,
         )
       )
         delete c.resume;

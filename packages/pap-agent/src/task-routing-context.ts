@@ -229,13 +229,8 @@ function legacyUsing(
   user: Turn,
   answer: Turn | undefined,
   shown: NonNullable<Run["transcript"]>,
-): string[] | undefined {
-  if (
-    !eligible(answer) ||
-    answer.role !== "assistant" ||
-    answer.company !== user.company
-  )
-    return undefined;
+  strict = false,
+): string[] | null | undefined {
   const matches = shown.flatMap((entry, index) => {
     if (
       entry.role !== "user" ||
@@ -251,12 +246,64 @@ function legacyUsing(
     return next?.role === "assistant" &&
       !next.earlier &&
       !next.direct &&
-      next.company === user.company &&
-      next.content === answer.content
+      next.company === user.company
       ? [next]
       : [];
   });
-  return matches.length === 1 ? matches[0]?.using : undefined;
+  const exact =
+    eligible(answer) &&
+    answer.role === "assistant" &&
+    answer.company === user.company
+      ? matches.filter((entry) => entry.content === answer.content)
+      : [];
+  if (exact.length === 1 && (!strict || matches.length === 1))
+    return exact[0]?.using;
+  return strict && matches.some((entry) => entry.using?.length)
+    ? null
+    : undefined;
+}
+
+export const taskRequestKey = (text: string) => text.trim().slice(0, 2000);
+
+/** Legacy waits can use only an unambiguous request anchor, not a coarse topic. */
+export function legacyRequestGroup(
+  run: Pick<Run, "history" | "transcript">,
+  asked: string,
+) {
+  const shown = run.transcript ?? [];
+  for (let index = shown.length - 1; index >= 0; index--) {
+    const entry = shown[index]!;
+    if (entry.role !== "user" || entry.direct || entry.earlier) continue;
+    if (taskRequestKey(entry.content) === asked) break;
+    if (isTaskCorrection(entry.content)) return null;
+  }
+  const matches = run.history.flatMap((turn, index) =>
+    eligible(turn) &&
+    turn.role === "user" &&
+    turn.company &&
+    taskRequestKey(turn.content) === asked
+      ? [{ turn, index }]
+      : [],
+  );
+  if (!matches.length) return undefined;
+  if (matches.length !== 1) return null;
+  const { turn, index } = matches[0]!;
+  if (
+    run.history
+      .slice(index + 1)
+      .some(
+        (later) =>
+          eligible(later) &&
+          later.role === "user" &&
+          isTaskCorrection(later.content),
+      )
+  )
+    return null;
+  const companies =
+    turn.using ?? legacyUsing(turn, run.history[index + 1], shown, true);
+  if (companies === null || (companies && companies.at(-1) !== turn.company))
+    return null;
+  return companies ?? [turn.company!];
 }
 
 function confirmedResume(

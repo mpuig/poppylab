@@ -1,4 +1,4 @@
-import { dropWaitingRequest } from "./task-memory";
+import { dropWaitingRequest, invalidateLoginContinuation } from "./task-memory";
 /**
  * The agent asks, and the User can answer in words. Everything that waits
  * for the person (a proposal to approve, a sign-in, a request to go on
@@ -311,6 +311,10 @@ export async function answerQuestion(
       offered(turn, open.connect);
     dropResume(run, open);
     return undefined;
+  }
+  if (!request.example && invalidateLoginContinuation(run, written)) {
+    turn.correctedLogin = true;
+    if (open && ("resume" in open || "signin" in open)) return undefined;
   }
   // Local task controls and follow-ups for a dropped topic aren't answers
   // to old questions, even when the reading mistakes them for one.

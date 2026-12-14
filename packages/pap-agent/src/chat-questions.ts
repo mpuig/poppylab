@@ -32,6 +32,7 @@ import {
   continueLoginTask,
   RESUME_MS,
   keepWaitingRequest,
+  isCurrentWaitingRequest,
   dropWaitingRequest,
   waitingRequest,
 } from "./task-memory";
@@ -311,7 +312,10 @@ export function askToResume(
 ) {
   const resume = waitingRequest(run, connection, now);
   if (!resume) return undefined;
-  if (!canResume(connection, resume)) {
+  if (
+    !canResume(connection, resume) ||
+    !isCurrentWaitingRequest(run, connection, now)
+  ) {
     dropWaitingRequest(run, connection);
     return undefined;
   }
@@ -464,10 +468,12 @@ export function resume(
       turn.message,
     );
   dropWaitingRequest(run, connection);
-  continueLoginTask(run, waited.taskId, waited.asked);
+  continueLoginTask(run, waited.taskId, waited.asked, waited.companies);
+  turn.resumeCompanies = waited.companies;
   turn.asked = waited.asked;
   turn.typed = turn.message;
-  if (!pairExample(waited.asked)) request.body.company = originOf(connection);
+  if (waited.companies.length === 1 && !pairExample(waited.asked))
+    request.body.company = originOf(connection);
   return undefined;
 }
 
