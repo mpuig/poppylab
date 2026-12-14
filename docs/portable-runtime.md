@@ -204,6 +204,8 @@ A request that loses its write lease cannot replace the newer conversation. The 
 
 After `409 conversation_save_conflict`, reload and check the outcome before deciding what to do. A local cancellation cannot retract a Company request. `409 conversation_reset_conflict` means the reset did not finish; do not present it as a successful reset.
 
+A demo reset advances the visitor's identity epoch before scanning stored conversations. Creation and lock acquisition recheck that epoch after writing, so a concurrent start cannot return an old identity. A claimed conversation tracks the destination's reset epoch separately from the identity used at the Company. API v1 turns never fall back to a new conversation if the named one disappears: expect `404` for a missing record or `410` for a retained archive.
+
 ## Hostnames
 
 The demo Companies are named by what they are: `grocery-demo.poppylab.dev` (Juniper Market), `food-demo.poppylab.dev` (Lantern Noodle Bar), `bank-demo.poppylab.dev` (Harborline Bank), `airline-demo.poppylab.dev` (Northwind Air) and `energy-demo.poppylab.dev` (Fernwick Power & Light, which has had no other name). They were `juniper`, `noodles`, `harborline` and `northwind` before; the dated deployment records below keep the names of their day. A Company's origin is its identifier, so the rename is a new identity: signed-in sessions and consents made at the old hosts do not carry over, and the old hosts are not redirected. Local development hosts (`juniper.localhost` and the others) are unchanged.

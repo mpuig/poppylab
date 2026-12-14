@@ -131,6 +131,10 @@ provisional record. The wire does not provide a comparable mutation/SSE global
 sequence: this baseline rule requires preserving stream order per subscription
 and cannot infer the order of arbitrary competing snapshots. On reconnect use
 its opening `state` and never apply events from the closed subscription.
+Pass `{ snapshot: true }` as the third argument to `observe` for that opening
+state. An absent proposal then clears its provisional record even if the old
+stream never showed it. Keep the default for incremental events, including
+`messages.replaced`: removing one slot must not clear another slot at the same Company.
 
 `isPendingProposal` checks the deadline for `proposed` only. Unknown-outcome
 approvals (`uncertain`) are not pending terms and don't expire via that check.
@@ -162,6 +166,9 @@ there are any proposals or visible sign-in buttons.
   sufficient to start watching/restoring a login. On a network failure keep
   waiting or time out; don't pass a fabricated negative observation. The
   adapter owns the polling cadence, popup, expiry and generation checks.
+  Process a newer server deadline and consent completion on every authoritative
+  refresh, including a reload triggered by adding another Company. Otherwise a
+  refresh can clear the wait before the poll sees the continuation.
 - `ConsentContinuation` is scoped to a `ConversationWork`. Derive the
   `ContinuationOffer` from the **current last message** with a server-issued
   automatic go-on (`goOn` / `goOn.auto` plus a live `resume` choice); make its

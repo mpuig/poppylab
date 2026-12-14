@@ -107,6 +107,8 @@ sequenceDiagram
     end
 ```
 
+A request that involves several Companies keeps their order in the pending request. On return, Iris checks the participants and grant before resuming. If the person corrects the request while waiting, the old wording and Continue button can no longer trigger a read. The sign-in itself can still finish.
+
 A sign-in can succeed after the person cancels the bill request. It grants access but does not revive the task. A later request at the same Company gets a different `resumeId`. Pressing the old button cannot consume the new wait.
 
 Three kinds of memory have different lifetimes:
