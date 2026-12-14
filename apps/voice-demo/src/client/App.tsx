@@ -67,13 +67,18 @@ import { checkJev } from "./lib/jev.ts";
 import { repeatLocally } from "./lib/local-repeat.ts";
 import { VoiceLabCapture, type VoiceMode } from "./lib/voice-lab.ts";
 import {
+  canChooseAnswer,
+  canDecideProposal,
   canSendConversationMessage,
   explicitApprovalPhrase,
   hasPendingProposal,
   includePendingProposals,
+  pendingProposals,
   pendingVoiceProposal,
   proposalKey,
+  proposalRef,
   voiceDecisionProblem,
+  withVoiceProposalExpiry,
 } from "./lib/voice-approval.ts";
 import {
   readVoiceSession,
@@ -484,6 +489,25 @@ export function App(): React.JSX.Element {
     };
   }, [authenticate, generation]);
 
+  const [, redrawProposalClock] = useState(0);
+  const proposalNow = Date.now();
+  const nextProposalExpiry = pendingProposals(conversation, proposalNow).reduce(
+    (next, p) => Math.min(next, Date.parse(p.expiresAt)),
+    Infinity,
+  );
+  useEffect(() => {
+    if (nextProposalExpiry === Infinity) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refreshAtExpiry = () => {
+      const remaining = nextProposalExpiry - Date.now();
+      if (remaining <= 0) redrawProposalClock((tick) => tick + 1);
+      else
+        timer = setTimeout(refreshAtExpiry, Math.min(remaining, 2_147_483_647));
+    };
+    refreshAtExpiry();
+    return () => clearTimeout(timer);
+  }, [nextProposalExpiry]);
+
   // Keep gpt-realtime's `<live_state>` synced with Poppy's connected Companies & proposals
   useEffect(() => {
     if (!realtimeRef.current || conversationRef.current !== conversation)
@@ -503,15 +527,13 @@ export function App(): React.JSX.Element {
             )
             .join(", ")}.`
         : "Connected companies: none yet.";
-    const waiting = conversation.proposals.filter(
-      (p) => p.state === "proposed",
-    );
+    const waiting = pendingProposals(conversation);
     const proposalsLine =
       waiting.length > 0
         ? `Pending approvals: ${waiting.map((p) => `${p.company.name}: ${p.spoken}`).join(" | ")}.`
         : "Pending approvals: none.";
     realtimeRef.current.updateLiveState(`${companiesLine}\n${proposalsLine}`);
-  }, [conversation, voiceActive]);
+  }, [conversation, nextProposalExpiry, voiceActive]);
 
   const refreshPendingInbox = useCallback(
     (defer = false) => {
@@ -658,7 +680,9 @@ export function App(): React.JSX.Element {
   const runAnswerChoice = useCallback(
     async (convId: string, answer: Answer, continuationKey?: string) => {
       const client = clientRef.current;
-      if (!client || conversationRef.current?.id !== convId) return;
+      const canChoose = () =>
+        canChooseAnswer(conversationRef.current, convId, answer);
+      if (!client || !canChoose()) return;
       const current = generation.captureConversation();
       setTurnBusy(true);
       setErrorBanner(null);
@@ -668,6 +692,7 @@ export function App(): React.JSX.Element {
         const result = await enqueueTurn(async () => {
           if (
             !current() ||
+            !canChoose() ||
             (continuationKey &&
               signInContinuation(conversationRef.current)?.key !==
                 continuationKey)
@@ -682,7 +707,7 @@ export function App(): React.JSX.Element {
             },
           );
         });
-        if (!current() || !result) return;
+        if (!current() || !conversationRef.current?.active || !result) return;
         if (result.signIn) openSignIn(client, result.signIn);
       } catch (err) {
         handleSessionError(err, client);
@@ -717,7 +742,9 @@ export function App(): React.JSX.Element {
     const unsubscribe = client.subscribeConversationEvents(convId, (ev) => {
       if (!active || !current()) return;
       const previous = conversationRef.current;
-      setConversation((prev) => applyAgentEvent(prev, ev));
+      setConversation((prev) =>
+        applyAgentEvent(prev, withVoiceProposalExpiry(ev)),
+      );
       if (affectsPendingInbox(ev)) void refreshPendingInbox(true);
       if (ev.type === "signin.completed" || ev.type === "signin.failed") {
         setPendingSignIn((link) =>
@@ -968,7 +995,7 @@ export function App(): React.JSX.Element {
           });
         }
 
-        if (!activeConv)
+        if (!activeConv?.active)
           return finishStep("error", {
             ok: false,
             error: "No active Poppy conversation.",
@@ -1032,14 +1059,12 @@ export function App(): React.JSX.Element {
             .flatMap((m) => m.steps ?? [])
             .map((s) => s.text)
             .filter(Boolean);
-          const pendingProposals = result.state.proposals
-            .filter((p) => p.state === "proposed")
-            .map((p) => ({
-              id: p.id,
-              company: p.company.name,
-              spoken: p.spoken,
-              terms: p.terms,
-            }));
+          const waiting = pendingProposals(result.state).map((p) => ({
+            id: p.id,
+            company: p.company.name,
+            spoken: p.spoken,
+            terms: p.terms,
+          }));
           const needsSignIn = result.messages.some((m) =>
             m.choices?.some((ch) => "signin" in ch.answer),
           );
@@ -1051,7 +1076,7 @@ export function App(): React.JSX.Element {
               reply: agentReplies.join(" "),
               signInOpened: Boolean(result.signIn),
               needsSignIn,
-              pendingProposals,
+              pendingProposals: waiting,
               companies: result.state.companies.map((c) => ({
                 name: c.name,
                 signedIn: c.signedIn,
@@ -1093,7 +1118,6 @@ export function App(): React.JSX.Element {
           current() &&
           context.transcriptFresh() &&
           proposalKey(conversationRef.current) === context.proposalKey &&
-          Date.parse(pending.expiresAt) > Date.now() &&
           settingsRef.current.useJev === settingsAtCheck.useJev &&
           settingsRef.current.jevApiKey === settingsAtCheck.jevApiKey;
         setTurnBusy(true);
@@ -1621,19 +1645,23 @@ export function App(): React.JSX.Element {
     outcome?: "done" | "not_done",
   ) => {
     const client = clientRef.current;
-    if (
-      !client ||
-      !conversation ||
-      conversationRef.current?.id !== conversation.id
-    )
-      return;
+    if (!client || !conversation) return;
+    const ref = proposalRef(proposal);
+    const canDecide = () =>
+      canDecideProposal(
+        conversationRef.current,
+        conversation.id,
+        ref,
+        decision,
+      );
+    if (!canDecide()) return;
     const current = generation.captureConversation();
     setTurnBusy(true);
     setErrorBanner(null);
     try {
       realtimeRef.current?.invalidateTurn();
       const res = await enqueuePoppy(async () => {
-        if (!current()) return;
+        if (!current() || !canDecide()) return;
         return client.decideProposal(conversation.id, proposal.id, {
           company: proposal.company.origin,
           revision: proposal.revision,
@@ -2128,7 +2156,8 @@ export function App(): React.JSX.Element {
                     ? realtimeMessages
                     : (conversation?.messages ?? [])
                 }
-                proposals={conversation?.proposals ?? []}
+                conversation={conversation}
+                now={proposalNow}
                 partialTranscript={partialTranscript}
                 liveTrace={liveTrace}
                 streamingText={streamingText}

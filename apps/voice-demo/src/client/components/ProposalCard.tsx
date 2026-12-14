@@ -11,6 +11,8 @@ import type { Copy } from "../lib/i18n.ts";
 
 type ProposalCardProps = {
   proposal: Proposal;
+  state: Proposal["state"];
+  active: boolean;
   copy: Copy;
   busy: boolean;
   onDecide: (
@@ -54,25 +56,25 @@ function stateLabel(state: Proposal["state"], copy: Copy): string {
 
 export function ProposalCard({
   proposal,
+  state,
+  active,
   copy,
   busy,
   onDecide,
 }: ProposalCardProps): React.JSX.Element {
   const entries = Object.entries(proposal.terms);
-  const isPending = proposal.state === "proposed";
-  const isUnknown = proposal.state === "uncertain";
 
   return (
-    <div className={`proposal-card state-${proposal.state}`}>
+    <div className={`proposal-card state-${state}`}>
       <div className="proposal-header">
         <div>
           <span className="proposal-company">{proposal.company.name}</span>
-          <span className={`proposal-pill state-${proposal.state}`}>
-            {proposal.state === "succeeded" && <CheckCircle2 size={13} />}
-            {proposal.state === "declined" && <XCircle size={13} />}
-            {proposal.state === "proposed" && <Clock size={13} />}
-            {proposal.state === "uncertain" && <HelpCircle size={13} />}
-            {stateLabel(proposal.state, copy)}
+          <span className={`proposal-pill state-${state}`}>
+            {state === "succeeded" && <CheckCircle2 size={13} />}
+            {state === "declined" && <XCircle size={13} />}
+            {state === "proposed" && <Clock size={13} />}
+            {state === "uncertain" && <HelpCircle size={13} />}
+            {stateLabel(state, copy)}
           </span>
         </div>
       </div>
@@ -97,7 +99,7 @@ export function ProposalCard({
 
       {proposal.result && <p className="proposal-result">{proposal.result}</p>}
 
-      {isPending && (
+      {active && state === "proposed" && (
         <>
           <div className="proposal-actions">
             <button
@@ -123,7 +125,7 @@ export function ProposalCard({
         </>
       )}
 
-      {isUnknown && (
+      {active && state === "uncertain" && (
         <div className="proposal-actions">
           <button
             type="button"

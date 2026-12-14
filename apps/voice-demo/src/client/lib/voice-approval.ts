@@ -1,7 +1,9 @@
 import type {
+  AgentEvent,
   Answer,
   ConversationState,
   Proposal,
+  ProposalRef,
 } from "../../shared/types.ts";
 import { VOICE_APPROVAL_MAX_CHARS } from "../../shared/voice-approval.ts";
 import { checkJev } from "./jev.ts";
@@ -13,12 +15,90 @@ const DAYS = {
   Saturday: "sábado",
 } as const;
 
+type ProposalDecision = "approve" | "decline" | "retry" | "settle";
+
+export function proposalRef(p: Proposal): ProposalRef {
+  return { company: p.company.origin, proposal: p.id, revision: p.revision };
+}
+
+export function findProposal(
+  proposals: readonly Proposal[],
+  ref: ProposalRef,
+): Proposal | undefined {
+  return proposals.find(
+    (p) =>
+      p.company.origin === ref.company &&
+      p.id === ref.proposal &&
+      p.revision === ref.revision,
+  );
+}
+
+export function withVoiceProposalExpiry(event: AgentEvent): AgentEvent {
+  // The stream can announce expiry without rewriting the wire snapshot.
+  // Honor the server's clock even if the device still sees time remaining.
+  return event.type === "proposal.expired" &&
+    event.proposal.state === "proposed"
+    ? { ...event, proposal: { ...event.proposal, state: "expired" } }
+    : event;
+}
+
+export function proposalStateAt(p: Proposal, now: number): Proposal["state"] {
+  // An unknown outcome represents an approval already sent, not terms waiting.
+  return p.state === "proposed" && !(Date.parse(p.expiresAt) > now)
+    ? "expired"
+    : p.state;
+}
+
+export function pendingProposals(
+  state: ConversationState | null,
+  now = Date.now(),
+): Proposal[] {
+  return state?.active
+    ? state.proposals.filter((p) => proposalStateAt(p, now) === "proposed")
+    : [];
+}
+
 export function pendingVoiceProposal(
   state: ConversationState | null,
 ): Proposal | undefined {
-  if (!state?.active) return undefined;
-  const pending = state.proposals.filter((p) => p.state === "proposed");
+  const pending = pendingProposals(state);
   return pending.length === 1 ? pending[0] : undefined;
+}
+
+export function canDecideProposal(
+  state: ConversationState | null,
+  id: string,
+  ref: ProposalRef,
+  decision: ProposalDecision,
+): boolean {
+  if (!state?.active || state.id !== id) return false;
+  const proposal = findProposal(state.proposals, ref);
+  return (
+    !!proposal &&
+    (decision === "retry" || decision === "settle"
+      ? proposal.state === "uncertain"
+      : proposalStateAt(proposal, Date.now()) === "proposed")
+  );
+}
+
+export function canChooseAnswer(
+  state: ConversationState | null,
+  id: string,
+  answer: Answer,
+  now = Date.now(),
+): boolean {
+  if (!state?.active || state.id !== id) return false;
+  const ref =
+    "approve" in answer
+      ? answer.approve
+      : "decline" in answer
+        ? answer.decline
+        : "wait" in answer
+          ? answer.wait
+          : undefined;
+  if (!ref) return true;
+  const proposal = findProposal(state.proposals, ref);
+  return !!proposal && proposalStateAt(proposal, now) === "proposed";
 }
 
 export function proposalKey(
@@ -29,7 +109,7 @@ export function proposalKey(
 }
 
 export function hasPendingProposal(state: ConversationState | null): boolean {
-  return !!state?.proposals.some((p) => p.state === "proposed");
+  return pendingProposals(state).length > 0;
 }
 
 // Mutations can finish before /events delivers their proposal.created event.
@@ -39,9 +119,8 @@ export function includePendingProposals(
   result: ConversationState,
 ): ConversationState | null {
   if (!current?.active || current.id !== result.id) return current;
-  const added = result.proposals.filter(
+  const added = pendingProposals(result).filter(
     (p) =>
-      p.state === "proposed" &&
       !current.proposals.some(
         (seen) => seen.id === p.id && seen.company.origin === p.company.origin,
       ),
