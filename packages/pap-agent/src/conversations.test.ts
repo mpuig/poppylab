@@ -547,6 +547,42 @@ describe("conversations (§8) in Iris", () => {
     });
   });
 
+  it("reports a declined replay as inactive before and after revision replacement", async () => {
+    const run = newRun();
+    let event = 0;
+    let offer = operation;
+    const { t, shown } = tools(run, () =>
+      read([
+        said(`e${++event}`, {
+          extensions: { operations: { operation: offer } },
+        }),
+      ]),
+    );
+    const ask = () =>
+      t.company_agent_send!.execute({
+        data: { request: "report_missing_item" },
+      });
+    await ask();
+    run.operations!.op_refund!.state = "declined";
+    const replay = async () => {
+      expect(await ask()).toMatchObject({
+        approval: { status: "not_reopened" },
+      });
+      expect(shown.at(-1)?.note).toContain("not open for approval");
+    };
+    await replay();
+    offer = { ...operation, revision: "r2" };
+    expect(await ask()).toMatchObject({
+      approval: { status: "approval_required" },
+    });
+    offer = operation;
+    await replay();
+    expect(run.operations!.op_refund).toMatchObject({
+      revision: "r2",
+      state: "proposed",
+    });
+  });
+
   it("doesn't present a succeeded operation again, including one settled by the user", async () => {
     const run = newRun();
     let event = 1;

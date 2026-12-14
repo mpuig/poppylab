@@ -32,6 +32,7 @@ import {
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
 import {
   accountWordsWithheld,
+  ClosedRevisionReplay,
   ProposalsFull,
   recordOperation,
   UnchangedProposal,
@@ -44,6 +45,7 @@ import {
 import { outcomeAllowed } from "./operation-disclosure";
 import {
   approvalRequired,
+  inactiveReplay,
   outcomeUnknown,
   succeededReplay,
   unchangedResult,
@@ -313,6 +315,10 @@ export function conversationSession(connection: Connection, options: Options) {
                 note =
                   "Offered an operation that couldn't be kept for approval: every proposal kept for this Company is an approval whose outcome is unknown. Nothing was done.";
                 result.approval = { status: "proposals_full", note };
+              } else if (refused instanceof ClosedRevisionReplay) {
+                const replay = inactiveReplay();
+                note = replay.note;
+                result.approval = replay;
               } else if (refused instanceof UnchangedProposal) {
                 // Its before is its after: never a card to approve.
                 note =
@@ -343,6 +349,10 @@ export function conversationSession(connection: Connection, options: Options) {
                 ? "You already checked and said this change was done. Nothing new waits for approval."
                 : "This operation was already performed. Nothing new waits for approval.";
               result.approval = succeededReplay(op);
+            } else if (op && op.state !== "proposed") {
+              const replay = inactiveReplay();
+              note = replay.note;
+              result.approval = replay;
             } else if (op) {
               options.trace(
                 "Conversation operation · approval required · nothing performed",

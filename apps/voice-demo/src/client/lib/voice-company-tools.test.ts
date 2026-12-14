@@ -45,14 +45,12 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
   channel.switchConversation(state.id);
   coordinator.setConversation(state);
   const client = new PoppyExternalClient("https://poppy.example");
-  const send = vi
-    .spyOn(client, "sendMessageStream")
-    .mockResolvedValue({
-      conversation: state.id,
-      replaced: false,
-      state,
-      messages: [],
-    });
+  const send = vi.spyOn(client, "sendMessageStream").mockResolvedValue({
+    conversation: state.id,
+    replaced: false,
+    state,
+    messages: [],
+  });
   const signIn = vi
     .spyOn(client, "startSignIn")
     .mockImplementation(async (_id, company, access = "read") => ({

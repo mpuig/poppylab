@@ -243,8 +243,10 @@ const lost = () => new Error("socket hang up");
 beforeEach(async () => {
   vi.stubEnv("NODE_ENV", "development");
   Object.assign(state.run, { protocol: "1.0", busy: false });
-  // seedRun reuses this object across tests. Never inherit a previous task.
+  // seedRun reuses this fixture. Do not carry a task or a decision about
+  // the same fixture revision into an unrelated conversation.
   delete (state.run as { taskMemory?: unknown }).taskMemory;
+  delete (state.connection as { closedRevisions?: string[] }).closedRevisions;
   (state.connection as { companyAccount?: string }).companyAccount = ELENA;
   visitor = await seedRun(
     "v".repeat(43),
@@ -876,7 +878,7 @@ describe("Human-controlled account boundary", () => {
       },
     );
 
-    it("drops it when the User declines, or the terms expire", async () => {
+    it("drops it when the User declines", async () => {
       refuse();
       await act("approve");
       await act("decline");
@@ -885,8 +887,9 @@ describe("Human-controlled account boundary", () => {
         result: { summary: "Declined. No approval was sent to the Company." },
       });
       expect(stored()).not.toHaveProperty("notPerformed");
+    });
 
-      Object.assign(stored(), { state: "proposed", request: {} });
+    it("drops it when the terms expire", async () => {
       refuse();
       await act("approve");
       stored().expires_at = new Date(Date.now() - 1).toISOString();
@@ -3142,8 +3145,10 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       propose();
       connection.operations.op_rule!.state = "declined";
       expect(await traced(lower)).toEqual([]);
-      // Not a rule, or not these terms.
-      propose();
+      expect(kept()).toEqual([]);
+    });
+
+    it("rejects invalid instructions and stale terms without logging a decision", async () => {
       expect((await note({ maxCents: -5, currency: "USD" })).status).toBe(400);
       expect(
         (

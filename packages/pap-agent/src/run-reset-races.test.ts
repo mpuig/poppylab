@@ -38,6 +38,24 @@ afterEach(() => {
   configureBackend(memoryBackend());
 });
 
+it("archives displaced approval evidence even without a remaining card or transcript", async () => {
+  const first = await createRun(visitor);
+  const evidence = [
+    {
+      origin: "https://bank.example",
+      operation_id: "transfer",
+      revision: "r1",
+      reference: "apr_uncertain",
+    },
+  ];
+  first.run.displacedApprovals = evidence;
+  expect(await releaseRun(visitor, first)).toBe(true);
+  expect(await resetDemo(visitor)).toBe(true);
+  expect(await storedConversations(visitor)).toMatchObject([
+    { id: first.id, run: { archived: true, displacedApprovals: evidence } },
+  ]);
+});
+
 it("rejects a first run CAS that crosses a successful reset's scan", async () => {
   expect(await resetDemo(visitor)).toBe(true);
   const before = await b.get(visitor, "demo");

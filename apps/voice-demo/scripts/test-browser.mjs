@@ -76,6 +76,19 @@ const scenarios = {
     assert.equal(s.outputs[1].requires_tap, true);
     assert.match(s.body, /Terms for r2/);
   },
+  async malformed() {
+    await open("malformed");
+    await click("New conversation");
+    await wait(
+      (s) => s.sequence === 2 && !s.buttons.includes("Cancel voice startup"),
+      "Malformed creation response released the startup state",
+    );
+    await click("New conversation");
+    await wait(
+      (s) => s.sequence === 3 && s.body.includes("SampleSigned out"),
+      "Can create a conversation after malformed startup",
+    );
+  },
   async "withdrawn-overlay"() {
     await open("withdrawn-overlay");
     await wait(

@@ -280,6 +280,8 @@
             creating = { id, resolve, signal: options.signal };
           });
         }
+        if (mode === "malformed" && sequence === 2)
+          return new Response("{", { status: 200 });
         return Response.json(state(id));
       }
       const match = path.match(
@@ -321,6 +323,8 @@
         if (route === "messages") {
           messages.push(id);
           const result = {
+            conversation: id,
+            replaced: false,
             messages: [],
             state: state(id, {
               proposals: ["revision", "withdrawn-overlay"].includes(mode)

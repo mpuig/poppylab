@@ -115,6 +115,7 @@ const wordless = (run: Run) =>
   !run.title &&
   !run.history.length &&
   !run.transcript?.length &&
+  !run.displacedApprovals?.length &&
   ![...run.connections, ...(run.former ?? [])].some((company) =>
     Object.values(company.operations ?? {}).some(needsReconciliation),
   );
@@ -174,6 +175,9 @@ function ended(run: Run, now = Date.now()): Run {
     })),
     // The Companies that had left it, and what they left unanswered.
     ...(run.former ? { former: run.former } : {}),
+    ...(run.displacedApprovals?.length
+      ? { displacedApprovals: run.displacedApprovals }
+      : {}),
     history: [],
     transcript: run.transcript ?? run.history,
     ...(run.log ? { log: run.log } : {}),
