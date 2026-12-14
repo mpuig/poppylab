@@ -58,7 +58,13 @@ const operation = {
   operation_id: "op_refund",
   revision: "1793800000-abc",
   summary: "Refund 1 × Pork gyoza (6) (USD 8.00).",
-  terms: { order_id: "ord_LNB0907", refund_cents: 800, currency: "USD" },
+  terms: {
+    order_id: "ord_LNB0907",
+    dish_id: "pork-gyoza",
+    quantity: 1,
+    refund_cents: 800,
+    currency: "USD",
+  },
   expires_at: new Date(Date.now() + 600000).toISOString(),
 };
 const approval = {
@@ -69,9 +75,20 @@ const approval = {
   input_type: "tap",
   reference: "apr_test",
 };
+const refundLine = {
+  order_id: "ord_LNB0907",
+  dish_id: "pork-gyoza",
+  quantity: 1,
+  amount_cents: 800,
+  at: "2026-11-04T12:00:00Z",
+};
 const refundResult = (text = "Refunded USD 8.00.") => ({
   text,
-  data: { operation_id: approval.operation_id, refund: { amount_cents: 800 } },
+  data: {
+    operation_id: approval.operation_id,
+    currency: "USD",
+    refund: refundLine,
+  },
 });
 /** Twenty approvals sent, each with no word back: no place for another. */
 const unknownOutcomes = (): NonNullable<Connection["operations"]> =>
@@ -349,6 +366,70 @@ describe("conversations (§8) in Iris", () => {
     );
     expect(run.conversation.cursor).toBe("e0");
     expect(shown).toEqual([]);
+  });
+
+  it.each(["first page", "continuation"])(
+    "rejects an empty read that moves the request cursor (%s)",
+    async (delivery) => {
+      const run = newRun();
+      const saved = { endpoint, id: "cnv_1", cursor: "e0", seen: ["e0"] };
+      run.conversation = structuredClone(saved);
+      const { t, shown } = tools(run, (url) =>
+        delivery === "continuation" && url.includes("cursor=e0")
+          ? read([said("e1", { text: "Do not apply this page yet." })], {
+              has_more: true,
+            })
+          : read([], { cursor: "e9" }),
+      );
+      await expect(t.company_agent_read!.execute()).rejects.toThrow(
+        "Invalid conversation cursor",
+      );
+      expect(run.conversation).toEqual(saved);
+      expect(shown).toEqual([]);
+    },
+  );
+
+  it.each(["same page", "continuation"])(
+    "rejects conflicting event IDs before exposing replies (%s)",
+    async (delivery) => {
+      const run = newRun();
+      const saved = { endpoint, id: "cnv_1", cursor: "e0", seen: ["e0"] };
+      run.conversation = structuredClone(saved);
+      const original = said("e1", { text: "First reply." });
+      const conflict = said("e1", { text: "Different reply." });
+      const { t, shown } = tools(run, (url) =>
+        delivery === "same page"
+          ? read([original, conflict])
+          : url.includes("cursor=e0")
+            ? read([original], { has_more: true })
+            : read([conflict]),
+      );
+      await expect(t.company_agent_read!.execute()).rejects.toThrow(
+        "Conflicting conversation event ID",
+      );
+      expect(run.conversation).toEqual(saved);
+      expect(shown).toEqual([]);
+    },
+  );
+
+  it("shows identical repeated events only once across pages", async () => {
+    const run = newRun();
+    run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+    const original = said("e1", { text: "First reply.", data: { a: 1, b: 2 } });
+    const repeated = said("e1", { text: "First reply.", data: { b: 2, a: 1 } });
+    const { t, shown } = tools(run, (url) =>
+      url.includes("cursor=e0")
+        ? read([original], { has_more: true })
+        : read([repeated, repeated, said("e2", { text: "Second reply." })]),
+    );
+    await expect(t.company_agent_read!.execute()).resolves.toMatchObject({
+      replies: [{ text: "First reply." }, { text: "Second reply." }],
+    });
+    expect(shown).toHaveLength(2);
+    expect(run.conversation).toMatchObject({
+      cursor: "e2",
+      seen: ["e1", "e2"],
+    });
   });
 
   it("advances through a well-formed unknown event without displaying it", async () => {
@@ -920,63 +1001,6 @@ describe("conversations (§8) in Iris", () => {
     expect(new Set(ids()).size).toBe(3);
   });
 
-  it("reports an error in answer to an approval as nothing performed, never as the result", async () => {
-    const op = {
-      ...operation,
-      state: "proposed" as const,
-      request: { conversation: { endpoint, id: "cnv_1" } },
-    };
-    const answer = (message: Record<string, unknown>) =>
-      vi.fn(async (_r: Connection, _url: string, _m: string, body?: unknown) =>
-        read([
-          said("e13", {
-            as_of_request: (body as { id: string }).id,
-            ...message,
-          }),
-        ]),
-      );
-    // What the lab's Company Agents say when the terms went stale.
-    await expect(
-      approveInConversation(
-        newRun(),
-        op,
-        approval,
-        answer({
-          text: "The order changed since I proposed that. Ask again for fresh terms.",
-          data: { error: "account_changed" },
-        }),
-      ),
-    ).rejects.toMatchObject({
-      status: 403,
-      code: "approval_declined",
-      declined: {
-        reason:
-          "The order changed since I proposed that. Ask again for fresh terms.",
-      },
-    });
-    // An error without words is still not a result.
-    await expect(
-      approveInConversation(
-        newRun(),
-        op,
-        approval,
-        answer({ data: { error: "no_pending_operation" } }),
-      ),
-    ).rejects.toMatchObject({ code: "approval_declined", declined: {} });
-    // Other data comes with the result.
-    await expect(
-      approveInConversation(
-        newRun(),
-        op,
-        approval,
-        answer({
-          text: "Refunded USD 8.00.",
-          data: { operation_id: "op_refund", refund: { amount_cents: 800 } },
-        }),
-      ),
-    ).resolves.toEqual({ summary: "Refunded USD 8.00." });
-  });
-
   describe("approval reply attribution", () => {
     const op: Operation = {
       ...operation,
@@ -994,7 +1018,15 @@ describe("conversations (§8) in Iris", () => {
       data: { error: "previous_request" },
     });
     const declined = {
-      extensions: { operations: { declined: { reason: "Not performed." } } },
+      extensions: {
+        operations: {
+          declined: {
+            operation_id: approval.operation_id,
+            revision: approval.revision,
+            reason: "Not performed.",
+          },
+        },
+      },
     };
     const newTerms = {
       extensions: {
@@ -1024,7 +1056,7 @@ describe("conversations (§8) in Iris", () => {
       { ...refundResult(), ...declined },
       { data: { ...refundResult().data, status: "pending" } },
       { data: { operation_id: approval.operation_id, status: "pending" } },
-      { data: { operation_id: "op_other", refund: { amount_cents: 800 } } },
+      { data: { ...refundResult().data, operation_id: "op_other" } },
       { data: { ...refundResult().data, revision: "wrong_revision" } },
     ])(
       "does not treat attributed non-receipts as success (%j)",
@@ -1040,7 +1072,11 @@ describe("conversations (§8) in Iris", () => {
     it.each(["same page", "next page", "poll"])(
       "returns an attributed refusal after progress (%s)",
       async (delivery) => {
-        const progress = said("e1", { as_of_request: id, text: "Processing." });
+        const progress = said("e1", {
+          as_of_request: id,
+          text: "Processing.",
+          data: { error: "still_processing" },
+        });
         const refusal = said("e2", { as_of_request: id, ...declined });
         const request = vi
           .fn()
@@ -1062,29 +1098,226 @@ describe("conversations (§8) in Iris", () => {
     );
 
     it.each([
-      { refunds: [{ amount_cents: 800 }] },
-      { card: { id: "card_HLB_A401", status: "frozen" } },
-      { case_id: "case_Juniper1" },
+      { data: { error: "account_changed" } },
       {
-        change: {
-          usage_point_id: "UP-R1",
-          to_plan: "flat",
-          effective_date: "2026-12-01",
+        data: {
+          error: "no_pending_operation",
+          operation_id: approval.operation_id,
+          revision: approval.revision,
         },
       },
-    ])("accepts the Lab's supported structured results (%j)", async (data) => {
+      ...[
+        {},
+        { operation_id: approval.operation_id },
+        { revision: approval.revision },
+        { operation_id: approval.operation_id, revision: "other" },
+        { operation_id: "op_other", revision: approval.revision },
+      ].map((declined) => ({
+        extensions: { operations: { declined } },
+      })),
+    ])("does not infer a contractual decline from %j", async (message) => {
+      await expect(
+        approveInConversation(newRun(), op, approval, async () =>
+          read([said("e1", { as_of_request: id, ...message })]),
+        ),
+      ).rejects.toMatchObject({ status: 503, code: undefined });
+    });
+
+    const rest = {
+      ...refundLine,
+      dish_id: "edamame",
+      quantity: 2,
+      amount_cents: 1200,
+    };
+    const card = {
+      id: "card_HLB_A401",
+      status: "frozen",
+      version: 2,
+      label: "Harborline Debit",
+      last4: "0401",
+    };
+    const change = {
+      id: "change_1",
+      usage_point_id: "UP-R1",
+      from_plan: "time-of-use",
+      to_plan: "flat",
+      effective_date: "2026-12-01",
+      created_at: "2026-11-04T12:00:00Z",
+    };
+    it.each([
+      {
+        provider: "Lantern single-item refund",
+        terms: operation.terms,
+        data: { currency: "USD", refund: refundLine },
+        mismatches: [
+          { currency: "EUR" },
+          { refunds: [refundLine] },
+          { case_id: "case_unrelated" },
+          ...[
+            { amount_cents: -0.25 },
+            { amount_cents: 0 },
+            { amount_cents: 801 },
+            { dish_id: "noodles" },
+            { order_id: "ord_other" },
+            { quantity: 2 },
+            { quantity: 0.5 },
+            { quantity: Number.MAX_SAFE_INTEGER + 1 },
+          ].map((fields) => ({
+            refund: { ...refundLine, ...fields },
+          })),
+        ],
+      },
+      {
+        provider: "Lantern whole-order refund",
+        terms: {
+          order_id: refundLine.order_id,
+          lines: { "pork-gyoza": 1, edamame: 2 },
+          refund_cents: 2000,
+          currency: "USD",
+        },
+        data: { currency: "USD", refunds: [rest, refundLine] },
+        mismatches: [
+          { refunds: [refundLine] },
+          { refunds: [refundLine, { ...refundLine, amount_cents: 1200 }] },
+          { refunds: [refundLine, { ...rest, amount_cents: 1201 }] },
+          { refunds: [refundLine, { ...rest, quantity: -2 }] },
+        ],
+      },
+      {
+        provider: "Juniper support case",
+        terms: {
+          kind: "support_case",
+          case_id: "case_Juniper1",
+          topic: "orders",
+          subject: "Missing parcel",
+          message: "Nothing arrived.",
+        },
+        data: { case_id: "case_Juniper1", next: "A person reviews the case." },
+        mismatches: [{ case_id: "case_unrelated" }],
+      },
+      {
+        provider: "Harborline card freeze",
+        terms: {
+          card_id: card.id,
+          from_status: "active",
+          to_status: "frozen",
+          card_version: 1,
+          card_label: card.label,
+          card_last4: card.last4,
+        },
+        data: { card },
+        mismatches: [
+          { card: { ...card, id: "card_other" } },
+          { card: { ...card, status: "active" } },
+          { card: { ...card, version: 1 } },
+        ],
+      },
+      {
+        provider: "Fernwick plan change",
+        terms: {
+          usage_point_id: change.usage_point_id,
+          from_plan: change.from_plan,
+          to_plan: change.to_plan,
+          effective_date: change.effective_date,
+        },
+        data: { change },
+        mismatches: [
+          { change: { ...change, usage_point_id: "UP-R2" } },
+          { change: { ...change, to_plan: "time-of-use" } },
+          { change: { ...change, effective_date: "2027-01-01" } },
+        ],
+      },
+    ])(
+      "correlates $provider receipts to the approved terms",
+      async ({ terms, data, mismatches }) => {
+        const providerOp = { ...op, terms };
+        const send = (receipt: Record<string, unknown>) => async () =>
+          read([
+            said("e1", {
+              as_of_request: id,
+              data: { operation_id: approval.operation_id, ...receipt },
+            }),
+          ]);
+        await expect(
+          approveInConversation(newRun(), providerOp, approval, send(data)),
+        ).resolves.toEqual({
+          summary: "Lantern Noodle Bar performed the approved operation.",
+        });
+        for (const mismatch of mismatches)
+          await expect(
+            approveInConversation(
+              newRun(),
+              providerOp,
+              approval,
+              send({ ...data, ...mismatch }),
+            ),
+          ).rejects.toMatchObject({ status: 503, code: undefined });
+      },
+    );
+
+    it("rejects a different action's receipt even when it has the approval's ID and revision", async () => {
       await expect(
         approveInConversation(newRun(), op, approval, async () =>
           read([
             said("e1", {
               as_of_request: id,
-              data: { operation_id: approval.operation_id, ...data },
+              data: {
+                operation_id: approval.operation_id,
+                revision: approval.revision,
+                case_id: "case_Juniper1",
+              },
             }),
           ]),
         ),
+      ).rejects.toMatchObject({ status: 503, code: undefined });
+    });
+
+    it.each(["same page", "continuation"])(
+      "does not let a duplicated event ID conceal contradictory approval evidence (%s)",
+      async (delivery) => {
+        const run = newRun();
+        const saved = { endpoint, id: "cnv_1", cursor: "e0", seen: ["e0"] };
+        run.conversation = structuredClone(saved);
+        const conflict = said(completed.id, { as_of_request: id, ...declined });
+        const request = vi
+          .fn()
+          .mockResolvedValueOnce(
+            delivery === "same page"
+              ? read([completed, conflict])
+              : read([completed], { has_more: true }),
+          )
+          .mockResolvedValueOnce(read([conflict]));
+        await expect(
+          approveInConversation(run, op, approval, request),
+        ).rejects.toMatchObject({ status: 503 });
+        expect(run.conversation).toEqual(saved);
+      },
+    );
+
+    it("accepts identical evidence repeated in an overlapping approval page", async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(read([completed], { has_more: true }))
+        .mockResolvedValueOnce(read([structuredClone(completed)]));
+      await expect(
+        approveInConversation(newRun(), op, approval, request),
       ).resolves.toEqual({
-        summary: "Lantern Noodle Bar performed the approved operation.",
+        summary: "Refunded USD 8.00.",
       });
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not let an empty approval continuation skip past the receipt", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(read([completed], { has_more: true }))
+        .mockResolvedValueOnce(read([], { cursor: "e99" }));
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(run.conversation.cursor).toBe("e0");
     });
 
     it("does not settle a receipt when has_more is missing", async () => {
@@ -1138,31 +1371,39 @@ describe("conversations (§8) in Iris", () => {
       });
     });
 
-    it("does not reuse a snapshot written before terminal evidence was required", async () => {
-      const run = newRun();
-      const restored: Connection = JSON.parse(
-        JSON.stringify({
-          ...run,
-          conversation: {
-            endpoint,
-            id: "cnv_1",
-            cursor: "e0",
-            seen: [],
-            approvalReplies: [
-              {
-                id,
-                reply: { kind: "performed", summary: "Still processing." },
-              },
-            ],
-          },
-        }),
-      );
-      const request = vi.fn(async () => read([]));
-      await expect(
-        approveInConversation(restored, op, approval, request),
-      ).rejects.toMatchObject({ status: 503 });
-      expect(request).toHaveBeenCalledOnce();
-    });
+    it.each([undefined, true])(
+      "does not reuse a legacy snapshot without term-correlated evidence (complete: %s)",
+      async (complete) => {
+        const run = newRun();
+        const restored: Connection = JSON.parse(
+          JSON.stringify({
+            ...run,
+            conversation: {
+              endpoint,
+              id: "cnv_1",
+              cursor: "e0",
+              seen: [],
+              approvalReplies: [
+                {
+                  id,
+                  complete,
+                  reply: {
+                    kind: "performed",
+                    operationId: approval.operation_id,
+                    summary: "Still processing.",
+                  },
+                },
+              ],
+            },
+          }),
+        );
+        const request = vi.fn(async () => read([]));
+        await expect(
+          approveInConversation(restored, op, approval, request),
+        ).rejects.toMatchObject({ status: 503 });
+        expect(request).toHaveBeenCalledOnce();
+      },
+    );
 
     it.each([
       ["success", refundResult("Refunded."), { summary: "Refunded." }],
@@ -1201,6 +1442,34 @@ describe("conversations (§8) in Iris", () => {
         expect(send).not.toHaveBeenCalled();
       },
     );
+
+    it("retains the actual receipt across an ordinary paginated read for later term checking", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const { t } = tools(run, (url) =>
+        url.includes("cursor=e0")
+          ? read([completed], { has_more: true })
+          : read([], { cursor: completed.id }),
+      );
+      await t.company_agent_read!.execute();
+      const request = vi.fn();
+      for (const refund_cents of [801, 800]) {
+        const restored = JSON.parse(JSON.stringify(run));
+        const retained = approveInConversation(
+          restored,
+          { ...op, terms: { ...op.terms, refund_cents } },
+          approval,
+          request,
+        );
+        if (refund_cents === 801)
+          await expect(retained).rejects.toMatchObject({ status: 503 });
+        else
+          await expect(retained).resolves.toEqual({
+            summary: "Refunded USD 8.00.",
+          });
+      }
+      expect(request).not.toHaveBeenCalled();
+    });
 
     it("does not settle conflicting terminal evidence across bounded reads", async () => {
       const run = newRun();
@@ -1480,8 +1749,8 @@ describe("conversations (§8) in Iris", () => {
     const finishes = vi.fn(
       async (_r: Connection, url: string, method: string) => {
         pollCalls++;
-        if (method === "POST") return read([], { cursor: "e8", working: true });
-        expect(url).toBe(`${endpoint}/cnv_1/events?wait=10&cursor=e8`);
+        if (method === "POST") return read([], { cursor: "e7", working: true });
+        expect(url).toBe(`${endpoint}/cnv_1/events?wait=10&cursor=e7`);
         return read([said("e9", { as_of_request: reqId, ...refundResult() })], {
           working: false,
         });
@@ -1502,7 +1771,7 @@ describe("conversations (§8) in Iris", () => {
       seen: ["e7"],
     };
     const stillWorking = vi.fn(async () =>
-      read([], { cursor: "e8", working: true }),
+      read([], { cursor: "e7", working: true }),
     );
     const error = await approveInConversation(
       workingRun,
@@ -1762,7 +2031,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
       if (url.startsWith(`${endpoint}/cnv_d/messages`))
         return directRead([said("evt_d2", { text: "Thanks." })]);
       if (url.startsWith(`${endpoint}/cnv_d/close`))
-        return { ...directRead([]), closed: true };
+        return { ...directRead([]), cursor: "evt_d2", closed: true };
       throw new Error(`unexpected ${url}`);
     });
     // The model never gets a way to start, answer or close one.
@@ -1847,7 +2116,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
         return read(
           [
             said("evt_d2", {
-              text: "I can refund USD 37.00 once you approve.",
+              text: "I can refund USD 8.00 once you approve.",
               extensions: { operations: { operation: whole } },
             }),
           ],
@@ -1975,7 +2244,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     } as unknown as Parameters<typeof approveInConversation>[1];
     const proposal = said("evt_d2", {
       as_of_request: "req_yes",
-      text: "I can refund USD 37.00 once you approve.",
+      text: "I can refund USD 8.00 once you approve.",
       extensions: { operations: { operation } },
     });
     const request = vi.fn(async (_r: Connection, url: string) => {
@@ -1987,7 +2256,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
           proposal,
           said("evt_d4", {
             as_of_request: approvalRequestId(approval),
-            ...refundResult("Refunded USD 37.00."),
+            ...refundResult(),
           }),
         ],
         { conversation_id: "cnv_d" },
@@ -1995,7 +2264,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     });
     await expect(
       approveInConversation(run, op, approval, request),
-    ).resolves.toEqual({ summary: "Refunded USD 37.00." });
+    ).resolves.toEqual({ summary: "Refunded USD 8.00." });
     expect(run.conversation.direct?.cursor).toBeUndefined();
     expect(run.conversation.direct?.seen).toEqual(["evt_d4"]);
     // The parent's read position is untouched.
@@ -2307,7 +2576,7 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     const { run, s } = session((url) =>
       url.startsWith(`${endpoint}?`)
         ? read([invite])
-        : read([], { conversation_id: "cnv_other" }),
+        : read([], { conversation_id: "cnv_other", cursor: invite.id }),
     );
     await s.tools.company_agent_send!.execute({ text: "Help" });
     const before = structuredClone(run.conversation);
