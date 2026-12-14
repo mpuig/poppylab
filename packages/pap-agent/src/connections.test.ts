@@ -665,6 +665,7 @@ describe("connecting a Company to a conversation", () => {
     const b = addConnection(run, `${lantern}/menu`);
     expect(run.connections).toEqual([a, b]);
     expect(b).toEqual({
+      incarnation: expect.any(String),
       url: `${lantern}/menu`,
       user: "",
       visitor: "visitor-fixture",

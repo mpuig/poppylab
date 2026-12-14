@@ -23,7 +23,17 @@ uncertain active operation can remain visible without its terms or result and
 can still be settled locally. A retry requires the stored request and approval,
 a valid sign-in with change permission, and no switch to a different account.
 Former records do not keep the request, terms, credentials, or result; the
-internal approval ledger reference is not returned to clients.
+internal approval ledger reference is not returned to clients. Every new
+connection has its own incarnation, even if the name note for an earlier
+connection to that origin has already been pruned. Existing connections on
+legacy records keep their original identity until they are removed.
+
+The former list prunes the oldest name-only notes until at most eight records
+remain or all remaining records hold uncertain approvals. Those approvals can
+arrive after their name note is pruned, so the ordinary note limit never
+expels their minimal evidence. The hard stored-run byte limit still applies;
+a lost-lease merge tries keeping only uncertain changes if the full merge
+does not fit.
 
 Normal recording and lost-lease merges use the same eviction order and remove
 metadata belonging to evicted records. `MAX_OPERATIONS` is the ordinary

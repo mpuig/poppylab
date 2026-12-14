@@ -83,11 +83,12 @@ async function view(id: string) {
   return read.value;
 }
 
-async function race(count = 1, otherCompany = false) {
+async function race(count = 1, otherCompany = false, legacy = false) {
   const initial = await createRun(visitor, company);
   const { id, run } = initial;
   run.title = "Conversation";
   const c = run.connections[0]!;
+  if (legacy) delete c.incarnation;
   Object.assign(c, {
     companyAccount: "alpha",
     accountToken: "private-token",
@@ -276,6 +277,127 @@ it("retains late evidence in former even after an intervening reconnect", async 
   expect(eventsBetween(before, after).reduce(applyEvent, before)).toEqual(
     after,
   );
+});
+
+it("persists a distinct incarnation on the initial connection of each run", async () => {
+  const first = await createRun(visitor, company);
+  const second = await createRun(visitor, company);
+  const incarnation = first.run.connections[0]!.incarnation;
+  const other = second.run.connections[0]!.incarnation;
+  expect(incarnation).toEqual(expect.any(String));
+  expect(other).toEqual(expect.any(String));
+  expect(other).not.toBe(incarnation);
+  expect(await releaseRun(visitor, first)).toBe(true);
+  expect((await acquire(first.id)).run.connections[0]!.incarnation).toBe(
+    incarnation,
+  );
+});
+
+it.each([false, true])(
+  "keeps a stale approval informational after removal, note eviction and reconnect (legacy: %s)",
+  async (legacy) => {
+    const { id, old, fresh, stale, current } = await race(1, false, legacy);
+    unknown(stale.operations!.op!);
+    removeConnection(fresh.run, current);
+    for (let i = 0; i < 8; i++) {
+      const other = addConnection(fresh.run, `https://eviction-${i}.example`);
+      removeConnection(fresh.run, other);
+    }
+    expect(fresh.run.former).toHaveLength(8);
+    expect(fresh.run.former?.some((c) => c.url === company)).toBe(false);
+    expect(await releaseRun(visitor, fresh)).toBe(true);
+    const reconnect = await acquire(id);
+    const connected = addConnection(reconnect.run, company);
+    offer(connected, "legitimate");
+    await saveRace(old, reconnect, false);
+    expect((await view(id)).proposals).toMatchObject([
+      { id: "legitimate", state: "proposed" },
+      { id: "op", state: "uncertain", informational: true },
+    ]);
+    expect(
+      (await readConversation(visitor, id))!.connections[0]!.operations,
+    ).not.toHaveProperty("op");
+    expect(
+      await decideProposal(caller, id, {
+        company,
+        proposal: "op",
+        revision: "r1",
+        decision: "settle",
+        outcome: "done",
+      }),
+    ).toMatchObject({ ok: false, code: "proposal_not_found" });
+  },
+);
+
+it("reconciles an approval on the same legacy connection without retiring it", async () => {
+  const { id, old, fresh, stale } = await race(1, false, true);
+  unknown(stale.operations!.op!);
+  await saveRace(old, fresh, false);
+  const stored = (await readConversation(visitor, id))!;
+  expect(stored.former).toBeUndefined();
+  expect(stored.connections[0]!.operations!.op).toMatchObject({
+    state: "uncertain",
+    request: stale.operations!.op!.request,
+  });
+});
+
+it("prunes only name notes when late approvals saturate former across many origins", async () => {
+  const initial = await createRun(visitor);
+  expect(await releaseRun(visitor, initial)).toBe(true);
+  const { id } = initial;
+  const origins = [
+    company,
+    ...Array.from({ length: 9 }, (_, i) => `https://late-${i}.example`),
+  ];
+  for (const [index, origin] of origins.entries()) {
+    const connect = await acquire(id);
+    const c = addConnection(connect.run, origin);
+    offer(c);
+    expect(await releaseRun(visitor, connect)).toBe(true);
+    const old = await acquire(id);
+    unknown(old.run.connections[0]!.operations!.op!);
+    vi.advanceTimersByTime(121_000);
+    const fresh = await acquire(id);
+    removeConnection(fresh.run, fresh.run.connections[0]!);
+    // Cover both save orders, including replays of the stale result.
+    await saveRace(old, fresh, index % 2 === 0);
+    expect(await releaseRun(visitor, old)).toBe(false);
+  }
+  const reconnect = await acquire(id);
+  const spare = addConnection(reconnect.run, foreign);
+  removeConnection(reconnect.run, spare);
+  const first = addConnection(reconnect.run, company);
+  offer(first, "legitimate");
+  expect(await releaseRun(visitor, reconnect)).toBe(true);
+  const stored = (await readConversation(visitor, id))!;
+  expect(stored.former?.map((c) => c.url)).toEqual(origins);
+  for (const former of stored.former!) {
+    expect(former.operations).toEqual({
+      op: {
+        operation_id: "op",
+        revision: "r1",
+        state: "uncertain",
+        expires_at: expect.any(String),
+        changed: expect.any(Number),
+        approval: { reference: "private-reference", approved_at: 1 },
+      },
+    });
+  }
+  const state = await view(id);
+  const informational = state.proposals.filter((p) => p.informational);
+  expect(informational).toHaveLength(10);
+  expect(JSON.stringify(informational)).not.toMatch(
+    /private|request|reference/,
+  );
+  expect(
+    await decideProposal(caller, id, {
+      company,
+      proposal: "op",
+      revision: "r1",
+      decision: "settle",
+      outcome: "done",
+    }),
+  ).toMatchObject({ ok: false, code: "proposal_not_found" });
 });
 
 it("exceeds the operation limit only to preserve raced uncertain approvals and normalizes after settlement", async () => {
