@@ -582,9 +582,11 @@ export async function checkpointApproval(
   evidence: Operation<"uncertain">,
   beforeWrite: () => boolean,
   onPossibleWrite: (possible: boolean) => void,
-  instructionGuard?: PutGuard,
-): Promise<number | "instruction_changed" | undefined> {
+  guard?: PutGuard,
+): Promise<number | "guard_changed" | undefined> {
   const b = backend();
+  if (guard?.authority?.replace !== undefined && !b.atomicAuthority)
+    throw new RunNotSaved("conflict");
   const key = `run:${held.id}`;
   try {
     for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
@@ -614,26 +616,19 @@ export async function checkpointApproval(
       // The guarded CAS is the authorization point. A change before it
       // prevents the checkpoint; one after it cannot revoke this send.
       if (
-        !(await b.put(
-          visitor,
-          key,
-          stored,
-          current.version,
-          undefined,
-          instructionGuard,
-        ))
+        !(await b.put(visitor, key, stored, current.version, undefined, guard))
       ) {
         onPossibleWrite(false);
         if (
-          instructionGuard &&
-          ((await b.get(visitor, instructionGuard.key))?.version !==
-            instructionGuard.version ||
-            (instructionGuard.authority &&
-              (await b.get(visitor, instructionGuard.authority.key))
-                ?.version !== instructionGuard.authority.version))
+          guard &&
+          ((await b.get(visitor, guard.key))?.version !== guard.version ||
+            (guard.authority &&
+              guard.authority.key !== guard.key &&
+              (await b.get(visitor, guard.authority.key))?.version !==
+                guard.authority.version))
         ) {
           observe("storage.guard_changed");
-          return "instruction_changed";
+          return "guard_changed";
         }
         if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
         continue;

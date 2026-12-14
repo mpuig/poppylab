@@ -512,13 +512,14 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
             attempt,
             automatic,
             legacy === "closed",
+            dispatch.held.run.busyUntil,
           );
     if (reservation === "reserved") {
       hour.uncheckpointedAttempt = attempt;
       prepared.authorityClaim = attempt.claim;
-      if (automatic) fence = await accountOperationGuard(attempt);
+      fence = await accountOperationGuard(attempt, automatic);
     }
-    if (reservation === "blocked" || (automatic && !fence)) {
+    if (reservation === "blocked" || !fence) {
       observe("operation.blocked");
       return json(
         {
@@ -541,17 +542,24 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     (possible) => {
       hour.mayBeCheckpointed = possible;
     },
-    instructionGuard && fence
-      ? { ...instructionGuard, authority: fence }
+    fence
+      ? {
+          ...(instructionGuard ?? { key: fence.key, version: fence.version }),
+          authority: fence,
+          before: Math.min(
+            deadline ?? Infinity,
+            dispatch.held.run.busyUntil ?? 0,
+          ),
+        }
       : undefined,
   );
-  if (checkpointVersion === "instruction_changed")
+  if (checkpointVersion === "guard_changed")
     return json(
       {
-        code: "not_covered",
+        code: automatic ? "not_covered" : "approval_unsettled",
         operation: shownOperation(op),
         error:
-          "Your standing instruction or the approval status changed before this approval. Nothing was submitted. Check the current status before deciding.",
+          "The approval status or standing instruction changed. Nothing was submitted. Check the current status before deciding.",
         trace,
       },
       { status: 409, headers: { "Cache-Control": "no-store" } },

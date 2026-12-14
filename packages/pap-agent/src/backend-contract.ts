@@ -149,6 +149,50 @@ export function backendContract(
       });
     });
 
+    it("promotes a reservation and checkpoints the run together or neither", async () => {
+      const { backend, failNextWrite } = await open();
+      if (!backend.atomicAuthority) return;
+      const key = "operation-authority:bank";
+      const guard = {
+        key: "instruction:bank",
+        version: 1,
+        authority: { key, version: 1, replace: { pending: true } },
+      };
+      await backend.put(visitor, key, "preparing", null);
+      await backend.put(visitor, guard.key, "instruction", null);
+      const checkpoint = () =>
+        backend.put(visitor, "run:a", "uncertain", null, undefined, guard);
+      if (failNextWrite) {
+        failNextWrite();
+        await expect(checkpoint()).rejects.toThrow();
+      }
+      expect(
+        await backend.put(visitor, "run:a", "expired", null, undefined, {
+          ...guard,
+          before: Date.now() - 1,
+        }),
+      ).toBe(false);
+      expect(await backend.get(visitor, "run:a")).toBeUndefined();
+      expect(await backend.get(visitor, key)).toEqual({
+        value: "preparing",
+        version: 1,
+      });
+      expect(await checkpoint()).toBe(true);
+      guard.authority.replace.pending = false;
+      expect(await backend.get(visitor, key)).toEqual({
+        value: { pending: true },
+        version: 2,
+      });
+      expect(await backend.get(visitor, "run:a")).toEqual({
+        value: "uncertain",
+        version: 1,
+      });
+      expect(
+        await backend.put(visitor, "run:b", "stale", null, undefined, guard),
+      ).toBe(false);
+      expect(await backend.get(visitor, "run:b")).toBeUndefined();
+    });
+
     it("lists by prefix, and forgets what was removed", async () => {
       const { backend } = await open();
       await backend.put(visitor, "run:a", 1, null);

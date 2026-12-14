@@ -42,6 +42,7 @@
     "./operation-store": "./src/operation-store.ts",
     "./pending": "./src/pending.ts",
     "./protocol-log": "./src/protocol-log.ts",
+    "./operation-recovery": "./src/operation-recovery.ts",
     "./run-size": "./src/run-size.ts",
     "./runs": "./src/runs.ts",
     "./runtime": "./src/runtime.ts",

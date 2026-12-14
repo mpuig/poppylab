@@ -28,6 +28,10 @@ export class PoppyVisitor extends DurableObject {
   async getEntry(key: string) {
     return this.ctx.storage.get<Versioned>(`e:${key}`);
   }
+  // Separate RPC so an older object cannot silently ignore the paired write.
+  async putCheckpoint(...args: Parameters<PoppyVisitor["putEntry"]>) {
+    return this.putEntry(...args);
+  }
   async putEntry(
     key: string,
     value: unknown,
@@ -37,7 +41,7 @@ export class PoppyVisitor extends DurableObject {
       key: string;
       version: number | null;
       before?: number;
-      authority?: { key: string; version: number };
+      authority?: { key: string; version: number; replace?: unknown };
     },
   ) {
     if (guard) {
@@ -57,6 +61,15 @@ export class PoppyVisitor extends DurableObject {
         if (alarm === null || alarm < until) await txn.setAlarm(until);
         if (guard.before !== undefined && Date.now() >= guard.before)
           return false;
+        const paired = guard.authority;
+        if (paired?.replace !== undefined) {
+          if (paired.key === key || expires !== undefined)
+            throw Error("Invalid paired checkpoint");
+          await txn.put(`e:${paired.key}`, {
+            value: paired.replace,
+            version: paired.version + 1,
+          });
+        }
         await txn.put(`e:${key}`, {
           value,
           version: (current?.version ?? 0) + 1,

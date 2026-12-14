@@ -4,6 +4,11 @@ import { accountAction } from "./account";
 import { MAX_ACCOUNT_OPERATION_AUTHORITY } from "./account-operation-authority";
 import { discovered } from "./company-fixture";
 import { recordOperation } from "./operation-store";
+import {
+  inspectOperationRecovery,
+  recoverOperationReservations,
+} from "./operation-recovery";
+import { importStateKey, sealedBackend } from "./sealed";
 import { transitionOperation } from "./operation-transitions";
 import { nodeBackend, OPERATION_AUTHORITY_PREFIX } from "./run-backend";
 import { configureBackend, createRun, memoryBackend, releaseRun } from "./runs";
@@ -105,6 +110,7 @@ beforeEach(() => {
   configureBackend(memoryBackend());
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   sendApproval.mockReset();
   configureBackend(memoryBackend());
@@ -327,6 +333,51 @@ it("promotes a surviving legacy refusal but does not apply it to a different ver
   expect(sendApproval).toHaveBeenCalledTimes(1);
 });
 
+it("reclaims an abandoned slot at capacity without dropping another account's evidence", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await start();
+  const retained = Object.fromEntries(
+    Array.from({ length: MAX_ACCOUNT_OPERATION_AUTHORITY - 1 }, (_, i) => [
+      `prior-${i}`,
+      "done",
+    ]),
+  );
+  await store.put(
+    visitor,
+    authorityKey,
+    {
+      ...retained,
+      abandoned: { claim: "x".repeat(43), manual: false, prepareUntil: 1 },
+    },
+    null,
+  );
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect((await first.approve()).status).toBe(200);
+  expect((await store.get(visitor, authorityKey))?.value).toMatchObject(
+    retained,
+  );
+  expect(
+    (await inspectOperationRecovery(store, visitor, company)).counts.done,
+  ).toBe(MAX_ACCOUNT_OPERATION_AUTHORITY);
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it("continues to fence sends without reclaimable markers on an older adapter", async () => {
+  const store = { ...memoryBackend() };
+  delete store.atomicAuthority;
+  configureBackend(store);
+  const first = await start();
+  sendApproval.mockRejectedValueOnce(Error("No reply"));
+  expect((await first.approve()).status).toBe(502);
+  expect(JSON.stringify(await store.get(visitor, authorityKey))).not.toContain(
+    "prepareUntil",
+  );
+  expect(
+    (await inspectOperationRecovery(store, visitor, company)).counts.pending,
+  ).toBe(1);
+});
+
 it("does not silently evict blocks to make room for new automatic approvals", async () => {
   const store = memoryBackend();
   configureBackend(store);
@@ -349,6 +400,139 @@ it("does not silently evict blocks to make room for new automatic approvals", as
     Object.keys((await store.get(visitor, authorityKey))!.value as object),
   ).toHaveLength(MAX_ACCOUNT_OPERATION_AUTHORITY);
   expect(sendApproval).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "fences a paused checkpoint after recovery, even for a manual decision (automatic: %s)",
+  async (automatic) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const store = memoryBackend();
+    configureBackend(store);
+    const first = await start();
+    const second = await start("r2");
+    await first.setRule();
+    const put = store.put;
+    const paused = gate();
+    const resume = gate();
+    store.put = async (...args) => {
+      if (args[5]?.authority?.replace) {
+        store.put = put;
+        paused.resolve();
+        await resume.promise;
+      }
+      return put(...args);
+    };
+    const pending = first.approve(automatic);
+    try {
+      await paused.promise;
+      expect(
+        (await inspectOperationRecovery(store, visitor, company)).counts
+          .preparing,
+      ).toBe(1);
+      expect(
+        (await recoverOperationReservations(store, visitor, company)).status,
+      ).toBe("unchanged");
+      vi.setSystemTime(Date.now() + 121_000);
+      expect(
+        (await inspectOperationRecovery(store, visitor, company)).counts
+          .reclaimable,
+      ).toBe(1);
+      expect(
+        await recoverOperationReservations(store, visitor, company),
+      ).toEqual({ status: "recovered", recovered: 1 });
+      expect(
+        (await recoverOperationReservations(store, visitor, company)).status,
+      ).toBe("unchanged");
+      sendApproval.mockResolvedValueOnce(receipt);
+      expect((await second.approve()).status).toBe(200);
+    } finally {
+      resume.resolve();
+    }
+    expect((await pending).body.code).toBe(
+      automatic ? "not_covered" : "approval_unsettled",
+    );
+    expect(sendApproval).toHaveBeenCalledTimes(1);
+    expect(
+      (await inspectOperationRecovery(store, visitor, company)).counts.done,
+    ).toBe(1);
+  },
+);
+
+it.each([false, true])(
+  "distinguishes a failed checkpoint from a lost acknowledgement across restart (committed: %s)",
+  async (committed) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const snapshot = { value: [], save() {} };
+    const store = nodeBackend(snapshot);
+    configureBackend(store);
+    const first = await start();
+    const second = await start("r2");
+    const put = store.put;
+    store.put = async (...args) => {
+      if (args[5]?.authority?.replace) {
+        store.put = put;
+        if (committed) expect(await put(...args)).toBe(true);
+        throw Error("Storage unavailable");
+      }
+      return put(...args);
+    };
+    expect((await first.approve()).status).toBe(503);
+    expect(sendApproval).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 121_000);
+    const restored = nodeBackend(snapshot);
+    configureBackend(restored);
+    const report = await inspectOperationRecovery(restored, visitor, company);
+    expect(report.counts).toMatchObject({
+      pending: committed ? 1 : 0,
+      reclaimable: committed ? 0 : 1,
+    });
+    expect(report.evidence.retryEvidence).toBe(committed ? 1 : 0);
+    expect(JSON.stringify(report)).not.toMatch(
+      /private|papsandbox|account_operation|apr_/i,
+    );
+    await restored.remove(visitor, `run:${first.id}`);
+    sendApproval.mockResolvedValueOnce(receipt);
+    expect((await second.approve()).status).toBe(committed ? 409 : 200);
+    expect(sendApproval).toHaveBeenCalledTimes(committed ? 0 : 1);
+    const after = await inspectOperationRecovery(restored, visitor, company);
+    expect(after.counts.unmatched).toBe(committed ? 1 : 0);
+    expect(
+      (await recoverOperationReservations(restored, visitor, company))
+        .recovered,
+    ).toBe(0);
+  },
+);
+
+it("preserves a sealed checkpoint after a lost response and permits only the original retry", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const inner = memoryBackend();
+  const store = sealedBackend(
+    inner,
+    importStateKey(Buffer.alloc(32, 7).toString("base64url")),
+  );
+  configureBackend(store);
+  const first = await start();
+  const second = await start("r2");
+  sendApproval
+    .mockRejectedValueOnce(Error("Lost"))
+    .mockResolvedValueOnce(receipt);
+  expect((await first.approve()).status).toBe(502);
+  vi.setSystemTime(Date.now() + 121_000);
+  expect(
+    (await recoverOperationReservations(store, visitor, company)).status,
+  ).toBe("unchanged");
+  expect((await second.approve()).body.code).toBe("approval_unsettled");
+  expect(JSON.stringify(await inner.list(visitor, ""))).not.toMatch(
+    /private|manual|claim|uncertain/,
+  );
+  expect((await first.approve(false, "retry")).status).toBe(200);
+  expect(sendApproval.mock.calls[0]?.[1].approval).toEqual(
+    sendApproval.mock.calls[1]?.[1].approval,
+  );
+  expect(
+    (await inspectOperationRecovery(store, visitor, company)).evidence
+      .confirmed,
+  ).toBe(1);
 });
 
 it("keeps only metadata and restores the block without a run or instruction", async () => {

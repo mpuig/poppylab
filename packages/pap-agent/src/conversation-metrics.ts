@@ -37,6 +37,8 @@ export const conversationMetrics = [
   "operation.checkpoint",
   "operation.outcome_unsaved",
   "operation.blocked",
+  "operation.authority_full",
+  "operation.reservation_recovered",
   "operation.uncertain",
   "operation.retry",
   "operation.retry_unresolved",

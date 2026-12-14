@@ -7,17 +7,20 @@ import { readRun } from "./run-record";
 import { readRunTransfer } from "./run-transfer-record";
 import type { Connection, Operation } from "./run-types";
 
-export const MAX_ACCOUNT_OPERATION_AUTHORITY = 512;
-type Claim = { claim: string; manual: boolean };
+import {
+  MAX_ACCOUNT_OPERATION_AUTHORITY,
+  preparing,
+  reclaimPreparations,
+  type Row,
+} from "./operation-authority-row";
+import { observe } from "./observe";
+export { MAX_ACCOUNT_OPERATION_AUTHORITY };
 // Normally at most 20 run rows. Do not truncate a scan and miss older evidence.
 const MAX_LEGACY_ROWS = 64;
 
 // Digests only. true allows a manual decision; done blocks all first sends.
 // A Claim excludes new sends until reconciled. Legacy arrays are unresolved
 // claims with no provable owner, so we cannot remove one for a new send.
-type Authority = { [action: string]: true | string[] | Claim | "done" };
-type Row = Authority | "saturated";
-
 type Attempt = {
   user: string;
   key: string;
@@ -125,35 +128,51 @@ export async function priorApprovalBlock(
 }
 
 /** All first sends are exclusive. Retry reuses only its durable checkpoint. */
-export function reserveAccountOperation(
+export async function reserveAccountOperation(
   attempt: Attempt,
   automatic: boolean,
   manual: boolean,
+  leaseEnd: number | undefined,
 ) {
   const { action, claim } = attempt;
-  return update<"blocked" | "reserved">(attempt, (row) => {
-    if (row === "saturated") return { result: "blocked" };
+  const paired = storage().atomicAuthority;
+  const result = await update<
+    "blocked" | "reserved" | "recovered" | "capacity"
+  >(attempt, (current) => {
+    if (current === "saturated") return { result: "capacity" };
+    const plan = paired ? reclaimPreparations(current, Date.now()) : undefined;
+    const row = plan?.next ?? current;
     const entry = row[action];
     if (entry !== undefined && entry !== true) return { result: "blocked" };
     if (!entry && Object.keys(row).length >= MAX_ACCOUNT_OPERATION_AUTHORITY)
-      return { result: "blocked" };
+      return { result: "capacity" };
     if (automatic && entry) return { result: "blocked" };
     if (automatic && manual)
       return { next: { ...row, [action]: true }, result: "blocked" };
     return {
-      next: { ...row, [action]: { claim, manual: manual || !!entry } },
-      result: "reserved",
+      next: {
+        ...row,
+        [action]: {
+          claim,
+          manual: manual || !!entry,
+          ...(paired && leaseEnd && { prepareUntil: leaseEnd }),
+        },
+      },
+      result: plan?.next ? "recovered" : "reserved",
     };
   });
+  if (result === "recovered") observe("operation.reservation_recovered");
+  if (result === "capacity") observe("operation.authority_full");
+  return result === "reserved" || result === "recovered"
+    ? "reserved"
+    : "blocked";
 }
 
 /** Fence the exact reservation together with the instruction in the run CAS. */
-export async function accountOperationGuard({
-  user,
-  key,
-  action,
-  claim,
-}: Attempt) {
+export async function accountOperationGuard(
+  { user, key, action, claim }: Attempt,
+  automatic: boolean,
+) {
   const current = await storage().get(user, key);
   const row = current?.value as Row | undefined;
   const entry = row && row !== "saturated" && row[action];
@@ -163,10 +182,17 @@ export async function accountOperationGuard({
     typeof entry !== "object" ||
     Array.isArray(entry) ||
     entry.claim !== claim ||
-    entry.manual
+    (automatic && entry.manual)
   )
     return undefined;
-  return { key, version: current.version };
+  if (!storage().atomicAuthority)
+    return preparing(entry) ? undefined : { key, version: current.version };
+  if (!preparing(entry)) return undefined;
+  return {
+    key,
+    version: current.version,
+    replace: { ...row, [action]: { claim, manual: entry.manual } },
+  };
 }
 
 /** Make an operation manual-only, and fence a replacement ID if supplied. */

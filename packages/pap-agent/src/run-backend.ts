@@ -13,7 +13,7 @@ export type PutGuard = {
   key: string;
   version: number | null;
   before?: number;
-  authority?: { key: string; version: number };
+  authority?: { key: string; version: number; replace?: unknown };
 };
 /**
  * Where the conversations and everything beside them are kept, in buckets
@@ -33,6 +33,8 @@ export type PutGuard = {
  * Counters (`count`) are kept apart from the values, and aren't versioned.
  */
 export interface Backend {
+  /** Opt in only if put commits authority.replace together with the run, or neither. */
+  readonly atomicAuthority?: true;
   get(visitor: string, key: string): Promise<Versioned | undefined>;
   /**
    * Writes only if the stored version is `expected` (null: absent).
@@ -213,6 +215,7 @@ export function memoryBackend(
     seed?: typeof seed;
   } = {
     data,
+    atomicAuthority: true,
     ...(options.seeds ? { seed } : {}),
     async get(visitor, key) {
       const now = Date.now();
@@ -234,6 +237,12 @@ export function memoryBackend(
               guard.authority.version))
       )
         return false;
+      const paired = guard?.authority;
+      if (
+        paired?.replace !== undefined &&
+        (paired.key === key || expires !== undefined)
+      )
+        throw Error("Invalid paired checkpoint");
       if (expires !== undefined && expires <= now) {
         commit(visitor, key, () => {
           const b = data.get(visitor);
@@ -244,28 +253,41 @@ export function memoryBackend(
       // Copied before anything changes: a value that can't be copied
       // isn't stored at all.
       const kept = structuredClone(value);
-      if (current?.seeded && expires === undefined) {
-        // A test's own object (`seed`): it takes what is written, in
-        // place, so the test reads what was stored.
-        const was = structuredClone(current.value);
-        copyInto(current.value, kept);
-        current.version++;
-        try {
-          persist?.(visitor, key);
-        } catch (error) {
-          copyInto(current.value, was);
-          current.version--;
-          throw error;
+      // No await between the checks, both changes and the single snapshot.
+      const previous = paired && live(visitor, paired.key, now);
+      if (paired?.replace !== undefined)
+        bucket(visitor).set(paired.key, {
+          value: structuredClone(paired.replace),
+          version: paired.version + 1,
+        });
+      try {
+        if (current?.seeded && expires === undefined) {
+          // A test's own object (`seed`): it takes what is written, in
+          // place, so the test reads what was stored.
+          const was = structuredClone(current.value);
+          copyInto(current.value, kept);
+          current.version++;
+          try {
+            persist?.(visitor, key);
+          } catch (error) {
+            copyInto(current.value, was);
+            current.version--;
+            throw error;
+          }
+          return true;
         }
-        return true;
+        commit(visitor, key, () =>
+          bucket(visitor).set(key, {
+            value: kept,
+            version: (current?.version ?? 0) + 1,
+            ...(expires !== undefined ? { expires } : {}),
+          }),
+        );
+      } catch (error) {
+        if (paired?.replace !== undefined && previous)
+          bucket(visitor).set(paired.key, previous);
+        throw error;
       }
-      commit(visitor, key, () =>
-        bucket(visitor).set(key, {
-          value: kept,
-          version: (current?.version ?? 0) + 1,
-          ...(expires !== undefined ? { expires } : {}),
-        }),
-      );
       if (expires !== undefined) {
         expiringBuckets.add(visitor);
         if (expires < nextExpiry) nextExpiry = expires;
