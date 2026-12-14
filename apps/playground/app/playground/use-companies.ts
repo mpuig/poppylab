@@ -218,7 +218,7 @@ export function useCompanies(
       }
       setFailedTrace([]);
       // The conversation's Companies as the server now holds them; its
-      // words stay as they are, unless the page was moved to another one.
+      // words stay as they are unless consent completed or the page moved.
       if (current.current) await restore(current.current, moved);
       if (!isCurrent()) return;
       setAddressOpen(false);

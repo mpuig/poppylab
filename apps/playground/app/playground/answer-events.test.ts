@@ -140,3 +140,31 @@ it("finishes on the answer frame and cancels a stream that stays open", async ()
   expect(seen).toEqual([]);
   expect(canceled).toBe(true);
 });
+
+it("delivers CRLF frames before EOF even when every delimiter is split across chunks", async () => {
+  const text =
+    'event: message.delta\r\ndata: {"text":"First"}\r\n\r\n' +
+    'event: answer\r\ndata: {"status":202,"headers":{"X-Poppy-Conversation":"run_1"},"body":{"text":"Done"}}\r\n\r\n';
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of new TextEncoder().encode(text))
+        controller.enqueue(Uint8Array.of(byte));
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const seen: string[] = [];
+  const answer = await readAnswer(
+    new Response(body, {
+      headers: { "Content-Type": "text/event-stream" },
+    }),
+    (delta) => seen.push(delta.text),
+  );
+  expect(seen).toEqual(["First"]);
+  expect(answer?.status).toBe(202);
+  expect(answer?.headers.get("X-Poppy-Conversation")).toBe("run_1");
+  expect(await answer?.json()).toEqual({ text: "Done" });
+  expect(canceled).toBe(true);
+});

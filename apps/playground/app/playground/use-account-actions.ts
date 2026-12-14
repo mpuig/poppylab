@@ -5,32 +5,21 @@
  * access it took back), a sign-in the server started, and the wait for a
  * consent tab (`consent-poll.ts`), which is the page's third effect.
  */
-import { useMemo } from "react";
-import {
-  ConsentContinuation,
-  hasPendingProposal,
-} from "@poppy-lab/pap-channel";
 import { say as sayLine } from "@poppy-lab/pap-agent/lines";
 import { isLanguage } from "@poppy-lab/pap-agent/language";
 import type { ApprovalAnswer } from "@poppy-lab/pap-agent/auto-approval";
 import type { Instruction } from "@poppy-lab/pap-agent/standing-instructions";
 import { withOperations } from "@/lib/operation-list";
 import { pageSay } from "@/lib/page-lines";
-import { historyToMessages, type Choice, type Message } from "./companies";
+import { historyToMessages } from "./companies";
 import {
   accessLost,
-  companiesFrom,
-  formerFrom,
   patchCompany,
   signedOut,
-  type CompanyState,
-  type ConnectionView,
   type Operation,
 } from "./company-state";
-import { keptLines } from "./answers";
-import { useConsentPoll } from "./consent-poll";
+import { signInWaits, useConsentPoll } from "./consent-poll";
 import { rememberSignInCompany } from "./sign-in/company";
-import { autoGoOn } from "./typed";
 import type { ChatReply } from "./playground-state";
 import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
@@ -45,15 +34,8 @@ export function useAccountActions(
     markMissing,
     restore,
     takeConversation,
+    takeConsentCheck,
   }: ConversationLifecycle,
-  /** What a later hook does, called from this render's callbacks. */
-  later: {
-    post: (
-      request: { answer: Choice["answer"] },
-      said: Message[],
-      model: boolean,
-    ) => Promise<void>;
-  },
 ) {
   const {
     current,
@@ -64,14 +46,11 @@ export function useAccountActions(
     phase,
     setCompanies,
     shownCompanies,
-    setFormer,
     setError,
     setMessages,
     language,
     takeLanguage,
-    takeSummary,
     setCardError,
-    setChatLog,
     addTrace,
     setAccountBusy,
     startingDirect,
@@ -85,9 +64,10 @@ export function useAccountActions(
   // the page can't read leaves them waiting (`consent-poll.ts`).
   const signingKey = companies
     .filter((c) => c.signingIn)
-    .map((c) => `${c.origin}:${c.signingIn!.baseline}`)
+    .map(
+      (c) => `${c.origin}:${c.signingIn!.baseline}:${c.signingIn!.expiresAt}`,
+    )
     .join();
-  const continuation = useMemo(() => new ConsentContinuation(scope), [scope]);
   useConsentPoll(phase === "open" ? signingKey : "", {
     isCurrent: scope.isCurrent,
     signal: scope.signal,
@@ -96,116 +76,13 @@ export function useAccountActions(
     conversation: () => current.current,
     // Read from the Companies as the page shows them now: an update
     // function runs later, so it can't tell this callback anything.
-    waits: () =>
-      shownCompanies.current.flatMap((c) =>
-        c.signingIn
-          ? [
-              {
-                origin: c.origin,
-                baseline: c.signingIn.baseline,
-                since: c.signingIn.since,
-                ...(c.signingIn.expiresAt === undefined
-                  ? {}
-                  : { expiresAt: c.signingIn.expiresAt }),
-              },
-            ]
-          : [],
-      ),
+    waits: () => signInWaits(shownCompanies.current),
     onMissing: markMissing,
     onEnded: (keptUntil) => {
       markEnded(keptUntil);
       if (scope.id) void restore(scope.id);
     },
-    onSettled: ({ completed, declined, late, data }) => {
-      setCompanies((before) => {
-        const stop = (c: CompanyState) => {
-          if (!declined.includes(c.origin) && !late.includes(c.origin))
-            return c;
-          const next = { ...c };
-          delete next.signingIn;
-          return next;
-        };
-        return completed.length && data
-          ? companiesFrom(data.connections as ConnectionView[], before).map(
-              (c) => {
-                // A completed sign-in leaves the grant it replaced.
-                const next = stop(c);
-                if (next.signedIn) delete next.grantRevoked;
-                return next;
-              },
-            )
-          : before.map(stop);
-      });
-      if (completed.length && data && Array.isArray(data.history)) {
-        // A sign-in may be for another account: the page shows what the
-        // conversation still shows, and the lines that follow it.
-        setMessages(
-          historyToMessages(
-            data.history as Parameters<typeof historyToMessages>[0],
-          ),
-        );
-        takeLanguage(data.language);
-        takeSummary(data, true);
-        setChatLog(keptLines(data.log));
-        setFormer(formerFrom(data.former));
-        // A read the User asked for goes on by itself: the agent said
-        // so, and the page sends its answer, as an app does.
-        const answer = autoGoOn(data.history);
-        const until = data.history.at(-1)?.goOn?.until;
-        const now = Date.now();
-        const proposals = (data.connections as ConnectionView[]).flatMap((c) =>
-          (c.operations ?? []).map((op) => ({
-            company: c,
-            id: op.operation_id,
-            revision: op.revision,
-            state: op.state,
-            expiresAt: op.expires_at,
-          })),
-        );
-        if (
-          typeof until === "number" &&
-          until >= now &&
-          typeof answer?.resume === "string" &&
-          completed.includes(answer.resume)
-        ) {
-          const goOn = continuation.claim(
-            {
-              key: JSON.stringify([
-                answer.resume,
-                answer.resumeId,
-                until,
-                data.connections.find((c) => c.origin === answer.resume)
-                  ?.consentVersion,
-              ]),
-              answer,
-            },
-            {
-              signedIn: data.connections
-                .filter((c) => c.signedIn === true)
-                .map((c) => c.origin),
-              pendingProposal: hasPendingProposal(true, proposals, now),
-            },
-          );
-          if (goOn) void later.post({ answer: goOn }, [], true);
-        }
-      }
-      const nameOf = (origin: string) =>
-        data?.connections.find((v) => v.origin === origin)?.name ??
-        shownCompanies.current.find((c) => c.origin === origin)?.name ??
-        "the company";
-      for (const origin of declined)
-        setError(
-          pageSay(language, "consentNotCompleted", {
-            name: nameOf(origin),
-          }),
-        );
-      for (const origin of late)
-        setError(
-          pageSay(language, "noConsentCompletion", {
-            name: nameOf(origin),
-          }),
-        );
-    },
+    onSettled: takeConsentCheck,
   });
 
   /** Shows the operations an answer carries, as the server now holds them. */

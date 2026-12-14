@@ -50,6 +50,17 @@ describe("reading the server's answer to a check", () => {
     });
   });
 
+  it("ignores a view or missing marker naming another conversation", async () => {
+    for (const data of [signedIn, { missing: true }]) {
+      expect(
+        await readConsentCheck(
+          json({ ...data, conversation: "other" }),
+          "current",
+        ),
+      ).toEqual({ kind: "unchecked", reason: "body" });
+    }
+  });
+
   it.each([
     ["an error status", json({ error: "Try again" }, 500), "status"],
     [
@@ -89,6 +100,22 @@ describe("where a sign-in stands after a check", () => {
     ).toBe("retrying");
   });
 
+  it("waits for a replacement deadline even after the old deadline has passed", () => {
+    const first = { ...wait, expiresAt: started + 100 };
+    const replacement = conversation({
+      signedIn: true,
+      consentVersion: 1,
+      signInExpiresAt: started + 300,
+    });
+    expect(
+      afterCheck(
+        [first],
+        { kind: "answered", data: replacement },
+        started + 151,
+      ).get(bank),
+    ).toBe("waiting");
+  });
+
   it("stops waiting after five minutes, answered or not, without calling it declined", () => {
     const at = started + SIGN_IN_WAIT + 1;
     expect(
@@ -113,7 +140,7 @@ describe("the poll", () => {
     const missing = vi.fn();
     const p = consentPoll({
       conversation: () => "run_consent_poll_01",
-      waits: () => [wait],
+      waits: () => [{ ...wait, expiresAt: started + SIGN_IN_WAIT }],
       onMissing: missing,
       onSettled: (s) => settled.push(s),
       fetcher: fetcher as unknown as typeof fetch,

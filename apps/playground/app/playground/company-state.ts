@@ -117,22 +117,32 @@ export function companyFromView(
   const grantId = view.espiAuthorization ?? view.fdxConsent;
   const signedIn = !!view.signedIn;
   const same = !!grantId && grantId === before?.grantId;
-  // A consent tab stays open until a sign-in completes there; the poll
-  // says when it was declined.
+  const wait = before?.signingIn;
+  const expiry = view.signInExpiresAt;
   const baseline = view.consentVersion;
+  const now = Date.now();
+  const validBaseline =
+    typeof baseline === "number" &&
+    Number.isSafeInteger(baseline) &&
+    baseline >= 0;
+  const pending =
+    typeof expiry === "number" && Number.isFinite(expiry) && expiry > now;
+  // A newer server deadline takes over, even if an older attempt was
+  // already signed in. Only a poll or a whole view settles a missing wait.
   const signing =
-    before?.signingIn &&
-    !(signedIn && (view.consentVersion ?? 0) > before.signingIn.baseline)
-      ? before.signingIn
-      : restoreSignIn &&
-          typeof view.signInExpiresAt === "number" &&
-          Number.isFinite(view.signInExpiresAt) &&
-          view.signInExpiresAt > Date.now() &&
-          typeof baseline === "number" &&
-          Number.isSafeInteger(baseline) &&
-          baseline >= 0
-        ? { baseline, since: Date.now(), expiresAt: view.signInExpiresAt }
-        : undefined;
+    pending && wait
+      ? {
+          ...wait,
+          baseline: validBaseline
+            ? Math.max(wait.baseline, baseline)
+            : wait.baseline,
+          expiresAt: Math.max(wait.expiresAt ?? expiry, expiry),
+        }
+      : wait && !(signedIn && (baseline ?? 0) > wait.baseline)
+        ? wait
+        : restoreSignIn && pending && validBaseline
+          ? { baseline, since: now, expiresAt: expiry }
+          : undefined;
   return {
     origin: view.origin,
     name: view.name,

@@ -104,10 +104,9 @@ function page(conversation?: string, waiting = false) {
     lifecycleEffects = effects;
     const lifecycle = useConversationLifecycle(store, {
       connectTo: async () => {},
-    });
-    const account = useAccountActions(store, lifecycle, {
       post: (...args) => chat.post(...args),
     });
+    const account = useAccountActions(store, lifecycle);
     const chat = useChat(store, lifecycle, account);
     const { setLimit } = useStandingInstructions(store, lifecycle, account);
     lifecycleEffects = undefined;
@@ -122,7 +121,8 @@ function page(conversation?: string, waiting = false) {
     addEventListener,
     open: effects[0]!,
     watchForEnd: effects[1]!,
-    pollConsent: effects[2]!,
+    continueConsent: effects[2]!,
+    pollConsent: effects[3]!,
     ...hooks,
   };
 }
@@ -601,7 +601,7 @@ it.each([
   "continues restored consent only for a valid go-on: %s",
   async (_, resume, auto, version, sent) => {
     vi.useFakeTimers();
-    const { state, pollConsent } = page(id, true);
+    const { state, pollConsent, continueConsent } = page(id, true);
     const until = Date.now() + 60_000;
     const fetcher = vi.fn((url: string) =>
       Promise.resolve(
@@ -631,6 +631,8 @@ it.each([
     const cleanup = pollConsent();
     try {
       await vi.advanceTimersByTimeAsync(4000);
+      continueConsent();
+      await vi.advanceTimersByTimeAsync(0);
       const calls = fetcher.mock.calls.filter(([url]) => url === "/api/chat");
       expect(calls).toHaveLength(sent ? 1 : 0);
       expect(state.companies?.[0]?.signingIn).toBeUndefined();
@@ -672,6 +674,159 @@ it("does not replace the transcript or resume from a consent snapshot overtaken 
     await vi.advanceTimersByTimeAsync(0);
     expect(state.messages?.at(-1)?.text).toBe("New turn");
     expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    cleanup?.();
+  }
+});
+
+const resumeAnswer = {
+  resume: origin,
+  resumeId: "62ed0184-b46c-4e12-9b22-bb6726472662",
+};
+const ready = (until: number, auto = true) => ({
+  connections: [{ origin, name: "Bank", signedIn: true, consentVersion: 4 }],
+  history: [
+    {
+      role: "assistant",
+      content: "Can go on.",
+      goOn: { until, auto },
+      choices: [{ label: "Go on", answer: resumeAnswer }],
+    },
+  ],
+});
+
+it.each(["auto", "manual", "expired", "pending proposal"])(
+  "still shows the server's choice after a Companies-only restore: %s",
+  async (kind) => {
+    const { lifecycle, state, continueConsent } = page(id, true);
+    const data = ready(
+      Date.now() + (kind === "expired" ? -1 : 60_000),
+      kind !== "manual",
+    );
+    const snapshot =
+      kind === "pending proposal"
+        ? {
+            ...data,
+            connections: [
+              ...data.connections,
+              {
+                origin: "https://other.example",
+                name: "Other",
+                signedIn: true,
+                consentVersion: 1,
+                operations: [
+                  {
+                    operation_id: "op",
+                    revision: "1",
+                    state: "proposed",
+                    expires_at: new Date(Date.now() + 60_000).toISOString(),
+                  },
+                ],
+              },
+            ],
+          }
+        : data;
+    const fetcher = vi.fn(async (url: string, _options?: RequestInit) =>
+      url === "/api/chat" ? reply(id, "Continued") : Response.json(snapshot),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await lifecycle.restore(id, false);
+    expect(state.companies?.[0]).toMatchObject({
+      signedIn: true,
+      consentVersion: 4,
+    });
+    expect(state.companies?.[0]?.signingIn).toBeUndefined();
+    expect(state.messages?.at(-1)?.choices?.[0]?.answer).toEqual(resumeAnswer);
+    continueConsent();
+    continueConsent();
+    const sent = fetcher.mock.calls.filter(([url]) => url === "/api/chat");
+    expect(sent).toHaveLength(kind === "auto" ? 1 : 0);
+    if (kind === "auto") {
+      expect(JSON.parse(sent[0]![1]!.body as string).answer).toEqual(
+        resumeAnswer,
+      );
+      await vi.waitFor(() =>
+        expect(state.messages?.at(-1)?.text).toBe("Continued"),
+      );
+
+      // Even another observation of the offer must not dispatch its resumeId again.
+      state.companies![0]!.signingIn = { baseline: 4, since: Date.now() };
+      const repeated = ready(Date.now() + 90_000);
+      repeated.connections[0]!.consentVersion = 5;
+      lifecycle.takeConversation(repeated);
+      continueConsent();
+      expect(
+        fetcher.mock.calls.filter(([url]) => url === "/api/chat"),
+      ).toHaveLength(1);
+    }
+  },
+);
+
+it("does not dispatch a completed wait from before changing conversations", async () => {
+  const { lifecycle, continueConsent } = page(id, true);
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(Response.json(ready(Date.now() + 60_000)));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id, false);
+  lifecycle.conversationWork().adopt(reply(nextId, "Moved"));
+  continueConsent();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("keeps tracking completion from a company view that did not carry the transcript", async () => {
+  const { state, lifecycle, pollConsent, continueConsent } = page(id, true);
+  const data = ready(Date.now() + 60_000);
+  lifecycle.takeConversation({ connections: data.connections });
+  expect(state.companies?.[0]?.signingIn?.baseline).toBe(3);
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (url: string) =>
+    url === "/api/chat" ? reply(id, "Continued") : Response.json(data),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const cleanup = pollConsent();
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    continueConsent();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.messages?.at(-1)?.text).toBe("Continued");
+    expect(state.companies?.[0]?.signingIn).toBeUndefined();
+  } finally {
+    cleanup?.();
+  }
+});
+
+it("keeps the newer sign-in deadline through an unanswered poll", async () => {
+  vi.useFakeTimers();
+  const { state, pollConsent } = page(id, true);
+  const started = Date.now();
+  state.companies![0]!.signingIn!.expiresAt = started + 1000;
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          history: [],
+          connections: [
+            {
+              origin,
+              name: "Bank",
+              signedIn: true,
+              consentVersion: 3,
+              signInExpiresAt: started + 9000,
+            },
+          ],
+        }),
+      )
+      .mockRejectedValue(new TypeError("offline")),
+  );
+  const cleanup = pollConsent();
+  try {
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(state.companies?.[0]?.signingIn?.expiresAt).toBe(started + 9000);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(state.companies?.[0]?.signingIn).toBeUndefined();
   } finally {
     cleanup?.();
   }
