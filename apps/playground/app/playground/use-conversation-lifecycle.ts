@@ -2,26 +2,73 @@
  * The conversation this page shows, from start to end: taking the one the
  * server names into the address, restoring it on a reload, noticing when it
  * has ended or is no longer this browser's, and taking what an answer says
- * of it as a whole. Its two effects are the page's first: the restore when
- * the page opens, and the check when it is looked at again.
+ * of it as a whole, including consent changes observed in a Companies view.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   abortable,
   ChannelSession,
+  ConsentContinuation,
   composeAbortSignals,
+  hasPendingProposal,
   type ConversationWork,
 } from "@poppy-lab/pap-channel";
-import { historyToMessages, labCompany, type Message } from "./companies";
-import { companiesFrom, formerFrom, type CompanyState } from "./company-state";
+import {
+  historyToMessages,
+  labCompany,
+  type Choice,
+  type Message,
+} from "./companies";
+import {
+  companiesFrom,
+  formerFrom,
+  type CompanyState,
+  type ConnectionView,
+} from "./company-state";
+import {
+  afterCheck,
+  isConsentView,
+  settledConsent,
+  signInWaits,
+  type ConsentAnswer,
+  type ConsentSettled,
+} from "./consent-poll";
+import { autoGoOn } from "./typed";
+import { pageSay } from "@/lib/page-lines";
 import { keptLines } from "./answers";
 import { CONVERSATION, conversationInAddress, ENDED } from "./playground-state";
 import type { PlaygroundStore } from "./use-playground-store";
 
+function pendingCompanyProposal(
+  companies: readonly Pick<ConnectionView, "origin" | "name" | "operations">[],
+  now: number,
+) {
+  return hasPendingProposal(
+    true,
+    companies.flatMap((c) =>
+      (c.operations ?? []).map((op) => ({
+        company: c,
+        id: op.operation_id,
+        revision: op.revision,
+        state: op.state,
+        expiresAt: op.expires_at,
+      })),
+    ),
+    now,
+  );
+}
+
 export function useConversationLifecycle(
   s: PlaygroundStore,
   /** What a later hook does, called from this render's effects. */
-  later: { connectTo: (url: string) => Promise<void> },
+  later: {
+    connectTo: (url: string) => Promise<void>;
+    post: (
+      request: { answer: Choice["answer"] },
+      said: Message[],
+      model: boolean,
+    ) => Promise<void>;
+  },
 ) {
   const {
     setPhase,
@@ -35,6 +82,9 @@ export function useConversationLifecycle(
     setMissing,
     conversation,
     companies,
+    shownCompanies,
+    busy,
+    language,
     setCompanies,
     setFormer,
     lastTurn,
@@ -71,6 +121,18 @@ export function useConversationLifecycle(
     if (current.current) session.switchConversation(current.current);
     return session;
   });
+
+  const scope = channel.conversation;
+  const continuation = useMemo(() => new ConsentContinuation(scope), [scope]);
+  const consentOffer = useRef<
+    | {
+        scope: ConversationWork;
+        answer: Choice["answer"];
+        until: number;
+        version: number;
+      }
+    | undefined
+  >(undefined);
 
   function canMutate() {
     const scope = channel.conversation;
@@ -118,6 +180,7 @@ export function useConversationLifecycle(
 
   function conversationChange() {
     if (!canMutate() || !channel.conversation.beginMutation()) return;
+    consentOffer.current = undefined;
     return conversationWork();
   }
 
@@ -222,34 +285,6 @@ export function useConversationLifecycle(
     }
   }
 
-  function hasBase(data: unknown): data is Parameters<
-    typeof restoreWords
-  >[0] & {
-    connections: Parameters<typeof companiesFrom>[0];
-    former?: unknown;
-    readOnly?: boolean;
-    keptUntil?: number;
-  } {
-    if (!data || typeof data !== "object") return false;
-    const view = data as { connections?: unknown; history?: unknown };
-    return (
-      Array.isArray(view.history) &&
-      view.history.every(
-        (entry) =>
-          entry &&
-          typeof entry.role === "string" &&
-          typeof entry.content === "string",
-      ) &&
-      Array.isArray(view.connections) &&
-      view.connections.every(
-        (entry) =>
-          entry &&
-          typeof entry.origin === "string" &&
-          typeof entry.name === "string",
-      )
-    );
-  }
-
   async function restore(id: string, words = true) {
     const scope = channel.conversation;
     if (scope.id !== id) return;
@@ -264,22 +299,21 @@ export function useConversationLifecycle(
         markMissing();
         return;
       }
-      if (!hasBase(data)) throw new Error("Incomplete conversation view");
+      if (!isConsentView(data)) throw new Error("Incomplete conversation view");
       const opening = scope.phase === "opening";
       if (!read.finish(true)) return;
       if (data.readOnly === true) end(scope, data.keptUntil);
       else if (scope.phase === "ended") return;
       else setPhase(scope.phase);
-      setCompanies((before) => {
-        const all = companiesFrom(
-          data.connections,
-          before,
-          opening && !data.readOnly,
+      let completed = false;
+      if (data.readOnly)
+        setCompanies((before) =>
+          companiesFrom(data.connections, before).map(readOnlyCompany),
         );
-        return data.readOnly ? all.map(readOnlyCompany) : all;
-      });
+      else completed = takeCompanyView(data, opening);
+
       setFormer(formerFrom(data.former));
-      if (words || opening || data.readOnly) restoreWords(data);
+      if (words || opening || data.readOnly || completed) restoreWords(data);
     } catch {
       if (read.finish(false)) setPhase(scope.phase);
     }
@@ -290,23 +324,18 @@ export function useConversationLifecycle(
     if (id && phase === "restore-failed") await restore(id);
   }
 
-  function restoreWords(data: {
-    language?: unknown;
-    summary?: unknown;
-    history?: Parameters<typeof historyToMessages>[0];
-    log?: Parameters<typeof keptLines>[0];
-    connections?: Array<{ origin: string }>;
-  }) {
+  function restoreWords(data: ConsentAnswer) {
     takeLanguage(data.language);
     takeSummary(data, true);
-    const shown = historyToMessages(data.history);
+    const shown = historyToMessages(
+      data.history as Parameters<typeof historyToMessages>[0],
+    );
     setMessages(shown);
     // The Company the last turn was with, still connected.
-    const views: Array<{ origin: string }> = data.connections ?? [];
     setLastTurn(
       shown
         .map((m) => m.from?.origin)
-        .filter((o) => views.some((v) => v.origin === o))
+        .filter((o) => data.connections.some((v) => v.origin === o))
         .at(-1),
     );
     // A sign-in the Company no longer takes is an ask, not an error: the
@@ -366,7 +395,7 @@ export function useConversationLifecycle(
       if (data?.missing === true) markMissing();
       else if (data?.readOnly === true) {
         end(scope, data.keptUntil);
-        if (!hasBase(data)) {
+        if (!isConsentView(data)) {
           void restore(scope.id);
           return;
         }
@@ -395,6 +424,126 @@ export function useConversationLifecycle(
     };
     // noticeEnded reads the conversation from a ref and only sets state.
   }, [conversation, ended]);
+
+  // Wait for the update that observed completion to finish. In particular,
+  // a Companies-only restore can be part of a discovery or a chat turn.
+  useEffect(() => {
+    const offer = consentOffer.current;
+    if (!offer || busy) return;
+    consentOffer.current = undefined;
+    if (offer.scope !== scope || !canMutate()) return;
+    const now = Date.now();
+    if (offer.until < now) return;
+    const { answer, until, version } = offer;
+    const goOn = continuation.claim(
+      { key: JSON.stringify([answer.resume, until, version]), answer },
+      {
+        signedIn: shownCompanies.current
+          .filter(
+            (c) => c.signedIn && !c.signingIn && c.consentVersion === version,
+          )
+          .map((c) => c.origin),
+        pendingProposal: pendingCompanyProposal(shownCompanies.current, now),
+      },
+    );
+    if (goOn) void later.post({ answer: goOn }, [], true);
+  });
+
+  /** Apply an authoritative Companies view before its old baselines disappear. */
+  function takeCompanyView(
+    data: ConsentAnswer,
+    opening = false,
+    checked?: ConsentSettled,
+  ) {
+    const previous = opening ? [] : shownCompanies.current;
+    const settled =
+      checked ??
+      settledConsent(
+        afterCheck(
+          signInWaits(previous),
+          { kind: "answered", data },
+          Date.now(),
+        ),
+      );
+    const hasWords = Array.isArray(data.history);
+    setCompanies((before) =>
+      companiesFrom(data.connections, opening ? [] : before, true).map((c) => {
+        if (
+          settled.declined.includes(c.origin) ||
+          settled.late.includes(c.origin)
+        ) {
+          delete c.signingIn;
+        } else if (!hasWords && settled.completed.includes(c.origin)) {
+          // This reply has no transcript. Let the next account check see
+          // the same completion, with the server's go-on offer (if any).
+          const wait = before.find((p) => p.origin === c.origin)?.signingIn;
+          if (wait) c.signingIn = wait;
+        }
+        return c;
+      }),
+    );
+    reportConsentEnd(settled, data);
+    if (!hasWords || !settled.completed.length) return false;
+    const answer = autoGoOn(data.history);
+    const until = (data.history as Array<{ goOn?: { until?: unknown } }>).at(-1)
+      ?.goOn?.until;
+    const resumed = data.connections.find((c) => c.origin === answer?.resume);
+    if (
+      answer &&
+      resumed &&
+      settled.completed.includes(resumed.origin) &&
+      typeof until === "number" &&
+      Number.isFinite(until) &&
+      typeof resumed.consentVersion === "number" &&
+      !pendingCompanyProposal(data.connections, Date.now())
+    ) {
+      consentOffer.current = {
+        scope: channel.conversation,
+        answer,
+        until,
+        version: resumed.consentVersion,
+      };
+    }
+    return true;
+  }
+
+  function reportConsentEnd(
+    { declined, late }: ConsentSettled,
+    data?: ConsentAnswer,
+  ) {
+    const nameOf = (origin: string) =>
+      data?.connections.find((c) => c.origin === origin)?.name ??
+      shownCompanies.current.find((c) => c.origin === origin)?.name ??
+      "the company";
+    for (const origin of declined)
+      setError(
+        pageSay(language, "consentNotCompleted", { name: nameOf(origin) }),
+      );
+    for (const origin of late)
+      setError(
+        pageSay(language, "noConsentCompletion", { name: nameOf(origin) }),
+      );
+  }
+
+  function takeConsentCheck(settled: ConsentSettled) {
+    const { data, late } = settled;
+    if (data) {
+      if (takeCompanyView(data, false, settled)) {
+        restoreWords(data);
+        setFormer(formerFrom(data.former));
+      }
+    } else {
+      setCompanies((before) =>
+        before.map((c) => {
+          if (!late.includes(c.origin)) return c;
+          const next = { ...c };
+          delete next.signingIn;
+          return next;
+        }),
+      );
+      reportConsentEnd(settled);
+    }
+  }
 
   /**
    * What an answer carries of the conversation as a whole: its Companies,
@@ -426,9 +575,10 @@ export function useConversationLifecycle(
       if (added) setLastTurn(added.origin);
       else if (lastTurn && !views.some((v) => v.origin === lastTurn))
         setLastTurn(undefined);
-      setCompanies((before) =>
-        companiesFrom(data.connections as never, before),
-      );
+      takeCompanyView({
+        ...data,
+        connections: data.connections as ConnectionView[],
+      });
     }
     if (Array.isArray(data.former)) setFormer(formerFrom(data.former));
     if (Array.isArray(data.history))
@@ -473,6 +623,7 @@ export function useConversationLifecycle(
     restore,
     retryRestore,
     takeConversation,
+    takeConsentCheck,
     showPendingMessages,
     reloadConversation,
     demoReset,

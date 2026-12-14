@@ -39,7 +39,7 @@ export async function readAnswer(
   const take = (block: string) => {
     let type = "message";
     let data = "";
-    for (const line of block.split("\n")) {
+    for (const line of block.split(/\r?\n/)) {
       if (line.startsWith("event:")) type = line.slice(6).trim();
       else if (line.startsWith("data:")) data += line.slice(5).trim();
     }
@@ -62,7 +62,7 @@ export async function readAnswer(
         ? abortable(signal, () => reader.read())
         : reader.read());
       buffered += decoder.decode(value, { stream: !done });
-      const blocks = buffered.split("\n\n");
+      const blocks = buffered.split(/\r?\n\r?\n/);
       buffered = blocks.pop() ?? "";
       for (const block of blocks) {
         take(block);
