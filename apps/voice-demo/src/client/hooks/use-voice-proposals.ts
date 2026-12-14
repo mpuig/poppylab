@@ -1,3 +1,7 @@
+import {
+  withDecisionReadback,
+  type PoppyApiError,
+} from "../lib/poppy-client.ts";
 import { useEffect } from "react";
 import type { VoiceConversationCoordinator } from "../lib/voice-conversation-coordinator.ts";
 import type {
@@ -68,21 +72,32 @@ export function useVoiceProposals({
     setErrorBanner(null);
     try {
       invalidateVoiceTurn();
+      let failed: PoppyApiError | undefined;
       const res = await enqueueMutation(async (signal) => {
         if (!current() || !canDecide()) return;
-        return client.decideProposal(
-          conversation.id,
-          proposal.id,
-          {
-            company: proposal.company.origin,
-            revision: proposal.revision,
-            decision,
-            ...(outcome ? { outcome } : {}),
-          },
-          signal,
+        const decisionResult = await withDecisionReadback(() =>
+          client.decideProposal(
+            conversation.id,
+            proposal.id,
+            {
+              company: proposal.company.origin,
+              revision: proposal.revision,
+              decision,
+              ...(outcome ? { outcome } : {}),
+            },
+            signal,
+          ),
         );
+        failed = decisionResult.error;
+        return decisionResult;
       });
-      if (current() && res) {
+      if (failed) throw failed;
+      if (
+        current() &&
+        res &&
+        "proposal" in res &&
+        !res.proposal.informational
+      ) {
         notifyVoice(
           `The user clicked ${decision} on the ${proposal.company.name} proposal. Result: ${res.proposal.result ?? res.proposal.state}. Inform the user briefly.`,
         );

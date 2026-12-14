@@ -5,6 +5,11 @@
  * access it took back), a sign-in the server started, and the wait for a
  * consent tab (`consent-poll.ts`), which is the page's third effect.
  */
+import { useRef } from "react";
+import {
+  isOperationState,
+  type OperationState,
+} from "@poppy-lab/pap-agent/operation-presentation";
 import { say as sayLine } from "@poppy-lab/pap-agent/lines";
 import { isLanguage } from "@poppy-lab/pap-agent/language";
 import type { ApprovalAnswer } from "@poppy-lab/pap-agent/auto-approval";
@@ -23,6 +28,56 @@ import { rememberSignInCompany } from "./sign-in/company";
 import type { ChatReply } from "./playground-state";
 import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
+
+type DecisionHold = { state: OperationState | undefined; retryAt?: number };
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function operation(value: unknown): value is Operation {
+  return (
+    record(value) &&
+    typeof value.operation_id === "string" &&
+    !!value.operation_id &&
+    typeof value.revision === "string" &&
+    !!value.revision &&
+    isOperationState(value.state) &&
+    typeof value.expires_at === "string" &&
+    Number.isFinite(Date.parse(value.expires_at)) &&
+    (value.terms === undefined || record(value.terms)) &&
+    (value.result == null ||
+      (record(value.result) && typeof value.result.summary === "string")) &&
+    (value.approvedBy === undefined ||
+      (record(value.approvedBy) &&
+        (value.approvedBy.approver === "agent" ||
+          value.approvedBy.approver === "user"))) &&
+    (value.userSaid === undefined ||
+      (record(value.userSaid) &&
+        (value.userSaid.outcome === "done" ||
+          value.userSaid.outcome === "not_done") &&
+        Number.isFinite(value.userSaid.at)))
+  );
+}
+
+function signInUrl(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^https?:\/\//i.test(value) ||
+    /[\s\\]/.test(value)
+  )
+    return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function useAccountActions(
   s: PlaygroundStore,
@@ -46,6 +101,7 @@ export function useAccountActions(
     phase,
     setCompanies,
     shownCompanies,
+    decided,
     setError,
     setMessages,
     language,
@@ -58,6 +114,12 @@ export function useAccountActions(
     busy,
     refOf,
   } = s;
+
+  // A status hint is not an operation or a receipt. Fence this revision while
+  // allowing recovery only on an actual uncertain operation in the view.
+  const decisionHolds = useRef(
+    new WeakMap<typeof scope, Map<string, Map<string, DecisionHold>>>(),
+  );
 
   // While a consent tab is open at any Company, poll until each completes
   // or is declined. Two can be under way at once, at two Companies. A check
@@ -207,8 +269,46 @@ export function useAccountActions(
     said?: string | true,
   ) {
     if (busy || ended || missing) return;
-    const company = companies.find((c) => c.origin === origin);
+    const company = shownCompanies.current.find((c) => c.origin === origin);
     if (!company) return;
+    const card = op ? `${origin} ${op.operation_id}` : undefined;
+    const revisionKey = op && `${op.operation_id}:${op.revision}`;
+    const operationKey = op && JSON.stringify([origin, op.operation_id]);
+    const operationHolds = operationKey
+      ? decisionHolds.current.get(scope)?.get(operationKey)
+      : undefined;
+    const displayed =
+      op &&
+      company.operations.find(
+        (shown) =>
+          shown.operation_id === op.operation_id &&
+          shown.revision === op.revision,
+      );
+    const recovery =
+      action === "retry" || action === "done" || action === "not_done";
+    const deciding = recovery || action === "approve" || action === "decline";
+    if (deciding && byInstruction && operationHolds?.size) return;
+    const hold = op && operationHolds?.get(op.revision);
+    const unconfirmedText = (state: OperationState | undefined) =>
+      pageSay(
+        language,
+        state === "succeeded"
+          ? "decisionSaveUnconfirmed"
+          : "decisionUnconfirmed",
+      );
+    if (
+      deciding &&
+      hold &&
+      (!recovery ||
+        (hold.state !== undefined && hold.state !== "uncertain") ||
+        (action === "retry" && (hold.retryAt ?? 0) > Date.now()))
+    ) {
+      if (card && displayed)
+        setCardError({ key: card, text: unconfirmedText(hold.state) });
+      return;
+    }
+    if (deciding && displayed?.state !== (recovery ? "uncertain" : "proposed"))
+      return;
     const work = conversationChange();
     if (!work) return;
     const { isCurrent } = work;
@@ -234,16 +334,31 @@ export function useAccountActions(
     setAccountBusy(true);
     setError("");
     setCardError(undefined);
-    // A decision's failure is said on the proposal's card.
-    const card =
-      op && ["approve", "decline", "retry", "done", "not_done"].includes(action)
-        ? `${origin} ${op.operation_id}`
-        : undefined;
     // "It was done", "It wasn't done" on a card whose approval has an
     // unknown outcome: the User's word, recorded as theirs (`settle`).
     const settled =
       action === "done" || action === "not_done" ? action : undefined;
     let answer: ApprovalAnswer = "lost";
+    const invalid = () => new Error(pageSay(language, "accountActionFailed"));
+    let readBack = deciding;
+    let operationState: OperationState | undefined;
+    let retryAt: number | undefined;
+    async function reconcile() {
+      if (!op || !operationKey || !revisionKey) return;
+      let holds = decisionHolds.current.get(scope);
+      if (!holds) decisionHolds.current.set(scope, (holds = new Map()));
+      let revisions = holds.get(operationKey);
+      if (!revisions) holds.set(operationKey, (revisions = new Map()));
+      revisions.set(op.revision, {
+        state: operationState,
+        ...(retryAt === undefined ? {} : { retryAt }),
+      });
+      // This set is also consulted by the standing-instruction effect.
+      let automatic = decided.current.get(origin);
+      if (!automatic) decided.current.set(origin, (automatic = new Set()));
+      automatic.add(revisionKey);
+      if (scope.id) await restore(scope.id);
+    }
     try {
       const response = await fetch(
         "/api/account",
@@ -263,8 +378,103 @@ export function useAccountActions(
         ),
       );
       if (!isCurrent()) return;
-      const data = await response.json();
+      if (response.status === 429) {
+        const retryAfter = response.headers.get("Retry-After")?.trim();
+        if (retryAfter)
+          retryAt = /^\d+$/.test(retryAfter)
+            ? Date.now() + Number(retryAfter) * 1000
+            : Date.parse(retryAfter);
+      }
+      const data: unknown = await response.json().catch(() => undefined);
       if (!isCurrent()) return;
+      const returnedConversation = response.headers.get("X-Poppy-Conversation");
+      if (
+        !record(data) ||
+        (data.company !== undefined && data.company !== origin) ||
+        (data.conversation !== undefined &&
+          data.conversation !== (returnedConversation ?? scope.id)) ||
+        (deciding && returnedConversation && returnedConversation !== scope.id)
+      )
+        throw invalid();
+      operationState =
+        !response.ok && isOperationState(data.operationState)
+          ? data.operationState
+          : undefined;
+      const answeredOperation = operation(data.operation)
+        ? data.operation
+        : undefined;
+      const replaced = operation(data.replaced) ? data.replaced : undefined;
+      const trace =
+        Array.isArray(data.trace) &&
+        data.trace.every((line) => typeof line === "string")
+          ? data.trace
+          : undefined;
+      if (
+        (data.operation !== undefined && !answeredOperation) ||
+        (data.replaced !== undefined &&
+          (!replaced ||
+            replaced.operation_id !== op?.operation_id ||
+            replaced.revision !== op.revision)) ||
+        (answeredOperation &&
+          answeredOperation.operation_id !== op?.operation_id &&
+          !(data.code === "terms_changed" && replaced)) ||
+        (data.trace !== undefined && !trace) ||
+        (data.history !== undefined &&
+          (!Array.isArray(data.history) ||
+            !data.history.every(
+              (entry) =>
+                record(entry) &&
+                typeof entry.role === "string" &&
+                typeof entry.content === "string",
+            )))
+      )
+        throw invalid();
+      if (response.ok) {
+        if (
+          action === "signin" &&
+          (!signInUrl(data.url) ||
+            (data.consentVersion !== undefined &&
+              (!Number.isSafeInteger(data.consentVersion) ||
+                Number(data.consentVersion) < 0)))
+        )
+          throw invalid();
+        if (
+          action === "signout" &&
+          (data.signedIn !== false || !Array.isArray(data.history))
+        )
+          throw invalid();
+        if (
+          deciding &&
+          (!answeredOperation ||
+            answeredOperation.revision !== op?.revision ||
+            (action === "decline" && answeredOperation.state !== "declined") ||
+            (settled &&
+              (answeredOperation.state !==
+                (settled === "done" ? "succeeded" : "expired") ||
+                answeredOperation.userSaid?.outcome !== settled)) ||
+            ((action === "approve" || action === "retry") &&
+              answeredOperation.state !== "succeeded" &&
+              answeredOperation.state !== "refused" &&
+              !(
+                byInstruction &&
+                data.code === "agent_approval_declined" &&
+                answeredOperation.state === "proposed"
+              )))
+        )
+          throw invalid();
+      } else if (
+        deciding &&
+        (operationState !== undefined ||
+          response.status === 408 ||
+          response.status === 429 ||
+          response.status >= 500 ||
+          data.code === "outcome_unknown" ||
+          data.code === "conversation_save_conflict")
+      ) {
+        answer = { status: response.status };
+        throw invalid();
+      }
+      readBack = false;
       signal.removeEventListener("abort", closePending);
       if (response.ok) await adoptAccountResponse(response, work);
       else work.adopt(response);
@@ -272,32 +482,43 @@ export function useAccountActions(
         closePending();
         return;
       }
-      answer = { status: response.status, operation: data.operation };
+      answer = { status: response.status, operation: answeredOperation };
       // The route's lines for the log: how an approval went, a sign-out.
-      if (action !== "signout") addTrace(data.trace, refOf(origin));
+      if (action !== "signout") addTrace(trace, refOf(origin));
       if (!response.ok) {
         if (data.code === "account_unavailable") {
-          lostAt(origin, data);
+          lostAt(origin, {
+            history: data.history,
+            ...(Array.isArray(data.operations) &&
+            data.operations.every(operation)
+              ? { operations: data.operations }
+              : {}),
+          });
           takeConversation(data);
         }
-        // New terms (Operations v3) or an unknown outcome: show current state.
-        // New terms under another ID come with the operation they replace.
-        showOperations(origin, data.replaced, data.operation);
-        if (data.code === "outcome_unknown" && op)
-          showOperations(origin, { ...op, state: "uncertain" });
-        // A refusal the operation carries is on its card, where it stays
-        // until the operation changes: not above the transcript as well.
-        if (data.error && data.operation?.result?.summary === data.error)
+        // Explicit, validated refusals can show the server's current terms.
+        showOperations(origin, replaced, answeredOperation);
+        if (
+          typeof data.error === "string" &&
+          answeredOperation?.result?.summary === data.error
+        )
           return;
-        throw new Error(data.error);
+        throw typeof data.error === "string"
+          ? new Error(data.error)
+          : invalid();
       }
+      if (op) operationHolds?.delete(op.revision);
       takeLanguage(data.language);
-      if (data.url) {
+      if (action === "signin" && signInUrl(data.url)) {
+        const url = data.url;
         const signingIn = () =>
           setCompanies((all) =>
             patchCompany(all, origin, {
               signingIn: {
-                baseline: data.consentVersion ?? 0,
+                baseline:
+                  typeof data.consentVersion === "number"
+                    ? data.consentVersion
+                    : 0,
                 since: Date.now(),
                 access,
               },
@@ -309,11 +530,13 @@ export function useAccountActions(
           // that tab's own storage, so a second sign-in elsewhere doesn't
           // change what this one says.
           rememberSignInCompany(company.name, () => popup.sessionStorage);
-          popup.location.href = data.url;
+          popup.location.href = url;
           signingIn();
           // Iris's line after the User's answer, as the server keeps it.
-          if (typeof data.said === "string")
-            setMessages((old) => [...old, { role: "Own", text: data.said }]);
+          if (typeof data.said === "string") {
+            const text = data.said;
+            setMessages((old) => [...old, { role: "Own", text }]);
+          }
         } else if (said !== undefined) {
           // The browser kept the tab closed: Iris says so, with the page
           // to open, which a click on it can. In the conversation's
@@ -328,7 +551,7 @@ export function useAccountActions(
                 name: company.name,
               }),
               link: {
-                href: data.url,
+                href: url,
                 label: sayLine(language, "signInLink", { name: company.name }),
                 target: tab,
               },
@@ -342,22 +565,23 @@ export function useAccountActions(
         setCompanies((all) => patchCompany(all, origin, signedOut));
         takeConversation(data);
         if (startingDirect === origin) setStartingDirect(undefined);
-        addTrace(data.trace, refOf(origin));
+        addTrace(trace, refOf(origin));
       }
-      if (data.operation) showOperations(origin, data.operation);
+      if (answeredOperation) showOperations(origin, answeredOperation);
       // An approval on the standing instruction answered Iris's question
       // about it: the server says what the conversation shows now.
       if (action === "approve" && Array.isArray(data.history))
         setMessages(historyToMessages(data.history));
     } catch (caught) {
       if (!isCurrent()) return;
-      popup?.close();
-      const text =
-        caught instanceof Error && caught.message
+      closePending();
+      if (readBack) await reconcile();
+      if (!isCurrent()) return;
+      const text = readBack
+        ? unconfirmedText(operationState)
+        : caught instanceof Error && caught.message
           ? caught.message
-          : card
-            ? pageSay(language, "didntReach")
-            : pageSay(language, "accountActionFailed");
+          : pageSay(language, "accountActionFailed");
       if (card) setCardError({ key: card, text });
       else setError(text);
     } finally {

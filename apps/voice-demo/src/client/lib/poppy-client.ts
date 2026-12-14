@@ -3,12 +3,11 @@ import {
   composeAbortSignals,
   readTerminalEvent,
 } from "@poppy-lab/pap-channel";
+import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
 import { applyEvent } from "@poppy-lab/pap-agent/conversation-events";
 import {
   startAuthentication,
   startRegistration,
-  type PublicKeyCredentialCreationOptionsJSON,
-  type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import type {
   Account,
@@ -20,12 +19,22 @@ import type {
   OfferedCompany,
   PendingItem,
   Proposal,
+  ProposalState,
   SessionTokens,
   SignInLink,
   TurnEvent,
   TurnResult,
 } from "../../shared/types.ts";
-import { isConversationState, isTurnResult } from "./conversation-response.ts";
+import {
+  isAccount,
+  isConversationState,
+  isOfferedCompany,
+  isPendingItem,
+  isProposal,
+  isTurnResult,
+  isWebUrl,
+  record,
+} from "./conversation-response.ts";
 import { parseSseStream } from "./sse.ts";
 
 import {
@@ -51,6 +60,7 @@ export class PoppyApiError extends Error {
     message: string,
     code?: string,
     readonly retryAfterMs?: number,
+    readonly operationState?: ProposalState,
   ) {
     super(message);
     this.name = "PoppyApiError";
@@ -59,10 +69,49 @@ export class PoppyApiError extends Error {
   }
 }
 
+type Decision = "approve" | "decline" | "retry" | "settle";
+type DecisionResult = { proposal: Proposal; state: ConversationState };
+
+class DecisionResponseError extends PoppyApiError {
+  constructor(
+    error: PoppyApiError,
+    readonly view?: ConversationState,
+  ) {
+    super(
+      error.status,
+      error.message,
+      error.code,
+      error.retryAfterMs,
+      error.operationState,
+    );
+  }
+}
+
+// Publish only the read-back view; the failed write must still reach the caller as an error.
+export async function withDecisionReadback(
+  send: () => Promise<DecisionResult>,
+) {
+  try {
+    return { ...(await send()), error: undefined };
+  } catch (error) {
+    if (error instanceof DecisionResponseError && error.view)
+      return { state: error.view, error };
+    throw error;
+  }
+}
+
+const decisionKey = (
+  id: string,
+  company: string,
+  proposal: string,
+  revision: string,
+) => JSON.stringify([id, company, proposal, revision]);
+
 export type TokenListener = (tokens: SessionTokens | null) => void;
 
 const REFRESH_BUFFER_MS = 60_000;
 const REFRESH_TIMEOUT_MS = 20_000;
+const ACCOUNT_READ_TIMEOUT_MS = 10_000;
 const SIGN_OUT_TIMEOUT_MS = 10_000;
 const CONVERSATION_MUTATION_TIMEOUT_MS = 90_000;
 const CONVERSATION_RECONNECT_MS = 2500;
@@ -81,6 +130,10 @@ export class PoppyExternalClient {
   private credentialLifetime = new AbortController();
   private refreshPromise: Promise<SessionTokens> | null = null;
   private readonly conversationSubscriptions = new Set<AbortController>();
+  private readonly heldDecisions = new Map<
+    string,
+    { state?: ProposalState; retryAt?: number }
+  >();
   private shared = false;
 
   constructor(
@@ -112,6 +165,7 @@ export class PoppyExternalClient {
     this.credentialLifetime.abort();
     this.credentialLifetime = new AbortController();
     this.refreshPromise = null;
+    this.heldDecisions.clear();
     for (const subscription of this.conversationSubscriptions) {
       subscription.abort();
     }
@@ -449,7 +503,7 @@ export class PoppyExternalClient {
     return { response: res, ...(accessToken ? { accessToken } : {}) };
   }
 
-  private async jsonRequest<T>(
+  private async jsonRequest(
     path: string,
     init: {
       method?: string;
@@ -457,7 +511,8 @@ export class PoppyExternalClient {
       auth?: boolean;
       signal?: AbortSignal | undefined;
     } = {},
-  ): Promise<T> {
+  ): Promise<unknown> {
+    const version = this.credentialVersion;
     const deadline =
       path === "/conversations" || path.startsWith("/conversations/")
         ? conversationDeadline(init.signal)
@@ -468,17 +523,14 @@ export class PoppyExternalClient {
         ...init,
         signal,
       });
-      const data = (await res.json().catch(() => ({}))) as T & {
-        code?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new PoppyApiError(
-          res.status,
-          data?.error ?? `Poppy API error (${res.status})`,
-          data?.code,
-        );
+      const data: unknown = await res.json().catch(() => undefined);
+      signal?.throwIfAborted();
+      if (!res.ok) throw responseError(res, data);
+      if (init.auth !== false) {
+        this.syncSharedSession();
+        this.assertCurrentCredentials(version);
       }
+      if (data === undefined) throw invalidResponse();
       return data;
     };
     try {
@@ -494,60 +546,58 @@ export class PoppyExternalClient {
     label?: string,
     device = "Poppy Voice Web",
   ): Promise<{ account: Account; tokens: SessionTokens }> {
-    const { ceremony, options } = await this.jsonRequest<{
-      ceremony: string;
-      options: PublicKeyCredentialCreationOptionsJSON;
-    }>("/accounts/options", {
+    const challenge = await this.jsonRequest("/accounts/options", {
       method: "POST",
       body: label?.trim() ? { label: label.trim() } : {},
       auth: false,
     });
-
-    const credential = await startRegistration({ optionsJSON: options });
-
-    const created = await this.jsonRequest<{
-      account: Account;
-      tokens?: SessionTokens;
-    }>("/accounts", {
+    if (
+      !record(challenge) ||
+      typeof challenge.ceremony !== "string" ||
+      !challenge.ceremony ||
+      !record(challenge.options) ||
+      typeof challenge.options.challenge !== "string" ||
+      !challenge.options.challenge
+    )
+      throw invalidResponse();
+    const { rp, user, pubKeyCredParams } = challenge.options;
+    if (
+      !record(rp) ||
+      typeof rp.name !== "string" ||
+      !record(user) ||
+      typeof user.id !== "string" ||
+      typeof user.name !== "string" ||
+      typeof user.displayName !== "string" ||
+      !Array.isArray(pubKeyCredParams) ||
+      pubKeyCredParams.length === 0 ||
+      !pubKeyCredParams.every(
+        (item) =>
+          record(item) &&
+          item.type === "public-key" &&
+          Number.isInteger(item.alg),
+      )
+    )
+      throw invalidResponse();
+    const credential = await startRegistration({
+      optionsJSON: {
+        ...challenge.options,
+        challenge: challenge.options.challenge,
+        rp: { ...rp, name: rp.name },
+        user: {
+          ...user,
+          id: user.id,
+          name: user.name,
+          displayName: user.displayName,
+        },
+        pubKeyCredParams,
+      },
+    });
+    const signed = await this.jsonRequest("/accounts", {
       method: "POST",
-      body: { ceremony, credential, device },
+      body: { ceremony: challenge.ceremony, credential, device },
       auth: false,
     });
-
-    if (!isSessionTokens(created.tokens)) {
-      throw new PoppyApiError(
-        500,
-        "Server did not return external-client API tokens.",
-        "missing_tokens",
-      );
-    }
-    this.setTokens(created.tokens);
-    return { account: created.account, tokens: created.tokens };
-  }
-
-  async signInWithPasskey(
-    device = "Poppy Voice Web",
-  ): Promise<{ account: Account; tokens: SessionTokens }> {
-    const { ceremony, options } = await this.jsonRequest<{
-      ceremony: string;
-      options: PublicKeyCredentialRequestOptionsJSON;
-    }>("/sessions/options", {
-      method: "POST",
-      body: {},
-      auth: false,
-    });
-
-    const credential = await startAuthentication({ optionsJSON: options });
-
-    const signed = await this.jsonRequest<{
-      account: Account;
-      tokens?: SessionTokens;
-    }>("/sessions", {
-      method: "POST",
-      body: { ceremony, credential, device },
-      auth: false,
-    });
-
+    if (!record(signed) || !isAccount(signed.account)) throw invalidResponse();
     if (!isSessionTokens(signed.tokens)) {
       throw new PoppyApiError(
         500,
@@ -555,16 +605,69 @@ export class PoppyExternalClient {
         "missing_tokens",
       );
     }
+    if (
+      signed.account.session &&
+      signed.account.session !== signed.tokens.session
+    )
+      throw invalidResponse();
+    this.setTokens(signed.tokens);
+    return { account: signed.account, tokens: signed.tokens };
+  }
+
+  async signInWithPasskey(
+    device = "Poppy Voice Web",
+  ): Promise<{ account: Account; tokens: SessionTokens }> {
+    const challenge = await this.jsonRequest("/sessions/options", {
+      method: "POST",
+      body: {},
+      auth: false,
+    });
+    if (
+      !record(challenge) ||
+      typeof challenge.ceremony !== "string" ||
+      !challenge.ceremony ||
+      !record(challenge.options) ||
+      typeof challenge.options.challenge !== "string" ||
+      !challenge.options.challenge
+    )
+      throw invalidResponse();
+    const credential = await startAuthentication({
+      optionsJSON: {
+        ...challenge.options,
+        challenge: challenge.options.challenge,
+      },
+    });
+    const signed = await this.jsonRequest("/sessions", {
+      method: "POST",
+      body: { ceremony: challenge.ceremony, credential, device },
+      auth: false,
+    });
+    if (!record(signed) || !isAccount(signed.account)) throw invalidResponse();
+    if (!isSessionTokens(signed.tokens)) {
+      throw new PoppyApiError(
+        500,
+        "Server did not return external-client API tokens.",
+        "missing_tokens",
+      );
+    }
+    if (
+      signed.account.session &&
+      signed.account.session !== signed.tokens.session
+    )
+      throw invalidResponse();
     this.setTokens(signed.tokens);
     return { account: signed.account, tokens: signed.tokens };
   }
 
   async getAccount(): Promise<Account> {
     const version = this.credentialVersion;
-    const account = await this.jsonRequest<Account>("/account");
+    const account = await this.jsonRequest("/account");
     this.syncSharedSession();
     this.assertCurrentCredentials(version);
-    if (typeof account?.id !== "string" || !account.id) {
+    if (
+      !isAccount(account) ||
+      (account.session && account.session !== this.tokens?.session)
+    ) {
       throw new PoppyApiError(502, "Could not verify account.");
     }
     return account;
@@ -598,30 +701,75 @@ export class PoppyExternalClient {
   // ---- Companies & Conversations ----
 
   async listCompanies(language: Language): Promise<OfferedCompany[]> {
-    const data = await this.jsonRequest<{ companies: OfferedCompany[] }>(
+    const data = await this.jsonRequest(
       `/companies?language=${encodeURIComponent(language)}`,
       { auth: false },
     );
-    return data.companies ?? [];
+    if (
+      !record(data) ||
+      !Array.isArray(data.companies) ||
+      !data.companies.every(isOfferedCompany)
+    )
+      throw invalidResponse();
+    return data.companies;
   }
 
   async listPending(signal?: AbortSignal): Promise<PendingItem[]> {
-    const data = await this.jsonRequest<{ items: PendingItem[] }>("/pending", {
-      signal,
-    });
-    return data.items ?? [];
+    const data = await this.readWithDeadline(signal, (signal) =>
+      this.jsonRequest("/pending", { signal }),
+    );
+    if (
+      !record(data) ||
+      !Array.isArray(data.items) ||
+      !data.items.every(isPendingItem)
+    )
+      throw invalidResponse();
+    return data.items;
+  }
+
+  private async readWithDeadline<T>(
+    parent: AbortSignal | undefined,
+    read: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const deadline = new AbortController();
+    const { signal, dispose } = composeAbortSignals(
+      parent ? [parent, deadline.signal] : [deadline.signal],
+    );
+    const timer = setTimeout(
+      () =>
+        deadline.abort(
+          new PoppyApiError(504, "The conversation read timed out."),
+        ),
+      ACCOUNT_READ_TIMEOUT_MS,
+    );
+    try {
+      return await read(signal);
+    } finally {
+      clearTimeout(timer);
+      dispose();
+    }
   }
 
   async startConversation(
     company?: string,
     signal?: AbortSignal,
   ): Promise<ConversationState> {
-    const state = await this.jsonRequest<unknown>("/conversations", {
+    const state = await this.jsonRequest("/conversations", {
       method: "POST",
       body: company ? { company } : {},
       signal,
     });
-    if (!isConversationState(state) || !state.active)
+    if (
+      !isConversationState(state) ||
+      !state.active ||
+      (company &&
+        !state.companies.some(
+          (c) =>
+            c.origin ===
+            new URL(company.includes("://") ? company : `https://${company}`)
+              .origin,
+        ))
+    )
       throw new PoppyApiError(
         502,
         "Invalid response when starting conversation.",
@@ -633,7 +781,7 @@ export class PoppyExternalClient {
     id: string,
     signal?: AbortSignal,
   ): Promise<ConversationState> {
-    const state = await this.jsonRequest<unknown>(
+    const state = await this.jsonRequest(
       `/conversations/${encodeURIComponent(id)}`,
       { signal },
     );
@@ -675,6 +823,20 @@ export class PoppyExternalClient {
     onEvent: (event: TurnEvent) => void,
     signal?: AbortSignal,
   ): Promise<TurnResult> {
+    const answer = payload.answer;
+    const ref =
+      "approve" in answer
+        ? answer.approve
+        : "decline" in answer
+          ? answer.decline
+          : undefined;
+    if (
+      ref &&
+      this.heldDecisions.has(
+        decisionKey(conversationId, ref.company, ref.proposal, ref.revision),
+      )
+    )
+      throw heldDecision();
     return this.streamTurn(
       conversationId,
       `/conversations/${encodeURIComponent(conversationId)}/answers`,
@@ -720,22 +882,13 @@ export class PoppyExternalClient {
 
     const contentType = res.headers.get("content-type") ?? "";
     if (!res.ok || !contentType.includes("text/event-stream")) {
-      const data = (await abortable(signal, () =>
-        res.json().catch(() => ({})),
-      )) as {
-        code?: string;
-        error?: string;
-      };
-      if (res.ok) {
-        if (!isTurnResult(data, conversationId))
-          throw new PoppyApiError(502, "Invalid turn response from Poppy.");
-        return data;
-      }
-      throw new PoppyApiError(
-        res.status,
-        data?.error ?? `Turn failed (${res.status})`,
-        data?.code,
+      const data: unknown = await abortable(signal, () =>
+        res.json().catch(() => undefined),
       );
+      if (!res.ok) throw responseError(res, data);
+      if (!isTurnResult(data, conversationId))
+        throw new PoppyApiError(502, "Invalid turn response from Poppy.");
+      return data;
     }
 
     if (!res.body) {
@@ -798,19 +951,149 @@ export class PoppyExternalClient {
     input: {
       company: string;
       revision: string;
-      decision: "approve" | "decline" | "retry" | "settle";
+      decision: Decision;
       outcome?: "done" | "not_done";
     },
     signal?: AbortSignal,
-  ): Promise<{ proposal: Proposal; state: ConversationState }> {
-    return this.jsonRequest<{ proposal: Proposal; state: ConversationState }>(
-      `/conversations/${encodeURIComponent(conversationId)}/proposals/${encodeURIComponent(proposalId)}/decision`,
-      {
-        method: "POST",
-        body: input,
-        signal,
-      },
-    );
+  ): Promise<DecisionResult> {
+    const origin = new URL(input.company).origin;
+    const key = decisionKey(conversationId, origin, proposalId, input.revision);
+    const version = this.credentialVersion;
+    const matches = (p: Proposal) =>
+      p.id === proposalId &&
+      p.revision === input.revision &&
+      p.company.origin === origin;
+    const hold = this.heldDecisions.get(key);
+    const read = () =>
+      this.readWithDeadline(signal, (signal) =>
+        this.getConversation(conversationId, signal),
+      );
+    if (hold) {
+      if (
+        (hold.state !== undefined && hold.state !== "uncertain") ||
+        (input.decision !== "retry" && input.decision !== "settle")
+      )
+        throw heldDecision();
+      if (
+        input.decision === "retry" &&
+        hold.retryAt &&
+        hold.retryAt > Date.now()
+      )
+        throw new PoppyApiError(
+          429,
+          "Wait before retrying this approval.",
+          undefined,
+          hold.retryAt - Date.now(),
+          hold.state,
+        );
+      const view = await read();
+      if (
+        !view.active ||
+        !view.companies.some((c) => c.origin === origin) ||
+        !view.proposals.some(
+          (p) => matches(p) && p.state === "uncertain" && !p.informational,
+        )
+      )
+        throw new DecisionResponseError(heldDecision(), view);
+    }
+    this.assertCurrentCredentials(version);
+    signal?.throwIfAborted();
+    try {
+      const data = await this.jsonRequest(
+        `/conversations/${encodeURIComponent(conversationId)}/proposals/${encodeURIComponent(proposalId)}/decision`,
+        { method: "POST", body: input, signal },
+      );
+      if (
+        !record(data) ||
+        !isProposal(data.proposal) ||
+        !matches(data.proposal) ||
+        !isConversationState(data.state, conversationId)
+      )
+        throw invalidResponse();
+      const reply = data.proposal;
+      const inView = data.state.proposals.find(
+        (p) => matches(p) && !p.informational,
+      );
+      // A privacy reset can leave only a redacted acknowledgment, not a receipt.
+      const proposal =
+        inView ??
+        (reply.informational &&
+        !Object.keys(reply.terms).length &&
+        reply.result === undefined &&
+        reply.summary === undefined &&
+        reply.approvedBy === undefined &&
+        reply.userSaid === undefined
+          ? {
+              id: reply.id,
+              company: reply.company,
+              revision: reply.revision,
+              state: reply.state,
+              expiresAt: reply.expiresAt,
+              informational: true as const,
+              terms: {},
+              spoken: "",
+            }
+          : undefined);
+      if (
+        !proposal ||
+        proposal.state !== reply.state ||
+        (input.decision === "decline" && proposal.state !== "declined") ||
+        (input.decision === "settle" &&
+          (proposal.state !==
+            (input.outcome === "done" ? "succeeded" : "expired") ||
+            (!proposal.informational &&
+              proposal.userSaid?.outcome !== input.outcome))) ||
+        ((input.decision === "approve" || input.decision === "retry") &&
+          proposal.state !== "succeeded" &&
+          proposal.state !== "refused")
+      )
+        throw invalidResponse();
+      this.heldDecisions.delete(key);
+      return { proposal, state: data.state };
+    } catch (caught) {
+      const error =
+        caught instanceof PoppyApiError ? caught : invalidResponse();
+      const unconfirmed =
+        error.operationState !== undefined ||
+        error.code === "outcome_unknown" ||
+        error.code === "conversation_save_conflict" ||
+        error.status === 429 ||
+        error.status === 408 ||
+        error.status >= 500;
+      if (version !== this.credentialVersion) throw caught;
+      if (unconfirmed)
+        this.heldDecisions.set(key, {
+          ...(error.operationState ? { state: error.operationState } : {}),
+          ...(error.retryAfterMs !== undefined
+            ? { retryAt: Date.now() + error.retryAfterMs }
+            : {}),
+        });
+      if (signal?.aborted) throw caught;
+      if (
+        !unconfirmed &&
+        !["terms_changed", "outcome_known", "proposal_expired"].includes(
+          error.code ?? "",
+        )
+      )
+        throw caught;
+      const view = await read().catch(() => undefined);
+      this.assertCurrentCredentials(version);
+      signal?.throwIfAborted();
+      throw new DecisionResponseError(
+        unconfirmed
+          ? new PoppyApiError(
+              error.status,
+              error.operationState === "succeeded"
+                ? "The Company reported success, but Poppy could not confirm that the decision was saved. Do not approve it again."
+                : "Poppy could not confirm the decision. Check the current proposal or verify the outcome with the Company before taking another action.",
+              error.code,
+              error.retryAfterMs,
+              error.operationState,
+            )
+          : error,
+        view,
+      );
+    }
   }
 
   async startSignIn(
@@ -819,15 +1102,27 @@ export class PoppyExternalClient {
     access: "read" | "write" = "read",
     signal?: AbortSignal,
   ): Promise<SignInLink> {
-    const data = await this.jsonRequest<{
-      url: string;
-      expiresAt?: number;
-      endUrl?: string;
-    }>(`/conversations/${encodeURIComponent(conversationId)}/sign-ins`, {
-      method: "POST",
-      body: { company, access },
-      signal,
-    });
+    const data = await this.jsonRequest(
+      `/conversations/${encodeURIComponent(conversationId)}/sign-ins`,
+      {
+        method: "POST",
+        body: { company, access },
+        signal,
+      },
+    );
+    if (
+      !record(data) ||
+      !isWebUrl(data.url) ||
+      (data.company !== undefined && data.company !== company) ||
+      (data.conversation !== undefined &&
+        data.conversation !== conversationId) ||
+      (data.access !== undefined && data.access !== access) ||
+      (data.expiresAt !== undefined &&
+        (typeof data.expiresAt !== "number" ||
+          !Number.isFinite(data.expiresAt))) ||
+      (data.endUrl !== undefined && !isWebUrl(data.endUrl))
+    )
+      throw invalidResponse();
     return {
       company,
       access,
@@ -978,4 +1273,33 @@ async function sleep(ms: number, signal: AbortSignal): Promise<void> {
       signal.addEventListener("abort", finish, { once: true });
     });
   }
+}
+
+function invalidResponse() {
+  return new PoppyApiError(
+    502,
+    "Invalid response from Poppy.",
+    "invalid_response",
+  );
+}
+
+function heldDecision() {
+  return new PoppyApiError(
+    409,
+    "The previous decision is unconfirmed. Check its outcome with the Company before taking another action.",
+    "decision_unconfirmed",
+  );
+}
+
+function responseError(response: Response, value: unknown) {
+  const data = record(value) ? value : {};
+  return new PoppyApiError(
+    response.status,
+    typeof data.error === "string"
+      ? data.error
+      : `Poppy API error (${response.status})`,
+    typeof data.code === "string" ? data.code : undefined,
+    retryAfterMs(response),
+    isOperationState(data.operationState) ? data.operationState : undefined,
+  );
 }
