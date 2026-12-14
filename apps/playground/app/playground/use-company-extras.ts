@@ -20,7 +20,7 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useCompanyExtras(
   s: PlaygroundStore,
-  { conversationWork, takeConversation }: ConversationLifecycle,
+  { conversationChange, takeConversation }: ConversationLifecycle,
   { accountRequest, adoptAccountResponse, lostAt }: AccountActions,
 ) {
   const {
@@ -46,7 +46,7 @@ export function useCompanyExtras(
     const extension = company && extensionOf(company);
     if (busy || ended || missing || !extension) return;
     const { key, label } = extension;
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
@@ -111,7 +111,7 @@ export function useCompanyExtras(
     const grants = GRANTS[extension.key];
     const id = c.grantId!;
     grantRead.current.set(c.origin, id);
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     setAccountBusy(true);
     void grantCall(c.origin, grants.read, work)
@@ -167,7 +167,7 @@ export function useCompanyExtras(
     )
       return;
     const grants = GRANTS[extension.key];
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
@@ -209,7 +209,7 @@ export function useCompanyExtras(
     const company = companies.find((c) => c.origin === origin);
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
@@ -252,7 +252,7 @@ export function useCompanyExtras(
     const company = companies.find((c) => c.origin === origin);
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");

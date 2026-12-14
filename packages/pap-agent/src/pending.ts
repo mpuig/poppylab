@@ -124,7 +124,11 @@ function signInText(
  */
 export function askOfChoices(
   choices:
-    | readonly { label?: string; answer: Choice["answer"] | object }[]
+    | readonly {
+        label?: string;
+        answer: Choice["answer"] | object;
+        connectOffer?: CompanyRef;
+      }[]
     | undefined,
 ): OpenAsk | undefined {
   const answers = (choices ?? []).map(
@@ -167,6 +171,14 @@ export function askOfChoices(
   if (swapping.length) return { swapping };
   const removing = answers.find((a) => Array.isArray(a.remove))?.remove;
   if (Array.isArray(removing)) return { removing: removing as string[] };
+  const offer = choices?.find(
+    ({ answer, connectOffer }) =>
+      typeof connectOffer?.origin === "string" &&
+      typeof connectOffer.name === "string" &&
+      "connect" in answer &&
+      answer.connect === connectOffer.origin,
+  )?.connectOffer;
+  if (offer) return { connecting: offer };
   if (answers.some((a) => typeof a.company === "string"))
     return { which: true };
   return undefined;

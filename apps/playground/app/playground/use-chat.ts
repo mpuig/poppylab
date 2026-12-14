@@ -23,7 +23,12 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useChat(
   s: PlaygroundStore,
-  { conversationWork, restore, takeConversation }: ConversationLifecycle,
+  {
+    conversationChange,
+    supersedeInitialRestore,
+    restore,
+    takeConversation,
+  }: ConversationLifecycle,
   { showOperations, lostAt, openStartedSignIn, accountAction }: AccountActions,
 ) {
   const {
@@ -141,7 +146,7 @@ export function useChat(
     /** The turn may be asked of a model, not only of Iris's own rules. */
     model = true,
   ) {
-    const { isCurrent, adopt } = conversationWork();
+    const { isCurrent, adopt } = conversationChange();
     setSending(true);
     setError("");
     setBarNote("");
@@ -299,12 +304,15 @@ export function useChat(
 
   /** Puts the message that failed back in the composer and drops it and the error. */
   function retryMessage(index: number) {
+    supersedeInitialRestore();
     const next = applyRetryMessage(messages, index);
     if (next.task !== undefined) setTask(next.task);
     setMessages(next.messages);
   }
-  const removeMessage = (index: number) =>
+  function removeMessage(index: number) {
+    supersedeInitialRestore();
     setMessages((old) => old.filter((_, i) => i !== index));
+  }
 
   return {
     directWith,

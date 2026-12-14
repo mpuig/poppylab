@@ -34,6 +34,8 @@ export function useAccountActions(
   s: PlaygroundStore,
   {
     conversationWork,
+    conversationChange,
+    supersedeInitialRestore,
     conversationVersion,
     markMissing,
     restore,
@@ -98,6 +100,7 @@ export function useAccountActions(
       ),
     onMissing: markMissing,
     onSettled: ({ completed, declined, late, data }) => {
+      supersedeInitialRestore();
       setCompanies((before) => {
         const stop = (c: CompanyState) => {
           if (!declined.includes(c.origin) && !late.includes(c.origin))
@@ -271,7 +274,7 @@ export function useAccountActions(
     if (busy || ended || missing) return;
     const company = companies.find((c) => c.origin === origin);
     if (!company) return;
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     // One tab for each Company, so two sign-ins can be under way at once.
     // Opened now, in the click or keystroke: a browser opens one only then.

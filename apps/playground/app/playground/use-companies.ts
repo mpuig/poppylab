@@ -12,7 +12,7 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useCompanies(
   s: PlaygroundStore,
-  { conversationWork, restore, takeConversation }: ConversationLifecycle,
+  { conversationChange, restore, takeConversation }: ConversationLifecycle,
   { accountRequest, adoptAccountResponse, showOperations }: AccountActions,
   options: { onConnected?: () => void },
 ) {
@@ -55,7 +55,7 @@ export function useCompanies(
    */
   async function removeCompany(origin: string) {
     if (busy || ended || missing) return;
-    const work = conversationWork();
+    const work = conversationChange();
     const { isCurrent } = work;
     setAccountBusy(true);
     setRemoveError(undefined);
@@ -117,7 +117,7 @@ export function useCompanies(
     if (busy) return;
     if (current.current && !ended) return addCompany(url);
     setCompanyUrl(url);
-    const { isCurrent, adopt } = conversationWork();
+    const { isCurrent, adopt } = conversationChange();
     setDiscovering(true);
     setError("");
     setAddError("");
@@ -184,7 +184,7 @@ export function useCompanies(
       return;
     }
     setCompanyUrl(url);
-    const { isCurrent, adopt } = conversationWork();
+    const { isCurrent, adopt } = conversationChange();
     setDiscovering(true);
     try {
       const response = await fetch("/api/discover", {

@@ -34,7 +34,11 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
 import { accountAsk, type AccountVerb } from "./chat-sign-in";
-import { choice, performCommand, type Choice } from "./company-commands";
+import {
+  connectOfferChoice,
+  performCommand,
+  type Choice,
+} from "./company-commands";
 import { namedBy, pointsAt, type Nameable } from "./company-names";
 import { namedCommand } from "./connect-command";
 import {
@@ -220,7 +224,7 @@ export function companiesTool(turn: HeldTurn, use: CompaniesUse): ApiTool {
     use.offer = {
       text: words,
       spoken: spokenText(words, language),
-      choices: [choice(run, { connect: originOf(company) }, catalog)],
+      choices: [connectOfferChoice(run, company, catalog)],
       company,
       asking: { company: company.url, name: company.name, asked },
     };
