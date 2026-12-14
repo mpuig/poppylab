@@ -1,14 +1,11 @@
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountAction } from "./account";
-import {
-  MAX_ACCOUNT_OPERATION_AUTHORITY,
-  OPERATION_AUTHORITY_PREFIX,
-} from "./account-operation-authority";
+import { MAX_ACCOUNT_OPERATION_AUTHORITY } from "./account-operation-authority";
 import { discovered } from "./company-fixture";
 import { recordOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
-import { nodeBackend } from "./run-backend";
+import { nodeBackend, OPERATION_AUTHORITY_PREFIX } from "./run-backend";
 import { configureBackend, createRun, memoryBackend, releaseRun } from "./runs";
 import {
   recentAgentApprovals,

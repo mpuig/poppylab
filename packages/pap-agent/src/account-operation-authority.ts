@@ -2,12 +2,11 @@ import { opaqueId } from "./account-store";
 import { connectionAt, originOf } from "./connections";
 import { fingerprint } from "./operation-evidence";
 import { retiredAction, storedOperation } from "./operation-store";
-import { storage } from "./run-backend";
+import { OPERATION_AUTHORITY_PREFIX, storage } from "./run-backend";
 import { readRun } from "./run-record";
 import { readRunTransfer } from "./run-transfer-record";
 import type { Connection, Operation } from "./run-types";
 
-export const OPERATION_AUTHORITY_PREFIX = "operation-authority:";
 export const MAX_ACCOUNT_OPERATION_AUTHORITY = 512;
 const MAX_PENDING_PER_OPERATION = 8;
 // Normally at most 20 run rows. Do not truncate a scan and miss older evidence.
