@@ -6,6 +6,7 @@
  * consent tab (`consent-poll.ts`), which is the page's third effect.
  */
 import { useRef } from "react";
+import { retryNeedsReview } from "@poppy-lab/pap-channel";
 import {
   isOperationState,
   type OperationState,
@@ -187,11 +188,13 @@ export function useAccountActions(
     {
       state,
       beforeSend,
+      manualReview,
       cooldown,
       retryAt,
     }: {
       state?: OperationState | undefined;
       beforeSend?: boolean;
+      manualReview?: boolean;
       cooldown?: DecisionHold["cooldown"];
       retryAt?: number | undefined;
     } = {},
@@ -224,7 +227,11 @@ export function useAccountActions(
               op.revision === ref.revision,
           )
         : undefined;
-      if (beforeSend && !previous && op?.state === "proposed") {
+      if (
+        ((beforeSend && !previous) ||
+          (manualReview && previous?.state !== "succeeded")) &&
+        op?.state === "proposed"
+      ) {
         delete hold.unconfirmed;
       } else if (
         hold.unconfirmed?.state === "succeeded" &&
@@ -479,6 +486,7 @@ export function useAccountActions(
     let operationState: OperationState | undefined;
     let retryAt: number | undefined;
     let beforeSend = false;
+    let manualReview = false;
     let cooldown: DecisionHold["cooldown"];
     try {
       const { response, data } = await withPostDeadline(
@@ -566,6 +574,10 @@ export function useAccountActions(
             )))
       )
         throw invalid();
+      manualReview =
+        retryNeedsReview(action, response.status, data.code, operationState) &&
+        answeredOperation?.state === "proposed" &&
+        answeredOperation.revision === op?.revision;
       const manualDecision =
         (action === "retry" || (action === "approve" && byInstruction)) &&
         data.code === "agent_approval_declined" &&
@@ -601,7 +613,8 @@ export function useAccountActions(
           throw invalid();
       } else if (
         deciding &&
-        (operationState !== undefined ||
+        (manualReview ||
+          operationState !== undefined ||
           response.status === 408 ||
           response.status === 429 ||
           response.status >= 500 ||
@@ -722,6 +735,7 @@ export function useAccountActions(
           ? await reconcileDecision([ref], {
               state: operationState,
               beforeSend,
+              manualReview,
               cooldown,
               retryAt,
             })

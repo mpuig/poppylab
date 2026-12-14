@@ -3,6 +3,7 @@ import {
   composeAbortSignals,
   decisionRecovery,
   decisionRecoveryState,
+  retryNeedsReview,
   readTerminalEvent,
   type DecisionRecovery,
 } from "@poppy-lab/pap-channel";
@@ -1132,6 +1133,16 @@ export class PoppyExternalClient {
         error.operationState === undefined &&
         error.code !== "outcome_unknown";
       const previous = this.heldDecisions.get(key);
+      // A refused Retry can return the exact card to manual review. Even
+      // older servers may attach a stale uncertain hint; require an exact
+      // proposed reread before either manual action, never clear a success.
+      const manualReview =
+        retryNeedsReview(
+          input.decision,
+          error.status,
+          error.code,
+          error.operationState,
+        ) && previous?.unconfirmed?.recovery !== "settle_only";
       const unconfirmed =
         !notDispatched &&
         (error.operationState !== undefined ||
@@ -1140,7 +1151,12 @@ export class PoppyExternalClient {
           error.status === 429 ||
           error.status === 408 ||
           error.status >= 500);
-      if (notDispatched) {
+      if (manualReview) {
+        this.heldDecisions.set(key, {
+          ...previous,
+          unconfirmed: { recovery: "manual", retryAt: 0 },
+        });
+      } else if (notDispatched) {
         // A refusal of this request cannot resolve an earlier ambiguous write.
         this.heldDecisions.set(key, {
           ...previous,
@@ -1186,6 +1202,7 @@ export class PoppyExternalClient {
       if (signal?.aborted) throw caught;
       if (
         !notDispatched &&
+        !manualReview &&
         !unconfirmed &&
         !["terms_changed", "outcome_known", "proposal_expired"].includes(
           error.code ?? "",
@@ -1196,7 +1213,7 @@ export class PoppyExternalClient {
       this.assertCurrentCredentials(version);
       signal?.throwIfAborted();
       throw new DecisionResponseError(
-        unconfirmed
+        unconfirmed && !manualReview
           ? new PoppyApiError(
               error.status,
               error.operationState === "succeeded"

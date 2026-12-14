@@ -24,6 +24,7 @@ export type {
 export {
   decisionRecovery,
   decisionRecoveryState,
+  retryNeedsReview,
 } from "./decision-recovery.ts";
 export type { DecisionRecovery } from "./decision-recovery.ts";
 export { ConsentContinuation, consentProgress } from "./consent.ts";

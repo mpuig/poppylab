@@ -9,6 +9,22 @@ export function decisionRecovery(operationState?: string): DecisionRecovery {
     : "settle_only";
 }
 
+/** A refusal can reopen manual review only after an exact proposed reread.
+ * Older servers sometimes used the superseded object's uncertain hint. */
+export function retryNeedsReview(
+  action: string,
+  status: number,
+  code: unknown,
+  hint?: string,
+) {
+  return (
+    action === "retry" &&
+    status === 409 &&
+    code === "approval_not_accepted" &&
+    (hint === undefined || hint === "uncertain" || hint === "proposed")
+  );
+}
+
 /** The returned state must still be verified by an authoritative exact reread. */
 export function decisionRecoveryState(
   recovery: DecisionRecovery,

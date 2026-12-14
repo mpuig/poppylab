@@ -180,6 +180,65 @@ test("a decision hold still allows questions without authorizing a typed decisio
   });
 });
 
+test("refused Retry restores manual review only after the matching proposal is read back", async ({
+  page,
+}) => {
+  const origin = "https://bank.example";
+  const ref = { company: origin, proposal: "operation_1", revision: "r1" };
+  const terms = {
+    operation_id: ref.proposal,
+    revision: ref.revision,
+    expires_at: "2099-01-01T00:00:00Z",
+    terms: { note: "Bank terms" },
+  };
+  const posts: string[] = [];
+  let reads = 0;
+  await page.route(`**/api/account?conversation=${id}`, (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        ...restored,
+        connections: [
+          {
+            origin,
+            name: "Bank",
+            signedIn: true,
+            operations: [
+              { ...terms, state: posts.length ? "proposed" : "uncertain" },
+            ],
+          },
+        ],
+        history: [
+          {
+            role: "assistant",
+            content: "Review this change.",
+            proposals: [ref],
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/account", (route) => {
+    posts.push(route.request().postDataJSON().action);
+    return posts.length === 1
+      ? route.fulfill({
+          status: 409,
+          json: {
+            operationState: "uncertain",
+            code: "approval_not_accepted",
+            operation: { ...terms, state: "proposed" },
+            error: "Review again",
+          },
+        })
+      : route.fulfill({ json: { operation: { ...terms, state: "declined" } } });
+  });
+  await page.goto(`/playground/${id}`);
+  await page.getByRole("button", { name: "Retry the same approval" }).click();
+  await page.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect.poll(() => posts).toEqual(["retry", "decline"]);
+  expect(reads).toBeGreaterThan(1);
+});
+
 test("typed chat decision reads back an unsaved success and permits only explicit local settlement", async ({
   page,
 }) => {

@@ -104,6 +104,8 @@ A slot can be created and withdrawn entirely during a mutation. Its withdrawal s
 
 On failed writes, reload rather than replay. A Company success hint followed by an authoritative `uncertain` record permits explicit local settlement only. It never authorizes Retry. A save error alone cannot reopen a decision: require `dispatchState: "not_dispatched"` and a fresh exact `proposed` record before allowing another manual decision. The SDK's `decisionRecoveryState` describes the required state; the channel verifies scope, revision, eligibility and cooldown.
 
+A known refusal differs from a failed save. `retryNeedsReview` recognizes a Retry answered by `409 approval_not_accepted`, including an older server's stale `uncertain` hint. Only an exact, active `proposed` reread can restore manual review. Do not grant automatic approval, replay a POST, override an earlier success hold or accept a different revision.
+
 A failed local decline can also prove `not_dispatched`. A failed list read (`409 conversation_read_conflict`) is not an empty inbox. On `approval_unsettled`, do not send a new approval in a different conversation: check the original decision. Playground can keep sending unrelated text during decision recovery by setting `noDecisions: true` on its internal chat request. The server then disables decisions for that turn; the flag never grants authority.
 
 Require a valid `state` for the requested conversation at the start of every subscription. A failed or mismatched opening snapshot invalidates that stream, including subsequent messages without their own conversation ID. Reconnect rather than applying them to the previous base. A missing or gone conversation (`404` or `410`) retires the conversation and its audio, not the account session.

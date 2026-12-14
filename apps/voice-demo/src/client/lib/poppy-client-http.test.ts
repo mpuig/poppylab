@@ -496,6 +496,70 @@ it("keeps the Company's uncertainty and longer Retry-After after a pre-dispatch 
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
 
+it.each(["approve", "decline"] as const)(
+  "allows explicit %s after a refused Retry and exact manual readback",
+  async (decision) => {
+    const client = signedInClient();
+    const manual = { ...view, proposals: [proposal] };
+    const final = {
+      ...proposal,
+      state: decision === "approve" ? "succeeded" : "declined",
+    };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: "approval_not_accepted",
+            error: "Same terms",
+            ...(decision === "approve" && { operationState: "uncertain" }),
+          },
+          { status: 409 },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json(manual))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...view,
+          proposals: [{ ...proposal, revision: "other" }],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(manual))
+      .mockResolvedValueOnce(
+        Response.json({
+          proposal: final,
+          state: { ...view, proposals: [final] },
+        }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    const decide = (action: "approve" | "decline" | "retry") =>
+      client.decideProposal(view.id, proposal.id, {
+        ...input,
+        decision: action,
+      });
+    await expect(
+      withDecisionReadback(() => decide("retry")),
+    ).resolves.toMatchObject({
+      state: manual,
+      error: { code: "approval_not_accepted" },
+    });
+    await expect(decide("retry")).rejects.toMatchObject({
+      code: "decision_unconfirmed",
+    });
+    await expect(decide(decision)).rejects.toMatchObject({
+      code: "decision_unconfirmed",
+    });
+    await expect(decide(decision)).resolves.toMatchObject({ proposal: final });
+    expect(fetcher.mock.calls.map((c) => c[1]?.method ?? "GET")).toEqual([
+      "POST",
+      "GET",
+      "GET",
+      "GET",
+      "POST",
+    ]);
+  },
+);
+
 it("recovers a durable uncertain approval despite an unsaved refusal hint", async () => {
   const client = signedInClient();
   const uncertain = {
