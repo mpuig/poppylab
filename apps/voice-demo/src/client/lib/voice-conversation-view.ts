@@ -53,26 +53,13 @@ export class VoiceConversationView {
       )
         changed.add(company.origin);
     }
-    if (event.type === "state" || event.type === "messages.replaced") {
-      for (const p of this.raw.proposals) {
-        if (
-          !next.proposals.some(
-            (n) =>
-              n.id === p.id &&
-              n.company.origin === p.company.origin &&
-              n.informational === p.informational,
-          )
-        )
-          changed.add(p.company.origin);
-      }
-    }
     if (!next.active) this.proposals = new ProposalReconciler();
     else if (changed.size) {
       this.proposals.invalidateOrigins(changed);
       for (const origin of changed) this.invalidated.add(origin);
     }
     this.raw = next;
-    return (this.shown = this.observeProposals());
+    return (this.shown = this.observeProposals(event.type === "state"));
   }
 
   beginMutation(): (
@@ -101,14 +88,16 @@ export class VoiceConversationView {
     };
   }
 
-  private observeProposals(): ConversationState {
+  private observeProposals(snapshot = false): ConversationState {
     const removed = this.raw.removed
       .filter(
         (company) =>
           !this.raw.companies.some((c) => c.origin === company.origin),
       )
       .map((company) => company.origin);
-    return this.project(this.proposals.observe(this.raw.proposals, removed));
+    return this.project(
+      this.proposals.observe(this.raw.proposals, removed, { snapshot }),
+    );
   }
 
   private project(

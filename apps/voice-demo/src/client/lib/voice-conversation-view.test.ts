@@ -1,6 +1,10 @@
 import { ChannelSession } from "@poppy-lab/pap-channel";
 import { describe, expect, it, vi } from "vitest";
-import type { ConversationState, Proposal } from "../../shared/types.ts";
+import type {
+  AgentEvent,
+  ConversationState,
+  Proposal,
+} from "../../shared/types.ts";
 import { VoiceConversationView } from "./voice-conversation-view.ts";
 import {
   canChooseAnswer,
@@ -85,6 +89,37 @@ describe("VoiceConversationView", () => {
       },
     });
     expect(voice.state.proposals).toEqual([replacement]);
+  });
+
+  it("withdraws an unseen overlay on reconnect, not on an unrelated company's sign-out", () => {
+    const other = { ...company, origin: "https://other.example" };
+    const before = { ...state, companies: [company, other], proposals: [] };
+    const voice = new VoiceConversationView(before);
+    voice.beginMutation()({ ...before, proposals: [replacement] });
+    voice.receive({ type: "signout", company: other });
+    expect(voice.state.proposals).toEqual([replacement]);
+    voice.receive({
+      type: "state",
+      state: { ...before, companies: [company] },
+    });
+    expect(voice.state.proposals).toEqual([]);
+    expect(canSendConversationMessage(voice.state, state.id)).toBe(true);
+  });
+
+  it("removes only the old slot on a messages.replaced event", () => {
+    const pending = { ...replacement, id: "another-operation" };
+    const voice = new VoiceConversationView(state);
+    const publish = voice.beginMutation();
+    const event: AgentEvent = {
+      type: "messages.replaced",
+      state: { ...state, proposals: [] },
+    };
+    voice.receive(event);
+    publish({ ...state, proposals: [proposal, pending] });
+    expect(voice.state.proposals).toEqual([pending]);
+    voice.receive(event);
+    expect(voice.state.proposals).toEqual([pending]);
+    expect(canSendConversationMessage(voice.state, state.id)).toBe(false);
   });
 
   it("does not roll a competing SSE revision back or revive a decision after a privacy boundary", () => {

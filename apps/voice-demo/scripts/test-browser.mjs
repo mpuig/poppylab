@@ -76,6 +76,56 @@ const scenarios = {
     assert.equal(s.outputs[1].requires_tap, true);
     assert.match(s.body, /Terms for r2/);
   },
+  async "withdrawn-overlay"() {
+    await open("withdrawn-overlay");
+    await wait(
+      (s) => s.body.includes("Initial state"),
+      "Opening snapshot received",
+    );
+    await evaluate('fixture.tool("read")');
+    await wait((s) => s.buttons.includes("Approve"), "Mutation gate displayed");
+    await evaluate("fixture.observeSignOut()");
+    const signedOut = await wait(
+      (s) => s.body.includes("OtherSigned out"),
+      "Other company signed out",
+    );
+    assert(signedOut.buttons.includes("Approve"));
+    await evaluate("fixture.reconnectWithoutProposal()");
+    const reconnected = await wait(
+      (s) => s.body.includes("Other (reconnected)"),
+      "SSE reconnected",
+    );
+    assert(!reconnected.buttons.includes("Approve"));
+    assert.equal(reconnected.actionButtons, 0);
+  },
+  async "manual-receipt"() {
+    await open("manual-receipt");
+    await click("Receipts");
+    await evaluate('fixture.observeReceipt("succeeded", 100)');
+    const reported = await wait(
+      (s) => s.body.includes("User-reported done"),
+      "Manual receipt displayed",
+    );
+    assert.match(reported.body, /not company-confirmed/);
+    await evaluate('fixture.tool("receipts", "get_inbox_and_receipts", {})');
+    const result = await wait(
+      (s) => s.outputs.length === 1,
+      "Receipt tool returned",
+    );
+    assert.deepEqual(result.outputs[0].receipts[0].userSaid, {
+      outcome: "done",
+      at: 100,
+    });
+    assert.match(
+      result.outputs[0].receipts[0].outcomeNote,
+      /not company-confirmed/,
+    );
+    await evaluate('fixture.observeReceipt("refused", 200)');
+    await wait(
+      (s) => s.body.includes("No receipts yet"),
+      "Contradicted receipt hidden",
+    );
+  },
   async queue() {
     await open("queue");
     await evaluate('fixture.tool("old")');

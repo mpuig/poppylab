@@ -56,6 +56,16 @@ describe("ProposalReconciler", () => {
     expect(hasPendingProposal(true, channel.proposals, 0)).toBe(false);
   });
 
+  it("withdraws unseen overlays missing from a reconnect snapshot but keeps a gate over a known predecessor", () => {
+    const channel = new ProposalReconciler<ChannelProposal>();
+    const unseen = { ...next, id: "unseen" };
+    channel.observe([old]);
+    channel.beginMutation().publish([next, unseen]);
+    expect(channel.observe([old])).toEqual([next, unseen]);
+    expect(channel.observe([old], [], { snapshot: true })).toEqual([next]);
+    expect(channel.observe([], [], { snapshot: true })).toEqual([]);
+  });
+
   it("does not let a late response overwrite newer SSE, but ignores unrelated SSE changes", () => {
     const channel = new ProposalReconciler<ChannelProposal>();
     const other = proposal("r1", "proposed", two);

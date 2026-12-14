@@ -120,7 +120,12 @@ export class ProposalReconciler<P extends ChannelProposal> {
     }
   }
 
-  observe(proposals: readonly P[], removed: readonly string[] = []): P[] {
+  /** A stream-opening snapshot can establish absence even for an unseen overlay. */
+  observe(
+    proposals: readonly P[],
+    removed: readonly string[] = [],
+    { snapshot = false }: { snapshot?: boolean } = {},
+  ): P[] {
     this.streamed = bySlot(proposals);
     this.removed = new Set(removed);
     for (const [key, predecessors] of this.confirmedPredecessors) {
@@ -135,7 +140,7 @@ export class ProposalReconciler<P extends ChannelProposal> {
         this.removed.has(update.proposal.company.origin) ||
         (seen
           ? sameDecision(seen, update.proposal) || !precedes(update, seen)
-          : update.observed)
+          : snapshot || update.observed)
       ) {
         this.overlay.delete(key);
         // SSE acknowledging the overlay doesn't make old mutation snapshots fresh.

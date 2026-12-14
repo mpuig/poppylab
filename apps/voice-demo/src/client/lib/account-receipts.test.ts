@@ -345,3 +345,114 @@ it("keeps legacy recording time when server metadata becomes available, and igno
   ]);
   expect(loadAccountReceipts(storage, key)).toEqual(updated);
 });
+
+it("keeps user-reported success provenance and lets newer company data replace it", () => {
+  const storage = memoryStorage();
+  const p = completed.proposals[0]!;
+  const manual = {
+    ...completed,
+    proposals: [
+      { ...p, userSaid: { outcome: "done", at: 3 }, changedAt: 3 } as const,
+    ],
+  };
+  const reported = recordAccountReceipts(storage, key, [], manual);
+  expect(loadAccountReceipts(storage, key)[0]?.userSaid).toEqual({
+    outcome: "done",
+    at: 3,
+  });
+  expect(reported[0]?.reference).toBeUndefined();
+  const confirmed = { ...completed, proposals: [{ ...p, changedAt: 5 }] };
+  const newer = recordAccountReceipts(storage, key, reported, confirmed);
+  expect(newer[0]?.userSaid).toBeUndefined();
+  expect(newer[0]?.reference).toBe("AC-123");
+  expect(newer[0]?.recordedAt).toBe(reported[0]?.recordedAt);
+  expect(recordAccountReceipts(storage, key, reported, manual)).toEqual(newer);
+});
+
+it("hides corrections and prevents both stale-tab writes and replay from restoring success", async () => {
+  queuedLocks();
+  const storage = memoryStorage();
+  const p = completed.proposals[0]!;
+  const manual = {
+    ...completed,
+    proposals: [
+      {
+        ...p,
+        state: "succeeded",
+        changedAt: 3,
+        userSaid: { outcome: "done", at: 3 },
+      } as const,
+    ],
+  };
+  const fresh = vi.fn();
+  const stale = vi.fn();
+  const writer = new AccountReceiptSession(storage, key, () => true, fresh);
+  const reader = new AccountReceiptSession(storage, key, () => true, stale);
+  await writer.record(manual);
+  reader.refresh(key);
+  await writer.record({
+    ...completed,
+    proposals: [{ ...p, state: "refused", changedAt: 4 }],
+  });
+  expect(fresh).toHaveBeenLastCalledWith([]);
+  await reader.record(manual);
+  expect(stale).toHaveBeenLastCalledWith([]);
+  expect(loadAccountReceipts(storage, key)).toEqual([]);
+  expect(JSON.parse(storage.getItem(key)!)).toEqual([
+    {
+      id: `${p.company.origin}::${p.id}::${p.revision}`,
+      changedAt: 4,
+      withdrawn: true,
+    },
+  ]);
+  await writer.record({ ...completed, proposals: [{ ...p, changedAt: 5 }] });
+  await reader.record({
+    ...completed,
+    proposals: [
+      {
+        ...p,
+        state: "expired",
+        changedAt: 6,
+        userSaid: { outcome: "not_done", at: 6 },
+      },
+    ],
+  });
+  writer.refresh(key);
+  expect(fresh).toHaveBeenLastCalledWith([]);
+});
+
+it("bounds correction markers independently of visible receipts", () => {
+  const storage = memoryStorage();
+  const p = completed.proposals[0]!;
+  const visible = recordAccountReceipts(storage, key, [], completed);
+  const proposals = Array.from({ length: 45 }, (_, i) => ({
+    ...p,
+    id: `refused-${i}`,
+    state: "refused" as const,
+    changedAt: i,
+  }));
+  expect(
+    recordAccountReceipts(storage, key, visible, { ...completed, proposals }),
+  ).toBe(visible);
+  const entries = JSON.parse(storage.getItem(key)!);
+  expect(entries).toHaveLength(41);
+  expect(
+    entries.slice(1).map((entry: { changedAt: number }) => entry.changedAt),
+  ).toEqual(Array.from({ length: 40 }, (_, i) => 44 - i));
+});
+
+it("lets success advance an earlier unknown outcome with the same server send time", () => {
+  const storage = memoryStorage();
+  const p = { ...completed.proposals[0]!, changedAt: 10 };
+  const unknown = {
+    ...completed,
+    proposals: [{ ...p, state: "uncertain" as const }],
+  };
+  expect(recordAccountReceipts(storage, key, [], unknown)).toEqual([]);
+  const receipts = recordAccountReceipts(storage, key, [], {
+    ...completed,
+    proposals: [p],
+  });
+  expect(receipts).toHaveLength(1);
+  expect(recordAccountReceipts(storage, key, receipts, unknown)).toBe(receipts);
+});
