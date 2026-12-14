@@ -179,6 +179,46 @@ describe("conversations (§8) in Iris", () => {
     ]);
     expect(run.operations?.op_refund).toMatchObject({ state: "proposed" });
   });
+  it("reports there are unread pages at the limit even if the Company is not working", async () => {
+    const run = newRun();
+    run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+    let page = 0;
+    const { t, request } = tools(run, () =>
+      read([said(`e${++page}`, { text: String(page) })], {
+        has_more: page < 5,
+      }),
+    );
+    await expect(t.company_agent_read!.execute({})).resolves.toMatchObject({
+      working: false,
+      has_more: true,
+      note: expect.stringContaining("company_agent_read"),
+      replies: [1, 2, 3, 4].map((n) => ({ text: String(n) })),
+    });
+    expect(run.conversation.cursor).toBe("e4");
+    const rest = await t.company_agent_read!.execute({});
+    expect(request.mock.calls.at(-1)?.[1]).toContain("cursor=e4");
+    expect(rest).toMatchObject({ working: false, replies: [{ text: "5" }] });
+    expect(rest).not.toHaveProperty("has_more");
+    expect(rest).not.toHaveProperty("note");
+  });
+
+  it("continues an oversized page at the last event it actually handled", async () => {
+    const run = newRun();
+    run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+    const messages = Array.from({ length: 101 }, (_, i) =>
+      said(`e${i + 1}`, { text: String(i + 1) }),
+    );
+    const { t, request } = tools(run, (url) =>
+      read(url.includes("cursor=e100") ? messages.slice(100) : messages),
+    );
+    const answer = await t.company_agent_read!.execute({});
+    expect(request.mock.calls.at(-1)?.[1]).toContain("cursor=e100");
+    expect(answer).toMatchObject({
+      replies: messages.map((_, i) => ({ text: String(i + 1) })),
+    });
+    expect(run.conversation.cursor).toBe("e101");
+  });
+
   it("reads again without resending when the wait response to a message has an expired cursor", async () => {
     const run = newRun();
     run.conversation = {
@@ -848,6 +888,115 @@ describe("conversations (§8) in Iris", () => {
       },
     };
 
+    it.each([
+      ["success", { text: "Refunded." }, { summary: "Refunded." }],
+      [
+        "decline",
+        declined,
+        { code: "approval_declined", declined: { reason: "Not performed." } },
+      ],
+      [
+        "new terms",
+        newTerms,
+        { code: "approval_required", operation: { revision: "2" } },
+      ],
+    ])(
+      "reconciles a %s consumed by an ordinary read without sending the approval again",
+      async (kind, message, result) => {
+        const run = newRun();
+        run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+        const { t } = tools(run, () =>
+          read([said("e1", { ...message, as_of_request: id })]),
+        );
+        await t.company_agent_read!.execute({});
+        expect(run.conversation.cursor).toBe("e1");
+        expect(run.operations).toBeUndefined();
+        const send = vi.fn();
+        // The reply survives the run's JSON round trip, not just this instance.
+        const reconciled = approveInConversation(
+          JSON.parse(JSON.stringify(run)),
+          op,
+          approval,
+          send,
+        );
+        if (kind === "success")
+          await expect(reconciled).resolves.toEqual(result);
+        else await expect(reconciled).rejects.toMatchObject(result);
+        expect(send).not.toHaveBeenCalled();
+      },
+    );
+
+    it("applies invitations and state before saving the approval page, including after a decline", async () => {
+      const run = newRun();
+      const invitation = {
+        id: "e12",
+        type: "user_requested",
+        reason: "Talk to us",
+      };
+      const request = vi.fn(async () =>
+        read([said("e11", { ...declined, as_of_request: id }), invitation], {
+          handoff: "pending",
+          responder: "human",
+        }),
+      );
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).rejects.toMatchObject({ code: "approval_declined" });
+      expect(run.conversation).toMatchObject({
+        cursor: "e12",
+        seen: ["e11", "e12"],
+        handoff: "pending",
+        responder: "human",
+        invitation: { event: "e12", reason: "Talk to us" },
+      });
+    });
+
+    it("leaves unrelated messages and authorization readable, without reopening a handled invitation", async () => {
+      const run = newRun();
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const page = read([
+        completed,
+        said("e12", { text: "Another reply", as_of_request: "req_other" }),
+        { id: "e13", type: "authorization", scope: "payments" },
+        { id: "e14", type: "user_requested" },
+      ]);
+      await expect(
+        approveInConversation(run, op, approval, async () => page),
+      ).resolves.toEqual({ summary: "Refunded USD 8.00." });
+      expect(run.conversation.cursor).toBe("e11");
+      expect(run.conversation.invitation?.event).toBe("e14");
+      delete run.conversation.invitation;
+      const { t, shown } = tools(run, () => page);
+      await expect(t.company_agent_read!.execute({})).resolves.toMatchObject({
+        replies: [{ text: "Another reply" }],
+      });
+      expect(takeNeed(run)).toEqual({ kind: "signin" });
+      expect(shown.some((entry) => entry.invitation)).toBe(false);
+      expect(run.conversation.cursor).toBe("e14");
+    });
+
+    it("does not settle from a different account or a human's attribution", async () => {
+      const run = newRun();
+      run.companyAccount = "original";
+      run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
+      const { t } = tools(run, () => read([completed]));
+      await t.company_agent_read!.execute({});
+      run.companyAccount = "different";
+      const request = vi.fn(async () =>
+        read([
+          said("e12", {
+            ...completed.message,
+            author: { type: "human" },
+          }),
+        ]),
+      );
+      await expect(
+        approveInConversation(run, op, approval, request),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(request).toHaveBeenCalledOnce();
+      expect(run.conversation.cursor).toBe("e11");
+    });
+
     it("uses the attributed result instead of an old error before the echo or an unattributed follow-up", async () => {
       const run = newRun();
       const followup = said("e12", { text: "Anything else?" });
@@ -857,8 +1006,7 @@ describe("conversations (§8) in Iris", () => {
         ),
       ).resolves.toEqual({ summary: "Refunded USD 8.00." });
       expect(run.conversation).toMatchObject({
-        cursor: "e13",
-        seen: ["e8", "e10", "e11", "e12", "e13"],
+        seen: ["e10", "e11"],
       });
     });
 
@@ -925,6 +1073,17 @@ describe("conversations (§8) in Iris", () => {
       ).rejects.toMatchObject({ status: 503, code: undefined });
     });
 
+    it("does not treat a legacy message after another request's echo as an approval outcome", async () => {
+      const run = newRun();
+      const otherEcho = said("e11", { id: "req_other", role: "user" });
+      await expect(
+        approveInConversation(run, op, approval, async () =>
+          read([echo, otherEcho, said("e12", { text: "Done." })]),
+        ),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(run.conversation?.cursor).toBeUndefined();
+    });
+
     it.each(["POST", "page", "poll"] as const)(
       "rejects a reply in the wrong conversation on %s and restores the approval thread's position",
       async (wrongRead) => {
@@ -988,8 +1147,9 @@ describe("conversations (§8) in Iris", () => {
       approveInConversation(run, op, approval, request),
     ).resolves.toEqual({ summary: "Refunded USD 8.00." });
     expect(request).toHaveBeenCalledTimes(2);
-    expect(run.conversation.cursor).toBe("e9");
-    expect(run.conversation.seen).toContain("e8");
+    // Ordinary readers still have to deliver the earlier reply.
+    expect(run.conversation.cursor).toBe("e7");
+    expect(run.conversation.seen).not.toContain("e8");
     expect(run.conversation.seen).toContain("e9");
   });
 
@@ -1152,8 +1312,8 @@ describe("conversations (§8) in Iris", () => {
     await expect(
       approveInConversation(pageFailRun, op, approval, pageFailRequest),
     ).resolves.toEqual({ summary: "Refunded USD 8.00." });
-    expect(pageFailRun.conversation.cursor).toBe("e9");
-    expect(pageFailRun.conversation.seen).toEqual(["e7", "e8", "e9"]);
+    expect(pageFailRun.conversation.cursor).toBe("e7");
+    expect(pageFailRun.conversation.seen).toEqual(["e7", "e9"]);
 
     // 2. Stays working with an unattributed reply -> restores cursor/seen, retry reads it again and succeeds.
     const retryWorkingRun = newRun();
@@ -1438,6 +1598,54 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     expect(run.operations?.op_refund).not.toHaveProperty("direct");
   });
 
+  it("retains an approval outcome read on Direct Conversation close without exposing it to the parent", async () => {
+    const directReply = said("e1", {
+      as_of_request: approvalRequestId(approval),
+      text: "Direct reply",
+    });
+    const { run, s, shown } = session(() =>
+      read([directReply], {
+        conversation_id: "cnv_d",
+        closed: true,
+      }),
+    );
+    run.conversation = {
+      endpoint,
+      id: "cnv_1",
+      cursor: "e0",
+      seen: [],
+      direct: { id: "cnv_d", cursor: "e0", seen: [] },
+    };
+    await s.direct("close");
+    expect(shown).toMatchObject([{ direct: true, text: "Direct reply" }]);
+    expect(run.conversation).toMatchObject({
+      cursor: "e0",
+      direct: { closed: true, cursor: "e1" },
+    });
+    const op: Operation = {
+      ...operation,
+      state: "uncertain",
+      request: { conversation: { endpoint, id: "cnv_d" } },
+    };
+    const request = vi.fn(async () => read([]));
+    await expect(
+      approveInConversation(run, op, approval, request),
+    ).resolves.toEqual({ summary: "Direct reply" });
+    expect(request).not.toHaveBeenCalled();
+    await expect(
+      approveInConversation(
+        run,
+        {
+          ...op,
+          request: { conversation: { endpoint, id: "cnv_1" } },
+        },
+        approval,
+        request,
+      ),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it("approves an operation from the Direct Conversation, ignoring the earlier proposal in the read", async () => {
     const run = newRun();
     run.conversation = {
@@ -1475,7 +1683,8 @@ describe("Direct Conversations (§8.10) in Iris", () => {
     await expect(
       approveInConversation(run, op, approval, request),
     ).resolves.toEqual({ summary: "Refunded USD 37.00." });
-    expect(run.conversation.direct?.cursor).toBe("evt_d4");
+    expect(run.conversation.direct?.cursor).toBeUndefined();
+    expect(run.conversation.direct?.seen).toEqual(["evt_d4"]);
     // The parent's read position is untouched.
     expect(run.conversation.cursor).toBe("evt_9");
   });
