@@ -20,7 +20,7 @@ import { operationsNote, operationTermsTool } from "./operation-note";
 import { noteOperationAccounts, recordOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
 import { outcomeTool } from "./outcome-tool";
-import { planLostLockMerge } from "./run-operation-merge";
+import { planOperationMerge } from "./run-operation-merge";
 import { RUN_LIMITS } from "./run-size";
 import {
   configureBackend,
@@ -392,7 +392,8 @@ describe("accountAction persistence failure handling", () => {
 
       if (scenario === "switched") {
         recordTurn(run, b, "Check my account", details);
-        const stale = structuredClone(run);
+        const baseline = structuredClone(run);
+        const stale = structuredClone(baseline);
         keepEarlierSignIn(run, b);
         b.companyAccount = "account_B_new";
         b.accountToken = "refresh_B_new";
@@ -416,7 +417,7 @@ describe("accountAction persistence failure handling", () => {
             delete latest.connections[0]!.operations;
             delete latest.connections[0]!.operationAccounts;
           }
-          const merged = planLostLockMerge(latest, stale);
+          const merged = planOperationMerge(latest, stale, baseline);
           expect(merged.kind).toBe("ready");
           if (merged.kind !== "ready") throw new Error(merged.kind);
           const mergedA = merged.run.connections[0]!;

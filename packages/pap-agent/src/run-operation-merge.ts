@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { connectionAt, originOf } from "./connections";
 import {
   accountWordsWithheld,
@@ -5,85 +6,119 @@ import {
   mergeRetiredActions,
   retiredAction,
 } from "./operation-store";
-import { readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS } from "./run-size";
-import type { Operation, Run } from "./runtime";
+import type { Connection, Operation, Run } from "./runtime";
 
 type OperationMergePolicy = "all" | "uncertain-only";
-type LostLockMerge =
-  { kind: "ready"; run: Run } | { kind: "unreadable" } | { kind: "too_large" };
+type OperationMerge =
+  { kind: "ready" | "unchanged"; run: Run } | { kind: "too_large" };
 
-/** Start each attempt from the newer record; never carry over the stale lock. */
-export function planLostLockMerge(stored: unknown, stale: Run): LostLockMerge {
+/** Merge only changes since the incoming request acquired its lock. */
+export function planOperationMerge(
+  target: Run,
+  incoming: Run,
+  baseline: Run,
+): OperationMerge {
   // Even when ordinary proposals don't fit, preserve unknown approvals (§7).
   for (const policy of ["all", "uncertain-only"] as const) {
-    const run = readRun(structuredClone(stored));
-    if (!run) return { kind: "unreadable" };
-    mergeOperations(run, stale, policy);
-    run.calls = Math.max(run.calls, stale.calls);
-    if (bytesOf(run) <= RUN_LIMITS.bytes) return { kind: "ready", run };
+    const run = structuredClone(target);
+    mergeOperations(run, incoming, baseline, policy);
+    run.calls = Math.max(run.calls, incoming.calls);
+    if (bytesOf(run) <= RUN_LIMITS.bytes)
+      return isDeepStrictEqual(run, target)
+        ? { kind: "unchanged", run: target }
+        : { kind: "ready", run };
   }
   return { kind: "too_large" };
 }
 
-/**
- * Merges this request's operations into the newer copy of its run, each
- * into its own Company's connection, one operation ID at a time, keeping
- * the copy `keepsMine` says. `uncertain-only` merges only this request's
- * approvals whose outcome isn't known, for a run too large with the rest.
- * The Companies whose accounts could be in an operation are those either
- * copy lists: a proposal keeps what it was first asked for under its ID
- * (`operation-store.ts`).
- */
-function mergeOperations(latest: Run, run: Run, policy: OperationMergePolicy) {
+/** Token rotation alone does not change the account or its consent. */
+function sameConsent(
+  earlier: Connection | undefined,
+  current: Connection | undefined,
+) {
+  return (
+    !!earlier &&
+    !!current &&
+    earlier.companyAccount === current.companyAccount &&
+    !!earlier.accountToken === !!current.accountToken &&
+    (!!earlier.companyAccount ||
+      earlier.accountToken === current.accountToken) &&
+    !earlier.accountUnavailable &&
+    !current.accountUnavailable &&
+    earlier.consentVersion === current.consentVersion
+  );
+}
+
+function mergeOperations(
+  latest: Run,
+  incoming: Run,
+  baseline: Run,
+  policy: OperationMergePolicy,
+) {
   for (const theirs of latest.connections) {
-    const mine = run.connections.find((c) => originOf(c) === originOf(theirs));
+    const origin = originOf(theirs);
+    const mine = connectionAt(incoming, origin);
     if (!mine) continue;
-    mergeRetiredActions(theirs, mine);
-    if (!mine.operations) continue;
-    const operations = { ...theirs.operations };
-    for (const [id, op] of Object.entries(operations)) {
-      if (op.state === "proposed" && retiredAction(theirs, id))
-        delete operations[id];
+    const base = connectionAt(baseline, origin);
+    const retired = mine.retiredActions?.filter(
+      (id) => !base?.retiredActions?.includes(id),
+    );
+    if (retired?.length)
+      mergeRetiredActions(theirs, { retiredActions: retired });
+    const removed: string[] = [];
+    for (const [id, op] of Object.entries(theirs.operations ?? {})) {
+      if (op.state !== "proposed" || !retiredAction(theirs, id)) continue;
+      delete theirs.operations![id];
+      removed.push(id);
     }
-    const taken: string[] = [];
-    for (const [id, op] of Object.entries(mine.operations)) {
+    for (const [id, op] of Object.entries(mine.operations ?? {})) {
       if (policy === "uncertain-only" && op.state !== "uncertain") continue;
-      if (op.state === "proposed" && retiredAction(theirs, id)) continue;
-      const other = operations[id];
+      const listed = operationAccounts(mine, id);
+      if (
+        isDeepStrictEqual(op, base?.operations?.[id]) &&
+        isDeepStrictEqual(listed, operationAccounts(base ?? {}, id))
+      )
+        continue;
+      const other = theirs.operations?.[id];
+      const consentChanged = !sameConsent(mine, theirs);
+      const foreignConsentChanged = listed.some((account) => {
+        if (account === origin) return false;
+        const earlier = connectionAt(incoming, account);
+        const current = connectionAt(latest, account);
+        return (
+          !earlier?.accountToken ||
+          !earlier.companyAccount ||
+          !sameConsent(earlier, current)
+        );
+      });
+      // An ordinary proposal has not sent approval and must not cross an
+      // account reset, even if the resetting copy never saw its ID to retire it.
+      if (
+        (progress(op) === 0 && (consentChanged || foreignConsentChanged)) ||
+        (op.state === "proposed" && retiredAction(theirs, id))
+      )
+        continue;
       const take = !other || keepsMine(op, other);
       const winner = take ? op : other;
-      // A newer reset can have seen an uncertain copy (or no operation at
-      // all). Taking a stale result must not restore its disclosure rights.
+      // Preserve reconciliation, not permission to disclose old account words.
       const withheld =
         accountWordsWithheld(op) ||
         (other && accountWordsWithheld(other)) ||
-        (take &&
-          operationAccounts(mine, id).some((origin) => {
-            if (origin === originOf(mine)) return false;
-            const earlier = connectionAt(run, origin);
-            const current = connectionAt(latest, origin);
-            return (
-              !earlier?.companyAccount ||
-              !earlier.accountToken ||
-              earlier.accountUnavailable ||
-              !current?.accountToken ||
-              current.accountUnavailable ||
-              earlier.companyAccount !== current.companyAccount ||
-              (!other && earlier.consentVersion !== current.consentVersion)
-            );
-          }));
-      operations[id] = withheld
+        (take && (consentChanged || foreignConsentChanged));
+      (theirs.operations ??= {})[id] = withheld
         ? { ...winner, accountWords: "withheld" }
         : winner;
-      if (take) taken.push(id);
+      if (listed.length) {
+        const accounts = (theirs.operationAccounts ??= {});
+        accounts[id] = [
+          ...new Set([...operationAccounts(theirs, id), ...listed]),
+        ];
+      }
     }
-    theirs.operations = operations;
-    const accounts = { ...theirs.operationAccounts };
-    for (const [id, listed] of Object.entries(mine.operationAccounts ?? {}))
-      if (policy === "all" || taken.includes(id))
-        accounts[id] = [...new Set([...(accounts[id] ?? []), ...listed])];
-    if (Object.keys(accounts).length) theirs.operationAccounts = accounts;
+    for (const id of removed)
+      if (!theirs.operations?.[id] && theirs.operationAccounts)
+        delete theirs.operationAccounts[id];
   }
 }
 

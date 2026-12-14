@@ -19,7 +19,7 @@ import {
   originOf,
 } from "./connections";
 import { memoryBackend, storage as backend, type Backend } from "./run-backend";
-import { planLostLockMerge } from "./run-operation-merge";
+import { planOperationMerge } from "./run-operation-merge";
 import { DEMO_KEY, kept, readRun } from "./run-record";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
 import { activeAgentRuntime } from "./runtime-snapshot";
@@ -93,7 +93,8 @@ const RUN_MS = 1800000,
   /** An ended conversation stays readable this long, counted from its start. */
   KEEP_MS = 7 * 86400000,
   MAX_CONVERSATIONS = 20;
-export type Held = { id: string; run: Run; version: number };
+type StoredRun = { id: string; run: Run; version: number };
+export type Held = StoredRun & { lockId: string; baseline: Run };
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
 const locked = (run: Run, now = Date.now()) =>
@@ -159,7 +160,7 @@ function ended(run: Run, now = Date.now()): Run {
 async function sweep(visitor: string) {
   const b = backend(),
     now = Date.now();
-  const all: Held[] = [];
+  const all: StoredRun[] = [];
   for (const [key, listed] of await b.list(visitor, "run:")) {
     let entry = listed;
     let run = readRun(entry.value);
@@ -194,7 +195,7 @@ async function sweep(visitor: string) {
 }
 
 /** Drop the oldest idle archives first, leaving `room` for reserved starts. */
-async function trimArchived(visitor: string, all: Held[], room = 0) {
+async function trimArchived(visitor: string, all: StoredRun[], room = 0) {
   const b = backend(),
     now = Date.now();
   const oldest = all
@@ -318,24 +319,30 @@ export async function endedConversation(
  */
 export async function resetDemo(visitor: string) {
   const b = backend();
+  const epoch = randomId();
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await b.get(visitor, DEMO_KEY);
-    if (
-      await b.put(
-        visitor,
-        DEMO_KEY,
-        { epoch: randomId() },
-        current?.version ?? null,
-      )
-    )
+    if (await b.put(visitor, DEMO_KEY, { epoch }, current?.version ?? null))
       break;
   }
   for (const { id, run, version } of await sweep(visitor)) {
-    // Unlike eviction, an explicit reset invalidates in-flight turns too.
-    // A late save must report a conflict, not reopen the previous session.
-    if (run.archived) continue;
-    if (untouched(run)) await b.remove(visitor, `run:${id}`, version);
-    else await b.put(visitor, `run:${id}`, ended(run), version);
+    if (run.archived || run.epoch === epoch) continue;
+    const key = `run:${id}`;
+    let current = run;
+    let expected = version;
+    // Explicit reset ends even an in-flight turn. Re-read if a save or an
+    // operation merge won the CAS, instead of leaving the old session open.
+    for (;;) {
+      const reset = untouched(current)
+        ? await b.remove(visitor, key, expected)
+        : await b.put(visitor, key, ended(current), expected);
+      if (reset) break;
+      const entry = await b.get(visitor, key);
+      const next = readRun(entry?.value);
+      if (!entry || !next || next.archived || next.epoch !== run.epoch) break;
+      current = next;
+      expected = entry.version;
+    }
   }
 }
 
@@ -347,92 +354,103 @@ export async function acquireRun(
   const held = await loadRun(visitor, id);
   if (!held) return undefined;
   if (held.run.busy && (held.run.busyUntil ?? 0) > Date.now()) return "busy";
-  // The request's own copy (`Backend`), locked as it is stored.
-  const run = Object.assign(held.run, {
-    busy: true,
-    busyUntil: Date.now() + BUSY_MS,
-  });
-  if (!(await backend().put(visitor, `run:${held.id}`, run, held.version)))
-    return "busy";
-  return { id: held.id, run, version: held.version + 1 };
+  return (await lockRun(visitor, held)) ?? "busy";
 }
 
-/**
- * Unlocks the conversation as it was last stored, after a save that
- * didn't happen: the next request isn't told to wait for the two minutes
- * a crashed lock takes.
- */
+async function lockRun(
+  visitor: string,
+  held: StoredRun,
+): Promise<Held | undefined> {
+  const lockId = randomId();
+  const run = Object.assign(structuredClone(held.run), {
+    busy: true,
+    busyUntil: Date.now() + BUSY_MS,
+    lockId,
+  });
+  if (await backend().put(visitor, `run:${held.id}`, run, held.version))
+    return {
+      id: held.id,
+      run,
+      version: held.version + 1,
+      lockId,
+      baseline: held.run,
+    };
+}
+
+function unlockRun(run: Run): Run {
+  run.busy = false;
+  delete run.busyUntil;
+  delete run.lockId;
+  return run;
+}
+
+/** Unlock only this holder's record, keeping any merged operations. */
 async function unlockStored(visitor: string, held: Held) {
   try {
     const b = backend();
-    const current = await b.get(visitor, `run:${held.id}`);
-    const stored = readRun(current?.value);
-    if (!current || !stored?.busy || current.version !== held.version) return;
-    const { busyUntil, ...rest } = stored;
-    void busyUntil;
-    await b.put(
-      visitor,
-      `run:${held.id}`,
-      { ...rest, busy: false },
-      current.version,
-    );
+    const key = `run:${held.id}`;
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
+      const current = await b.get(visitor, key);
+      const stored = readRun(current?.value);
+      if (!current || !stored?.busy || stored.lockId !== held.lockId) return;
+      if (await b.put(visitor, key, unlockRun(stored), current.version)) return;
+    }
   } catch {
     // The lock then lapses by itself (`BUSY_MS`).
   }
 }
 
 /**
- * Saves and unlocks. If the lock was lost (the request outlived BUSY_MS and
- * another request took the run), the newer copy wins, but this request's
- * operations are merged into it, each into its own Company's connection,
- * so a proposal the Company holds still gets its approval card and an
- * approval sent with an unknown outcome is never forgotten (`planLostLockMerge`).
- * Returns false when the lock was lost.
- *
- * A run too large to store (`RUN_LIMITS`), or one the store refuses, is
- * not saved: this throws `RunNotSaved`, so the request can say so, and the
- * conversation is left unlocked as it was last stored.
+ * Saves and unlocks if this request still holds the lock. Operation merges
+ * bump the record's CAS version, but do not take the lock; fold their delta
+ * into the holder's save. A stale request can only reconcile operations and
+ * returns false, regardless of whether there was anything to reconcile.
  */
 export async function releaseRun(visitor: string, held: Held) {
-  const run = held.run;
-  run.busy = false;
-  delete run.busyUntil;
+  const run = unlockRun(held.run);
   const b = backend();
-  let stored: boolean;
-  try {
-    if (bytesOf(run) > RUN_LIMITS.bytes) throw new RunNotSaved("too_large");
-    stored = await b.put(visitor, `run:${held.id}`, run, held.version);
-  } catch (error) {
-    console.error(
-      "run_not_saved",
-      held.id.slice(0, 6),
-      error instanceof RunNotSaved ? error.reason : "failed",
-    );
-    await unlockStored(visitor, held);
-    throw error instanceof RunNotSaved ? error : new RunNotSaved("failed");
-  }
-  if (stored) return true;
-  console.error("run_lock_lost", held.id.slice(0, 6));
-  // Another save can come between the read and the write: read and merge
-  // again, a few times, then say so. The newer copy then stays as it is.
+  const key = `run:${held.id}`;
+  let ownsLock = true;
   let reason: "conflict" | "too_large" | "failed" = "conflict";
   for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
     try {
-      const current = await b.get(visitor, `run:${held.id}`);
-      if (!current) return false;
-      const merge = planLostLockMerge(current.value, run);
-      if (merge.kind === "unreadable") return false;
-      if (merge.kind === "too_large") {
-        reason = merge.kind;
+      const current = await b.get(visitor, key);
+      const stored = readRun(current?.value);
+      if (!current || !stored || stored.archived) return false;
+      const owns = !!stored.busy && stored.lockId === held.lockId;
+      if (ownsLock && !owns)
+        console.error("run_lock_lost", held.id.slice(0, 6));
+      ownsLock = owns;
+      const merge =
+        owns && current.version === held.version
+          ? undefined
+          : owns
+            ? planOperationMerge(run, stored, held.baseline)
+            : planOperationMerge(stored, run, held.baseline);
+      if (
+        merge?.kind === "too_large" ||
+        (!merge && bytesOf(run) > RUN_LIMITS.bytes)
+      ) {
+        if (owns) throw new RunNotSaved("too_large");
+        reason = "too_large";
         break;
       }
-      if (await b.put(visitor, `run:${held.id}`, merge.run, current.version))
-        return false;
-    } catch {
+      if (!owns && merge?.kind === "unchanged") return false;
+      if (await b.put(visitor, key, merge?.run ?? run, current.version))
+        return owns;
+    } catch (error) {
+      if (ownsLock) {
+        const failure =
+          error instanceof RunNotSaved ? error : new RunNotSaved("failed");
+        console.error("run_not_saved", held.id.slice(0, 6), failure.reason);
+        await unlockStored(visitor, held);
+        throw failure;
+      }
       reason = "failed";
       break;
     }
   }
+  if (ownsLock) await unlockStored(visitor, held);
   console.error("run_lock_not_merged", held.id.slice(0, 6), reason);
   return false;
 }
@@ -471,7 +489,8 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
  * another request has changed since is left as it is.
  */
 export async function discardRun(visitor: string, held: Held) {
-  await backend().remove(visitor, `run:${held.id}`, held.version);
+  if (!(await backend().remove(visitor, `run:${held.id}`, held.version)))
+    await unlockStored(visitor, held);
 }
 
 /** A new conversation's run, stored locked under `id`. */
@@ -484,7 +503,9 @@ async function storeNewRun(
   const epoch = (
     (await b.get(visitor, DEMO_KEY))?.value as { epoch?: string } | undefined
   )?.epoch;
+  const lockId = randomId();
   const run: Run = {
+    lockId,
     protocol: "1.0",
     expires: Date.now() + RUN_MS,
     calls: 0,
@@ -501,7 +522,7 @@ async function storeNewRun(
   };
   if (!(await b.put(visitor, `run:${id}`, run, null)))
     throw new Error("Run conflict");
-  return { id, run, version: 1 };
+  return { id, run, version: 1, lockId, baseline: structuredClone(run) };
 }
 
 /**
@@ -699,9 +720,7 @@ export async function moveConversations(from: string, to: string) {
         skipped++;
         continue;
       }
-      const { busyUntil, ...rest } = held.run;
-      void busyUntil;
-      const run = { ...rest, busy: false };
+      const run = unlockRun(held.run);
       if (await b.put(to, `run:${id}`, run, null)) {
         if (await b.remove(from, `run:${id}`, held.version)) {
           moved++;
@@ -710,6 +729,7 @@ export async function moveConversations(from: string, to: string) {
           // The source lock lapsed during the copy. Take back only the
           // destination as we wrote it, not one it has started using.
           if (!(await b.remove(to, `run:${id}`, 1))) total++;
+          await unlockStored(from, held);
           skipped++;
         }
       } else {
@@ -727,10 +747,7 @@ async function acquireStored(visitor: string, id: string) {
   const entry = await backend().get(visitor, `run:${id}`);
   const run = readRun(entry?.value);
   if (!entry || !run || locked(run)) return undefined;
-  const next = { ...run, busy: true, busyUntil: Date.now() + BUSY_MS };
-  if (!(await backend().put(visitor, `run:${id}`, next, entry.version)))
-    return undefined;
-  return { id, run: next, version: entry.version + 1 } satisfies Held;
+  return lockRun(visitor, { id, run, version: entry.version });
 }
 
 // ---- Rate limits -----------------------------------------------------------

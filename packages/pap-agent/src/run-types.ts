@@ -347,6 +347,8 @@ export type Run = {
   visitor?: string;
   /** While `busy`, the lock lapses after this time (a crashed request). */
   busyUntil?: number;
+  /** One holder's identity, unchanged by lost-lock operation merges. */
+  lockId?: string;
   expires: number;
   /**
    * How many turns the conversation has had with Iris, whichever Company
