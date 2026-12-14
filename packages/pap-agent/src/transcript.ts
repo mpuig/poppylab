@@ -462,15 +462,7 @@ const shownEntries = (
 ) =>
   forPage<TranscriptEntry>(
     run,
-    entries.map((entry) =>
-      withoutTurnTag(
-        goesOn(run, entry, now)
-          ? entry
-          : entry.goOn
-            ? noLongerAsked(run, entry)
-            : withoutChoices(entry),
-      ),
-    ),
+    entries.map((entry) => withoutTurnTag(shownContinuation(run, entry, now))),
   ).map(({ using, kind, again, ...entry }) => {
     void kind;
     void again;
@@ -497,15 +489,16 @@ export const shownTranscript = (
   now = Date.now(),
 ) => shownEntries(run, transcriptOf(run), now);
 
-/**
- * Whether a question to go on can still be answered with its button: the
- * request still waits at its Company, and hasn't run out. One already
- * answered has no button, and stays as it was asked.
- */
-function goesOn(
+/** Keep historical question text, but never expose an unanswerable Continue. */
+function shownContinuation(
   run: Pick<
     Run,
-    "connections" | "history" | "transcript" | "taskMemory" | "asking"
+    | "connections"
+    | "history"
+    | "transcript"
+    | "taskMemory"
+    | "asking"
+    | "language"
   >,
   entry: TranscriptEntry,
   now: number,
@@ -513,13 +506,20 @@ function goesOn(
   const answer = entry.choices?.find(
     ({ answer }) => "resume" in answer,
   )?.answer;
-  if (!answer || !("resume" in answer)) return true;
+  if (!answer || !("resume" in answer)) {
+    if (!entry.goOn) return entry;
+    const historical = { ...entry };
+    delete historical.goOn;
+    return historical;
+  }
   const waiting = currentResume(run, run.asking, now);
-  return (
-    !!waiting &&
+  if (
+    waiting &&
     matchesResumeAnswer(run.asking, answer) &&
     (!entry.goOn || waiting.until === entry.goOn.until)
-  );
+  )
+    return entry;
+  return entry.goOn ? noLongerAsked(run, entry) : withoutChoices(entry);
 }
 
 /** A question to go on that a newer one replaced: no words, no buttons. */

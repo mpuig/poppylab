@@ -3,7 +3,7 @@ import { answerQuestion } from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
 import { askToResume, keepRequest } from "./chat-questions";
 import { matchesResumeAnswer, currentResume } from "./chat-resume";
-import { rememberedTasks, recordRoutedTaskGroup } from "./task-memory";
+import { rememberedTasks, beginRoutedTask } from "./task-memory";
 import { chooseCompany } from "./chat-companies";
 import * as several from "./chat-several";
 import { recordCompanyTurn, type HeldTurn } from "./chat-turn";
@@ -936,7 +936,7 @@ describe("login continuation routing", () => {
         turn: companies,
       });
     else
-      recordRoutedTaskGroup(
+      beginRoutedTask(
         run,
         asked,
         companies.map((c) => c.url),
