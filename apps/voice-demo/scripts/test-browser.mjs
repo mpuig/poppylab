@@ -239,6 +239,36 @@ const scenarios = {
     assert(!s.body.includes("Foreign transcript"));
     assert(s.buttons.includes("Pause voice"));
   },
+  async "malformed-delta"() {
+    await open("malformed-delta");
+    await wait((s) => s.body.includes("Original transcript"), "Opening state");
+    await evaluate("fixture.malformedDelta()");
+    const s = await wait(
+      (s) => s.body.includes("Recovered transcript"),
+      "Reconnected with a fresh state after a malformed delta",
+      180,
+    );
+    assert.equal(s.streamOpens, 2);
+    assert(!s.body.includes("Must not display"));
+    assert(s.buttons.includes("Pause voice"));
+    assert.equal(s.microphoneStarts, 1);
+  },
+  async archived() {
+    await open("archived");
+    await wait((s) => s.body.includes("Previous thread"), "Pending inbox");
+    await evaluate(
+      "document.querySelector('.inbox-text').closest('button').click()",
+    );
+    const s = await wait(
+      (s) =>
+        s.body.includes("Archived transcript") &&
+        !s.buttons.includes("Cancel voice startup"),
+      "Archived snapshot shown without restarting voice",
+    );
+    assert.equal(s.stopped, 1);
+    assert.equal(s.microphoneStarts, 1);
+    assert(!s.buttons.includes("Pause voice"));
+  },
   async gone() {
     await open("gone");
     await evaluate("fixture.removeConversation()");

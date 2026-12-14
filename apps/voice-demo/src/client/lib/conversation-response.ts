@@ -1,6 +1,7 @@
 import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
 import type {
   Account,
+  AgentEvent,
   ConversationState,
   OfferedCompany,
   PendingItem,
@@ -17,6 +18,9 @@ const nonempty = (value: unknown) =>
   typeof value === "string" && value.trim().length > 0;
 const boolean = (value: unknown) => typeof value === "boolean";
 const finite = (value: unknown) => Number.isFinite(value);
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
 const optional = (value: unknown, valid: (value: unknown) => boolean) =>
   value === undefined || valid(value);
 const list = (value: unknown, valid: (value: unknown) => boolean) =>
@@ -40,7 +44,7 @@ function company(value: unknown): boolean {
     new URL(value.url).origin === value.origin &&
     boolean(value.signedIn) &&
     boolean(value.signingIn) &&
-    finite(value.consentVersion) &&
+    nonnegativeInteger(value.consentVersion) &&
     boolean(value.accessLost) &&
     optional(value.scopes, string) &&
     record(value.direct) &&
@@ -60,16 +64,24 @@ function proposalRef(value: unknown): boolean {
 
 function answer(value: unknown): boolean {
   if (!record(value)) return false;
+  const exact = (...keys: string[]) =>
+    Object.keys(value).every((key) => keys.includes(key));
   if ("message" in value)
-    return string(value.message) && optional(value.company, nonempty);
+    return (
+      exact("message", "company") &&
+      string(value.message) &&
+      optional(value.company, nonempty)
+    );
   if ("swap" in value)
     return (
+      exact("swap") &&
       record(value.swap) &&
       nonempty(value.swap.connect) &&
       optional(value.swap.remove, nonempty)
     );
   if ("signin" in value)
     return (
+      exact("signin") &&
       record(value.signin) &&
       nonempty(value.signin.company) &&
       access(value.signin.access) &&
@@ -77,16 +89,48 @@ function answer(value: unknown): boolean {
     );
   if ("invitation" in value)
     return (
+      exact("invitation") &&
       record(value.invitation) &&
       nonempty(value.invitation.company) &&
       boolean(value.invitation.accept)
     );
   if ("resume" in value)
-    return nonempty(value.resume) && optional(value.resumeId, nonempty);
+    return (
+      exact("resume", "resumeId") &&
+      nonempty(value.resume) &&
+      optional(value.resumeId, nonempty)
+    );
   return (
-    ["company", "connect", "signout"].some((key) => nonempty(value[key])) ||
-    ["together", "keep", "remove"].some((key) => list(value[key], nonempty)) ||
-    ["approve", "decline", "wait"].some((key) => proposalRef(value[key]))
+    ["company", "connect", "signout"].some(
+      (key) => exact(key) && nonempty(value[key]),
+    ) ||
+    ["together", "keep", "remove"].some(
+      (key) => exact(key) && list(value[key], nonempty),
+    ) ||
+    ["approve", "decline", "wait"].some(
+      (key) => exact(key) && proposalRef(value[key]),
+    )
+  );
+}
+
+function traceStep(value: unknown): boolean {
+  return (
+    record(value) &&
+    string(value.id) &&
+    string(value.tool) &&
+    string(value.label) &&
+    (value.status === "running" ||
+      value.status === "done" ||
+      value.status === "error") &&
+    optional(value.durationMs, finite) &&
+    optional(value.nestedSteps, (steps) => list(steps, string)) &&
+    optional(value.sources, (sources) =>
+      list(
+        sources,
+        (source) =>
+          record(source) && string(source.title) && isWebUrl(source.url),
+      ),
+    )
   );
 }
 
@@ -97,6 +141,11 @@ function message(value: unknown): boolean {
       value.from === "agent" ||
       value.from === "company") &&
     string(value.text) &&
+    optional(value.id, string) &&
+    optional(value.author, string) &&
+    optional(value.direct, boolean) &&
+    optional(value.data, string) &&
+    optional(value.trace, (trace) => list(trace, traceStep)) &&
     optional(value.spoken, string) &&
     optional(value.company, companyRef) &&
     optional(value.using, (using) => list(using, companyRef)) &&
@@ -113,7 +162,24 @@ function message(value: unknown): boolean {
     optional(value.goOn, answer) &&
     optional(value.links, (links) => list(links, string)) &&
     optional(value.steps, (steps) =>
-      list(steps, (step) => record(step) && string(step.text)),
+      list(
+        steps,
+        (step) =>
+          record(step) &&
+          string(step.text) &&
+          (step.how === "API" ||
+            step.how === "Company's agent" ||
+            step.how === "sign-in" ||
+            step.how === "setup") &&
+          (step.access === null ||
+            step.access === "view" ||
+            step.access === "view and change") &&
+          (step.state === "done" ||
+            step.state === "failed" ||
+            step.state === "waiting") &&
+          optional(step.company, string) &&
+          optional(step.args, string),
+      ),
     ) &&
     optional(value.proposals, (refs) => list(refs, proposalRef))
   );
@@ -166,11 +232,65 @@ export function isConversationState(
     nonempty(value.id) &&
     (id === undefined || value.id === id) &&
     boolean(value.active) &&
+    optional(value.keptUntil, finite) &&
+    optional(
+      value.summary,
+      (summary) =>
+        record(summary) &&
+        string(summary.text) &&
+        nonnegativeInteger(summary.through) &&
+        finite(summary.at),
+    ) &&
     list(value.companies, company) &&
     list(value.removed, companyRef) &&
     list(value.messages, message) &&
     list(value.proposals, isProposal)
   );
+}
+
+export function isConversationEvent(
+  value: unknown,
+  id: string,
+  messageCount: number | undefined,
+): value is AgentEvent {
+  if (!record(value)) return false;
+  // An auth terminal is independent of the conversation reduction base.
+  if (value.type === "session.ended")
+    return value.code === "session_revoked" || value.code === "invalid_token";
+  if (value.type === "state") return isConversationState(value.state, id);
+  if (messageCount === undefined) return false;
+  switch (value.type) {
+    case "messages.replaced":
+      return isConversationState(value.state, id);
+    case "message":
+      return message(value.message);
+    case "messages.changed":
+      return (
+        nonnegativeInteger(value.start) &&
+        nonnegativeInteger(value.deleteCount) &&
+        value.start <= messageCount &&
+        value.deleteCount <= messageCount - value.start &&
+        list(value.messages, message)
+      );
+    case "signin.completed":
+    case "signin.failed":
+    case "access.lost":
+    case "signout":
+    case "company.removed":
+      return companyRef(value.company);
+    case "company.added":
+    case "company.updated":
+      return company(value.company);
+    case "proposal.created":
+    case "proposal.updated":
+    case "proposal.expired":
+    case "proposal.replaced":
+      return isProposal(value.proposal);
+    case "conversation.ended":
+      return optional(value.keptUntil, finite);
+    default:
+      return false;
+  }
 }
 
 const access = (value: unknown) => value === "read" || value === "write";

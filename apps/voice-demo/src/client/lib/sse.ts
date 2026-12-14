@@ -1,5 +1,5 @@
 export type SseFrame = {
-  event: string;
+  event?: string;
   data: string;
 };
 
@@ -7,31 +7,32 @@ export type SseFrame = {
  * Parses a `text/event-stream` `ReadableStream<Uint8Array>` into discrete SSE
  * frames. Works with `fetch()` responses so callers can send `Authorization`
  * headers (which native `EventSource` does not support). Return `false` from
- * `onFrame` to stop reading and cancel the stream.
+ * `onFrame` to stop reading and cancel the stream. Comments are not frames.
  */
 export async function parseSseStream(
   body: ReadableStream<Uint8Array>,
   onFrame: (frame: SseFrame) => void | false,
   signal?: AbortSignal,
+  onComment?: () => void,
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let eventName = "message";
+  let eventName = "";
   let dataLines: string[] = [];
   const cancel = () => void reader.cancel().catch(() => {});
   signal?.addEventListener("abort", cancel, { once: true });
 
   const flush = () => {
     if (dataLines.length === 0) {
-      eventName = "message";
+      eventName = "";
       return;
     }
     const data = dataLines.join("\n");
-    const event = eventName || "message";
-    eventName = "message";
+    const event = eventName;
+    eventName = "";
     dataLines = [];
-    return onFrame({ event, data });
+    return onFrame(event ? { event, data } : { data });
   };
 
   try {
@@ -39,7 +40,7 @@ export async function parseSseStream(
       if (signal?.aborted) return;
       const { value, done } = await reader.read();
       if (signal?.aborted) return;
-      if (done) break;
+      if (done) return; // An event without its final blank line is incomplete.
       buffer += decoder.decode(value, { stream: true });
 
       let newlineIndex = buffer.indexOf("\n");
@@ -53,7 +54,7 @@ export async function parseSseStream(
         if (line === "") {
           if (flush() === false || signal?.aborted) return;
         } else if (line.startsWith(":")) {
-          // Comment / keep-alive heartbeat
+          onComment?.();
         } else if (line.startsWith("event:")) {
           eventName = line.slice(6).trim();
         } else if (line.startsWith("data:")) {
@@ -64,15 +65,6 @@ export async function parseSseStream(
         newlineIndex = buffer.indexOf("\n");
       }
     }
-
-    if (buffer.length > 0) {
-      const trailing = buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer;
-      if (trailing.startsWith("data:")) {
-        const rest = trailing.slice(5);
-        dataLines.push(rest.startsWith(" ") ? rest.slice(1) : rest);
-      }
-    }
-    flush();
   } finally {
     signal?.removeEventListener("abort", cancel);
     cancel();

@@ -1254,3 +1254,83 @@ describe("Realtime response.create acknowledgement", () => {
     h.controller.stop();
   });
 });
+
+describe("Sequential Jev response cancellation", () => {
+  it.each(["lost", "received"])(
+    "releases newer speech safely when the interrupted response's done is %s",
+    async (done) => {
+      vi.useFakeTimers();
+      const h = harness(async () => 1);
+      h.speech("first");
+      h.transcript("first", "Approve that");
+      await vi.advanceTimersByTimeAsync(0);
+      h.created("old");
+      h.event("output_audio_buffer.started", { response_id: "old" });
+
+      h.speech("next");
+      h.transcript("next", "Show my balance");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.creates()).toBe(1);
+      expect(h.audio.muted).toBe(true);
+      expect(h.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual({
+        type: "response.cancel",
+        response_id: "old",
+      });
+      if (done === "received") {
+        h.event("response.done", {
+          response: { id: "old", status: "cancelled" },
+        });
+      } else {
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(h.creates()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(h.creates()).toBe(2);
+      h.created("fresh");
+      h.event("response.created", {
+        response: {
+          id: "old",
+          metadata: h.responseRequests()[0].response.metadata,
+        },
+      });
+      h.event("output_audio_buffer.started", { response_id: "old" });
+      h.event("response.output_audio_transcript.done", {
+        response_id: "old",
+        transcript: "Old reply",
+      });
+      h.tool("old");
+      expect(h.audio.muted).toBe(true);
+      expect(h.onAssistantTranscript).not.toHaveBeenCalled();
+      expect(h.onToolCall).not.toHaveBeenCalled();
+      h.event("output_audio_buffer.started", { response_id: "fresh" });
+      h.event("output_audio_buffer.cleared", { response_id: "old" });
+      expect(h.audio.muted).toBe(false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.creates()).toBe(2);
+      expect(h.onError).not.toHaveBeenCalled();
+      h.tool("fresh");
+      expect(h.onToolCall).toHaveBeenCalledOnce();
+      expect(h.onToolCall.mock.calls[0]?.[2].takeTranscript()).toBe(
+        "Show my balance",
+      );
+      h.controller.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("cleans up the interrupted response watchdog on stop", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1);
+    h.speech("first");
+    h.transcript("first", "Approve that");
+    await vi.advanceTimersByTimeAsync(0);
+    h.created("old");
+    h.controller.interrupt();
+    expect(vi.getTimerCount()).toBe(1);
+    h.controller.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.creates()).toBe(1);
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+});

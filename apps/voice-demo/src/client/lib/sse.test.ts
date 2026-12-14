@@ -39,6 +39,25 @@ describe("parseSseStream", () => {
     ]);
   });
 
+  it("distinguishes explicit event names and does not dispatch an unterminated event at EOF", async () => {
+    const onFrame = vi.fn();
+    const onComment = vi.fn();
+    await parseSseStream(
+      streamFromChunks([
+        ": keep-",
+        "alive\r\n\r\ndata: first\n\nevent: message\ndata: second\n\ndata: incomplete\n",
+      ]),
+      onFrame,
+      undefined,
+      onComment,
+    );
+    expect(onComment).toHaveBeenCalledOnce();
+    expect(onFrame.mock.calls).toEqual([
+      [{ data: "first" }],
+      [{ event: "message", data: "second" }],
+    ]);
+  });
+
   it("cancels a pending read on abort without dispatching an incomplete frame", async () => {
     const cancel = vi.fn();
     const stream = new ReadableStream<Uint8Array>({
