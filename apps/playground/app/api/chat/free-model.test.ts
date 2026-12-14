@@ -44,6 +44,7 @@ import {
   ROUTING_INTRO,
   routingAsBefore,
 } from "@poppy-lab/pap-agent/testing";
+import { receiptFor } from "../approval-fixture";
 import { createIdentity } from "@poppy-lab/pap-client";
 import { configureAgentRuntime } from "@poppy-lab/pap-agent/deployment";
 import {
@@ -212,13 +213,17 @@ beforeEach(async () => {
   routings.length = 0;
   binding.run.mockClear();
   siteverify.mockClear();
-  transport.mockReset().mockImplementation(async (url) => {
+  transport.mockReset().mockImplementation(async (url, init) => {
     const path = new URL(url).pathname;
     if (path === "/poppy/openapi.json") return api;
     if (path === "/poppy/tasks") return { excluded_tasks: [] };
     if (path === "/api/products") return { products: [{ name: "Apples" }] };
     if (path === "/api/account/basket/items")
-      return { operation_id: "op_1", summary: "Basket updated." };
+      return {
+        ...receiptFor(init),
+        operation_id: "op_1",
+        summary: "Basket updated.",
+      };
     return { ok: true };
   });
   discover

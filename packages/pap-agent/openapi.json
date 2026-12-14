@@ -3872,6 +3872,13 @@
                 "type": "string",
                 "description": "User-facing explanation that can be shown as is."
               },
+              "dispatchState": {
+                "type": "string",
+                "enum": [
+                  "not_dispatched"
+                ],
+                "description": "This request stopped before approval transport. Reload the exact proposal before allowing a new manual decision. This does not rule out an earlier attempt or a saved checkpoint. Absence is not proof of dispatch or non-dispatch."
+              },
               "operationState": {
                 "type": "string",
                 "enum": [
@@ -4117,6 +4124,13 @@
           "error": {
             "type": "string",
             "description": "Plain-language error message safe to show to the user."
+          },
+          "dispatchState": {
+            "type": "string",
+            "enum": [
+              "not_dispatched"
+            ],
+            "description": "This request stopped before approval transport. Reload the exact proposal before allowing a new manual decision. This does not rule out an earlier attempt or a saved checkpoint. Absence is not proof of dispatch or non-dispatch."
           },
           "operationState": {
             "type": "string",

@@ -437,6 +437,9 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   const prepared = structuredClone(op);
   transitionOperation(prepared, { kind: "send" });
   approvalFor(prepared, approver, input);
+  // Only a positive pre-transport observation permits recovery as proposed.
+  // A failed storage acknowledgement may still leave an uncertain checkpoint.
+  dispatch.dispatchState ??= "not_dispatched";
   const checkpointVersion = await checkpointApproval(
     dispatch.visitor,
     dispatch.held,
@@ -499,6 +502,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       `POST ${sent ? new URL(sent).pathname : "approval"} · refused by the Company · HTTP ${error.status}${code ? ` ${code}` : ""}`,
     );
   };
+  dispatch.dispatchState = "attempted";
   request.operationRequested = op;
   let completedSummary: string;
   try {

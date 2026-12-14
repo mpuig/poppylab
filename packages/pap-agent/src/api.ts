@@ -56,6 +56,7 @@ export type ApiError = {
   code?: string;
   error: string;
   operationState?: Operation["state"];
+  dispatchState?: "not_dispatched";
   retryAfter?: string;
 };
 export type Result<T> = { ok: true; value: T } | ({ ok: false } & ApiError);
@@ -434,11 +435,15 @@ const failure = (reply: Reply): { ok: false } & ApiError => {
     code?: unknown;
     error?: unknown;
     operationState?: unknown;
+    dispatchState?: unknown;
   };
   const retryAfter = reply.headers["Retry-After"];
   return {
     ok: false,
     status: reply.status,
+    ...(body.dispatchState === "not_dispatched"
+      ? { dispatchState: body.dispatchState }
+      : {}),
     ...(isOperationState(body.operationState)
       ? { operationState: body.operationState }
       : {}),

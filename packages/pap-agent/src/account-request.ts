@@ -54,6 +54,8 @@ export type ApprovalDispatch = {
   visitor: string;
   held: Held;
   operationState?: Operation["state"];
+  /** Monotone for the entire turn, including multi-Company decisions. */
+  dispatchState?: "not_dispatched" | "attempted";
 };
 
 /**

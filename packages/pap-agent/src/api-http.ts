@@ -181,6 +181,9 @@ const error = (failure: ApiError) =>
     {
       ...(failure.code ? { code: failure.code } : {}),
       error: failure.error,
+      ...(failure.dispatchState
+        ? { dispatchState: failure.dispatchState }
+        : {}),
       ...(failure.operationState
         ? { operationState: failure.operationState }
         : {}),
@@ -530,6 +533,9 @@ async function turned(
           status: result.status,
           ...(result.code ? { code: result.code } : {}),
           error: result.error,
+          ...(result.dispatchState
+            ? { dispatchState: result.dispatchState }
+            : {}),
           ...(result.operationState
             ? { operationState: result.operationState }
             : {}),

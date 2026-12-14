@@ -1026,6 +1026,9 @@ describe("a conversation stored before the core was a package", () => {
       const p = await seedUnknown(false);
       papMocks.protocolRequest = async () => ({
         operation_id: p.id,
+        revision: p.revision,
+        approver: "user",
+        reference: "apr_unknown_1",
         summary: "Private legacy result",
       });
       const retried = await decide(p, { decision: "retry" });
@@ -1046,7 +1049,14 @@ describe("a conversation stored before the core was a package", () => {
       const p = await seedUnknown(true, "agent");
       const { ProtocolError } = await import("@poppy-lab/pap-client");
       const send = vi.fn(async () => {
-        throw new ProtocolError(403, "approval_declined");
+        throw new ProtocolError(
+          403,
+          "approval_declined",
+          undefined,
+          undefined,
+          undefined,
+          { operation_id: p.id, revision: p.revision },
+        );
       });
       papMocks.protocolRequest = send;
       const retried = await decide(p, { decision: "retry" });
@@ -1068,6 +1078,9 @@ describe("a conversation stored before the core was a package", () => {
         sent.push(args);
         return {
           operation_id: p.id,
+          revision: p.revision,
+          approver: "user",
+          reference: "apr_unknown_1",
           summary: "Moved $25.00 to Reserve savings.",
         };
       };

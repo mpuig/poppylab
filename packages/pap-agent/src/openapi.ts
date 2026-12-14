@@ -22,6 +22,13 @@ import {
 } from "./api-contract/index.ts";
 
 type Schema = Record<string, unknown>;
+const dispatchStateOnError = {
+  type: "string",
+  enum: ["not_dispatched"],
+  description:
+    "This request stopped before approval transport. Reload the exact proposal before allowing a new manual decision. This does not rule out an earlier attempt or a saved checkpoint. Absence is not proof of dispatch or non-dispatch.",
+};
+
 const operationStateOnError = {
   type: "string",
   enum: OPERATION_STATES,
@@ -754,6 +761,7 @@ function buildSchemas(): Record<string, Schema> {
             status: int("The HTTP status the JSON answer would have had."),
             code: str("Machine-readable error code, when there is one."),
             error: str("User-facing explanation that can be shown as is."),
+            dispatchState: dispatchStateOnError,
             operationState: operationStateOnError,
           },
           ["type", "status", "error"],
@@ -900,6 +908,7 @@ function buildSchemas(): Record<string, Schema> {
           "Stable machine-readable error code for programmatic handling.",
         ),
         error: str("Plain-language error message safe to show to the user."),
+        dispatchState: dispatchStateOnError,
         operationState: operationStateOnError,
       },
       ["error"],

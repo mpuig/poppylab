@@ -174,10 +174,8 @@ export async function account(request: Request, cookies: CookieStore) {
 }
 
 /** What an account request is answered when its conversation couldn't be saved. */
-function notSavedReply(
-  error: unknown,
-  operationState?: Operation["state"],
-): Reply {
+function notSavedReply(error: unknown, approval?: ApprovalDispatch): Reply {
+  const operationState = approval?.operationState;
   const { status, code, error: words } = notSaved(error, operationState);
   return json(
     {
@@ -185,6 +183,9 @@ function notSavedReply(
       error: words,
       trace: [],
       ...(operationState ? { operationState } : {}),
+      ...(approval?.dispatchState === "not_dispatched"
+        ? { dispatchState: approval.dispatchState }
+        : {}),
     },
     { status, headers: { "Cache-Control": "no-store" } },
   );
@@ -363,10 +364,10 @@ async function act(
   try {
     await saveRun(visitor, held);
   } catch (error) {
-    return notSavedReply(error, approval.operationState);
+    return notSavedReply(error, approval);
   }
   if (threw) {
-    if (caught instanceof RunNotSaved) return notSavedReply(caught);
+    if (caught instanceof RunNotSaved) return notSavedReply(caught, approval);
     throw caught;
   }
   return reply!;

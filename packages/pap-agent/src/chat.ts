@@ -128,6 +128,7 @@ type Outcome = {
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
   unsaved?: ReturnType<typeof notSaved>;
   operationState?: Operation["state"];
+  dispatchState?: "not_dispatched";
   /** Whether the conversation had a summary the page could show before the turn. */
   summarized?: boolean;
   /**
@@ -189,6 +190,9 @@ export async function chatTurn(
             error: failed.error,
             stage: "save",
             trace: [],
+            ...(started.dispatchState
+              ? { dispatchState: started.dispatchState }
+              : {}),
             ...(started.operationState
               ? { operationState: started.operationState }
               : {}),
@@ -993,9 +997,13 @@ async function reply(
     if (held && visitor)
       await saveRun(visitor, held).catch((error: unknown) => {
         started.unsaved = notSaved(error, heldTurn?.approval?.operationState);
-        if (heldTurn?.approval?.operationState)
-          started.operationState = heldTurn.approval.operationState;
       });
+    if (started.unsaved && heldTurn?.approval) {
+      if (heldTurn.approval.operationState)
+        started.operationState = heldTurn.approval.operationState;
+      if (heldTurn.approval.dispatchState === "not_dispatched")
+        started.dispatchState = "not_dispatched";
+    }
     // What the free model cost, however the turn ended.
     if (free) await free.settle().catch(() => {});
     active--;

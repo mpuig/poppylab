@@ -328,6 +328,7 @@ describe("accountAction persistence failure handling", () => {
       };
       const answer = await action("approve");
       expect(answer.status).toBe(scenario === "storage failure" ? 503 : 409);
+      expect(answer.body).toMatchObject({ dispatchState: "not_dispatched" });
       expect(answer.body).not.toHaveProperty("operationState");
       expect(runtimeMocks.sendApproval).not.toHaveBeenCalled();
       expect(await read()).toMatchObject({ state: "proposed" });
@@ -1111,6 +1112,7 @@ describe("accountAction persistence failure handling", () => {
       expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
       expect(reply.status).toBe(status);
       expect(reply.body).toMatchObject({ code, operationState: "succeeded" });
+      expect(reply.body).not.toHaveProperty("dispatchState");
       if (status === 409) {
         const latest = (await loadRun(visitor, held.id))?.run;
         expect(latest?.title).toBe("Newer conversation");

@@ -7,6 +7,7 @@
  * scripted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { receiptFor } from "../approval-fixture";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
@@ -283,6 +284,7 @@ beforeEach(() => {
           terms(),
         );
       return {
+        ...receiptFor(init),
         operation_id: operation,
         summary: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
       };

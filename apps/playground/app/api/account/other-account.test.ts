@@ -9,6 +9,7 @@
  * and the model are replaced.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { receiptFor } from "../approval-fixture";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
@@ -136,7 +137,7 @@ const terms = () => ({
 });
 
 /** The bank's answers to the payment request and its approvals, in order. */
-let payments: Array<() => unknown> = [];
+let payments: Array<(init?: RequestInit) => unknown> = [];
 const refused = (operation: object) => () => {
   throw new ProtocolError(
     403,
@@ -245,15 +246,16 @@ beforeEach(() => {
   // The request is refused with the terms; its approval is performed.
   payments = [
     refused(terms()),
-    () => ({
+    (init) => ({
+      ...receiptFor(init),
       operation_id: "op_1",
       summary: "Paid $23.40, memo Lantern order LNB-881",
     }),
   ];
-  transport.mockReset().mockImplementation(async (url) => {
+  transport.mockReset().mockImplementation(async (url, init) => {
     if (url.endsWith("/poppy/openapi.json")) return api(new URL(url).origin);
     if (url !== `${bank}/api/payments`) return { ok: true };
-    return payments.shift()!();
+    return payments.shift()!(init);
   });
   discover
     .mockReset()
