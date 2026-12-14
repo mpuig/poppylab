@@ -914,6 +914,7 @@ describe("Realtime voice lab events", () => {
             interruptionMs: 37,
             gateMs: null,
             interrupted: true,
+            interruptionSource: "speech",
           },
           {
             mode: "vad",
@@ -958,6 +959,8 @@ describe("Realtime voice lab events", () => {
         interruptionMs: null,
         gateMs: null,
         interrupted: false,
+        checkMs: 0,
+        verdict: "hold",
       },
       {
         mode: "jev",
@@ -965,6 +968,7 @@ describe("Realtime voice lab events", () => {
         interruptionMs: null,
         gateMs: 1500,
         interrupted: false,
+        verdict: "no_transcript",
       },
     ]);
   });
@@ -1000,6 +1004,69 @@ describe("Realtime voice lab events", () => {
       interruptionMs: null,
     });
   });
+
+  it("records the first transcript and a confirmed cancellation on the original turn only", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const capture = new VoiceLabCapture();
+    const h = harness(
+      async () => 1,
+      false,
+      (mode) => capture.beginTurn(mode),
+    );
+    h.speech("a");
+    h.created("reply");
+    const delta = (id: string) =>
+      h.event("response.output_audio_transcript.delta", {
+        response_id: id,
+        delta: "private",
+      });
+    delta("unbound");
+    vi.advanceTimersByTime(123);
+    delta("reply");
+    vi.advanceTimersByTime(99);
+    delta("reply");
+    h.speech("b");
+    h.tool("reply", "cancelled");
+    const json = capture.exportJson();
+    const [a, b] = JSON.parse(json).turns;
+    expect(a).toMatchObject({
+      firstTextMs: 123,
+      cancelled: true,
+      interrupted: false,
+    });
+    expect(b.cancelled).toBeUndefined();
+    expect(json).not.toContain("private");
+  });
+
+  it.each(["timeout", "unavailable", "hold", "complete"])(
+    "separates parallel gate and tool outcomes: %s",
+    async (result) => {
+      vi.useFakeTimers({
+        toFake: ["performance", "setTimeout", "clearTimeout"],
+      });
+      const capture = new VoiceLabCapture();
+      const h = harness(
+        async () => {
+          if (result === "timeout") return new Promise<number>(() => {});
+          if (result === "unavailable") throw new Error("private");
+          return result === "complete" ? 0.9 : 0.1;
+        },
+        false,
+        (mode) => capture.beginTurn(mode),
+        true,
+      );
+      h.speech("a");
+      h.created("r");
+      h.transcript("a", "private");
+      h.tool("r");
+      await vi.advanceTimersByTimeAsync(1600);
+      const [turn] = JSON.parse(capture.exportJson()).turns;
+      expect(turn.verdict).toBe(result);
+      expect(turn.toolsBlocked).toBe(result === "complete" ? undefined : true);
+      expect(h.onToolCall).toHaveBeenCalledTimes(result === "complete" ? 1 : 0);
+      expect(capture.exportJson()).not.toContain("private");
+    },
+  );
 
   it("does not backfill pre-opt-in speech or capture system notices", () => {
     const capture = new VoiceLabCapture();

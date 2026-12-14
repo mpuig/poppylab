@@ -111,6 +111,8 @@ export class RealtimeWebRtcController {
   private toolResponseEpoch: number | undefined;
   private requestNumber = 0;
   private responseTurn: InputTurn | undefined;
+  // A cancellation acknowledgement may arrive after the speech authority was revoked.
+  private responseLab: VoiceLabTurn | undefined;
   private responseEpoch = 0;
   private activeResponseId: string | undefined;
   private responseCancelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -323,7 +325,10 @@ export class RealtimeWebRtcController {
     const output = this.playingOutput;
     if (!output || output.interruptedAt !== undefined) return;
     output.interruptedAt = performance.now();
-    if (output.lab) output.lab.interrupted = true;
+    if (output.lab) {
+      output.lab.interrupted = true;
+      output.lab.interruptionSource = source;
+    }
     this.callbacks.onInterruption?.(source);
   }
 
@@ -349,6 +354,7 @@ export class RealtimeWebRtcController {
           // was already invalidated and muted; only retire its blocking slot.
           this.clearResponseCancelTimer();
           this.activeResponseId = undefined;
+          this.responseLab = undefined;
           this.responseTurn = undefined;
           if (this.playingOutput?.id === id) this.playingOutput = undefined;
           this.flushReadyTurn();
@@ -432,6 +438,7 @@ export class RealtimeWebRtcController {
     this.clearResponseRequest();
     this.clearResponseCancelTimer();
     this.activeResponseId = undefined;
+    this.responseLab = undefined;
     this.awaitingOutput = undefined;
     this.playingOutput = undefined;
     this.callbacks.onInterruption?.(null);
@@ -513,7 +520,11 @@ export class RealtimeWebRtcController {
     this.turnLifetime.abort();
     this.turnLifetime = new AbortController();
     this.turn?.parallel?.finish(false);
-    if (this.turn) this.clearTurnCheck(this.turn);
+    if (this.turn) {
+      if (this.turn.lab && this.turn.timer !== undefined)
+        this.turn.lab.verdict ??= "cancelled";
+      this.clearTurnCheck(this.turn);
+    }
     this.turn = undefined;
     this.responseTurn = undefined;
   }
@@ -529,8 +540,7 @@ export class RealtimeWebRtcController {
 
   private releaseTurn(turn: InputTurn): void {
     if (this.turn !== turn || turn.ready || turn.responded) return;
-    if (turn.lab && turn.gateStartedAt !== undefined)
-      turn.lab.gateMs = Math.round(performance.now() - turn.gateStartedAt);
+    this.measureGate(turn);
     this.clearTurnCheck(turn);
     turn.ready = true;
     this.flushReadyTurn();
@@ -585,11 +595,16 @@ export class RealtimeWebRtcController {
     this.responseRequest = undefined;
   }
 
+  private measureGate(turn: InputTurn): void {
+    if (!turn.lab || turn.gateStartedAt === undefined) return;
+    turn.lab.gateMs = Math.round(performance.now() - turn.gateStartedAt);
+    turn.lab.verdict ??= turn.check ? "timeout" : "no_transcript";
+  }
+
   private finishParallel(turn: InputTurn, complete: boolean): void {
     if (!turn.parallel || turn.timer === undefined || turn !== this.turn)
       return;
-    if (turn.lab && turn.gateStartedAt !== undefined)
-      turn.lab.gateMs = Math.round(performance.now() - turn.gateStartedAt);
+    this.measureGate(turn);
     turn.parallel.finish(complete);
     this.clearTurnCheck(turn);
   }
@@ -632,17 +647,30 @@ export class RealtimeWebRtcController {
     if (!turn.timer || turn.check || !turn.transcript) return;
     const check = new AbortController();
     turn.check = check;
+    const started = performance.now();
+    const measured = (score?: number) => {
+      if (!turn.lab) return;
+      turn.lab.checkMs = Math.round(performance.now() - started);
+      turn.lab.verdict =
+        score !== undefined && score >= 0 && score <= 1
+          ? turn.endConfirmed
+            ? "complete"
+            : "hold"
+          : "unavailable";
+    };
     // A low score holds the response for possible resumed speech until the VAD deadline.
     void this.callbacks.checkTurnEnd(turn.transcript, check.signal).then(
       (score) => {
         if (check.signal.aborted) return;
         turn.endConfirmed = score !== undefined && score >= 0.8 && score <= 1;
+        measured(score);
         if (turn.parallel) this.finishParallel(turn, turn.endConfirmed);
         else if (score === undefined || turn.endConfirmed)
           this.releaseTurn(turn);
       },
       () => {
         if (check.signal.aborted) return;
+        measured();
         if (turn.parallel) this.finishParallel(turn, false);
         else this.releaseTurn(turn);
       },
@@ -795,6 +823,7 @@ export class RealtimeWebRtcController {
         if (request) this.clearResponseRequest();
         this.clearResponseCancelTimer();
         this.activeResponseId = response.id;
+        this.responseLab = undefined;
         this.awaitingOutput = undefined;
         this.responseEpoch = request?.epoch ?? this.epoch;
         if (this.responseEpoch !== this.epoch) {
@@ -812,6 +841,7 @@ export class RealtimeWebRtcController {
             ? this.turn
             : undefined;
         if (this.responseTurn) this.responseTurn.responded = true;
+        this.responseLab = this.responseTurn?.lab;
         this.awaitingOutput = {
           id: response.id,
           lab: this.responseTurn?.lab,
@@ -855,6 +885,7 @@ export class RealtimeWebRtcController {
         if (!this.matchesTranscriptResponse(ev.response_id)) break;
         const delta = typeof ev.delta === "string" ? ev.delta : "";
         if (delta) {
+          this.measureFirstText(delta);
           this.currentAssistantText += delta;
           this.callbacks.onAssistantDelta(delta);
         }
@@ -868,6 +899,7 @@ export class RealtimeWebRtcController {
             : this.currentAssistantText.trim();
         this.currentAssistantText = "";
         if (text) {
+          this.measureFirstText(text);
           this.callbacks.onAssistantTranscript(text);
         }
         break;
@@ -886,6 +918,9 @@ export class RealtimeWebRtcController {
             }
           | undefined;
         if (!response?.id || response.id !== this.activeResponseId) break;
+        if (response.status === "cancelled" && this.responseLab)
+          this.responseLab.cancelled = true;
+        this.responseLab = undefined;
         this.clearResponseCancelTimer();
         this.activeResponseId = undefined;
         const epoch = this.responseEpoch;
@@ -948,6 +983,7 @@ export class RealtimeWebRtcController {
                 const complete = await turn.parallel?.result;
                 if (!context.current()) return;
                 if (!complete || !transcriptFresh()) {
+                  if (turn.lab) turn.lab.toolsBlocked = true;
                   const reason =
                     this.callbacks.getLanguage() === "es"
                       ? "No se pudo confirmar el fin del turno. No se ejecutó ninguna acción. Repite la petición."
@@ -1009,6 +1045,17 @@ export class RealtimeWebRtcController {
       default:
         break;
     }
+  }
+
+  private measureFirstText(text: string): void {
+    const turn = this.responseTurn;
+    if (
+      turn?.lab &&
+      turn.lab.firstTextMs === undefined &&
+      turn.stoppedAt !== undefined &&
+      text.trim()
+    )
+      turn.lab.firstTextMs = Math.round(performance.now() - turn.stoppedAt);
   }
 
   private matchesTranscriptResponse(id: unknown): boolean {

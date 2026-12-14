@@ -10,6 +10,12 @@ it("keeps the latest 500 turns and exports only the v1 allowlist across all thre
     responseMs: 100,
     gateMs: 120,
     transcript: "private",
+    interruptionSource: "private",
+    verdict: "private",
+    firstTextMs: { secret: "private" },
+    checkMs: Number.NaN,
+    toolsBlocked: "private",
+    cancelled: "private",
   });
 
   const json = capture.exportJson();
