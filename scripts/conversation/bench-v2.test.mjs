@@ -6,6 +6,7 @@ import { URL, fileURLToPath } from "node:url";
 import process from "node:process";
 import { benchmarkHashes, runBenchmark } from "./benchmark.mjs";
 import { decisions } from "./decisions.mjs";
+import { thresholds } from "./classifiers.mjs";
 import { distribution, modes, plan, replay, voice } from "./paired.mjs";
 
 const run = (...args) =>
@@ -140,6 +141,41 @@ test("rejects mixed blocks, contradictory timing, private errors and live flags"
       jev,
       {
         ...parallel,
+        events: [parallel.events[0], { score: 0.01 }, parallel.events[2]],
+      },
+    ],
+    [
+      header,
+      vad,
+      jev,
+      {
+        ...parallel,
+        events: [
+          parallel.events[0],
+          { score: null },
+          ...parallel.events.slice(1),
+        ],
+      },
+    ],
+    [
+      header,
+      vad,
+      {
+        ...jev,
+        events: [
+          jev.events[0],
+          { score: 0.1 },
+          { ...jev.events[2], reason: "blocked" },
+        ],
+      },
+      parallel,
+    ],
+    [
+      header,
+      vad,
+      jev,
+      {
+        ...parallel,
         events: [{ reason: "ready", gateMs: 1, checkRelativeToEndMs: 1 }],
       },
     ],
@@ -188,6 +224,7 @@ function labelled(scenario) {
       trial.interruptedTurn = turns.push({
         ...t,
         interrupted: true,
+        interruptionSource: "speech",
         interruptionMs: 45,
       });
     trial.turn = turns.push(t);
@@ -229,9 +266,34 @@ test("speech interruption measures the earlier reply; no automatic correctness o
   assert.equal(r.all.byMode.vad.interruptionMs.p50, 45);
   assert.equal(r.all.byMode.vad.interruptionCorrect.rate, null);
   assert.equal(r.unreferencedTurns, 0);
+  delete capture.turns[0].interruptionSource;
+  assert.equal(
+    voice(capture, sheet).all.byMode[capture.turns[0].mode].interruptionMs.n,
+    0,
+  );
   capture.turns[0].interruptionSource = "stop";
   assert.throws(() => voice(capture, sheet));
   assert.throws(() => voice(capture, plan()));
+});
+
+test("rejects shifted indices and interruption pairs spanning different trials", () => {
+  const [capture, sheet] = labelled("interrupt");
+  assert.throws(() => voice({ ...capture, droppedTurns: 3 }, sheet));
+  const full = {
+    ...capture,
+    turns: [...capture.turns, ...Array(494).fill(capture.turns[0])],
+  };
+  assert.throws(() => voice(full, sheet));
+  assert.equal(
+    voice({ ...full, droppedTurns: 0 }, sheet).unreferencedTurns,
+    494,
+  );
+  capture.turns = [0, 2, 4, 1, 3, 5].map((i) => capture.turns[i]);
+  sheet.blocks[0].trials.forEach((t, i) => {
+    t.interruptedTurn = i + 1;
+    t.turn = i + 4;
+  });
+  assert.throws(() => voice(capture, sheet));
 });
 
 test("offline decision scoring requires matching fixtures, complete arms and unique task keys", async () => {
@@ -257,6 +319,11 @@ test("offline decision scoring requires matching fixtures, complete arms and uni
   row.primary.decisions.route = "none";
   row.expected.route = "none"; // Never accept self-reported labels.
   const summary = decisions(input);
+  assert.equal(summary.policy, "unverified");
+  assert.equal(decisions({ ...input, thresholds }).policy, "matched");
+  assert.throws(() =>
+    decisions({ ...input, thresholds: { ...thresholds, approved: 0 } }),
+  );
   const routing = summary.byArm["enhanced-jev"].routing;
   assert.equal(routing.primary.missing, 13);
   assert.equal(routing.directPrimary.correct, 0);

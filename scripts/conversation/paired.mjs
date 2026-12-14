@@ -178,16 +178,21 @@ export function replay(text) {
       // A verdict on a previous partial utterance is not evidence for the last commit.
       let gate = null,
         verdict = null,
-        score = null,
+        score,
         committed = null;
       for (const event of events) {
+        check(
+          ["committedMs", "score", "reason"].filter((field) =>
+            Object.hasOwn(event, field),
+          ).length === 1,
+        );
         if (Object.hasOwn(event, "committedMs")) {
           check(
             time(event.committedMs) &&
               (committed === null || event.committedMs >= committed),
           );
           committed = event.committedMs;
-          score = null;
+          score = undefined;
           gate = null;
           verdict = null;
         } else if (Object.hasOwn(event, "reason")) {
@@ -209,15 +214,30 @@ export function replay(text) {
                   event.gateMs,
               ) <= 3,
           );
+          // Mirror the PCM recorder. A sequential low score waits for timeout;
+          // parallel blocks immediately, including on provider failure.
+          const expectedReason =
+            score === undefined
+              ? "timeout"
+              : score === null
+                ? mode === "jev"
+                  ? "fallback"
+                  : "blocked"
+                : score >= 0.8
+                  ? "ready"
+                  : mode === "parallel"
+                    ? "blocked"
+                    : "timeout";
+          check(event.reason === expectedReason);
           gate = event.gateMs;
-          // A deadline or failed provider releases the gate without a verdict.
-          if (score !== null && ["ready", "blocked"].includes(event.reason))
+          if (known(score) && ["ready", "blocked"].includes(event.reason))
             verdict = event.checkRelativeToEndMs;
         } else {
           check(
             committed !== null &&
               mode !== "vad" &&
               gate === null &&
+              score === undefined &&
               Object.hasOwn(event, "score") &&
               (event.score === null || (time(event.score) && event.score <= 1)),
           );
@@ -282,6 +302,8 @@ export function voice(capture, sheet) {
     capture.version === 1 &&
       Array.isArray(capture.turns) &&
       capture.turns.length <= 500 &&
+      (capture.droppedTurns === 0 ||
+        (capture.turns.length < 500 && capture.droppedTurns === undefined)) &&
       sheet.version === 2 &&
       Array.isArray(sheet.blocks),
   );
@@ -339,10 +361,14 @@ export function voice(capture, sheet) {
         arm[field] = trial[field];
       }
       if (scenario === "interrupt") {
-        check(trial.interruptedTurn < turn);
+        // Do not pair a reply with a correction from another conversation.
+        check(trial.interruptedTurn === turn - 1);
         const prior = take(trial.interruptedTurn, mode);
         check(prior.interruptionSource !== "stop");
-        arm.interruption = prior.interrupted ? prior.interruptionMs : null;
+        arm.interruption =
+          prior.interrupted && prior.interruptionSource === "speech"
+            ? prior.interruptionMs
+            : null;
       }
       arms[mode] = arm;
     }

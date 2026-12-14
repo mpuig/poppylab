@@ -1,6 +1,7 @@
 import { allArms, benchmarkHashes, expected, score } from "./benchmark.mjs";
-import { routes } from "./classifiers.mjs";
-import { comparisonStrategies } from "./comparison.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { routes, thresholds } from "./classifiers.mjs";
+import { comparisonStrategies, escalationPolicy } from "./comparison.mjs";
 import { fixtures } from "./fixtures.mjs";
 import { check, distribution } from "./paired.mjs";
 
@@ -65,6 +66,12 @@ export function decisions(input) {
           ? allArms.slice(1)
           : [];
   check(arms.length > 0);
+  // Historical hashes cover prompts, not the policy used to decode answers.
+  // We cannot re-threshold boolean decisions without the original scores.
+  if (input.thresholds !== undefined)
+    check(isDeepStrictEqual(input.thresholds, thresholds));
+  if (mode === "live-compare" && input.escalationPolicy !== undefined)
+    check(isDeepStrictEqual(input.escalationPolicy, escalationPolicy));
   const result = {};
   let read = 0;
   for (const arm of arms) {
@@ -121,6 +128,11 @@ export function decisions(input) {
   check(read === rows.length);
   return {
     source: "recorded-classification-only",
+    policy:
+      input.thresholds === undefined ||
+      (mode === "live-compare" && input.escalationPolicy === undefined)
+        ? "unverified"
+        : "matched",
     repeats,
     rows: read,
     byArm: result,
