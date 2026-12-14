@@ -72,6 +72,7 @@ export type RealtimeCallbacks = {
   onAssistantTranscript: (text: string) => void;
   onToolCall: RealtimeToolHandler;
   onError: (message: string) => void;
+  onTransportFailure: (message: string) => void;
 };
 
 /**
@@ -93,6 +94,7 @@ export class RealtimeWebRtcController {
   private desiredStateSummary = "";
   private sentStateSummary = "";
   private currentUserPartial = "";
+  private pendingTranscriptions = new Set<string>();
   private currentAssistantText = "";
   private callbacks: RealtimeCallbacks;
   private turn: InputTurn | undefined;
@@ -126,8 +128,20 @@ export class RealtimeWebRtcController {
 
     const startup = new AbortController();
     this.startup = startup;
-    const { signal } = startup;
+    try {
+      await this.connect(startup.signal);
+      startup.signal.throwIfAborted();
+      this.running = true;
+      this.startLevelLoop();
+      this.flushLiveState();
+      this.startup = undefined;
+    } catch (err) {
+      if (this.startup === startup) this.stop();
+      throw err;
+    }
+  }
 
+  private async connect(signal: AbortSignal): Promise<void> {
     // 1. Mint ephemeral Realtime session token from our BFF
     const headers: Record<string, string> = {
       "content-type": "application/json",
@@ -175,11 +189,11 @@ export class RealtimeWebRtcController {
 
     // 3. Setup RMS analyser for live VoiceOrb feedback
     const audioCtx = new AudioContext();
+    this.audioCtx = audioCtx;
     const source = audioCtx.createMediaStreamSource(stream);
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
-    this.audioCtx = audioCtx;
     this.analyser = analyser;
 
     // 4. Create WebRTC PeerConnection & remote audio playback element
@@ -190,12 +204,23 @@ export class RealtimeWebRtcController {
     audioEl.autoplay = true;
     this.audioEl = audioEl;
 
+    const failTransport = (message: string) => {
+      if (this.pc !== pc) return;
+      this.stop();
+      this.callbacks.onTransportFailure(message);
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed")
+        failTransport("Realtime WebRTC connection failed.");
+    };
     pc.ontrack = (ev) => {
+      if (this.pc !== pc) return;
       audioEl.srcObject = ev.streams[0] ?? null;
       void audioEl.play().catch(() => {});
     };
 
     for (const track of stream.getTracks()) {
+      track.enabled = !this.muted;
       pc.addTrack(track, stream);
     }
 
@@ -205,17 +230,22 @@ export class RealtimeWebRtcController {
       if (this.dc === dc) this.flushLiveState();
     };
     dc.onmessage = (ev) => {
-      if (typeof ev.data === "string") {
+      if (this.dc === dc && this.running && typeof ev.data === "string") {
         this.handleEvent(ev.data);
       }
     };
     dc.onerror = () => {
-      this.callbacks.onError("Realtime DataChannel error.");
+      if (this.dc === dc) this.callbacks.onError("Realtime DataChannel error.");
+    };
+    dc.onclose = () => {
+      failTransport("Realtime DataChannel closed unexpectedly.");
     };
 
     // 5. SDP Offer / Answer exchange with OpenAI Realtime WebRTC
     const offer = await pc.createOffer();
+    signal.throwIfAborted();
     await pc.setLocalDescription(offer);
+    signal.throwIfAborted();
 
     const sdpRes = await fetch("https://api.openai.com/v1/realtime/calls", {
       method: "POST",
@@ -228,7 +258,6 @@ export class RealtimeWebRtcController {
     });
     if (!sdpRes.ok) {
       const detail = await sdpRes.text().catch(() => "");
-      this.stop();
       throw new Error(
         `OpenAI WebRTC handshake failed (${sdpRes.status})${detail ? `: ${detail.slice(0, 160)}` : ""}`,
       );
@@ -237,12 +266,6 @@ export class RealtimeWebRtcController {
     const answerSdp = await sdpRes.text();
     signal.throwIfAborted();
     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
-    signal.throwIfAborted();
-
-    this.startup = undefined;
-    this.running = true;
-    this.startLevelLoop();
-    this.flushLiveState();
   }
 
   setMuted(muted: boolean): void {
@@ -346,6 +369,7 @@ export class RealtimeWebRtcController {
   }
 
   stop(): void {
+    if (!this.startup && !this.running) return;
     this.startup?.abort();
     this.startup = undefined;
     this.running = false;
@@ -361,16 +385,21 @@ export class RealtimeWebRtcController {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    if (this.dc) {
-      this.dc.onopen = null;
-      this.dc.onmessage = null;
-      this.dc.close();
-      this.dc = null;
+    const dc = this.dc;
+    const pc = this.pc;
+    this.dc = null;
+    this.pc = null;
+    if (dc) {
+      dc.onopen = null;
+      dc.onmessage = null;
+      dc.onerror = null;
+      dc.onclose = null;
+      if (dc.readyState !== "closed") dc.close();
     }
-    if (this.pc) {
-      this.pc.ontrack = null;
-      this.pc.close();
-      this.pc = null;
+    if (pc) {
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
     }
     if (this.audioEl) {
       this.audioEl.pause();
@@ -388,6 +417,7 @@ export class RealtimeWebRtcController {
       this.stream = null;
     }
     this.analyser = null;
+    this.pendingTranscriptions.clear();
     this.currentUserPartial = "";
     this.currentAssistantText = "";
     this.callbacks.onLevel(0);
@@ -403,14 +433,15 @@ export class RealtimeWebRtcController {
   }
 
   private startLevelLoop(): void {
-    if (!this.analyser) return;
-    const samples = new Float32Array(this.analyser.fftSize);
+    const analyser = this.analyser;
+    if (!analyser) return;
+    const samples = new Float32Array(analyser.fftSize);
     const tick = () => {
-      if (!this.running || !this.analyser) return;
+      if (this.analyser !== analyser) return;
       if (this.muted) {
         this.callbacks.onLevel(0);
       } else {
-        this.analyser.getFloatTimeDomainData(samples);
+        analyser.getFloatTimeDomainData(samples);
         let sumSq = 0;
         for (let i = 0; i < samples.length; i += 1) {
           const s = samples[i] ?? 0;
@@ -562,6 +593,7 @@ export class RealtimeWebRtcController {
         if (this.callbacks.jevTurnEnd) this.cancelOutput();
         this.currentAssistantText = "";
         if (typeof ev.item_id === "string") {
+          this.pendingTranscriptions.add(ev.item_id);
           this.turn = {
             itemId: ev.item_id,
             proposalKey: continuing
@@ -612,7 +644,13 @@ export class RealtimeWebRtcController {
           typeof ev.transcript === "string"
             ? ev.transcript.trim()
             : "";
-        if (transcript) this.callbacks.onUserTranscript(transcript);
+        if (
+          typeof ev.item_id === "string" &&
+          this.pendingTranscriptions.delete(ev.item_id) &&
+          transcript
+        ) {
+          this.callbacks.onUserTranscript(transcript);
+        }
         const turn = this.turn;
         if (!turn || turn.itemId !== ev.item_id) break;
         this.currentUserPartial = "";
@@ -700,7 +738,7 @@ export class RealtimeWebRtcController {
         break;
       }
       case "response.output_audio_transcript.delta": {
-        if (this.responseEpoch !== this.epoch) break;
+        if (!this.matchesTranscriptResponse(ev.response_id)) break;
         const delta = typeof ev.delta === "string" ? ev.delta : "";
         if (delta) {
           this.currentAssistantText += delta;
@@ -709,7 +747,7 @@ export class RealtimeWebRtcController {
         break;
       }
       case "response.output_audio_transcript.done": {
-        if (this.responseEpoch !== this.epoch) break;
+        if (!this.matchesTranscriptResponse(ev.response_id)) break;
         const text =
           typeof ev.transcript === "string"
             ? ev.transcript.trim()
@@ -794,7 +832,9 @@ export class RealtimeWebRtcController {
                   return;
                 }
               }
+              const dc = this.dc;
               for (const call of calls) {
+                if (this.dc !== dc) return;
                 if (call.name && call.call_id)
                   await this.executeToolCall(
                     call.name,
@@ -837,6 +877,14 @@ export class RealtimeWebRtcController {
     }
   }
 
+  private matchesTranscriptResponse(id: unknown): boolean {
+    return (
+      typeof id === "string" &&
+      id === this.activeResponseId &&
+      this.responseEpoch === this.epoch
+    );
+  }
+
   private async executeToolCall(
     name: string,
     callId: string,
@@ -850,6 +898,7 @@ export class RealtimeWebRtcController {
       args = {};
     }
 
+    const dc = this.dc;
     let output: Record<string, unknown>;
     try {
       output = context.current()
@@ -862,7 +911,7 @@ export class RealtimeWebRtcController {
       };
     }
 
-    this.sendToolOutput(callId, output);
+    if (this.dc === dc) this.sendToolOutput(callId, output);
   }
 
   private sendToolOutput(

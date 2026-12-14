@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -227,6 +228,9 @@ export function App(): React.JSX.Element {
   const receiptSessionRef = useRef<AccountReceiptSession | null>(null);
 
   const realtimeRef = useRef<RealtimeWebRtcController | null>(null);
+  const pendingConversationSwitch = useRef<{ resumeVoice: boolean } | null>(
+    null,
+  );
   const pendingTraceRef = useRef<ToolTraceStep[]>([]);
   const poppyQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -282,15 +286,34 @@ export function App(): React.JSX.Element {
   const companiesCatalogRef = useRef<OfferedCompany[]>([]);
   companiesCatalogRef.current = companiesCatalog;
 
+  const clearVoice = useCallback(() => {
+    realtimeRef.current = null;
+    setVoiceActive(false);
+    setVoiceStarting(false);
+    setCapturing(false);
+    setSpeaking(false);
+    setGateWaiting(false);
+    setInterruption(null);
+    setPartialTranscript("");
+    setStreamingText("");
+    setMicLevel(0);
+    pendingTraceRef.current = [];
+    setLiveTrace([]);
+  }, []);
+
+  const stopVoice = useCallback(() => {
+    const rt = realtimeRef.current;
+    clearVoice();
+    rt?.stop();
+  }, [clearVoice]);
+
   const switchConversation = useCallback(
-    (invalidateVoiceTurn = true) => {
+    (source: "explicit" | "tool" = "explicit") => {
       generation.switchConversation();
-      if (invalidateVoiceTurn) {
-        realtimeRef.current?.invalidateTurn();
+      if (source === "explicit") {
+        stopVoice();
         window.speechSynthesis?.cancel();
         setRealtimeMessages([]);
-        setLiveTrace([]);
-        pendingTraceRef.current = [];
       }
       setConversation(null);
       setPendingSignIn(null);
@@ -299,7 +322,7 @@ export function App(): React.JSX.Element {
       setTurnBusy(false);
       setErrorBanner(null);
     },
-    [generation, setConversation],
+    [generation, setConversation, stopVoice],
   );
 
   const resetSession = useCallback(() => {
@@ -308,17 +331,8 @@ export function App(): React.JSX.Element {
     verifiedAccountRef.current = null;
     receiptSessionRef.current = null;
     poppyQueueRef.current = Promise.resolve();
-    realtimeRef.current?.stop();
-    realtimeRef.current = null;
+    pendingConversationSwitch.current = null;
     switchConversation();
-    setVoiceActive(false);
-    setVoiceStarting(false);
-    setCapturing(false);
-    setSpeaking(false);
-    setGateWaiting(false);
-    setInterruption(null);
-    setPartialTranscript("");
-    setMicLevel(0);
     labCaptureRef.current = null;
     setLabEnabled(false);
     setAccount(null);
@@ -478,8 +492,10 @@ export function App(): React.JSX.Element {
     })();
     return () => {
       generation.resetSession();
-      realtimeRef.current?.stop();
+      pendingConversationSwitch.current = null;
+      const rt = realtimeRef.current;
       realtimeRef.current = null;
+      rt?.stop();
       window.speechSynthesis?.cancel();
     };
   }, [authenticate, generation]);
@@ -542,31 +558,6 @@ export function App(): React.JSX.Element {
       void refreshPendingInbox();
   }, [account, refreshPendingInbox]);
 
-  const handleOpenPendingConversation = useCallback(
-    async (convId: string) => {
-      const client = clientRef.current;
-      if (
-        !client ||
-        !verifiedAccountRef.current ||
-        conversationRef.current?.id === convId
-      )
-        return;
-      switchConversation();
-      const current = generation.captureConversation();
-      try {
-        const conv = await client.getConversation(convId);
-        if (current()) setConversation(conv);
-      } catch (err) {
-        handleSessionError(err, client);
-        if (current())
-          setErrorBanner(
-            err instanceof Error ? err.message : "Could not load conversation.",
-          );
-      }
-    },
-    [generation, handleSessionError, setConversation, switchConversation],
-  );
-
   useEffect(() => {
     const client = clientRef.current;
     if (!account || !client || verifiedAccountRef.current !== account) return;
@@ -609,39 +600,6 @@ export function App(): React.JSX.Element {
     serverConfig?.hasServerOpenAiKey ||
     (settings.modelProvider === "openai-compatible" &&
       settings.modelApiKey.trim().length > 0);
-
-  const startFreshConversation = useCallback(
-    async (companyUrl?: string) => {
-      const client = clientRef.current;
-      if (!client || !verifiedAccountRef.current) return;
-      switchConversation();
-      const current = generation.captureConversation();
-      try {
-        const conv = await client.startConversation(companyUrl);
-        if (current()) setConversation(conv);
-      } catch (err) {
-        handleSessionError(err, client);
-        if (current())
-          setErrorBanner(
-            err instanceof Error
-              ? err.message
-              : "Could not start conversation.",
-          );
-      }
-    },
-    [generation, handleSessionError, setConversation, switchConversation],
-  );
-
-  // Auto-start once per authenticated session, not when switching conversations.
-  useEffect(() => {
-    if (
-      account &&
-      verifiedAccountRef.current === account &&
-      !conversationRef.current
-    ) {
-      void startFreshConversation();
-    }
-  }, [account, startFreshConversation]);
 
   const openSignIn = useCallback(
     (client: PoppyExternalClient, link: SignInLink) => {
@@ -814,7 +772,7 @@ export function App(): React.JSX.Element {
 
       const startToolConversation = async (company?: string) => {
         if (!current()) return;
-        switchConversation(false);
+        switchConversation("tool");
         currentConversation = generation.captureConversation();
         try {
           const conv = await client.startConversation(company);
@@ -1410,22 +1368,130 @@ export function App(): React.JSX.Element {
     ],
   );
 
+  const startVoice = useCallback(
+    async (muted = false) => {
+      if (realtimeRef.current || !verifiedAccountRef.current) return;
+      setErrorBanner(null);
+      window.speechSynthesis?.cancel();
+      setVoiceStarting(true);
+      const voiceCurrent = (): boolean => realtimeRef.current === rt;
+      const rt: RealtimeWebRtcController = new RealtimeWebRtcController({
+        getOpenAiKey: () =>
+          settingsRef.current.modelProvider === "openai-compatible"
+            ? settingsRef.current.modelApiKey
+            : "",
+        getLanguage: () => languageRef.current,
+        getVoice: () => settingsRef.current.realtimeVoice || "marin",
+        jevTurnEnd: settingsRef.current.jevTurnEnd,
+        jevParallel: settingsRef.current.jevParallel,
+        checkTurnEnd: async (text, signal) => {
+          const result = await checkJev(
+            "turn-end",
+            settingsRef.current.jevApiKey,
+            {
+              text,
+              language: languageRef.current,
+            },
+            signal,
+          );
+          return result?.enabled === true &&
+            typeof result.complete === "number" &&
+            Number.isFinite(result.complete) &&
+            result.complete >= 0 &&
+            result.complete <= 1
+            ? result.complete
+            : undefined;
+        },
+        getProposalKey: () => proposalKey(conversationRef.current),
+        onLevel: (rms) => {
+          if (voiceCurrent()) setMicLevel(rms);
+        },
+        onUserSpeaking: (isCap) => {
+          if (!voiceCurrent()) return;
+          setCapturing(isCap);
+          if (isCap) setStreamingText("");
+        },
+        onAssistantSpeaking: (isSpk) => {
+          if (voiceCurrent()) setSpeaking(isSpk);
+        },
+        onGateWaiting: (waiting) => {
+          if (voiceCurrent()) setGateWaiting(waiting);
+        },
+        onInterruption: (source) => {
+          if (!voiceCurrent()) return;
+          setInterruption(source);
+          if (source) setStreamingText("");
+        },
+        beginLabTurn: (mode) =>
+          voiceCurrent() ? labCaptureRef.current?.beginTurn(mode) : undefined,
+        onUserPartialTranscript: (text) => {
+          if (voiceCurrent()) setPartialTranscript(text);
+        },
+        onUserTranscript: (text) => {
+          if (!voiceCurrent()) return;
+          setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
+        },
+        onAssistantDelta: (delta) => {
+          if (voiceCurrent()) setStreamingText((prev) => prev + delta);
+        },
+        onAssistantTranscript: (text) => {
+          if (!voiceCurrent()) return;
+          setStreamingText("");
+          const attachedTrace = pendingTraceRef.current;
+          pendingTraceRef.current = [];
+          setLiveTrace([]);
+          setRealtimeMessages((prev) => [
+            ...prev,
+            {
+              from: "agent",
+              text,
+              ...(attachedTrace.length > 0 ? { trace: attachedTrace } : {}),
+            },
+          ]);
+        },
+        onToolCall: (name, args, context) =>
+          voiceCurrent()
+            ? handleRealtimeToolCall(name, args, context)
+            : Promise.resolve({
+                ok: false,
+                error: "Voice turn was interrupted.",
+              }),
+        onError: (msg) => {
+          if (voiceCurrent()) setErrorBanner(msg);
+        },
+        onTransportFailure: (msg) => {
+          if (!voiceCurrent()) return;
+          clearVoice();
+          setErrorBanner(msg);
+        },
+      });
+
+      realtimeRef.current = rt;
+      try {
+        rt.setMuted(muted);
+        await rt.start();
+        if (!voiceCurrent()) return;
+        setVoiceActive(true);
+        setMicMuted(muted);
+        setVoiceStarting(false);
+      } catch (err) {
+        if (!voiceCurrent()) return;
+        clearVoice();
+        setErrorBanner(
+          err instanceof Error ? err.message : "WebRTC Realtime failed.",
+        );
+      }
+    },
+    [clearVoice, handleRealtimeToolCall],
+  );
+
   const handleToggleVoice = useCallback(async () => {
+    if (pendingConversationSwitch.current) return;
     if (voiceActive) {
-      realtimeRef.current?.stop();
-      realtimeRef.current = null;
-      setVoiceActive(false);
-      setCapturing(false);
-      setSpeaking(false);
-      setPartialTranscript("");
-      setStreamingText("");
-      setMicLevel(0);
+      stopVoice();
       return;
     }
-
     if (realtimeRef.current || !verifiedAccountRef.current) return;
-    setErrorBanner(null);
-
     if (!hasOpenAiKey) {
       setErrorBanner(
         "Add an OpenAI API key in Settings to start Full-Duplex WebRTC voice.",
@@ -1433,112 +1499,73 @@ export function App(): React.JSX.Element {
       setSettingsOpen(true);
       return;
     }
+    await startVoice();
+  }, [hasOpenAiKey, startVoice, stopVoice, voiceActive]);
 
-    window.speechSynthesis?.cancel();
-    setVoiceStarting(true);
-    const voiceCurrent = (): boolean => realtimeRef.current === rt;
-    const rt: RealtimeWebRtcController = new RealtimeWebRtcController({
-      getOpenAiKey: () =>
-        settingsRef.current.modelProvider === "openai-compatible"
-          ? settingsRef.current.modelApiKey
-          : "",
-      getLanguage: () => languageRef.current,
-      getVoice: () => settingsRef.current.realtimeVoice || "marin",
-      jevTurnEnd: settingsRef.current.jevTurnEnd,
-      jevParallel: settingsRef.current.jevParallel,
-      checkTurnEnd: async (text, signal) => {
-        const result = await checkJev(
-          "turn-end",
-          settingsRef.current.jevApiKey,
-          {
-            text,
-            language: languageRef.current,
-          },
-          signal,
-        );
-        return result?.enabled === true &&
-          typeof result.complete === "number" &&
-          Number.isFinite(result.complete) &&
-          result.complete >= 0 &&
-          result.complete <= 1
-          ? result.complete
-          : undefined;
-      },
-      getProposalKey: () => proposalKey(conversationRef.current),
-      onLevel: (rms) => {
-        if (voiceCurrent()) setMicLevel(rms);
-      },
-      onUserSpeaking: (isCap) => {
-        if (!voiceCurrent()) return;
-        setCapturing(isCap);
-        if (isCap) setStreamingText("");
-      },
-      onAssistantSpeaking: (isSpk) => {
-        if (voiceCurrent()) setSpeaking(isSpk);
-      },
-      onGateWaiting: (waiting) => {
-        if (voiceCurrent()) setGateWaiting(waiting);
-      },
-      onInterruption: (source) => {
-        if (!voiceCurrent()) return;
-        setInterruption(source);
-        if (source) setStreamingText("");
-      },
-      beginLabTurn: (mode) =>
-        voiceCurrent() ? labCaptureRef.current?.beginTurn(mode) : undefined,
-      onUserPartialTranscript: (text) => {
-        if (voiceCurrent()) setPartialTranscript(text);
-      },
-      onUserTranscript: (text) => {
-        if (!voiceCurrent()) return;
-        setRealtimeMessages((prev) => [...prev, { from: "user", text }]);
-      },
-      onAssistantDelta: (delta) => {
-        if (voiceCurrent()) setStreamingText((prev) => prev + delta);
-      },
-      onAssistantTranscript: (text) => {
-        if (!voiceCurrent()) return;
-        setStreamingText("");
-        const attachedTrace = pendingTraceRef.current;
-        pendingTraceRef.current = [];
-        setLiveTrace([]);
-        setRealtimeMessages((prev) => [
-          ...prev,
-          {
-            from: "agent",
-            text,
-            ...(attachedTrace.length > 0 ? { trace: attachedTrace } : {}),
-          },
-        ]);
-      },
-      onToolCall: (name, args, context) =>
-        voiceCurrent()
-          ? handleRealtimeToolCall(name, args, context)
-          : Promise.resolve({
-              ok: false,
-              error: "Voice turn was interrupted.",
-            }),
-      onError: (msg) => {
-        if (voiceCurrent()) setErrorBanner(msg);
-      },
-    });
+  const replaceConversation = useCallback(
+    async (
+      load: (client: PoppyExternalClient) => Promise<ConversationState>,
+      fallbackError: string,
+    ) => {
+      const client = clientRef.current;
+      if (!client || !verifiedAccountRef.current) return;
+      const resumeVoice =
+        realtimeRef.current !== null ||
+        pendingConversationSwitch.current?.resumeVoice === true;
+      pendingConversationSwitch.current = { resumeVoice };
+      switchConversation();
+      setVoiceStarting(true);
+      const current = generation.captureConversation();
+      try {
+        const conv = await load(client);
+        if (!current()) return;
+        setConversation(conv);
+        // Only reconnect once speech can be routed to the new conversation.
+        pendingConversationSwitch.current = null;
+        if (resumeVoice) void startVoice(micMuted);
+        else setVoiceStarting(false);
+      } catch (err) {
+        handleSessionError(err, client);
+        if (!current()) return;
+        pendingConversationSwitch.current = null;
+        setVoiceStarting(false);
+        setErrorBanner(err instanceof Error ? err.message : fallbackError);
+      }
+    },
+    [
+      generation,
+      handleSessionError,
+      micMuted,
+      setConversation,
+      startVoice,
+      switchConversation,
+    ],
+  );
 
-    realtimeRef.current = rt;
-    try {
-      await rt.start();
-      if (realtimeRef.current !== rt) return;
-      setVoiceActive(true);
-      setMicMuted(false);
-    } catch (err) {
-      if (realtimeRef.current !== rt) return;
-      rt.stop();
-      realtimeRef.current = null;
-      setErrorBanner(
-        err instanceof Error ? err.message : "WebRTC Realtime failed.",
-      );
-    }
-    setVoiceStarting(false);
-  }, [handleRealtimeToolCall, hasOpenAiKey, voiceActive]);
+  const handleOpenPendingConversation = (convId: string) => {
+    if (conversationRef.current?.id === convId) return;
+    return replaceConversation(
+      (client) => client.getConversation(convId),
+      "Could not load conversation.",
+    );
+  };
+
+  const startFreshConversation = (companyUrl?: string) =>
+    replaceConversation(
+      (client) => client.startConversation(companyUrl),
+      "Could not start conversation.",
+    );
+
+  const startInitialConversation = useEffectEvent(() => {
+    if (!conversationRef.current && !pendingConversationSwitch.current)
+      void startFreshConversation();
+  });
+
+  // Auto-start once per authenticated session, not when switching conversations.
+  useEffect(() => {
+    if (account && verifiedAccountRef.current === account)
+      startInitialConversation();
+  }, [account]);
 
   const exportLabCapture = () => {
     const capture = labCaptureRef.current;
@@ -1825,13 +1852,11 @@ export function App(): React.JSX.Element {
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() =>
-                        setMicMuted((m) => {
-                          const next = !m;
-                          realtimeRef.current?.setMuted(next);
-                          return next;
-                        })
-                      }
+                      onClick={() => {
+                        const next = !micMuted;
+                        realtimeRef.current?.setMuted(next);
+                        setMicMuted(next);
+                      }}
                     >
                       {micMuted ? <Mic size={14} /> : <MicOff size={14} />}
                       {micMuted ? copy.unmuteMic : copy.muteMic}
