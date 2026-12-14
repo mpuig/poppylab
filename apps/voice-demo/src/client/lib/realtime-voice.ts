@@ -1,4 +1,4 @@
-import { abortable } from "@poppy-lab/pap-channel";
+import { abortable, composeAbortSignals } from "@poppy-lab/pap-channel";
 import type { Language } from "../../shared/types.ts";
 import type { VoiceLabTurn, VoiceMode } from "./voice-lab.ts";
 
@@ -130,12 +130,12 @@ export class RealtimeWebRtcController {
     }
 
     const startup = new AbortController();
+    const { signal, dispose } = composeAbortSignals([
+      startup.signal,
+      AbortSignal.timeout(20_000),
+    ]);
     this.startup = startup;
     try {
-      const signal = AbortSignal.any([
-        startup.signal,
-        AbortSignal.timeout(20_000),
-      ]);
       await abortable(signal, () => this.connect(signal));
       signal.throwIfAborted();
       this.running = true;
@@ -145,6 +145,8 @@ export class RealtimeWebRtcController {
     } catch (err) {
       if (this.startup === startup) this.stop();
       throw err;
+    } finally {
+      dispose();
     }
   }
 

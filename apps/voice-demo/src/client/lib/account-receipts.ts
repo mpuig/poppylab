@@ -57,10 +57,9 @@ function unionReceipts(...lists: ActionReceipt[][]): ActionReceipt[] {
   return [...byId.values()].sort((a, b) => {
     const aTime = Number.isFinite(a.changedAt) ? a.changedAt : undefined;
     const bTime = Number.isFinite(b.changedAt) ? b.changedAt : undefined;
-    if (aTime !== undefined && bTime !== undefined) return bTime - aTime;
-    if (aTime !== undefined) return -1;
-    if (bTime !== undefined) return 1;
-    return b.recordedAt - a.recordedAt;
+    // Legacy receipts have only a local observation time. Use it for retention
+    // without presenting it as the time of the Company's action.
+    return (bTime ?? b.recordedAt) - (aTime ?? a.recordedAt);
   });
 }
 

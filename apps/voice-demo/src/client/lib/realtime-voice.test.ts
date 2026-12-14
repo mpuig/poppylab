@@ -998,6 +998,21 @@ it("releases a microphone that resolves after Realtime voice has been stopped", 
   }
 });
 
+it("starts and cancels voice without native AbortSignal.any", async () => {
+  const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+    throw Error("unsupported");
+  });
+  const h = startupHarness();
+  try {
+    await h.controller.start();
+    h.controller.stop();
+    expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+  } finally {
+    any.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("cancels startup and releases the microphone even if the SDP fetch ignores abort", async () => {
   const h = startupHarness();
   const stalled = vi.fn(() => new Promise<Response>(() => {}));

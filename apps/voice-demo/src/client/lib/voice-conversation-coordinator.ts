@@ -1,5 +1,6 @@
 import {
   ConsentContinuation,
+  composeAbortSignals,
   type ChannelSession,
   type ConversationWork,
 } from "@poppy-lab/pap-channel";
@@ -62,19 +63,22 @@ export class VoiceConversationCoordinator {
       const view = this.view;
       if (!view?.state.active || voiceTurn?.aborted) return;
       const publish = view.beginMutation();
-      const signal = voiceTurn
-        ? AbortSignal.any([scopeSignal, voiceTurn])
-        : scopeSignal;
-      const result = await task(signal);
+      const joined = voiceTurn
+        ? composeAbortSignals([scopeSignal, voiceTurn])
+        : undefined;
+      const signal = joined?.signal ?? scopeSignal;
+      let result: T | undefined;
+      try {
+        result = await task(signal);
+      } finally {
+        joined?.dispose();
+      }
       if (!result || signal.aborted || view !== this.view) return;
       if (result.state?.id !== scope.id) return;
       if (!result.state.active) {
-        const ended = view.receive({
-          type: "conversation.ended",
-          ...(result.state.keptUntil
-            ? { keptUntil: result.state.keptUntil }
-            : {}),
-        });
+        // Ending the scope also closes SSE. Keep the complete terminal view,
+        // including any redactions, instead of freezing the previous snapshot.
+        const ended = view.receive({ type: "state", state: result.state });
         this.closeConversation(scope);
         if (ended) this.publish(ended);
         return;

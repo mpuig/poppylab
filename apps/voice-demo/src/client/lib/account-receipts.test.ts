@@ -286,6 +286,22 @@ describe("account receipts", () => {
   });
 });
 
+it("does not evict a recent legacy receipt when opening old dated history", () => {
+  const storage = memoryStorage();
+  const recent = recordAccountReceipts(storage, key, [], succeeded("recent"));
+  const proposals = Array.from({ length: 40 }, (_, i) => ({
+    ...succeeded(`old-${i}`).proposals[0]!,
+    changedAt: 100 + i,
+  }));
+  const merged = recordAccountReceipts(storage, key, recent, {
+    ...completed,
+    proposals,
+  });
+  expect(merged).toHaveLength(40);
+  expect(merged[0]?.proposalId).toBe("recent");
+  expect(loadAccountReceipts(storage, key)).toEqual(merged);
+});
+
 it("uses server change time to order receipts, not when old history was opened", () => {
   const storage = memoryStorage();
   const earlier = { ...succeeded("earlier").proposals[0]!, changedAt: 100 };

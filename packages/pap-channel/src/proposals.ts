@@ -109,6 +109,17 @@ export class ProposalReconciler<P extends ChannelProposal> {
     return [...view.values()];
   }
 
+  /** Forget tentative decisions for these companies before reducing a privacy boundary. */
+  invalidateOrigins(origins: ReadonlySet<string>): void {
+    for (const [key, { proposal }] of this.overlay) {
+      if (origins.has(proposal.company.origin)) this.overlay.delete(key);
+    }
+    for (const [key, proposal] of this.streamed) {
+      if (origins.has(proposal.company.origin))
+        this.confirmedPredecessors.delete(key);
+    }
+  }
+
   observe(proposals: readonly P[], removed: readonly string[] = []): P[] {
     this.streamed = bySlot(proposals);
     this.removed = new Set(removed);

@@ -1,4 +1,8 @@
-import { abortable, readTerminalEvent } from "@poppy-lab/pap-channel";
+import {
+  abortable,
+  composeAbortSignals,
+  readTerminalEvent,
+} from "@poppy-lab/pap-channel";
 import { applyEvent } from "@poppy-lab/pap-agent/conversation-events";
 import {
   startAuthentication,
@@ -57,14 +61,15 @@ export class PoppyApiError extends Error {
 export type TokenListener = (tokens: SessionTokens | null) => void;
 
 const REFRESH_BUFFER_MS = 60_000;
+const REFRESH_TIMEOUT_MS = 20_000;
 const SIGN_OUT_TIMEOUT_MS = 10_000;
 const CONVERSATION_MUTATION_TIMEOUT_MS = 90_000;
 const CONVERSATION_RECONNECT_MS = 2500;
 const MAX_CONVERSATION_BACKOFF_MS = 30_000;
 
-function conversationDeadline(parent?: AbortSignal): AbortSignal {
+function conversationDeadline(parent?: AbortSignal) {
   const timeout = AbortSignal.timeout(CONVERSATION_MUTATION_TIMEOUT_MS);
-  return parent ? AbortSignal.any([parent, timeout]) : timeout;
+  return composeAbortSignals(parent ? [parent, timeout] : [timeout]);
 }
 
 export class PoppyExternalClient {
@@ -243,9 +248,14 @@ export class PoppyExternalClient {
     if (this.refreshPromise) return this.refreshPromise;
     const version = this.credentialVersion;
     const locks = this.shared ? voiceSessionLocks() : undefined;
-    const credentialSignal = this.credentialLifetime.signal;
+    const deadline = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+    const { signal, dispose } = composeAbortSignals([
+      this.credentialLifetime.signal,
+      deadline,
+    ]);
     const rotate = async () => {
       this.assertCurrentCredentials(version);
+      signal.throwIfAborted();
       const canReadShared = this.syncSharedSession();
       this.assertCurrentCredentials(version);
       const current = this.tokens;
@@ -271,7 +281,6 @@ export class PoppyExternalClient {
           "refresh_coordination_unavailable",
         );
       }
-      const signal = credentialSignal;
       const { res, data } = await abortable(signal, async () => {
         const res = await fetch("/api/poppy/sessions/refresh", {
           method: "POST",
@@ -286,6 +295,19 @@ export class PoppyExternalClient {
         return { res, data };
       }).catch((error: unknown) => {
         this.assertCurrentCredentials(version);
+        if (deadline.aborted) {
+          // The server may have spent this token. Retire only that binding,
+          // while still holding the lock, before another tab can replay it.
+          this.syncSharedSession();
+          this.assertCurrentCredentials(version);
+          if (this.tokens?.refreshToken === current.refreshToken)
+            this.clearCurrentSession();
+          throw new PoppyApiError(
+            401,
+            "Refresh timed out. Sign in again.",
+            "session_changed",
+          );
+        }
         throw error;
       });
       this.assertCurrentCredentials(version);
@@ -332,13 +354,14 @@ export class PoppyExternalClient {
     };
     const pending = locks
       ? locks
-          .request(VOICE_SESSION_STORAGE_KEY, rotate)
+          .request(VOICE_SESSION_STORAGE_KEY, { signal }, rotate)
           .then((result) => result)
       : rotate();
     this.refreshPromise = pending;
     try {
       return await pending;
     } finally {
+      dispose();
       if (this.refreshPromise === pending) this.refreshPromise = null;
     }
   }
@@ -428,8 +451,16 @@ export class PoppyExternalClient {
       signal?: AbortSignal | undefined;
     } = {},
   ): Promise<T> {
+    const deadline =
+      path === "/conversations" || path.startsWith("/conversations/")
+        ? conversationDeadline(init.signal)
+        : undefined;
+    const signal = deadline?.signal ?? init.signal;
     const request = async () => {
-      const { response: res } = await this.rawRequest(path, init);
+      const { response: res } = await this.rawRequest(path, {
+        ...init,
+        signal,
+      });
       const data = (await res.json().catch(() => ({}))) as T & {
         code?: string;
         error?: string;
@@ -443,7 +474,11 @@ export class PoppyExternalClient {
       }
       return data;
     };
-    return init.signal ? abortable(init.signal, request) : request();
+    try {
+      return await (signal ? abortable(signal, request) : request());
+    } finally {
+      deadline?.dispose();
+    }
   }
 
   // ---- Account & External Client Auth ----
@@ -577,7 +612,7 @@ export class PoppyExternalClient {
     return this.jsonRequest<ConversationState>("/conversations", {
       method: "POST",
       body: company ? { company } : {},
-      signal: conversationDeadline(signal),
+      signal,
     });
   }
 
@@ -587,7 +622,7 @@ export class PoppyExternalClient {
   ): Promise<ConversationState> {
     return this.jsonRequest<ConversationState>(
       `/conversations/${encodeURIComponent(id)}`,
-      { signal: conversationDeadline(signal) },
+      { signal },
     );
   }
 
@@ -634,7 +669,20 @@ export class PoppyExternalClient {
     onEvent: (event: TurnEvent) => void,
     parentSignal?: AbortSignal,
   ): Promise<TurnResult> {
-    const signal = conversationDeadline(parentSignal);
+    const { signal, dispose } = conversationDeadline(parentSignal);
+    try {
+      return await this.readTurn(path, body, onEvent, signal);
+    } finally {
+      dispose();
+    }
+  }
+
+  private async readTurn(
+    path: string,
+    body: unknown,
+    onEvent: (event: TurnEvent) => void,
+    signal: AbortSignal,
+  ): Promise<TurnResult> {
     const reqInit = {
       method: "POST",
       body,
@@ -720,7 +768,7 @@ export class PoppyExternalClient {
       {
         method: "POST",
         body: input,
-        signal: conversationDeadline(signal),
+        signal,
       },
     );
   }
@@ -738,7 +786,7 @@ export class PoppyExternalClient {
     }>(`/conversations/${encodeURIComponent(conversationId)}/sign-ins`, {
       method: "POST",
       body: { company, access },
-      signal: conversationDeadline(signal),
+      signal,
     });
     return {
       company,
@@ -757,9 +805,9 @@ export class PoppyExternalClient {
   ): () => void {
     const controller = new AbortController();
     this.conversationSubscriptions.add(controller);
-    const signal = parentSignal
-      ? AbortSignal.any([controller.signal, parentSignal])
-      : controller.signal;
+    const { signal, dispose } = composeAbortSignals(
+      parentSignal ? [controller.signal, parentSignal] : [controller.signal],
+    );
     const version = this.credentialVersion;
     const path = `/conversations/${encodeURIComponent(conversationId)}/events`;
 
@@ -836,6 +884,7 @@ export class PoppyExternalClient {
     const unsubscribe = () => {
       this.conversationSubscriptions.delete(controller);
       controller.abort();
+      dispose();
     };
     void connect().finally(unsubscribe);
     return unsubscribe;

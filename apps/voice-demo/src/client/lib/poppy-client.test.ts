@@ -230,14 +230,27 @@ function sharedSessionFixture(initial: SessionTokens, withLocks = true) {
   };
   // Model Web Locks queuing by name and holding the lock until the callback settles.
   const queues = new Map<string, Promise<unknown>>();
-  const request = vi.fn((name: string, run: () => unknown) => {
-    const pending = (queues.get(name) ?? Promise.resolve()).then(run);
-    queues.set(
-      name,
-      pending.catch(() => {}),
-    );
-    return pending;
-  });
+  const request = vi.fn(
+    (
+      name: string,
+      options: LockOptions | (() => unknown),
+      callback?: () => unknown,
+    ) => {
+      const run =
+        typeof options === "function"
+          ? options
+          : () => {
+              options.signal?.throwIfAborted();
+              return callback!();
+            };
+      const pending = (queues.get(name) ?? Promise.resolve()).then(run);
+      queues.set(
+        name,
+        pending.catch(() => {}),
+      );
+      return pending;
+    },
+  );
   vi.stubGlobal("navigator", withLocks ? { locks: { request } } : {});
   const storage = { local: () => local, session: () => local };
   saveVoiceSession(storage, target, initial);
@@ -747,6 +760,31 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
     expect(onEvent).not.toHaveBeenCalled();
   });
 });
+
+it("ends a stuck refresh and never replays its possibly spent token", async () => {
+  const initial = expiredAccess();
+  const { tab, saved, request } = sharedSessionFixture(initial);
+  const client = tab();
+  const expires = new AbortController();
+  const timer = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(expires.signal);
+  const refresh = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", refresh);
+  try {
+    const restore = client.restoreSession(initial);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expires.abort(new DOMException("Timed out", "TimeoutError"));
+    await expect(restore).rejects.toBeDefined();
+    await request(VOICE_SESSION_STORAGE_KEY, () => {});
+    expect(saved()).toBeNull();
+    expect(client.getTokens()).toBeNull();
+    await expect(client.getConversation("next")).rejects.toBeDefined();
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally {
+    timer.mockRestore();
+  }
+}, 1500);
 
 it("logs out both tabs before a refresh holding the web lock settles", async () => {
   const initial = expiredAccess();

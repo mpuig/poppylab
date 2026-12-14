@@ -122,7 +122,13 @@ describe("VoiceConversationCoordinator", () => {
   it("accepts an ended mutation reply only from the live voice turn", async () => {
     const { coordinator, scope, onEnd } = open();
     const voice = new AbortController();
-    const ended = { state: { ...initial, active: false } };
+    const ended = {
+      state: {
+        ...initial,
+        active: false,
+        messages: [{ from: "agent" as const, text: "Final state" }],
+      },
+    };
     await expect(
       coordinator.enqueueMutation(async () => {
         voice.abort();
@@ -135,7 +141,7 @@ describe("VoiceConversationCoordinator", () => {
       coordinator.enqueueMutation(async () => ended),
     ).resolves.toBeUndefined();
     expect(scope.isCurrent()).toBe(false);
-    expect(coordinator.state?.active).toBe(false);
+    expect(coordinator.state).toEqual(ended.state);
     expect(onEnd).toHaveBeenCalledOnce();
   });
 });

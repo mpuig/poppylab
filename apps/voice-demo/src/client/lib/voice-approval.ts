@@ -112,6 +112,7 @@ export function canChooseAnswer(
   now = Date.now(),
 ): boolean {
   if (!state?.active || state.id !== id) return false;
+  if ("message" in answer) return canSendConversationMessage(state, id);
   const ref =
     "approve" in answer
       ? answer.approve

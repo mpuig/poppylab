@@ -4,6 +4,7 @@ import type {
   OfferedCompany,
   SignInLink,
 } from "../../shared/types.ts";
+import { composeAbortSignals } from "@poppy-lab/pap-channel";
 import type { VoiceConversationCoordinator } from "./voice-conversation-coordinator.ts";
 import type {
   VoiceSettingsRef,
@@ -329,18 +330,23 @@ export async function runCompanyTool(
 
       const convId = activeConv.id;
       const origin = targetCompany.origin;
-      const link = await channel.conversation.enqueue((signal) => {
+      const link = await channel.conversation.enqueue(async (signal) => {
         if (
           !current() ||
           !canStartCompanySignIn(coordinator.state, convId, origin)
         )
           return;
-        return client.startSignIn(
-          convId,
-          origin,
-          access,
-          AbortSignal.any([signal, context.signal]),
-        );
+        const joined = composeAbortSignals([signal, context.signal]);
+        try {
+          return await client.startSignIn(
+            convId,
+            origin,
+            access,
+            joined.signal,
+          );
+        } finally {
+          joined.dispose();
+        }
       });
       if (!current() || !link) return interrupted;
       openSignIn(client, link);

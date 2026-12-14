@@ -4,6 +4,28 @@ import type {
   VoiceTurnState,
 } from "./voice-coordinator-types.ts";
 import type { VoiceToolCall } from "./voice-tools.ts";
+import { abortable, composeAbortSignals } from "@poppy-lab/pap-channel";
+
+async function discoveryRequest(
+  parent: AbortSignal,
+  path: string,
+  init: RequestInit,
+) {
+  const { signal, dispose } = composeAbortSignals([
+    parent,
+    AbortSignal.timeout(30_000),
+  ]);
+  try {
+    return await abortable(signal, async () => {
+      const response = await fetch(path, { ...init, signal });
+      signal.throwIfAborted();
+      const data: unknown = await response.json().catch(() => ({}));
+      return { ok: response.ok, data };
+    });
+  } finally {
+    dispose();
+  }
+}
 
 export async function runDiscoveryTool(
   name: string,
@@ -46,12 +68,17 @@ export async function runDiscoveryTool(
           : "";
       if (key) headers["x-openai-api-key"] = key;
 
-      const res = await fetch("/api/web-search", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ query, language: languageRef.current }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
+      const res = await discoveryRequest(
+        call.context.signal,
+        "/api/web-search",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ query, language: languageRef.current }),
+        },
+      );
+      if (!current()) return interrupted;
+      const data = res.data as {
         answer?: string;
         sources?: Array<{ title: string; url: string }>;
         error?: string;
@@ -72,6 +99,7 @@ export async function runDiscoveryTool(
         { ...(data.sources ? { sources: data.sources } : {}) },
       );
     } catch (err) {
+      if (!current()) return interrupted;
       handleSessionError(err, client);
       return finishStep("error", {
         ok: false,
@@ -89,12 +117,13 @@ export async function runDiscoveryTool(
     }
     setTurnBusy(true);
     try {
-      const res = await fetch("/api/web-read", {
+      const res = await discoveryRequest(call.context.signal, "/api/web-read", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ url }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
+      if (!current()) return interrupted;
+      const data = res.data as {
         url?: string;
         title?: string;
         excerpt?: string;
@@ -118,6 +147,7 @@ export async function runDiscoveryTool(
         },
       );
     } catch (err) {
+      if (!current()) return interrupted;
       handleSessionError(err, client);
       return finishStep("error", {
         ok: false,
@@ -132,25 +162,26 @@ export async function runDiscoveryTool(
     setTurnBusy(true);
     setDirectoryOrigins([]);
     try {
-      const res = await fetch("/api/directory", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...(typeof args.query === "string" ? { query: args.query } : {}),
-          ...(typeof args.category === "string"
-            ? { category: args.category }
-            : {}),
-          channels: args.channels,
-          explicitApproval: args.explicitApproval,
-          ...(typeof args.probe_url === "string"
-            ? { probe_url: args.probe_url }
-            : {}),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
+      const res = await discoveryRequest(
+        call.context.signal,
+        "/api/directory",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ...(typeof args.query === "string" ? { query: args.query } : {}),
+            ...(typeof args.category === "string"
+              ? { category: args.category }
+              : {}),
+            channels: args.channels,
+            explicitApproval: args.explicitApproval,
+            ...(typeof args.probe_url === "string"
+              ? { probe_url: args.probe_url }
+              : {}),
+          }),
+        },
+      );
+      const data = res.data as Record<string, unknown>;
       if (!res.ok) {
         return finishStep("error", {
           ok: false,
@@ -174,6 +205,7 @@ export async function runDiscoveryTool(
         );
       return finishStep("done", { ok: true, ...data });
     } catch (err) {
+      if (!current()) return interrupted;
       handleSessionError(err, client);
       return finishStep("error", {
         ok: false,

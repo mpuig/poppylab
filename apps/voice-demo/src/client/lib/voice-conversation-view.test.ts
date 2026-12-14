@@ -2,7 +2,10 @@ import { ChannelSession } from "@poppy-lab/pap-channel";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationState, Proposal } from "../../shared/types.ts";
 import { VoiceConversationView } from "./voice-conversation-view.ts";
-import { canSendConversationMessage } from "./voice-approval.ts";
+import {
+  canChooseAnswer,
+  canSendConversationMessage,
+} from "./voice-approval.ts";
 
 const company: ConversationState["companies"][number] = {
   name: "Company",
@@ -61,6 +64,27 @@ describe("VoiceConversationView", () => {
       proposal: { ...replacement, state: "declined" },
     });
     expect(canSendConversationMessage(voice.state, state.id)).toBe(true);
+  });
+
+  it("keeps another company's pending revision and gates text choices across sign-out", () => {
+    const other = { ...company, origin: "https://other.example" };
+    const before = { ...state, companies: [company, other] };
+    const voice = new VoiceConversationView(before);
+    voice.beginMutation()({ ...before, proposals: [replacement] });
+    expect(
+      canChooseAnswer(voice.state, state.id, { message: "continue" }),
+    ).toBe(false);
+    voice.receive({ type: "signout", company: other });
+    expect(voice.state.proposals).toEqual([replacement]);
+    expect(canSendConversationMessage(voice.state, state.id)).toBe(false);
+    voice.receive({
+      type: "state",
+      state: {
+        ...before,
+        companies: [company, { ...other, signedIn: false, consentVersion: 2 }],
+      },
+    });
+    expect(voice.state.proposals).toEqual([replacement]);
   });
 
   it("does not roll a competing SSE revision back or revive a decision after a privacy boundary", () => {
