@@ -1,5 +1,5 @@
 import { onWorkers, vault } from "@poppy-lab/pap-client";
-import { DEMO_KEY, kept, readRun } from "./run-record";
+import { DEMO_KEY, ended, kept, readRun, wordless } from "./run-record";
 import { readRunTransfer } from "./run-transfer-record";
 import { activeAgentRuntime } from "./runtime-snapshot";
 
@@ -368,19 +368,31 @@ export function snapshotRows(
         ]);
         continue;
       }
-      const run = readRun(entry.value);
-      // A sign-in under way doesn't outlive the process.
-      if (run && kept(run, now))
-        rows.push([bucket, key, withoutTransientState(run)]);
+      const run = lastingRun(entry.value, now);
+      if (run) rows.push([bucket, key, run]);
     }
   return rows;
 }
 function withoutTransientState(run: NonNullable<ReturnType<typeof readRun>>) {
+  const next = { ...run, busy: false };
+  delete next.lockId;
+  delete next.busyUntil;
   return {
-    ...run,
-    busy: false,
+    ...next,
     connections: run.connections.map((c) => ({ ...c, auth: undefined })),
   };
+}
+
+function lastingRun(value: unknown, now: number) {
+  const run = readRun(value);
+  // Runs from 0.2 used Session Tokens: never restore them.
+  if (run?.protocol !== "1.0") return undefined;
+  if (kept(run, now)) return withoutTransientState(run);
+  if (run.archived || wordless(run)) return undefined;
+  // Leases and sign-ins do not survive a restart. Keep only the same
+  // read-only record that the live expiry sweep would keep.
+  const archived = ended(run, now);
+  return kept(archived, now) ? archived : undefined;
 }
 
 /** The rows of a snapshot still worth restoring, as they are restored. */
@@ -417,13 +429,11 @@ export function restoredRows(rows: Row[], now = Date.now()) {
       restored.push([bucket, key, value]);
       continue;
     }
-    // Runs from 0.2 used Session Tokens: never restore them.
-    const run = key === DEMO_KEY ? undefined : readRun(value);
     const restore =
       key === DEMO_KEY
         ? value
-        : run?.protocol === "1.0" && kept(run, now)
-          ? { ...run, busy: false }
+        : key.startsWith("run:")
+          ? lastingRun(value, now)
           : undefined;
     if (restore) restored.push([bucket, key, restore]);
   }

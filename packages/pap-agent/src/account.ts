@@ -34,12 +34,17 @@ import {
 import { isAccountCompany, serving } from "./deployment";
 import { extensionByKey } from "./domain-extension";
 import { keepLines } from "./inspector-log";
-import { conversationEnded, overBudget } from "./limits";
+import {
+  conversationEnded,
+  conversationReadConflictReply,
+  overBudget,
+} from "./limits";
 import { removeCompany } from "./removing";
 import { notSaved, RunNotSaved } from "./run-size";
 import {
   acquireRun,
   ConversationLimit,
+  ConversationReadConflict,
   conversationLimit,
   createRun,
   readConversation,
@@ -104,7 +109,14 @@ export async function accountReading(
       ),
     };
   const visitor = caller.user();
-  const run = visitor ? await readConversation(visitor, id) : undefined;
+  let run;
+  try {
+    run = visitor ? await readConversation(visitor, id) : undefined;
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { reply: conversationReadConflictReply() };
+    throw error;
+  }
   const reply = json(
     {
       // Unknown here: never started in this browser, or past its keep time.
@@ -138,6 +150,8 @@ export type AccountInput = {
   read: () => Promise<unknown>;
   conversation?: string | undefined;
   shown?: string | null;
+  /** Account APIs target an existing conversation, never a new one. */
+  requireConversation?: boolean;
 };
 /** An account action, for any channel, and the conversation it was in. */
 export async function accountAction(
@@ -239,7 +253,11 @@ async function letIn(
   if (!held) {
     // One that ended is still on the page that names it: the page is told,
     // and no sign-in or approval starts in another conversation.
-    const over = await conversationEnded(visitor, named);
+    const over = await conversationEnded(
+      visitor,
+      named,
+      input.requireConversation,
+    );
     if (over) return { refused: over };
     let origin: string;
     try {

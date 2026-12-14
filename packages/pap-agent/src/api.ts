@@ -29,7 +29,9 @@ import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
 import {
   ConversationLimit,
+  ConversationReadConflict,
   conversationLimit,
+  conversationReadConflict,
   createRun,
   discardRun,
   readConversation as storedConversation,
@@ -558,15 +560,21 @@ export async function startConversation(
   return getConversation(caller, held.id);
 }
 
-/** Whether `id` names a conversation of this user that is still running. */
-async function running(
+/** Read the targeted conversation without mistaking contention for absence. */
+async function findConversation(
   caller: Caller,
   id: string,
-): Promise<({ ok: false } & ApiError) | undefined> {
+): Promise<Result<{ user: string; run: Run }>> {
   const user = caller.user();
-  const run = user ? await storedConversation(user, id) : undefined;
-  if (!run) return NOT_FOUND;
-  return undefined;
+  if (!user) return NOT_FOUND;
+  try {
+    const run = await storedConversation(user, id);
+    return run ? { ok: true, value: { user, run } } : NOT_FOUND;
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { ok: false, ...conversationReadConflict };
+    throw error;
+  }
 }
 
 /** A turn of the chat, in the plainer terms: what it added, and the state. */
@@ -576,8 +584,8 @@ async function turn(
   body: Record<string, unknown>,
   options: TurnOptions = {},
 ): Promise<Result<TurnResult>> {
-  const gone = await running(caller, id);
-  if (gone) return gone;
+  const found = await findConversation(caller, id);
+  if (!found.ok) return found;
   const done = await chatTurn(
     {
       read: async () => ({ ...body, companies: true }),
@@ -723,10 +731,10 @@ async function act(
   id: string,
   body: Record<string, unknown>,
 ): Promise<Result<Record<string, unknown>>> {
-  const gone = await running(caller, id);
-  if (gone) return gone;
+  const found = await findConversation(caller, id);
+  if (!found.ok) return found;
   const done = await accountAction(
-    { read: async () => body, conversation: id, shown: null },
+    { read: async () => body, conversation: id, requireConversation: true },
     caller,
   );
   if (done.status !== 200) return failure(done);
@@ -878,9 +886,9 @@ export async function getStandingInstructions(
       "disabled",
       "The agent is disabled on this deployment.",
     );
-  const user = caller.user();
-  const run = user ? await storedConversation(user, id) : undefined;
-  if (!run) return NOT_FOUND;
+  const found = await findConversation(caller, id);
+  if (!found.ok) return found;
+  const { user, run } = found.value;
   return {
     ok: true,
     value: { instructions: await standingInstructionsView(user, run) },
