@@ -752,6 +752,66 @@ export const approvalRequestId = (approval: Approval) =>
 const MAX_APPROVAL_PAGES = 3;
 const MAX_APPROVAL_POLLS = 3;
 
+type ApprovalReply =
+  | { summary: string | undefined; error?: never }
+  | { error: ProtocolError; summary?: never };
+
+function approvalReply(
+  message: Record<string, unknown>,
+  previous?: ApprovalReply,
+): ApprovalReply | undefined {
+  if (previous?.error) return previous;
+  const ext = object(message.extensions)
+    ? message.extensions.operations
+    : undefined;
+  const next = object(ext) ? ext.operation : undefined;
+  const declined = object(ext) ? ext.declined : undefined;
+  // A decline: nothing performed; this approval is never sent again (§6).
+  if (object(declined))
+    return {
+      error: new ProtocolError(
+        403,
+        "approval_declined",
+        undefined,
+        undefined,
+        undefined,
+        typeof declined.reason === "string"
+          ? { reason: declined.reason.slice(0, 500) }
+          : {},
+      ),
+    };
+  // New terms: never approved for the User (§6).
+  if (next !== undefined)
+    return {
+      error: new ProtocolError(
+        403,
+        "approval_required",
+        undefined,
+        undefined,
+        next,
+      ),
+    };
+  // The lab's Company Agents use data.error for stale or missing proposals.
+  // Nothing was performed; pass the Company's reason to the User.
+  if (object(message.data) && message.data.error) {
+    const reason = clip(message.text, 500);
+    return {
+      error: new ProtocolError(
+        403,
+        "approval_declined",
+        undefined,
+        undefined,
+        undefined,
+        reason ? { reason } : {},
+      ),
+    };
+  }
+  const text = clip(message.text, 2000);
+  return text || object(message.data)
+    ? { summary: text ?? previous?.summary }
+    : previous;
+}
+
 /**
  * Operations v3 in a conversation (§6): sends the User's approval in
  * `extensions.operations.approval`. Follows `has_more` pages and brief
@@ -759,9 +819,10 @@ const MAX_APPROVAL_POLLS = 3;
  * (bounded to ~40s: `wait=10` on the POST plus up to 3 `working` reads).
  * New terms come back as `approval_required`, and a decline, or an error in
  * answer to the approval, as `approval_declined`, as at an API. If the
- * Company is still working without a matching `as_of_request` reply, has
- * unread pages, or returned no conclusive reply, restores the pre-approval
- * read position and throws a retryable 503 so the operation stays `uncertain`.
+ * Without a matching `as_of_request` reply, falls back to legacy replies
+ * only after the Company finishes and all pages have been read. A read from
+ * another thread or an inconclusive outcome restores the pre-approval read
+ * position and throws a retryable 503 so the operation stays `uncertain`.
  */
 export async function approveInConversation(
   connection: Connection,
@@ -794,77 +855,38 @@ export async function approveInConversation(
   };
   let cursor = thread?.cursor;
   const seen = thread ?? { seen: [] as string[] };
-  let matched = false;
-  let matchedByRequestId = false;
-  let summary: string | undefined;
+  let attributed: ApprovalReply | undefined;
+  let legacy: ApprovalReply | undefined;
+  let sawEcho = false;
 
   const inspect = (read: ReturnType<typeof parseRead>) => {
+    if (read.id !== target.id) {
+      restore();
+      throw new ProtocolError(503, undefined);
+    }
     if (read.cursor) {
       cursor = read.cursor;
       if (thread) thread.cursor = read.cursor;
     }
     for (const e of read.events) {
+      const m =
+        e.type === "message" && object(e.message) ? e.message : undefined;
+      if (!sawEcho && m?.role === "user" && m.id === requestId) {
+        // An unattributed message before our own approval belongs to the
+        // earlier conversation, not to this request.
+        sawEcho = true;
+        legacy = undefined;
+      }
       if (seen.seen.includes(e.id as string)) continue;
       seen.seen = [...seen.seen, e.id as string].slice(-200);
-      if (e.type !== "message" || !object(e.message)) continue;
-      const m = e.message;
-      if (m.role === "user") {
-        // Any unattributed Company message seen before our own approval
-        // message isn't a reply to this approval.
-        if (m.id === requestId && !matchedByRequestId) {
-          matched = false;
-          summary = undefined;
-        }
-        continue;
-      }
-      // §8.4: a reply to another request, such as the proposal itself, isn't
-      // the answer to this approval.
-      if (m.as_of_request !== undefined && m.as_of_request !== requestId)
-        continue;
-      const ext = object(m.extensions) ? m.extensions.operations : undefined;
-      const next = object(ext) ? ext.operation : undefined;
-      const declined = object(ext) ? ext.declined : undefined;
-      // A decline: nothing performed; this approval is never sent again (§6).
-      if (object(declined))
-        throw new ProtocolError(
-          403,
-          "approval_declined",
-          undefined,
-          undefined,
-          undefined,
-          typeof declined.reason === "string"
-            ? { reason: declined.reason.slice(0, 500) }
-            : {},
-        );
-      // New terms: never approved for the User (§6).
-      if (next !== undefined)
-        throw new ProtocolError(
-          403,
-          "approval_required",
-          undefined,
-          undefined,
-          next,
-        );
-      // An error in `data`, as the lab's Company Agents answer a stale or
-      // missing proposal: not a result. Nothing was performed (a Company that
-      // doesn't know says so, §7), and this approval isn't sent again, as
-      // with a decline. What the Company said goes to the User as the reason.
-      if (object(m.data) && m.data.error) {
-        const reason = clip(m.text, 500);
-        throw new ProtocolError(
-          403,
-          "approval_declined",
-          undefined,
-          undefined,
-          undefined,
-          reason ? { reason } : {},
-        );
-      }
-      const text = clip(m.text, 2000);
-      if (text || object(m.data)) {
-        matched = true;
-        if (m.as_of_request === requestId) matchedByRequestId = true;
-        summary = text ?? summary;
+      if (!m || m.role === "user") continue;
+      // §8.4: A reply to this request outranks any unattributed fallback.
+      // An explicit reply to another request isn't a candidate at all.
+      if (m.as_of_request === requestId) {
+        attributed = approvalReply(m, attributed);
+        if (attributed?.error) throw attributed.error;
+      } else if (m.as_of_request === undefined) {
+        legacy = approvalReply(m, legacy);
       }
     }
   };
@@ -910,7 +932,7 @@ export async function approveInConversation(
   // retry with the same ID gets the original response.
   let pages = 0;
   let polls = 0;
-  while (!matchedByRequestId) {
+  while (!attributed) {
     if (read.hasMore) {
       if (!cursor || pages >= MAX_APPROVAL_PAGES) break;
       pages++;
@@ -928,14 +950,18 @@ export async function approveInConversation(
     break;
   }
 
-  if (!matchedByRequestId && (read.working || read.hasMore || !matched)) {
+  // Only fall back to legacy replies when there are no pending reads.
+  const reply =
+    attributed ?? (!read.working && !read.hasMore ? legacy : undefined);
+  if (!reply) {
     restore();
     throw new ProtocolError(503, undefined);
   }
 
+  if (reply.error) throw reply.error;
   return {
     summary:
-      summary ??
+      reply.summary ??
       `${connection.company?.document.organization.name ?? "The Company"} performed the approved operation.`,
   };
 }
