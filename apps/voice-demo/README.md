@@ -36,6 +36,36 @@ A TypeScript full-duplex continuous-voice web app built as an **external client*
    pnpm dev:voice
    ```
 
+## Client lifecycle
+
+[App.tsx](src/client/App.tsx) wires the views to hooks. The [channel SDK](../../docs/channel-sdk.md) coordinates local work. The [agent runtime](../../docs/architecture.md) owns the stored conversation and checks every decision. The WebRTC connection to Realtime and the event stream from Iris are independent.
+
+| Concern                                 | Start here                                                                                                                                                                              |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Login, target and session changes       | [Session hook](src/client/hooks/use-voice-session.ts), [token storage](src/client/lib/voice-session.ts), [HTTP client](src/client/lib/poppy-client.ts)                                  |
+| Microphone, mute, barge-in and turn end | [Realtime hook](src/client/hooks/use-voice-realtime.ts), [WebRTC client](src/client/lib/realtime-voice.ts)                                                                              |
+| Conversation replacement                | [Switch hook](src/client/hooks/use-voice-conversation-switch.ts), [Realtime tools](src/client/lib/voice-tools.ts)                                                                       |
+| Ordered events and queued writes        | [Event subscription](src/client/hooks/use-voice-events.ts), [coordinator](src/client/lib/voice-conversation-coordinator.ts), [display state](src/client/lib/voice-conversation-view.ts) |
+| Choices and decisions                   | [Turns](src/client/hooks/use-voice-turns.ts), [proposals](src/client/hooks/use-voice-proposals.ts), [spoken approval checks](src/client/lib/voice-approval.ts)                          |
+
+### What happens during a session
+
+1. **Sign in.** Stored tokens belong to a specific server target. Web Locks serialize shared refreshes across tabs. Without Web Locks the client does not rotate shared credentials. A blocked refresh has a 20-second deadline. Logout forgets the local session without waiting for that lock; remote revocation is best effort, with a 10-second timeout.
+2. **Start audio.** WebRTC startup has a 20-second deadline. Stop cancels startup, closes resources and stops microphone tracks, including tracks returned after cancellation. Barge-in invalidates the previous tool turn, not a request already accepted by Iris.
+3. **Send a turn.** The coordinator serializes mutations per conversation. A finite streamed reply finishes at its terminal event, without waiting for the connection to close. The separate `/events` subscription supplies the ordered transcript. A mutation can expose a pending revision before the stream catches up, blocking queued text and text choices. A terminal mutation preserves the full final snapshot.
+4. **Switch conversations.** An explicit switch retires the old audio session and preserves mute on restart. A voice tool preparing a replacement keeps the old conversation usable until the new one is ready. Interruption or failure before commit leaves the original target in place.
+5. **Review outcomes.** A former Company's informational record cannot be retried, settled or turned into a receipt. Reopening history does not give a receipt a fresh execution time. See [operation policy](../../docs/operation-policy.md).
+
+### Local regression checks
+
+Run from the repository root with `agent-browser` installed. The browser harness uses simulated services, audio and WebRTC. It does not measure live microphone quality, passkeys or provider latency.
+
+```sh
+pnpm --filter @poppy-lab/voice-demo test
+pnpm --filter @poppy-lab/voice-demo build
+(cd apps/voice-demo && node scripts/test-browser.mjs)
+```
+
 ## Voice approval and experimental turn end
 
 - **Approvals:** Review the exact proposal on its card. The only voice-eligible operation is a zero-fee change to the regular delivery day on the hosted Juniper demo (`https://grocery-demo.poppylab.dev`), with the expected structured terms and exactly one pending revision. Say, for example, **“I approve moving my recurring delivery to Saturday”** or **“Apruebo cambiar mi entrega recurrente al sábado”**. “Yes,” questions, corrections, and approvals for other days don't count. To change the terms, decline the pending proposal on the card, then ask again. Payments, other sensitive actions, unknown operations, local demo origins, missing or stale transcripts, and ambiguous proposal matches require the on-screen card. Voice evidence is single-use and expires 12 seconds after speech stops.

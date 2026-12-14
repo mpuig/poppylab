@@ -5,6 +5,21 @@ ordering, and client preflight checks. It does not own routes, wire schemas,
 React state, storage, account credentials, provider calls, or WebRTC. Client
 checks are not authorization; the server still validates each mutation.
 
+See the [workspace setup and restore example](../packages/pap-channel/README.md) and [architecture map](architecture.md). The SDK is a private TypeScript package, not an HTTP client or an iOS framework.
+
+## Building an external client
+
+Start with the [OpenAPI contract](../packages/pap-agent/openapi.json). All paths below are relative to `/api/v1`. Playground's cookie-based `/api/chat` and `/api/account` routes have different shapes. Do not copy those payloads into a native app.
+
+1. **Authenticate.** Follow [the native passkey flow](pap-agent.md#a-native-client-an-iphone-app). Keep the token pair in protected storage, scoped to the server and account. Serialize rotating refreshes across all users of that pair. Do not reuse a refresh token if the outcome of its exchange is unknown.
+2. **Open.** Create with `POST /conversations` or read `GET /conversations/{id}`. Verify the returned ID. Render an inactive conversation read-only. For a live one, subscribe to `GET /conversations/{id}/events` with the bearer token. Apply its opening `state` and subsequent events in order. On reconnect discard the old subscription and start from the new `state`.
+3. **Send.** Use `POST /conversations/{id}/messages` with `{ text, model? }` or `POST /conversations/{id}/answers` with `{ answer, model? }`. Forward the complete server choice, not its label. Start with JSON. For streaming, request `text/event-stream` and distinguish the finite turn response from the ongoing event subscription.
+4. **Sign in to a Company.** Open the single-use link from `POST /conversations/{id}/sign-ins` in a browser. A browser redirect is a hint. Check the conversation for the outcome and a current continuation. Do not infer completion from an existing signed-in flag when widening access.
+5. **Decide.** Use `POST /conversations/{id}/proposals/{proposal}/decision` with `{ company, revision, decision }`. Only `settle` also takes `outcome`. Preserve opaque revisions and check [operation policy](operation-policy.md). An inbox item from `GET /pending` is a navigation aid, not a grant.
+6. **Leave.** On logout invalidate the session locally before waiting for remote cleanup. Stop subscriptions, discard private snapshots and clear credentials. A transport timeout leaves the outcome of a sent mutation unknown. Reconcile from the server before offering a next action.
+
+For example, in Swift use an actor to serialize access to the rotating token pair. Capture a generation identifier in each `URLSession` task and check it again after each suspension before updating the UI. Cancel the old event task when changing conversations. A second opening of the same ID still needs a new generation. These are implementation suggestions, not a dependency on the TypeScript package.
+
 ## Session and conversation work
 
 Keep one `ChannelSession` per mounted client. Capture `channel.session` for
@@ -75,10 +90,10 @@ mutation invalidates an already-started restore when dispatched; it need not
 invalidate unrelated work in that generation. Schedule any active refresh that
 must see the result after the mutation finishes, not midway through its write.
 
-For CR-48 use a scope at request entry for first requests, streamed deltas,
+Capture a scope at request entry for first requests, streamed deltas,
 final results, consent checks and instruction changes. On an accepted response
 replacement update the address from `adopt`; rebind that request's guards to the
-returned scope and read a complete view when needed. For CR-49 never use a
+returned scope and read a complete view when needed. Never use a
 partial chat response to establish the opening base, and do not apply the old
 opening read over a later transcript. A blocked send can be submitted after the
 complete restore without reconstructing history from chat replies.
@@ -92,17 +107,14 @@ seed from the initial load until the stream opens. Pass its proposals to
 `observe(proposals, removedOrigins)` after an ordered event. Use the returned
 list (or `proposals` getter) in the display state. `removedOrigins` contains
 origins no longer connected, not former origins that also have a new active
-connection. End, account changes and privacy-invalidating authoritative view
-replacements must discard affected provisional data (on a privacy boundary,
-start a new reconciler seeded from the authoritative view and stop publishing to
-the old one). Do not feed the reconciled display list back into the SSE reducer.
+connection. On a Company access change, call `invalidateOrigins` for the affected origins and reject stale publications for those Companies. Keep unrelated pending revisions. On an account switch discard the whole view. Do not feed the reconciled display list back into the SSE reducer.
 When the server announces expiry, normalize it before observing the event.
 
 Inside the serial task and just before dispatch, capture
 `const mutation = reconciler.beginMutation()`. On a current same-conversation
 turn or decision response, combine **only its proposals**, via
 `mutation.publish(result.state.proposals)`, before allowing the next task to run.
-Do not take its transcript, Company list or auth state as an SSE event. The
+Do not treat an active mutation's transcript, Company list or auth state as an SSE event. If the mutation reports the conversation ended first, preserve its complete terminal snapshot, including redactions, before closing the stream. The
 publication ticket is single-use. Skip it if the scope, active state or caller
 has since changed. The next task checks `hasPendingProposal` at dispatch (this
 also blocks a pending revision not yet seen in SSE).
@@ -126,7 +138,8 @@ Use `canDecideProposal` on the card and again at dispatch with a
 `ProposalPresence` of `active`, `removed`, or `unknown`:
 
 - A live, exact proposal on an active connection allows approve/decline/wait.
-- An exact `uncertain` approval on an active connection allows retry/settle.
+- An exact `uncertain` approval on an active connection can be eligible for retry or settlement. The server separately checks retry evidence and access.
+- `informational: true` rules out all decisions and receipts, even after reconnection. The adapter must check that field before calling the SDK or map the record to non-active presence. `ChannelProposal` itself does not carry the flag.
 - Ended conversations, former proposals or indeterminate ownership don't allow
   any operation action. Continue to display their non-actionable evidence.
 
@@ -145,7 +158,7 @@ there are any proposals or visible sign-in buttons.
   for the same Company, with sign-in and a newer consent count than the supplied
   baseline, in an active conversation. Map `pending` from a consent-specific
   observation (Voice `signingIn`; Playground's explicit server hint if
-  restoring). Generic `authPending` can reflect other busy work and is not
+  restoring: `signInExpiresAt`, in Unix milliseconds). Generic `authPending` can reflect other busy work and is not
   sufficient to start watching/restoring a login. On a network failure keep
   waiting or time out; don't pass a fabricated negative observation. The
   adapter owns the polling cadence, popup, expiry and generation checks.
@@ -161,6 +174,7 @@ there are any proposals or visible sign-in buttons.
   queuing a possibly stale offer; reread the offer and check its key. Only a
   still-live, matching explicit read resume is returned, once. A claim is not
   a retry instruction and grants no authorization.
+- Pass the original `{ resume, resumeId }` answer unchanged. `resume` names the Company origin. The opaque `resumeId` identifies a wait, not a task. The SDK deduplicates by that ID even if a new message repeats the offer. Only pre-existing legacy waits accept `{ resume }` alone; those use the offer key. Never invent a nonce or strip one on retry. The server checks the current question and task again.
 - `PendingReader<T>` shares a pending inbox load and coalesces invalidations
   (`new PendingReader<PendingItem[]>(50)` matches Voice). Pass `{load(signal),
 publish(value), onError(error)}`; those callbacks belong to the current
@@ -177,9 +191,7 @@ publish(value), onError(error)}`; those callbacks belong to the current
   a terminal failure. Playground may adapt its final `answer` similarly.
   Terminal frames settle without EOF, and later frames are ignored. EOF before
   terminal returns `undefined` for the adapter's existing recovery/error path.
-  Use an adapter-owned deadline with `AbortSignal.any` for stalled startup or
-  turn reads; do not use a finite-turn deadline for long-lived conversation
-  subscriptions. Do not repeat an effect because its stream was cut short.
+  Combine the adapter's deadline and parent signal with `composeAbortSignals` for startup or turn reads. Call `dispose()` in `finally` to release listeners even on success. This works without `AbortSignal.any`. Do not use a finite-turn deadline for long-lived conversation subscriptions. Do not repeat an effect because its stream was cut short.
 
 Voice keeps its storage/logout and credential-rotation protocol, transport,
 Jev checks, voice-turn guard and receipt presentation in the app. The SDK's
@@ -196,5 +208,4 @@ queue isolation, ordered proposal reconciliation, informational former records,
 consent/continuation negatives, hostile/non-terminating read lifetimes, and
 pending invalidation. Client-specific races, transport guards, privacy,
 authorization, and UI affordances must be tested again through the app adapters.
-No transport schema, server change, or new runtime dependency is required for
-these contracts.
+Test each adapter against the current wire schema. In particular, an older generated answer type can silently drop `resumeId` during serialization.

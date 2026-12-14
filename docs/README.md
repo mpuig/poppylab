@@ -19,6 +19,8 @@ understand the protocol or implement it.
 How Poppy Lab itself is built and what it covers. These describe the current
 code and change with it.
 
+Start with [How Iris handles a request](architecture.md) for the component map and request sequences. To add a client, follow the [channel guide](channel-sdk.md) and [TypeScript example](../packages/pap-channel/README.md). For changes to approvals, read [operation policy](operation-policy.md) before changing a card or a server handler.
+
 | Note                                                                                                                                                                                     | Covers                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Poppy 1.0](poppy-1.0.md)                                                                                                                                                                | What changed in the move to 1.0 and Operations v3, section by section, and what's missing                                                           |

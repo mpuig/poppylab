@@ -189,6 +189,21 @@ The same Next.js app runs with `next dev`/`next start` on Node and on Cloudflare
 
 **Open before calling it robust:** drop `script-src 'unsafe-inline'` from the playground CSP without forcing SSR on static pages — Next.js 16 emits 7–104 inline Turbopack/RSC Flight scripts per prerendered page (576 unique SHA-256 hashes across the 41 static routes, too large for one global header), so this needs per-route build-time SHA-256 hashes (computed from `.open-next/cache` in `apps/playground/scripts/build-worker.mjs` and applied in `apps/playground/worker.ts`, watching header size on large pages such as `/developers/api` and keeping Cloudflare HTML rewrites off) plus a per-request nonce or response-time hashing on the one dynamic HTML route, `/playground/[id]`, whose Flight payload embeds the conversation ID; an edge rate-limit rule per IP in front of the Companies; the replaced-refresh-token revocation after sign-in is best effort and may be cut when the Worker response ends; and no live model run in production yet with a visitor's own key (the free model, on Workers AI, needs none).
 
+### Conversation storage and conflicts
+
+The [run size limits](../packages/pap-agent/src/run-size.ts) apply to UTF-8 JSON before sealing. They leave space for encryption and base64 encoding in a Worker's 2 MB row.
+
+| Resource                    | Limit           | When full                                                                                                                   |
+| --------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Run including a new Company | 900,000 bytes   | Refuse the connection with `conversation_full`. Reserve the remaining space for ongoing work.                               |
+| Stored run                  | 1,400,000 bytes | Reject an oversized save. The limit also applies during reconciliation.                                                     |
+| Operations per connection   | Normally 20     | Evict eligible records first. Concurrent uncertain approvals alone can exceed 20. Refuse new proposals until space returns. |
+| Former Company notes        | Normally 8      | Prune name-only notes first. Keep minimal evidence of unresolved approvals even above eight.                                |
+
+A request that loses its write lease cannot replace the newer conversation. The runtime tries to merge operation evidence into the live record. If that merge is too large, it tries again with only uncertain changes. It cannot restore an archived or deleted run. See [operation policy](operation-policy.md).
+
+After `409 conversation_save_conflict`, reload and check the outcome before deciding what to do. A local cancellation cannot retract a Company request. `409 conversation_reset_conflict` means the reset did not finish; do not present it as a successful reset.
+
 ## Hostnames
 
 The demo Companies are named by what they are: `grocery-demo.poppylab.dev` (Juniper Market), `food-demo.poppylab.dev` (Lantern Noodle Bar), `bank-demo.poppylab.dev` (Harborline Bank), `airline-demo.poppylab.dev` (Northwind Air) and `energy-demo.poppylab.dev` (Fernwick Power & Light, which has had no other name). They were `juniper`, `noodles`, `harborline` and `northwind` before; the dated deployment records below keep the names of their day. A Company's origin is its identifier, so the rename is a new identity: signed-in sessions and consents made at the old hosts do not carry over, and the old hosts are not redirected. Local development hosts (`juniper.localhost` and the others) are unchanged.

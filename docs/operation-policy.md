@@ -1,4 +1,19 @@
-# Operation views and reconciliation
+# Operation policy: decisions, disclosure and reconciliation
+
+When a response arrives late, ask three questions separately: what evidence must survive, who may see it, and what can still be sent? The [runtime policy](../packages/pap-agent/src/operation-policy.ts) answers them independently. A channel cannot infer permission from a card's presence.
+
+## Decision guide
+
+| Record                           | Client behavior                                                                                                                                 |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live `proposed` terms            | Show the exact revision. Send the Company origin, operation ID and revision for a decision. A replacement revision needs a fresh decision.      |
+| Active `uncertain` approval      | Do not approve again. Retry only the existing approval when eligible, or record the user's verified outcome with `settle`. Settlement is local. |
+| Former or `informational` record | Show status only. Do not offer retry, settlement or a receipt. Reconnecting the origin does not restore authority.                              |
+| Ended conversation               | Show read-only history. No action, even if a previous snapshot contained a live proposal.                                                       |
+
+A normal removal stops with `409 approval_unsettled` if the connection already has an uncertain approval. A race is different. A writer can lose its lease, another request can remove the Company, and only then can the first writer report the uncertainty. The [merge](../packages/pap-agent/src/run-operation-merge.ts) keeps evidence under the former connection. It does not reconnect the Company.
+
+## What clients receive
 
 `Proposal.changedAt?: number` is the server's stored operation change time in
 Unix milliseconds. It appears in a conversation snapshot and in proposal event
@@ -16,6 +31,8 @@ unrelated operation (including the same ID at a different company) is not
 blocked. A successful decision may also return a metadata-only informational
 acknowledgment if the card can no longer be disclosed or retained. It is not
 an additional snapshot proposal.
+
+## Account changes and retention
 
 After an account or consent change, the server can still reconcile a late
 result without exposing the old account's card or supplying receipt data. An
@@ -37,9 +54,11 @@ does not fit.
 
 Normal recording and lost-lease merges use the same eviction order and remove
 metadata belonging to evicted records. `MAX_OPERATIONS` is the ordinary
-per-connection limit. Concurrent requests can each observe room and produce
+per-connection limit of 20. Concurrent requests can each observe room and produce
 more uncertain approvals than fit under that limit. In that exceptional case
 only uncertain approvals may exceed it, new offers have no space until an
 outcome makes room, and settlement normalizes the store again. Existing global
 storage, company, and archive limits still apply. A late release cannot reopen
 or write to an archived or deleted conversation.
+
+See [storage limits and conflicts](portable-runtime.md#conversation-storage-and-conflicts) for the byte budget and [ordered proposals](channel-sdk.md#proposals-and-ordered-sse-voice) for client-side reconciliation.
