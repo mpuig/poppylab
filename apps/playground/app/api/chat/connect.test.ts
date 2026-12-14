@@ -961,7 +961,7 @@ describe("remove, as the reading finds it: only ever asked about", () => {
       about: ["Juniper"],
     });
     expect(turn.answer.text).toBe(
-      "An approval sent to Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
+      "An approval for Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
     );
     expect(turn.answer).not.toHaveProperty("connections");
     expect(carried()).toEqual([]);

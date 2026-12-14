@@ -38,7 +38,7 @@ const caller: Caller = {
   signIns: { holds: () => false, bind: () => {}, release: () => {} },
 };
 
-it.each(["HTTP", "conversation", "nonce replay", "live"] as const)(
+it.each(["HTTP", "conversation", "nonce replay", "live", "accepted"] as const)(
   "checks the first approval deadline at the outbound boundary (%s)",
   async (path) => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -53,7 +53,10 @@ it.each(["HTTP", "conversation", "nonce replay", "live"] as const)(
               headers: { "DPoP-Nonce": "fresh" },
             },
           )
-        : Response.json({ operation_id: "op_1", summary: "Order placed" }),
+        : Response.json(
+            { operation_id: "op_1", summary: "Order placed" },
+            { status: path === "accepted" ? 202 : 200 },
+          ),
     );
     vi.stubGlobal("fetch", fetch);
     const headers = vi.mocked(sessionHeaders);
@@ -74,7 +77,8 @@ it.each(["HTTP", "conversation", "nonce replay", "live"] as const)(
       headers
         .mockResolvedValueOnce(preparedHeaders)
         .mockImplementationOnce(delayedHeaders);
-    else if (path !== "live") headers.mockImplementationOnce(delayedHeaders);
+    else if (path !== "live" && path !== "accepted")
+      headers.mockImplementationOnce(delayedHeaders);
     configureAgentRuntime(() => ({ serving: true, storage: memoryBackend() }));
     await withAgentRuntime(async () => {
       const held = await createRun(visitor, COMPANY);
@@ -133,7 +137,14 @@ it.each(["HTTP", "conversation", "nonce replay", "live"] as const)(
       );
       const saved = (await loadRun(visitor, held.id))?.run.connections[0]
         ?.operations?.op_1;
-      if (path === "live") {
+      if (path === "accepted") {
+        expect(response).toMatchObject({
+          status: 502,
+          body: { operationState: "uncertain" },
+        });
+        expect(saved?.state).toBe("uncertain");
+        expect(await recentAgentApprovals(visitor, COMPANY)).toHaveLength(1);
+      } else if (path === "live") {
         expect(response.status).toBe(200);
         expect(saved?.state).toBe("succeeded");
         expect(await recentAgentApprovals(visitor, COMPANY)).toHaveLength(1);
@@ -147,7 +158,9 @@ it.each(["HTTP", "conversation", "nonce replay", "live"] as const)(
         expect(await recentAgentApprovals(visitor, COMPANY)).toEqual([]);
       }
       expect(fetch).toHaveBeenCalledTimes(
-        path === "nonce replay" || path === "live" ? 1 : 0,
+        path === "nonce replay" || path === "live" || path === "accepted"
+          ? 1
+          : 0,
       );
       expect(headers).toHaveBeenCalledTimes(path === "nonce replay" ? 2 : 1);
     });

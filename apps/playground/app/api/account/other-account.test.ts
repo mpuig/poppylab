@@ -245,7 +245,10 @@ beforeEach(() => {
   // The request is refused with the terms; its approval is performed.
   payments = [
     refused(terms()),
-    () => ({ summary: "Paid $23.40, memo Lantern order LNB-881" }),
+    () => ({
+      operation_id: "op_1",
+      summary: "Paid $23.40, memo Lantern order LNB-881",
+    }),
   ];
   transport.mockReset().mockImplementation(async (url) => {
     if (url.endsWith("/poppy/openapi.json")) return api(new URL(url).origin);

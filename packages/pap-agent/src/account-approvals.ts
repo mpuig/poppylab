@@ -25,6 +25,7 @@ import {
   sendApproval,
   type Operation,
 } from "./runtime";
+import { confirmedApprovalSummary } from "./operation-validation";
 import { shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
@@ -501,19 +502,14 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   request.operationRequested = op;
   let completedSummary: string;
   try {
-    const result = (await sendApproval(
+    const result = await sendApproval(
       connection,
       prepared,
       approver,
       input,
       deadline,
-    )) as {
-      summary?: unknown;
-    } | null;
-    completedSummary =
-      typeof result?.summary === "string"
-        ? result.summary.slice(0, 2000)
-        : "The Company performed the approved operation.";
+    );
+    completedSummary = confirmedApprovalSummary(op, result);
     transitionOperation(op, {
       kind: "performed",
       approver,
@@ -733,11 +729,11 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       );
     }
     if (
-      // §8.12, §8.3: closed for good, and a message the Company had
-      // accepted would have got its first answer again.
-      refusal === "conversation_closed" ||
-      // The Company no longer has it. Only a first send is known then.
-      (refusal === "conversation_not_found" && body.action === "approve")
+      // A closed or missing thread refuses this send. Its bounded request
+      // history may have evicted an earlier success; never settle a retry here.
+      body.action === "approve" &&
+      (refusal === "conversation_closed" ||
+        refusal === "conversation_not_found")
     ) {
       const summary =
         "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.";

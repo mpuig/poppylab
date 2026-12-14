@@ -473,7 +473,7 @@ function buildSchemas(): Record<string, Schema> {
           type: "string",
           enum: ["proposal", "signin", "question"],
           description:
-            "`proposal`: a Company holds a change for the user's approval, or an approval was sent and its outcome is unknown, for the user to check with the Company. `signin`: a Company sign-in to finish or to do again. `question`: the agent asked, and the user's next message or a quick reply answers.",
+            "`proposal`: a Company holds a change for the user's approval, or an approval was recorded and its outcome is unknown, for the user to check with the Company. `signin`: a Company sign-in to finish or to do again. `question`: the agent asked, and the user's next message or a quick reply answers.",
         },
         company: ref("CompanyRef", "Company it is at, when it is at one."),
         text: str(
@@ -1437,7 +1437,7 @@ export function openApiDocument() {
           operationId: "decideProposal",
           summary: "Decide a proposal, or an approval whose outcome is unknown",
           description:
-            "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).\n\nAn approval whose outcome is unknown (`state: uncertain`: it was sent and no answer came) may have been performed, so it is neither approved again nor declined (409 `outcome_unknown`). Two decisions answer it, as the playground's own do: `retry` resends that same approval, which the Company performs at most once; `settle`, with `outcome` (`done` or `not_done`), records what the user found when they checked with the Company, and sends nothing. A settled proposal carries `userSaid`. Either is answered 409 `outcome_known` once the outcome is known, and a `retry` with no approval out 409 `nothing_to_retry`.\n\nA decision is never made twice: on a proposal already decided or answered (performed, declined, refused, superseded, settled) it is answered 409 `outcome_known` and nothing is sent, so a client that resends a decision whose answer was lost learns what happened. Only terms that ran out are answered 410 `proposal_expired`, the one case to ask for the change again.",
+            "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).\n\nAn approval whose outcome is unknown (`state: uncertain`: the agent recorded the approval but cannot confirm the outcome or even guarantee delivery) may have been performed, so it is neither approved again nor declined (409 `outcome_unknown`). Two decisions answer it, as the playground's own do: `retry` resends that same approval, which the Company performs at most once; `settle`, with `outcome` (`done` or `not_done`), records what the user found when they checked with the Company, and sends nothing. A settled proposal carries `userSaid`. Either is answered 409 `outcome_known` once the outcome is known, and a `retry` with no approval out 409 `nothing_to_retry`.\n\nA decision is never made twice: on a proposal already decided or answered (performed, declined, refused, superseded, settled) it is answered 409 `outcome_known` and nothing is sent, so a client that resends a decision whose answer was lost learns what happened. Only terms that ran out are answered 410 `proposal_expired`, the one case to ask for the change again.",
           parameters: pathParameters(
             conversationOperations.decideProposal.parameters,
             {
@@ -1472,7 +1472,7 @@ export function openApiDocument() {
             },
             "409": {
               description:
-                "Another request holds the conversation; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already sent and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
+                "Another request holds the conversation; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
               ...json(ref("Error")),
             },
             "410": {
@@ -1497,7 +1497,7 @@ export function openApiDocument() {
             },
             "502": {
               description:
-                "The approval (or its retry) was sent and the Company's answer was lost (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
+                "The agent cannot confirm the outcome of the approval or its retry (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
               ...json(ref("Error")),
             },
           },

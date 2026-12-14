@@ -283,6 +283,7 @@ beforeEach(() => {
           terms(),
         );
       return {
+        operation_id: operation,
         summary: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
       };
     }
@@ -374,7 +375,7 @@ describe("a change the User approved in words", () => {
     await say("¿se hizo el cambio?");
     const { config, tools } = given();
     expect(config.context).toContain("operation op_1, last changed ");
-    expect(config.context).toContain("outcome is unknown");
+    expect(config.context).toContain("whether the change was made is unknown");
     expect(config.context).not.toContain("Matcha");
     expect(tools).not.toHaveProperty("operation_terms");
   });

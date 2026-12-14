@@ -191,6 +191,47 @@ describe("accountAction persistence failure handling", () => {
     configureBackend(memoryBackend());
   });
 
+  it.each([
+    null,
+    {},
+    { summary: "Missing identity" },
+    { operation_id: "another", summary: "Wrong operation" },
+    { operation_id: "op_1", revision: "r0", summary: "Wrong revision" },
+    { operation_id: "op_1" },
+    { operation_id: "op_1", summary: "   " },
+    { operation_id: "op_1", summary: "Processing", status: "pending" },
+    { operation_id: "op_1", summary: "Ambiguous", error: "failed" },
+  ])(
+    "keeps the exact HTTP approval uncertain without a valid receipt (%j)",
+    async (receipt) => {
+      const { action, read } = await approvalRun();
+      runtimeMocks.sendApproval.mockResolvedValueOnce(receipt);
+      expect(await action("approve")).toMatchObject({
+        status: 502,
+        body: { code: "outcome_unknown", operationState: "uncertain" },
+      });
+      const checkpoint = await read();
+      expect(checkpoint.state).toBe("uncertain");
+      expect(checkpoint.result).toBeUndefined();
+      expect((await action("decline")).status).toBe(409);
+      expect((await action("approve")).status).toBe(409);
+      runtimeMocks.sendApproval.mockResolvedValueOnce({
+        operation_id: "op_1",
+        revision: "r1",
+        summary: "Confirmed",
+      });
+      expect((await action("retry")).status).toBe(200);
+      expect(runtimeMocks.sendApproval.mock.calls[1]![1]).toMatchObject({
+        approval: checkpoint.approval!,
+        request: checkpoint.request!,
+      });
+      expect(await read()).toMatchObject({
+        state: "succeeded",
+        result: { summary: "Confirmed" },
+      });
+    },
+  );
+
   it.each(["succeeded", "uncertain"] as const)(
     "keeps an exact retry after the Company's %s answer is not saved",
     async (outcome) => {
@@ -209,7 +250,10 @@ describe("accountAction persistence failure handling", () => {
           expect((await action("decline")).status).toBe(409);
           failNextWrite();
           if (outcome === "uncertain") throw new Error("Lost the reply");
-          return { summary: "Private Company receipt" };
+          return {
+            operation_id: op.operation_id,
+            summary: "Private Company receipt",
+          };
         },
       );
       const first = await decision("approve");
@@ -241,7 +285,7 @@ describe("accountAction persistence failure handling", () => {
         async (_connection, op: Operation) => {
           expect(op.approval).toEqual(original!.approval);
           expect(op.request).toEqual(original!.request);
-          return { summary: "Order placed" };
+          return { operation_id: op.operation_id, summary: "Order placed" };
         },
       );
       expect(await action("retry")).toMatchObject({
@@ -462,6 +506,7 @@ describe("accountAction persistence failure handling", () => {
     const allowance = await recentAgentApprovals(visitor, COMPANY);
     expect(allowance).toHaveLength(1);
     runtimeMocks.sendApproval.mockResolvedValueOnce({
+      operation_id: "op_1",
       summary: "Order placed",
     });
     expect((await action("retry")).status).toBe(200);
@@ -535,6 +580,7 @@ describe("accountAction persistence failure handling", () => {
         });
         expect(allowance).toHaveLength(1);
         runtimeMocks.sendApproval.mockResolvedValueOnce({
+          operation_id: "op_1",
           summary: "Order placed",
         });
         expect((await action("retry")).status).toBe(200);
@@ -612,6 +658,7 @@ describe("accountAction persistence failure handling", () => {
     vi.setSystemTime(deadline);
     await setStandingInstruction(visitor, connection, null);
     runtimeMocks.sendApproval.mockResolvedValueOnce({
+      operation_id: "op_1",
       summary: "Order placed",
     });
     expect((await action("retry")).status).toBe(200);
@@ -666,7 +713,7 @@ describe("accountAction persistence failure handling", () => {
           approval: { approver: "agent", reference: op.approval!.reference },
         });
         expect(op.approval).not.toHaveProperty("input_type");
-        return { summary: "Order placed" };
+        return { operation_id: op.operation_id, summary: "Order placed" };
       },
     );
     expect(await action("approve", { instruction: true })).toMatchObject({
@@ -677,6 +724,42 @@ describe("accountAction persistence failure handling", () => {
     });
     expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["chat", "v1"])(
+    "does not publish an unrelated HTTP receipt through %s",
+    async (channel) => {
+      const { caller, id, visitor, read, decision } = await approvalRun();
+      const ref = { company: COMPANY, proposal: "op_1", revision: "r1" };
+      const held = await acquireRun(visitor, id);
+      if (!held || held === "busy") throw new Error("Expected the run lock");
+      held.run.asking = { approve: [ref] };
+      await releaseRun(visitor, held);
+      const unrelated = "Private receipt for a different operation";
+      runtimeMocks.sendApproval.mockResolvedValueOnce({
+        operation_id: "op_other",
+        summary: unrelated,
+      });
+      if (channel === "chat") {
+        const reply = await chatTurn(
+          {
+            conversation: id,
+            read: async () => ({ answer: { approve: ref } }),
+          },
+          caller,
+        );
+        expect(JSON.stringify(reply.body)).not.toContain(unrelated);
+      } else {
+        const reply = await decision("approve");
+        expect(reply.status).toBe(502);
+        expect(await reply.text()).not.toContain(unrelated);
+      }
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+      expect(await read()).toMatchObject({
+        state: "uncertain",
+        approval: { approver: "user" },
+      });
+    },
+  );
 
   it.each(["tap", "typed"] as const)(
     "checkpoints a %s approval through chat before acknowledging it",
@@ -699,7 +782,7 @@ describe("accountAction persistence failure handling", () => {
         expect(stored.state).toBe("uncertain");
         expect(stored.approval?.input_type ?? "tap").toBe(input);
         failNextWrite();
-        return { summary: "Order placed" };
+        return { operation_id: "op_1", summary: "Order placed" };
       });
       const answer = await chatTurn(
         {
@@ -735,6 +818,7 @@ describe("accountAction persistence failure handling", () => {
     };
     connection.operations!.op_1!.request = request;
     runtimeMocks.sendApproval.mockResolvedValueOnce({
+      operation_id: "op_1",
       summary: "Order placed",
     });
     const answer = await actOn(
@@ -757,7 +841,7 @@ describe("accountAction persistence failure handling", () => {
       async (_connection, op: Operation) => {
         expect(op.request).toEqual(request);
         expect(op.approval).toEqual(saved.approval);
-        return { summary: "Original result" };
+        return { operation_id: op.operation_id, summary: "Original result" };
       },
     );
     expect(await action("retry")).toMatchObject({
@@ -810,7 +894,7 @@ describe("accountAction persistence failure handling", () => {
           },
           op_1: { state: "succeeded" },
         });
-        return { summary: "Order placed" };
+        return { operation_id: "op_new", summary: "Order placed" };
       },
     );
     const answer = await actOn(
@@ -986,6 +1070,7 @@ describe("accountAction persistence failure handling", () => {
       await releaseRun(visitor, held);
 
       runtimeMocks.sendApproval.mockResolvedValueOnce({
+        operation_id: "op_1",
         summary: "Order placed.",
       });
 
@@ -1185,7 +1270,7 @@ describe("accountAction persistence failure handling", () => {
         async (_connection, retry) => {
           expect(retry.approval).toEqual(approval);
           expect(retry.request).toEqual(request);
-          return { summary: result };
+          return { operation_id: retry.operation_id, summary: result };
         },
       );
       const reply = await accountAction(
@@ -1301,7 +1386,7 @@ describe("accountAction persistence failure handling", () => {
     expect(reply.body).toMatchObject({
       code: "approval_unsettled",
       error:
-        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+        "An approval for Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
     });
   });
 });

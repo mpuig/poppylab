@@ -6,7 +6,7 @@ import type {
   Run,
 } from "./run-types";
 
-/** The approval was sent; retention is required even if no action is permitted. */
+/** The approval may have been sent; retain it even when no action is permitted. */
 export function needsReconciliation(
   op: Operation | undefined,
 ): op is Operation<"uncertain"> {

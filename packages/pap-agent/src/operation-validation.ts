@@ -11,6 +11,33 @@ const canonical = (value: unknown): string =>
       : v,
   );
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** The Operations gate returns the performed operation's ID and summary.
+ * A successful HTTP exchange alone is not evidence of performance. */
+export function confirmedApprovalSummary(
+  op: Operation,
+  value: unknown,
+): string {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    "error" in value ||
+    "status" in value ||
+    "state" in value ||
+    "operation" in value ||
+    "declined" in value ||
+    !("operation_id" in value) ||
+    value.operation_id !== op.operation_id ||
+    ("revision" in value && value.revision !== op.revision) ||
+    !("summary" in value) ||
+    typeof value.summary !== "string" ||
+    !value.summary.slice(0, 2000).trim()
+  )
+    throw new Error("Unconfirmed approval result");
+  return value.summary.slice(0, 2000);
+}
+
 export type RemoteOperation = Pick<
   Operation,
   "operation_id" | "revision" | "summary" | "expires_at"

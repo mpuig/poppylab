@@ -41,6 +41,7 @@ import { connected, discovered } from "@poppy-lab/pap-agent/testing";
 import { keepLines } from "@poppy-lab/pap-agent/inspector-log";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
+import { normalizeOperations } from "@poppy-lab/pap-agent/operation-store";
 import { recordTurn } from "@poppy-lab/pap-agent/transcript";
 import { GET, POST } from "./route";
 
@@ -98,6 +99,7 @@ async function conversation(change: (run: Run) => void = () => {}) {
   a.operations = { op_1: proposal(shop) };
   b.operations = { op_1: proposal(food) };
   change(run);
+  for (const connection of run.connections) normalizeOperations(connection);
   id = `run_companies_${String(++count).padStart(4, "0")}`;
   await seedRun("v".repeat(43), id, run);
   return run;
@@ -403,7 +405,7 @@ describe("removing a Company from a conversation", () => {
     expect(await refused.json()).toEqual({
       code: "approval_unsettled",
       error:
-        "An approval sent to Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
+        "An approval for Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
       operations: [card(sentThere)],
     });
     expect(transport).not.toHaveBeenCalled();

@@ -126,7 +126,14 @@ vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
   approvalFor: (
     await vi.importActual<typeof Runtime>("@poppy-lab/pap-agent/runtime")
   ).approvalFor,
-  sendApproval: state.request,
+  sendApproval: async (
+    ...[connection, op, approver, input]: Parameters<
+      typeof Runtime.sendApproval
+    >
+  ) => ({
+    operation_id: op.operation_id,
+    ...(await state.request(connection, op, approver, input)),
+  }),
   recordOperation: (
     await vi.importActual<typeof OperationStore>(
       "@poppy-lab/pap-agent/operation-store",
@@ -254,6 +261,8 @@ beforeEach(async () => {
   // the same fixture revision into an unrelated conversation.
   delete (state.run as { taskMemory?: unknown }).taskMemory;
   delete (state.connection as { closedRevisions?: string[] }).closedRevisions;
+  delete (state.connection as { operationEvidence?: unknown })
+    .operationEvidence;
   (state.connection as { companyAccount?: string }).companyAccount = ELENA;
   visitor = await seedRun(
     "v".repeat(43),
@@ -2095,17 +2104,28 @@ describe("An operation whose conversation refuses the approval (§8.10, §8.12)"
     },
   );
 
-  it("knows a retry the closed conversation refuses was never taken", async () => {
+  it("does not infer nonperformance from a closed thread after losing an approval reply", async () => {
     sendThenFail(lost);
     expect((await act("approve")).status).toBe(502);
     expect(state.connection.operations.op_test.state).toBe("uncertain");
-    // §8.3: had the Company accepted the message, it would answer it again.
+    // The gateway's bounded request history can lose the original ID.
+    const original = structuredClone(state.connection.operations.op_test);
     state.request.mockRejectedValueOnce(
       new ProtocolError(409, "conversation_closed"),
     );
     const r = await act("retry");
-    expect(r.status).toBe(409);
-    expect((await r.json()).operation).toMatchObject({ state: "expired" });
+    expect(r.status).toBe(502);
+    expect(await r.json()).toMatchObject({
+      code: "outcome_unknown",
+      operationState: "uncertain",
+    });
+    expect(state.connection.operations.op_test).toMatchObject({
+      state: "uncertain",
+      approval: original.approval,
+      request: original.request,
+    });
+    expect((await act("decline")).status).toBe(409);
+    expect(state.request).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the outcome unknown when a retry finds the conversation gone", async () => {
@@ -2458,9 +2478,9 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
   const juniper = "http://juniper.localhost:4100";
   /** The hour's agent approvals at Juniper, as the server keeps them. */
   const approvals = () => recentAgentApprovals(visitor, juniper);
-  const propose = (cents = 1200) => {
-    connection.operations.op_rule = {
-      operation_id: "op_rule",
+  const propose = (cents = 1200, id = "op_rule") => {
+    connection.operations[id] = {
+      operation_id: id,
       account: ELENA,
       accountWords: "tracked",
       revision: "r1",
@@ -2478,11 +2498,11 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     await storage().remove(visitor, `agent-approvals:${juniper}`);
     propose();
   });
-  const approve = (instruction?: unknown, revision = "r1") =>
+  const approve = (instruction?: unknown, revision = "r1", id = "op_rule") =>
     POST(
       request({
         action: "approve",
-        id: "op_rule",
+        id,
         revision,
         ...(instruction ? { instruction } : {}),
       }),
@@ -2718,17 +2738,17 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     sendThenFail(() => new ProtocolError(409, "out_of_stock"));
     expect((await approve(rule)).status).toBe(409);
     expect(await approvals()).toHaveLength(4);
-    // Declined: given back too.
-    propose();
+    // A different order is declined: its place is given back too.
+    propose(1200, "op_declined");
     state.request.mockRejectedValueOnce(
       new ProtocolError(403, "approval_declined"),
     );
-    expect((await approve(rule)).status).toBe(200);
+    expect((await approve(rule, "r1", "op_declined")).status).toBe(200);
     expect(await approvals()).toHaveLength(4);
     // An unknown outcome keeps it: it may have been performed.
-    propose();
+    propose(1200, "op_unknown");
     sendThenFail(lost);
-    expect((await approve(rule)).status).toBe(502);
+    expect((await approve(rule, "r1", "op_unknown")).status).toBe(502);
     expect(await approvals()).toHaveLength(5);
   });
 
@@ -2756,9 +2776,10 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     });
     // The retry is the same approval: not zero cents, and not a second one.
     expect(await approvals()).toMatchObject([{ cents: 2000 }]);
-    for (const status of [200, 200, 409]) {
-      propose(2000);
-      expect((await approve(rule)).status).toBe(status);
+    for (const [index, status] of [200, 200, 409].entries()) {
+      const id = `op_order_${index}`;
+      propose(2000, id);
+      expect((await approve(rule, "r1", id)).status).toBe(status);
     }
     expect(state.request).toHaveBeenCalledTimes(4);
   });
@@ -3117,10 +3138,11 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       expect(await traced(rule)).toEqual([
         "Standing instruction not applied · the terms include a refund, which it never approves; waiting for you",
       ]);
-      propose();
-      await note(lower);
+      const id = "op_without_refund";
+      propose(1200, id);
+      await note(lower, { id });
       // The User lowered the limit: the reason is another, and is kept too.
-      await note({ maxCents: 500, currency: "USD" });
+      await note({ maxCents: 500, currency: "USD" }, { id });
       expect(kept().slice(-2)).toEqual([
         over,
         "Standing instruction not applied · the total, $12.00, is over your limit of $5.00; waiting for you",
@@ -3205,7 +3227,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       "a closed conversation",
       () => new ProtocolError(409, "conversation_closed"),
       "expired",
-      "expired",
+      "uncertain",
     ],
     [
       "a conversation the Company no longer has",

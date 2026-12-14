@@ -301,10 +301,10 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
     expect(trace.at(-1)).toContain("already completed");
     expect(trace.filter((line) => line.includes("Approval"))).toEqual([
       "Approval required · nothing performed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
     ]);
   } finally {
     transport.mockReset();

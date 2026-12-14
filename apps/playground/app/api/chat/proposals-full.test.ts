@@ -240,7 +240,7 @@ const card = async (operation: string, outcome: "done" | "not_done") => {
 const stored = async () =>
   (await readConversation(visitor, id))!.connections[0]!.operations!;
 const FULL =
-  "Juniper Market ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con Juniper Market. Para algo nuevo, puedes empezar otra conversación.";
+  "Juniper Market ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con Juniper Market. Para algo nuevo, puedes empezar otra conversación.";
 
 it("refuses the new proposal in the User's language, and forgets none of the approvals out", async () => {
   reads("es");

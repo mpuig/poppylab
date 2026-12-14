@@ -169,7 +169,7 @@ export async function openApiConnect(
         // §7: an approval for it is out, so no new proposal was recorded.
         if (op.state === "uncertain") {
           trace.push(
-            "Approval already sent · outcome not known yet · nothing new proposed",
+            "Approval recorded · outcome not known yet · nothing new proposed",
           );
           return outcomeUnknown(op, outcomeAllowed(connection, op));
         }

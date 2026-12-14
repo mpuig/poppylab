@@ -41,7 +41,7 @@ describe("removalRefusal and removeCompany with uncertain approvals", () => {
     expect(result.refused).toEqual({
       code: "approval_unsettled",
       error:
-        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+        "An approval for Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Sign in to Lantern Noodle Bar again and retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
     });
     expect("operations" in result && result.operations).toEqual([
       connection.operations!.op_1,
@@ -58,7 +58,7 @@ describe("removalRefusal and removeCompany with uncertain approvals", () => {
     expect(refusal?.refused).toEqual({
       code: "approval_unsettled",
       error:
-        "An approval sent to Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
+        "An approval for Lantern Noodle Bar has an unknown outcome, so Lantern Noodle Bar can't be removed yet: without Lantern Noodle Bar, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Lantern Noodle Bar performs at most once, or check with Lantern Noodle Bar and tell me whether the change was done.",
     });
   });
 
@@ -69,7 +69,7 @@ describe("removalRefusal and removeCompany with uncertain approvals", () => {
     };
     const result = await removeCompany(run, run.connections[0]!);
     expect(result.refused?.error).toMatch(
-      /^Una aprobación enviada a Lantern Noodle Bar tiene un resultado desconocido/,
+      /^Una aprobación para Lantern Noodle Bar tiene un resultado desconocido/,
     );
   });
 });

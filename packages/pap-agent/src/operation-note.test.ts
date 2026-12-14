@@ -80,7 +80,7 @@ describe("the operations note", () => {
     // What is still to act on first, then the others, the latest first.
     expect(lines(note)).toEqual([
       "- Lantern Noodle Bar, operation op_wait, last changed 2026-11-30 11:57 UTC: waiting for the user's approval; nothing is done yet.",
-      "- Lantern Noodle Bar, operation op_unknown, last changed 2026-11-30 11:55 UTC: the user's approval was sent and its outcome is unknown: the change may or may not have been made.",
+      "- Lantern Noodle Bar, operation op_unknown, last changed 2026-11-30 11:55 UTC: the approval may have reached the Company; whether the change was made is unknown.",
       "- Lantern Noodle Bar, operation op_user, last changed 2026-11-30 11:59 UTC: done: the user approved it, and the Company performed it.",
       "- Lantern Noodle Bar, operation op_rule, last changed 2026-11-30 11:58 UTC: done: approved on the user's standing instruction, and the Company performed it.",
       "- Lantern Noodle Bar, operation op_no, last changed 2026-11-30 11:56 UTC: declined by the user; nothing was done.",
@@ -226,7 +226,7 @@ describe("the operations note", () => {
     };
     expect(await terms([out], [])).toBeUndefined();
     expect(lines(operationsNote([out], at))).toEqual([
-      "- Lantern Noodle Bar, operation op_kept, last changed 2026-11-30 12:00 UTC: the user's approval was sent and its outcome is unknown: the change may or may not have been made.",
+      "- Lantern Noodle Bar, operation op_kept, last changed 2026-11-30 12:00 UTC: the approval may have reached the Company; whether the change was made is unknown.",
     ]);
     // One stored before operations said whose they were: the state alone.
     const before = lantern([without(kept, "account")]);
@@ -237,7 +237,7 @@ describe("the operations note", () => {
         company: "Lantern Noodle Bar",
         operation_id: "op_kept",
         state:
-          "the user's approval was sent and its outcome is unknown: the change may or may not have been made",
+          "the approval may have reached the Company; whether the change was made is unknown",
         proposed: "Account A's order",
       },
     ]);
@@ -248,7 +248,9 @@ describe("the operations note", () => {
       op("op_unknown", "uncertain", { summary: "earlier bank account" }),
     ]);
     c.operationAccounts = { op_unknown: [bank] };
-    expect(operationsNote([c], at)).toContain("its outcome is unknown");
+    expect(operationsNote([c], at)).toContain(
+      "whether the change was made is unknown",
+    );
     expect(await terms([c], [food, bank])).toBeUndefined();
     expect(c.operations?.op_unknown?.summary).toBe("earlier bank account");
     const retained = c.operations!.op_unknown!;

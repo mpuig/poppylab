@@ -1025,6 +1025,7 @@ describe("a conversation stored before the core was a package", () => {
     it("acknowledges a legacy retry without disclosing an unattributable result", async () => {
       const p = await seedUnknown(false);
       papMocks.protocolRequest = async () => ({
+        operation_id: p.id,
         summary: "Private legacy result",
       });
       const retried = await decide(p, { decision: "retry" });
@@ -1065,7 +1066,10 @@ describe("a conversation stored before the core was a package", () => {
       const sent: unknown[] = [];
       papMocks.protocolRequest = async (...args: unknown[]) => {
         sent.push(args);
-        return { summary: "Moved $25.00 to Reserve savings." };
+        return {
+          operation_id: p.id,
+          summary: "Moved $25.00 to Reserve savings.",
+        };
       };
       const retried = await decide(p, { decision: "retry" });
       expect(retried.status).toBe(200);
@@ -1323,7 +1327,8 @@ describe("a conversation stored before the core was a package", () => {
               id: "evt_direct_1",
               type: "message",
               message: {
-                role: "assistant",
+                id: "msg_direct_1",
+                role: "company",
                 author: { type: "human", name: "Maya" },
                 text: "Hi! I can update your delivery slot directly.",
               },

@@ -177,7 +177,10 @@ it.each(["declined", "superseded"])(
       });
       expect(sendApproval).not.toHaveBeenCalled();
     }
-    sendApproval.mockResolvedValueOnce({ summary: "Mock success" });
+    sendApproval.mockResolvedValueOnce({
+      operation_id: operation,
+      summary: "Mock success",
+    });
     expect((await approve(operation, revision)).status).toBe(200);
     expect(sendApproval).toHaveBeenCalledTimes(1);
     expect(sendApproval.mock.calls[0]?.[1]).toMatchObject({

@@ -148,7 +148,15 @@ function validEvent(event: unknown): event is Event {
     return false;
   switch (event.type) {
     case "message":
-      return object(event.message);
+      return (
+        object(event.message) &&
+        validId(event.message.id) &&
+        typeof event.message.role === "string" &&
+        !!event.message.role.trim() &&
+        object(event.message.author) &&
+        typeof event.message.author.type === "string" &&
+        !!event.message.author.type.trim()
+      );
     case "authorization":
       return typeof event.scope === "string";
     case "state":
@@ -380,10 +388,10 @@ export function conversationSession(connection: Connection, options: Options) {
               // §7: an approval for it is out, so no new proposal was
               // recorded, and the stored operation is left as it is.
               options.trace(
-                "Conversation operation · approval already sent · outcome not known yet",
+                "Conversation operation · approval recorded · outcome not known yet",
               );
               note =
-                "Offered an operation whose approval was already sent. Its outcome is unknown, so it isn't up for approval again: retry the same approval, or check with the Company and say whether it was done.";
+                "Offered an operation whose approval was already recorded. Its outcome is unknown, so it isn't up for approval again: retry the same approval, or check with the Company and say whether it was done.";
               result.approval = outcomeUnknown(
                 op,
                 outcomeAllowed(connection, op),
@@ -948,7 +956,7 @@ function attributedApprovalId(message: Record<string, unknown>) {
     /^apv_[A-Za-z0-9_-]{24}$/.test(id) &&
     message.role === "company" &&
     object(message.author) &&
-    message.author.type !== "human"
+    message.author.type === "agent"
     ? id
     : undefined;
 }
@@ -981,6 +989,18 @@ function approvalReply(
     : undefined;
   const next = object(ext) ? ext.operation : undefined;
   const declined = object(ext) ? ext.declined : undefined;
+  const data = message.data;
+  const receipt = object(data) && conversationOperationReceipt(data);
+  if (
+    (next !== undefined && declined !== undefined) ||
+    (receipt &&
+      (declined !== undefined ||
+        next !== undefined ||
+        "error" in data ||
+        "status" in data ||
+        "state" in data))
+  )
+    return { kind: "invalid" };
   if (declined !== undefined) {
     if (!object(declined)) return { kind: "invalid" };
     const operationId = declined.operation_id;
@@ -1000,7 +1020,6 @@ function approvalReply(
       return { kind: "invalid" };
     }
   }
-  const data = message.data;
   if (!object(data)) return undefined;
   const operationId = data.operation_id;
   const revision = data.revision;
@@ -1019,7 +1038,7 @@ function approvalReply(
   // Operations v3 doesn't define a success envelope for conversations.
   // Attribution only says the request was considered (§8.4). Require a
   // structured receipt for this operation, not prose or an acknowledgement.
-  if (operationId && !("error" in data) && conversationOperationReceipt(data))
+  if (operationId && receipt)
     return {
       kind: "performed",
       operationId,
@@ -1032,7 +1051,11 @@ function mergeApprovalReply(
   previous: ApprovalReply | undefined,
   next: ApprovalReply,
 ) {
-  return previous && previous.kind !== "performed" ? previous : next;
+  // Progress contributes no evidence. Contradictory terminal results must
+  // never be resolved by ordering, including across a saved page boundary.
+  if (previous && JSON.stringify(previous) !== JSON.stringify(next))
+    return { kind: "invalid" } as const;
+  return next;
 }
 
 function keptApprovalReply(connection: Connection, thread: Thread, id: string) {

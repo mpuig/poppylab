@@ -614,8 +614,8 @@ export async function sendApproval(
           if (!(Date.now() < deadline)) throw new ApprovalDeadlineExceeded();
         };
   const approval = approvalFor(op, approver, input);
-  if (op.request?.conversation)
-    return approveInConversation(
+  if (op.request?.conversation) {
+    const receipt = await approveInConversation(
       connection,
       op,
       approval,
@@ -628,6 +628,9 @@ export async function sendApproval(
           beforeSend && method === "POST" ? { beforeSend } : undefined,
         ),
     );
+    // Only a drained, correlated receipt for this approval reaches here.
+    return { operation_id: approval.operation_id, ...receipt };
+  }
   if (!op.request) throw new Error("Operation request unavailable");
   // As for the request itself: a refusal's own body is kept on the error,
   // so the card can show a number from it (never its words).

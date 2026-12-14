@@ -305,6 +305,7 @@ describe("conversations (§8) in Iris", () => {
     [{ id: "bad cursor", type: "future_event" }],
     [{ id: "e2" }],
     [{ id: "e2", type: "message", message: [] }],
+    [{ id: "e9", type: "message", message: {} }],
     [
       ...Array.from({ length: 100 }, (_, index) => ({
         id: `known_${index}`,
@@ -607,7 +608,7 @@ describe("conversations (§8) in Iris", () => {
       expect(run.operations).toEqual({ op_refund: stored });
       expect(shown.at(-1)!.note).toContain("outcome is unknown");
       expect(shown.at(-1)!.note).not.toContain("approve or decline");
-      expect(trace.at(-1)).toContain("approval already sent");
+      expect(trace.at(-1)).toContain("approval recorded");
     }
     stored.accountWords = "withheld";
     expect(await ask()).toEqual({
@@ -1019,6 +1020,9 @@ describe("conversations (§8) in Iris", () => {
 
     it.each([
       { text: "Refunded." },
+      { ...refundResult(), author: { type: "future" } },
+      { ...refundResult(), ...declined },
+      { data: { ...refundResult().data, status: "pending" } },
       { data: { operation_id: approval.operation_id, status: "pending" } },
       { data: { operation_id: "op_other", refund: { amount_cents: 800 } } },
       { data: { ...refundResult().data, revision: "wrong_revision" } },
@@ -1198,7 +1202,7 @@ describe("conversations (§8) in Iris", () => {
       },
     );
 
-    it("resumes a bounded ordinary read from retained evidence and sees the later refusal", async () => {
+    it("does not settle conflicting terminal evidence across bounded reads", async () => {
       const run = newRun();
       run.conversation = { endpoint, id: "cnv_1", cursor: "e0", seen: [] };
       let page = 0;
@@ -1223,8 +1227,7 @@ describe("conversations (§8) in Iris", () => {
           request,
         ),
       ).rejects.toMatchObject({
-        code: "approval_declined",
-        declined: { reason: "Not performed." },
+        status: 503,
       });
       expect(request).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),

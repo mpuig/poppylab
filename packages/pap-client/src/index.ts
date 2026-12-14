@@ -424,6 +424,16 @@ async function fetchJsonSafely(
       if (response.status >= 300 && response.status < 400) {
         await response.body?.cancel();
       } else {
+        // An Operations HTTP approval requires a terminal response, not
+        // e.g. a 202 acknowledgement. Conversation POSTs have their own read.
+        if (
+          response.ok &&
+          response.status !== 200 &&
+          Object.hasOwn(init.headers, "poppy-approval")
+        ) {
+          await response.body?.cancel();
+          throw new Error("Unconfirmed HTTP approval status");
+        }
         if (options.mcp && response.ok && response.status === 202) {
           await response.body?.cancel();
           return {

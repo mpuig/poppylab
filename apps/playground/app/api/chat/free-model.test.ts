@@ -217,6 +217,8 @@ beforeEach(async () => {
     if (path === "/poppy/openapi.json") return api;
     if (path === "/poppy/tasks") return { excluded_tasks: [] };
     if (path === "/api/products") return { products: [{ name: "Apples" }] };
+    if (path === "/api/account/basket/items")
+      return { operation_id: "op_1", summary: "Basket updated." };
     return { ok: true };
   });
   discover
