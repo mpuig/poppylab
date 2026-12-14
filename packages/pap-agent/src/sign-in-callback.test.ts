@@ -33,10 +33,15 @@ vi.mock("./runtime", async (original) => ({
   probeSession: state.probeSession,
 }));
 
+import { answerChoice, getConversation, sendMessage } from "./api";
+import { keepRequest } from "./chat-questions";
+import { recordTurn } from "./transcript";
+import type { Caller } from "./web";
 import {
   configureBackend,
   createRun,
   memoryBackend,
+  loadRun,
   releaseRun,
   visitorOf,
   type Backend,
@@ -176,6 +181,83 @@ describe("signInCallback persistence failure handling", () => {
       "old_refresh",
     );
   });
+
+  it.each(["first", "cancelled", "different-account"] as const)(
+    "discloses a login continuation only for the current task and grant (%s)",
+    async (mode) => {
+      configureBackend(copyingBackend());
+      const cookies = makeCookies("state_task_login");
+      const visitor = visitorOf(cookies)!;
+      const caller: Caller = {
+        authentic: true,
+        localDev: true,
+        origin: "http://localhost:3000",
+        ip: "127.0.0.1",
+        user: () => visitor,
+        signIns: { holds: () => false, bind: () => {}, release: () => {} },
+      };
+      const held = await createRun(visitor, COMPANY);
+      const at = held.run.connections[0]!;
+      if (mode === "different-account") {
+        at.accountToken = "old_refresh";
+        at.companyAccount = "earlier-account";
+      }
+      recordTurn(held.run, at, "Show my orders", "Sign in first");
+      keepRequest(
+        held.run,
+        at,
+        "Show my orders",
+        { access: "read", scopes: ["orders:read"] },
+        true,
+      );
+      const taskId = at.resume?.taskId;
+      expect(taskId).toBeDefined();
+      at.auth = {
+        state: "state_task_login",
+        verifier: "test-verifier",
+        issuer: COMPANY,
+        scopes: "orders:read",
+        expires: Date.now() + 60_000,
+      };
+      if (mode === "cancelled") {
+        for (let n = 0; n < 80; n++) {
+          recordTurn(held.run, at, "And today?", "OK");
+          held.run.history = held.run.history.slice(-12);
+        }
+      }
+      expect(await releaseRun(visitor, held)).toBe(true);
+      if (mode === "cancelled") {
+        expect(
+          await sendMessage(caller, held.id, { text: "Cancel this task" }),
+        ).toMatchObject({ ok: true });
+      }
+      const response = await signInCallback(
+        callbackRequest("state_task_login"),
+        cookies,
+      );
+      expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+      const stored = (await loadRun(visitor, held.id))!.run;
+      expect(stored.connections[0]).toMatchObject({
+        accountToken: "new_refresh",
+      });
+      const view = await getConversation(caller, held.id);
+      if (!view.ok) throw new Error("Expected a readable conversation");
+      if (mode === "first") {
+        expect(stored.connections[0]?.resume?.taskId).toBe(taskId);
+        expect(view.value.messages.at(-1)?.goOn).toEqual({ resume: COMPANY });
+      } else {
+        expect(stored.connections[0]?.resume).toBeUndefined();
+        expect(view.value.messages.every((message) => !message.goOn)).toBe(
+          true,
+        );
+        expect(
+          await answerChoice(caller, held.id, { answer: { resume: COMPANY } }),
+        ).toMatchObject({ ok: true });
+        expect((await loadRun(visitor, held.id))?.run.calls).toBe(0);
+      }
+      expect(JSON.stringify(view.value)).not.toContain(taskId);
+    },
+  );
 
   it("finishes revoking the replaced refresh token before it answers", async () => {
     const store = copyingBackend();

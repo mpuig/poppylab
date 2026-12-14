@@ -51,6 +51,7 @@ import {
 } from "./routing";
 import { boundHistory } from "./session-memory";
 import { taskControlReply } from "./task-control-reply";
+import { changeTask } from "./task-memory";
 import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
 import { appendHistory } from "./history-provenance";
 import { recordOwn } from "./transcript";
@@ -539,6 +540,14 @@ async function replyToTaskControl(
   const { conversation: run, asked, typed } = turn;
   await readingOf(turn);
   const words = taskControlReply(languageOf(run), route.taskControl);
+  if (route.taskControl === "resumed")
+    changeTask(run, "resumed", route.task.id);
+  else if (
+    route.taskControl === "cancelled" ||
+    route.taskControl === "completed" ||
+    route.taskControl === "suspended"
+  )
+    changeTask(run, route.taskControl);
   recordOwn(run, undefined, asked, words, false, typed !== null);
   if (route.taskControl === "resumed")
     appendHistory(

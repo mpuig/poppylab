@@ -1,3 +1,4 @@
+import { rememberedTasks } from "./task-memory";
 import {
   identity,
   clientFor,
@@ -336,7 +337,10 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     };
     // Preserve the conversation from public access, including across later
     // consent. Account-specific turns and approvals cannot cross accounts.
-    if (!connection.accountToken) keepPublicHistory(run, connection);
+    if (!connection.accountToken) {
+      rememberedTasks(run);
+      keepPublicHistory(run, connection);
+    }
     // §5.4: a new sign-in may be another account, so start a new Session.
     newSession(connection);
     delete connection.accountUnavailable;
@@ -387,7 +391,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     const sameAccount = (used && same) || bySession === "same";
     if (!sameAccount) {
       if (replaced) keepEarlierSignIn(run, connection);
-      else backToPublic(run, connection);
+      else backToPublic(run, connection, "first-login");
     }
     // Whose this sign-in is, in Iris's own name for it: the same account's
     // name only when the Company's answers show it is the same account.

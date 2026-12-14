@@ -1,3 +1,4 @@
+import { clearTaskRecording } from "./task-memory";
 /**
  * Session memory: what the model keeps of a conversation that goes on for
  * longer than it can be sent word for word. The newest turns are sent as
@@ -172,6 +173,8 @@ export function forgetSummaryWith(
  * and standing instructions stay: those are the User's, not its memory.
  */
 export function forgetEarlier(run: Run) {
+  run.taskMemory = { tasks: [] };
+  clearTaskRecording(run);
   delete run.summary;
   run.history = [];
   delete run.asking;

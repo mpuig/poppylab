@@ -7,6 +7,7 @@ import type { ConversationState } from "./conversations";
 import type { KeptLine } from "./inspector-log";
 import type { Language } from "./language";
 import type { OfferedTool } from "./routing";
+import type { TaskMemory } from "./task-memory";
 import type { RoutingTask } from "./task-routing-context";
 import type { TranscriptEntry } from "./transcript";
 
@@ -257,6 +258,7 @@ export type Connection = {
    */
   resume?: {
     asked: string;
+    taskId?: string;
     access: "read" | "write";
     at: number;
     scopes?: string[];
@@ -279,6 +281,8 @@ export type Turn = {
   using?: string[];
   /** Routing-only topic of the task this user turn continued. */
   continuingTopic?: RoutingTask["topic"];
+  /** Internal association; not part of the model or transcript message. */
+  taskId?: string;
   /** Routing-only snapshot written on a successful local resume reply. */
   resumedTask?: RoutingTask;
   accounts?: string[];
@@ -367,6 +371,7 @@ export type Run = {
    * tokens, with the earlier ones in `summary` (`session-memory.ts`).
    */
   history: Turn[];
+  taskMemory?: TaskMemory;
   /** What the model remembers of the turns before `history`. */
   summary?: SessionSummary;
   /**
