@@ -74,7 +74,8 @@ export async function chooseCompany(
   const { body, direct, pressed } = request;
   const own = (text: string, choices?: Parameters<typeof ownAnswer>[2]) =>
     ownAnswer(turn, text, choices);
-  const hint = body.company ?? body.url;
+  const hint = turn.resumeCompanies?.at(-1) ?? body.company ?? body.url;
+  const hinted = hint === undefined ? undefined : connectionAt(run, hint);
   // What Iris was asked before it asked which Company: this message may
   // say which, and otherwise that request is dropped.
   const waiting = run.waiting;
@@ -297,11 +298,22 @@ export async function chooseCompany(
     if (answered) return answered;
   }
   if (scope.connection) return undefined;
+  const resumeCompanies = turn.resumeCompanies;
+  const resumed = resumeCompanies?.flatMap((at) => connectionAt(run, at) ?? []);
+  if (resumed && resumed.length !== resumeCompanies?.length) {
+    const words = say(languageOf(run), "nothingToResume", {});
+    recordOwn(run, undefined, message, words, false);
+    return own(words);
+  }
+  if (resumed?.length && provider !== "demo") {
+    scope.connection = resumed.at(-1)!;
+    turn.also = resumed.slice(0, -1);
+    return undefined;
+  }
   const asked = turn.asked;
   const typed = turn.typed;
-  // The Company the page had chosen may be the one just removed.
-  const chose =
-    hint !== undefined && connectionAt(run, hint) ? hint : undefined;
+  // A removal in this very turn can leave a new request to route.
+  const chose = hinted && !run.connections.includes(hinted) ? undefined : hint;
   // Demo mode runs its scripted examples and nothing else: a message is
   // one only when it has an example's own words, and its Company is the
   // example's; nothing else of the message is read. Any other message,
@@ -313,12 +325,20 @@ export async function chooseCompany(
   const chosen = chose === undefined ? undefined : keyOf({ url: chose });
   const examples =
     provider === "demo"
-      ? demoExamplesFor(asked, catalogKeys(catalog)).filter(
-          (e) =>
+      ? demoExamplesFor(asked, catalogKeys(catalog)).filter((e) => {
+          if (resumed) {
+            const keys = e.with ? [e.with, e.company] : [e.company];
+            return (
+              resumed.length === keys.length &&
+              resumed.every((c, index) => keyOf(c) === keys[index])
+            );
+          }
+          return (
             chose === undefined ||
             (chosen !== undefined &&
-              (e.company === chosen || e.with === chosen)),
-        )
+              (e.company === chosen || e.with === chosen))
+          );
+        })
       : [];
   if (provider === "demo" && !examples.length) return demoGuided(turn);
   // The same words can be an example at several Companies ("my
@@ -406,7 +426,8 @@ export async function chooseCompany(
   // With one Company connected, its discovery and Session start now,
   // while the routing question is asked (`HeldTurn.prepare`): its answer
   // only decides whether to offer another, or to go elsewhere.
-  if (run.connections.length === 1) turn.prepare?.(run.connections[0]!);
+  if (run.connections.length === 1 && (chose === undefined || hinted))
+    turn.prepare?.(run.connections[0]!);
   // The routing question, asked now: the reading of the User's words runs
   // alongside it, and is waited for only where it decides something.
   const routing = turnConnection(run, asked, chose, {

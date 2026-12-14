@@ -191,4 +191,51 @@ describe("persisted task memory", () => {
       cancelled: true,
     });
   });
+
+  it("does not auto-continue an old request after a recorded same-scope correction", () => {
+    const run = conversation();
+    const at = run.connections[0]!;
+    const asked = "Show my balance as of Tuesday";
+    recordTurn(run, at, asked, "Sign in first");
+    keepRequest(run, at, asked, { access: "read" }, true);
+    recordTurn(run, at, "Actually, Wednesday", "Noted");
+    expect(rememberedTasks(run).active?.transition).toBe("correction");
+    at.accountToken = "granted";
+    expect(askToResume(run, at)).toBeUndefined();
+    expect(at.resume).toBeUndefined();
+  });
+
+  it("binds an exact legacy request with an unambiguous ordered group", () => {
+    const run = conversation();
+    const at = run.connections[0]!;
+    const asked = "Show my balance and my power bill";
+    run.history = [
+      { role: "user", company: power, using: [bank, power], content: asked },
+      { role: "assistant", company: power, content: "Sign in first" },
+    ];
+    at.resume = { at: Date.now(), access: "read", asked, read: true };
+    at.accountToken = "granted";
+    expect(askToResume(run, at)).toBeDefined();
+    expect(at.resume?.companies).toEqual([bank, power]);
+  });
+
+  it("does not recover a legacy group from two indistinguishable transcript pairs", () => {
+    const run = conversation();
+    const at = run.connections[0]!;
+    const asked = "Show my balance and my power bill";
+    const answer = "Sign in first";
+    run.history = [
+      { role: "user", company: bank, content: asked },
+      { role: "assistant", company: bank, content: answer },
+    ];
+    run.transcript = [
+      ...run.history.map((entry) => ({ ...entry })),
+      { ...run.history[0]! },
+      { ...run.history[1]!, using: [power, bank] },
+    ];
+    at.resume = { at: Date.now(), access: "read", asked, read: true };
+    at.accountToken = "granted";
+    expect(askToResume(run, at)).toBeUndefined();
+    expect(at.resume).toBeUndefined();
+  });
 });

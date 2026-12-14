@@ -49,6 +49,7 @@ import { calculateTool } from "./calculate-tool";
 import { amountCheck } from "./amount-check";
 import { spokenText } from "./spoken";
 import { json } from "./web";
+import { recordRoutedTaskGroup } from "./task-memory";
 
 /**
  * A turn whose task needs several Companies (`several.ts`): the tools of
@@ -63,6 +64,7 @@ export async function severalTurn(
   at: Connection,
 ) {
   const { scope, conversation, catalog, provider } = turn;
+  recordRoutedTaskGroup(conversation, turn.asked, companies.map(originOf));
   // The reading's language, for the note and the stream, before any word.
   await readingOf(turn);
   scope.parts = newParts(
