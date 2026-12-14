@@ -293,8 +293,12 @@ function scanTasks(
     cancelled: false,
   };
   let activeRequests: string[] = [];
+  // Keep request text local to this scan. Only a confirmed resume restores
+  // the suspended request set, never a new request with the same coarse topic.
+  const requests = new Map<RoutingTask, string[]>();
   const activate = (task: RoutingTask) => {
-    if (!context.active || !sameTask(context.active, task)) activeRequests = [];
+    activeRequests = requests.get(task) ?? [];
+    requests.set(task, activeRequests);
     context.suspended = [
       ...(context.active ? [context.active] : []),
       ...context.suspended,
@@ -322,7 +326,10 @@ function scanTasks(
           context.cancelled = true;
         } else if (control && "resume" in control) {
           const task = confirmedResume(answer, control.resume, connected);
-          if (task) activate(task);
+          if (task) {
+            const suspended = context.suspended.find((t) => sameTask(t, task));
+            activate(suspended ?? task);
+          }
         }
       }
       continue;

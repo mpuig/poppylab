@@ -744,6 +744,25 @@ describe("history-derived task routing", () => {
     expect(run.calls).toBe(0);
   });
 
+  it("drops an outstanding sign-in request on cancellation after a local resume", async () => {
+    const run = conversation();
+    bill(run);
+    const [utility, bankConnection] = run.connections;
+    utility!.resume = {
+      at: Date.now(),
+      access: "read",
+      asked: run.history[0]!.content,
+      read: true,
+    };
+    recordTurn(run, bankConnection!, "Check my balance", "OK");
+    await typed(run, "Resume the bill");
+    expect(context(run).active?.topic).toBe("bill");
+    expect(utility!.resume).toBeDefined();
+    await typed(run, "Cancel this task");
+    expect(utility!.resume).toBeUndefined();
+    expect(run.calls).toBe(0);
+  });
+
   it("drops the waiting request on a non-primary group member, not a different request on its primary", async () => {
     const run = conversation();
     bill(run);
