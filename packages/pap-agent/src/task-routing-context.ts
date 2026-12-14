@@ -6,6 +6,8 @@ const HISTORY_LIMIT = 12;
 const SUSPENDED_LIMIT = 2;
 
 type Topic = "bill" | "balance" | "other";
+const isTopic = (topic: unknown): topic is Topic =>
+  topic === "bill" || topic === "balance" || topic === "other";
 export type RoutingTask = { companies: readonly string[]; topic: Topic };
 export type TaskRoutingContext = {
   active: RoutingTask | undefined;
@@ -237,7 +239,7 @@ function confirmedResume(
 ): RoutingTask | undefined {
   const { topic, companies } = answer.resumedTask ?? {};
   if (
-    (topic !== "bill" && topic !== "balance" && topic !== "other") ||
+    !isTopic(topic) ||
     (resume !== "any" && resume !== "previous" && resume !== topic) ||
     answer.content !== TASK_RESUMED[topic] ||
     !Array.isArray(companies) ||
@@ -255,14 +257,44 @@ function confirmedResume(
 export function taskRoutingContext(
   history: readonly Turn[],
   connected: ReadonlySet<string>,
-  transcript: Run["transcript"] = [],
+  transcript?: Run["transcript"],
 ): TaskRoutingContext {
+  return scanTasks(history, connected, transcript).context;
+}
+
+/** Discard consent continuations for the active request, not the sign-ins themselves. */
+export function dropActiveTaskResumes(run: Run) {
+  const { context, activeRequests } = scanTasks(
+    run.history,
+    new Set(run.connections.map(originOf)),
+    run.transcript,
+  );
+  for (const connection of run.connections) {
+    const waiting = connection.resume;
+    if (
+      waiting &&
+      context.active?.companies.includes(originOf(connection)) &&
+      activeRequests.some(
+        (request) => request.trim().slice(0, 2000) === waiting.asked,
+      )
+    )
+      delete connection.resume;
+  }
+}
+
+function scanTasks(
+  history: readonly Turn[],
+  connected: ReadonlySet<string>,
+  transcript: Run["transcript"] = [],
+) {
   const context: TaskRoutingContext = {
     active: undefined,
     suspended: [],
     cancelled: false,
   };
+  let activeRequests: string[] = [];
   const activate = (task: RoutingTask) => {
+    if (!context.active || !sameTask(context.active, task)) activeRequests = [];
     context.suspended = [
       ...(context.active ? [context.active] : []),
       ...context.suspended,
@@ -286,6 +318,7 @@ export function taskRoutingContext(
           answer.content === TASK_CANCELLED
         ) {
           context.active = undefined;
+          activeRequests = [];
           context.cancelled = true;
         } else if (control && "resume" in control) {
           const task = confirmedResume(answer, control.resume, connected);
@@ -303,22 +336,24 @@ export function taskRoutingContext(
       !companies.every((origin) => connected.has(origin))
     )
       continue;
-    const topic = topicOf(turn.content);
+    let topic = topicOf(turn.content);
     const previous = context.active;
+    if (topic === "other" && !context.cancelled) {
+      // This label was saved only after routing to the same ordered group.
+      // It remains evidence when the earlier request leaves the window.
+      if (isTopic(turn.continuingTopic)) topic = turn.continuingTopic;
+      else if (
+        previous &&
+        sameTask({ companies, topic: previous.topic }, previous) &&
+        (isTaskCorrection(turn.content) || implicitFollowUp(turn.content))
+      )
+        topic = previous.topic;
+    }
     const task = { companies, topic };
-    if (
-      topic === "other" &&
-      previous &&
-      sameTask({ companies, topic: previous.topic }, previous) &&
-      (isTaskCorrection(turn.content) ||
-        (turn.continuingTopic === undefined
-          ? implicitFollowUp(turn.content)
-          : turn.continuingTopic === previous.topic))
-    )
-      continue;
-    activate(task);
+    if (!previous || !sameTask(previous, task)) activate(task);
+    activeRequests.push(turn.content);
   }
-  return context;
+  return { context, activeRequests };
 }
 
 /** The compatible single-origin projection consumed by the Jev classifier. */

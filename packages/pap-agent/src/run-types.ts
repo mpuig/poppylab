@@ -277,7 +277,7 @@ export type Turn = {
   company?: string;
   /** Ordered Companies of a multi-company user turn, ending at company. */
   using?: string[];
-  /** Routing-only evidence that this continues a retained task, not a task seed. */
+  /** Routing-only topic of the task this user turn continued. */
   continuingTopic?: RoutingTask["topic"];
   /** Routing-only snapshot written on a successful local resume reply. */
   resumedTask?: RoutingTask;

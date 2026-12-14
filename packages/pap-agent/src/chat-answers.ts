@@ -65,6 +65,7 @@ import {
 import { localTaskRoute } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
 import { spokenText } from "./spoken";
+import { dropActiveTaskResumes } from "./task-routing-context";
 import { recordAsked, recordOwn } from "./transcript";
 import type { Caller, Reply } from "./web";
 import {
@@ -315,12 +316,7 @@ export async function answerQuestion(
   // to old questions, even when the reading mistakes them for one.
   const task = !request.example && localTaskRoute(run, written);
   if (task) {
-    dropResume(run, open);
-    // A dropped request must not reappear after its outstanding sign-in.
-    if (task.taskControl === "cancelled" && open && "signin" in open) {
-      const connection = connectionAt(run, open.signin.company);
-      if (connection) delete connection.resume;
-    }
+    if (task.taskControl === "cancelled") dropActiveTaskResumes(run);
     return undefined;
   }
   // Other words typed while a question of Iris's is open are its answer

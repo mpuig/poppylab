@@ -318,7 +318,10 @@ export const readingOf = (
 
 /** Record the typed request's routing evidence, never a reading of different words. */
 export function recordCompanyTurn(
-  turn: HeldTurn,
+  turn: Pick<
+    HeldTurn,
+    "written" | "asked" | "typed" | "conversation" | "reading"
+  >,
   connection: Connection,
   answer: string,
   shown: Omit<Shown, "continuingTopic"> = {},
