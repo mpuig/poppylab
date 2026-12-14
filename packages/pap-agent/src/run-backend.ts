@@ -1,11 +1,14 @@
 import { onWorkers, vault } from "@poppy-lab/pap-client";
 import { DEMO_KEY, kept, readRun } from "./run-record";
+import { readRunTransfer } from "./run-transfer-record";
 import { activeAgentRuntime } from "./runtime-snapshot";
 
 const INSTRUCTION = "instruction:";
 const AGENT_APPROVALS = "agent-approvals:";
 
 export type Versioned<T = unknown> = { value: T; version: number };
+/** An additional same-bucket CAS condition, checked at the write, not at the caller. */
+export type PutGuard = { key: string; version: number | null; before?: number };
 /**
  * Where the conversations and everything beside them are kept, in buckets
  * (a visitor, an account) of keyed values. Every store keeps the same
@@ -29,7 +32,8 @@ export interface Backend {
    * Writes only if the stored version is `expected` (null: absent).
    * `expires` says the value is worth nothing after then (a ceremony's
    * challenge, a link code), so a store may drop it from that time
-   * instead of keeping it as long as its bucket.
+   * instead of keeping it as long as its bucket. When `guard` is provided,
+   * its key's version and deadline must also match at the same atomic write.
    */
   put(
     visitor: string,
@@ -37,6 +41,7 @@ export interface Backend {
     value: unknown,
     expected: number | null,
     expires?: number,
+    guard?: PutGuard,
   ): Promise<boolean>;
   /** Removes only the named version when `expected` is given. */
   remove(visitor: string, key: string, expected?: number): Promise<boolean>;
@@ -209,11 +214,17 @@ export function memoryBackend(
       const entry = live(visitor, key, now);
       return entry ? copy(entry) : undefined;
     },
-    async put(visitor, key, value, expected, expires) {
+    async put(visitor, key, value, expected, expires, guard) {
       const now = Date.now();
       sweepAll(now);
       const current = live(visitor, key, now);
       if ((current?.version ?? null) !== expected) return false;
+      if (
+        guard &&
+        ((guard.before !== undefined && now >= guard.before) ||
+          (live(visitor, guard.key, now)?.version ?? null) !== guard.version)
+      )
+        return false;
       if (expires !== undefined && expires <= now) {
         commit(visitor, key, () => {
           const b = data.get(visitor);
@@ -342,24 +353,36 @@ export function snapshotRows(
         key.startsWith(AGENT_APPROVALS)
       )
         rows.push([bucket, key, entry.value]);
-      const run = key.startsWith("run:") ? readRun(entry.value) : undefined;
-      // A sign-in under way doesn't outlive the process.
-      if (run && kept(run, now))
+      if (!key.startsWith("run:")) continue;
+      const transfer = readRunTransfer(entry.value);
+      if (transfer) {
         rows.push([
           bucket,
           key,
-          {
-            ...run,
-            busy: false,
-            connections: run.connections.map((c) => ({
-              ...c,
-              auth: undefined,
-            })),
-          },
+          transfer.handoff === "retired"
+            ? transfer
+            : {
+                ...transfer,
+                run: withoutTransientState(transfer.run),
+              },
         ]);
+        continue;
+      }
+      const run = readRun(entry.value);
+      // A sign-in under way doesn't outlive the process.
+      if (run && kept(run, now))
+        rows.push([bucket, key, withoutTransientState(run)]);
     }
   return rows;
 }
+function withoutTransientState(run: NonNullable<ReturnType<typeof readRun>>) {
+  return {
+    ...run,
+    busy: false,
+    connections: run.connections.map((c) => ({ ...c, auth: undefined })),
+  };
+}
+
 /** The rows of a snapshot still worth restoring, as they are restored. */
 export function restoredRows(rows: Row[], now = Date.now()) {
   const restored: Row[] = [];
@@ -387,6 +410,11 @@ export function restoredRows(rows: Row[], now = Date.now()) {
         )
       )
         restored.push([bucket, key, value]);
+      continue;
+    }
+    // Keep both the hidden payload and the retirement proof through a restart.
+    if (key.startsWith("run:") && readRunTransfer(value)) {
+      restored.push([bucket, key, value]);
       continue;
     }
     // Runs from 0.2 used Session Tokens: never restore them.

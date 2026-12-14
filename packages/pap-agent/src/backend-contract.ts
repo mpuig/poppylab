@@ -82,6 +82,48 @@ export function backendContract(
       });
     });
 
+    it("atomically guards a write by another version in its bucket and a deadline", async () => {
+      const { backend } = await open();
+      await backend.put(
+        visitor,
+        "reservation",
+        { opaque: "generation A" },
+        null,
+      );
+      const guard = {
+        key: "reservation",
+        version: 1,
+        before: Date.now() + 60_000,
+      };
+      expect(
+        await backend.put(visitor, "run:a", "first", null, undefined, guard),
+      ).toBe(true);
+      expect(
+        await backend.put(visitor, "run:a", "expired", 1, undefined, {
+          ...guard,
+          before: Date.now() - 1,
+        }),
+      ).toBe(false);
+      expect(
+        await backend.put(
+          "another-visitor",
+          "run:a",
+          "wrong bucket",
+          null,
+          undefined,
+          guard,
+        ),
+      ).toBe(false);
+      await backend.put(visitor, "reservation", { opaque: "generation B" }, 1);
+      expect(
+        await backend.put(visitor, "run:a", "reassigned", 1, undefined, guard),
+      ).toBe(false);
+      expect(await backend.get(visitor, "run:a")).toEqual({
+        value: "first",
+        version: 1,
+      });
+    });
+
     it("lists by prefix, and forgets what was removed", async () => {
       const { backend } = await open();
       await backend.put(visitor, "run:a", 1, null);

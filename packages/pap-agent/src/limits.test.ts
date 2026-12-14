@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { overBudget } from "./limits";
-import { configureBackend, memoryBackend } from "./runs";
+import {
+  configureBackend,
+  createRun,
+  listConversations,
+  memoryBackend,
+} from "./runs";
 
 beforeEach(() => {
   vi.stubEnv("POPPY_PUBLIC", "true");
@@ -59,4 +64,43 @@ it("does not spend global quota on requests refused by the per-visitor limit", a
     expect((await overBudget(null, "noisy-visitor", "chat"))?.status).toBe(429);
 
   expect(await overBudget(null, "other-visitor", "chat")).toBe(undefined);
+});
+
+it("fences a first write delayed past its reservation while another start takes the last place", async () => {
+  vi.useFakeTimers();
+  try {
+    const b = memoryBackend();
+    configureBackend(b);
+    for (let i = 0; i < 4; i++) await createRun("visitor");
+    let signalReady!: () => void;
+    const ready = new Promise<void>((resolve) => (signalReady = resolve));
+    let resumeWrite!: () => void;
+    const resume = new Promise<void>((resolve) => (resumeWrite = resolve));
+    let paused = false;
+    configureBackend({
+      ...b,
+      async put(visitor, key, value, ...options) {
+        if (!paused && key.startsWith("run:")) {
+          paused = true;
+          signalReady();
+          await resume;
+        }
+        return b.put(visitor, key, value, ...options);
+      },
+    });
+    const slow = createRun("visitor");
+    const rejected = expect(slow).rejects.toMatchObject({ reason: "conflict" });
+    await ready;
+    vi.advanceTimersByTime(61_000);
+    const fast = await createRun("visitor");
+    resumeWrite();
+    await rejected;
+    const active = (await listConversations("visitor")).filter(
+      (conversation) => conversation.active,
+    );
+    expect(active).toHaveLength(5);
+    expect(active.map(({ id }) => id)).toContain(fast.id);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -86,13 +86,14 @@ export function sealedBackend(
   };
   return {
     get: async (visitor, k) => open(visitor, k, await inner.get(visitor, k)),
-    put: async (visitor, k, value, expected, expires) =>
+    put: async (visitor, k, value, expected, expires, guard) =>
       inner.put(
         visitor,
         k,
         await seal(await keyPromise, aad(visitor, k), value),
         expected,
         expires,
+        guard,
       ),
     remove: (visitor, k, expected) => inner.remove(visitor, k, expected),
     list: async (visitor, prefix) => {

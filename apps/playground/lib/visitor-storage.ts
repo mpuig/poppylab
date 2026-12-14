@@ -9,7 +9,7 @@
  */
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { WorkersAiBinding } from "@poppy-lab/llm-adapters/server";
-import type { Backend, Versioned } from "@poppy-lab/pap-agent/runs";
+import type { Backend, PutGuard, Versioned } from "@poppy-lab/pap-agent/runs";
 import { importStateKey, sealedBackend } from "@poppy-lab/pap-agent/sealed";
 
 /** The visitor Durable Object's RPC surface (`worker/visitor.ts`). */
@@ -20,6 +20,7 @@ type VisitorObject = {
     value: unknown,
     expected: number | null,
     expires?: number,
+    guard?: PutGuard,
   ): Promise<boolean>;
   removeEntry(key: string, expected?: number): Promise<boolean>;
   listEntries(prefix: string): Promise<Array<[string, Versioned]>>;
@@ -87,8 +88,8 @@ export function plainDurableBackend(
 ): Backend {
   return {
     get: (visitor, key) => stub(visitor).getEntry(key),
-    put: (visitor, key, value, expected, expires) =>
-      stub(visitor).putEntry(key, value, expected, expires),
+    put: (visitor, key, value, expected, expires, guard) =>
+      stub(visitor).putEntry(key, value, expected, expires, guard),
     remove: (visitor, key, expected) =>
       stub(visitor).removeEntry(key, expected),
     list: (visitor, prefix) => stub(visitor).listEntries(prefix),

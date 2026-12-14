@@ -62,12 +62,12 @@ it("rejects a first run CAS that crosses a successful reset's scan", async () =>
   let missed: string | undefined;
   configureBackend({
     ...b,
-    async put(user, key, run, expected) {
+    async put(user, key, run, expected, ...options) {
       if (!missed && key.startsWith("run:") && expected === null) {
         missed = key;
         expect(await resetDemo(user)).toBe(true);
       }
-      return b.put(user, key, run, expected);
+      return b.put(user, key, run, expected, ...options);
     },
   });
   const company = "https://company.example";
@@ -89,8 +89,8 @@ it("does not return an acquired old identity when reset wins during the lock CAS
   let raced = false;
   configureBackend({
     ...b,
-    async put(user, name, value, expected) {
-      const saved = await b.put(user, name, value, expected);
+    async put(user, name, value, expected, ...options) {
+      const saved = await b.put(user, name, value, expected, ...options);
       if (!raced && saved && name === key) {
         raced = true;
         expect(await resetDemo(user)).toBe(true);
@@ -111,8 +111,8 @@ it("does not let an older reset archive a conversation in a newer epoch", async 
   let raced = false;
   configureBackend({
     ...b,
-    async put(user, name, value, expected) {
-      const saved = await b.put(user, name, value, expected);
+    async put(user, name, value, expected, ...options) {
+      const saved = await b.put(user, name, value, expected, ...options);
       if (!raced && saved && name === "demo") {
         raced = true;
         expect(await resetDemo(user)).toBe(true);
@@ -237,14 +237,14 @@ it("returns the archive when a sweep wins the expired conversation's archive CAS
   let raced = false;
   configureBackend({
     ...b,
-    async put(user, key, run, expected) {
+    async put(user, key, run, expected, ...options) {
       if (!raced && key === `run:${first.id}`) {
         raced = true;
         expect(await storedConversations(user)).toMatchObject([
           { id: first.id, run: { archived: true } },
         ]);
       }
-      return b.put(user, key, run, expected);
+      return b.put(user, key, run, expected, ...options);
     },
   });
   expect(await readConversation(visitor, first.id)).toMatchObject({

@@ -48,7 +48,10 @@ function storage(failing: { next: boolean }) {
       throw new Error("Durable Object storage operation failed");
     }
   };
-  return {
+  const store = {
+    async transaction<T>(apply: (txn: unknown) => Promise<T>) {
+      return apply(store);
+    },
     async get<T>(key: string) {
       return structuredClone(data.get(key)) as T | undefined;
     },
@@ -79,6 +82,7 @@ function storage(failing: { next: boolean }) {
       alarm = null;
     },
   };
+  return store;
 }
 
 /**
