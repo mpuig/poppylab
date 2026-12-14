@@ -52,6 +52,26 @@ afterEach(() => {
 });
 
 it.each([true, false])(
+  "does not reopen a performed operation for a later proposal (stale first: %s)",
+  async (staleFirst) => {
+    const { first, second } = await holders();
+    const performed = storedOperation(onlyConnection(second.run), "op_1")!;
+    approvalFor(performed);
+    transitionOperation(performed, {
+      kind: "performed",
+      approver: "user",
+      summary: "Original terms performed",
+    });
+    vi.advanceTimersByTime(1_000);
+    recordOperation(onlyConnection(first.run), proposal("r2"), request);
+    for (const held of staleFirst ? [first, second] : [second, first])
+      await releaseRun("v", held);
+    const { run } = (await loadRun("v", first.id))!;
+    expect(storedOperation(onlyConnection(run), "op_1")).toEqual(performed);
+  },
+);
+
+it.each([true, false])(
   "keeps both references for a raced same-revision send (stale first: %s)",
   async (staleFirst) => {
     const { first, second } = await holders();

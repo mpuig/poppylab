@@ -63,6 +63,8 @@ function amounts(
     const fields = value as Record<string, unknown>;
     for (const [key, v] of Object.entries(fields)) {
       if (++visited > 200) return fail("the terms hold more than it can check");
+      if (/(?:^|_)currency$/i.test(key) && v !== terms.currency)
+        return fail("the currencies in the terms do not agree");
       if (/refund/i.test(key)) {
         if (key.endsWith("_cents") ? v === 0 : typeof v === "string") continue;
         return fail("the terms include a refund, which it never approves");
@@ -159,6 +161,10 @@ function check(
     return {
       why: `${over.label}, ${money(over.cents, instruction.currency)}, is over your limit of ${formatLimit(instruction)}`,
     };
+  // The allowance is charged once, for exactly `cents`. The two legs of
+  // a transfer each describe that same movement, not two smaller amounts.
+  if (all.some((amount) => amount.balance && amount.cents !== cents))
+    return { why: "a balance change does not match the amount to pay or move" };
   if (summaryDisagreements(op).length)
     return {
       why: "the Company's summary names an amount its terms don't hold",

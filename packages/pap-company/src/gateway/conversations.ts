@@ -47,9 +47,8 @@ const ID = /^[A-Za-z0-9_-]{1,256}$/;
 const CURSOR = /^evt_(\d{1,9})_([A-Za-z0-9_-]{1,32})$/;
 /**
  * Bounds: conversations per User and per tenant, and per conversation.
- * REQUESTS is how many request IDs a conversation keeps: more than its 40
- * messages and the request that started it, so only one that also asks for
- * a handoff or closes again and again drops its oldest.
+ * Admit at most REQUESTS distinct requests plus one reserved close. Never
+ * evict individual IDs: retries stay recognizable until forget() (§8.3).
  */
 const PER_USER = 8,
   PER_TENANT = 200,
@@ -656,19 +655,24 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     const seen = tenantOf(c).requests[key];
     if (seen && (seen.path !== path || seen.digest !== digest))
       throw new Refusal(409, "request_id_conflict");
-    const remember = (conv: Conversation, status: 201 | 202) => {
-      const { requests } = tenantOf(c);
-      requests[key] = { conversation: conv.id, path, digest, status };
-      // Bounded on every route, closed or not: the conversation's oldest IDs
-      // go first (records stay in the order they were accepted). A retry
-      // that arrives after that many newer requests finds no record, so it
-      // is taken as a new request, not replayed or checked for a conflict.
-      const kept = Object.keys(requests).filter(
-        (k) => requests[k]!.conversation === conv.id,
-      );
-      for (const k of kept.slice(0, -REQUESTS)) delete requests[k];
+    // Check capacity after replay/conflict and validation, but before any
+    // effects. A new conversation always has room for its first request.
+    const requireRoom = (conv: Conversation) => {
+      const bound = REQUESTS + Number(path === `${BASE}/${conv.id}/close`);
+      let used = 0;
+      for (const request of Object.values(tenantOf(c).requests))
+        if (request.conversation === conv.id && ++used >= bound)
+          throw new Refusal(429, "rate_limited");
     };
-    return { body, id: body.id, seen, remember };
+    const remember = (conv: Conversation, status: 201 | 202) => {
+      tenantOf(c).requests[key] = {
+        conversation: conv.id,
+        path,
+        digest,
+        status,
+      };
+    };
+    return { body, id: body.id, seen, remember, requireRoom };
   }
 
   const guard =
@@ -689,7 +693,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     BASE,
     guard(async (c) => {
       const q = query(c);
-      const { body, id, seen, remember } = await post(c, BASE);
+      const { body, id, seen, remember, requireRoom } = await post(c, BASE);
       if (seen) return answer(c, owned(c, seen.conversation), seen.status, q);
       const who = caller(c);
       const { conversations } = tenantOf(c);
@@ -717,6 +721,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
           if (earlier && conversations[earlier]) {
             const direct = owned(c, earlier);
             if (q.waiting) after(direct, q.cursor);
+            requireRoom(direct);
             remember(direct, 201);
             return answer(c, direct, 201, q);
           }
@@ -795,12 +800,13 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
       const q = query(c);
       const path = `${BASE}/${idOf(c)}/messages`;
       const conv = owned(c, idOf(c));
-      const { body, id, seen, remember } = await post(c, path);
+      const { body, id, seen, remember, requireRoom } = await post(c, path);
       if (seen) return answer(c, conv, 202, q);
       const message = parseMessage(body.message);
       if (conv.closed) throw new Refusal(409, "conversation_closed");
       refuseWhileDirect(c, conv);
       if (q.waiting) after(conv, q.cursor);
+      requireRoom(conv);
       if (conv.messages >= MESSAGES) {
         say(
           conv,
@@ -836,7 +842,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     guard(async (c) => {
       const q = query(c);
       const conv = owned(c, idOf(c));
-      const { id, seen, remember } = await post(
+      const { id, seen, remember, requireRoom } = await post(
         c,
         `${BASE}/${conv.id}/handoff`,
       );
@@ -844,6 +850,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
       if (conv.closed) throw new Refusal(409, "conversation_closed");
       refuseWhileDirect(c, conv);
       if (q.waiting) after(conv, q.cursor);
+      requireRoom(conv);
       if (conv.handoff === "none") {
         conv.handoff = "pending";
         state(conv);
@@ -862,7 +869,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     guard(async (c) => {
       const q = query(c);
       const conv = owned(c, idOf(c));
-      const { seen, remember } = await post(
+      const { seen, remember, requireRoom } = await post(
         c,
         `${BASE}/${conv.id}/handoff/cancel`,
       );
@@ -870,6 +877,7 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
       if (conv.closed) throw new Refusal(409, "conversation_closed");
       refuseWhileDirect(c, conv);
       if (q.waiting) after(conv, q.cursor);
+      requireRoom(conv);
       if (conv.handoff === "pending") {
         conv.handoff = "none";
         state(conv);
@@ -885,10 +893,16 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     guard(async (c) => {
       const q = query(c);
       const conv = owned(c, idOf(c));
-      const { seen, remember } = await post(c, `${BASE}/${conv.id}/close`);
-      if (!seen && q.waiting) after(conv, q.cursor);
-      if (!seen) close(c, conv);
-      if (!seen) remember(conv, 202);
+      const { seen, remember, requireRoom } = await post(
+        c,
+        `${BASE}/${conv.id}/close`,
+      );
+      if (!seen) {
+        if (q.waiting) after(conv, q.cursor);
+        requireRoom(conv);
+        close(c, conv);
+        remember(conv, 202);
+      }
       return answer(c, conv, 202, q);
     }),
   );

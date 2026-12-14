@@ -233,10 +233,12 @@ function keepEvidence(run: Run, evidence: DisplacedApproval) {
 
 /**
  * Keep one authoritative record per ID. A replay can't outrank a decision
- * on its revision. An unknown approval outranks an ordinary different
- * revision, but never displaces a newer successful one.
+ * on its revision. Performance closes the entire action, regardless of
+ * offer timestamps. Preserve any displaced uncertainty separately.
  */
 function keepsMine(mine: Operation, theirs: Operation) {
+  const confirmed = (op: Operation) => op.state === "succeeded" && !op.userSaid;
+  if (confirmed(mine) !== confirmed(theirs)) return confirmed(mine);
   const changed = (mine.changed ?? 0) > (theirs.changed ?? 0);
   if (mine.revision === theirs.revision) {
     if (progress(mine) !== progress(theirs))

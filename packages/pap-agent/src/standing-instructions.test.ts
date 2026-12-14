@@ -196,6 +196,27 @@ it("compares the limit with the amount paid or moved, not with a balance", () =>
   expect(coveredBy(op(lanternOrder), upTo(50))?.cents).toBe(4300);
 });
 
+it("requires the budgeted amount and currency to agree with every balance movement", () => {
+  for (const change of [
+    { amount_cents: 100 },
+    { source_balance_after_cents: transfer.source_balance_before_cents - 100 },
+    {
+      destination_balance_after_cents:
+        transfer.destination_balance_before_cents + 100,
+    },
+    { charges: [{ fee_cents: 20, currency: "EUR" }] },
+    { fees: { currency: null } },
+    { destination_currency: "EUR" },
+  ])
+    expect(coveredBy(op({ ...transfer, ...change }), upTo(50))).toBeNull();
+  expect(
+    coveredBy(
+      op({ ...transfer, charges: [{ fee_cents: 20, currency: "USD" }] }),
+      upTo(50),
+    )?.cents,
+  ).toBe(2500);
+});
+
 it("still holds every other amount to the limit, and each balance's change", () => {
   // A fare over the limit, though what is due is within it.
   expect(notCovered(op(flightChange(11300, 0)), upTo(200))).toBe(
