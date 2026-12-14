@@ -45,6 +45,7 @@ type ResponseRequest = {
 
 const STARTUP_BUDGET_MS = 20_000;
 const RESPONSE_ACK_BUDGET_MS = 5_000;
+const RESPONSE_CANCEL_BUDGET_MS = 5_000;
 const RESPONSE_EVENT_PREFIX = "voice_demo_response_";
 const TURN_END_BUDGET_MS = 1500;
 const TRANSCRIPT_MAX_AGE_MS = 12_000;
@@ -112,6 +113,7 @@ export class RealtimeWebRtcController {
   private responseTurn: InputTurn | undefined;
   private responseEpoch = 0;
   private activeResponseId: string | undefined;
+  private responseCancelTimer: ReturnType<typeof setTimeout> | undefined;
   private awaitingOutput: OutputResponse | undefined;
   private playingOutput: OutputResponse | undefined;
 
@@ -333,13 +335,34 @@ export class RealtimeWebRtcController {
     )
       this.audioEl.muted = true;
     this.awaitingOutput = undefined;
-    if (this.activeResponseId)
-      this.send({
-        type: "response.cancel",
-        response_id: this.activeResponseId,
-      });
+    const id = this.activeResponseId;
+    if (id) {
+      this.send({ type: "response.cancel", response_id: id });
+      if (this.mode === "jev" && this.responseCancelTimer === undefined) {
+        const timer = setTimeout(() => {
+          if (
+            this.responseCancelTimer !== timer ||
+            this.activeResponseId !== id
+          )
+            return;
+          // A missing response.done must not block newer speech. This reply
+          // was already invalidated and muted; only retire its blocking slot.
+          this.clearResponseCancelTimer();
+          this.activeResponseId = undefined;
+          this.responseTurn = undefined;
+          if (this.playingOutput?.id === id) this.playingOutput = undefined;
+          this.flushReadyTurn();
+        }, RESPONSE_CANCEL_BUDGET_MS);
+        this.responseCancelTimer = timer;
+      }
+    }
     this.send({ type: "output_audio_buffer.clear" });
     this.callbacks.onAssistantSpeaking(false);
+  }
+
+  private clearResponseCancelTimer(): void {
+    clearTimeout(this.responseCancelTimer);
+    this.responseCancelTimer = undefined;
   }
 
   /**
@@ -407,6 +430,7 @@ export class RealtimeWebRtcController {
     this.sentStateSummary = "";
     this.invalidateTurn();
     this.clearResponseRequest();
+    this.clearResponseCancelTimer();
     this.activeResponseId = undefined;
     this.awaitingOutput = undefined;
     this.playingOutput = undefined;
@@ -740,16 +764,20 @@ export class RealtimeWebRtcController {
             ? this.responseRequest
             : undefined;
         if (
-          requestId &&
-          (!request || (request.epoch !== this.epoch && this.activeResponseId))
+          (this.mode === "jev" && !request) ||
+          (requestId &&
+            (!request ||
+              (request.epoch !== this.epoch && this.activeResponseId)))
         ) {
-          // An expired/rejected manual request must not replace a current
-          // response or inherit its speech authority. Cancel only that ID.
+          // Sequential Jev has no native responses. Only a bound request
+          // can claim the slot; late manual acknowledgements cannot replace
+          // a newer response or inherit its speech authority.
           if (request) this.clearResponseRequest();
           this.send({ type: "response.cancel", response_id: response.id });
           break;
         }
         if (request) this.clearResponseRequest();
+        this.clearResponseCancelTimer();
         this.activeResponseId = response.id;
         this.awaitingOutput = undefined;
         this.responseEpoch = request?.epoch ?? this.epoch;
@@ -842,6 +870,7 @@ export class RealtimeWebRtcController {
             }
           | undefined;
         if (!response?.id || response.id !== this.activeResponseId) break;
+        this.clearResponseCancelTimer();
         this.activeResponseId = undefined;
         const epoch = this.responseEpoch;
         const turn = this.responseTurn;

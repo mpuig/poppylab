@@ -27,6 +27,7 @@ import type {
 } from "../../shared/types.ts";
 import {
   isAccount,
+  isConversationEvent,
   isConversationState,
   isOfferedCompany,
   isPendingItem,
@@ -123,6 +124,7 @@ const ACCOUNT_READ_TIMEOUT_MS = 10_000;
 const SIGN_OUT_TIMEOUT_MS = 10_000;
 const CONVERSATION_MUTATION_TIMEOUT_MS = 90_000;
 const CONVERSATION_RECONNECT_MS = 2500;
+const CONVERSATION_STREAM_IDLE_MS = 15_000;
 const MAX_CONVERSATION_BACKOFF_MS = 30_000;
 
 function conversationDeadline(parent?: AbortSignal) {
@@ -1197,14 +1199,29 @@ export class PoppyExternalClient {
       while (!signal.aborted) {
         let healthy = false;
         let retryAfter = 0;
+        const attempt = new AbortController();
+        const connection = composeAbortSignals([signal, attempt.signal]);
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const armIdle = () => {
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(
+            () => attempt.abort(),
+            CONVERSATION_STREAM_IDLE_MS,
+          );
+        };
+        armIdle();
         try {
-          const { response: res, accessToken } = await this.rawRequest(path, {
-            accept: "text/event-stream",
-            signal,
-          });
-          if (signal.aborted || !res.ok || !res.body) {
+          const { response: res, accessToken } = await abortable(
+            connection.signal,
+            () =>
+              this.rawRequest(path, {
+                accept: "text/event-stream",
+                signal: connection.signal,
+              }),
+          );
+          if (connection.signal.aborted || !res.ok || !res.body) {
             void res.body?.cancel().catch(() => {});
-            if (signal.aborted) return;
+            if (connection.signal.aborted) connection.signal.throwIfAborted();
             if (res.status === 404 || res.status === 410) {
               onUnavailable?.();
               return;
@@ -1212,58 +1229,64 @@ export class PoppyExternalClient {
             if (!res.ok && !retryableStatus(res.status)) return;
             retryAfter = retryAfterMs(res) ?? 0;
           } else {
-            let opened = false;
+            armIdle();
+            let messageCount: number | undefined;
             let conversationEnded = false;
             const sessionEnd: { code?: "session_revoked" | "invalid_token" } =
               {};
             await parseSseStream(
               res.body,
               (frame) => {
-                if (signal.aborted) return false;
-                const event = readConversationEvent(frame);
-                // An auth terminal controls the credential binding, not the
-                // conversation reducer. It can arrive before the snapshot.
-                if (event?.type === "session.ended") {
-                  if (
-                    event.code === "session_revoked" ||
-                    event.code === "invalid_token"
-                  )
-                    sessionEnd.code = event.code;
-                  else healthy = false;
-                  return false;
-                }
-                const snapshot =
-                  event?.type === "state" ||
-                  event?.type === "messages.replaced";
-                if (
-                  !event ||
-                  (!opened && event.type !== "state") ||
-                  (snapshot &&
-                    !isConversationState(event.state, conversationId)) ||
-                  (event.type === "conversation.ended" &&
-                    event.keptUntil !== undefined &&
-                    !Number.isFinite(event.keptUntil))
-                ) {
+                if (connection.signal.aborted) return false;
+                const event = readConversationEvent(
+                  frame,
+                  conversationId,
+                  messageCount,
+                );
+                if (!event) {
                   healthy = false;
                   return false;
                 }
-                opened = true;
+                if (event.type === "session.ended") {
+                  sessionEnd.code = event.code;
+                  return false;
+                }
+                armIdle();
                 healthy = true;
-                conversationEnded =
-                  event.type === "conversation.ended" ||
-                  (snapshot && !event.state.active);
+                switch (event.type) {
+                  case "state":
+                  case "messages.replaced":
+                    messageCount = event.state.messages.length;
+                    conversationEnded = !event.state.active;
+                    break;
+                  case "message":
+                    messageCount = messageCount! + 1;
+                    break;
+                  case "messages.changed":
+                    messageCount =
+                      (messageCount ?? 0) -
+                      event.deleteCount +
+                      event.messages.length;
+                    break;
+                  case "conversation.ended":
+                    conversationEnded = true;
+                    break;
+                }
                 onEvent(event);
                 if (conversationEnded) return false;
               },
-              signal,
+              connection.signal,
+              armIdle,
             );
+            clearTimeout(idleTimer);
             if (signal.aborted || conversationEnded) return;
+            connection.signal.throwIfAborted();
             if (sessionEnd.code === "session_revoked") {
               await this.endCurrentSession(version);
               return;
             }
             if (sessionEnd.code === "invalid_token") {
-              await this.refreshTokens(accessToken);
+              await abortable(signal, () => this.refreshTokens(accessToken));
               healthy = true;
             }
           }
@@ -1274,6 +1297,9 @@ export class PoppyExternalClient {
             retryAfter = error.retryAfterMs ?? 0;
           }
           healthy = false;
+        } finally {
+          clearTimeout(idleTimer);
+          connection.dispose();
         }
         // Normal EOF after a snapshot (or a successful rotation) is not a failure.
         if (healthy) backoff = CONVERSATION_RECONNECT_MS;
@@ -1295,13 +1321,17 @@ export class PoppyExternalClient {
   }
 }
 
-function readConversationEvent(frame: SseFrame): AgentEvent | undefined {
+function readConversationEvent(
+  frame: SseFrame,
+  conversationId: string,
+  messageCount: number | undefined,
+): AgentEvent | undefined {
   try {
-    const event = JSON.parse(frame.data) as AgentEvent | null;
-    // Data-only frames get the SSE default name, "message".
+    const event: unknown = JSON.parse(frame.data);
+    // An explicit event name must agree with the payload; data-only is allowed.
     if (
-      typeof event?.type === "string" &&
-      (frame.event === "message" || frame.event === event.type)
+      isConversationEvent(event, conversationId, messageCount) &&
+      (frame.event === undefined || frame.event === event.type)
     )
       return event;
   } catch {

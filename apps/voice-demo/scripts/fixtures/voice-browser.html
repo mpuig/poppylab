@@ -56,6 +56,8 @@
     let sequence = 0;
     let dc;
     let stopped = 0;
+    let microphoneStarts = 0;
+    let streamOpens = 0;
     let creating;
     let pendingTurn;
     let sdp;
@@ -133,6 +135,17 @@
           .get("conv1")
           .enqueue(eventBytes({ type: "state", state: state("conv1", extra) }));
       },
+      malformedDelta() {
+        const controller = streams.get("conv1");
+        controller.enqueue(eventBytes({ type: "message" }));
+        controller.enqueue(
+          eventBytes({
+            type: "message",
+            message: { from: "agent", text: "Must not display" },
+          }),
+        );
+        controller.enqueue(eventBytes({ type: "conversation.ended" }));
+      },
       reconnectWithoutProposal() {
         streams.get("conv1").close();
         streams.delete("conv1");
@@ -204,6 +217,8 @@
           sdpAborted: sdp?.aborted ?? false,
           sdpStarted: !!sdp,
           stopped,
+          microphoneStarts,
+          streamOpens,
           expired,
           saved: !!localStorage.getItem(tokenKey),
           refreshes,
@@ -229,6 +244,7 @@
     Object.defineProperty(navigator, "mediaDevices", {
       value: {
         async getUserMedia() {
+          microphoneStarts++;
           const track = { enabled: true, stop: () => stopped++ };
           return { getTracks: () => [track], getAudioTracks: () => [track] };
         },
@@ -278,7 +294,29 @@
         return Response.json({ id: "fixture", passkeys: [] });
       if (path.includes("/companies?"))
         return Response.json({ companies: [company] });
-      if (path.endsWith("/pending")) return Response.json({ items: [] });
+      if (path.endsWith("/pending"))
+        return Response.json({
+          items:
+            mode === "archived"
+              ? [
+                  {
+                    kind: "question",
+                    text: "Previous thread",
+                    conversation: "archived",
+                    company,
+                  },
+                ]
+              : [],
+        });
+      if (mode === "archived" && path.endsWith("/conversations/archived")) {
+        return Response.json(
+          state("archived", {
+            active: false,
+            keptUntil: now + 1_000_000,
+            messages: [{ from: "agent", text: "Archived transcript" }],
+          }),
+        );
+      }
       if (path.endsWith("/account/sign-out")) return new Promise(() => {});
       if (path.endsWith("/sessions/refresh")) {
         refreshes++;
@@ -321,6 +359,7 @@
             });
           }
           return stream((controller) => {
+            streamOpens++;
             streams.set(id, controller);
             if (mode === "withdrawn-overlay") {
               const reconnecting = messages.includes(id);
@@ -352,7 +391,19 @@
               const extra =
                 mode === "other"
                   ? { messages: [{ from: "agent", text: "Local transcript" }] }
-                  : {};
+                  : mode === "malformed-delta"
+                    ? {
+                        messages: [
+                          {
+                            from: "agent",
+                            text:
+                              streamOpens === 1
+                                ? "Original transcript"
+                                : "Recovered transcript",
+                          },
+                        ],
+                      }
+                    : {};
               controller.enqueue(
                 eventBytes({ type: "state", state: state(id, extra) }),
               );

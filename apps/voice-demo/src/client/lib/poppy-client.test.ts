@@ -491,19 +491,22 @@ function eventFrame(event: AgentEvent): string {
 
 function openEventResponse(...events: AgentEvent[]) {
   const cancel = vi.fn();
-  let enqueue!: (event: AgentEvent) => void;
+  let enqueueText!: (text: string) => void;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      enqueue = (event) => {
-        controller.enqueue(new TextEncoder().encode(eventFrame(event)));
+      enqueueText = (text) => {
+        controller.enqueue(new TextEncoder().encode(text));
       };
-      controller.enqueue(
-        new TextEncoder().encode(events.map(eventFrame).join("")),
-      );
+      enqueueText(events.map(eventFrame).join(""));
     },
     cancel,
   });
-  return { response: new Response(body), cancel, enqueue };
+  return {
+    response: new Response(body),
+    cancel,
+    enqueue: (event: AgentEvent) => enqueueText(eventFrame(event)),
+    enqueueText,
+  };
 }
 
 const opening: AgentEvent = { type: "state", state: state() };
@@ -611,6 +614,10 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
       'event: state\ndata: {"type":"conversation.ended"}\n\n',
     ],
     [
+      "explicit message event with a terminal payload",
+      'event: message\ndata: {"type":"conversation.ended"}\n\n',
+    ],
+    [
       "missing messages",
       'data: {"type":"state","state":{"id":"conversation","active":true,"companies":[],"removed":[],"proposals":[]}}\n\n',
     ],
@@ -669,6 +676,140 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
     await vi.advanceTimersByTimeAsync(2500);
     expect(onEvent.mock.calls).toEqual([[opening], [opening]]);
     unsubscribe();
+  });
+
+  it.each([
+    { type: "message" },
+    {
+      type: "message",
+      message: { from: "agent", text: "Bad trace", trace: [null] },
+    },
+    { type: "messages.changed", start: -1, deleteCount: 0, messages: [] },
+    { type: "messages.changed", start: 0.5, deleteCount: 0, messages: [] },
+    { type: "messages.changed", start: 2, deleteCount: 0, messages: [] },
+    { type: "messages.changed", start: 1, deleteCount: 1, messages: [] },
+    { type: "messages.changed", start: 0, deleteCount: 1, messages: [null] },
+    {
+      type: "proposal.created",
+      proposal: { ...proposal("a", alpha, "proposed"), spoken: undefined },
+    },
+    {
+      type: "proposal.updated",
+      proposal: { ...proposal("a", alpha, "proposed"), state: "unknown" },
+    },
+    { type: "proposal.expired" },
+    { type: "proposal.replaced" },
+    { type: "company.added", company: { ...alpha, direct: null } },
+    { type: "company.updated", company: ref(alpha) },
+    { type: "company.removed", company: { origin: alpha.origin } },
+    {
+      type: "signin.completed",
+      company: { ...ref(alpha), origin: "not an origin" },
+    },
+    { type: "signin.failed" },
+    { type: "signout", company: null },
+    { type: "access.lost" },
+    { type: "conversation.ended", keptUntil: "tomorrow" },
+    { type: "session.ended", code: "unknown" },
+    { type: "unknown" },
+  ])("restarts from a fresh base after malformed $type ($#)", async (bad) => {
+    vi.useFakeTimers();
+    const stream = openEventResponse(opening, delta);
+    stream.enqueueText(`data: ${JSON.stringify(bad)}\n\n`);
+    stream.enqueue({ type: "conversation.ended" });
+    const replacement = openEventResponse(opening, delta);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(stream.response)
+      .mockReturnValueOnce(replacement.response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls).toEqual([
+      [opening],
+      [delta],
+      [opening],
+      [delta],
+    ]);
+    expect(stream.cancel).toHaveBeenCalledOnce();
+    unsubscribe();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(replacement.cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("uses the latest streamed message count for valid splices and drops an old bound", async () => {
+    vi.useFakeTimers();
+    const cut: AgentEvent = {
+      type: "messages.changed",
+      start: 0,
+      deleteCount: 1,
+      messages: [],
+    };
+    const stream = openEventResponse(opening, delta, cut, cut);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(stream.response)
+      .mockReturnValueOnce(openEventResponse(opening).response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(onEvent.mock.calls).toEqual([[opening], [delta], [cut], [opening]]);
+    unsubscribe();
+  });
+
+  it("counts keepalive comments, then cancels an idle stream and reconnects", async () => {
+    vi.useFakeTimers();
+    const stream = openEventResponse(opening);
+    const replacement = openEventResponse(opening, delta);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(stream.response)
+      .mockReturnValueOnce(replacement.response);
+    const parent = new AbortController();
+    const { onEvent } = subscribe(fetch, parent.signal);
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      stream.enqueueText(": keep-alive\r\n\r\n");
+    }
+    expect(stream.cancel).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(onEvent.mock.calls).toEqual([[opening]]);
+    await vi.advanceTimersByTimeAsync(17_500);
+    expect(stream.cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls).toEqual([[opening], [opening], [delta]]);
+    parent.abort();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(replacement.cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reconnects while headers are stalled and cancels a late old response", async () => {
+    vi.useFakeTimers();
+    const late = deferredResponse();
+    const stale = openEventResponse({
+      type: "state",
+      state: state({ active: false }),
+    });
+    const replacement = openEventResponse(opening, delta);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(late.promise)
+      .mockReturnValueOnce(replacement.response);
+    const { client, onEvent } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(17_500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls).toEqual([[opening], [delta]]);
+    late.resolve(stale.response);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stale.cancel).toHaveBeenCalledOnce();
+    expect(onEvent.mock.calls).toEqual([[opening], [delta]]);
+    client.setTokens(tokens("replacement"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(replacement.cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each(["seconds", "HTTP-date"])(

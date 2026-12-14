@@ -66,7 +66,7 @@ export function useVoiceConversationSwitch({
         setConversation(conv);
         // Only reconnect once speech can be routed to the new conversation.
         pendingConversationSwitch.current = null;
-        if (resumeVoice) void startVoice(micMuted);
+        if (resumeVoice && conv.active) void startVoice(micMuted);
         else setVoiceStarting(false);
       } catch (err) {
         handleSessionError(err, client);
