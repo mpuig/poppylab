@@ -47,6 +47,8 @@
       ...extra,
     });
     const streams = new Map();
+    let gone = false;
+    let foreignNext = false;
     const outputs = [];
     const messages = [];
     const mutations = [];
@@ -133,6 +135,14 @@
       reconnectWithoutProposal() {
         streams.get("conv1").close();
         streams.delete("conv1");
+      },
+      removeConversation() {
+        gone = true;
+        this.reconnectWithoutProposal();
+      },
+      reconnectWithForeignState() {
+        foreignNext = true;
+        this.reconnectWithoutProposal();
       },
       observeSignOut() {
         streams.get("conv1").enqueue(
@@ -289,7 +299,26 @@
       );
       if (match) {
         const [, id, route] = match;
-        if (route === "events")
+        if (route === "events") {
+          if (gone) return new Response(null, { status: 404 });
+          if (foreignNext) {
+            foreignNext = false;
+            return stream((controller) => {
+              controller.enqueue(
+                eventBytes({
+                  type: "state",
+                  state: state("foreign", { active: false }),
+                }),
+              );
+              controller.enqueue(
+                eventBytes({
+                  type: "message",
+                  message: { from: "agent", text: "Foreign transcript" },
+                }),
+              );
+              controller.close();
+            });
+          }
           return stream((controller) => {
             streams.set(id, controller);
             if (mode === "withdrawn-overlay") {
@@ -318,8 +347,17 @@
                   }),
                 }),
               );
+            } else {
+              const extra =
+                mode === "other"
+                  ? { messages: [{ from: "agent", text: "Local transcript" }] }
+                  : {};
+              controller.enqueue(
+                eventBytes({ type: "state", state: state(id, extra) }),
+              );
             }
           });
+        }
         if (route === "messages") {
           messages.push(id);
           const result = {

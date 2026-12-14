@@ -35,8 +35,8 @@ const evaluate = async (script) => (await browser("eval", script)).result;
 const snapshot = () => evaluate("fixture.snapshot()");
 const click = (label) =>
   evaluate(`fixture.button(${JSON.stringify(label)}).click()`);
-const wait = async (condition, label) => {
-  for (let i = 0; i < 50; i++) {
+const wait = async (condition, label, attempts = 50) => {
+  for (let i = 0; i < attempts; i++) {
     const data = await snapshot();
     if (data && condition(data)) return data;
     await setTimeout(30);
@@ -225,6 +225,32 @@ const scenarios = {
     );
     assert.equal(s.actionButtons, 0);
     assert.deepEqual(s.mutations, []);
+  },
+  async other() {
+    await open("other");
+    await wait((s) => s.body.includes("Local transcript"), "Local snapshot");
+    await evaluate("fixture.reconnectWithForeignState()");
+    const s = await wait(
+      (s) => s.streams.includes("conv1"),
+      "Reconnected after foreign terminal snapshot",
+      180,
+    );
+    assert(s.body.includes("Local transcript"));
+    assert(!s.body.includes("Foreign transcript"));
+    assert(s.buttons.includes("Pause voice"));
+  },
+  async gone() {
+    await open("gone");
+    await evaluate("fixture.removeConversation()");
+    const s = await wait(
+      (s) => s.body.includes("This conversation is no longer available."),
+      "Missing thread announced",
+      120,
+    );
+    assert(!s.buttons.includes("Pause voice"));
+    assert(s.buttons.includes("Start continuous conversation"));
+    assert.equal(s.stopped, 1);
+    assert(s.saved);
   },
   async ended() {
     await open("ended");

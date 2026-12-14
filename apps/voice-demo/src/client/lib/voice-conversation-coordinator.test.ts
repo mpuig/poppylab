@@ -28,8 +28,8 @@ function open() {
   const onEnd = vi.fn();
   const coordinator = new VoiceConversationCoordinator(channel, onState, onEnd);
   coordinator.setConversation(initial);
-  const receive = coordinator.observe(scope, initial.id)!;
-  return { channel, scope, coordinator, receive, onState, onEnd };
+  const { receive, unavailable } = coordinator.observe(scope, initial.id)!;
+  return { channel, scope, coordinator, receive, unavailable, onState, onEnd };
 }
 
 describe("VoiceConversationCoordinator", () => {
@@ -96,6 +96,37 @@ describe("VoiceConversationCoordinator", () => {
     expect(onEnd).toHaveBeenCalledOnce();
     expect(onState).toHaveBeenCalledTimes(2);
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("clears a missing conversation and retires its work only once", async () => {
+    const { coordinator, unavailable, scope, onEnd, onState } = open();
+    const entered = deferred<AbortSignal>();
+    const reply = deferred<{ state: ConversationState }>();
+    const pending = coordinator.enqueueMutation(async (signal) => {
+      entered.resolve(signal);
+      return reply.promise;
+    });
+    const signal = await entered.promise;
+    expect(unavailable()).toBe(true);
+    expect(unavailable()).toBe(false);
+    expect(scope.isCurrent()).toBe(false);
+    expect(signal.aborted).toBe(true);
+    expect(coordinator.continuation).toBeNull();
+    reply.resolve({ state: initial });
+    await expect(pending).resolves.toBeUndefined();
+    expect(onState).toHaveBeenLastCalledWith(null);
+    expect(coordinator.state).toBeNull();
+    expect(onEnd).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a missing notification from a superseded same-ID scope", () => {
+    const { channel, coordinator, unavailable, onEnd } = open();
+    const replacement = channel.switchConversation(initial.id);
+    coordinator.setConversation({ ...initial, messages: [] });
+    expect(unavailable()).toBe(false);
+    expect(replacement.isCurrent()).toBe(true);
+    expect(coordinator.state).toEqual({ ...initial, messages: [] });
+    expect(onEnd).not.toHaveBeenCalled();
   });
 
   it("isolates a same-ID replacement from the previous stream and a stalled reply", async () => {

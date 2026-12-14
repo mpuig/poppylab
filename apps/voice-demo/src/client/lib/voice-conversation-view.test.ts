@@ -8,6 +8,7 @@ import type {
 import { VoiceConversationView } from "./voice-conversation-view.ts";
 import {
   canChooseAnswer,
+  canDecideProposal,
   canSendConversationMessage,
 } from "./voice-approval.ts";
 
@@ -104,6 +105,31 @@ describe("VoiceConversationView", () => {
     });
     expect(voice.state.proposals).toEqual([]);
     expect(canSendConversationMessage(voice.state, state.id)).toBe(true);
+  });
+
+  it("never offers approval for a late replacement of a withdrawn overlay", () => {
+    const before = { ...state, proposals: [] };
+    const voice = new VoiceConversationView(before);
+    voice.beginMutation()({
+      ...before,
+      proposals: [{ ...proposal, state: "proposed" }],
+    });
+    const publish = voice.beginMutation();
+    voice.receive({ type: "state", state: before });
+    publish({ ...before, proposals: [replacement] });
+    expect(voice.state.proposals).toEqual([]);
+    expect(
+      canDecideProposal(
+        voice.state,
+        state.id,
+        {
+          company: company.origin,
+          proposal: replacement.id,
+          revision: replacement.revision,
+        },
+        "approve",
+      ),
+    ).toBe(false);
   });
 
   it("removes only the old slot on a messages.replaced event", () => {

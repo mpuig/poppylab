@@ -43,14 +43,24 @@ export class VoiceConversationCoordinator {
   observe(scope: ConversationWork, id: string) {
     const view = this.view;
     if (!view?.state.active || view.state.id !== id) return;
-    return (event: AgentEvent) => {
-      if (!scope.isCurrent() || this.view !== view) return;
-      const previous = view.state;
-      const next = view.receive(event);
-      if (!next) return;
-      if (!next.active) this.closeConversation(scope);
-      this.publish(next);
-      return { previous, next, authoritative: view.authoritative };
+    const isCurrent = () => scope.isCurrent() && this.view === view;
+    return {
+      receive: (event: AgentEvent) => {
+        if (!isCurrent()) return;
+        const previous = view.state;
+        const next = view.receive(event);
+        if (!next) return;
+        if (!next.active) this.closeConversation(scope);
+        this.publish(next);
+        return { previous, next, authoritative: view.authoritative };
+      },
+      unavailable: () => {
+        if (!isCurrent()) return false;
+        this.closeConversation(scope);
+        this.view = null;
+        this.publish(null);
+        return true;
+      },
     };
   }
 

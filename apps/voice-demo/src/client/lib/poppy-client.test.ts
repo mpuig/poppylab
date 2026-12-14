@@ -513,16 +513,19 @@ const delta: AgentEvent = {
 };
 
 describe("PoppyExternalClient.subscribeConversationEvents", () => {
-  function subscribe(fetch: ReturnType<typeof vi.fn>) {
+  function subscribe(fetch: ReturnType<typeof vi.fn>, signal?: AbortSignal) {
     vi.stubGlobal("fetch", fetch);
     const client = new PoppyExternalClient(target);
     client.setTokens(tokens("old"));
     const onEvent = vi.fn();
+    const onUnavailable = vi.fn();
     const unsubscribe = client.subscribeConversationEvents(
       "conversation",
       onEvent,
+      signal,
+      onUnavailable,
     );
-    return { client, onEvent, unsubscribe };
+    return { client, onEvent, onUnavailable, unsubscribe };
   }
 
   afterEach(() => {
@@ -555,15 +558,117 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
     },
   );
 
-  it("does not retry a missing conversation", async () => {
+  it.each([404, 410])(
+    "reports HTTP %i on reconnect without clearing the session or retrying",
+    async (status) => {
+      vi.useFakeTimers();
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(eventResponse(opening))
+        .mockReturnValueOnce(new Response(null, { status }));
+      const { client, onEvent, onUnavailable } = subscribe(fetch);
+      const initialTokens = client.getTokens();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onEvent.mock.calls).toEqual([[opening]]);
+      expect(onUnavailable).toHaveBeenCalledOnce();
+      expect(client.getTokens()).toBe(initialTokens);
+    },
+  );
+
+  it("ignores a late missing response for an aborted conversation", async () => {
     vi.useFakeTimers();
-    const fetch = vi.fn(() =>
-      Response.json({ code: "conversation_not_found" }, { status: 404 }),
-    );
-    const { onEvent } = subscribe(fetch);
+    const parent = new AbortController();
+    const late = deferredResponse();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(eventResponse(opening))
+      .mockReturnValueOnce(late.promise);
+    const { onUnavailable } = subscribe(fetch, parent.signal);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    parent.abort();
+    late.resolve(new Response(null, { status: 404 }));
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(onEvent).not.toHaveBeenCalled();
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "foreign opening state",
+      eventFrame({ type: "state", state: state({ id: "other" }) }),
+    ],
+    [
+      "foreign terminal state",
+      eventFrame({
+        type: "state",
+        state: state({ id: "other", active: false }),
+      }),
+    ],
+    ["invalid JSON", "event: state\ndata: {\n\n"],
+    [
+      "mismatched terminal payload",
+      'event: state\ndata: {"type":"conversation.ended"}\n\n',
+    ],
+    [
+      "missing messages",
+      'data: {"type":"state","state":{"id":"conversation","active":true,"companies":[],"removed":[],"proposals":[]}}\n\n',
+    ],
+    ["leading delta", eventFrame(delta)],
+    ["leading terminal delta", eventFrame({ type: "conversation.ended" })],
+    [
+      "leading replacement",
+      eventFrame({ type: "messages.replaced", state: state() }),
+    ],
+  ])(
+    "rejects a %s on reconnect and resumes only from a new snapshot",
+    async (_case, badFrame) => {
+      vi.useFakeTimers();
+      const recovered = {
+        type: "state" as const,
+        state: state({ messages: [{ from: "agent", text: "Recovered" }] }),
+      };
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(eventResponse(opening))
+        .mockReturnValueOnce(
+          new Response(
+            badFrame +
+              eventFrame(delta) +
+              eventFrame({ type: "conversation.ended" }),
+          ),
+        )
+        .mockReturnValueOnce(openEventResponse(recovered, delta).response);
+      const { onEvent, onUnavailable, unsubscribe } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(onEvent.mock.calls).toEqual([[opening]]);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(onEvent.mock.calls).toEqual([[opening], [recovered], [delta]]);
+      expect(onUnavailable).not.toHaveBeenCalled();
+      unsubscribe();
+    },
+  );
+
+  it("rejects a foreign replacement and drops the deltas that follow it", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(
+        eventResponse(
+          opening,
+          {
+            type: "messages.replaced",
+            state: state({ id: "other", active: false }),
+          },
+          delta,
+        ),
+      )
+      .mockReturnValueOnce(openEventResponse(opening).response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(onEvent.mock.calls).toEqual([[opening], [opening]]);
+    unsubscribe();
   });
 
   it.each(["seconds", "HTTP-date"])(

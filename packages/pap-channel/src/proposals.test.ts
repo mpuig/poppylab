@@ -66,6 +66,24 @@ describe("ProposalReconciler", () => {
     expect(channel.observe([], [], { snapshot: true })).toEqual([]);
   });
 
+  it.each([later, { ...next, state: "declined" }])(
+    "rejects a stale $revision $state while allowing updates outside the withdrawn slot",
+    (stale) => {
+      const channel = new ProposalReconciler<ChannelProposal>();
+      const other = proposal("other", "proposed", two);
+      const created = { ...next, id: "new-id" };
+      channel.observe([other]);
+      channel.beginMutation().publish([next]);
+      const second = channel.beginMutation();
+      expect(channel.observe([other], [], { snapshot: true })).toEqual([other]);
+      const decided = { ...other, state: "declined" };
+      expect(second.publish([stale, decided, created])).toEqual([
+        decided,
+        created,
+      ]);
+    },
+  );
+
   it("does not let a late response overwrite newer SSE, but ignores unrelated SSE changes", () => {
     const channel = new ProposalReconciler<ChannelProposal>();
     const other = proposal("r1", "proposed", two);
