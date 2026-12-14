@@ -5,6 +5,7 @@ import {
   namedScopes,
   checkCooldown,
   recordCooldown,
+  approvalId,
 } from "./protocol-error.ts";
 export {
   ProtocolError,
@@ -557,7 +558,7 @@ async function fetchJsonSafely(
         if (!response.ok) {
           let code: unknown,
             operation: unknown,
-            declined: { reason?: string } | undefined,
+            declined: ProtocolError["declined"],
             conversationId: string | undefined,
             parsed: unknown;
           if (!oversized) {
@@ -569,10 +570,17 @@ async function fetchJsonSafely(
                 operation = body.operation;
               // Operations v3 §6: a decline's reason is for the User, bounded.
               if (response.status === 403 && code === "approval_declined")
-                declined =
-                  typeof body.reason === "string"
+                declined = {
+                  ...(approvalId(body.operation_id)
+                    ? { operation_id: body.operation_id }
+                    : {}),
+                  ...(approvalId(body.revision)
+                    ? { revision: body.revision }
+                    : {}),
+                  ...(typeof body.reason === "string"
                     ? { reason: body.reason.slice(0, 500) }
-                    : {};
+                    : {}),
+                };
               // §8.13: the open Direct Conversation, only if it's an ID (§8.2).
               if (
                 response.status === 409 &&

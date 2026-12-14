@@ -1,4 +1,4 @@
-import { createIdentity } from "@poppy-lab/pap-client";
+import { createIdentity, parseApprovalHeader } from "@poppy-lab/pap-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountAction } from "./account";
 import { discovered } from "./company-fixture";
@@ -44,7 +44,7 @@ it.each(["HTTP", "conversation", "nonce replay", "live", "accepted"] as const)(
     vi.useFakeTimers({ toFake: ["Date"] });
     const deadline = Date.now() + 1000;
     vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
-    const fetch = vi.fn(async () =>
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
       path === "nonce replay"
         ? Response.json(
             { error: "use_dpop_nonce" },
@@ -54,7 +54,12 @@ it.each(["HTTP", "conversation", "nonce replay", "live", "accepted"] as const)(
             },
           )
         : Response.json(
-            { operation_id: "op_1", summary: "Order placed" },
+            {
+              ...parseApprovalHeader(
+                new Headers(init?.headers).get("Poppy-Approval"),
+              ),
+              summary: "Order placed",
+            },
             { status: path === "accepted" ? 202 : 200 },
           ),
     );

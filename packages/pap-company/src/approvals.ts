@@ -167,7 +167,24 @@ const idOf = (owner: Owner, key: string) =>
 const approvalOf = (approval: string | Approval | undefined) =>
   typeof approval === "string" || approval === undefined
     ? parseApprovalHeader(approval)
-    : approval;
+    : { ...approval };
+
+/** §7 replays the performed approval, not the approval on the new request. */
+function performedResponse(
+  performed: NonNullable<OperationRecord["performed"]>,
+) {
+  const { operation_id, summary, data } = performed.body;
+  return structuredClone({
+    operation_id,
+    revision: performed.revision,
+    approver: performed.approver,
+    ...(performed.reference !== undefined
+      ? { reference: performed.reference }
+      : {}),
+    summary,
+    ...(data !== undefined ? { data } : {}),
+  });
+}
 
 /**
  * A proposal route's answer to a request for what is already so ("move
@@ -204,7 +221,9 @@ export function approvals(
     replay(owner: Owner, approvalHeader: string | undefined) {
       const approval = parseApprovalHeader(approvalHeader);
       const r = approval && records[approval.operation_id];
-      return r?.performed && same(owner, r) ? r.performed.body : undefined;
+      return r?.performed && same(owner, r)
+        ? performedResponse(r.performed)
+        : undefined;
     },
     gate(
       owner: Owner,
@@ -227,7 +246,11 @@ export function approvals(
       if (approval?.operation_id === id && r) {
         // 2. Already performed: the first response, never a second action.
         if (r.performed)
-          return { status: 200, body: r.performed.body, replayed: true };
+          return {
+            status: 200,
+            body: performedResponse(r.performed),
+            replayed: true,
+          };
         // 3. A returned, unexpired revision describing exactly this request.
         const approved = r.revisions.find(
           (v) =>
@@ -246,11 +269,14 @@ export function approvals(
               approver: approval.approver,
               at: new Date(at).toISOString(),
             });
-          if (action.stale?.(approved.terms)) {
+          if (action.stale?.(structuredClone(approved.terms))) {
             finish("refused");
             return { status: 409, body: { error: "account_changed" } };
           }
-          const declined = action.decline?.(approval, approved.terms);
+          const declined = action.decline?.(
+            { ...approval },
+            structuredClone(approved.terms),
+          );
           if (declined) {
             finish("declined", declined.reason);
             return {
@@ -263,22 +289,28 @@ export function approvals(
                   ? { reason: declined.reason.slice(0, 300) }
                   : {}),
                 ...(declined.alternative
-                  ? { alternative: declined.alternative }
+                  ? { alternative: structuredClone(declined.alternative) }
                   : {}),
               },
             };
           }
-          const result = action.perform(approved.terms);
+          const { summary, data } = action.perform(
+            structuredClone(approved.terms),
+          );
           r.performed = {
             revision: approved.revision,
             at: new Date(at).toISOString(),
             until: Date.parse(approved.expires_at),
-            body: { operation_id: id, ...result },
+            body: {
+              operation_id: id,
+              summary,
+              ...(data !== undefined ? { data: structuredClone(data) } : {}),
+            },
             approver: approval.approver,
             ...(approval.reference ? { reference: approval.reference } : {}),
           };
-          finish("succeeded", result.summary);
-          return { status: 200, body: r.performed.body };
+          finish("succeeded", summary);
+          return { status: 200, body: performedResponse(r.performed) };
         }
       }
       if (!r) {
@@ -293,7 +325,11 @@ export function approvals(
         r = records[id] = { ...owner, key: action.key, revisions: [] };
       }
       if (r.performed)
-        return { status: 200, body: r.performed.body, replayed: true };
+        return {
+          status: 200,
+          body: performedResponse(r.performed),
+          replayed: true,
+        };
       // Same terms → same unexpired revision; never the revision just refused.
       let revision = r.revisions.find(
         (v) =>
@@ -307,7 +343,7 @@ export function approvals(
         revision = {
           revision: `${Math.floor(at / 1000)}-${randomId().slice(0, 16)}`,
           summary: action.summary,
-          terms: action.terms,
+          terms: structuredClone(action.terms),
           expires_at: new Date(at + revisionMs).toISOString(),
         };
         r.revisions.push(revision);
@@ -316,7 +352,7 @@ export function approvals(
         status: 403,
         body: {
           error: "approval_required",
-          operation: { operation_id: id, ...revision },
+          operation: { operation_id: id, ...structuredClone(revision) },
         },
       };
     },
