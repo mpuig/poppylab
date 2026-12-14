@@ -818,7 +818,7 @@ function approvalReply(
  * `working` reads until a conclusive reply for this approval arrives
  * (bounded to ~40s: `wait=10` on the POST plus up to 3 `working` reads).
  * New terms come back as `approval_required`, and a decline, or an error in
- * answer to the approval, as `approval_declined`, as at an API. If the
+ * answer to the approval, as `approval_declined`, as at an API.
  * Without a matching `as_of_request` reply, falls back to legacy replies
  * only after the Company finishes and all pages have been read. A read from
  * another thread or an inconclusive outcome restores the pre-approval read
