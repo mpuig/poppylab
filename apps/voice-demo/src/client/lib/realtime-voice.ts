@@ -1,8 +1,10 @@
+import { abortable } from "@poppy-lab/pap-channel";
 import type { Language } from "../../shared/types.ts";
 import type { VoiceLabTurn, VoiceMode } from "./voice-lab.ts";
 
 export type VoiceToolContext = {
   current: () => boolean;
+  signal: AbortSignal;
   takeTranscript: () => string | undefined;
   transcriptFresh: () => boolean;
   proposalKey: string | undefined;
@@ -99,6 +101,7 @@ export class RealtimeWebRtcController {
   private callbacks: RealtimeCallbacks;
   private turn: InputTurn | undefined;
   private epoch = 0;
+  private turnLifetime = new AbortController();
   private responseRequest: ResponseRequest | undefined;
   private toolResponseEpoch: number | undefined;
   private requestNumber = 0;
@@ -129,8 +132,12 @@ export class RealtimeWebRtcController {
     const startup = new AbortController();
     this.startup = startup;
     try {
-      await this.connect(startup.signal);
-      startup.signal.throwIfAborted();
+      const signal = AbortSignal.any([
+        startup.signal,
+        AbortSignal.timeout(20_000),
+      ]);
+      await abortable(signal, () => this.connect(signal));
+      signal.throwIfAborted();
       this.running = true;
       this.startLevelLoop();
       this.flushLiveState();
@@ -456,6 +463,8 @@ export class RealtimeWebRtcController {
 
   invalidateTurn(): void {
     this.epoch += 1;
+    this.turnLifetime.abort();
+    this.turnLifetime = new AbortController();
     this.turn?.parallel?.finish(false);
     if (this.turn) this.clearTurnCheck(this.turn);
     this.turn = undefined;
@@ -783,6 +792,7 @@ export class RealtimeWebRtcController {
           performance.now() - turn.stoppedAt < TRANSCRIPT_MAX_AGE_MS;
         const context: VoiceToolContext = {
           current: () => this.running && this.epoch === epoch,
+          signal: this.turnLifetime.signal,
           transcriptFresh,
           takeTranscript: () => {
             if (

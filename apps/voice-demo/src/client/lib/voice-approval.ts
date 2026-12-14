@@ -1,3 +1,11 @@
+import {
+  canDecideProposal as canDecideChannelProposal,
+  findProposal,
+  isPendingProposal,
+  type ProposalAction,
+  type ProposalPresence,
+} from "@poppy-lab/pap-channel";
+export { findProposal, proposalRef } from "@poppy-lab/pap-channel";
 import type {
   AgentEvent,
   Answer,
@@ -15,24 +23,6 @@ const DAYS = {
   Saturday: "sábado",
 } as const;
 
-type ProposalDecision = "approve" | "decline" | "retry" | "settle";
-
-export function proposalRef(p: Proposal): ProposalRef {
-  return { company: p.company.origin, proposal: p.id, revision: p.revision };
-}
-
-export function findProposal(
-  proposals: readonly Proposal[],
-  ref: ProposalRef,
-): Proposal | undefined {
-  return proposals.find(
-    (p) =>
-      p.company.origin === ref.company &&
-      p.id === ref.proposal &&
-      p.revision === ref.revision,
-  );
-}
-
 export function withVoiceProposalExpiry(event: AgentEvent): AgentEvent {
   // The stream can announce expiry without rewriting the wire snapshot.
   // Honor the server's clock even if the device still sees time remaining.
@@ -44,7 +34,7 @@ export function withVoiceProposalExpiry(event: AgentEvent): AgentEvent {
 
 export function proposalStateAt(p: Proposal, now: number): Proposal["state"] {
   // An unknown outcome represents an approval already sent, not terms waiting.
-  return p.state === "proposed" && !(Date.parse(p.expiresAt) > now)
+  return p.state === "proposed" && !isPendingProposal(p, now)
     ? "expired"
     : p.state;
 }
@@ -54,7 +44,9 @@ export function pendingProposals(
   now = Date.now(),
 ): Proposal[] {
   return state?.active
-    ? state.proposals.filter((p) => proposalStateAt(p, now) === "proposed")
+    ? state.proposals.filter(
+        (p) => !p.informational && isPendingProposal(p, now),
+      )
     : [];
 }
 
@@ -65,19 +57,51 @@ export function pendingVoiceProposal(
   return pending.length === 1 ? pending[0] : undefined;
 }
 
+function proposalPresence(
+  state: ConversationState | null,
+  proposal: Proposal | undefined,
+): ProposalPresence {
+  if (proposal?.informational) return "removed";
+  if (
+    state?.companies.some(
+      (company) => company.origin === proposal?.company.origin,
+    )
+  ) {
+    // A legacy view can list unmarked former uncertainties beside a new
+    // connection. A marked former record distinguishes the current records.
+    if (
+      proposal?.state === "uncertain" &&
+      state.removed.some((c) => c.origin === proposal.company.origin) &&
+      !state.proposals.some(
+        (p) => p.informational && p.company.origin === proposal.company.origin,
+      )
+    )
+      return "unknown";
+    return "active";
+  }
+  return state?.removed.some(
+    (company) => company.origin === proposal?.company.origin,
+  )
+    ? "removed"
+    : "unknown";
+}
+
 export function canDecideProposal(
   state: ConversationState | null,
   id: string,
   ref: ProposalRef,
-  decision: ProposalDecision,
+  decision: ProposalAction,
+  now = Date.now(),
 ): boolean {
-  if (!state?.active || state.id !== id) return false;
-  const proposal = findProposal(state.proposals, ref);
-  return (
-    !!proposal &&
-    (decision === "retry" || decision === "settle"
-      ? proposal.state === "uncertain"
-      : proposalStateAt(proposal, Date.now()) === "proposed")
+  const proposals = state?.proposals ?? [];
+  return canDecideChannelProposal(
+    state,
+    id,
+    proposals,
+    ref,
+    proposalPresence(state, findProposal(proposals, ref)),
+    decision,
+    now,
   );
 }
 
@@ -97,8 +121,7 @@ export function canChooseAnswer(
           ? answer.wait
           : undefined;
   if (!ref) return true;
-  const proposal = findProposal(state.proposals, ref);
-  return !!proposal && proposalStateAt(proposal, now) === "proposed";
+  return canDecideProposal(state, id, ref, "wait", now);
 }
 
 export function proposalKey(
@@ -110,24 +133,6 @@ export function proposalKey(
 
 export function hasPendingProposal(state: ConversationState | null): boolean {
   return pendingProposals(state).length > 0;
-}
-
-// Mutations can finish before /events delivers their proposal.created event.
-// Never replay their transcript or overwrite a newer revision already seen on SSE.
-export function includePendingProposals(
-  current: ConversationState | null,
-  result: ConversationState,
-): ConversationState | null {
-  if (!current?.active || current.id !== result.id) return current;
-  const added = pendingProposals(result).filter(
-    (p) =>
-      !current.proposals.some(
-        (seen) => seen.id === p.id && seen.company.origin === p.company.origin,
-      ),
-  );
-  return added.length
-    ? { ...current, proposals: [...current.proposals, ...added] }
-    : current;
 }
 
 export function canSendConversationMessage(
@@ -240,4 +245,16 @@ export function explicitApprovalPhrase(
   return language === "es"
     ? `Apruebo cambiar mi entrega recurrente al ${DAYS[day]}`
     : `I approve moving my recurring delivery to ${day}`;
+}
+
+export function canStartCompanySignIn(
+  state: ConversationState | null,
+  id: string,
+  origin: string,
+): boolean {
+  return (
+    !!state?.active &&
+    state.id === id &&
+    state.companies.some((c) => c.origin === origin)
+  );
 }

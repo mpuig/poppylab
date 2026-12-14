@@ -201,7 +201,9 @@ function ReceiptTicket({ rec }: { rec: ActionReceipt }): React.JSX.Element {
         <span className="receipt-stamp">
           <ShieldCheck size={12} />
           {rec.approver === "agent" ? "Standing rule" : "Approved"} ·{" "}
-          {formatDateShort(rec.recordedAt)}, {formatTime(rec.recordedAt)}
+          {rec.changedAt === undefined ? "Recorded" : "Status updated"}{" "}
+          {formatDateShort(rec.changedAt ?? rec.recordedAt)},{" "}
+          {formatTime(rec.changedAt ?? rec.recordedAt)}
         </span>
 
         {rec.reference && (

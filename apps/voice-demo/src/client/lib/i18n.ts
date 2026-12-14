@@ -23,6 +23,8 @@ export type Copy = {
   // Voice stage
   startContinuous: string;
   stopContinuous: string;
+  cancelVoiceStartup: string;
+  checkCompanyOutcome: string;
   muteMic: string;
   unmuteMic: string;
   interruptSpeech: string;
@@ -116,6 +118,8 @@ const es: Copy = {
     "Nota: los navegadores restringen WebAuthn entre dominios distintos. Desde localhost, los passkeys funcionan contra http://localhost:3000; para https://poppylab.dev pega un par de tokens de sesión API o despliega esta app bajo el mismo dominio.",
   startContinuous: "Iniciar conversación continua",
   stopContinuous: "Pausar voz",
+  cancelVoiceStartup: "Cancelar inicio de voz",
+  checkCompanyOutcome: "Consulta con la empresa para saber qué ocurrió.",
   muteMic: "Silenciar micro",
   unmuteMic: "Activar micro",
   interruptSpeech: "Interrumpir",
@@ -208,6 +212,8 @@ const en: Copy = {
     "Note: browsers restrict WebAuthn across domains. From localhost, passkeys work against http://localhost:3000; for https://poppylab.dev paste API session tokens or deploy under the same domain.",
   startContinuous: "Start continuous conversation",
   stopContinuous: "Pause voice",
+  cancelVoiceStartup: "Cancel voice startup",
+  checkCompanyOutcome: "Check with the company to find out what happened.",
   muteMic: "Mute mic",
   unmuteMic: "Unmute mic",
   interruptSpeech: "Interrupt",

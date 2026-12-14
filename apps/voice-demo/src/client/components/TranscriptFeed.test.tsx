@@ -37,7 +37,17 @@ function feed(fields: Partial<ConversationState> = {}, time = now): string {
   const conversation: ConversationState = {
     id: "conv",
     active: true,
-    companies: [],
+    companies: [
+      {
+        ...proposal.company,
+        url: proposal.company.origin,
+        signedIn: true,
+        signingIn: false,
+        accessLost: false,
+        consentVersion: 1,
+        direct: { open: false, invitation: null },
+      },
+    ],
     removed: [],
     proposals: [proposal],
     messages: [current],

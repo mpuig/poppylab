@@ -6,7 +6,7 @@ import {
   loadAccountReceipts,
   recordAccountReceipts,
 } from "./account-receipts.ts";
-import { AppGeneration } from "./app-generation.ts";
+import { ChannelSession } from "@poppy-lab/pap-channel";
 
 const completed: ConversationState = {
   id: "conversation",
@@ -209,12 +209,12 @@ describe("account receipts", () => {
   it("drops queued writes and refreshes after a session changes, even with the same account key", async () => {
     queuedLocks();
     const storage = memoryStorage();
-    const generation = new AppGeneration();
+    const generation = new ChannelSession();
     const oldPublish = vi.fn();
     const oldSession = new AccountReceiptSession(
       storage,
       key,
-      generation.captureSession(),
+      generation.session.isCurrent,
       oldPublish,
     );
     const pending = oldSession.record(succeeded("old"));
@@ -222,7 +222,7 @@ describe("account receipts", () => {
     const nextSession = new AccountReceiptSession(
       storage,
       key,
-      generation.captureSession(),
+      generation.session.isCurrent,
       vi.fn(),
     );
     await nextSession.record(succeeded("new"));
@@ -284,4 +284,48 @@ describe("account receipts", () => {
       publish.mock.lastCall?.[0],
     );
   });
+});
+
+it("uses server change time to order receipts, not when old history was opened", () => {
+  const storage = memoryStorage();
+  const earlier = { ...succeeded("earlier").proposals[0]!, changedAt: 100 };
+  const later = { ...succeeded("later").proposals[0]!, changedAt: 200 };
+  const first = recordAccountReceipts(storage, key, [], {
+    ...completed,
+    proposals: [later],
+  });
+  const updated = recordAccountReceipts(storage, key, first, {
+    ...completed,
+    proposals: [earlier],
+  });
+  expect(updated.map(({ proposalId }) => proposalId)).toEqual([
+    "later",
+    "earlier",
+  ]);
+  expect(updated[0]).toMatchObject({
+    changedAt: 200,
+    recordedAt: expect.any(Number),
+  });
+  expect(updated[0]?.recordedAt).not.toBe(200);
+});
+
+it("keeps legacy recording time when server metadata becomes available, and ignores informational acknowledgments", () => {
+  const storage = memoryStorage();
+  const legacy = recordAccountReceipts(storage, key, [], completed);
+  const proposal = completed.proposals[0]!;
+  const updated = recordAccountReceipts(storage, key, legacy, {
+    ...completed,
+    proposals: [
+      { ...proposal, changedAt: 123 },
+      { ...proposal, id: "former", informational: true, changedAt: 456 },
+    ],
+  });
+  expect(updated).toMatchObject([
+    {
+      proposalId: proposal.id,
+      changedAt: 123,
+      recordedAt: legacy[0]?.recordedAt,
+    },
+  ]);
+  expect(loadAccountReceipts(storage, key)).toEqual(updated);
 });

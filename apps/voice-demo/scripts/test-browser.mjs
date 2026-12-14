@@ -1,0 +1,227 @@
+// Local-only Voice regression test. Run build first; requires agent-browser.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import console from "node:console";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import process from "node:process";
+import { setTimeout } from "node:timers/promises";
+import { URL } from "node:url";
+import { promisify } from "node:util";
+
+const app = await readFile(new URL("../dist/client/app.js", import.meta.url));
+const fixture = await readFile(
+  new URL("./fixtures/voice-browser.html", import.meta.url),
+);
+const server = createServer((req, res) => {
+  if (new URL(req.url, "http://localhost").pathname === "/app.js") {
+    res.writeHead(200, { "content-type": "text/javascript" }).end(app);
+  } else {
+    res.writeHead(200, { "content-type": "text/html" }).end(fixture);
+  }
+});
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+const url = `http://127.0.0.1:${server.address().port}`;
+const exec = promisify(execFile);
+const browser = async (...args) => {
+  const { stdout } = await exec(
+    "agent-browser",
+    ["--session", `voice-test-${process.pid}`, "--json", ...args],
+    { timeout: 15_000 },
+  );
+  return JSON.parse(stdout).data;
+};
+const evaluate = async (script) => (await browser("eval", script)).result;
+const snapshot = () => evaluate("fixture.snapshot()");
+const click = (label) =>
+  evaluate(`fixture.button(${JSON.stringify(label)}).click()`);
+const wait = async (condition, label) => {
+  for (let i = 0; i < 50; i++) {
+    const data = await snapshot();
+    if (data && condition(data)) return data;
+    await setTimeout(30);
+  }
+  assert.fail(`${label}: ${JSON.stringify(await snapshot())}`);
+};
+const open = async (scenario, voice = true) => {
+  await browser("open", `${url}/?case=${scenario}`);
+  await wait(
+    (s) =>
+      s.streams.includes("conv1") &&
+      s.buttons.includes("Start continuous conversation"),
+    "Voice authenticated",
+  );
+  if (voice) {
+    await click("Start continuous conversation");
+    await wait((s) => s.buttons.includes("Pause voice"), "Realtime started");
+  }
+};
+
+const scenarios = {
+  async revision() {
+    await open("revision");
+    await evaluate('fixture.seed("declined")');
+    await wait(
+      (s) => s.body.includes("Previous decision"),
+      "SSE predecessor received",
+    );
+    await evaluate(
+      'fixture.tool("read", "ask_poppy_agent", {request:"Read"}, 2)',
+    );
+    const s = await wait(
+      (s) => s.outputs.length === 2,
+      "Both tool calls settled",
+    );
+    assert.deepEqual(s.messages, ["conv1"]);
+    assert.equal(s.outputs[1].requires_tap, true);
+    assert.match(s.body, /Terms for r2/);
+  },
+  async queue() {
+    await open("queue");
+    await evaluate('fixture.tool("old")');
+    await wait(
+      (s) => s.messages.includes("conv1"),
+      "First stream is in flight",
+    );
+    await click("New conversation");
+    await wait(
+      (s) =>
+        s.oldAborted &&
+        s.streams.includes("conv2") &&
+        s.buttons.includes("Pause voice"),
+      "Replacement restarted voice and aborted first stream",
+    );
+    await evaluate('fixture.tool("new")');
+    const s = await wait(
+      (s) => s.outputs.length === 1 && s.terminalCanceled === 1,
+      "New turn returned before EOF",
+    );
+    assert.deepEqual(s.messages, ["conv1", "conv2"]);
+    assert.equal(s.outputs[0].ok, true);
+  },
+  async "replace-interrupt"() {
+    await open("replace-interrupt");
+    await evaluate(
+      'fixture.tool("try", "ask_poppy_agent", {request:"Read", company:"Sample"})',
+    );
+    await wait((s) => s.creating, "Tool replacement is in flight");
+    await evaluate('fixture.speech("interrupt")');
+    await evaluate("fixture.finishCreate()");
+    await evaluate('fixture.tool("after")');
+    const s = await wait(
+      (s) => s.messages.includes("conv1"),
+      "Original conversation remains usable",
+    );
+    assert.equal(s.creationAborted, true);
+    assert.equal(s.streams.includes("conv2"), false);
+  },
+  async "replace-failure"() {
+    await open("replace-failure");
+    await evaluate(
+      'fixture.tool("try", "ask_poppy_agent", {request:"Read", company:"Sample"})',
+    );
+    await wait((s) => s.creating, "Tool replacement is in flight");
+    await evaluate("fixture.finishCreate()");
+    const failed = await wait(
+      (s) => s.outputs.length === 1,
+      "Tool failure is reported",
+    );
+    assert.equal(failed.outputs[0].error, "Create failed");
+    await evaluate('fixture.tool("after")');
+    await wait(
+      (s) => s.messages.includes("conv1"),
+      "Failure preserved original conversation",
+    );
+  },
+  async "replace-newer"() {
+    await open("replace-newer");
+    await evaluate(
+      'fixture.tool("try", "ask_poppy_agent", {request:"Read", company:"Sample"})',
+    );
+    await wait((s) => s.creating, "Tool replacement is in flight");
+    await click("New conversation");
+    await wait(
+      (s) => s.streams.includes("conv3") && s.buttons.includes("Pause voice"),
+      "Explicit switch won",
+    );
+    await evaluate("fixture.finishCreate()");
+    await evaluate('fixture.tool("after")');
+    const s = await wait(
+      (s) => s.messages.includes("conv3"),
+      "The later switch remains active",
+    );
+    assert.equal(s.streams.includes("conv2"), false);
+    assert.equal(s.creationAborted, true);
+  },
+  async former() {
+    await open("former", false);
+    await evaluate('fixture.seed("former")');
+    const s = await wait(
+      (s) => s.body.includes("What happened at Sample is unknown"),
+      "Former uncertainty is still visible after reconnect",
+    );
+    assert.equal(s.actionButtons, 0);
+    assert.deepEqual(s.mutations, []);
+  },
+  async ended() {
+    await open("ended");
+    const hadLogin = (await snapshot()).buttons.includes("Sign in");
+    assert.equal(hadLogin, true);
+    await evaluate('fixture.seed("ended")');
+    await evaluate(
+      'fixture.tool("login", "open_company_signin", {company:"Sample"})',
+    );
+    const s = await wait(
+      (s) => s.outputs.length === 1,
+      "Ended sign-in tool settled",
+    );
+    assert.equal(s.outputs[0].ok, false);
+    assert.equal(s.buttons.includes("Sign in"), false);
+    assert.deepEqual(s.mutations, []);
+  },
+  async sdp() {
+    await open("sdp", false);
+    await click("Start continuous conversation");
+    await wait(
+      (s) => s.sdpStarted && s.buttons.includes("Cancel voice startup"),
+      "Startup can be canceled during SDP",
+    );
+    await click("Cancel voice startup");
+    await wait(
+      (s) =>
+        s.sdpAborted &&
+        s.stopped === 1 &&
+        s.buttons.includes("Start continuous conversation"),
+      "Startup released track and UI",
+    );
+  },
+  async logout() {
+    await open("logout");
+    await evaluate("fixture.holdRefreshLock()");
+    await evaluate('fixture.expire(); fixture.tool("refresh")');
+    assert.equal(
+      await evaluate(
+        'new Promise((resolve) => { const timer = setInterval(async () => { if ((await navigator.locks.query()).pending.some((lock) => lock.name === "poppy_voice_tokens_v2")) { clearInterval(timer); resolve(true); } }, 25); })',
+      ),
+      true,
+    );
+    await click("Sign out");
+    await wait(
+      (s) => !s.saved && s.buttons.includes("Sign in with Passkey"),
+      "Logout cleared the binding before Web Lock release",
+    );
+    await evaluate("fixture.releaseLock()");
+    assert.equal((await snapshot()).refreshes, 0);
+  },
+};
+try {
+  for (const [name, run] of Object.entries(scenarios)) {
+    if (process.argv[2] && name !== process.argv[2]) continue;
+    await run();
+    assert.deepEqual((await snapshot()).errors, []);
+    console.log(`PASS ${name}`);
+  }
+} finally {
+  await browser("close").catch(() => {});
+  server.close();
+}
