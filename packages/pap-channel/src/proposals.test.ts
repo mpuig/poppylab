@@ -84,6 +84,23 @@ describe("ProposalReconciler", () => {
     },
   );
 
+  it.each([true, false])(
+    "accepts a newer same-revision handback when SSE skipped the uncertain state (snapshot: %s)",
+    (snapshot) => {
+      const channel = new ProposalReconciler<ChannelProposal>();
+      const initial = { ...next, changedAt: 10 };
+      const pending = { ...next, state: "uncertain", changedAt: 20 };
+      const handback = { ...next, changedAt: 30 };
+      channel.observe([initial]);
+      channel.beginMutation().publish([pending]);
+      const late = channel.beginMutation();
+      expect(channel.observe([initial], [], { snapshot })).toEqual([pending]);
+      expect(channel.observe([handback], [], { snapshot })).toEqual([handback]);
+      expect(late.publish([pending])).toEqual([handback]);
+      expect(channel.beginMutation().publish([pending])).toEqual([handback]);
+    },
+  );
+
   it("does not let a late response overwrite newer SSE, but ignores unrelated SSE changes", () => {
     const channel = new ProposalReconciler<ChannelProposal>();
     const other = proposal("r1", "proposed", two);

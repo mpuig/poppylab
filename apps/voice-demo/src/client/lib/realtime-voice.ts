@@ -778,8 +778,8 @@ export class RealtimeWebRtcController {
       case "output_audio_buffer.started": {
         const output = this.awaitingOutput;
         if (!output || output.id !== ev.response_id) {
-          if (this.audioEl && this.playingOutput?.id !== ev.response_id)
-            this.audioEl.muted = true;
+          // A late start for a cancelled response cannot mute the current owner.
+          if (this.audioEl && !this.playingOutput) this.audioEl.muted = true;
           break;
         }
         this.awaitingOutput = undefined;

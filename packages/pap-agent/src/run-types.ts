@@ -273,6 +273,8 @@ export type Connection = {
     /** Opaque token for this wait's Continue button; absent on old records. */
     resumeId?: string;
     taskId?: string;
+    /** Request generation within the task, even before an answer is recorded. */
+    taskRevision?: number;
     /** Ordered participants of this request, not of its topic. */
     companies?: readonly string[];
     access: "read" | "write";

@@ -1116,6 +1116,32 @@ it("times out a negotiated peer whose data channel never opens and ignores its l
 describe("Realtime response.create acknowledgement", () => {
   const ackBudget = 5000;
 
+  it("does not let an expired response mute audio already playing for a newer turn", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1);
+    h.speech("one");
+    h.transcript("one", "First request");
+    await vi.advanceTimersByTimeAsync(ackBudget + 1);
+    h.speech("two");
+    h.transcript("two", "Next request");
+    await vi.advanceTimersByTimeAsync(0);
+    const [expired, current] = h.responseRequests();
+    h.event("response.created", {
+      response: { id: "new", metadata: current.response.metadata },
+    });
+    h.event("output_audio_buffer.started", { response_id: "new" });
+    expect(h.audio.muted).toBe(false);
+    h.event("response.created", {
+      response: { id: "old", metadata: expired.response.metadata },
+    });
+    h.event("output_audio_buffer.started", { response_id: "old" });
+    h.event("output_audio_buffer.stopped", { response_id: "old" });
+    expect(h.audio.muted).toBe(false);
+    h.event("output_audio_buffer.stopped", { response_id: "new" });
+    expect(h.audio.muted).toBe(true);
+    h.controller.stop();
+  });
+
   it("never retries a lost Jev response, releases a newer ready turn, and isolates late output", async () => {
     vi.useFakeTimers();
     const h = harness(async () => 1);

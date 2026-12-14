@@ -76,6 +76,26 @@ describe("persisted task memory", () => {
     expect(JSON.stringify(restored.taskMemory)).not.toContain("PRIVATE");
   });
 
+  it.each([false, true])(
+    "keeps a fresh pre-answer correction wait across reload (multi: %s)",
+    (multi) => {
+      const run = conversation();
+      const group = multi ? run.connections : run.connections.slice(0, 1);
+      const at = group[0]!;
+      recordTurn(run, group.at(-1)!, "Check my balance", "OK", { turn: group });
+      const correction = "Actually, yesterday";
+      beginRoutedTask(run, correction, multi ? [bank, power] : [bank]);
+      expect(keepRequest(run, at, correction, { access: "read" }, true)).toBe(
+        correction,
+      );
+      const restored = readRun(JSON.parse(JSON.stringify(run)))!;
+      const account = restored.connections[0]!;
+      account.accountToken = "granted";
+      expect(askToResume(restored, account)?.text).toContain(correction);
+      expect(account.resume?.resumeId).toBe(at.resume?.resumeId);
+    },
+  );
+
   it("does not offer the signed-in continuation of a suspended task", () => {
     const run = conversation();
     const first = balance(run);

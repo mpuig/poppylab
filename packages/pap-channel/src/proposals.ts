@@ -9,6 +9,7 @@ export type ChannelProposal = {
   revision: string;
   state: string;
   expiresAt: string;
+  changedAt?: number | undefined;
 };
 export type ProposalPresence = "active" | "removed" | "unknown";
 export type ProposalAction =
@@ -83,8 +84,21 @@ type Overlay<P> = {
 };
 const decision = (p: ChannelProposal) =>
   JSON.stringify([p.revision, p.state, p.expiresAt]);
+// Only compare server change markers within the same opaque revision.
+// A retry can hand the same terms back while SSE skips the uncertain state.
+function newer(a: ChannelProposal | undefined, b: ChannelProposal) {
+  return (
+    a?.revision === b.revision &&
+    typeof a.changedAt === "number" &&
+    typeof b.changedAt === "number" &&
+    Number.isFinite(a.changedAt) &&
+    Number.isFinite(b.changedAt) &&
+    a.changedAt > b.changedAt
+  );
+}
 const precedes = (overlay: Overlay<ChannelProposal>, p: ChannelProposal) =>
-  overlay.predecessorDecisions.has(decision(p)) ||
+  (overlay.predecessorDecisions.has(decision(p)) &&
+    !newer(p, overlay.proposal)) ||
   overlay.predecessorRevisions.has(p.revision);
 
 const MAX_PREDECESSORS_PER_SLOT = 32;
@@ -181,6 +195,8 @@ export class ProposalReconciler<P extends ChannelProposal> {
           if (
             // An unseen overlay may have been withdrawn by a fresh snapshot.
             (prior && !seen && !overlay) ||
+            newer(seen, p) ||
+            newer(prior, p) ||
             sameDecision(p, prior) ||
             sameDecision(p, seen) ||
             this.confirmedPredecessors.get(key)?.has(p.revision) ||

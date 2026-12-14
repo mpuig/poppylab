@@ -24,6 +24,7 @@ type Task = RoutingTask & {
   accounts: string[];
   touched: number;
   transition: Transition;
+  revision?: number;
   state: "active" | "suspended" | "waiting-login";
 };
 
@@ -197,13 +198,17 @@ function waitingGroup(
   const waiting = c.resume!;
   const origin = originOf(c);
   if (!waiting.companies && task.transition === "correction") return undefined;
-  // A run saved before dispatch invalidated waits can still carry one
-  // whose task has since recorded a different request.
-  const latest = run.history
-    .filter((turn) => turn.role === "user" && turn.taskId === task.id)
-    .at(-1);
-  if (latest && taskRequestKey(latest.content) !== waiting.asked)
-    return undefined;
+  // A fresh wait can precede its answer, so the latest history entry may
+  // still be the previous request. Only legacy waits need that heuristic.
+  if (waiting.taskRevision !== undefined) {
+    if (waiting.taskRevision !== task.revision) return undefined;
+  } else {
+    const latest = run.history
+      .filter((turn) => turn.role === "user" && turn.taskId === task.id)
+      .at(-1);
+    if (latest && taskRequestKey(latest.content) !== waiting.asked)
+      return undefined;
+  }
   const companies = waiting.companies ?? legacyRequestGroup(run, waiting.asked);
   const group =
     companies === undefined && task.companies.length === 1
@@ -281,6 +286,7 @@ export function recordTaskTurn(
           correction ||
           implicitFollowUp(asked))));
   const task = continues ? active : makeTask({ companies, topic }, [], now);
+  if (!sameWait) task.revision = (task.revision ?? 0) + 1;
   if (continues && !sameWait)
     task.transition = correction ? "correction" : "continuation";
   task.touched = now;
@@ -298,7 +304,7 @@ export function keepWaitingRequest(
   c: Connection,
   pending: Omit<
     NonNullable<Connection["resume"]>,
-    "taskId" | "resumeId" | "companies"
+    "taskId" | "taskRevision" | "resumeId" | "companies"
   >,
   accounts: readonly string[],
 ) {
@@ -333,11 +339,14 @@ export function keepWaitingRequest(
     (existing || (current?.id === active.id && current.asked === pending.asked))
       ? active.id
       : recordTaskTurn(run, companies, provenance, pending.asked);
-  if (!taskId) return false;
+  const task = focus(memory);
+  if (!taskId || task?.id !== taskId) return false;
+  task.revision ??= 1;
   c.resume = {
     ...pending,
     companies: [...companies],
     taskId,
+    taskRevision: task.revision,
     resumeId: crypto.randomUUID(),
   };
   recording.set(run, {
@@ -346,12 +355,11 @@ export function keepWaitingRequest(
     companies,
     waiting: true,
   });
-  const task = focus(memoryOf(run));
-  if (task?.id === taskId)
-    task.accounts = [...new Set([...task.accounts, ...provenance])].filter(
-      (at) => connected.has(at),
-    );
-  return true;
+  task.accounts = [...new Set([...task.accounts, ...provenance])].filter((at) =>
+    connected.has(at),
+  );
+  prune(run, memory, connected, Date.now());
+  return c.resume?.taskId === taskId;
 }
 
 /** The correction is a new input, not an answer to the old continuation. */
