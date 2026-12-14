@@ -211,7 +211,14 @@ async function consentGiven() {
   const c = held.run.connections[0]!;
   const waited = c.resume;
   c.scopes = "poppy:read poppy:write";
-  held.run.asking = { resume: shop };
+  if (!waited?.resumeId || !waited.taskId)
+    throw new Error("Expected a bound wait");
+  held.run.asking = {
+    resume: shop,
+    resumeId: waited.resumeId,
+    taskId: waited.taskId,
+    waitingSince: waited.at,
+  };
   await releaseRun(visitor, held);
   return waited;
 }

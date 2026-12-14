@@ -3135,6 +3135,11 @@
                 "type": "string",
                 "maxLength": 2048,
                 "description": "Origin URL of the Company whose pending request should resume after sign-in."
+              },
+              "resumeId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "description": "Opaque nonce for this wait. Send the complete answer unchanged, including this value. Only pre-existing waits and questions issued without a nonce accept its absence. A stale or mismatched answer does not consume the current wait."
               }
             },
             "required": [
@@ -3172,7 +3177,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation."
+        "description": "Structured payload carried by a quick-reply `Choice`. Carries exactly one command, with only that command’s allowed fields; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in when its opaque `resumeId` matches the open wait; `invitation` accepts or declines a Direct Conversation."
       },
       "Choice": {
         "type": "object",

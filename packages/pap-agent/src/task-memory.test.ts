@@ -83,7 +83,10 @@ describe("persisted task memory", () => {
     changeTask(run, "resumed", first.id);
     expect(run.asking).toBeUndefined(); // Resuming a topic is not a consent answer.
     expect(askToResume(run, at)?.choices).toEqual([
-      { label: "Yes, go on", answer: { resume: bank } },
+      {
+        label: "Yes, go on",
+        answer: { resume: bank, resumeId: expect.any(String) },
+      },
     ]);
   });
 

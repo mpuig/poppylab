@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_CONNECTIONS, MAX_TURN_COMPANIES } from "../connections.ts";
 import { MAX_LIMIT_CENTS } from "../standing-instructions.ts";
+import { RESUME_ID_PATTERN } from "../resume-answer.ts";
 import { defineOperation } from "./operation.ts";
 import {
   companyInputSchema,
@@ -66,7 +67,10 @@ export const answerInputSchema = z.union([
     }),
   }),
   z.strictObject({ signout: companyInputSchema }),
-  z.strictObject({ resume: companyInputSchema }),
+  z.strictObject({
+    resume: companyInputSchema,
+    resumeId: z.string().regex(RESUME_ID_PATTERN).optional(),
+  }),
   z.strictObject({
     invitation: z.strictObject({
       company: companyInputSchema,

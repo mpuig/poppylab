@@ -37,10 +37,14 @@ describe("the question to go on after a sign-in", () => {
       "You're signed in at Juniper Market. Shall I go on with “my deliveries”?",
     );
     expect(asked.choices).toEqual([
-      { label: "Yes, go on", answer: { resume: shop } },
+      {
+        label: "Yes, go on",
+        answer: { resume: shop, resumeId: expect.any(String) },
+      },
     ]);
     expect(run.asking).toEqual({
       resume: shop,
+      resumeId: run.connections[0]?.resume?.resumeId,
       taskId: run.connections[0]?.resume?.taskId,
       waitingSince: run.connections[0]?.resume?.at,
     });
@@ -51,7 +55,12 @@ describe("the question to go on after a sign-in", () => {
     const spanish = signedIn("es");
     expect(askToResume(spanish, spanish.connections[0]!)!).toMatchObject({
       text: "Ya has iniciado sesión en Juniper Market. ¿Sigo con «my deliveries»?",
-      choices: [{ label: "Sí, sigue", answer: { resume: shop } }],
+      choices: [
+        {
+          label: "Sí, sigue",
+          answer: { resume: shop, resumeId: expect.any(String) },
+        },
+      ],
     });
   });
 

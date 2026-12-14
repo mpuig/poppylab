@@ -353,7 +353,12 @@ describe("Iris asks, and the User answers in words", () => {
     expect(after.at(-1)).toMatchObject({
       role: "assistant",
       content: "I can read Lantern Noodle Bar now. Going on with “my orders”.",
-      choices: [{ label: "Yes, go on", answer: { resume: food } }],
+      choices: [
+        {
+          label: "Yes, go on",
+          answer: { resume: food, resumeId: expect.any(String) },
+        },
+      ],
       goOn: { auto: true },
     });
     expect(after.map((e) => e.content)).toContain("yes");
@@ -404,9 +409,11 @@ describe("Iris asks, and the User answers in words", () => {
       "I've opened Lantern Noodle Bar's own page for the change permission. Sign in there; I never see your password.",
       "You're signed in at Lantern Noodle Bar. Shall I go on with “Add a matcha ice cream and move it to Sunday lunchtime”?",
     ]);
-    // The button sends the request that waited, and nothing else.
+    // The button sends the exact answer from the displayed question.
+    const answer = history.at(-1)?.choices?.[0]?.answer;
+    expect(answer).toEqual({ resume: food, resumeId: expect.any(String) });
     const turn = await post(chat, "/api/chat", {
-      answer: { resume: food },
+      answer,
       provider: "demo",
       companies: true,
     });
