@@ -27,7 +27,11 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useStandingInstructions(
   s: PlaygroundStore,
-  { conversationWork, conversationVersion }: ConversationLifecycle,
+  {
+    conversationWork,
+    conversationChange,
+    conversationVersion,
+  }: ConversationLifecycle,
   { accountRequest, showOperations, accountAction }: AccountActions,
 ) {
   const {
@@ -167,7 +171,7 @@ export function useStandingInstructions(
     op: Operation,
     allowance?: Allowance,
   ) {
-    const { isCurrent } = conversationWork();
+    const { isCurrent } = conversationChange();
     setAccountBusy(true);
     try {
       const response = await fetch(

@@ -19,6 +19,7 @@ import {
   choice,
   companiesAt,
   connectFor,
+  connectOfferChoice,
   keepCompanies,
   performCommand,
   swapCompanies,
@@ -472,7 +473,7 @@ export async function chooseCompany(
     };
     recordOwn(run, undefined, asked, words, words, typed !== null);
     boundHistory(run);
-    return own(words, [choice(run, { connect: originOf(company) }, catalog)]);
+    return own(words, [connectOfferChoice(run, company, catalog)]);
   }
   if (!run.connections.length) {
     const words = say(languageOf(run), "noCompanyToAsk", {

@@ -84,7 +84,21 @@ export function useConversationLifecycle(
     return { isCurrent, adopt };
   }
 
+  const initialRestore = useRef<AbortController | undefined>(undefined);
+  function supersedeInitialRestore() {
+    initialRestore.current?.abort();
+    initialRestore.current = undefined;
+  }
+
+  // Same-address changes supersede the opening snapshot, not other work in
+  // the same conversation (such as a consent poll already in flight).
+  function conversationChange() {
+    supersedeInitialRestore();
+    return conversationWork();
+  }
+
   function markMissing() {
+    supersedeInitialRestore();
     generation.current++;
     current.current = undefined;
     setConversation(undefined);
@@ -126,12 +140,16 @@ export function useConversationLifecycle(
    * and its Inspector lines. A reload, History and a page moved to another
    * conversation all read it.
    */
-  async function restore(id: string, words = true) {
+  async function restore(id: string, words = true, opening?: AbortSignal) {
+    if (!opening) supersedeInitialRestore();
     const { isCurrent } = conversationWork();
-    const response = await fetch(`/api/account?conversation=${id}`);
-    if (!response.ok || !isCurrent()) return;
+    const response = await fetch(
+      `/api/account?conversation=${id}`,
+      opening ? { signal: opening } : undefined,
+    );
+    if (!response.ok || !isCurrent() || opening?.aborted) return;
     const data = await response.json();
-    if (!isCurrent() || id !== current.current) return;
+    if (!isCurrent() || opening?.aborted || id !== current.current) return;
     if (data.missing) {
       markMissing();
       return;
@@ -140,7 +158,16 @@ export function useConversationLifecycle(
     else setEnded(undefined);
     setCompanies((before) => companiesFrom(data.connections, before));
     setFormer(formerFrom(data.former));
-    if (!words) return;
+    if (words) restoreWords(data);
+  }
+
+  function restoreWords(data: {
+    language?: unknown;
+    summary?: unknown;
+    history?: Parameters<typeof historyToMessages>[0];
+    log?: Parameters<typeof keptLines>[0];
+    connections?: Array<{ origin: string }>;
+  }) {
     takeLanguage(data.language);
     takeSummary(data, true);
     const shown = historyToMessages(data.history);
@@ -178,8 +205,16 @@ export function useConversationLifecycle(
     }
     current.current = id;
     setConversation(id);
-    void restore(id).catch(() => {});
+    const opening = new AbortController();
+    initialRestore.current = opening;
+    void restore(id, true, opening.signal)
+      .catch(() => {})
+      .finally(() => {
+        if (initialRestore.current === opening)
+          initialRestore.current = undefined;
+      });
     // Run once, for the address the page was opened at.
+    return () => opening.abort();
   }, []);
 
   /**
@@ -206,6 +241,10 @@ export function useConversationLifecycle(
         return;
       }
       if (!data.readOnly) return;
+      // If the opening snapshot is still pending, this newer read also
+      // supplies the transcript. Otherwise leave the visible words alone.
+      if (initialRestore.current) restoreWords(data);
+      supersedeInitialRestore();
       setEnded({ keptUntil: data.keptUntil });
       setCompanies((before) =>
         companiesFrom(data.connections, before).map((c) => {
@@ -286,6 +325,7 @@ export function useConversationLifecycle(
    * again, as the account or the visitor now sees it.
    */
   function reloadConversation() {
+    supersedeInitialRestore();
     generation.current++;
     clearConversation();
     const id = conversationInAddress();
@@ -308,6 +348,7 @@ export function useConversationLifecycle(
    * they were given for.
    */
   const demoReset = () => {
+    supersedeInitialRestore();
     // The server removed them with the reset.
     setInstructionsShown({});
     if (current.current) setEnded({});
@@ -315,6 +356,8 @@ export function useConversationLifecycle(
 
   return {
     conversationWork,
+    conversationChange,
+    supersedeInitialRestore,
     conversationVersion: generation.current,
     markMissing,
     restore,

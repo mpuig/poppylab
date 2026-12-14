@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { pendingItems, proposalText } from "./pending";
+import { askOfChoices, pendingItems, proposalText } from "./pending";
 import { openAsk, pendingOf } from "./pending-runs";
+import { performCommand } from "./company-commands";
+import { offerChoices, recordOwn, shownTranscript } from "./transcript";
 import { connected } from "./company-fixture";
 import type { ReviewOperation } from "./operation-presentation";
 import type { Operation, Run } from "./runtime";
@@ -256,4 +258,56 @@ describe("what waits for the User", () => {
       "Comprueba la transferencia de $500.00 que aprobaste: su resultado es desconocido",
     );
   });
+});
+
+it("lists a real connect offer on arrival and restore, but not a singleton directory choice", async () => {
+  const company = { url: `${food.origin}/menu`, name: food.name };
+  const run: Run = {
+    expires: now + 60000,
+    busy: false,
+    calls: 0,
+    connections: [],
+    history: [],
+    language: "fr",
+  };
+  const offered = await performCommand(
+    run,
+    {
+      verb: "connect",
+      sure: false,
+      companies: [],
+      rest: "my bill",
+      offer: company,
+    },
+    [company],
+    [],
+  );
+  expect(offered.offer).toBeDefined();
+  run.asking = { connect: offered.offer! };
+  recordOwn(run, undefined, "my bill", offered.say);
+  offerChoices(run, offered.say, offered.choices!);
+  const toItems = (choices: Parameters<typeof askOfChoices>[0]) =>
+    pendingItems("c1", [], askOfChoices(choices), now, "fr");
+  const server = pendingOf("c1", run, now);
+  expect(server).toEqual([
+    {
+      conversation: "c1",
+      kind: "question",
+      company: food,
+      text: expect.any(String),
+    },
+  ]);
+  expect(toItems(offered.choices)).toEqual(server);
+  expect(toItems(shownTranscript(run, now).at(-1)?.choices)).toEqual(server);
+
+  const directory = await performCommand(
+    run,
+    { verb: "connect", sure: false, unknown: "unknown shop" },
+    [company],
+    [],
+  );
+  expect(directory.choices).toEqual([
+    { label: company.name, answer: { connect: food.origin } },
+  ]);
+  expect(toItems(directory.choices)).toEqual([]);
 });

@@ -361,7 +361,11 @@ describe("connecting a Company on the model's word, in the User's language", () 
       );
       // The offer's button, and the open question its yes answers.
       expect(turn.answer.choices).toEqual([
-        { label: "Lantern Noodle Bar", answer: { connect: food } },
+        {
+          label: "Lantern Noodle Bar",
+          answer: { connect: food },
+          connectOffer: { origin: food, name: "Lantern Noodle Bar" },
+        },
       ]);
       expect(run.asking).toEqual({
         connect: { company: food, name: "Lantern Noodle Bar", asked: message },
@@ -548,7 +552,11 @@ describe("never connecting a Company the User didn't ask for", () => {
     expect(turn.answer.text).toBe(written);
     expect(turn.answer.question).toBeUndefined();
     expect(turn.answer.choices).toEqual([
-      { label: "Lantern Noodle Bar", answer: { connect: food } },
+      {
+        label: "Lantern Noodle Bar",
+        answer: { connect: food },
+        connectOffer: { origin: food, name: "Lantern Noodle Bar" },
+      },
     ]);
     expect(run.transcript!.at(-1)).toMatchObject({
       content: written,
@@ -596,7 +604,11 @@ describe("never connecting a Company the User didn't ask for", () => {
       expect(turn.answer.text).toBe(answer);
       expect(turn.answer.question).toBeUndefined();
       expect(turn.answer.choices).toEqual([
-        { label: "Lantern Noodle Bar", answer: { connect: food } },
+        {
+          label: "Lantern Noodle Bar",
+          answer: { connect: food },
+          connectOffer: { origin: food, name: "Lantern Noodle Bar" },
+        },
       ]);
       expect(run.transcript!.at(-1)).toMatchObject({
         content: answer,
@@ -629,7 +641,11 @@ describe("never connecting a Company the User didn't ask for", () => {
       const turn = await say(`placeholder request (${language})`);
       expect(turn.answer.text).toBe(answer);
       expect(turn.answer.choices).toEqual([
-        { label: "Lantern Noodle Bar", answer: { connect: food } },
+        {
+          label: "Lantern Noodle Bar",
+          answer: { connect: food },
+          connectOffer: { origin: food, name: "Lantern Noodle Bar" },
+        },
       ]);
       expect(run.asking).toMatchObject({ connect: { company: food } });
     },
@@ -652,7 +668,11 @@ describe("never connecting a Company the User didn't ask for", () => {
       expect(turn.answer.text).toBe(answer);
       expect(turn.answer.question).toBeUndefined();
       expect(turn.answer.choices).toEqual([
-        { label: "Lantern Noodle Bar", answer: { connect: food } },
+        {
+          label: "Lantern Noodle Bar",
+          answer: { connect: food },
+          connectOffer: { origin: food, name: "Lantern Noodle Bar" },
+        },
       ]);
       expect(run.transcript!.at(-1)).toMatchObject({
         content: answer,

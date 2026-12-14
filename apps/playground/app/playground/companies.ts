@@ -92,7 +92,11 @@ export type CompanyRef = { origin: string; name: string };
  * A button under an answer of Iris's own. It sends `answer` as it came,
  * never `label` as words: a Company's name is text the Company supplies.
  */
-export type Choice = { label: string; answer: Record<string, unknown> };
+export type Choice = {
+  label: string;
+  answer: Record<string, unknown>;
+  connectOffer?: CompanyRef;
+};
 export type Message = {
   /**
    * `Own` is the agent's own words about the conversation (connecting or
