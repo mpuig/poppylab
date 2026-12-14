@@ -1,5 +1,7 @@
 # Synthetic conversation benchmark
 
+For paired Voice trials, three-mode controller simulation and offline rescoring of existing reports, see [Conversation Benchmark 2.0](../../docs/conversation-benchmark.md). `pnpm -s bench:conversation` needs no provider keys.
+
 Compare inference-only classifiers on the same synthetic English (`en`) and Spanish (`es`) conversation checkpoints. This is a benchmark simulation, **not** a test of a deployed agent or voice session. It never connects to a company, sends messages to users, changes conversation state, or executes or approves a payment. The company origins use `.invalid` and are only labels.
 
 ## Run

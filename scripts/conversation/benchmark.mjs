@@ -1,11 +1,29 @@
 import { performance } from "node:perf_hooks";
+import { createHash } from "node:crypto";
 import { classifierInput, decode, signalNames } from "./classifiers.mjs";
 import { fixtures } from "./fixtures.mjs";
 
 export const allArms = ["baseline", "original-jev", "enhanced-jev"];
 const round = (value) => Math.round(value * 100) / 100;
 
-function expected(fixture, task) {
+export function benchmarkHashes() {
+  const hash = (value) =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  return {
+    fixtureSha256: hash(fixtures),
+    classifierSha256: hash(
+      allArms.map((arm) =>
+        fixtures.map((fixture) =>
+          ["readiness", "approval", "routing"].map((task) =>
+            classifierInput(arm, task, fixture),
+          ),
+        ),
+      ),
+    ),
+  };
+}
+
+export function expected(fixture, task) {
   const { labels } = fixture;
   if (task === "approval") return { approved: labels.approved };
   if (task === "routing") return { route: labels.route };
@@ -134,7 +152,7 @@ function counts(values) {
   return result;
 }
 
-function score(rows, name) {
+export function score(rows, name) {
   let correct = 0;
   let scored = 0;
   let scoredPositive = 0;

@@ -1,5 +1,7 @@
 # Paired audio replay
 
+To analyze the saved three-mode recordings **offline**, run `pnpm -s bench:conversation --replay scripts/audio-ab/parallel.ndjson`. See [Conversation Benchmark 2.0](../../docs/conversation-benchmark.md) for the paired comparisons and limitations.
+
 This opt-in experiment sends both clips to OpenAI Realtime, and a transcript to TypeSafe AI in the gated run. Use synthetic speech or consented recordings only. It makes paid calls, with no company tools. Set `OPENAI_API_KEY` and `TYPESAFE_API_KEY` in the environment. Run from the repo root with Node 22.18+ and installed workspace dependencies.
 
 For the English pair on macOS with ffmpeg:
