@@ -4,6 +4,7 @@
  * response the request would have had without the stream. Plain data, so
  * the page's reading of it can be checked without a page.
  */
+import { abortable } from "@poppy-lab/pap-channel";
 import type { Message } from "./companies";
 
 /** One sentence of the answer, as the route sends it. */
@@ -24,6 +25,7 @@ export type AnswerDelta = {
 export async function readAnswer(
   response: Response,
   onDelta: (delta: AnswerDelta) => void,
+  signal?: AbortSignal,
 ): Promise<Response | undefined> {
   if (
     !/text\/event-stream/.test(response.headers.get("content-type") ?? "") ||
@@ -56,16 +58,23 @@ export async function readAnswer(
   };
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await (signal
+        ? abortable(signal, () => reader.read())
+        : reader.read());
       buffered += decoder.decode(value, { stream: !done });
       const blocks = buffered.split("\n\n");
       buffered = blocks.pop() ?? "";
-      for (const block of blocks) take(block);
+      for (const block of blocks) {
+        take(block);
+        if (answer) return answer;
+      }
       if (done) break;
     }
     if (buffered.trim()) take(buffered);
   } catch {
     return answer;
+  } finally {
+    void reader.cancel().catch(() => {});
   }
   return answer;
 }

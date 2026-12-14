@@ -47,13 +47,14 @@ export function useCompanyExtras(
     if (busy || ended || missing || !extension) return;
     const { key, label } = extension;
     const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
       const response = await fetch(
         "/api/account",
-        accountRequest(origin, { action: key, enabled }),
+        accountRequest(origin, { action: key, enabled }, work.signal),
       );
       if (!isCurrent()) return;
       const data = await response.json();
@@ -91,7 +92,7 @@ export function useCompanyExtras(
     const { isCurrent } = work;
     const response = await fetch(
       "/api/account",
-      accountRequest(origin, { action }),
+      accountRequest(origin, { action }, work.signal),
     );
     if (!isCurrent()) return;
     const data = await response.json();
@@ -110,8 +111,9 @@ export function useCompanyExtras(
     if (!c || !extension) return;
     const grants = GRANTS[extension.key];
     const id = c.grantId!;
-    grantRead.current.set(c.origin, id);
     const work = conversationChange();
+    if (!work) return;
+    grantRead.current.set(c.origin, id);
     const { isCurrent } = work;
     setAccountBusy(true);
     void grantCall(c.origin, grants.read, work)
@@ -168,6 +170,7 @@ export function useCompanyExtras(
       return;
     const grants = GRANTS[extension.key];
     const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
@@ -210,13 +213,14 @@ export function useCompanyExtras(
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
     const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
       const response = await fetch(
         "/api/account",
-        accountRequest(origin, { action: "fdx_statements" }),
+        accountRequest(origin, { action: "fdx_statements" }, work.signal),
       );
       if (!isCurrent()) return;
       const data = await response.json();
@@ -253,17 +257,22 @@ export function useCompanyExtras(
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
     const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
       const response = await fetch(
         "/api/account",
-        accountRequest(origin, {
-          action: "fdx_statement",
-          accountId,
-          statementId,
-        }),
+        accountRequest(
+          origin,
+          {
+            action: "fdx_statement",
+            accountId,
+            statementId,
+          },
+          work.signal,
+        ),
       );
       if (!isCurrent()) return;
       if (

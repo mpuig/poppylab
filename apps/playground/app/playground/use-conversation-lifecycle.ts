@@ -5,7 +5,13 @@
  * of it as a whole. Its two effects are the page's first: the restore when
  * the page opens, and the check when it is looked at again.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  abortable,
+  ChannelSession,
+  type ConversationWork,
+} from "@poppy-lab/pap-channel";
+import { withoutStreamed } from "./answer-events";
 import { historyToMessages, labCompany, type Message } from "./companies";
 import { companiesFrom, formerFrom, type CompanyState } from "./company-state";
 import { keptLines } from "./answers";
@@ -18,6 +24,7 @@ export function useConversationLifecycle(
   later: { connectTo: (url: string) => Promise<void> },
 ) {
   const {
+    setPhase,
     setCompanyUrl,
     setAddressOpen,
     setPanel,
@@ -57,53 +64,90 @@ export function useConversationLifecycle(
   } = s;
   /** The `?company=` link was followed once (effects run twice in development). */
   const arrived = useRef(false);
-  // An account change can keep the same address; the id alone cannot tell
-  // whether pending work still belongs to the conversation as now shown.
-  const generation = useRef(0);
+  const addressChecked = useRef(false);
+  const [channel] = useState(() => {
+    const session = new ChannelSession();
+    if (current.current) session.switchConversation(current.current);
+    return session;
+  });
+
+  function canMutate() {
+    const scope = channel.conversation;
+    // The address is already authoritative before the opening effect runs.
+    return (
+      scope.phase === "open" &&
+      (addressChecked.current || conversationInAddress() === scope.id)
+    );
+  }
+
   function conversationWork() {
-    let started = generation.current;
-    const isCurrent = () => started === generation.current;
-    function adopt(response: Response) {
-      if (!isCurrent()) return false;
-      if (current.current && response.headers.get(ENDED) === current.current)
-        void noticeEnded();
+    let scope = channel.conversation;
+    const isCurrent = () => scope.isCurrent();
+    function adopt(response: Response, { fullRestore = false } = {}) {
+      if (!scope.isCurrent()) return false;
+      if (scope.id && response.headers.get(ENDED) === scope.id) {
+        end(scope);
+        void restore(scope.id);
+        return false;
+      }
       const id = response.headers.get(CONVERSATION);
-      if (!id || id === current.current) return false;
-      const moved = !!current.current;
+      if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id) || id === scope.id)
+        return false;
+      const moved = !!scope.id;
+      const adopted = channel.adopt(
+        scope,
+        id,
+        moved || fullRestore ? "opening" : "open",
+      );
+      if (!adopted) return false;
+      scope = adopted;
       if (moved) clearConversation();
-      // The request that named the new conversation may finish showing it.
-      // Other work started before the change may not.
-      started = ++generation.current;
-      current.current = id;
-      setConversation(id);
-      setEnded(undefined);
-      setMissing(false);
+      showAddress(scope);
       window.history.replaceState(null, "", `/playground/${id}`);
       return moved;
     }
-    return { isCurrent, adopt };
+    return {
+      isCurrent,
+      adopt,
+      get signal() {
+        return scope.signal;
+      },
+    };
   }
 
-  const initialRestore = useRef<AbortController | undefined>(undefined);
-  function supersedeInitialRestore() {
-    initialRestore.current?.abort();
-    initialRestore.current = undefined;
-  }
-
-  // Same-address changes supersede the opening snapshot, not other work in
-  // the same conversation (such as a consent poll already in flight).
   function conversationChange() {
-    supersedeInitialRestore();
+    if (!canMutate() || !channel.conversation.beginMutation()) return;
     return conversationWork();
   }
 
+  function showAddress(scope: ConversationWork) {
+    addressChecked.current = true;
+    current.current = scope.id;
+    setConversation(scope.id);
+    setPhase(scope.phase);
+    setMissing(false);
+  }
+
   function markMissing() {
-    supersedeInitialRestore();
-    generation.current++;
-    current.current = undefined;
-    setConversation(undefined);
+    showAddress(channel.switchConversation(undefined, "ended"));
     setMissing(true);
     clearConversation();
+  }
+
+  function end(scope: ConversationWork, keptUntil?: number) {
+    const next = channel.endConversation(scope);
+    if (!next) return;
+    setPhase(next.phase);
+    setEnded(keptUntil === undefined ? {} : { keptUntil });
+    setSending(false);
+    setDiscovering(false);
+    setAccountBusy(false);
+    setStartingDirect(undefined);
+    setMessages(withoutStreamed);
+    setCompanies((before) => before.map(readOnlyCompany));
+    setInstructionsShown({});
+    setInstructionError(undefined);
+    setError("");
   }
 
   function clearConversation() {
@@ -135,30 +179,98 @@ export function useConversationLifecycle(
     grantRead.current.clear();
   }
 
-  /**
-   * Shows the conversation as the server keeps it: its Companies, its words
-   * and its Inspector lines. A reload, History and a page moved to another
-   * conversation all read it.
-   */
-  async function restore(id: string, words = true, opening?: AbortSignal) {
-    if (!opening) supersedeInitialRestore();
-    const { isCurrent } = conversationWork();
-    const response = await fetch(
-      `/api/account?conversation=${id}`,
-      opening ? { signal: opening } : undefined,
+  function readOnlyCompany(c: CompanyState): CompanyState {
+    const next = { ...c, signedIn: false, scopes: "" };
+    delete next.signingIn;
+    delete next.grantId;
+    delete next.grantRecord;
+    delete next.statements;
+    return next;
+  }
+
+  async function readView(id: string, signal: AbortSignal) {
+    const requestSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(10_000),
+    ]);
+    return abortable(requestSignal, async () => {
+      const response = await fetch(`/api/account?conversation=${id}`, {
+        signal: requestSignal,
+      });
+      if (!response.ok) throw new Error("Conversation restore failed");
+      const data = await response.json();
+      if (data?.conversation !== undefined && data.conversation !== id)
+        throw new Error("Unexpected conversation view");
+      return data;
+    });
+  }
+
+  function hasBase(data: unknown): data is Parameters<
+    typeof restoreWords
+  >[0] & {
+    connections: Parameters<typeof companiesFrom>[0];
+    former?: unknown;
+    readOnly?: boolean;
+    keptUntil?: number;
+  } {
+    if (!data || typeof data !== "object") return false;
+    const view = data as { connections?: unknown; history?: unknown };
+    return (
+      Array.isArray(view.history) &&
+      view.history.every(
+        (entry) =>
+          entry &&
+          typeof entry.role === "string" &&
+          typeof entry.content === "string",
+      ) &&
+      Array.isArray(view.connections) &&
+      view.connections.every(
+        (entry) =>
+          entry &&
+          typeof entry.origin === "string" &&
+          typeof entry.name === "string",
+      )
     );
-    if (!response.ok || !isCurrent() || opening?.aborted) return;
-    const data = await response.json();
-    if (!isCurrent() || opening?.aborted || id !== current.current) return;
-    if (data.missing) {
-      markMissing();
-      return;
+  }
+
+  async function restore(id: string, words = true) {
+    const scope = channel.conversation;
+    if (scope.id !== id) return;
+    const read = scope.beginRestore();
+    if (!read) return;
+    setPhase(scope.phase);
+    try {
+      const data = await readView(id, read.signal);
+      if (!read.isCurrent()) return;
+      if (data?.missing === true) {
+        read.finish(false);
+        markMissing();
+        return;
+      }
+      if (!hasBase(data)) throw new Error("Incomplete conversation view");
+      const opening = scope.phase === "opening";
+      if (!read.finish(true)) return;
+      if (data.readOnly === true) end(scope, data.keptUntil);
+      else if (scope.phase === "ended") return;
+      else setPhase(scope.phase);
+      setCompanies((before) => {
+        const all = companiesFrom(
+          data.connections,
+          before,
+          opening && !data.readOnly,
+        );
+        return data.readOnly ? all.map(readOnlyCompany) : all;
+      });
+      setFormer(formerFrom(data.former));
+      if (words || opening || data.readOnly) restoreWords(data);
+    } catch {
+      if (read.finish(false)) setPhase(scope.phase);
     }
-    if (data.readOnly) setEnded({ keptUntil: data.keptUntil });
-    else setEnded(undefined);
-    setCompanies((before) => companiesFrom(data.connections, before));
-    setFormer(formerFrom(data.former));
-    if (words) restoreWords(data);
+  }
+
+  async function retryRestore() {
+    const { id, phase } = channel.conversation;
+    if (id && phase === "restore-failed") await restore(id);
   }
 
   function restoreWords(data: {
@@ -189,6 +301,10 @@ export function useConversationLifecycle(
   // Company a link named (?company=).
   useEffect(() => {
     const id = conversationInAddress();
+    addressChecked.current = true;
+    const dispose = () => {
+      channel.resetSession();
+    };
     if (!id) {
       const wanted = new URLSearchParams(window.location.search).get("company");
       if (wanted && /^https?:\/\/[^\s]{1,280}$/.test(wanted)) {
@@ -196,25 +312,22 @@ export function useConversationLifecycle(
         setCompanyUrl(url);
         // A link to one of the lab's own Companies connects straight away;
         // any other address only fills the form, for the visitor to send.
-        if (labCompany(url) && !arrived.current) {
-          arrived.current = true;
-          void later.connectTo(url);
-        } else if (!labCompany(url)) setAddressOpen(true);
+        if (labCompany(url)) {
+          const scope = channel.conversation;
+          // In development the mount effect is replayed. Only the live
+          // mount may dispatch the link's first mutation.
+          queueMicrotask(() => {
+            if (arrived.current || !scope.isCurrent()) return;
+            arrived.current = true;
+            void later.connectTo(url);
+          });
+        } else setAddressOpen(true);
       }
-      return;
+      return dispose;
     }
-    current.current = id;
-    setConversation(id);
-    const opening = new AbortController();
-    initialRestore.current = opening;
-    void restore(id, true, opening.signal)
-      .catch(() => {})
-      .finally(() => {
-        if (initialRestore.current === opening)
-          initialRestore.current = undefined;
-      });
-    // Run once, for the address the page was opened at.
-    return () => opening.abort();
+    showAddress(channel.switchConversation(id, "opening"));
+    void restore(id);
+    return dispose;
   }, []);
 
   /**
@@ -224,43 +337,30 @@ export function useConversationLifecycle(
    * ended it shows what History shows: read-only, signed out, each
    * proposal as it ended. What is on screen stays where it is.
    */
-  const asking = useRef<number | undefined>(undefined);
+  const asking = useRef<ConversationWork | undefined>(undefined);
   async function noticeEnded() {
-    const id = current.current;
-    const version = generation.current;
-    if (!id || asking.current === version) return;
-    asking.current = version;
-    const { isCurrent } = conversationWork();
+    const scope = channel.conversation;
+    if (!scope.id || asking.current === scope || scope.phase === "ended")
+      return;
+    asking.current = scope;
     try {
-      const response = await fetch(`/api/account?conversation=${id}`);
-      if (!response.ok || !isCurrent()) return;
-      const data = await response.json();
-      if (!isCurrent()) return;
-      if (data.missing) {
-        markMissing();
-        return;
+      const data = await readView(scope.id, scope.signal);
+      if (!scope.isCurrent()) return;
+      if (data?.missing === true) markMissing();
+      else if (data?.readOnly === true) {
+        end(scope, data.keptUntil);
+        if (!hasBase(data)) {
+          void restore(scope.id);
+          return;
+        }
+        setCompanies(companiesFrom(data.connections).map(readOnlyCompany));
+        setFormer(formerFrom(data.former));
+        restoreWords(data);
       }
-      if (!data.readOnly) return;
-      // If the opening snapshot is still pending, this newer read also
-      // supplies the transcript. Otherwise leave the visible words alone.
-      if (initialRestore.current) restoreWords(data);
-      supersedeInitialRestore();
-      setEnded({ keptUntil: data.keptUntil });
-      setCompanies((before) =>
-        companiesFrom(data.connections, before).map((c) => {
-          const next: CompanyState = { ...c, signedIn: false, scopes: "" };
-          delete next.signingIn;
-          delete next.grantId;
-          return next;
-        }),
-      );
-      setFormer(formerFrom(data.former));
-      // The notice above the chat says it; a refused request said it too.
-      setError("");
     } catch {
       // Asked again the next time the page is looked at.
     } finally {
-      if (asking.current === version) asking.current = undefined;
+      if (asking.current === scope) asking.current = undefined;
     }
   }
   // Asked when the page is looked at again, before anything is typed. A
@@ -325,42 +425,36 @@ export function useConversationLifecycle(
    * again, as the account or the visitor now sees it.
    */
   function reloadConversation() {
-    supersedeInitialRestore();
-    generation.current++;
     clearConversation();
     const id = conversationInAddress();
-    current.current = id;
-    setConversation(id);
-    setMissing(false);
+    const scope = channel.resetSession(id);
+    showAddress(scope);
     if (!id) return;
-    const { isCurrent } = conversationWork();
     setAccountBusy(true);
-    void restore(id)
-      .catch(() => {})
-      .finally(() => {
-        if (isCurrent()) setAccountBusy(false);
-      });
+    void restore(id).finally(() => {
+      if (scope.isCurrent()) setAccountBusy(false);
+    });
   }
 
-  /**
-   * The demo was reset under this page: its conversation has ended, and
-   * the standing instructions go with the old test customers' accounts
-   * they were given for.
-   */
-  const demoReset = () => {
-    supersedeInitialRestore();
-    // The server removed them with the reset.
-    setInstructionsShown({});
-    if (current.current) setEnded({});
-  };
+  /** The demo removed the underlying accounts and ended existing conversations. */
+  function demoReset() {
+    const scope = channel.conversation;
+    if (scope.id) end(scope);
+    else {
+      showAddress(channel.switchConversation());
+      clearConversation();
+    }
+  }
 
   return {
+    canMutate,
     conversationWork,
     conversationChange,
-    supersedeInitialRestore,
-    conversationVersion: generation.current,
+    scope: channel.conversation,
     markMissing,
+    markEnded: (keptUntil?: number) => end(channel.conversation, keptUntil),
     restore,
+    retryRestore,
     takeConversation,
     reloadConversation,
     demoReset,

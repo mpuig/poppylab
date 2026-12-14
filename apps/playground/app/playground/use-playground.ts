@@ -64,6 +64,9 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     readOnly: !!s.ended,
     keptUntil: s.ended?.keptUntil,
     missing: s.missing,
+    restoring: s.phase === "opening" || s.phase === "restore-failed",
+    restoreFailed: s.phase === "restore-failed",
+    retryRestore: lifecycle.retryRestore,
     reloadConversation: lifecycle.reloadConversation,
     /**
      * The demo was reset under this page: its conversation has ended, and

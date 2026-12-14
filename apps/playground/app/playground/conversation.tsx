@@ -737,7 +737,7 @@ export function Conversation({
             value={p.task}
             maxLength={2000}
             rows={2}
-            disabled={busy || p.readOnly}
+            disabled={(busy && !p.restoring) || p.readOnly}
             onChange={(event) => p.setTask(event.target.value)}
             onKeyDown={(event) => {
               if (

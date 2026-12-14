@@ -9,7 +9,7 @@
  * decision while they may still be on the consent tab.
  */
 import { useEffect, useRef } from "react";
-import { consentOutcome } from "@poppy-lab/pap-agent/account-permissions";
+import { consentProgress, type RestoreWork } from "@poppy-lab/pap-channel";
 
 /** How long a consent tab is waited for before the page stops asking. */
 export const SIGN_IN_WAIT = 300000;
@@ -23,12 +23,14 @@ type ConnectionAnswer = {
   origin: string;
   name?: string;
   signedIn?: boolean;
-  authPending?: boolean;
+  signInExpiresAt?: number;
   consentVersion?: number;
 };
 /** The conversation as a reload answers it: its Companies, and the rest. */
 export type ConsentAnswer = {
   connections: ConnectionAnswer[];
+  readOnly?: boolean;
+  keptUntil?: number;
   history?: unknown;
   language?: unknown;
   log?: unknown;
@@ -43,6 +45,7 @@ export type ConsentCheck =
   | { kind: "answered"; data: ConsentAnswer }
   /** The server says the conversation is gone. */
   | { kind: "missing" }
+  | { kind: "ended"; keptUntil?: number }
   /** No answer the page can read: it says nothing about any sign-in. */
   | { kind: "unchecked"; reason: "network" | "status" | "body" };
 
@@ -65,8 +68,16 @@ export async function readConsentCheck(
   }
   if (!isObject(data)) return { kind: "unchecked", reason: "body" };
   if (data.missing === true) return { kind: "missing" };
+  if (data.readOnly === true)
+    return {
+      kind: "ended",
+      ...(typeof data.keptUntil === "number"
+        ? { keptUntil: data.keptUntil }
+        : {}),
+    };
   const connections = data.connections;
   if (
+    !Array.isArray(data.history) ||
     !Array.isArray(connections) ||
     !connections.every((c) => isObject(c) && typeof c.origin === "string")
   )
@@ -116,7 +127,12 @@ export async function checkConsent(
 }
 
 /** A sign-in under way: its consent count when it began, and when. */
-export type SignInWait = { origin: string; baseline: number; since: number };
+export type SignInWait = {
+  origin: string;
+  baseline: number;
+  since: number;
+  expiresAt?: number;
+};
 
 /** Where one sign-in under way stands, as far as the page knows. */
 export type ConsentPhase =
@@ -140,35 +156,38 @@ export type ConsentPhase =
  */
 export function afterCheck(
   waits: readonly SignInWait[],
-  check: Exclude<ConsentCheck, { kind: "missing" }>,
+  check: Exclude<ConsentCheck, { kind: "missing" | "ended" }>,
   now: number,
 ): Map<string, ConsentPhase> {
   const phases = new Map<string, ConsentPhase>();
   for (const wait of waits) {
-    const tooLong = now - wait.since > SIGN_IN_WAIT;
+    const tooLong = now > (wait.expiresAt ?? wait.since + SIGN_IN_WAIT);
     if (check.kind === "unchecked") {
       phases.set(wait.origin, tooLong ? "late" : "retrying");
       continue;
     }
     const view = check.data.connections.find((c) => c.origin === wait.origin);
     // A Company the conversation no longer has can't finish signing in.
-    const outcome = view
-      ? consentOutcome(
-          {
-            signedIn: view.signedIn === true,
-            authPending: view.authPending === true,
-            consentVersion:
-              typeof view.consentVersion === "number" ? view.consentVersion : 0,
-          },
-          wait.baseline,
-        )
-      : "not_completed";
+    const outcome = consentProgress(
+      wait,
+      view && {
+        origin: view.origin,
+        signedIn: view.signedIn === true,
+        pending:
+          typeof view.signInExpiresAt === "number" &&
+          view.signInExpiresAt > now,
+        consentVersion: view.consentVersion ?? 0,
+      },
+      true,
+    );
     phases.set(
       wait.origin,
       outcome === "completed"
         ? "completed"
         : outcome === "not_completed"
-          ? "declined"
+          ? tooLong
+            ? "late"
+            : "declined"
           : tooLong
             ? "late"
             : "waiting",
@@ -179,7 +198,7 @@ export function afterCheck(
 
 /** What a check settled: a sign-in that finished, ended or waited too long. */
 export type ConsentSettled = {
-  completed: boolean;
+  completed: string[];
   declined: string[];
   late: string[];
   /** The conversation as the server answered, when it did. */
@@ -194,9 +213,13 @@ export function consentPoll(options: {
   conversation: () => string | undefined;
   /** Whether the page still shows the scope this poll was started for. */
   isCurrent?: () => boolean;
+  signal?: AbortSignal;
+  canCheck?: () => boolean;
+  beginRead?: () => RestoreWork | undefined;
   /** The sign-ins under way, as the page shows them now. */
   waits: () => SignInWait[];
   onMissing: () => void;
+  onEnded?: (keptUntil?: number) => void;
   onSettled: (settled: ConsentSettled) => void;
   fetcher?: typeof fetch;
   now?: () => number;
@@ -220,12 +243,18 @@ export function consentPoll(options: {
         checking ||
         stopped ||
         !conversation ||
+        options.canCheck?.() === false ||
         options.isCurrent?.() === false
       )
         return;
+      const read = options.beginRead?.();
+      if (options.beginRead && !read) return;
       checking = true;
       for (const w of options.waits()) phases.set(w.origin, "checking");
       const controller = (out = new AbortController());
+      const cancel = () => controller.abort();
+      const signal = read?.signal ?? options.signal;
+      signal?.addEventListener("abort", cancel, { once: true });
       try {
         const check = await checkConsent(
           conversation,
@@ -233,23 +262,39 @@ export function consentPoll(options: {
           options.timeout,
           controller,
         );
-        if (stopped || options.isCurrent?.() === false) return;
+        if (
+          stopped ||
+          options.isCurrent?.() === false ||
+          (read && !read.isCurrent())
+        )
+          return;
         if (check.kind === "missing") {
           options.onMissing();
           return;
         }
+        if (check.kind === "ended") {
+          options.onEnded?.(check.keptUntil);
+          return;
+        }
+        if (options.canCheck?.() === false) return;
         phases = afterCheck(options.waits(), check, now());
         const ended = (phase: ConsentPhase) =>
           [...phases].filter(([, p]) => p === phase).map(([origin]) => origin);
         const settled: ConsentSettled = {
-          completed: ended("completed").length > 0,
+          completed: ended("completed"),
           declined: ended("declined"),
           late: ended("late"),
           ...(check.kind === "answered" ? { data: check.data } : {}),
         };
-        if (settled.completed || settled.declined.length || settled.late.length)
+        if (
+          settled.completed.length ||
+          settled.declined.length ||
+          settled.late.length
+        )
           options.onSettled(settled);
       } finally {
+        signal?.removeEventListener("abort", cancel);
+        read?.finish(false);
         checking = false;
         if (out === controller) out = undefined;
       }
@@ -276,9 +321,13 @@ export function useConsentPoll(
     if (!key) return;
     const poll = consentPoll({
       isCurrent: () => options.isCurrent?.() ?? true,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.beginRead ? { beginRead: options.beginRead } : {}),
+      canCheck: () => latest.current.canCheck?.() ?? true,
       conversation: () => latest.current.conversation(),
       waits: () => latest.current.waits(),
       onMissing: () => latest.current.onMissing(),
+      onEnded: (keptUntil) => latest.current.onEnded?.(keptUntil),
       onSettled: (settled) => latest.current.onSettled(settled),
       fetcher: (...args) => (latest.current.fetcher ?? fetch)(...args),
       now: () => (latest.current.now ?? Date.now)(),
@@ -289,5 +338,5 @@ export function useConsentPoll(
       poll.stop();
       clearInterval(interval);
     };
-  }, [key]);
+  }, [key, options.signal]);
 }

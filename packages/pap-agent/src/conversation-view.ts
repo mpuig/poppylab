@@ -24,7 +24,17 @@ export function connectionState(
   run: Run | undefined,
   connection: Connection | undefined,
 ) {
+  const now = Date.now();
+  const signInExpiresAt = connection?.auth?.expires;
   return {
+    // A reload can track this consent without seeing credentials or opening a tab.
+    ...(run &&
+    !run.archived &&
+    run.expires > now &&
+    signInExpiresAt !== undefined &&
+    signInExpiresAt > now
+      ? { signInExpiresAt }
+      : {}),
     company: connection?.company,
     // §9.1: the tasks its current Session read, for "Tasks not offered".
     excludedTasks: connection ? shownTasks(connection) : [],
@@ -54,14 +64,14 @@ export function connectionState(
       !!run &&
       !!connection?.accountToken &&
       !connection.accountUnavailable &&
-      run.expires > Date.now(),
+      run.expires > now,
     authPending: !!connection?.auth || !!run?.busy,
     // §8.10: a reload must not send the User's words for the Company to
     // Iris. Under its own name: `conversation` is the conversation's ID.
     directConversation: connection ? directState(connection) : undefined,
     // An ended conversation shows how its proposals ended.
     operations:
-      run && connection && (run.archived || run.expires > Date.now())
+      run && connection && (run.archived || run.expires > now)
         ? shownOperations(connection.operations)
         : [],
   };

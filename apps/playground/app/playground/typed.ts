@@ -70,7 +70,9 @@ export function autoGoOn(history: unknown): Choice["answer"] | undefined {
     choices?: Choice[];
   };
   if (entry.role !== "assistant" || entry.goOn?.auto !== true) return undefined;
-  return entry.choices?.find((c) => "resume" in c.answer)?.answer;
+  if (!Array.isArray(entry.choices)) return undefined;
+  return entry.choices.find((c) => typeof c?.answer?.resume === "string")
+    ?.answer;
 }
 
 /**
