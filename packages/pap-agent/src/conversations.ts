@@ -149,6 +149,12 @@ function parseRead(value: unknown) {
   };
 }
 
+class UnexpectedConversationId extends Error {
+  constructor() {
+    super("Unexpected conversation ID");
+  }
+}
+
 type Options = {
   endpoint: string;
   request: Request;
@@ -178,9 +184,11 @@ export function conversationSession(connection: Connection, options: Options) {
   const stop: { full?: ProposalsFull } = {};
 
   /** Handles new events; returns what the model gets. */
-  function handle(read: ReturnType<typeof parseRead>, target?: Thread) {
-    const s = target ?? state();
-    const inDirect = !!target && target !== state();
+  function handle(
+    read: ReturnType<typeof parseRead>,
+    s: Thread,
+    inDirect: boolean,
+  ) {
     s.id = read.id;
     s.handoff = read.handoff;
     s.responder = read.responder;
@@ -368,9 +376,12 @@ export function conversationSession(connection: Connection, options: Options) {
     target?: Thread,
   ) {
     const s = target ?? state();
+    const expectedId = s.id;
+    const parentId = target ? state().id : undefined;
+    let cursor = s.cursor;
     const url = new URL(path);
     url.searchParams.set("wait", "10");
-    if (s.cursor) url.searchParams.set("cursor", s.cursor);
+    if (cursor) url.searchParams.set("cursor", cursor);
     const send = () => options.request(connection, url.href, method, body);
     let value: unknown;
     try {
@@ -385,18 +396,29 @@ export function conversationSession(connection: Connection, options: Options) {
         throw error;
       value = await send();
     }
-    let read = parseRead(value);
-    let out = handle(read, target);
+    const first = parseRead(value);
+    // Only creation can supply a new ID; a child cannot be its own parent.
+    const id = expectedId || first.id;
+    if (first.id !== id || id === parentId)
+      throw new UnexpectedConversationId();
+
+    // Validate the whole bounded read before exposing replies or consuming
+    // events, so a mismatched page cannot leave a partially applied read.
+    const pages = [first];
+    let read = first;
     // §8.5: has_more means read again right away (a few pages at most).
     for (let page = 0; read.hasMore && page < 3; page++) {
-      read = parseRead(
-        await options.request(
-          connection,
-          `${options.endpoint}/${read.id}/events?cursor=${s.cursor}`,
-          "GET",
-        ),
-      );
-      const more = handle(read, target);
+      cursor = read.cursor ?? cursor;
+      const next = new URL(`${options.endpoint}/${id}/events`);
+      if (cursor) next.searchParams.set("cursor", cursor);
+      read = parseRead(await options.request(connection, next.href, "GET"));
+      if (read.id !== id) throw new UnexpectedConversationId();
+      pages.push(read);
+    }
+    if (s.id && s.id !== id) throw new UnexpectedConversationId();
+    let out = handle(first, s, !!target);
+    for (const page of pages.slice(1)) {
+      const more = handle(page, s, !!target);
       out = { ...out, ...more, replies: [...out.replies, ...more.replies] };
     }
     return out;
@@ -675,8 +697,6 @@ export function conversationSession(connection: Connection, options: Options) {
           )
             throw error;
           thread.id = error.conversationId;
-          s.direct = thread;
-          options.trace("Direct Conversation · found the one already open");
           // Shows what the Company said there so far. The User's earlier
           // words may have arrived, so these aren't sent: the User decides.
           const out = await call(
@@ -684,7 +704,12 @@ export function conversationSession(connection: Connection, options: Options) {
             "GET",
             undefined,
             thread,
-          ).catch(() => ({}));
+          ).catch((error: unknown) => {
+            if (error instanceof UnexpectedConversationId) throw error;
+            return {};
+          });
+          s.direct = thread;
+          options.trace("Direct Conversation · found the one already open");
           return {
             ...out,
             note: `A direct conversation with ${company} was already open, and ${agentName()} had lost track of it. You're back in it now. This message wasn't sent: say it again if ${company} doesn't have it yet.`,

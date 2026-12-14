@@ -304,6 +304,44 @@ it("ends a stream whose unsent events were dropped, and the reconnect learns the
   expect(await again.json()).toEqual({ error: "cursor_expired" });
 });
 
+it("starts cursorless SSE at the same retained event as JSON after eviction", async () => {
+  const x = await lab();
+  const messages = `${BASE}/${x.id}/messages`;
+  const original = (await x.json()).events[0]!.id;
+  for (let i = 0; i < 20; i++)
+    expect((await x.post(messages, message("x".repeat(4000)))).status).toBe(
+      202,
+    );
+  const retained = (await x.json()).events;
+  expect(retained.length).toBeGreaterThan(0);
+  expect(retained.some((e) => e.id === original)).toBe(false);
+
+  // Omitting the cursor is distinct from explicitly asking for an expired or invalid one.
+  for (const [cursor, status, error] of [
+    [original, 410, "cursor_expired"],
+    ["not_a_cursor", 400, "invalid_cursor"],
+  ] as const) {
+    const refused = await x.call(`${x.events}?cursor=${cursor}`, {
+      headers: STREAM,
+    });
+    expect(refused.status).toBe(status);
+    expect(await refused.json()).toEqual({ error });
+  }
+  const response = await x.call(x.events, { headers: STREAM });
+  expect(response.status).toBe(200);
+  const s = listen(response);
+  try {
+    expect(await s.read(retained.length)).toEqual(retained);
+    expect(s.got[0]).toMatchObject({
+      event: "working",
+      data: '{"working":false}',
+    });
+    expect(s.got.slice(1).map((e) => e.id)).toEqual(retained.map((e) => e.id));
+  } finally {
+    await s.cancel();
+  }
+});
+
 it("streams in a visitor's own copy of the Company", async () => {
   const x = await lab({ isolation: "visitor" });
   const s = listen(await x.call(x.events, { headers: STREAM }));

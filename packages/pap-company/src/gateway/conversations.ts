@@ -254,13 +254,14 @@ export function mountConversations(app: Hono, ctx: Ctx, tenancy: Tenancy) {
     const cursor = c.req.header("last-event-id") || c.req.query("cursor");
     return { waiting: wait !== undefined, cursor };
   }
-  /** The number of the last event before `cursor`, or a Refusal for it. */
+  /** The read position: the explicit cursor, or just before retained events. */
   function after(conv: Conversation, cursor: string | undefined) {
-    if (cursor === undefined) return 0;
+    const oldest = conv.events[0];
+    const first = oldest ? seqOf(oldest) : 1;
+    if (cursor === undefined) return first - 1;
     const m = CURSOR.exec(cursor);
     if (!m || m[2] !== conv.tag || Number(m[1]) > conv.seq)
       throw new Refusal(400, "invalid_cursor");
-    const first = Number(CURSOR.exec(conv.events[0]?.id ?? "")?.[1] ?? 1);
     if (Number(m[1]) < first - 1) throw new Refusal(410, "cursor_expired");
     return Number(m[1]);
   }

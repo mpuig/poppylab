@@ -103,7 +103,109 @@ function tools(
   return { t, shown, trace, request };
 }
 
+const foreignEvents = [
+  said("evt_foreign", {
+    text: "A reply from a different conversation.",
+    extensions: { operations: { operation } },
+  }),
+];
+const foreignRead = () =>
+  read(foreignEvents, {
+    conversation_id: "cnv_foreign",
+    handoff: "pending",
+    responder: "human",
+    closed: true,
+    has_more: true,
+  });
+
 describe("conversations (§8) in Iris", () => {
+  it.each([
+    ["read", "events"],
+    ["send", "messages"],
+    ["handoff", "handoff"],
+    ["cancel_handoff", "handoff/cancel"],
+  ])("rejects a foreign conversation ID returned by %s", async (tool, path) => {
+    const run = newRun();
+    const saved = { endpoint, id: "cnv_1", seen: ["evt_0"], cursor: "evt_0" };
+    run.conversation = structuredClone(saved);
+    const { t, shown, request } = tools(run, () => foreignRead());
+    await expect(
+      t[`company_agent_${tool}`]!.execute({ text: "Hello" }),
+    ).rejects.toThrow("Unexpected conversation ID");
+    expect(request.mock.calls.map(([, url]) => url)).toEqual([
+      `${endpoint}/cnv_1/${path}?wait=10&cursor=evt_0`,
+    ]);
+    expect(run.conversation).toEqual(saved);
+    expect(shown).toEqual([]);
+    expect(run.operations).toBeUndefined();
+  });
+
+  it("keeps the original read position when a paginated poll switches IDs midway", async () => {
+    const run = newRun();
+    const saved = { endpoint, id: "cnv_1", seen: ["evt_0"], cursor: "evt_0" };
+    run.conversation = structuredClone(saved);
+    const first = read([said("evt_1", { text: "Still working." })], {
+      working: true,
+    });
+    const text = "A reply from the right conversation.";
+    const legitimate = said("evt_2", {
+      text,
+      extensions: { operations: { operation } },
+    });
+    const responses = [
+      first,
+      read([legitimate], { has_more: true }),
+      foreignRead(),
+      read([legitimate]),
+    ];
+    const { t, shown, request } = tools(run, () => responses.shift());
+    const poll = () => t.company_agent_read!.execute();
+    await expect(poll()).resolves.toMatchObject({ working: true });
+    const before = structuredClone(run.conversation);
+    const shownBefore = structuredClone(shown);
+    await expect(poll()).rejects.toThrow("Unexpected conversation ID");
+    expect(run.conversation).toEqual(before);
+    expect(shown).toEqual(shownBefore);
+    expect(run.operations).toBeUndefined();
+    await expect(poll()).resolves.toMatchObject({
+      conversation_id: "cnv_1",
+      replies: [expect.objectContaining({ text })],
+    });
+    expect(request.mock.calls.map(([, url]) => url)).toEqual([
+      `${endpoint}/cnv_1/events?wait=10&cursor=evt_0`,
+      `${endpoint}/cnv_1/events?wait=10&cursor=evt_1`,
+      `${endpoint}/cnv_1/events?cursor=evt_2`,
+      `${endpoint}/cnv_1/events?wait=10&cursor=evt_1`,
+    ]);
+    expect(run.operations?.op_refund).toMatchObject({ state: "proposed" });
+  });
+  it("reads again without resending when the wait response to a message has an expired cursor", async () => {
+    const run = newRun();
+    run.conversation = {
+      endpoint,
+      id: "cnv_1",
+      seen: ["evt_0"],
+      cursor: "evt_0",
+    };
+    const { t, request } = tools(run, (url) => {
+      if (url.includes("/messages"))
+        throw new ProtocolError(410, "cursor_expired");
+      return read([said("evt_2", { text: "I received your message." })]);
+    });
+    await expect(
+      t.company_agent_send!.execute({ text: "Hello" }),
+    ).resolves.toMatchObject({ error: "cursor_expired" });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(run.conversation).toEqual({ endpoint, id: "cnv_1", seen: [] });
+    await expect(t.company_agent_read!.execute()).resolves.toMatchObject({
+      replies: [expect.objectContaining({ text: "I received your message." })],
+    });
+    expect(request.mock.calls.map(([, url, method]) => [url, method])).toEqual([
+      [`${endpoint}/cnv_1/messages?wait=10&cursor=evt_0`, "POST"],
+      [`${endpoint}/cnv_1/events?wait=10`, "GET"],
+    ]);
+  });
+
   it("uses only a poppy endpoint on the Company's own domain", () => {
     expect(conversationEndpoint(company([{ type: "poppy", endpoint }]))).toBe(
       endpoint,
@@ -1545,6 +1647,47 @@ describe("Direct Conversations (§8.10) in Iris", () => {
       undefined,
       id,
     );
+
+  it.each(["say", "close"] as const)(
+    "rejects a foreign response to Direct Conversation %s",
+    async (action) => {
+      const { run, s, shown, request } = session(() => foreignRead());
+      run.conversation = both();
+      await expect(s.direct(action, "Hello")).rejects.toThrow(
+        "Unexpected conversation ID",
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(run.conversation).toEqual(both());
+      expect(shown).toEqual([]);
+      expect(run.operations).toBeUndefined();
+    },
+  );
+
+  it.each(["start", "recover", "parent"] as const)(
+    "does not adopt a mismatched Direct Conversation on %s",
+    async (scenario) => {
+      const { run, s, shown, request } = session((url) => {
+        if (scenario === "parent") return read(foreignEvents);
+        if (!url.startsWith(`${endpoint}?`)) return foreignRead();
+        if (scenario === "recover") throw alreadyOpen("cnv_d");
+        return read(
+          [said("evt_d1", { text: "Hello from the direct thread." })],
+          {
+            conversation_id: "cnv_d",
+            has_more: true,
+          },
+        );
+      });
+      run.conversation = structuredClone(parentOnly);
+      await expect(s.direct("start", "Hello")).rejects.toThrow(
+        "Unexpected conversation ID",
+      );
+      expect(request).toHaveBeenCalledTimes(scenario === "parent" ? 1 : 2);
+      expect(run.conversation).toEqual(parentOnly);
+      expect(shown).toEqual([]);
+      expect(run.operations).toBeUndefined();
+    },
+  );
 
   it("puts the User back in the Direct Conversation a lost start left open, without sending their words twice", async () => {
     // The Company opened cnv_d on the first start; its answer never arrived.

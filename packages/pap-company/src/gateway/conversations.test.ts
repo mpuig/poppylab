@@ -90,6 +90,40 @@ it("keeps a bounded number of request IDs for a conversation, open or closed, an
   expect(x.stored()).toBe(64);
 });
 
+it("keeps an accepted message when its wait response loses the cursor to eviction", async () => {
+  const x = await lab();
+  const path = `${BASE}/${x.id}/messages`;
+  const longMessage = () => ({
+    ...message(),
+    message: { author: { type: "agent" }, text: "x".repeat(4000) },
+  });
+  const eventIds = x.conversation().events.map((event) => event.id);
+  for (let i = 0; i < 20; i++) {
+    expect((await x.post(path, longMessage())).status).toBe(202);
+    eventIds.push(
+      ...x
+        .conversation()
+        .events.slice(-2)
+        .map((event) => event.id),
+    );
+  }
+  const oldestIndex = eventIds.indexOf(x.conversation().events[0]!.id);
+  expect(oldestIndex).toBeGreaterThan(0);
+  const cursor = eventIds[oldestIndex - 1];
+  const waiting = `${path}?wait=0&cursor=${cursor}`;
+  const pending = longMessage();
+  const before = x.events();
+  expect(await x.post(waiting, pending)).toEqual({
+    status: 410,
+    body: { error: "cursor_expired" },
+  });
+  expect(x.events()).toBe(before + 2);
+  expect(x.conversation().events.at(-1)).toMatchObject({
+    type: "message",
+    message: { role: "company", as_of_request: pending.id },
+  });
+});
+
 it("keeps the ID of every message a conversation can take", async () => {
   const x = await lab();
   const path = `${BASE}/${x.id}/messages`;
