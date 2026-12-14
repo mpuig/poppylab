@@ -13,7 +13,15 @@ When a response arrives late, ask three questions separately: what evidence must
 
 A normal removal stops with `409 approval_unsettled` if the connection already has an uncertain approval. A race is different. A writer can lose its lease, another request can remove the Company, and only then can the first writer report the uncertainty. The [merge](../packages/pap-agent/src/run-operation-merge.ts) keeps evidence under the former connection. It does not reconnect the Company.
 
+## Before sending an approval
+
+The runtime [checkpoints](../packages/pap-agent/src/approval-checkpoint.ts) the exact request and approval reference as `uncertain` under the conversation's write lease before contacting the Company. If the checkpoint cannot be verified, the runtime does not dispatch. It checks the deadline again before a first send. A retry reuses the original evidence, even if the proposal's original deadline has since passed.
+
+A crash between the checkpoint and dispatch can therefore leave an `uncertain` record even if nothing left the agent. A failed final save can leave the same record after the Company performed the change. Neither case permits a new approval or an ordinary decline. A standing instruction's hourly reservation stays counted while its checkpoint may still be retryable. A refusal can return that place after a confirmed save replaces the checkpoint; ambiguous writes can conservatively keep the place until it ages out.
+
 ## What clients receive
+
+An error's optional `operationState` describes what the handler observed. It is not a receipt or proof that the result was saved. Read the conversation again before offering recovery, honor `Retry-After`, and never repeat a write just because its response was lost.
 
 `Proposal.changedAt?: number` is the server's stored operation change time in
 Unix milliseconds. It appears in a conversation snapshot and in proposal event

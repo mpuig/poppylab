@@ -100,6 +100,8 @@ complete restore without reconstructing history from chat replies.
 
 ## Proposals and ordered SSE (Voice)
 
+Require a valid `state` for the requested conversation at the start of every subscription. A failed or mismatched opening snapshot invalidates that stream, including subsequent messages without their own conversation ID. Reconnect rather than applying them to the previous base. A missing or gone conversation (`404` or `410`) retires the conversation and its audio, not the account session.
+
 Keep a `ProposalReconciler<P>` for one conversation scope; discard it when the
 scope ends or changes. Existing wire proposals satisfy `ChannelProposal`.
 Continue reducing `/events` into a **raw SSE state** with the existing reducer;
@@ -127,7 +129,11 @@ catching up to the known predecessor doesn't undo r2. A conflicting ordered
 SSE revision observed during the request wins; unrelated Company/operation
 updates don't interfere. SSE acknowledging the provisional decision, reporting
 an unrelated revision for the same slot, or observing removal supersedes the
-provisional record. The wire does not provide a comparable mutation/SSE global
+provisional record. Within one revision, a strictly newer server `changedAt`
+can distinguish a return to the original state from an old frame. For example,
+a user may need to decide again after the Company declined an agent approval,
+even when the stream skipped the intermediate `uncertain` state.
+The wire does not provide a comparable mutation/SSE global
 sequence: this baseline rule requires preserving stream order per subscription
 and cannot infer the order of arbitrary competing snapshots. On reconnect use
 its opening `state` and never apply events from the closed subscription.

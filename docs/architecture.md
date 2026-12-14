@@ -107,7 +107,7 @@ sequenceDiagram
     end
 ```
 
-A request that involves several Companies keeps their order in the pending request. On return, Iris checks the participants and grant before resuming. If the person corrects the request while waiting, the old wording and Continue button can no longer trigger a read. The sign-in itself can still finish.
+A request that involves several Companies keeps their order in the pending request. A new request for the focused group invalidates earlier waits across its participants. Each new wait records its task's request revision, even if consent interrupts the turn before an answer enters history. On return, Iris checks that revision, the participants and the grant before resuming. If the person corrects the request while waiting, the old wording and Continue button can no longer trigger a read. The sign-in itself can still finish.
 
 A sign-in can succeed after the person cancels the bill request. It grants access but does not revive the task. A later request at the same Company gets a different `resumeId`. Pressing the old button cannot consume the new wait.
 

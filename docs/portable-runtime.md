@@ -200,6 +200,10 @@ The [run size limits](../packages/pap-agent/src/run-size.ts) apply to UTF-8 JSON
 | Operations per connection   | Normally 20     | Evict eligible records first. Concurrent uncertain approvals alone can exceed 20. Refuse new proposals until space returns. |
 | Former Company notes        | Normally 8      | Prune name-only notes first. Keep minimal evidence of unresolved approvals even above eight.                                |
 
+A start or transfer reserves capacity for 60 seconds. The backend checks the reservation row's version and deadline atomically with the guarded write in the same bucket. Custom storage adapters must enforce the optional `put` guard at commit time; a separate read followed by an unconditional write is insufficient.
+
+A visitor-to-account transfer freezes the source, stages a hidden copy, retires the source and only then publishes the destination. These are separate writes, not a transaction across two Durable Objects. An interruption can temporarily hide the conversation. A retry or eligible access can finish recovery using the recorded transfer ticket and destination. Staged copies are not ordinary conversations and cannot be used to send requests.
+
 A request that loses its write lease cannot replace the newer conversation. The runtime tries to merge operation evidence into the live record. If that merge is too large, it tries again with only uncertain changes. It cannot restore an archived or deleted run. See [operation policy](operation-policy.md).
 
 After `409 conversation_save_conflict`, reload and check the outcome before deciding what to do. A local cancellation cannot retract a Company request. `409 conversation_reset_conflict` means the reset did not finish; do not present it as a successful reset.
