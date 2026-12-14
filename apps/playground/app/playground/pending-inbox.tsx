@@ -29,21 +29,31 @@ export function usePendingElsewhere(
 ) {
   const [items, setItems] = useState<PendingItem[]>([]);
   useEffect(() => {
-    let stale = false;
-    const read = () =>
-      void fetch("/api/v1/pending", { headers: { Accept: "application/json" } })
+    let latest: AbortController | undefined;
+    const read = () => {
+      latest?.abort();
+      const request = new AbortController();
+      latest = request;
+      void fetch("/api/v1/pending", {
+        headers: { Accept: "application/json" },
+        signal: request.signal,
+      })
         .then((r) => (r.ok ? r.json() : { items: [] }))
-        .then((data: { items?: PendingItem[] }) => {
-          if (!stale) setItems(Array.isArray(data.items) ? data.items : []);
+        .then((data: { items?: PendingItem[] } | null) => {
+          if (!request.signal.aborted)
+            setItems(Array.isArray(data?.items) ? data.items : []);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!request.signal.aborted) setItems([]);
+        });
+    };
     read();
     const look = () => {
       if (document.visibilityState === "visible") read();
     };
     window.addEventListener("focus", look);
     return () => {
-      stale = true;
+      latest?.abort();
       window.removeEventListener("focus", look);
     };
   }, [conversation, changed]);

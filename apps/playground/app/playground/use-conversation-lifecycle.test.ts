@@ -6,6 +6,7 @@ import { companyFromView } from "./company-state";
 import { useAccountActions } from "./use-account-actions";
 import { useStandingInstructions } from "./use-standing-instructions";
 import { useChat } from "./use-chat";
+import { ACCOUNT_POST_TIMEOUT, CHAT_POST_TIMEOUT } from "./post-deadline";
 import { useConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
 
@@ -296,6 +297,7 @@ it("ignores a Company sign-in response after the browser's account changes", asy
     undefined,
     answered,
   );
+  await Promise.resolve();
   lifecycle.reloadConversation();
   old.resolve(Response.json({ url: `${origin}/consent`, said: "Old sign-in" }));
   await pending;
@@ -740,6 +742,7 @@ it.each(["auto", "manual", "expired", "pending proposal"])(
     expect(state.messages?.at(-1)?.choices?.[0]?.answer).toEqual(resumeAnswer);
     continueConsent();
     continueConsent();
+    await Promise.resolve();
     const sent = fetcher.mock.calls.filter(([url]) => url === "/api/chat");
     expect(sent).toHaveLength(kind === "auto" ? 1 : 0);
     if (kind === "auto") {
@@ -1048,14 +1051,15 @@ it("waits out a pre-dispatch limit without replaying the decision", async () => 
         { status: 429, headers: { "Retry-After": "60" } },
       ),
     )
+    .mockImplementationOnce(() => decisionView())
     .mockResolvedValueOnce(Response.json({ operation: declined }));
   vi.stubGlobal("fetch", fetcher);
   await lifecycle.restore(id);
   await account.accountAction("approve", origin, decisionOp);
   await account.accountAction("decline", origin, decisionOp);
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
   vi.setSystemTime(Date.now() + 60_000);
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
   await account.accountAction("decline", origin, decisionOp);
   expect(state.companies?.[0]?.operations).toEqual([declined]);
 });
@@ -1109,3 +1113,178 @@ it("leaves a retried agent refusal to a manual decision without fencing it", asy
   await account.accountAction("decline", origin, decisionOp);
   expect(state.companies?.[0]?.operations).toEqual([declined]);
 });
+
+const approveChoice = {
+  label: "Approve",
+  answer: {
+    approve: {
+      company: origin,
+      proposal: decisionOp.operation_id,
+      revision: decisionOp.revision,
+    },
+  },
+};
+
+it.each(["chat", "card"] as const)(
+  "allows only local settlement on the exact uncertain reread after unsaved %s success",
+  async (path) => {
+    const { account, chat, lifecycle, state } = page(id);
+    const uncertain = { ...decisionOp, state: "uncertain" };
+    const settled = {
+      ...decisionOp,
+      state: "succeeded",
+      userSaid: { outcome: "done", at: 123 },
+    };
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(() => decisionView())
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: "conversation_not_saved",
+            operationState: "succeeded",
+            text: "Not a receipt",
+          },
+          { status: 503 },
+        ),
+      )
+      .mockImplementationOnce(() => decisionView(uncertain))
+      .mockResolvedValueOnce(Response.json({ operation: settled }));
+    vi.stubGlobal("fetch", fetcher);
+    await lifecycle.restore(id);
+    if (path === "chat") await chat.choose(approveChoice);
+    else await account.accountAction("approve", origin, decisionOp);
+    expect(state.companies?.[0]?.operations).toEqual([uncertain]);
+    expect(state.messages).toEqual([]);
+    expect(state.error || state.cardError?.text).toMatch(/reported success/);
+    await chat.choose(approveChoice);
+    await account.accountAction("retry", origin, uncertain);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    await account.accountAction("done", origin, uncertain);
+    expect(JSON.parse(fetcher.mock.calls[3]![1].body)).toMatchObject({
+      action: "settle",
+      outcome: "done",
+    });
+    expect(state.companies?.[0]?.operations).toEqual([settled]);
+  },
+);
+
+it.each([true, false])(
+  "permits a fresh manual decision only with explicit pre-dispatch proof (%s)",
+  async (proof) => {
+    const { account, chat, lifecycle, state } = page(id);
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(() => decisionView())
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: "conversation_not_saved",
+            operationState: "proposed",
+            ...(proof ? { dispatchState: "not_dispatched" } : {}),
+          },
+          { status: 503 },
+        ),
+      )
+      .mockImplementationOnce(() => decisionView())
+      .mockResolvedValueOnce(
+        Response.json({ operation: { ...decisionOp, state: "declined" } }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    await lifecycle.restore(id);
+    await chat.choose(approveChoice);
+    expect(state.decided?.current.get(origin)?.has("operation_1:r1")).toBe(
+      true,
+    );
+    await account.accountAction("approve", origin, decisionOp, "read", {
+      maxCents: 500,
+      currency: "USD",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    await account.accountAction("decline", origin, decisionOp);
+    expect(fetcher).toHaveBeenCalledTimes(proof ? 4 : 3);
+  },
+);
+
+it.each([
+  ["chat", "headers"],
+  ["chat", "stream"],
+  ["chat", "json"],
+  ["card", "headers"],
+  ["card", "json"],
+] as const)(
+  "bounds %s %s and reads back without replay",
+  async (path, stage) => {
+    vi.useFakeTimers();
+    const { chat, account, lifecycle, state } = page(id);
+    const canceled = vi.fn();
+    let signal: AbortSignal | undefined;
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(() => decisionView())
+      .mockImplementationOnce((_url, init: RequestInit) => {
+        signal = init.signal ?? undefined;
+        if (stage === "headers") return new Promise(() => {});
+        return new Response(new ReadableStream({ cancel: canceled }), {
+          headers: {
+            "Content-Type":
+              stage === "stream" ? "text/event-stream" : "application/json",
+          },
+        });
+      })
+      .mockImplementationOnce(() =>
+        decisionView({ ...decisionOp, state: "uncertain" }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    await lifecycle.restore(id);
+    const pending =
+      path === "chat"
+        ? chat.choose(approveChoice)
+        : account.accountAction("approve", origin, decisionOp);
+    await vi.advanceTimersByTimeAsync(
+      path === "chat" ? CHAT_POST_TIMEOUT : ACCOUNT_POST_TIMEOUT,
+    );
+    await pending;
+    expect(signal?.aborted).toBe(true);
+    if (stage === "stream") expect(canceled).toHaveBeenCalledOnce();
+    expect(state.companies?.[0]?.operations[0]?.state).toBe("uncertain");
+    expect(state.sending).toBe(false);
+    expect(state.accountBusy).toBe(false);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      `/api/account?conversation=${id}`,
+      path === "chat" ? "/api/chat" : "/api/account",
+      `/api/account?conversation=${id}`,
+    ]);
+  },
+);
+
+it.each(["proposed", "different revision", "unreadable"])(
+  "does not settle an unsaved success without exact authoritative uncertainty (%s)",
+  async (view) => {
+    const { account, lifecycle, state } = page(id);
+    const uncertain = { ...decisionOp, state: "uncertain" };
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(() => decisionView())
+      .mockResolvedValueOnce(
+        Response.json(
+          { code: "conversation_not_saved", operationState: "succeeded" },
+          { status: 503 },
+        ),
+      )
+      .mockImplementationOnce(() =>
+        view === "proposed"
+          ? decisionView()
+          : view === "different revision"
+            ? decisionView({ ...uncertain, revision: "r2" })
+            : new Response("Unavailable", { status: 503 }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    await lifecycle.restore(id);
+    await account.accountAction("approve", origin, decisionOp);
+    // A stale caller cannot substitute an uncertain object for the durable read.
+    await account.accountAction("done", origin, uncertain);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(state.cardError?.text).toMatch(/reported success/);
+  },
+);

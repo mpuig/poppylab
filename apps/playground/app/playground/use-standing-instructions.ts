@@ -33,7 +33,7 @@ export function useStandingInstructions(
     canMutate,
     scope,
   }: ConversationLifecycle,
-  { accountRequest, showOperations, accountAction }: AccountActions,
+  { postAccount, showOperations, accountAction }: AccountActions,
 ) {
   const {
     conversation,
@@ -182,24 +182,20 @@ export function useStandingInstructions(
   ) {
     const work = conversationChange();
     if (!work) return;
-    const { isCurrent, signal } = work;
+    const { isCurrent } = work;
     setAccountBusy(true);
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(
-          origin,
-          {
-            action: "not_applied",
-            id: op.operation_id,
-            revision: op.revision,
-            instruction: instructions[origin],
-            ...(allowance ? { allowance } : {}),
-          },
-          signal,
-        ),
+      const { response, data } = await postAccount(
+        origin,
+        {
+          action: "not_applied",
+          id: op.operation_id,
+          revision: op.revision,
+          instruction: instructions[origin],
+          ...(allowance ? { allowance } : {}),
+        },
+        work,
       );
-      const data = await response.json();
       if (!isCurrent()) return;
       addTrace(data.trace, refOf(origin));
       if (response.ok) showOperations(origin, data.operation);

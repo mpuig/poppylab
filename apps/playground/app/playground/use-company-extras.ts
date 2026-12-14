@@ -21,7 +21,12 @@ import type { PlaygroundStore } from "./use-playground-store";
 export function useCompanyExtras(
   s: PlaygroundStore,
   { conversationChange, takeConversation }: ConversationLifecycle,
-  { accountRequest, adoptAccountResponse, lostAt }: AccountActions,
+  {
+    postAccount,
+    readAccountPost,
+    adoptAccountResponse,
+    lostAt,
+  }: AccountActions,
 ) {
   const {
     ended,
@@ -52,12 +57,11 @@ export function useCompanyExtras(
     setAccountBusy(true);
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, { action: key, enabled }, work.signal),
+      const { response, data } = await postAccount(
+        origin,
+        { action: key, enabled },
+        work,
       );
-      if (!isCurrent()) return;
-      const data = await response.json();
       if (!isCurrent()) return;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
@@ -90,12 +94,7 @@ export function useCompanyExtras(
     work: ReturnType<ConversationLifecycle["conversationWork"]>,
   ) => {
     const { isCurrent } = work;
-    const response = await fetch(
-      "/api/account",
-      accountRequest(origin, { action }, work.signal),
-    );
-    if (!isCurrent()) return;
-    const data = await response.json();
+    const { response, data } = await postAccount(origin, { action }, work);
     if (!isCurrent()) return;
     await adoptAccountResponse(response, work);
     return { response, data };
@@ -218,12 +217,11 @@ export function useCompanyExtras(
     setAccountBusy(true);
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, { action: "fdx_statements" }, work.signal),
+      const { response, data } = await postAccount(
+        origin,
+        { action: "fdx_statements" },
+        work,
       );
-      if (!isCurrent()) return;
-      const data = await response.json();
       if (!isCurrent()) return;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
@@ -262,32 +260,24 @@ export function useCompanyExtras(
     setAccountBusy(true);
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(
-          origin,
-          {
-            action: "fdx_statement",
-            accountId,
-            statementId,
-          },
-          work.signal,
-        ),
+      const { response, data } = await readAccountPost(
+        origin,
+        { action: "fdx_statement", accountId, statementId },
+        work,
+        async (response) =>
+          response.ok &&
+          response.headers.get("content-type") === "application/pdf"
+            ? { file: await response.blob() }
+            : { error: await response.json().catch(() => ({})) },
       );
       if (!isCurrent()) return;
-      if (
-        !response.ok ||
-        response.headers.get("content-type") !== "application/pdf"
-      ) {
-        const data = await response.json().catch(() => ({}));
-        if (!isCurrent()) return;
+      if (!data.file) {
         await adoptAccountResponse(response, work);
         if (!isCurrent()) return;
-        addTrace(data.trace, refOf(origin));
-        throw new Error(data.error);
+        addTrace(data.error.trace, refOf(origin));
+        throw new Error(data.error.error);
       }
-      const file = await response.blob();
-      if (!isCurrent()) return;
+      const file = data.file;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
       const name =
