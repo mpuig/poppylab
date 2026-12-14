@@ -94,7 +94,13 @@ export type TurnEvent =
       spoken: string;
     }
   | { type: "turn"; result: TurnResult }
-  | { type: "error"; status: number; code?: string; error: string };
+  | {
+      type: "error";
+      status: number;
+      code?: string;
+      error: string;
+      operationState?: ProposalState;
+    };
 
 export type PendingItem = {
   conversation: string;

@@ -1034,3 +1034,78 @@ it("does not let a standing instruction reapprove a revision found during recove
   expect(fetcher).toHaveBeenCalledTimes(4);
   expect(state.companies?.[0]?.operations).toEqual([confirmed]);
 });
+
+it("waits out a pre-dispatch limit without replaying the decision", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { account, lifecycle, state } = page(id);
+  const declined = { ...decisionOp, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(() => decisionView())
+    .mockResolvedValueOnce(
+      Response.json(
+        { code: "account_rate_limited", error: "Wait and try again." },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json({ operation: declined }));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id);
+  await account.accountAction("approve", origin, decisionOp);
+  await account.accountAction("decline", origin, decisionOp);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(Date.now() + 60_000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await account.accountAction("decline", origin, decisionOp);
+  expect(state.companies?.[0]?.operations).toEqual([declined]);
+});
+
+it("recovers a durable uncertain approval despite an unsaved refusal hint", async () => {
+  const { account, lifecycle, state } = page(id);
+  const uncertain = { ...decisionOp, state: "uncertain" };
+  const settled = {
+    ...decisionOp,
+    state: "expired",
+    userSaid: { outcome: "not_done", at: 123 },
+  };
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(() => decisionView())
+    .mockResolvedValueOnce(
+      Response.json(
+        { operationState: "refused", code: "conversation_not_saved" },
+        { status: 503 },
+      ),
+    )
+    .mockImplementationOnce(() => decisionView(uncertain))
+    .mockResolvedValueOnce(Response.json({ operation: settled }));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id);
+  await account.accountAction("approve", origin, decisionOp);
+  await account.accountAction("approve", origin, decisionOp);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await account.accountAction("not_done", origin, uncertain);
+  expect(state.companies?.[0]?.operations).toEqual([settled]);
+});
+
+it("leaves a retried agent refusal to a manual decision without fencing it", async () => {
+  const { account, lifecycle, state } = page(id);
+  const uncertain = { ...decisionOp, state: "uncertain" };
+  const declined = { ...decisionOp, state: "declined" };
+  const fetcher = vi
+    .fn()
+    .mockImplementationOnce(() => decisionView(uncertain))
+    .mockResolvedValueOnce(
+      Response.json({ code: "agent_approval_declined", operation: decisionOp }),
+    )
+    .mockResolvedValueOnce(Response.json({ operation: declined }));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id);
+  await account.accountAction("retry", origin, uncertain);
+  expect(state.companies?.[0]?.operations).toEqual([decisionOp]);
+  expect(state.cardError).toBeUndefined();
+  expect(state.decided?.current.get(origin)?.has("operation_1:r1")).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await account.accountAction("decline", origin, decisionOp);
+  expect(state.companies?.[0]?.operations).toEqual([declined]);
+});

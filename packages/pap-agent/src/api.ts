@@ -763,7 +763,13 @@ export async function decideProposal(
     /** With `settle` only: whether the User found the change done. */
     outcome?: "done" | "not_done" | undefined;
   },
-): Promise<Result<{ proposal: Proposal; state: ConversationState }>> {
+): Promise<
+  Result<{
+    proposal: Proposal;
+    state: ConversationState;
+    code?: "agent_approval_declined";
+  }>
+> {
   if (!DECISIONS.includes(input.decision))
     return refused(
       400,
@@ -802,7 +808,18 @@ export async function decideProposal(
   );
   // Another request may have revoked disclosure after the decision saved.
   // The completed handler's old card is not authority to disclose it.
-  if (proposal) return { ok: true, value: { proposal, state } };
+  if (proposal)
+    return {
+      ok: true,
+      value: {
+        proposal,
+        state,
+        ...(done.value.code === "agent_approval_declined" &&
+        proposal.state === "proposed"
+          ? { code: "agent_approval_declined" }
+          : {}),
+      },
+    };
   // A privacy reset or retention may take back the card after the decision
   // was saved. Acknowledge only its status, with no receipt-bearing words.
   const company = [...state.companies, ...state.removed].find(

@@ -29,7 +29,10 @@ import type { ChatReply } from "./playground-state";
 import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
 
-type DecisionHold = { state: OperationState | undefined; retryAt?: number };
+type DecisionHold = {
+  unconfirmed?: { state: OperationState | undefined; retryAt: number };
+  cooldown?: { until: number; message: string };
+};
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -289,6 +292,12 @@ export function useAccountActions(
     const deciding = recovery || action === "approve" || action === "decline";
     if (deciding && byInstruction && operationHolds?.size) return;
     const hold = op && operationHolds?.get(op.revision);
+    if (deciding && hold?.cooldown && hold.cooldown.until > Date.now()) {
+      if (card && displayed)
+        setCardError({ key: card, text: hold.cooldown.message });
+      return;
+    }
+    const unconfirmed = hold?.unconfirmed;
     const unconfirmedText = (state: OperationState | undefined) =>
       pageSay(
         language,
@@ -298,13 +307,13 @@ export function useAccountActions(
       );
     if (
       deciding &&
-      hold &&
+      unconfirmed &&
       (!recovery ||
-        (hold.state !== undefined && hold.state !== "uncertain") ||
-        (action === "retry" && (hold.retryAt ?? 0) > Date.now()))
+        unconfirmed.state === "succeeded" ||
+        (action === "retry" && (unconfirmed.retryAt ?? 0) > Date.now()))
     ) {
       if (card && displayed)
-        setCardError({ key: card, text: unconfirmedText(hold.state) });
+        setCardError({ key: card, text: unconfirmedText(unconfirmed.state) });
       return;
     }
     if (deciding && displayed?.state !== (recovery ? "uncertain" : "proposed"))
@@ -343,21 +352,21 @@ export function useAccountActions(
     let readBack = deciding;
     let operationState: OperationState | undefined;
     let retryAt: number | undefined;
-    async function reconcile() {
-      if (!op || !operationKey || !revisionKey) return;
+    function holdDecision(update: DecisionHold) {
+      if (!op || !operationKey) return;
       let holds = decisionHolds.current.get(scope);
       if (!holds) decisionHolds.current.set(scope, (holds = new Map()));
       let revisions = holds.get(operationKey);
       if (!revisions) holds.set(operationKey, (revisions = new Map()));
-      revisions.set(op.revision, {
-        state: operationState,
-        ...(retryAt === undefined ? {} : { retryAt }),
-      });
+      revisions.set(op.revision, { ...revisions.get(op.revision), ...update });
+      preventAutomaticDecision();
+    }
+    function preventAutomaticDecision() {
+      if (!revisionKey) return;
       // This set is also consulted by the standing-instruction effect.
       let automatic = decided.current.get(origin);
       if (!automatic) decided.current.set(origin, (automatic = new Set()));
       automatic.add(revisionKey);
-      if (scope.id) await restore(scope.id);
     }
     try {
       const response = await fetch(
@@ -380,10 +389,12 @@ export function useAccountActions(
       if (!isCurrent()) return;
       if (response.status === 429) {
         const retryAfter = response.headers.get("Retry-After")?.trim();
-        if (retryAfter)
-          retryAt = /^\d+$/.test(retryAfter)
+        if (retryAfter) {
+          const deadline = /^\d+$/.test(retryAfter)
             ? Date.now() + Number(retryAfter) * 1000
             : Date.parse(retryAfter);
+          if (Number.isSafeInteger(deadline)) retryAt = deadline;
+        }
       }
       const data: unknown = await response.json().catch(() => undefined);
       if (!isCurrent()) return;
@@ -400,6 +411,21 @@ export function useAccountActions(
         !response.ok && isOperationState(data.operationState)
           ? data.operationState
           : undefined;
+      if (
+        deciding &&
+        response.status === 429 &&
+        data.code === "account_rate_limited" &&
+        operationState === undefined &&
+        retryAt !== undefined
+      ) {
+        // This request never dispatched. Do not replace any earlier uncertainty.
+        const error =
+          typeof data.error === "string" ? new Error(data.error) : invalid();
+        holdDecision({ cooldown: { until: retryAt, message: error.message } });
+        answer = { status: response.status };
+        readBack = false;
+        throw error;
+      }
       const answeredOperation = operation(data.operation)
         ? data.operation
         : undefined;
@@ -429,6 +455,10 @@ export function useAccountActions(
             )))
       )
         throw invalid();
+      const manualDecision =
+        (action === "retry" || (action === "approve" && byInstruction)) &&
+        data.code === "agent_approval_declined" &&
+        answeredOperation?.state === "proposed";
       if (response.ok) {
         if (
           action === "signin" &&
@@ -455,11 +485,7 @@ export function useAccountActions(
             ((action === "approve" || action === "retry") &&
               answeredOperation.state !== "succeeded" &&
               answeredOperation.state !== "refused" &&
-              !(
-                byInstruction &&
-                data.code === "agent_approval_declined" &&
-                answeredOperation.state === "proposed"
-              )))
+              !manualDecision))
         )
           throw invalid();
       } else if (
@@ -508,6 +534,7 @@ export function useAccountActions(
           : invalid();
       }
       if (op) operationHolds?.delete(op.revision);
+      if (manualDecision) preventAutomaticDecision();
       takeLanguage(data.language);
       if (action === "signin" && signInUrl(data.url)) {
         const url = data.url;
@@ -575,7 +602,15 @@ export function useAccountActions(
     } catch (caught) {
       if (!isCurrent()) return;
       closePending();
-      if (readBack) await reconcile();
+      if (readBack) {
+        holdDecision({
+          unconfirmed: {
+            state: operationState,
+            retryAt: Math.max(unconfirmed?.retryAt ?? 0, retryAt ?? 0),
+          },
+        });
+        if (scope.id) await restore(scope.id);
+      }
       if (!isCurrent()) return;
       const text = readBack
         ? unconfirmedText(operationState)

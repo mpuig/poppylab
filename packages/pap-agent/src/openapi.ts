@@ -781,6 +781,12 @@ function buildSchemas(): Record<string, Schema> {
           "Updated proposal after applying the decision.",
         ),
         state: ref("ConversationState", "Full updated conversation state."),
+        code: {
+          type: "string",
+          enum: ["agent_approval_declined"],
+          description:
+            "The Company declined the retried agent approval without performing it; the proposal is pending for a manual decision.",
+        },
       },
       ["proposal", "state"],
       "Outcome of approving or declining a proposal.",
@@ -1455,7 +1461,7 @@ export function openApiDocument() {
           responses: {
             "200": {
               description:
-                "Decision recorded. A retry performed is `succeeded`; a settle is `succeeded` (`done`) or `expired` (`not_done`), with `userSaid`.",
+                "Decision recorded. A retry performed is `succeeded`; `agent_approval_declined` leaves the proposal `proposed` for manual decision. A settle is `succeeded` (`done`) or `expired` (`not_done`), with `userSaid`.",
               ...json(ref("Decision")),
             },
             ...errors,
@@ -1477,7 +1483,7 @@ export function openApiDocument() {
             "429": {
               ...accountErrors["429"],
               description:
-                "Rate limited. If `operationState` is `uncertain`, the approval may already have been performed. Wait for `Retry-After`, then retry the same approval or settle it.",
+                "With `account_rate_limited`, this request was refused before dispatch; wait for `Retry-After` before taking another action, without replaying automatically. Otherwise the Company may already have performed the approval: wait for `Retry-After` before retrying the same approval, or settle after verifying the outcome.",
             },
             "503": {
               description:
