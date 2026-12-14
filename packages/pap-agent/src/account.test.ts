@@ -332,6 +332,198 @@ describe("accountAction persistence failure handling", () => {
     expect(await recentAgentApprovals(visitor, COMPANY)).toHaveLength(1);
   });
 
+  it("retains the standing allowance when storage commits the checkpoint but loses its acknowledgement", async () => {
+    const { store, visitor, key, connection, action, read } =
+      await approvalRun();
+    await setStandingInstruction(visitor, connection, {
+      maxCents: 1500,
+      currency: "USD",
+    });
+    const put = store.put;
+    store.put = async (...args) => {
+      const written = await put(...args);
+      if (
+        written &&
+        args[1] === key &&
+        (args[2] as Run).connections[0]?.operations?.op_1?.state === "uncertain"
+      ) {
+        store.put = put;
+        throw new Error("Checkpoint acknowledgement lost");
+      }
+      return written;
+    };
+    expect(await action("approve", { instruction: true })).toMatchObject({
+      status: 503,
+      body: { code: "conversation_not_saved" },
+    });
+    expect(runtimeMocks.sendApproval).not.toHaveBeenCalled();
+    const checkpoint = await read();
+    expect(checkpoint).toMatchObject({
+      state: "uncertain",
+      approval: { approver: "agent" },
+    });
+    const allowance = await recentAgentApprovals(visitor, COMPANY);
+    expect(allowance).toHaveLength(1);
+    runtimeMocks.sendApproval.mockResolvedValueOnce({
+      summary: "Order placed",
+    });
+    expect((await action("retry")).status).toBe(200);
+    expect(runtimeMocks.sendApproval.mock.calls[0]?.[1]).toMatchObject({
+      approval: checkpoint.approval,
+      request: checkpoint.request,
+    });
+    expect(await recentAgentApprovals(visitor, COMPANY)).toEqual(allowance);
+  });
+
+  it.each(["saved", "failed", "merged"] as const)(
+    "returns a direct conversation refusal's standing allowance only if its checkpoint is durably replaced (%s)",
+    async (save) => {
+      const { store, visitor, id, connection, action, read, failNextWrite } =
+        await approvalRun();
+      await setStandingInstruction(visitor, connection, {
+        maxCents: 1500,
+        currency: "USD",
+      });
+      const held = await acquireRun(visitor, id);
+      if (!held || held === "busy") throw new Error("Expected the run lock");
+      held.run.connections[0]!.operations!.op_1!.request = {
+        conversation: { endpoint: `${COMPANY}/conversations`, id: "thread" },
+      };
+      expect(await releaseRun(visitor, held)).toBe(true);
+      runtimeMocks.sendApproval.mockImplementationOnce(async () => {
+        if (save === "failed") failNextWrite();
+        if (save === "merged") {
+          const key = `run:${id}`;
+          const put = store.put;
+          store.put = async (...args) => {
+            if (args[1] === key) {
+              store.put = put;
+              const current = (await store.get(visitor, key))!;
+              const run = current.value as Run;
+              // A concurrent reconciliation updates the uncertain operation
+              // without taking the lease, making the final save's CAS lose.
+              run.connections[0]!.operations!.op_1!.result = {
+                summary: "Concurrent reconciliation still has no result",
+              };
+              expect(await put(visitor, key, run, current.version)).toBe(true);
+            }
+            return put(...args);
+          };
+        }
+        throw new ProtocolError(409, "direct_conversation_open");
+      });
+      expect(await action("approve", { instruction: true })).toMatchObject({
+        status: save === "failed" ? 503 : 409,
+        body: {
+          code:
+            save === "failed"
+              ? "conversation_not_saved"
+              : "direct_conversation_open",
+        },
+      });
+      const durable = await read();
+      const allowance = await recentAgentApprovals(visitor, COMPANY);
+      if (save === "saved") {
+        expect(durable).toMatchObject({
+          state: "proposed",
+          notPerformed: "refused",
+        });
+        expect(allowance).toHaveLength(0);
+        expect((await action("retry")).status).toBe(409);
+        expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+      } else {
+        expect(durable).toMatchObject({
+          state: "uncertain",
+          approval: { approver: "agent" },
+        });
+        expect(allowance).toHaveLength(1);
+        runtimeMocks.sendApproval.mockResolvedValueOnce({
+          summary: "Order placed",
+        });
+        expect((await action("retry")).status).toBe(200);
+        expect(runtimeMocks.sendApproval.mock.calls[1]?.[1]).toMatchObject({
+          approval: durable.approval,
+          request: durable.request,
+        });
+        expect(await recentAgentApprovals(visitor, COMPANY)).toEqual(allowance);
+      }
+    },
+  );
+
+  it.each(["before write", "after write"] as const)(
+    "does not dispatch a first standing approval whose terms expire during checkpointing (%s)",
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const deadline = Date.parse(proposal().expires_at);
+      vi.setSystemTime(deadline - 1000);
+      const { store, visitor, key, connection, action, read } =
+        await approvalRun();
+      await setStandingInstruction(visitor, connection, {
+        maxCents: 1500,
+        currency: "USD",
+      });
+      const put = store.put;
+      const get = store.get;
+      let reserved = false;
+      let checkpointWrites = 0;
+      store.put = async (...args) => {
+        const written = await put(...args);
+        if (written && args[1].startsWith("agent-approvals:")) reserved = true;
+        if (
+          written &&
+          args[1] === key &&
+          (args[2] as Run).connections[0]?.operations?.op_1?.state ===
+            "uncertain"
+        ) {
+          checkpointWrites++;
+          if (phase === "after write") vi.setSystemTime(deadline);
+        }
+        return written;
+      };
+      store.get = async (...args) => {
+        const entry = await get(...args);
+        if (phase === "before write" && reserved && args[1] === key)
+          vi.setSystemTime(deadline);
+        return entry;
+      };
+      expect(await action("approve", { instruction: true })).toMatchObject({
+        status: 410,
+        body: { code: "proposal_expired", operation: { state: "expired" } },
+      });
+      expect(runtimeMocks.sendApproval).not.toHaveBeenCalled();
+      expect(checkpointWrites).toBe(phase === "before write" ? 0 : 1);
+      expect(await read()).toMatchObject({ state: "expired" });
+      expect((await read()).approval).toBeUndefined();
+      expect(await recentAgentApprovals(visitor, COMPANY)).toHaveLength(0);
+    },
+  );
+
+  it("still retries an exact standing approval after its terms expire", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const deadline = Date.parse(proposal().expires_at);
+    vi.setSystemTime(deadline - 1000);
+    const { visitor, connection, action, read } = await approvalRun();
+    await setStandingInstruction(visitor, connection, {
+      maxCents: 1500,
+      currency: "USD",
+    });
+    runtimeMocks.sendApproval.mockRejectedValueOnce(new Error("Response lost"));
+    expect((await action("approve", { instruction: true })).status).toBe(502);
+    const checkpoint = await read();
+    const allowance = await recentAgentApprovals(visitor, COMPANY);
+    expect(allowance).toHaveLength(1);
+    vi.setSystemTime(deadline);
+    runtimeMocks.sendApproval.mockResolvedValueOnce({
+      summary: "Order placed",
+    });
+    expect((await action("retry")).status).toBe(200);
+    expect(runtimeMocks.sendApproval.mock.calls[1]?.[1]).toMatchObject({
+      approval: checkpoint.approval,
+      request: checkpoint.request,
+    });
+    expect(await recentAgentApprovals(visitor, COMPANY)).toEqual(allowance);
+  });
+
   it("preserves Retry-After and only the uncertain state over API v1", async () => {
     const { read, action, decision } = await approvalRun();
     const retryAfter = () =>

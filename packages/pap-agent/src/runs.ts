@@ -115,7 +115,16 @@ const RUN_MS = 1800000,
   KEEP_MS = 7 * 86400000,
   MAX_CONVERSATIONS = 20;
 type StoredRun = { id: string; run: Run; version: number };
-export type Held = StoredRun & { lockId: string; baseline: Run };
+export type Held = StoredRun & {
+  lockId: string;
+  baseline: Run;
+  approvalRefund?: {
+    checkpointVersion: number;
+    origin: string;
+    operationId: string;
+    release: () => Promise<void>;
+  };
+};
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
 const locked = (run: Run, now = Date.now()) =>
@@ -542,8 +551,21 @@ export async function releaseRun(visitor: string, held: Held) {
         break;
       }
       if (!owns && merge?.kind === "unchanged") return false;
-      if (await b.put(visitor, key, merge?.run ?? run, current.version))
-        return owns && epoch === (await demoEpoch(b, visitor));
+      if (await b.put(visitor, key, merge?.run ?? run, current.version)) {
+        if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
+        const refund = held.approvalRefund;
+        // Only an unmerged save replacing this exact checkpoint can return
+        // its place. A reconciliation can preserve the uncertain approval
+        // instead of the held refusal, even when the save succeeds.
+        if (!merge && refund && current.version === refund.checkpointVersion) {
+          const connection = connectionAt(run, refund.origin);
+          const op =
+            connection && storedOperation(connection, refund.operationId);
+          if (!needsReconciliation(op))
+            await refund.release().catch(() => undefined);
+        }
+        return true;
+      }
     } catch (error) {
       if (ownsLock) {
         const failure =
@@ -567,8 +589,9 @@ export async function checkpointApproval(
   held: Held,
   connection: Connection,
   evidence: Operation<"uncertain">,
-  onStored: () => void,
-) {
+  beforeWrite: () => boolean,
+  onPossibleWrite: (possible: boolean) => void,
+): Promise<number | undefined> {
   const b = backend();
   const key = `run:${held.id}`;
   try {
@@ -592,8 +615,14 @@ export async function checkpointApproval(
       if (bytesOf(stored) > RUN_LIMITS.bytes)
         throw new RunNotSaved("too_large");
       if (!locked(stored)) throw new RunNotSaved("conflict");
-      if (!(await b.put(visitor, key, stored, current.version))) continue;
-      onStored();
+      if (!beforeWrite()) return;
+      // A thrown write can have committed. Only a negative CAS result
+      // proves that this attempt did not persist any retry evidence.
+      onPossibleWrite(true);
+      if (!(await b.put(visitor, key, stored, current.version))) {
+        onPossibleWrite(false);
+        continue;
+      }
       const savedEntry = await b.get(visitor, key);
       const saved = readRun(savedEntry?.value);
       const origin = originOf(connection);
@@ -627,7 +656,7 @@ export async function checkpointApproval(
         persisted,
         operationAccounts(savedAt, evidence.operation_id),
       );
-      return;
+      return current.version + 1;
     }
     throw new RunNotSaved("conflict");
   } catch (error) {
