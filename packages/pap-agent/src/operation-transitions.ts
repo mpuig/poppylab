@@ -99,6 +99,7 @@ export function transitionOperation(
       break;
     case "superseded":
       finish("superseded", event.summary);
+      if (op.approval) op.settledApprovalReference = op.approval.reference;
       delete op.approval;
       break;
     case "declined":
@@ -128,6 +129,7 @@ export function transitionOperation(
         performed(op.approval?.approver ?? "user", event.summary);
       else {
         finish("expired", event.summary);
+        if (op.approval) op.settledApprovalReference = op.approval.reference;
         delete op.approval;
       }
       break;

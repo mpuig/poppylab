@@ -81,6 +81,8 @@ export type Operation<State extends OperationState = OperationState> = {
    * when they said it; never inferred, and never the Company's.
    */
   userSaid?: { outcome: "done" | "not_done"; at: number };
+  /** Identifies a settled send without keeping an approval that could be retried. */
+  settledApprovalReference?: string;
   /**
    * The Company's own names for its terms' fields, from its description
    * of the endpoint that answered with the operation (`term-labels.ts`).
@@ -150,6 +152,8 @@ export type Connection = {
   incarnation?: string;
   /** Digests only: a completed action must not reopen after its card is discarded. */
   retiredActions?: string[];
+  /** Digests of explicitly closed (operation ID, revision) pairs, scoped to this connection. */
+  closedRevisions?: string[];
   /** The Company's address, as it was connected. Its origin names it. */
   url: string;
   /**
@@ -332,6 +336,14 @@ export type SessionSummary = {
    */
   held: Record<string, string | undefined>;
 };
+export type DisplacedApproval = {
+  origin: string;
+  operation_id: string;
+  revision: string;
+  reference?: string;
+  approved_at?: number;
+};
+
 /**
  * A Company the conversation was connected to and no longer is. Its name
  * stays for what the page still shows from it, and so does an approval
@@ -372,6 +384,8 @@ export type Run = {
   connections: Connection[];
   /** The Companies that were removed from the conversation. */
   former?: FormerConnection[];
+  /** Server-only evidence of unresolved sends that lost their actionable slot in a merge. */
+  displacedApprovals?: DisplacedApproval[];
   /**
    * The model's turns, the newest of the conversation: within a budget of
    * tokens, with the earlier ones in `summary` (`session-memory.ts`).

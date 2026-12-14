@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { originOf } from "./connections";
-import { loseOperationContext, needsReconciliation } from "./operation-policy";
+import {
+  closesRevision,
+  loseOperationContext,
+  needsReconciliation,
+} from "./operation-policy";
 import { changesNothing } from "./operation-presentation";
 import type { Connection, Operation, OperationState } from "./run-types";
 import {
@@ -22,7 +26,11 @@ export class UnchangedProposal extends Error {
 
 type Operations = Pick<
   Connection,
-  "operations" | "operationAccounts" | "companyAccount" | "retiredActions"
+  | "operations"
+  | "operationAccounts"
+  | "companyAccount"
+  | "retiredActions"
+  | "closedRevisions"
 >;
 
 // Never rotate away replay protection. At capacity stop accepting new actions
@@ -48,6 +56,54 @@ export function retireAction(connection: Operations, op: Operation) {
   const key = fingerprint(op.operation_id);
   if (retired.length < MAX_RETIRED && !retired.includes(key)) retired.push(key);
 }
+
+// Keep closed revisions for the connection's lifetime: a replay can arrive
+// after its card was evicted. At capacity accept no more proposals, but keep
+// reading and reconciling approvals already sent.
+export const MAX_CLOSED_REVISIONS = 256;
+const revisionFingerprint = (id: string, revision: string) =>
+  fingerprint(JSON.stringify([id, revision]));
+
+export class ClosedRevisionReplay extends Error {
+  constructor() {
+    super("Operation revision is not open for approval on this connection");
+    this.name = "ClosedRevisionReplay";
+  }
+}
+
+function rememberClosedRevisions(
+  connection: Operations,
+  digests: readonly string[] = [],
+) {
+  const closed = new Set(connection.closedRevisions);
+  for (const digest of digests) {
+    if (closed.size >= MAX_CLOSED_REVISIONS) break;
+    closed.add(digest);
+  }
+  for (const op of Object.values(connection.operations ?? {})) {
+    if (closed.size >= MAX_CLOSED_REVISIONS) break;
+    if (closesRevision(op))
+      closed.add(revisionFingerprint(op.operation_id, op.revision));
+  }
+  if (closed.size) connection.closedRevisions = [...closed];
+}
+
+export function mergeClosedRevisions(
+  current: Operations,
+  incoming: Operations,
+) {
+  const recorded = { ...incoming };
+  rememberClosedRevisions(recorded);
+  rememberClosedRevisions(current, recorded.closedRevisions);
+}
+
+const revisionUnavailable = (
+  connection: Operations,
+  id: string,
+  revision: string,
+) =>
+  (connection.closedRevisions?.length ?? 0) >= MAX_CLOSED_REVISIONS ||
+  connection.closedRevisions?.includes(revisionFingerprint(id, revision));
 
 type OfferContext = {
   answers?: Operation;
@@ -90,6 +146,8 @@ export function recordOperation(
     throw new Error("Operation no longer available on this connection");
   validateRevision(clean, previous);
   if (hasState(previous, "succeeded")) return previous;
+  if (previous?.revision === clean.revision && closesRevision(previous))
+    return previous;
   // §7: an answer to a retry with different terms does not resolve it.
   const answeringUncertain = needsReconciliation(answers);
   if (
@@ -99,6 +157,10 @@ export function recordOperation(
   )
     return answers;
   if (needsReconciliation(previous) && answers !== previous) return previous;
+
+  rememberClosedRevisions(connection);
+  if (revisionUnavailable(connection, clean.operation_id, clean.revision))
+    throw new ClosedRevisionReplay();
 
   const now = Date.now();
   if (Date.parse(clean.expires_at) <= now)
@@ -179,7 +241,14 @@ export function recordOperation(
 
 /** Evict ordinary records first; only already-sent approvals may overflow. */
 export function normalizeOperations(connection: Operations, added?: Operation) {
+  rememberClosedRevisions(connection);
   const operations = connection.operations ?? {};
+  for (const [id, op] of Object.entries(operations))
+    if (
+      op.state === "proposed" &&
+      revisionUnavailable(connection, id, op.revision)
+    )
+      delete operations[id];
   const entries = Object.values(operations);
   const over = entries.length - MAX_OPERATIONS;
   if (over > 0) {
@@ -282,6 +351,7 @@ export function noteOperationAccounts(
  * (Operations v3 §7).
  */
 export function keepUncertainOperations(connection: Operations) {
+  rememberClosedRevisions(connection);
   for (const op of Object.values(connection.operations ?? {}))
     retireAction(connection, op);
   connection.operations = Object.fromEntries(

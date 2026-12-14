@@ -13,12 +13,14 @@ import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
 import {
   accountWordsWithheld,
+  ClosedRevisionReplay,
   recordOperation,
   UnchangedProposal,
 } from "./operation-store";
 import { outcomeAllowed } from "./operation-disclosure";
 import {
   approvalRequired,
+  inactiveReplay,
   outcomeUnknown,
   succeededReplay,
   unchangedResult,
@@ -154,6 +156,10 @@ export async function openApiConnect(
             { labels: termLabelsAt(labelRoutes, target, method) },
           );
         } catch (refused) {
+          if (refused instanceof ClosedRevisionReplay) {
+            trace.push("Operation not reopened · nothing new proposed");
+            return inactiveReplay();
+          }
           // Terms whose before is their after: no card, and the model is
           // told why, so it doesn't ask for the same again.
           if (!(refused instanceof UnchangedProposal)) throw refused;
@@ -170,6 +176,10 @@ export async function openApiConnect(
         if (op.state === "succeeded") {
           trace.push("Operation already completed · nothing new proposed");
           return succeededReplay(op);
+        }
+        if (op.state !== "proposed") {
+          trace.push("Operation not reopened · nothing new proposed");
+          return inactiveReplay();
         }
         trace.push("Approval required · nothing performed");
         return approvalRequired(

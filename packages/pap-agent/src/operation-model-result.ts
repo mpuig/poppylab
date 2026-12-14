@@ -44,6 +44,11 @@ export const succeededReplay = (op: Operation<"succeeded">) => ({
     : "The Company already performed this operation. Nothing new was proposed or approved. Don't ask for the change again.",
 });
 
+export const inactiveReplay = () => ({
+  status: "not_reopened",
+  note: "Nothing new was proposed or performed. These terms are not open for approval; do not ask for approval or repeat the request.",
+});
+
 export const approvalRequired = (
   op: Operation<"proposed">,
   includeTerms = true,
