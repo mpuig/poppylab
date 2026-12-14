@@ -1,3 +1,4 @@
+import { waitingRequest } from "./task-memory";
 import { createHash } from "node:crypto";
 import { createIdentity, randomId } from "@poppy-lab/pap-client";
 import { BROWSER_SIGN_IN, companyProfile } from "@poppy-lab/pap-core";
@@ -106,9 +107,10 @@ export async function signIn({
     scopes = consentScopes(profile, body.access, extensionsOn(candidate));
     // The exact permissions a waiting request needs, as the Company named
     // them (`account-needs.ts`), when this is the consent asked for them.
-    const named = connection.resume?.scopes ?? [];
+    const waiting = waitingRequest(run, connection);
+    const named = waiting?.scopes ?? [];
     const asked = body.access === "write" ? "write" : "read";
-    if (connection.resume?.access === asked && named.length)
+    if (waiting?.access === asked && named.length)
       scopes = [
         ...new Set([
           ...scopes.split(" "),

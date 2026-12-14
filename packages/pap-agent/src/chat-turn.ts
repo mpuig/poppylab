@@ -18,6 +18,7 @@ import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
+import { rememberedTasks } from "./task-memory";
 import { readContinuingTopic } from "./task-routing-context";
 import {
   offerChoices,
@@ -329,7 +330,7 @@ export function recordCompanyTurn(
   const continuingTopic =
     turn.written === turn.asked && turn.typed === undefined
       ? readContinuingTopic(
-          turn.conversation,
+          rememberedTasks(turn.conversation).active,
           (shown.turn ?? [connection]).map(originOf),
           turn.asked,
           turn.reading,

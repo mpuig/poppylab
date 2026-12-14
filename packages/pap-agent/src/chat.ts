@@ -1,3 +1,4 @@
+import { dropWaitingRequest } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { askModel } from "@poppy-lab/llm-adapters/server";
 import { consentFor, forgetNeed, needOfError } from "./account-needs";
@@ -579,7 +580,7 @@ async function reply(
     // takes the place of one that waited for a sign-in, and this one is
     // kept if it stops for one too.
     const begin = (at: Connection) => {
-      delete at.resume;
+      dropWaitingRequest(run, at);
       forgetNeed(at);
       // What "try again" asks again, should the turn fail. A User's words
       // to a Company in a Direct Conversation are theirs to send again.

@@ -16,9 +16,11 @@ import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
+import { accountsIn } from "./history-provenance";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { consentKind } from "./pending";
+import { modelTurns } from "./session-memory";
 import { spokenText } from "./spoken";
 import type { Connection, Run } from "./runtime";
 import {
@@ -27,6 +29,13 @@ import {
   replaceGoOn,
   type ReadKind,
 } from "./transcript";
+import {
+  continueLoginTask,
+  RESUME_MS,
+  keepWaitingRequest,
+  dropWaitingRequest,
+  waitingRequest,
+} from "./task-memory";
 import type { Reply } from "./web";
 
 /**
@@ -60,7 +69,7 @@ export type Asking =
   | { correction: { approve: ProposalRef; rest?: string } }
   | { signin: { company: string; access: "read" | "write" } }
   | { signout: string[] }
-  | { resume: string }
+  | { resume: string; taskId?: string; waitingSince?: number }
   | { invitation: string }
   | { retry: { asked: string; company?: string } }
   | { connect: { company: string; name: string; asked: string } }
@@ -78,8 +87,7 @@ export type Question = {
   proposals?: ProposalRef[];
 };
 
-/** How long a request waits for its sign-in: the conversation's own time. */
-export const RESUME_MS = 30 * 60000;
+export { RESUME_MS } from "./task-memory";
 
 /** The User's words, quoted in a sentence of the agent's. */
 export const quoted = (request: string) => {
@@ -112,15 +120,20 @@ export function keepRequest(
     kind === "request" ? asked : asked && earlierRequest(run)
   )?.trim();
   if (!request) return undefined;
-  connection.resume = {
-    asked: request.slice(0, 2000),
-    access: consent.access,
-    at: Date.now(),
-    // Each once and at most 16, as a sign-in's answer can carry them.
-    ...(consent.scopes ? { scopes: boundedScopes(consent.scopes) } : {}),
-    ...(read ? { read: true as const } : {}),
-  };
-  return request;
+  const kept = keepWaitingRequest(
+    run,
+    connection,
+    {
+      asked: request.slice(0, 2000),
+      access: consent.access,
+      at: Date.now(),
+      // Each once and at most 16, as a sign-in's answer can carry them.
+      ...(consent.scopes ? { scopes: boundedScopes(consent.scopes) } : {}),
+      ...(read ? { read: true as const } : {}),
+    },
+    accountsIn(run, connection, modelTurns(run)),
+  );
+  return kept ? request : undefined;
 }
 
 /**
@@ -216,8 +229,12 @@ export const askedScopes = (
 export const signInAnswer = (
   connection: Connection,
   access: "read" | "write",
+  run?: Run,
 ) => {
-  const scopes = askedScopes(connection, access);
+  const scopes =
+    !run || waitingRequest(run, connection)
+      ? askedScopes(connection, access)
+      : undefined;
   return {
     signin: {
       company: originOf(connection),
@@ -274,8 +291,25 @@ export function signInQuestion(
   return {
     text,
     spoken,
-    choices: [choice(run, signInAnswer(connection, access), catalog)],
+    choices: [choice(run, signInAnswer(connection, access, run), catalog)],
   };
+}
+
+function canResume(
+  connection: Connection,
+  resume: NonNullable<Connection["resume"]>,
+) {
+  const profile = connection.company
+    ? companyProfile(connection.company)
+    : undefined;
+  const granted = (connection.scopes ?? "").split(" ");
+  return (
+    !!connection.accountToken &&
+    !connection.accountUnavailable &&
+    (resume.access !== "write" ||
+      canChange(profile, connection.scopes ?? "")) &&
+    !resume.scopes?.some((scope) => !granted.includes(scope))
+  );
 }
 
 /**
@@ -288,21 +322,10 @@ export function askToResume(
   connection: Connection,
   now = Date.now(),
 ) {
-  const resume = connection.resume;
+  const resume = waitingRequest(run, connection, now);
   if (!resume) return undefined;
-  const profile = connection.company
-    ? companyProfile(connection.company)
-    : undefined;
-  const granted = (connection.scopes ?? "").split(" ");
-  if (
-    resume.at + RESUME_MS < now ||
-    !connection.accountToken ||
-    (resume.access === "write" &&
-      !canChange(profile, connection.scopes ?? "")) ||
-    // The exact permissions it waited for, every one.
-    resume.scopes?.some((s) => !granted.includes(s))
-  ) {
-    delete connection.resume;
+  if (!canResume(connection, resume)) {
+    dropWaitingRequest(run, connection);
     return undefined;
   }
   const name = companyName(connection);
@@ -325,7 +348,12 @@ export function askToResume(
       { label: say(language, "resumeButton"), answer: { resume: origin } },
     ],
   };
-  run.asking = { resume: origin };
+  run.asking = {
+    resume: origin,
+    ...(resume.taskId
+      ? { taskId: resume.taskId, waitingSince: resume.at }
+      : {}),
+  };
   // One question per request, and only the newest can be answered: an
   // earlier one about this request goes, one about another folds.
   const request = quoted(resume.asked);
@@ -385,7 +413,7 @@ export const pairExample = (asked: string) =>
 export function dropResume(run: Run, open: Asking | undefined) {
   if (open && "resume" in open) {
     const connection = connectionAt(run, open.resume);
-    if (connection) delete connection.resume;
+    if (connection) dropWaitingRequest(run, connection);
   }
 }
 
@@ -422,12 +450,21 @@ export function resume(
   turn: HeldTurn,
   request: ChatRequest,
   company: string,
+  open: Asking | undefined,
 ): Answered {
   const run = turn.conversation;
   const connection = connectionAt(run, company);
-  const waited = connection?.resume;
-  if (connection) delete connection.resume;
-  if (!connection || !waited || waited.at + RESUME_MS < Date.now())
+  const waited = connection && waitingRequest(run, connection);
+  if (
+    !connection ||
+    !waited?.taskId ||
+    !open ||
+    !("resume" in open) ||
+    originOf(connection) !== open.resume ||
+    (open.taskId !== undefined &&
+      (open.taskId !== waited.taskId || open.waitingSince !== waited.at)) ||
+    !canResume(connection, waited)
+  )
     return says(
       turn,
       connection,
@@ -436,6 +473,8 @@ export function resume(
       }),
       turn.message,
     );
+  dropWaitingRequest(run, connection);
+  continueLoginTask(run, waited.taskId, waited.asked);
   turn.asked = waited.asked;
   turn.typed = turn.message;
   if (!pairExample(waited.asked)) request.body.company = originOf(connection);

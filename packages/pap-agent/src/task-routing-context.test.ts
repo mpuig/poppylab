@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerQuestion } from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
+import { askToResume, keepRequest } from "./chat-questions";
 import { chooseCompany } from "./chat-companies";
 import { recordCompanyTurn, type HeldTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
@@ -742,6 +743,62 @@ describe("history-derived task routing", () => {
       cancelled: false,
     });
     expect(run.calls).toBe(0);
+  });
+
+  it.each([6, 80])(
+    "never resumes a cancelled login request after %i follow-ups and reload",
+    async (count) => {
+      let run = conversation();
+      const at = run.connections[1]!;
+      recordTurn(run, at, "Show my balance", "Sign in first");
+      keepRequest(run, at, "Show my balance", { access: "read" }, true);
+      at.auth = {
+        state: "pending",
+        verifier: "mock",
+        expires: Date.now() + 60_000,
+        issuer: bank,
+        scopes: "read",
+      };
+      for (let n = 0; n < count; n++) {
+        const asked = `And day ${n}?`;
+        recordCompanyTurn(
+          {
+            written: asked,
+            asked,
+            conversation: run,
+            typed: undefined,
+            reading: followsOn,
+          },
+          at,
+          "OK",
+        );
+        run.history = run.history.slice(-12);
+      }
+      run = JSON.parse(JSON.stringify(run)) as Run;
+      await typed(run, "Cancel this task");
+      const completed = run.connections[1]!;
+      expect(completed.auth?.state).toBe("pending");
+      delete completed.auth;
+      completed.accountToken = "mock-token";
+      completed.scopes = "read";
+      backToPublic(run, completed);
+      expect(askToResume(run, completed)).toBeUndefined();
+      expect(await turnConnection(run, "Resume the balance")).toEqual({
+        taskControl: "noMatch",
+      });
+    },
+  );
+
+  it("distinguishes two new requests for the same topic and company", async () => {
+    const run = conversation();
+    await answered(run, "Show my checking balance", { hint: bank });
+    await answered(run, "Show my savings balance", { hint: bank });
+    expect(await turnConnection(run, "Resume the balance")).toEqual({
+      taskControl: "noMatch",
+    });
+    expect((await typed(run, "Resume the previous task"))?.body).toMatchObject({
+      text: expect.stringContaining("back to that topic"),
+    });
   });
 
   it("drops an outstanding sign-in request on cancellation after a local resume", async () => {

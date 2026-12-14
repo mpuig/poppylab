@@ -42,14 +42,14 @@ import { agentName } from "./agent";
 import { jevAvailable, jevRouteCompany } from "./jev";
 import { jevTaskHints } from "./jev-routing-context";
 import {
-  isBareTaskFollowUp,
+  implicitFollowUp,
   isTaskCorrection,
   resumeTask,
   taskControlOf,
-  taskRoutingContext,
   type TaskRoutingContext,
   type RoutingTask,
 } from "./task-routing-context";
+import { rememberedTasks } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { namedBy, namedFully, pointsAt } from "./company-names";
 import {
@@ -245,8 +245,16 @@ export function directConnection(
 }
 
 type TaskRoute =
-  | { taskControl: "cancelled" | "noActive" | "noMatch" | "needRequest" }
-  | { taskControl: "resumed"; task: RoutingTask };
+  | {
+      taskControl:
+        | "cancelled"
+        | "completed"
+        | "suspended"
+        | "noActive"
+        | "noMatch"
+        | "needRequest";
+    }
+  | { taskControl: "resumed"; task: RoutingTask & { id: string } };
 
 /**
  * The Company a turn is for, with the others its task needs at once
@@ -319,6 +327,11 @@ export const ROUTING_INTRO = "You choose which Company a User's message to";
  * quoted as data that the instructions say is never an instruction.
  * §10.2: nothing of the User's sign-in is in it, no token, key or secret.
  */
+const routingLabel = ({ companies, topic }: RoutingTask): RoutingTask => ({
+  companies,
+  topic,
+});
+
 function modelQuestion(
   message: string,
   connected: readonly Candidate[],
@@ -377,8 +390,8 @@ function modelQuestion(
       ...(context.active || context.suspended.length
         ? {
             task_context: {
-              active: context.active ?? null,
-              suspended: context.suspended,
+              active: context.active ? routingLabel(context.active) : null,
+              suspended: context.suspended.map(routingLabel),
             },
           }
         : {}),
@@ -522,9 +535,9 @@ function chosenOf(
  * a bank account goes on with both.
  */
 export function lastTask(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
 ): Connection[] {
-  const origins = contextOf(run).active?.companies ?? [];
+  const origins = rememberedTasks(run).active?.companies ?? [];
   return origins.length > 1
     ? origins.map((origin) => connectionAt(run, origin)!)
     : [];
@@ -532,27 +545,25 @@ export function lastTask(
 
 /** Local task controls and bare continuations of a dropped task take precedence over model interpretation. */
 export function localTaskRoute(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
   message: string,
-  context?: TaskRoutingContext,
+  context?: ReturnType<typeof rememberedTasks>,
 ): TaskRoute | undefined {
   const control = taskControlOf(message);
-  if (!control && !isBareTaskFollowUp(message)) return undefined;
-  context ??= contextOf(run);
+  if (!control && !implicitFollowUp(message)) return undefined;
+  context ??= rememberedTasks(run);
   if (!control)
-    return context.cancelled ? { taskControl: "needRequest" } : undefined;
+    return context.cancelled || (!context.active && context.suspended.length)
+      ? { taskControl: "needRequest" }
+      : undefined;
   if ("cancel" in control)
     return { taskControl: context.active ? "cancelled" : "noActive" };
+  if ("complete" in control)
+    return { taskControl: context.active ? "completed" : "noActive" };
+  if ("suspend" in control)
+    return { taskControl: context.active ? "suspended" : "noActive" };
   const task = resumeTask(context, control.resume);
   return task ? { taskControl: "resumed", task } : { taskControl: "noMatch" };
-}
-
-function contextOf(run: Pick<Run, "connections" | "transcript" | "history">) {
-  return taskRoutingContext(
-    run.history,
-    new Set(run.connections.map(originOf)),
-    run.transcript,
-  );
 }
 
 /**
@@ -594,7 +605,7 @@ function contextOf(run: Pick<Run, "connections" | "transcript" | "history">) {
  * approval.
  */
 export async function turnConnection(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
   message: string,
   hint?: string,
   how: {
@@ -607,7 +618,7 @@ export async function turnConnection(
     reading?: () => Promise<Reading | null | undefined>;
   } = {},
 ): Promise<Routed> {
-  const context = contextOf(run);
+  const context = rememberedTasks(run);
   const local =
     how.taskControls !== false && localTaskRoute(run, message, context);
   if (local) return local;
@@ -663,7 +674,16 @@ export async function turnConnection(
   const connected = candidates(run);
   const active =
     context.active?.companies.map((origin) => connectionAt(run, origin)!) ?? [];
-  const last = active.at(-1);
+  const latestRequest = run.history
+    .filter((entry) => entry.role === "user" && !entry.direct)
+    .at(-1);
+  // A local connection command can focus the next ellipsis without
+  // replacing the active task or becoming a resumable task itself.
+  const ownCompany =
+    active.length && latestRequest?.company && !latestRequest.taskId
+      ? connectionAt(run, latestRequest.company)
+      : undefined;
+  const last = ownCompany ?? active.at(-1);
   const task = active.length > 1 ? active : [];
   if (
     correction &&

@@ -1263,6 +1263,28 @@ describe("Iris's other questions, answered by their options", () => {
     expect(turn.typed).toBe("alpha");
   });
 
+  it("does not let an open login question resume a newer task at the same company", async () => {
+    const run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank", "poppy:read")],
+    };
+    const c = run.connections[0]!;
+    keepRequest(run, c, "Check my checking balance", { access: "read" });
+    askToResume(run, c);
+    const stale = run.asking;
+    keepRequest(run, c, "Check my savings balance", { access: "read" });
+    const kept = c.resume;
+    const { turn, answered } = await answer(
+      run,
+      "alpha",
+      picks("resume", "alpha"),
+      stale,
+    );
+    expect(textOf(answered)).toMatch(/nothing|no request/i);
+    expect(turn.asked).toBe("alpha");
+    expect(c.resume).toBe(kept);
+  });
+
   it("asks a request that failed again on the retry option", async () => {
     const run: Run = {
       ...conversation(),

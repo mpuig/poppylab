@@ -1,3 +1,4 @@
+import { dropWaitingRequest } from "./task-memory";
 /**
  * The agent asks, and the User can answer in words. Everything that waits
  * for the person (a proposal to approve, a sign-in, a request to go on
@@ -65,7 +66,6 @@ import {
 import { localTaskRoute } from "./routing";
 import type { Connection, Operation, Run } from "./runtime";
 import { spokenText } from "./spoken";
-import { dropActiveTaskResumes } from "./task-routing-context";
 import { recordAsked, recordOwn } from "./transcript";
 import type { Caller, Reply } from "./web";
 import {
@@ -283,7 +283,7 @@ export async function answerQuestion(
       return openSignIn(turn, caller, pressed.signin, said);
     if ("signout" in pressed)
       return signOut(turn, caller, pressed.signout, said, held);
-    if ("resume" in pressed) return resume(turn, request, pressed.resume);
+    if ("resume" in pressed) return resume(turn, request, pressed.resume, open);
     if ("invitation" in pressed)
       return invitation(
         turn,
@@ -315,10 +315,7 @@ export async function answerQuestion(
   // Local task controls and follow-ups for a dropped topic aren't answers
   // to old questions, even when the reading mistakes them for one.
   const task = !request.example && localTaskRoute(run, written);
-  if (task) {
-    if (task.taskControl === "cancelled") dropActiveTaskResumes(run);
-    return undefined;
-  }
+  if (task) return undefined;
   // Other words typed while a question of Iris's is open are its answer
   // first, as the reading finds it: it is waited for here.
   const asked = openQuestion(run, open);
@@ -731,7 +728,7 @@ async function answerWith(
       return done(await openSignIn(turn, caller, open.signin, said));
     const connection = connectionAt(run, open.signin.company);
     const waited = connection?.resume?.asked;
-    if (connection) delete connection.resume;
+    if (connection) dropWaitingRequest(run, connection);
     const name = nameFor(run, originOf({ url: open.signin.company }));
     const words = { name, waited: waited ? quoted(waited) : undefined };
     return done(
@@ -757,10 +754,11 @@ async function answerWith(
     );
   }
   if ("resume" in open) {
-    if (means === "resume") return done(resume(turn, request, open.resume));
+    if (means === "resume")
+      return done(resume(turn, request, open.resume, open));
     const connection = connectionAt(run, open.resume);
     const waited = connection?.resume?.asked;
-    if (connection) delete connection.resume;
+    if (connection) dropWaitingRequest(run, connection);
     return done(
       says(
         turn,

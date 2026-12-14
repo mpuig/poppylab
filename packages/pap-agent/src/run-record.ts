@@ -49,6 +49,7 @@ const ONE_COMPANY = [
   "operations",
   "conversation",
   "publicHistory",
+  "resume",
 ] as const satisfies ReadonlyArray<keyof Connection>;
 
 /**
