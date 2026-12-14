@@ -1,4 +1,8 @@
-import type { Language } from "../../shared/types.ts";
+import {
+  explicitApprovalPhrase,
+  explicitDeclinePhrase,
+} from "./voice-approval.ts";
+import type { Language, Proposal } from "../../shared/types.ts";
 
 export type Copy = {
   appName: string;
@@ -58,7 +62,8 @@ export type Copy = {
   retry: string;
   markDone: string;
   markNotDone: string;
-  voiceApprovalHint: string;
+  voiceApprovalHint: (proposal: Proposal) => string;
+  tapApprovalHint: string;
   proposalPending: string;
   proposalSucceeded: string;
   proposalDeclined: string;
@@ -155,8 +160,9 @@ const es: Copy = {
   retry: "Reintentar",
   markDone: "Confirmar realizada",
   markNotDone: "No se realizó",
-  voiceApprovalHint:
-    "También puedes responder por voz: «Sí, apruébalo» o «No».",
+  voiceApprovalHint: (proposal) =>
+    `Con la voz activada, di «${explicitApprovalPhrase(proposal, "es")}» o «${explicitDeclinePhrase("es")}». También puedes usar los botones.`,
+  tapApprovalHint: "Usa los botones para aprobar o rechazar esta propuesta.",
   proposalPending: "Pendiente de aprobación",
   proposalSucceeded: "Aprobada y realizada",
   proposalDeclined: "Rechazada",
@@ -248,7 +254,9 @@ const en: Copy = {
   retry: "Retry",
   markDone: "Confirm done",
   markNotDone: "Not done",
-  voiceApprovalHint: "You can also answer by voice: “Yes, approve it” or “No”.",
+  voiceApprovalHint: (proposal) =>
+    `When voice is on, say “${explicitApprovalPhrase(proposal, "en")}” or “${explicitDeclinePhrase("en")}”. You can also use the buttons.`,
+  tapApprovalHint: "Use the buttons to approve or decline this proposal.",
   proposalPending: "Awaiting approval",
   proposalSucceeded: "Approved & completed",
   proposalDeclined: "Declined",

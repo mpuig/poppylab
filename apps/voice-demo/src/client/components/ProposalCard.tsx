@@ -7,12 +7,14 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { Proposal } from "../../shared/types.ts";
+import { canUseVoiceApproval } from "../lib/voice-approval.ts";
 import type { Copy } from "../lib/i18n.ts";
 
 type ProposalCardProps = {
   proposal: Proposal;
   state: Proposal["state"];
   active: boolean;
+  onlyPendingProposal: boolean;
   copy: Copy;
   busy: boolean;
   onDecide: (
@@ -58,6 +60,7 @@ export function ProposalCard({
   proposal,
   state,
   active,
+  onlyPendingProposal,
   copy,
   busy,
   onDecide,
@@ -124,7 +127,11 @@ export function ProposalCard({
               {copy.decline}
             </button>
           </div>
-          <p className="proposal-voice-hint">{copy.voiceApprovalHint}</p>
+          <p className="proposal-voice-hint">
+            {onlyPendingProposal && canUseVoiceApproval(proposal)
+              ? copy.voiceApprovalHint(proposal)
+              : copy.tapApprovalHint}
+          </p>
         </>
       )}
 
