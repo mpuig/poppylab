@@ -532,30 +532,29 @@ export class PoppyExternalClient {
     } = {},
   ): Promise<unknown> {
     const version = this.credentialVersion;
-    const deadline =
-      path === "/conversations" || path.startsWith("/conversations/")
-        ? conversationDeadline(init.signal)
-        : undefined;
-    const signal = deadline?.signal ?? init.signal;
-    const request = async () => {
-      const { response: res } = await this.rawRequest(path, {
-        ...init,
-        signal,
+    const request = (signal: AbortSignal) =>
+      abortable(signal, async () => {
+        const { response: res } = await this.rawRequest(path, {
+          ...init,
+          signal,
+        });
+        const data: unknown = await res.json().catch(() => undefined);
+        signal.throwIfAborted();
+        if (!res.ok) throw responseError(res, data);
+        if (init.auth !== false) {
+          this.syncSharedSession();
+          this.assertCurrentCredentials(version);
+        }
+        if (data === undefined) throw invalidResponse();
+        return data;
       });
-      const data: unknown = await res.json().catch(() => undefined);
-      signal?.throwIfAborted();
-      if (!res.ok) throw responseError(res, data);
-      if (init.auth !== false) {
-        this.syncSharedSession();
-        this.assertCurrentCredentials(version);
-      }
-      if (data === undefined) throw invalidResponse();
-      return data;
-    };
+    if (path !== "/conversations" && !path.startsWith("/conversations/"))
+      return this.readWithDeadline(init.signal, request);
+    const deadline = conversationDeadline(init.signal);
     try {
-      return await (signal ? abortable(signal, request) : request());
+      return await request(deadline.signal);
     } finally {
-      deadline?.dispose();
+      deadline.dispose();
     }
   }
 
@@ -734,9 +733,7 @@ export class PoppyExternalClient {
   }
 
   async listPending(signal?: AbortSignal): Promise<PendingItem[]> {
-    const data = await this.readWithDeadline(signal, (signal) =>
-      this.jsonRequest("/pending", { signal }),
-    );
+    const data = await this.jsonRequest("/pending", { signal });
     if (
       !record(data) ||
       !Array.isArray(data.items) ||
@@ -755,10 +752,7 @@ export class PoppyExternalClient {
       parent ? [parent, deadline.signal] : [deadline.signal],
     );
     const timer = setTimeout(
-      () =>
-        deadline.abort(
-          new PoppyApiError(504, "The conversation read timed out."),
-        ),
+      () => deadline.abort(new PoppyApiError(504, "The request timed out.")),
       ACCOUNT_READ_TIMEOUT_MS,
     );
     try {

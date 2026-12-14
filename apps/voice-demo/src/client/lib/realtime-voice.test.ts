@@ -21,6 +21,7 @@ function controllerHarness(
   const onGateWaiting = vi.fn();
   const onInterruption = vi.fn();
   const onAssistantSpeaking = vi.fn();
+  const onUserSpeaking = vi.fn();
   const controller = new RealtimeWebRtcController({
     getOpenAiKey: () => "",
     getLanguage: () => "en",
@@ -34,7 +35,7 @@ function controllerHarness(
     onGateWaiting,
     onInterruption,
     ...(beginLabTurn && { beginLabTurn }),
-    onUserSpeaking: vi.fn(),
+    onUserSpeaking,
     onUserPartialTranscript: vi.fn(),
     onUserTranscript,
     onAssistantDelta: vi.fn(),
@@ -53,6 +54,7 @@ function controllerHarness(
     onGateWaiting,
     onInterruption,
     onAssistantSpeaking,
+    onUserSpeaking,
   };
 }
 
@@ -117,6 +119,7 @@ function harness(...args: Parameters<typeof controllerHarness>) {
   return {
     ...callbacks,
     send,
+    raw: (s: string) => wire.handleEvent(s),
     event,
     speech,
     transcript,
@@ -500,6 +503,8 @@ describe("Realtime transport boundaries", () => {
     expect(h.onUserTranscript).toHaveBeenCalledExactlyOnceWith(
       "new user words",
     );
+    // Native playback for this reply may start only after the latest speech stops.
+    current.event("input_audio_buffer.speech_stopped", { item_id: "newer" });
     current.event("response.created", { response: { id: "new-reply" } });
     current.event("response.output_audio_transcript.done", {
       response_id: "late-reply",
@@ -840,6 +845,34 @@ describe("Realtime Jev turn gating", () => {
   });
 });
 
+it.each([false, true])(
+  "does not transfer speech or audio ownership to a stale event (parallel %s)",
+  (parallel) => {
+    const h = harness(async () => 1, false, undefined, parallel);
+    h.speech("old");
+    h.created("previous", true);
+    h.event("input_audio_buffer.speech_started", { item_id: "current" });
+    h.event("output_audio_buffer.started", { response_id: "previous" });
+    h.event("input_audio_buffer.speech_stopped", { item_id: "old" });
+    expect(h.audio.muted).toBe(true);
+    expect(h.onAssistantSpeaking).not.toHaveBeenCalledWith(true);
+    expect(h.onUserSpeaking).toHaveBeenLastCalledWith(true);
+    h.controller.stop();
+  },
+);
+
+it("ignores malformed frames without dispatching tools", () => {
+  const h = harness(async () => 1, false);
+  h.raw("null");
+  h.speech("speech");
+  h.created("reply", true);
+  h.event("response.done", {
+    response: { id: "reply", status: "completed", output: [null] },
+  });
+  expect(h.onToolCall).not.toHaveBeenCalled();
+  h.controller.stop();
+});
+
 describe("Realtime voice lab events", () => {
   it("measures native playback after response.done and attributes barge-in to the interrupted reply", async () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
@@ -862,11 +895,11 @@ describe("Realtime voice lab events", () => {
     vi.advanceTimersByTime(500);
     h.speech("barge-in");
     expect(h.onInterruption).toHaveBeenLastCalledWith("speech");
-    expect(h.audio.muted).toBe(false);
+    expect(h.audio.muted).toBe(true);
     expect(h.send).not.toHaveBeenCalled();
     vi.advanceTimersByTime(37);
     h.event("output_audio_buffer.cleared", { response_id: "unrelated" });
-    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(false);
     h.event("output_audio_buffer.cleared", {
       response_id: "private-response-id",
     });

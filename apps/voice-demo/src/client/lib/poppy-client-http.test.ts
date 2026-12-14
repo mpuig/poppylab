@@ -128,6 +128,24 @@ it.each([
   },
 );
 
+it.each(["account", "companies"])(
+  "bounds a stalled %s read including the response body",
+  async (route) => {
+    vi.useFakeTimers();
+    const client = signedInClient();
+    vi.stubGlobal("fetch", () =>
+      route === "account"
+        ? new Promise(() => {})
+        : new Response(new ReadableStream()),
+    );
+    const read =
+      route === "account" ? client.getAccount() : client.listCompanies("en");
+    const failure = expect(read).rejects.toMatchObject({ status: 504 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failure;
+  },
+);
+
 it.each(["headers", "body"])(
   "times out a pending read stalled at the %s and releases the coalesced readers",
   async (stalledAt) => {

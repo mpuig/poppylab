@@ -657,13 +657,27 @@ export class RealtimeWebRtcController {
       return;
     }
 
+    if (!ev || typeof ev !== "object" || Array.isArray(ev)) return;
     const type = typeof ev.type === "string" ? ev.type : "";
     switch (type) {
       case "input_audio_buffer.speech_started": {
+        if (
+          typeof ev.item_id !== "string" ||
+          !ev.item_id ||
+          this.turn?.itemId === ev.item_id
+        )
+          break;
         const continuing = !!this.turn && !this.turn.responded;
         this.markInterruption("speech");
         this.invalidateTurn();
         if (this.callbacks.jevTurnEnd) this.cancelOutput();
+        else {
+          // Native VAD owns remote cancellation. Revoke local playback now,
+          // including a start still in flight for the preceding response.
+          this.awaitingOutput = undefined;
+          if (this.audioEl) this.audioEl.muted = true;
+          this.callbacks.onAssistantSpeaking(false);
+        }
         this.currentAssistantText = "";
         if (typeof ev.item_id === "string") {
           this.pendingTranscriptions.add(ev.item_id);
@@ -691,9 +705,9 @@ export class RealtimeWebRtcController {
         ) {
           this.turn.stopped = true;
           this.turn.stoppedAt = performance.now();
+          this.callbacks.onUserSpeaking(false);
           this.maybeCheckTurn(this.turn);
         }
-        this.callbacks.onUserSpeaking(false);
         break;
       case "input_audio_buffer.committed":
         if (this.turn && this.turn.itemId === ev.item_id) {
@@ -752,7 +766,8 @@ export class RealtimeWebRtcController {
           | { id?: string; metadata?: { voice_demo_request?: string } }
           | undefined;
         if (
-          !response?.id ||
+          typeof response?.id !== "string" ||
+          !response.id ||
           response.id === this.activeResponseId ||
           response.id === this.awaitingOutput?.id ||
           response.id === this.playingOutput?.id
@@ -764,6 +779,7 @@ export class RealtimeWebRtcController {
             ? this.responseRequest
             : undefined;
         if (
+          (this.turn && !this.turn.stopped) ||
           (this.mode === "jev" && !request) ||
           (requestId &&
             (!request ||
@@ -897,6 +913,21 @@ export class RealtimeWebRtcController {
           },
           proposalKey: turn?.proposalKey,
         };
+        if (
+          response.output !== undefined &&
+          (!Array.isArray(response.output) ||
+            response.output.some(
+              (item) =>
+                !item ||
+                typeof item.type !== "string" ||
+                (item.type === "function_call" &&
+                  (typeof item.name !== "string" ||
+                    typeof item.call_id !== "string" ||
+                    (item.arguments !== undefined &&
+                      typeof item.arguments !== "string"))),
+            ))
+        )
+          break;
         if (response.status === "completed" && context.current()) {
           const calls =
             response.output?.filter((item) => item.type === "function_call") ??
