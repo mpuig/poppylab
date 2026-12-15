@@ -1,4 +1,4 @@
-import { isLocalHost, publicFetch } from "./index.ts";
+import { isLocalHost, publicFetch } from "./transport.ts";
 import { sseRpc } from "./mcp-wire.ts";
 import type { ApiTool } from "./openapi.ts";
 

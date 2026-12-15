@@ -114,7 +114,9 @@ A group is a strongly connected component: each file reaches every other by foll
 | Agent, 10 files   |             18 | `api → chat → chat-answers → chat-sign-in → sign-in-links → api` is one path. Others include `chat-companies`, `chat-company-model`, `chat-model-policy`, `chat-several` and `companies-tool`. | `api-http.ts` already imports `startSignIn`. Supply it to the ticket opener rather than importing the whole API back into the link module.                                             |
 | Client, 3 files   |              4 | `index.ts` re-exports `device-sign-in.ts` and `ucp.ts`. They import `protocolRequest` and `isLocalHost`/`publicFetch` respectively from that same entry point.                                 | No single pair breaks both loops. If touched, move shared transport primitives behind internal imports, preserving public exports and transport checks. Defer until separately tested. |
 
-Including types yields six groups of sizes 87, 12, 7, 3, 3 and 2. The 87-file group is not evidence that 87 modules have a runtime initialization cycle. Do not rewrite the type hierarchy just to lower that number.
+**Consolidation update.** The table above is the historical baseline. The Agent now injects the sign-in starter. Client device sign-in and UCP now depend on `transport.ts`, not the public entry point. The post-extraction scan reports zero value cycles across the selected roots. All 107 public Client export names matched the pre-extraction TypeScript surface. This checks names, not behavioral equivalence; transport and consumer tests remain necessary.
+
+Including types in the original scan yields six groups of sizes 87, 12, 7, 3, 3 and 2. The 87-file group is not evidence that 87 modules have a runtime initialization cycle. Do not rewrite the type hierarchy just to lower that number.
 
 #### Disposable Agent experiment
 
