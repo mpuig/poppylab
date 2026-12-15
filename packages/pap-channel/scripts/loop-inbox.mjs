@@ -10,6 +10,9 @@ import { pathToFileURL } from "node:url";
 import { ChannelSession } from "../src/lifecycle.ts";
 import { privateQuestion } from "../src/private-question.ts";
 
+const loseAck = process.argv[2] === "--lose-ack";
+assert.equal(process.argv.length, loseAck ? 3 : 2);
+let commits = 0;
 const parent = pathToFileURL(join(process.cwd(), "package.json")).href;
 const load = (name) => import(import.meta.resolve(name, parent));
 const { BACKGROUND_CONTEXT: ctx } = await load("@earendil-works/chord/context");
@@ -117,7 +120,10 @@ function inbox(host, user, id, beforeCommit = () => {}) {
       signal.throwIfAborted();
       const snapshot = await host.snapshot(PendingQuestionsDoc, ctx);
       const item = view(snapshot);
-      if (item) task ??= snapshot.byId[id].taskId;
+      if (item) {
+        task ??= snapshot.byId[id].taskId;
+        if (task !== snapshot.byId[id].taskId) return;
+      }
       return item;
     },
     async answer(expected, choice, signal) {
@@ -158,6 +164,8 @@ function inbox(host, user, id, beforeCommit = () => {}) {
           authorization,
         );
         assert.equal(result.status, "answered");
+        commits++;
+        if (loseAck) throw Error("Simulated lost acknowledgement after commit");
         return "accepted";
       } catch (error) {
         if (error === stale) return "stale";
@@ -242,8 +250,16 @@ try {
   assert.deepEqual(a.card.options, prompt.options);
   const results = await Promise.all([a.choose(0), b.choose(1)]);
   assert.equal(arrivals, 2);
-  assert.deepEqual([...results].sort(), ["accepted", "stale"]);
-  const choice = prompt.options[results.indexOf("accepted")];
+  const response = loseAck ? "unknown" : "accepted";
+  assert.deepEqual([...results].sort(), [response, "stale"].sort());
+  const winner = results.indexOf(response);
+  const choice = prompt.options[winner];
+  const card = [a, b][winner];
+  if (loseAck) {
+    assert.equal(await card.readback(), "matching");
+    assert.equal(await card.choose(winner), "stale");
+  }
+  assert.equal(commits, 1);
   const resumed = await host.root(ctx);
   const submission = await resumed.submit(input, ctx);
   assert.equal((await submission.wait(ctx)).status, "done");
@@ -271,7 +287,9 @@ try {
       revoked: revokedResult,
       changed: "stale",
       competingReplies: arrivals,
-      accepted: 1,
+      commits,
+      response,
+      readback: loseAck ? "matching" : null,
       resumed: observed.length,
       pendingAfterRestart: 0,
     }) + "\n",

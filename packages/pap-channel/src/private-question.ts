@@ -22,16 +22,13 @@ type PrivateQuestion = Readonly<{
   options: readonly string[];
 }>;
 
-function pending(raw: unknown): PrivateQuestion | undefined {
+function projection(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   const row = raw as Record<string, unknown>;
   const { questionId, conversationId, createdAtIso, question, options } = row;
   if (
-    row.status !== "pending" ||
     row.confirmation !== false ||
     "sharedSessionId" in row ||
-    row.answer !== null ||
-    row.answeredAtIso !== null ||
     typeof questionId !== "string" ||
     !questionId ||
     questionId.length > 256 ||
@@ -53,13 +50,33 @@ function pending(raw: unknown): PrivateQuestion | undefined {
     new Set(options).size !== options.length
   )
     return;
-  return Object.freeze({
+  const card: PrivateQuestion = Object.freeze({
     questionId,
     conversationId,
     createdAtIso,
     question,
     options: Object.freeze([...options]),
   });
+  if (
+    row.status === "pending" &&
+    row.answer === null &&
+    row.answeredAtIso === null
+  )
+    return { card, answer: null };
+  if (
+    row.status === "answered" &&
+    typeof row.answer === "string" &&
+    card.options.includes(row.answer) &&
+    typeof row.answeredAtIso === "string" &&
+    row.answeredAtIso.length <= 64 &&
+    Number.isFinite(Date.parse(row.answeredAtIso))
+  )
+    return { card, answer: row.answer };
+}
+
+function pending(raw: unknown) {
+  const view = projection(raw);
+  return view?.answer === null ? view.card : undefined;
 }
 
 /** Read one user-private question. Render text as untrusted data; only a
@@ -74,8 +91,26 @@ export async function privateQuestion(
   const card = pending(await port.read(session.signal));
   if (!card || !current()) return;
   let consumed = false;
+  let uncertain: string | undefined;
   return {
     card,
+    // Evidence about the current record, not proof that this client won a
+    // race or that the task performed any subsequent action. Never resend.
+    async readback(): Promise<"matching" | "different" | "unresolved"> {
+      if (!uncertain || !current()) return "unresolved";
+      try {
+        const view = projection(await port.read(session.signal));
+        if (
+          !current() ||
+          !view?.answer ||
+          JSON.stringify(view.card) !== JSON.stringify(card)
+        )
+          return "unresolved";
+        return view.answer === uncertain ? "matching" : "different";
+      } catch {
+        return "unresolved";
+      }
+    },
     async choose(index: number): Promise<"accepted" | "stale" | "unknown"> {
       if (
         consumed ||
@@ -86,24 +121,29 @@ export async function privateQuestion(
       )
         return "stale";
       consumed = true;
-      const latest = pending(await port.read(session.signal));
+      let latest;
+      try {
+        latest = pending(await port.read(session.signal));
+      } catch {
+        // The port was never asked to send anything. Require a fresh card.
+        return "stale";
+      }
       if (
         !current() ||
         !latest ||
         JSON.stringify(card) !== JSON.stringify(latest)
       )
         return "stale";
+      const choice = card.options[index]!;
       try {
-        const result = await port.answer(
-          card,
-          card.options[index]!,
-          session.signal,
-        );
+        const result = await port.answer(card, choice, session.signal);
         if (!current()) return "unknown";
-        return result === "accepted" || result === "stale" ? result : "unknown";
+        if (result === "accepted" || result === "stale") return result;
       } catch {
-        return "unknown";
+        // Failure after dispatch does not establish non-delivery.
       }
+      if (current()) uncertain = choice;
+      return "unknown";
     },
   };
 }

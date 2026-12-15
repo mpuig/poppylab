@@ -101,6 +101,54 @@ it("does not retry a lost acknowledgement or promote it to success", async () =>
   expect(port.answer).toHaveBeenCalledOnce();
 });
 
+it.each([
+  [{}, "matching"],
+  [{ answer: "Keep it here" }, "different"],
+  [{ answer: "unrelated" }, "unresolved"],
+  [{ questionId: "other" }, "unresolved"],
+  [{ conversationId: "other" }, "unresolved"],
+  [{ question: "Revised" }, "unresolved"],
+  [{ options: ["Keep it here", "My notes"] }, "unresolved"],
+  [{ sharedSessionId: "room" }, "unresolved"],
+  [{ confirmation: true }, "unresolved"],
+  [{ answeredAtIso: null }, "unresolved"],
+] as const)(
+  "reads back a lost acknowledgement without replay: %j",
+  async (patch, expected) => {
+    const { channel, row, port, open } = fixture();
+    const item = (await open())!;
+    expect(await item.readback()).toBe("unresolved");
+    expect(port.read).toHaveBeenCalledOnce();
+    port.answer.mockRejectedValueOnce(Error("lost"));
+    expect(await item.choose(0)).toBe("unknown");
+    expect(await item.readback()).toBe("unresolved");
+    port.read.mockRejectedValueOnce(Error("offline"));
+    expect(await item.readback()).toBe("unresolved");
+    port.read.mockResolvedValue({
+      ...row,
+      status: "answered",
+      answer: "My notes",
+      answeredAtIso: "2030-01-01T00:10:00Z",
+      ...patch,
+    });
+    expect(await item.readback()).toBe(expected);
+    const afterReset = item.readback();
+    channel.resetSession();
+    expect(await afterReset).toBe("unresolved");
+    expect(await item.choose(1)).toBe("stale");
+    expect(port.answer).toHaveBeenCalledOnce();
+  },
+);
+
+it("does not turn a failed preflight into an uncertain submission", async () => {
+  const { port, open } = fixture();
+  const item = (await open())!;
+  port.read.mockRejectedValueOnce(Error("offline"));
+  expect(await item.choose(0)).toBe("stale");
+  expect(await item.readback()).toBe("unresolved");
+  expect(port.answer).not.toHaveBeenCalled();
+});
+
 it("honors a host-side conflict after the last read", async () => {
   const { port, open } = fixture();
   const item = (await open())!;
