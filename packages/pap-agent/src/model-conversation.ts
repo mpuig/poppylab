@@ -105,7 +105,8 @@ export async function answerConversation(
     attempt,
     () => !ran.any && !wrote,
     options.window,
-  ).finally(options.finish);
+    options.finish,
+  );
   checked?.end();
   return check.final(answer, languageOf(run));
 }

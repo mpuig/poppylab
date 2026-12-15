@@ -152,6 +152,8 @@ it.each(["read", "list", "text"])(
 
 it("does not flush a buffered fragment when local tool settlement fails", async () => {
   const { turn, options, sent } = fixture();
+  turn.conversation.history[1]!.content = "x".repeat(36000);
+  const prior = structuredClone(turn.conversation.history);
   options.finish.mockRejectedValueOnce(new Error("No room for the proposal"));
   io.runModel.mockImplementationOnce(async (_p, _m, _tools, config) => {
     config.onText("Buffered answer");
@@ -161,6 +163,9 @@ it("does not flush a buffered fragment when local tool settlement fails", async 
     "No room for the proposal",
   );
   expect(sent).toEqual([]);
+  expect(io.summarize).toHaveBeenCalledOnce();
+  expect(turn.conversation.summary).toBeUndefined();
+  expect(turn.conversation.history).toEqual(prior);
 });
 
 it.each(["list", "read"])(

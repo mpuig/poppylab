@@ -458,34 +458,37 @@ export async function withMemory<T>(
   ask: (turns: Turn[]) => Promise<T>,
   fresh: () => boolean,
   window: MemoryWindow = "standard",
+  finish?: (() => void | Promise<void>) | undefined,
 ): Promise<T> {
   const run = turn.conversation;
   // What a turn that fails puts back: no summary or cut is kept for it.
   const undo: Array<() => void> = [];
-  const failed = (error: unknown) => {
-    for (const back of undo.reverse()) back();
-    return error;
-  };
-  if (wouldSummarize(run, turn.asked, window)) {
-    const back = await compact(turn, trace, limits(window).keep, false);
-    if (back) undo.push(back);
-  }
+  // Settle once, outside the provider retry but inside memory rollback.
+  // Only compaction is reversible here, never a tool's durable effects.
   try {
-    return await ask(modelTurns(run, window));
+    return await respond().finally(finish);
   } catch (error) {
-    const tooLong =
-      error instanceof ModelRequestError &&
-      error.code === "provider_context" &&
-      fresh();
-    const back = tooLong
-      ? await compact(turn, trace, MEMORY_LIMITS.keep / 8, true)
-      : undefined;
-    if (!back) throw failed(error);
-    undo.push(back);
+    for (const back of undo.reverse()) back();
+    throw error;
+  }
+  async function respond() {
+    if (wouldSummarize(run, turn.asked, window)) {
+      const back = await compact(turn, trace, limits(window).keep, false);
+      if (back) undo.push(back);
+    }
     try {
-      return await ask(modelTurns(run));
-    } catch (again) {
-      throw failed(again);
+      return await ask(modelTurns(run, window));
+    } catch (error) {
+      const tooLong =
+        error instanceof ModelRequestError &&
+        error.code === "provider_context" &&
+        fresh();
+      const back = tooLong
+        ? await compact(turn, trace, MEMORY_LIMITS.keep / 8, true)
+        : undefined;
+      if (!back) throw error;
+      undo.push(back);
+      return ask(modelTurns(run));
     }
   }
 }

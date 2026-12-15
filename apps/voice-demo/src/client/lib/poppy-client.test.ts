@@ -1281,6 +1281,31 @@ describe("conversation responses", () => {
     },
   );
 
+  it.each([undefined, null, 42])(
+    "rejects a non-text delta (%s) before publishing",
+    async (text) => {
+      const data = JSON.stringify({ type: "message.delta", text });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          () =>
+            new Response(`data: ${data}\n\n`, {
+              headers: { "content-type": "text/event-stream" },
+            }),
+        ),
+      );
+      const publish = vi.fn();
+      await expect(
+        signedInClient().sendMessageStream(
+          "conversation",
+          { text: "Read" },
+          publish,
+        ),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects malformed JSON turn bodies instead of returning an HTTP 200 error", async () => {
     vi.stubGlobal(
       "fetch",

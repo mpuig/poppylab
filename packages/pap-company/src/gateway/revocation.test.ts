@@ -2,11 +2,42 @@
  * Revocation (§4.6, RFC 7009): a refresh token ends with its access tokens,
  * and an access token sent on its own ends too, for its own client only.
  */
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as core from "@poppy-lab/pap-client/core";
 import { assertion, createIdentity } from "@poppy-lab/pap-client/core";
 import { origin, setup } from "./test-company.ts";
 
 const ROUTE = "/api/account/things/1";
+
+it.each(["access_token", "refresh_token"] as const)(
+  "rechecks authorization after %s revocation during proof verification",
+  async (kind) => {
+    const x = await setup();
+    const tokens = await x.signIn();
+    if ("refused" in tokens) throw new Error("refused");
+    const verify = core.verifyProof;
+    const spy = vi
+      .spyOn(core, "verifyProof")
+      .mockImplementationOnce(async (...args) => {
+        const proof = await verify(...args);
+        const revoked = await x.form("/oauth/revoke", {
+          token: tokens[kind],
+          token_type_hint: kind,
+          ...(await x.credentials()),
+        });
+        expect(revoked.status).toBe(200);
+        return proof;
+      });
+    try {
+      const result = await x.call(ROUTE, { access: tokens.access_token });
+      expect(spy).toHaveBeenCalledOnce();
+      expect(result.status).toBe(401);
+      expect(await result.json()).toMatchObject({ error: "invalid_token" });
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
 
 it("revokes an access token sent on its own, and only for the client it was issued to", async () => {
   const x = await setup();

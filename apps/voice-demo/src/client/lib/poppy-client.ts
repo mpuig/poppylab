@@ -927,6 +927,11 @@ export class PoppyExternalClient {
                 );
               return;
             }
+            if (
+              event?.type === "message.delta" &&
+              typeof event.text !== "string"
+            )
+              throw new PoppyApiError(502, "Invalid message delta from Poppy.");
             if (frame.event === "turn" && event?.type !== "turn")
               throw new PoppyApiError(502, "Invalid turn response from Poppy.");
             if (event && typeof event === "object") return consume(event);
