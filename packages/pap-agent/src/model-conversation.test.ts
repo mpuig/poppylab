@@ -1,7 +1,12 @@
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { answerConversation } from "./model-conversation";
-import { MEMORY_LIMITS, tokensOf, wouldSummarize } from "./session-memory";
+import {
+  forgetEarlier,
+  MEMORY_LIMITS,
+  tokensOf,
+  wouldSummarize,
+} from "./session-memory";
 
 const io = vi.hoisted(() => ({ runModel: vi.fn(), summarize: vi.fn() }));
 vi.mock("./observed-model", () => io);
@@ -116,6 +121,22 @@ it.each(["standard", "extended"] as const)(
     expect(MEMORY_LIMITS.stored).toBe(24000);
   },
 );
+
+it("never resurrects forgotten turns when a compacted attempt fails", async () => {
+  const { turn, options } = fixture();
+  const run = turn.conversation;
+  run.history[1]!.content = "x".repeat(36000);
+  io.runModel.mockImplementationOnce(async () => {
+    forgetEarlier(run);
+    throw Error("provider lost");
+  });
+  await expect(answerConversation(turn, options)).rejects.toThrow(
+    "provider lost",
+  );
+  expect(io.summarize).toHaveBeenCalledOnce();
+  expect(run.history.length).toBe(0);
+  expect(run.summary).toBeUndefined();
+});
 
 it("restores extended history if the compacted call fails", async () => {
   const { turn, options } = fixture();

@@ -414,9 +414,22 @@ async function compact(
     );
     if (!cutAnyway) return undefined;
   }
-  run.history = run.history.slice(cut);
+  const prior = run.history;
+  const retained = prior.slice(cut);
+  const size = retained.length;
+  const summary = run.summary;
+  run.history = retained;
   return () => {
-    run.history = [...older, ...run.history];
+    // Undo only our own projection. A tool may have forgotten history or
+    // withdrawn a summary while the model was still answering. Restoring
+    // the original reference also lets two nested cuts unwind in order.
+    if (
+      run.history !== retained ||
+      retained.length !== size ||
+      run.summary !== summary
+    )
+      return;
+    run.history = prior;
     if (had) run.summary = had;
     else delete run.summary;
   };
