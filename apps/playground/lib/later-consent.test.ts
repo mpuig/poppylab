@@ -349,7 +349,12 @@ describe("a change permission given after the sign-in, in Spanish", () => {
     expect(history.at(-1)).toMatchObject({
       content:
         "Ya has iniciado sesión en Lantern Noodle Bar. ¿Sigo con «quiero añadir un helado de matcha a mi pedido y pasarlo al domingo a mediodía»?",
-      choices: [{ label: "Sí, sigue", answer: { resume: food } }],
+      choices: [
+        {
+          label: "Sí, sigue",
+          answer: { resume: food, resumeId: expect.any(String) },
+        },
+      ],
     });
     expect(history.at(-1)!.earlier).toBeUndefined();
   });
@@ -359,8 +364,10 @@ describe("a change permission given after the sign-in, in Spanish", () => {
       await change(tools);
       return "Lantern Noodle Bar tiene listo el cambio: añade un Matcha ice cream y pasa el pedido al domingo a las 13:00. El total sube de $37.00 a $43.00; aprueba estos términos si te parecen bien.";
     });
+    const answer = (await reload()).history.at(-1)?.choices?.[0]?.answer;
+    expect(answer).toEqual({ resume: food, resumeId: expect.any(String) });
     const turn = await post(chat, "/api/chat", {
-      answer: { resume: food },
+      answer,
       provider: "ollama",
       companies: true,
     });

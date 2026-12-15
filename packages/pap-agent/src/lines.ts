@@ -831,6 +831,24 @@ export const LINES = {
     fr: (p) =>
       `C'est fait. Vous avez approuvé ${p.what}, et c'est chose faite.`,
   }),
+  termsReady: line({
+    en: () => "The proposal is ready for review. No approval was sent.",
+    es: () =>
+      "La propuesta está lista para revisar. No he enviado ninguna aprobación.",
+    ca: () =>
+      "La proposta està a punt per revisar. No he enviat cap aprovació.",
+    fr: () =>
+      "La proposition est prête à être examinée. Aucune approbation n’a été envoyée.",
+  }),
+  noTerms: line({
+    en: () => "I have no proposal to show you. No approval was sent.",
+    es: () =>
+      "No tengo una propuesta que mostrarte. No he enviado ninguna aprobación.",
+    ca: () =>
+      "No tinc cap proposta per mostrar-te. No he enviat cap aprovació.",
+    fr: () =>
+      "Je n’ai pas de proposition à vous présenter. Aucune approbation n’a été envoyée.",
+  }),
   changeReady: line({
     en: () => "I asked for the change, and here it is.",
     es: () => "He pedido el cambio, y aquí lo tienes.",
@@ -1039,16 +1057,16 @@ export const LINES = {
         ? `Vous m'avez dit que ce n'était pas fait pour ${p.what}, après vérification ; je n'enverrai plus son approbation.`
         : `Rien n'a changé : les conditions pour ${p.what} ont expiré.`,
   }),
-  /** The approval was sent and its outcome is unknown. */
+  /** An approval was recorded but performance is unconfirmed. */
   outcomeUncertain: line<Name & { what: string }>({
     en: (p) =>
-      `I don't know whether ${p.what} was made: your approval was sent and no answer came back. Check with ${p.name}, then tell me whether it was done.`,
+      `I don't know whether ${p.what} was made. I have no confirmation. Check with ${p.name}, then tell me whether it was done.`,
     es: (p) =>
-      `No sé si ${p.what} se hizo: tu aprobación se envió y no llegó respuesta. Compruébalo con ${p.name} y dime si se hizo.`,
+      `No sé si ${p.what} se hizo. No tengo confirmación. Compruébalo con ${p.name} y dime si se hizo.`,
     ca: (p) =>
-      `No sé si ${p.what} s'ha fet: la teva aprovació es va enviar i no va arribar cap resposta. Comprova-ho amb ${p.name} i digues-me si s'ha fet.`,
+      `No sé si ${p.what} s'ha fet. No en tinc confirmació. Comprova-ho amb ${p.name} i digues-me si s'ha fet.`,
     fr: (p) =>
-      `Je ne sais pas si c'est fait pour ${p.what} : votre approbation a été envoyée et aucune réponse n'est revenue. Vérifiez auprès de ${p.name}, puis dites-moi si c'est fait.`,
+      `Je ne sais pas si c'est fait pour ${p.what}. Je n'ai pas de confirmation. Vérifiez auprès de ${p.name}, puis dites-moi si c'est fait.`,
   }),
   /**
    * After a model's answer that read the terms of changes still waiting
@@ -1096,7 +1114,7 @@ export const LINES = {
     ca: (p) =>
       `Es va aprovar ${p.what}, però encara no se sap si s'ha fet. Torna a provar aquesta mateixa aprovació; no he enviat res de nou.`,
     fr: (p) =>
-      `L'approbation de ${p.what} a été envoyée, mais on ne sait pas encore si c'est fait. Relancez cette même approbation ; je n'ai rien envoyé de nouveau.`,
+      `L'approbation de ${p.what} a été enregistrée, mais on ne sait pas encore si c'est fait. Relancez cette même approbation ; je n'ai rien envoyé de nouveau.`,
   }),
   expired: line<{ what: string } & Done>({
     en: (p) =>
@@ -1596,28 +1614,28 @@ export const LINES = {
   /** A new proposal with no place to keep it (`ProposalsFull`). */
   proposalsFull: line<{ name?: string | undefined }>({
     en: (p) =>
-      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there is an approval already sent whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
+      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
     es: (p) =>
-      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones ya enviadas cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
+      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
     ca: (p) =>
-      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions ja enviades de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
+      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
     fr: (p) =>
-      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation déjà envoyée dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
+      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
   }),
   /**
-   * A Company that can't be removed: an approval sent there has an unknown
+   * A Company that can't be removed: an approval there has an unknown
    * outcome, and without the Company it could never be retried. Retrying
    * needs the sign-in; the User's word on what they found needs none.
    */
   removalUnsettled: line<Name & { signedIn: boolean }>({
     en: (p) =>
-      `An approval sent to ${p.name} has an unknown outcome, so ${p.name} can't be removed yet: without ${p.name}, that approval could never be retried, and the same change could be asked for twice. ${p.signedIn ? "Retry the same approval" : `Sign in to ${p.name} again and retry the same approval`}, which ${p.name} performs at most once, or check with ${p.name} and tell me whether the change was done.`,
+      `An approval for ${p.name} has an unknown outcome, so ${p.name} can't be removed yet: without ${p.name}, that approval could never be retried, and the same change could be asked for twice. ${p.signedIn ? "Retry the same approval" : `Sign in to ${p.name} again and retry the same approval`}, which ${p.name} performs at most once, or check with ${p.name} and tell me whether the change was done.`,
     es: (p) =>
-      `Una aprobación enviada a ${p.name} tiene un resultado desconocido, así que aún no puedo quitar ${p.name}: sin ${p.name}, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. ${p.signedIn ? "Reintenta la misma aprobación" : `Vuelve a iniciar sesión en ${p.name} y reintenta la misma aprobación`}, que ${p.name} hace como mucho una vez, o compruébalo con ${p.name} y dime si el cambio se hizo.`,
+      `Una aprobación para ${p.name} tiene un resultado desconocido, así que aún no puedo quitar ${p.name}: sin ${p.name}, esa aprobación no se podría reintentar nunca, y el mismo cambio se podría pedir dos veces. ${p.signedIn ? "Reintenta la misma aprobación" : `Vuelve a iniciar sesión en ${p.name} y reintenta la misma aprobación`}, que ${p.name} hace como mucho una vez, o compruébalo con ${p.name} y dime si el cambio se hizo.`,
     ca: (p) =>
-      `Una aprovació enviada a ${p.name} té un resultat desconegut, així que encara no puc treure ${p.name}: sense ${p.name}, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. ${p.signedIn ? "Torna a provar la mateixa aprovació" : `Torna a iniciar sessió a ${p.name} i torna a provar la mateixa aprovació`}, que ${p.name} fa com a molt una vegada, o comprova-ho amb ${p.name} i digues-me si el canvi es va fer.`,
+      `Una aprovació per a ${p.name} té un resultat desconegut, així que encara no puc treure ${p.name}: sense ${p.name}, aquesta aprovació no es podria tornar a provar mai, i el mateix canvi es podria demanar dues vegades. ${p.signedIn ? "Torna a provar la mateixa aprovació" : `Torna a iniciar sessió a ${p.name} i torna a provar la mateixa aprovació`}, que ${p.name} fa com a molt una vegada, o comprova-ho amb ${p.name} i digues-me si el canvi es va fer.`,
     fr: (p) =>
-      `Une approbation envoyée à ${p.name} a un résultat inconnu, je ne peux donc pas encore retirer ${p.name} : sans ${p.name}, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. ${p.signedIn ? "Relancez la même approbation" : `Reconnectez-vous à ${p.name} et relancez la même approbation`}, que ${p.name} effectue au plus une fois, ou vérifiez auprès de ${p.name} et dites-moi si la modification a été faite.`,
+      `Une approbation pour ${p.name} a un résultat inconnu, je ne peux donc pas encore retirer ${p.name} : sans ${p.name}, cette approbation ne pourrait jamais être relancée, et la même modification pourrait être demandée deux fois. ${p.signedIn ? "Relancez la même approbation" : `Reconnectez-vous à ${p.name} et relancez la même approbation`}, que ${p.name} effectue au plus une fois, ou vérifiez auprès de ${p.name} et dites-moi si la modification a été faite.`,
   }),
   chatFailed: line({
     en: () =>

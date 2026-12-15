@@ -8,6 +8,10 @@ type TaskControlReply = Extract<
 
 const replies: Record<"en" | "es", Record<TaskControlReply, string>> = {
   en: {
+    completed:
+      "I’ve marked this topic as finished. No company action or approval has changed.",
+    suspended:
+      "I’ve paused this topic. No company action or approval has changed.",
     cancelled:
       "I’ve dropped the current topic. This doesn’t cancel any company action or change any pending approval.",
     resumed:
@@ -20,6 +24,10 @@ const replies: Record<"en" | "es", Record<TaskControlReply, string>> = {
       "I couldn’t identify one topic to resume. Please tell me what you’d like to pick up again.",
   },
   es: {
+    completed:
+      "He dado por terminado este tema. No se ha modificado ninguna acción ni aprobación.",
+    suspended:
+      "He puesto en pausa este tema. No se ha modificado ninguna acción ni aprobación.",
     cancelled:
       "He dejado de lado el tema actual. Esto no cancela ninguna acción de una empresa ni modifica ninguna aprobación pendiente.",
     resumed:

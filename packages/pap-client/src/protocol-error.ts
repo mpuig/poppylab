@@ -30,6 +30,7 @@ const codes = new Set([
   // Conversations (1.0 §8.13).
   "conversation_not_found",
   "conversation_closed",
+  "conversation_capacity",
   "direct_conversation_open",
   "request_id_conflict",
   "invalid_cursor",
@@ -45,7 +46,11 @@ export class ProtocolError extends Error {
     /** Operations v3: the raw, untrusted operation of an approval_required error. */
     public operation?: unknown,
     /** Operations v3: an approval_declined body (Company content). */
-    public declined?: { reason?: string },
+    public declined?: {
+      operation_id?: string;
+      revision?: string;
+      reason?: string;
+    },
     /** §8.13: the Direct Conversation a direct_conversation_open names. */
     public conversationId?: string,
     /**
@@ -207,6 +212,9 @@ export type Approval = {
   reference?: string;
 };
 const APPROVAL_ID = /^[A-Za-z0-9_-]{1,256}$/;
+export function approvalId(value: unknown): value is string {
+  return typeof value === "string" && APPROVAL_ID.test(value);
+}
 const INPUT_TYPE = /^[a-z][a-z0-9_-]{0,31}$/;
 
 /** `Poppy-Approval`: an RFC 9651 Dictionary (Strings, and an Integer time). */
@@ -336,10 +344,8 @@ export function approvalFrom(value: unknown): Approval | undefined {
     return undefined;
   const m = value as Record<string, unknown>;
   if (
-    typeof m.operation_id !== "string" ||
-    !APPROVAL_ID.test(m.operation_id) ||
-    typeof m.revision !== "string" ||
-    !APPROVAL_ID.test(m.revision) ||
+    !approvalId(m.operation_id) ||
+    !approvalId(m.revision) ||
     (m.approver !== "user" && m.approver !== "agent")
   )
     return undefined;
@@ -356,8 +362,6 @@ export function approvalFrom(value: unknown): Approval | undefined {
     m.input_type.length <= 32
       ? { input_type: m.input_type }
       : {}),
-    ...(typeof m.reference === "string" && APPROVAL_ID.test(m.reference)
-      ? { reference: m.reference }
-      : {}),
+    ...(approvalId(m.reference) ? { reference: m.reference } : {}),
   };
 }

@@ -3,10 +3,12 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   accountOperations,
+  answerInputSchema,
   conversationOperations,
   type ApiOperation,
 } from "./api-contract/index.ts";
 import { API_PREFIX, v1 } from "./api-http";
+import { readAnswer } from "./company-commands";
 import { openApiDocument } from "./openapi";
 
 const emptyCookies = {
@@ -38,6 +40,31 @@ it("serves the committed openapi.json directly without importing the OpenAPI gen
   expect(response.status).toBe(200);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await response.json()).toEqual(openApiDocument());
+});
+
+it("accepts an opaque resumeId only beside resume, in either member order", () => {
+  const resume = "https://company.example";
+  const resumeId = crypto.randomUUID();
+  for (const answer of [
+    { resume },
+    { resume, resumeId },
+    { resumeId, resume },
+  ]) {
+    expect(readAnswer(answer)).toEqual(answer);
+    expect(answerInputSchema.parse(answer)).toEqual(answer);
+  }
+  for (const answer of [
+    { resumeId },
+    { signout: resume, resumeId },
+    { resume, resumeId, signout: resume },
+    { resume, resumeId: null },
+    { resume, resumeId: "" },
+    { resume, resumeId: "not-issued" },
+    { resume, resumeId: resumeId + "a" },
+  ]) {
+    expect(readAnswer(answer)).toBeUndefined();
+    expect(answerInputSchema.safeParse(answer).success).toBe(false);
+  }
 });
 
 it("derives path parameters and request bodies for every api-contract operation", () => {
@@ -170,6 +197,21 @@ it("documents every request parameter and property in the generated OpenAPI docu
     "components.schemas.RegistrationCredential.response",
     "components.schemas.RegistrationCredential.type",
   ]);
+});
+
+it("documents optional proposal timing and informational-only results", () => {
+  const { properties, required } = openApiDocument().components.schemas
+    .Proposal as {
+    properties: Record<string, unknown>;
+    required: string[];
+  };
+  expect(properties.changedAt).toMatchObject({ type: "integer" });
+  expect(properties.informational).toMatchObject({
+    type: "boolean",
+    enum: [true],
+  });
+  expect(required).not.toContain("changedAt");
+  expect(required).not.toContain("informational");
 });
 
 it("bounds a proposal's labels as the agent keeps them: 64 at most, one short line each", () => {

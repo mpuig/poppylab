@@ -65,6 +65,11 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 
 vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
   allowedLocalOrigins: () => ["http://juniper.localhost:4100"],
+  approvalFor: (
+    await vi.importActual<typeof import("@poppy-lab/pap-agent/runtime")>(
+      "@poppy-lab/pap-agent/runtime",
+    )
+  ).approvalFor,
   sendApproval: state.send,
   recordOperation: (
     await vi.importActual<typeof OperationStore>(

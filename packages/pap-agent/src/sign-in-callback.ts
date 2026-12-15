@@ -1,3 +1,4 @@
+import { rememberedTasks } from "./task-memory";
 import {
   identity,
   clientFor,
@@ -17,7 +18,13 @@ import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
 import { keepTokenFields, tokenResponse } from "./token-response";
 import { serving } from "./deployment";
-import { acquireRun, saveRun, runForState, storedConversations } from "./runs";
+import {
+  acquireRun,
+  saveRun,
+  runForState,
+  storedConversations,
+  ConversationReadConflict,
+} from "./runs";
 import type { Run } from "./run-types";
 import { browserCaller, type CookieStore } from "./web";
 import {
@@ -27,7 +34,7 @@ import {
   recordAsked,
 } from "./transcript";
 import { keepLines } from "./inspector-log";
-import { askToResume } from "./chat-questions";
+import { finishSignInWait } from "./chat-questions";
 import { sameBySession } from "./same-account";
 import { languageOf } from "./language";
 import { say } from "./lines";
@@ -131,7 +138,13 @@ async function instructionAfterSignIn(
   // the token is refused there and the Session stays the earlier
   // account's; at any other Company nothing is sent and the rule is off.
   if (stored.companyAccount && enforces) {
-    const signedIn = (await storedConversations(visitor))
+    const signedIn = (
+      await storedConversations(visitor).catch((error) => {
+        // If a consistent scan is unavailable, do not infer account continuity.
+        if (error instanceof ConversationReadConflict) return [];
+        throw error;
+      })
+    )
       .filter((other) => other.id !== id)
       .flatMap((other) => other.run.connections)
       .filter(
@@ -336,7 +349,10 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     };
     // Preserve the conversation from public access, including across later
     // consent. Account-specific turns and approvals cannot cross accounts.
-    if (!connection.accountToken) keepPublicHistory(run, connection);
+    if (!connection.accountToken) {
+      rememberedTasks(run);
+      keepPublicHistory(run, connection);
+    }
     // §5.4: a new sign-in may be another account, so start a new Session.
     newSession(connection);
     delete connection.accountUnavailable;
@@ -387,7 +403,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     const sameAccount = (used && same) || bySession === "same";
     if (!sameAccount) {
       if (replaced) keepEarlierSignIn(run, connection);
-      else backToPublic(run, connection);
+      else backToPublic(run, connection, "first-login");
     }
     // Whose this sign-in is, in Iris's own name for it: the same account's
     // name only when the Company's answers show it is the same account.
@@ -421,9 +437,8 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
       connection,
       enforces,
     ).catch(() => undefined);
-    // The request that stopped for this sign-in: the agent asks whether to
-    // go on with it, and sends nothing until the User says so.
-    askToResume(run, connection);
+    // Only a matching read can produce an automatic continuation offer.
+    finishSignInWait(run, connection, pending);
     done = leave("done", listed?.key);
   } catch {
     done = undefined;

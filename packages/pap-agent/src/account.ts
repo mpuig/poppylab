@@ -17,7 +17,12 @@ import {
   useExtension,
 } from "./account-extensions";
 import { accountRecovery } from "./account-recovery";
-import type { AccountHandler, AccountRequest, Action } from "./account-request";
+import type {
+  AccountHandler,
+  AccountRequest,
+  Action,
+  ApprovalDispatch,
+} from "./account-request";
 import { signIn, signOut } from "./account-sign-in";
 import { connectionAt, connectionNamed } from "./connections";
 import {
@@ -29,19 +34,24 @@ import {
 import { isAccountCompany, serving } from "./deployment";
 import { extensionByKey } from "./domain-extension";
 import { keepLines } from "./inspector-log";
-import { conversationEnded, overBudget } from "./limits";
+import {
+  conversationEnded,
+  conversationReadConflictReply,
+  overBudget,
+} from "./limits";
 import { removeCompany } from "./removing";
-import { notSaved } from "./run-size";
+import { notSaved, RunNotSaved } from "./run-size";
 import {
   acquireRun,
   ConversationLimit,
+  ConversationReadConflict,
   conversationLimit,
   createRun,
   readConversation,
   saveRun,
   type Held,
 } from "./runs";
-import type { Operation, Run } from "./run-types";
+import type { Run } from "./run-types";
 import { forgetLostAccount } from "./transcript";
 import { shownOperation } from "./shown-operation";
 const issuer = "http://juniper.localhost:4100";
@@ -99,7 +109,14 @@ export async function accountReading(
       ),
     };
   const visitor = caller.user();
-  const run = visitor ? await readConversation(visitor, id) : undefined;
+  let run;
+  try {
+    run = visitor ? await readConversation(visitor, id) : undefined;
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { reply: conversationReadConflictReply() };
+    throw error;
+  }
   const reply = json(
     {
       // Unknown here: never started in this browser, or past its keep time.
@@ -133,6 +150,8 @@ export type AccountInput = {
   read: () => Promise<unknown>;
   conversation?: string | undefined;
   shown?: string | null;
+  /** Account APIs target an existing conversation, never a new one. */
+  requireConversation?: boolean;
 };
 /** An account action, for any channel, and the conversation it was in. */
 export async function accountAction(
@@ -169,17 +188,18 @@ export async function account(request: Request, cookies: CookieStore) {
 }
 
 /** What an account request is answered when its conversation couldn't be saved. */
-function notSavedReply(
-  error: unknown,
-  operationState?: Operation["state"],
-): Reply {
-  const { status, code, error: words } = notSaved(error);
+function notSavedReply(error: unknown, approval?: ApprovalDispatch): Reply {
+  const operationState = approval?.operationState;
+  const { status, code, error: words } = notSaved(error, operationState);
   return json(
     {
       code,
       error: words,
       trace: [],
       ...(operationState ? { operationState } : {}),
+      ...(approval?.dispatchState === "not_dispatched"
+        ? { dispatchState: approval.dispatchState }
+        : {}),
     },
     { status, headers: { "Cache-Control": "no-store" } },
   );
@@ -214,7 +234,13 @@ async function letIn(
     };
   const visitor = caller.user(true);
   const limited = await overBudget(caller.ip, visitor, "account");
-  if (limited) return { refused: limited };
+  if (limited)
+    return {
+      refused: {
+        ...limited,
+        body: { ...(limited.body as object), code: "account_rate_limited" },
+      },
+    };
   const named = input.conversation;
   const current = await acquireRun(visitor, named);
   if (current === "busy")
@@ -228,7 +254,11 @@ async function letIn(
   if (!held) {
     // One that ended is still on the page that names it: the page is told,
     // and no sign-in or approval starts in another conversation.
-    const over = await conversationEnded(visitor, named);
+    const over = await conversationEnded(
+      visitor,
+      named,
+      input.requireConversation,
+    );
     if (over) return { refused: over };
     let origin: string;
     try {
@@ -321,7 +351,7 @@ async function act(
   if ("refused" in allowed) return allowed.refused;
   const { visitor, held, body, connection } = allowed;
   const run = held.run;
-  const sent: { requested?: boolean } = {};
+  const approval: ApprovalDispatch = { visitor, held };
   let reply: Reply | undefined;
   let caught: unknown;
   let threw = false;
@@ -343,7 +373,7 @@ async function act(
             headers: { "Cache-Control": "no-store" },
           });
     } else {
-      reply = await actOn(run, connection, body, caller, sent);
+      reply = await actOn(run, connection, body, caller, approval);
     }
   } catch (error) {
     threw = true;
@@ -352,15 +382,12 @@ async function act(
   try {
     await saveRun(visitor, held);
   } catch (error) {
-    const operationState =
-      sent.requested &&
-      (body.action === "approve" || body.action === "retry") &&
-      body.id
-        ? connection.operations?.[body.id]?.state
-        : undefined;
-    return notSavedReply(error, operationState);
+    return notSavedReply(error, approval);
   }
-  if (threw) throw caught;
+  if (threw) {
+    if (caught instanceof RunNotSaved) return notSavedReply(caught, approval);
+    throw caught;
+  }
   return reply!;
 }
 
@@ -377,7 +404,7 @@ export async function actOn(
   connection: AccountRequest["connection"],
   body: Action,
   caller: Caller,
-  sent?: { requested?: boolean },
+  approval?: ApprovalDispatch,
 ): Promise<Reply> {
   if (!isAccountCompany(new URL(connection.url).origin))
     return json(
@@ -398,7 +425,7 @@ export async function actOn(
     written: [],
     knewLost: !!connection.accountUnavailable,
     others: [],
-    operationRequested: false,
+    ...(approval ? { approval } : {}),
   };
   const { knewLost } = request;
   const withAccount = !!connection.accountToken;
@@ -407,8 +434,20 @@ export async function actOn(
     if (extension) return await useExtension(request, extension);
     const handler = ACTIONS.get(body.action);
     if (!handler) throw new Error();
-    return await handler(request);
+    const reply = await handler(request);
+    if (
+      reply.status >= 400 &&
+      request.operationRequested?.state === "uncertain"
+    )
+      return {
+        ...reply,
+        body: { ...(reply.body as object), operationState: "uncertain" },
+      };
+    return reply;
   } catch (error) {
+    if (error instanceof RunNotSaved) throw error;
+    const uncertain = request.operationRequested?.state === "uncertain";
+    const state = uncertain ? { operationState: "uncertain" as const } : {};
     // A request that failed answers with the lines written before it did,
     // as a chat turn does: the page lists what is kept.
     const recovery = accountRecovery(error);
@@ -417,7 +456,12 @@ export async function actOn(
       // With the message about the lost access goes what the page still
       // shows: the answers and proposals Iris got with the account are gone.
       return json(
-        { ...recovery, trace, ...lostAccess(run, connection, knewLost) },
+        {
+          ...recovery,
+          ...state,
+          trace,
+          ...lostAccess(run, connection, knewLost),
+        },
         {
           status: recovery.status,
           headers: { "Cache-Control": "no-store" },
@@ -431,7 +475,11 @@ export async function actOn(
     )
       return json(
         {
-          error: `${error.message}. Wait before trying again. An uncertain approval is retried with the same approval, never a new proposal.`,
+          ...(uncertain ? { code: "outcome_unknown", next: "status" } : {}),
+          ...state,
+          error: uncertain
+            ? "The approval's outcome is unknown. After the wait, retry the same approval, or check with the Company and say whether it was done. Don't ask for a new proposal yet."
+            : `${error.message}. Wait before trying again.`,
           trace,
         },
         {
@@ -451,6 +499,7 @@ export async function actOn(
       return json({ error: error.message }, { status: 400 });
     return json(
       {
+        ...state,
         code: request.operationRequested
           ? "outcome_unknown"
           : "account_request_failed",
@@ -466,7 +515,11 @@ export async function actOn(
       },
     );
   } finally {
-    if (sent && request.operationRequested) sent.requested = true;
+    if (approval && request.operationRequested) {
+      const op = request.operationRequested;
+      approval.operationState =
+        connection.operations?.[op.operation_id]?.state ?? op.state;
+    }
     keepLines(
       run,
       connection,

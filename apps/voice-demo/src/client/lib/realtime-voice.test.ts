@@ -15,9 +15,14 @@ function controllerHarness(
     ok: true,
   }));
   const onError = vi.fn();
+  const onTransportFailure = vi.fn();
+  const onUserTranscript = vi.fn();
+  const onAssistantTranscript = vi.fn();
+  const onAssistantPartialCleared = vi.fn();
   const onGateWaiting = vi.fn();
   const onInterruption = vi.fn();
   const onAssistantSpeaking = vi.fn();
+  const onUserSpeaking = vi.fn();
   const controller = new RealtimeWebRtcController({
     getOpenAiKey: () => "",
     getLanguage: () => "en",
@@ -31,21 +36,28 @@ function controllerHarness(
     onGateWaiting,
     onInterruption,
     ...(beginLabTurn && { beginLabTurn }),
-    onUserSpeaking: vi.fn(),
+    onUserSpeaking,
     onUserPartialTranscript: vi.fn(),
-    onUserTranscript: vi.fn(),
+    onUserTranscript,
     onAssistantDelta: vi.fn(),
-    onAssistantTranscript: vi.fn(),
+    onAssistantTranscript,
+    onAssistantPartialCleared,
     onError,
+    onTransportFailure,
     onToolCall,
   });
   return {
     controller,
     onError,
+    onTransportFailure,
+    onUserTranscript,
+    onAssistantTranscript,
+    onAssistantPartialCleared,
     onToolCall,
     onGateWaiting,
     onInterruption,
     onAssistantSpeaking,
+    onUserSpeaking,
   };
 }
 
@@ -62,7 +74,7 @@ function harness(...args: Parameters<typeof controllerHarness>) {
   };
   wire.running = true;
   wire.dc = { readyState: "open", send, close: vi.fn() };
-  const audio = { muted: false, pause: vi.fn(), srcObject: null };
+  const audio = { muted: true, pause: vi.fn(), srcObject: null };
   wire.audioEl = audio;
   const event = (type: string, fields = {}) =>
     wire.handleEvent(JSON.stringify({ type, ...fields }));
@@ -110,6 +122,7 @@ function harness(...args: Parameters<typeof controllerHarness>) {
   return {
     ...callbacks,
     send,
+    raw: (s: string) => wire.handleEvent(s),
     event,
     speech,
     transcript,
@@ -121,11 +134,116 @@ function harness(...args: Parameters<typeof controllerHarness>) {
   };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("attributes late cancellation and clear without revoking the new playback owner", async () => {
+  vi.useFakeTimers();
+  const capture = new VoiceLabCapture();
+  const h = harness(
+    async () => 1,
+    false,
+    (m) => capture.beginTurn(m),
+  );
+  h.speech("a");
+  h.created("r1", true);
+  h.event("output_audio_buffer.started", { response_id: "r1" });
+  h.speech("b");
+  h.created("r2", true);
+  h.event("output_audio_buffer.started", { response_id: "r2" });
+  await vi.advanceTimersByTimeAsync(50);
+  h.event("response.done", { response: { id: "r1", status: "cancelled" } });
+  h.event("output_audio_buffer.cleared", { response_id: "r1" });
+  const [a, b] = JSON.parse(capture.exportJson()).turns;
+  expect(a).toMatchObject({
+    cancelled: true,
+    interruptionMs: 50,
+    interruptionSource: "speech",
+  });
+  expect(b.cancelled).toBeUndefined();
+  expect(h.audio.muted).toBe(false);
+  expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
+});
+
+it("forgets pending measurement acknowledgements immediately on opt-out", () => {
+  const capture = new VoiceLabCapture();
+  const h = harness(
+    async () => 1,
+    false,
+    (m) => capture.beginTurn(m),
+  );
+  h.speech("a");
+  h.created("r", true);
+  h.event("output_audio_buffer.started", { response_id: "r" });
+  h.controller.interrupt();
+  h.controller.discardMeasurements();
+  const before = capture.exportJson();
+  h.event("response.done", { response: { id: "r", status: "cancelled" } });
+  h.event("output_audio_buffer.cleared", { response_id: "r" });
+  expect(capture.exportJson()).toBe(before);
+});
+
+it("does not carry an incomplete response into the next notification", () => {
+  const h = harness(async () => 1, false);
+  h.speech("a");
+  h.created("a", true);
+  h.event("response.output_audio_transcript.delta", {
+    response_id: "a",
+    delta: "old",
+  });
+  h.event("response.done", { response: { id: "a", status: "cancelled" } });
+  expect(h.onAssistantPartialCleared).toHaveBeenCalledOnce();
+  h.controller.notifyEvent("notice");
+  h.created("b");
+  h.event("response.output_audio_transcript.delta", {
+    response_id: "b",
+    delta: "new",
+  });
+  h.event("response.output_audio_transcript.done", { response_id: "b" });
+  expect(h.onAssistantTranscript).toHaveBeenCalledWith("new");
+});
+
+it("distinguishes conflicting final transcripts from timeouts and still blocks tools", async () => {
+  vi.useFakeTimers();
+  const capture = new VoiceLabCapture();
+  const h = harness(
+    async () => 1,
+    false,
+    (m) => capture.beginTurn(m),
+    true,
+  );
+  h.speech("a");
+  h.transcript("a", "first");
+  h.transcript("a", "different");
+  h.created("r", true);
+  h.tool("r");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(JSON.parse(capture.exportJson()).turns[0]).toMatchObject({
+    verdict: "conflict",
+    gateMs: 0,
+    toolsBlocked: true,
+  });
+  expect(h.onToolCall).not.toHaveBeenCalled();
+});
+
+it("handles malformed error IDs without retiring the pending notification", () => {
+  vi.useFakeTimers();
+  const h = harness(async () => 1, false);
+  h.controller.notifyEvent("first");
+  h.event("error", { error: { event_id: 12, message: {} } });
+  expect(h.onError).not.toHaveBeenCalled();
+  h.controller.notifyEvent("second");
+  expect(h.creates()).toBe(1);
+});
 
 class SimulatedDataChannel {
   readyState = "connecting";
   onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
   send = vi.fn<(wire: string) => void>();
 
   open() {
@@ -133,36 +251,60 @@ class SimulatedDataChannel {
     this.onopen?.();
   }
 
-  close() {
+  close = vi.fn(() => {
     this.readyState = "closed";
-  }
+    this.onclose?.();
+  });
 
   messages() {
     return this.send.mock.calls.map(([raw]) => JSON.parse(raw));
+  }
+
+  event(type: string, fields = {}) {
+    this.onmessage?.({ data: JSON.stringify({ type, ...fields }) });
   }
 }
 
 function startupHarness() {
   const channels: SimulatedDataChannel[] = [];
+  const peers: SimulatedPeer[] = [];
   const setRemoteDescription = vi.fn<() => Promise<void>>().mockResolvedValue();
-  vi.stubGlobal(
-    "RTCPeerConnection",
-    class {
-      createDataChannel() {
-        const channel = new SimulatedDataChannel();
-        channels.push(channel);
-        return channel;
-      }
-      async createOffer() {
-        return { sdp: "offer" };
-      }
-      setLocalDescription = vi.fn().mockResolvedValue(undefined);
-      setRemoteDescription = setRemoteDescription;
-      close = vi.fn();
-    },
-  );
+  class SimulatedPeer {
+    connectionState = "new";
+    onconnectionstatechange: (() => void) | null = null;
+    ontrack: ((event: { streams: unknown[] }) => void) | null = null;
+    addTrack = vi.fn();
+    constructor() {
+      peers.push(this);
+    }
+    createDataChannel() {
+      const channel = new SimulatedDataChannel();
+      channels.push(channel);
+      return channel;
+    }
+    async createOffer() {
+      return { sdp: "offer" };
+    }
+    setLocalDescription = vi.fn().mockResolvedValue(undefined);
+    setRemoteDescription = setRemoteDescription;
+    close = vi.fn();
+  }
+  const tracks: { enabled: boolean; stop: ReturnType<typeof vi.fn> }[] = [];
+  const audio = {
+    srcObject: null,
+    pause: vi.fn(),
+    play: vi.fn().mockResolvedValue(undefined),
+  };
+  const closeAudioContext = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("RTCPeerConnection", SimulatedPeer);
   vi.stubGlobal("navigator", {
-    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+    mediaDevices: {
+      getUserMedia: async () => {
+        const track = { enabled: true, stop: vi.fn() };
+        tracks.push(track);
+        return { getTracks: () => [track], getAudioTracks: () => [track] };
+      },
+    },
   });
   vi.stubGlobal(
     "AudioContext",
@@ -173,10 +315,10 @@ function startupHarness() {
       createAnalyser() {
         return {};
       }
-      close = vi.fn().mockResolvedValue(undefined);
+      close = closeAudioContext;
     },
   );
-  vi.stubGlobal("document", { createElement: () => ({ pause: vi.fn() }) });
+  vi.stubGlobal("document", { createElement: () => audio });
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   vi.stubGlobal("fetch", async (url: string) =>
@@ -185,10 +327,24 @@ function startupHarness() {
       : new Response("answer"),
   );
   return {
-    controller: controllerHarness(async () => 1).controller,
+    ...controllerHarness(async () => 1, false),
     channels,
+    peers,
+    tracks,
+    audio,
+    closeAudioContext,
     setRemoteDescription,
   };
+}
+
+async function startWithOpenChannel(h: ReturnType<typeof startupHarness>) {
+  const index = h.channels.length;
+  const start = h.controller.start();
+  await vi.waitFor(() =>
+    expect(h.channels[index]?.onopen).toBeTypeOf("function"),
+  );
+  h.channels[index]!.open();
+  await start;
 }
 
 function liveStateUpdate(summary: string) {
@@ -204,16 +360,16 @@ function liveStateUpdate(summary: string) {
 }
 
 describe("Realtime updateLiveState", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it("sends only the latest summary when the channel opens after startup", async () => {
     const { controller, channels } = startupHarness();
-    await controller.start();
+    const start = controller.start();
+    await vi.waitFor(() => expect(channels[0]?.onopen).toBeTypeOf("function"));
     const channel = channels[0]!;
     controller.updateLiveState("Connected companies: Juniper");
     controller.updateLiveState("Connected companies: Juniper, Lantern");
     expect(channel.send).not.toHaveBeenCalled();
     channel.open();
+    await start;
     controller.updateLiveState(" Connected companies: Juniper, Lantern ");
     expect(channel.messages()).toEqual([
       liveStateUpdate("Connected companies: Juniper, Lantern"),
@@ -243,11 +399,13 @@ describe("Realtime updateLiveState", () => {
 
   it("drops a cleared pending summary and restores base instructions after a sent summary", async () => {
     const { controller, channels } = startupHarness();
-    await controller.start();
+    const start = controller.start();
+    await vi.waitFor(() => expect(channels[0]?.onopen).toBeTypeOf("function"));
     const channel = channels[0]!;
     controller.updateLiveState("Connected companies: Juniper");
     controller.updateLiveState("");
     channel.open();
+    await start;
     expect(channel.send).not.toHaveBeenCalled();
 
     controller.updateLiveState("Connected companies: Juniper");
@@ -261,7 +419,8 @@ describe("Realtime updateLiveState", () => {
 
   it("discards pending state on stop and ignores a late open from the old channel", async () => {
     const { controller, channels } = startupHarness();
-    await controller.start();
+    const canceled = controller.start().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(channels[0]?.onopen).toBeTypeOf("function"));
     const oldChannel = channels[0]!;
     const lateOpen = oldChannel.onopen;
     controller.updateLiveState("Connected companies: Juniper");
@@ -269,17 +428,198 @@ describe("Realtime updateLiveState", () => {
     expect(oldChannel.onopen).toBeNull();
     controller.updateLiveState("Updated while stopped");
 
-    await controller.start();
+    const start = controller.start();
+    await expect(canceled).resolves.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(channels[1]?.onopen).toBeTypeOf("function"));
     const channel = channels[1]!;
     oldChannel.open();
     lateOpen?.();
     channel.open();
+    await start;
     expect(oldChannel.send).not.toHaveBeenCalled();
     expect(channel.send).not.toHaveBeenCalled();
     controller.updateLiveState("Connected companies: Lantern");
     expect(channel.messages()).toEqual([
       liveStateUpdate("Connected companies: Lantern"),
     ]);
+  });
+});
+
+describe("Realtime transport boundaries", () => {
+  it.each([
+    ["startup", "peer"],
+    ["startup", "channel"],
+    ["running", "peer"],
+    ["running", "channel"],
+  ])("cleans up and restarts after %s %s failure", async (phase, transport) => {
+    const h = startupHarness();
+    let finishStartup!: () => void;
+    if (phase === "startup") {
+      h.setRemoteDescription.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishStartup = resolve;
+        }),
+      );
+    }
+    const start = h.controller.start().catch((error: unknown) => error);
+    if (phase === "startup") {
+      await vi.waitFor(() =>
+        expect(h.setRemoteDescription).toHaveBeenCalledOnce(),
+      );
+    } else {
+      await vi.waitFor(() =>
+        expect(h.channels[0]?.onopen).toBeTypeOf("function"),
+      );
+      h.channels[0]!.open();
+      await expect(start).resolves.toBeUndefined();
+    }
+    const peer = h.peers[0]!;
+    const channel = h.channels[0]!;
+    const lateClose = channel.onclose;
+    const latePeerChange = peer.onconnectionstatechange;
+    if (transport === "peer") {
+      peer.connectionState = "failed";
+      peer.onconnectionstatechange?.();
+    } else {
+      channel.readyState = "closed";
+      channel.onclose?.();
+    }
+    expect(h.onTransportFailure).toHaveBeenCalledExactlyOnceWith(
+      transport === "peer"
+        ? "Realtime WebRTC connection failed."
+        : "Realtime DataChannel closed unexpectedly.",
+    );
+    expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+    expect(h.closeAudioContext).toHaveBeenCalledOnce();
+    expect(h.audio.pause).toHaveBeenCalledOnce();
+    expect(peer.close).toHaveBeenCalledOnce();
+    expect(peer.onconnectionstatechange).toBeNull();
+    expect(channel.onclose).toBeNull();
+
+    await startWithOpenChannel(h);
+    peer.connectionState = "failed";
+    latePeerChange?.();
+    lateClose?.();
+    if (phase === "startup") {
+      finishStartup();
+      await expect(start).resolves.toMatchObject({ name: "AbortError" });
+    }
+    expect(h.onTransportFailure).toHaveBeenCalledOnce();
+    expect(h.tracks[1]?.stop).not.toHaveBeenCalled();
+    h.controller.stop();
+    h.controller.stop();
+    expect(h.tracks[1]?.stop).toHaveBeenCalledOnce();
+  });
+
+  it("cleans up a rejected SDP answer and permits retry", async () => {
+    const h = startupHarness();
+    h.setRemoteDescription.mockRejectedValueOnce(new Error("Invalid answer"));
+    await expect(h.controller.start()).rejects.toThrow("Invalid answer");
+    expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+    expect(h.peers[0]?.close).toHaveBeenCalledOnce();
+    expect(h.channels[0]?.close).toHaveBeenCalledOnce();
+    expect(h.closeAudioContext).toHaveBeenCalledOnce();
+    await startWithOpenChannel(h);
+    expect(h.tracks[1]?.stop).not.toHaveBeenCalled();
+    h.controller.stop();
+  });
+
+  it("isolates old transcripts, audio and tool continuations when a conversation gets a fresh transport", async () => {
+    const h = startupHarness();
+    let finishTool!: (output: Record<string, unknown>) => void;
+    h.onToolCall.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishTool = resolve;
+        }),
+    );
+    await startWithOpenChannel(h);
+    const old = h.channels[0]!;
+    const lateMessage = old.onmessage!;
+    const lateTrack = h.peers[0]?.ontrack;
+    old.event("input_audio_buffer.speech_started", { item_id: "old" });
+    old.event("input_audio_buffer.speech_stopped", { item_id: "old" });
+    old.event("response.created", { response: { id: "reply" } });
+    old.event("output_audio_buffer.started", { response_id: "reply" });
+    old.event("response.done", {
+      response: {
+        id: "reply",
+        status: "completed",
+        output: ["first", "second"].map((call_id) => ({
+          type: "function_call",
+          name: "ask_poppy_agent",
+          call_id,
+        })),
+      },
+    });
+    expect(h.onToolCall).toHaveBeenCalledOnce();
+    h.controller.stop();
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(false);
+    expect(h.onToolCall.mock.calls[0]?.[2].current()).toBe(false);
+    expect(h.audio.pause).toHaveBeenCalledOnce();
+    h.controller.setMuted(true);
+    await startWithOpenChannel(h);
+    expect(h.tracks[1]?.enabled).toBe(false);
+    const current = h.channels[1]!;
+    for (const event of [
+      {
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "old",
+        transcript: "old user words",
+      },
+      { type: "response.created", response: { id: "late-reply" } },
+      { type: "output_audio_buffer.started", response_id: "late-reply" },
+      {
+        type: "response.output_audio_transcript.done",
+        response_id: "late-reply",
+        transcript: "old assistant words",
+      },
+    ])
+      lateMessage({ data: JSON.stringify(event) });
+    lateTrack?.({ streams: [{}] });
+    current.event("conversation.item.input_audio_transcription.completed", {
+      item_id: "old",
+      transcript: "unmatched old user words",
+    });
+    current.event("response.output_audio_transcript.done", {
+      response_id: "late-reply",
+      transcript: "unmatched old assistant words",
+    });
+    finishTool({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.onToolCall).toHaveBeenCalledOnce();
+    expect(h.onUserTranscript).not.toHaveBeenCalled();
+    expect(h.onAssistantTranscript).not.toHaveBeenCalled();
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(false);
+    expect(h.audio.play).not.toHaveBeenCalled();
+    expect(h.audio.srcObject).toBeNull();
+    expect(old.messages()).toEqual([]);
+    expect(current.messages()).toEqual([]);
+    current.event("input_audio_buffer.speech_started", { item_id: "new" });
+    current.event("input_audio_buffer.speech_started", { item_id: "newer" });
+    current.event("conversation.item.input_audio_transcription.completed", {
+      item_id: "new",
+      transcript: "new user words",
+    });
+    expect(h.onUserTranscript).toHaveBeenCalledExactlyOnceWith(
+      "new user words",
+    );
+    // Native playback for this reply may start only after the latest speech stops.
+    current.event("input_audio_buffer.speech_stopped", { item_id: "newer" });
+    current.event("response.created", { response: { id: "new-reply" } });
+    current.event("response.output_audio_transcript.done", {
+      response_id: "late-reply",
+      transcript: "unmatched old assistant words",
+    });
+    current.event("response.output_audio_transcript.done", {
+      response_id: "new-reply",
+      transcript: "new assistant words",
+    });
+    expect(h.onAssistantTranscript).toHaveBeenCalledExactlyOnceWith(
+      "new assistant words",
+    );
+    h.controller.stop();
   });
 });
 
@@ -607,6 +947,34 @@ describe("Realtime Jev turn gating", () => {
   });
 });
 
+it.each([false, true])(
+  "does not transfer speech or audio ownership to a stale event (parallel %s)",
+  (parallel) => {
+    const h = harness(async () => 1, false, undefined, parallel);
+    h.speech("old");
+    h.created("previous", true);
+    h.event("input_audio_buffer.speech_started", { item_id: "current" });
+    h.event("output_audio_buffer.started", { response_id: "previous" });
+    h.event("input_audio_buffer.speech_stopped", { item_id: "old" });
+    expect(h.audio.muted).toBe(true);
+    expect(h.onAssistantSpeaking).not.toHaveBeenCalledWith(true);
+    expect(h.onUserSpeaking).toHaveBeenLastCalledWith(true);
+    h.controller.stop();
+  },
+);
+
+it("ignores malformed frames without dispatching tools", () => {
+  const h = harness(async () => 1, false);
+  h.raw("null");
+  h.speech("speech");
+  h.created("reply", true);
+  h.event("response.done", {
+    response: { id: "reply", status: "completed", output: [null] },
+  });
+  expect(h.onToolCall).not.toHaveBeenCalled();
+  h.controller.stop();
+});
+
 describe("Realtime voice lab events", () => {
   it("measures native playback after response.done and attributes barge-in to the interrupted reply", async () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
@@ -629,11 +997,11 @@ describe("Realtime voice lab events", () => {
     vi.advanceTimersByTime(500);
     h.speech("barge-in");
     expect(h.onInterruption).toHaveBeenLastCalledWith("speech");
-    expect(h.audio.muted).toBe(false);
+    expect(h.audio.muted).toBe(true);
     expect(h.send).not.toHaveBeenCalled();
     vi.advanceTimersByTime(37);
     h.event("output_audio_buffer.cleared", { response_id: "unrelated" });
-    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
+    expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(false);
     h.event("output_audio_buffer.cleared", {
       response_id: "private-response-id",
     });
@@ -648,6 +1016,7 @@ describe("Realtime voice lab events", () => {
             interruptionMs: 37,
             gateMs: null,
             interrupted: true,
+            interruptionSource: "speech",
           },
           {
             mode: "vad",
@@ -692,6 +1061,8 @@ describe("Realtime voice lab events", () => {
         interruptionMs: null,
         gateMs: null,
         interrupted: false,
+        checkMs: 0,
+        verdict: "hold",
       },
       {
         mode: "jev",
@@ -699,11 +1070,13 @@ describe("Realtime voice lab events", () => {
         interruptionMs: null,
         gateMs: 1500,
         interrupted: false,
+        verdict: "no_transcript",
       },
     ]);
   });
 
   it("cuts playback locally on Stop, blocks the stale approval and unmutes only on the next reply", () => {
+    vi.useFakeTimers();
     const capture = new VoiceLabCapture();
     const h = harness(
       async () => 1,
@@ -725,15 +1098,80 @@ describe("Realtime voice lab events", () => {
     h.speech("new");
     h.created("second");
     h.event("output_audio_buffer.started", { response_id: "second" });
+    vi.advanceTimersByTime(40);
     h.event("output_audio_buffer.cleared", { response_id: "first" });
     expect(h.audio.muted).toBe(false);
     expect(h.onAssistantSpeaking).toHaveBeenLastCalledWith(true);
     expect(h.onInterruption).toHaveBeenLastCalledWith(null);
     expect(JSON.parse(capture.exportJson()).turns[0]).toMatchObject({
       interrupted: true,
-      interruptionMs: null,
+      interruptionSource: "stop",
+      interruptionMs: 40,
     });
   });
+
+  it("records the first transcript and a confirmed cancellation on the original turn only", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const capture = new VoiceLabCapture();
+    const h = harness(
+      async () => 1,
+      false,
+      (mode) => capture.beginTurn(mode),
+    );
+    h.speech("a");
+    h.created("reply");
+    const delta = (id: string) =>
+      h.event("response.output_audio_transcript.delta", {
+        response_id: id,
+        delta: "private",
+      });
+    delta("unbound");
+    vi.advanceTimersByTime(123);
+    delta("reply");
+    vi.advanceTimersByTime(99);
+    delta("reply");
+    h.speech("b");
+    h.tool("reply", "cancelled");
+    const json = capture.exportJson();
+    const [a, b] = JSON.parse(json).turns;
+    expect(a).toMatchObject({
+      firstTextMs: 123,
+      cancelled: true,
+      interrupted: false,
+    });
+    expect(b.cancelled).toBeUndefined();
+    expect(json).not.toContain("private");
+  });
+
+  it.each(["timeout", "unavailable", "hold", "complete"])(
+    "separates parallel gate and tool outcomes: %s",
+    async (result) => {
+      vi.useFakeTimers({
+        toFake: ["performance", "setTimeout", "clearTimeout"],
+      });
+      const capture = new VoiceLabCapture();
+      const h = harness(
+        async () => {
+          if (result === "timeout") return new Promise<number>(() => {});
+          if (result === "unavailable") throw new Error("private");
+          return result === "complete" ? 0.9 : 0.1;
+        },
+        false,
+        (mode) => capture.beginTurn(mode),
+        true,
+      );
+      h.speech("a");
+      h.created("r");
+      h.transcript("a", "private");
+      h.tool("r");
+      await vi.advanceTimersByTimeAsync(1600);
+      const [turn] = JSON.parse(capture.exportJson()).turns;
+      expect(turn.verdict).toBe(result);
+      expect(turn.toolsBlocked).toBe(result === "complete" ? undefined : true);
+      expect(h.onToolCall).toHaveBeenCalledTimes(result === "complete" ? 1 : 0);
+      expect(capture.exportJson()).not.toContain("private");
+    },
+  );
 
   it("does not backfill pre-opt-in speech or capture system notices", () => {
     const capture = new VoiceLabCapture();
@@ -783,4 +1221,321 @@ it("releases a microphone that resolves after Realtime voice has been stopped", 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("starts and cancels voice without native AbortSignal.any", async () => {
+  const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+    throw Error("unsupported");
+  });
+  const h = startupHarness();
+  try {
+    await startWithOpenChannel(h);
+    h.controller.stop();
+    expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+  } finally {
+    any.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("cancels startup and releases the microphone even if the SDP fetch ignores abort", async () => {
+  const h = startupHarness();
+  const stalled = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/api/realtime/session"
+      ? Promise.resolve(Response.json({ token: "fixture" }))
+      : stalled(),
+  );
+  const result = h.controller.start().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(stalled).toHaveBeenCalledOnce());
+  h.controller.stop();
+  expect(await result).toMatchObject({ name: "AbortError" });
+  expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+  expect(h.peers[0]?.close).toHaveBeenCalledOnce();
+}, 500);
+
+it("times out across the whole startup and stops a late microphone stream", async () => {
+  const h = startupHarness();
+  const deadline = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(deadline.signal);
+  const lateTrack = { enabled: true, stop: vi.fn() };
+  let resolveStream!: (stream: { getTracks(): (typeof lateTrack)[] }) => void;
+  const getUserMedia = vi.fn(
+    () =>
+      new Promise((resolve: typeof resolveStream) => {
+        resolveStream = resolve;
+      }),
+  );
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  const result = h.controller.start().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+  expect(timeout).toHaveBeenCalledExactlyOnceWith(20_000);
+  deadline.abort(new DOMException("Startup limit reached", "TimeoutError"));
+  expect(await result).toMatchObject({ name: "TimeoutError" });
+  resolveStream({ getTracks: () => [lateTrack] });
+  await vi.waitFor(() => expect(lateTrack.stop).toHaveBeenCalledOnce());
+  expect(h.peers).toHaveLength(0);
+  await expect(h.controller.start()).rejects.toMatchObject({
+    name: "TimeoutError",
+  });
+});
+
+it("times out a negotiated peer whose data channel never opens and ignores its late events", async () => {
+  vi.useFakeTimers();
+  const h = startupHarness();
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const result = h.controller.start().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(h.channels[0]?.onopen).toBeTypeOf("function"));
+  const channel = h.channels[0]!;
+  const lateOpen = channel.onopen!;
+  const lateMessage = channel.onmessage!;
+  const lateTrack = h.peers[0]!.ontrack!;
+  expect(h.setRemoteDescription).toHaveBeenCalledOnce();
+  h.controller.updateLiveState("Pending old state");
+  deadline.abort(new DOMException("Deadline expired", "TimeoutError"));
+  await expect(result).resolves.toMatchObject({ name: "TimeoutError" });
+  expect(h.onTransportFailure).toHaveBeenCalledExactlyOnceWith(
+    "Realtime WebRTC did not become ready in time.",
+  );
+  expect(h.tracks[0]?.stop).toHaveBeenCalledOnce();
+  expect(h.peers[0]?.close).toHaveBeenCalledOnce();
+  expect(channel.close).toHaveBeenCalledOnce();
+  expect(h.closeAudioContext).toHaveBeenCalledOnce();
+
+  await startWithOpenChannel(h);
+  lateOpen();
+  lateTrack({ streams: [{}] });
+  lateMessage({
+    data: JSON.stringify({ type: "error", error: { message: "Old channel" } }),
+  });
+  expect(channel.send).not.toHaveBeenCalled();
+  expect(h.channels[1]?.send).not.toHaveBeenCalled();
+  expect(h.onError).not.toHaveBeenCalled();
+  expect(h.audio.play).not.toHaveBeenCalled();
+  h.controller.stop();
+});
+
+describe("Realtime response.create acknowledgement", () => {
+  const ackBudget = 5000;
+
+  it("does not let an expired response mute audio already playing for a newer turn", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1);
+    h.speech("one");
+    h.transcript("one", "First request");
+    await vi.advanceTimersByTimeAsync(ackBudget + 1);
+    h.speech("two");
+    h.transcript("two", "Next request");
+    await vi.advanceTimersByTimeAsync(0);
+    const [expired, current] = h.responseRequests();
+    h.event("response.created", {
+      response: { id: "new", metadata: current.response.metadata },
+    });
+    h.event("output_audio_buffer.started", { response_id: "new" });
+    expect(h.audio.muted).toBe(false);
+    h.event("response.created", {
+      response: { id: "old", metadata: expired.response.metadata },
+    });
+    h.event("output_audio_buffer.started", { response_id: "old" });
+    h.event("output_audio_buffer.stopped", { response_id: "old" });
+    expect(h.audio.muted).toBe(false);
+    h.event("output_audio_buffer.stopped", { response_id: "new" });
+    expect(h.audio.muted).toBe(true);
+    h.controller.stop();
+  });
+
+  it("never retries a lost Jev response, releases a newer ready turn, and isolates late output", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1);
+    h.speech("first");
+    h.transcript("first", "Approve that");
+    await vi.advanceTimersByTimeAsync(0);
+    const [expired] = h.responseRequests();
+    h.speech("second");
+    h.transcript("second", "Show my balance instead");
+    await vi.advanceTimersByTimeAsync(ackBudget - 1);
+    expect(h.creates()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.creates()).toBe(2);
+    const current = h.responseRequests()[1];
+    h.event("response.created", {
+      response: { id: "current", metadata: current.response.metadata },
+    });
+    h.event("response.created", {
+      response: { id: "expired", metadata: expired.response.metadata },
+    });
+    h.event("error", {
+      error: { event_id: expired.event_id, message: "Late rejection" },
+    });
+    h.event("output_audio_buffer.started", { response_id: "expired" });
+    h.event("response.output_audio_transcript.done", {
+      response_id: "expired",
+      transcript: "Old reply",
+    });
+    h.tool("expired");
+    expect(h.audio.muted).toBe(true);
+    expect(h.onAssistantTranscript).not.toHaveBeenCalled();
+    expect(h.onAssistantSpeaking).not.toHaveBeenCalledWith(true);
+    expect(h.onToolCall).not.toHaveBeenCalled();
+    expect(h.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual({
+      type: "response.cancel",
+      response_id: "expired",
+    });
+    h.event("output_audio_buffer.started", { response_id: "current" });
+    expect(h.audio.muted).toBe(false);
+    h.event("response.output_audio_transcript.done", {
+      response_id: "current",
+      transcript: "Current reply",
+    });
+    expect(h.onAssistantTranscript).toHaveBeenCalledExactlyOnceWith(
+      "Current reply",
+    );
+    await vi.advanceTimersByTimeAsync(ackBudget);
+    expect(h.creates()).toBe(2);
+    expect(h.onError).not.toHaveBeenCalled();
+    h.controller.stop();
+  });
+
+  it.each([false, true])(
+    "expires a manual continuation without repeating its tool or blocking native turns (parallel: %s)",
+    async (parallel) => {
+      vi.useFakeTimers();
+      const h = harness(async () => 1, false, undefined, parallel);
+      h.speech("one");
+      h.transcript("one", "First request");
+      h.created("native-one", true);
+      h.tool("native-one");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.creates()).toBe(1);
+      await vi.advanceTimersByTimeAsync(ackBudget);
+      expect(h.onError).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("not acknowledged"),
+      );
+      h.created("late-continuation");
+      h.tool("late-continuation");
+      expect(h.onToolCall).toHaveBeenCalledOnce();
+      expect(h.creates()).toBe(1);
+      h.speech("two");
+      h.transcript("two", "Next request");
+      h.created("native-two", true);
+      h.tool("native-two");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.onToolCall).toHaveBeenCalledTimes(2);
+      expect(h.creates()).toBe(2);
+      h.controller.stop();
+      await vi.advanceTimersByTimeAsync(ackBudget);
+      expect(h.onError).toHaveBeenCalledOnce();
+      expect(h.creates()).toBe(2);
+    },
+  );
+
+  it("only a matching error retires a pending notification", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1, false);
+    h.controller.notifyEvent("First notice");
+    h.event("error", {
+      error: { event_id: "other_event", message: "Other error" },
+    });
+    h.controller.notifyEvent("While the first acknowledgement is pending");
+    expect(h.creates()).toBe(1);
+    const [request] = h.responseRequests();
+    h.event("error", {
+      error: { event_id: request.event_id, message: "Rejected" },
+    });
+    h.controller.notifyEvent("New notice");
+    expect(h.creates()).toBe(2);
+    const [, next] = h.responseRequests();
+    h.event("response.created", {
+      response: { id: "notice", metadata: next.response.metadata },
+    });
+    await vi.advanceTimersByTimeAsync(ackBudget);
+    expect(h.onError.mock.calls.flat()).toEqual([
+      "OpenAI Realtime: Other error",
+      "OpenAI Realtime: Rejected",
+    ]);
+    h.controller.stop();
+  });
+});
+
+describe("Sequential Jev response cancellation", () => {
+  it.each(["lost", "received"])(
+    "releases newer speech safely when the interrupted response's done is %s",
+    async (done) => {
+      vi.useFakeTimers();
+      const h = harness(async () => 1);
+      h.speech("first");
+      h.transcript("first", "Approve that");
+      await vi.advanceTimersByTimeAsync(0);
+      h.created("old");
+      h.event("output_audio_buffer.started", { response_id: "old" });
+
+      h.speech("next");
+      h.transcript("next", "Show my balance");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.creates()).toBe(1);
+      expect(h.audio.muted).toBe(true);
+      expect(h.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual({
+        type: "response.cancel",
+        response_id: "old",
+      });
+      if (done === "received") {
+        h.event("response.done", {
+          response: { id: "old", status: "cancelled" },
+        });
+      } else {
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(h.creates()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(h.creates()).toBe(2);
+      h.created("fresh");
+      h.event("response.created", {
+        response: {
+          id: "old",
+          metadata: h.responseRequests()[0].response.metadata,
+        },
+      });
+      h.event("output_audio_buffer.started", { response_id: "old" });
+      h.event("response.output_audio_transcript.done", {
+        response_id: "old",
+        transcript: "Old reply",
+      });
+      h.tool("old");
+      expect(h.audio.muted).toBe(true);
+      expect(h.onAssistantTranscript).not.toHaveBeenCalled();
+      expect(h.onToolCall).not.toHaveBeenCalled();
+      h.event("output_audio_buffer.started", { response_id: "fresh" });
+      h.event("output_audio_buffer.cleared", { response_id: "old" });
+      expect(h.audio.muted).toBe(false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.creates()).toBe(2);
+      expect(h.onError).not.toHaveBeenCalled();
+      h.tool("fresh");
+      expect(h.onToolCall).toHaveBeenCalledOnce();
+      expect(h.onToolCall.mock.calls[0]?.[2].takeTranscript()).toBe(
+        "Show my balance",
+      );
+      h.controller.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("cleans up the interrupted response watchdog on stop", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => 1);
+    h.speech("first");
+    h.transcript("first", "Approve that");
+    await vi.advanceTimersByTimeAsync(0);
+    h.created("old");
+    h.controller.interrupt();
+    expect(vi.getTimerCount()).toBe(1);
+    h.controller.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.creates()).toBe(1);
+    expect(h.onError).not.toHaveBeenCalled();
+  });
 });

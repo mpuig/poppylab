@@ -2,6 +2,21 @@ import { agentName } from "./agent";
 import { CARD_WORDS, type CardTitle } from "./card-words";
 import { readable } from "./demo-text";
 import type { Language } from "./language";
+import type { OperationState } from "./run-types";
+
+export type { OperationState };
+
+export function isOperationState(value: unknown): value is OperationState {
+  return (
+    value === "proposed" ||
+    value === "succeeded" ||
+    value === "declined" ||
+    value === "refused" ||
+    value === "expired" ||
+    value === "superseded" ||
+    value === "uncertain"
+  );
+}
 
 export type ReviewOperation = {
   operation_id: string;
@@ -21,6 +36,8 @@ export type ReviewOperation = {
   agentDeclined?: { reason?: string };
   /** The Company answered one with new terms instead (§5). */
   agentSuperseded?: true;
+  requiresHumanApproval?: true;
+  tapOnly?: true;
   /**
    * An approval was sent and nothing was performed: the Company `refused`
    * it, or answered it with these `new_terms` (see `Operation` in

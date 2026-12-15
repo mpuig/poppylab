@@ -104,6 +104,7 @@ async function declineInPlace(
       revision: op.revision,
     },
     caller,
+    turn.approval,
   );
   const body = (answer.body ?? {}) as { error?: unknown; trace?: unknown };
   if (Array.isArray(body.trace))
@@ -144,6 +145,7 @@ export function declineTool(
   /** The accounts the turn holds (`accountsIn`), for `wordsAllowed`. */
   accounts: readonly string[],
 ): ApiTool | undefined {
+  if (turn.noDecisions) return undefined;
   const run = turn.conversation;
   const was = turn.scope.before;
   // The terms that waited when the User wrote: what their words answer.
@@ -154,6 +156,7 @@ export function declineTool(
       (w) =>
         w.connection === connection &&
         !w.op.direct &&
+        !w.op.tapOnly &&
         !!was?.proposals.has(keyOf(w.connection, w.op)),
     );
   const listed = waited().slice(0, LISTED);

@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { connected } from "./company-fixture";
 import { connectionAt } from "./connections";
+import { checkedCatalog } from "./company-catalog";
+import { notAddressed } from "./addressed";
 import { labCatalogFixture } from "./catalog-fixture";
 import type { Reading } from "./message-reading";
 import {
@@ -61,6 +63,110 @@ const reading = (fields: Partial<Reading> = {}) => ({
 });
 
 describe("the Company a turn is for", () => {
+  it.each([false, true])(
+    "does not pick a lossy full-name match, even after abstention (reverse: %s)",
+    async (reverse) => {
+      const tokyo = connected(bank, "Aster 東京"),
+        other = connected(food, "Cedar");
+      const connections = reverse ? [other, tokyo] : [tokyo, other];
+      for (const catalog of [
+        [],
+        checkedCatalog([{ url: bank, name: "Aster 東京" }], false),
+      ]) {
+        for (const group of [connections, [tokyo]]) {
+          const run = { history: [], connections: group };
+          for (const message of [
+            "Aster 大阪",
+            "Aster 서울",
+            "Aster 香港",
+            "Aster 大阪 West",
+            "Aster Bank",
+          ]) {
+            const result = await turnConnection(run, message, undefined, {
+              catalog,
+              ask: async () => '{"companies":[]}',
+            });
+            expect(result, message).toMatchObject({ ask: group, why: "none" });
+          }
+          expect(
+            await turnConnection(run, "Aster 東京", undefined, { catalog }),
+          ).toEqual({ connection: tokyo });
+          expect(
+            await turnConnection(run, "Aster 大阪", bank, { catalog }),
+          ).toEqual({ connection: tokyo });
+        }
+      }
+    },
+  );
+  it("resolves distinct full names, never a shared prefix or colliding whole name by connection order", async () => {
+    const tokyo = connected(bank, "Aster 東京"),
+      osaka = connected(food, "Aster 大阪");
+    const catalog = checkedCatalog(
+      [
+        { url: bank, name: "Aster 東京" },
+        { url: food, name: "Aster 大阪" },
+      ],
+      false,
+    );
+    const run = { history: [], connections: [tokyo, osaka] };
+    expect(
+      await turnConnection(run, "Aster 大阪", undefined, { catalog }),
+    ).toEqual({ connection: osaka });
+    expect(
+      await turnConnection(run, "Aster", undefined, { catalog }),
+    ).toMatchObject({ ask: run.connections });
+    expect(
+      await turnConnection(run, "At Aster 大阪?", undefined, { catalog }),
+    ).toEqual({ connection: osaka });
+    const scope = {
+      asked: "At Aster 大阪?",
+      companies: () => catalog,
+      chosen: [],
+    };
+    expect(notAddressed(tokyo, scope)).toContain("nothing was sent");
+    expect(notAddressed(osaka, scope)).toBeUndefined();
+    expect(
+      notAddressed(tokyo, { ...scope, asked: "Aster 大阪 and Aster 東京" }),
+    ).toBeUndefined();
+    expect(
+      await turnConnection(
+        { history: [], connections: [tokyo] },
+        "Aster 大阪",
+        undefined,
+        { catalog },
+      ),
+    ).toEqual({ offer: catalog[1], why: "name", alone: true });
+    expect(
+      await turnConnection(
+        { history: [], connections: [tokyo] },
+        "At Aster?",
+        undefined,
+        { catalog },
+      ),
+    ).toMatchObject({ ask: [tokyo] });
+    const twin = connected(shop, "Aster 東京");
+    expect(
+      await turnConnection(
+        { history: [], connections: [tokyo, twin] },
+        "Aster 東京",
+        undefined,
+        { catalog },
+      ),
+    ).toMatchObject({ ask: [tokyo, twin] });
+  });
+  it.each(["'", "’"])(
+    "does not treat an apostrophe boundary as a conflicting first word (%s)",
+    async (mark) => {
+      const run = conversation(food);
+      expect(
+        await turnConnection(
+          run,
+          `Lantern${mark}s app shows the new order now`,
+        ),
+      ).toEqual({ connection: run.connections[0], fallback: true });
+    },
+  );
+
   it("is the conversation's only one, with none other to offer, whatever the message says", async () => {
     const run = conversation(shop);
     // For no reason in the message: what it asks of another Company is

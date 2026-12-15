@@ -273,7 +273,7 @@ export function readable(value: unknown): string {
   // §7): nothing is held for a new approval. The note that says so is
   // hidden with the other bookkeeping, so it is said here.
   if (value.status === "outcome_unknown")
-    return `The company offered this change again, but an approval for it was already sent and its outcome is unknown. Nothing new is waiting for your approval. Retry that same approval, or check with the company whether it was made, then say so on the proposal itself.${typeof value.summary === "string" ? `\n${value.summary}` : ""}`;
+    return `The company offered this change again, but an approval for it may already have reached the company and its outcome is unknown. Nothing new is waiting for your approval. Retry that same approval, or check with the company whether it was made, then say so on the proposal itself.${typeof value.summary === "string" ? `\n${value.summary}` : ""}`;
   if (typeof value.error === "string")
     return `The company answered with an error: ${value.error.replace(/_/g, " ")}${typeof value.message === "string" ? ` (${value.message})` : ""}.`;
   const out = lines(value, undefined, 0);

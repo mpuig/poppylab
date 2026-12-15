@@ -6,14 +6,22 @@ it("keeps the latest 500 turns and exports only the v1 allowlist across all thre
   capture.beginTurn("jev").gateMs = 1500;
   for (let i = 0; i < 498; i += 1) capture.beginTurn("vad");
   capture.beginTurn("jev").gateMs = 150;
+  expect(JSON.parse(capture.exportJson()).droppedTurns).toBe(0);
   Object.assign(capture.beginTurn("parallel"), {
     responseMs: 100,
     gateMs: 120,
     transcript: "private",
+    interruptionSource: "private",
+    verdict: "private",
+    firstTextMs: { secret: "private" },
+    checkMs: Number.NaN,
+    toolsBlocked: "private",
+    cancelled: "private",
   });
 
   const json = capture.exportJson();
-  const { version, turns } = JSON.parse(json);
+  const { version, turns, droppedTurns } = JSON.parse(json);
+  expect(droppedTurns).toBe(1);
   expect(version).toBe(1);
   expect(turns).toHaveLength(500);
   expect(turns[0].mode).toBe("vad");

@@ -6,7 +6,7 @@ import {
   loadAccountReceipts,
   recordAccountReceipts,
 } from "./account-receipts.ts";
-import { AppGeneration } from "./app-generation.ts";
+import { ChannelSession } from "@poppy-lab/pap-channel";
 
 const completed: ConversationState = {
   id: "conversation",
@@ -209,12 +209,12 @@ describe("account receipts", () => {
   it("drops queued writes and refreshes after a session changes, even with the same account key", async () => {
     queuedLocks();
     const storage = memoryStorage();
-    const generation = new AppGeneration();
+    const generation = new ChannelSession();
     const oldPublish = vi.fn();
     const oldSession = new AccountReceiptSession(
       storage,
       key,
-      generation.captureSession(),
+      generation.session.isCurrent,
       oldPublish,
     );
     const pending = oldSession.record(succeeded("old"));
@@ -222,7 +222,7 @@ describe("account receipts", () => {
     const nextSession = new AccountReceiptSession(
       storage,
       key,
-      generation.captureSession(),
+      generation.session.isCurrent,
       vi.fn(),
     );
     await nextSession.record(succeeded("new"));
@@ -284,4 +284,175 @@ describe("account receipts", () => {
       publish.mock.lastCall?.[0],
     );
   });
+});
+
+it("does not evict a recent legacy receipt when opening old dated history", () => {
+  const storage = memoryStorage();
+  const recent = recordAccountReceipts(storage, key, [], succeeded("recent"));
+  const proposals = Array.from({ length: 40 }, (_, i) => ({
+    ...succeeded(`old-${i}`).proposals[0]!,
+    changedAt: 100 + i,
+  }));
+  const merged = recordAccountReceipts(storage, key, recent, {
+    ...completed,
+    proposals,
+  });
+  expect(merged).toHaveLength(40);
+  expect(merged[0]?.proposalId).toBe("recent");
+  expect(loadAccountReceipts(storage, key)).toEqual(merged);
+});
+
+it("uses server change time to order receipts, not when old history was opened", () => {
+  const storage = memoryStorage();
+  const earlier = { ...succeeded("earlier").proposals[0]!, changedAt: 100 };
+  const later = { ...succeeded("later").proposals[0]!, changedAt: 200 };
+  const first = recordAccountReceipts(storage, key, [], {
+    ...completed,
+    proposals: [later],
+  });
+  const updated = recordAccountReceipts(storage, key, first, {
+    ...completed,
+    proposals: [earlier],
+  });
+  expect(updated.map(({ proposalId }) => proposalId)).toEqual([
+    "later",
+    "earlier",
+  ]);
+  expect(updated[0]).toMatchObject({
+    changedAt: 200,
+    recordedAt: expect.any(Number),
+  });
+  expect(updated[0]?.recordedAt).not.toBe(200);
+});
+
+it("keeps legacy recording time when server metadata becomes available, and ignores informational acknowledgments", () => {
+  const storage = memoryStorage();
+  const legacy = recordAccountReceipts(storage, key, [], completed);
+  const proposal = completed.proposals[0]!;
+  const updated = recordAccountReceipts(storage, key, legacy, {
+    ...completed,
+    proposals: [
+      { ...proposal, changedAt: 123 },
+      { ...proposal, id: "former", informational: true, changedAt: 456 },
+    ],
+  });
+  expect(updated).toMatchObject([
+    {
+      proposalId: proposal.id,
+      changedAt: 123,
+      recordedAt: legacy[0]?.recordedAt,
+    },
+  ]);
+  expect(loadAccountReceipts(storage, key)).toEqual(updated);
+});
+
+it("keeps user-reported success provenance and lets newer company data replace it", () => {
+  const storage = memoryStorage();
+  const p = completed.proposals[0]!;
+  const manual = {
+    ...completed,
+    proposals: [
+      { ...p, userSaid: { outcome: "done", at: 3 }, changedAt: 3 } as const,
+    ],
+  };
+  const reported = recordAccountReceipts(storage, key, [], manual);
+  expect(loadAccountReceipts(storage, key)[0]?.userSaid).toEqual({
+    outcome: "done",
+    at: 3,
+  });
+  expect(reported[0]?.reference).toBeUndefined();
+  const confirmed = { ...completed, proposals: [{ ...p, changedAt: 5 }] };
+  const newer = recordAccountReceipts(storage, key, reported, confirmed);
+  expect(newer[0]?.userSaid).toBeUndefined();
+  expect(newer[0]?.reference).toBe("AC-123");
+  expect(newer[0]?.recordedAt).toBe(reported[0]?.recordedAt);
+  expect(recordAccountReceipts(storage, key, reported, manual)).toEqual(newer);
+});
+
+it("hides corrections and prevents both stale-tab writes and replay from restoring success", async () => {
+  queuedLocks();
+  const storage = memoryStorage();
+  const p = completed.proposals[0]!;
+  const manual = {
+    ...completed,
+    proposals: [
+      {
+        ...p,
+        state: "succeeded",
+        changedAt: 3,
+        userSaid: { outcome: "done", at: 3 },
+      } as const,
+    ],
+  };
+  const fresh = vi.fn();
+  const stale = vi.fn();
+  const writer = new AccountReceiptSession(storage, key, () => true, fresh);
+  const reader = new AccountReceiptSession(storage, key, () => true, stale);
+  await writer.record(manual);
+  reader.refresh(key);
+  await writer.record({
+    ...completed,
+    proposals: [{ ...p, state: "refused", changedAt: 4 }],
+  });
+  expect(fresh).toHaveBeenLastCalledWith([]);
+  await reader.record(manual);
+  expect(stale).toHaveBeenLastCalledWith([]);
+  expect(loadAccountReceipts(storage, key)).toEqual([]);
+  expect(JSON.parse(storage.getItem(key)!)).toEqual([
+    {
+      id: `${p.company.origin}::${p.id}::${p.revision}`,
+      changedAt: 4,
+      withdrawn: true,
+    },
+  ]);
+  await writer.record({ ...completed, proposals: [{ ...p, changedAt: 5 }] });
+  await reader.record({
+    ...completed,
+    proposals: [
+      {
+        ...p,
+        state: "expired",
+        changedAt: 6,
+        userSaid: { outcome: "not_done", at: 6 },
+      },
+    ],
+  });
+  writer.refresh(key);
+  expect(fresh).toHaveBeenLastCalledWith([]);
+});
+
+it("bounds correction markers independently of visible receipts", () => {
+  const storage = memoryStorage();
+  const p = completed.proposals[0]!;
+  const visible = recordAccountReceipts(storage, key, [], completed);
+  const proposals = Array.from({ length: 45 }, (_, i) => ({
+    ...p,
+    id: `refused-${i}`,
+    state: "refused" as const,
+    changedAt: i,
+  }));
+  expect(
+    recordAccountReceipts(storage, key, visible, { ...completed, proposals }),
+  ).toBe(visible);
+  const entries = JSON.parse(storage.getItem(key)!);
+  expect(entries).toHaveLength(41);
+  expect(
+    entries.slice(1).map((entry: { changedAt: number }) => entry.changedAt),
+  ).toEqual(Array.from({ length: 40 }, (_, i) => 44 - i));
+});
+
+it("lets success advance an earlier unknown outcome with the same server send time", () => {
+  const storage = memoryStorage();
+  const p = { ...completed.proposals[0]!, changedAt: 10 };
+  const unknown = {
+    ...completed,
+    proposals: [{ ...p, state: "uncertain" as const }],
+  };
+  expect(recordAccountReceipts(storage, key, [], unknown)).toEqual([]);
+  const receipts = recordAccountReceipts(storage, key, [], {
+    ...completed,
+    proposals: [p],
+  });
+  expect(receipts).toHaveLength(1);
+  expect(recordAccountReceipts(storage, key, receipts, unknown)).toBe(receipts);
 });

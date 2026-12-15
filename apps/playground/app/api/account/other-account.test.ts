@@ -9,6 +9,7 @@
  * and the model are replaced.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { receiptFor } from "../approval-fixture";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
@@ -136,7 +137,7 @@ const terms = () => ({
 });
 
 /** The bank's answers to the payment request and its approvals, in order. */
-let payments: Array<() => unknown> = [];
+let payments: Array<(init?: RequestInit) => unknown> = [];
 const refused = (operation: object) => () => {
   throw new ProtocolError(
     403,
@@ -236,7 +237,9 @@ async function proposed() {
   return { run, turn };
 }
 
-let now = Date.now();
+// Keep the privacy sentinel “23.40” out of discovery timestamps (:23.406Z).
+// Advancing by whole seconds preserves the full serialized-state checks below.
+let now = Math.floor(Date.now() / 1000) * 1000;
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -245,12 +248,16 @@ beforeEach(() => {
   // The request is refused with the terms; its approval is performed.
   payments = [
     refused(terms()),
-    () => ({ summary: "Paid $23.40, memo Lantern order LNB-881" }),
+    (init) => ({
+      ...receiptFor(init),
+      operation_id: "op_1",
+      summary: "Paid $23.40, memo Lantern order LNB-881",
+    }),
   ];
-  transport.mockReset().mockImplementation(async (url) => {
+  transport.mockReset().mockImplementation(async (url, init) => {
     if (url.endsWith("/poppy/openapi.json")) return api(new URL(url).origin);
     if (url !== `${bank}/api/payments`) return { ok: true };
-    return payments.shift()!();
+    return payments.shift()!(init);
   });
   discover
     .mockReset()
@@ -523,9 +530,18 @@ describe("a proposal at one Company, prepared with another Company's account", (
       state: "uncertain",
       terms: { memo: "Lantern order LNB-881" },
     });
-    // Nothing went, so Iris has nothing to say about it.
+    // The internal request stays for reconciliation, but the page must
+    // immediately replace its old card without the signed-out account's memo.
     expect(JSON.stringify(out.answer.history)).not.toContain("no longer");
-    expect(out.answer).not.toHaveProperty("connections");
+    expect(out.answer.connections).toContainEqual(
+      expect.objectContaining({
+        origin: bank,
+        operations: [
+          expect.objectContaining({ state: "uncertain", operation_id: "op_1" }),
+        ],
+      }),
+    );
+    expect(JSON.stringify(out.answer)).not.toContain("LNB-881");
   });
 
   it("leaves a proposal the bank made from its own account alone", async () => {

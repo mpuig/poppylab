@@ -1,0 +1,209 @@
+/** Local harness only. One explicit Company selection per workspace. No
+ * durable preference, bearer token or permission is created by selecting. */
+import type { ProposalRef } from "./approval-question";
+import { originOf } from "./connections";
+import type { Run } from "./run-types";
+
+type Conversation = { id: string; run: Run };
+export type NativeSelection = Readonly<{ company: string }>;
+
+// Compare stable identity and consent, not a rotating access token. Fail
+// closed for legacy connections that cannot identify a reconnect.
+function binding({ id, run }: Conversation, company: string) {
+  const matches = run.connections.filter((c) => originOf(c) === company);
+  const c = matches[0];
+  if (
+    matches.length !== 1 ||
+    !c?.incarnation ||
+    !c.company ||
+    !run.visitor ||
+    !c.accountToken ||
+    !c.companyAccount ||
+    c.accountUnavailable ||
+    c.auth ||
+    run.archived ||
+    !(Date.now() < run.expires)
+  )
+    return;
+  return JSON.stringify([
+    id,
+    run.visitor,
+    run.epoch,
+    c.incarnation,
+    c.companyAccount,
+    c.consentVersion,
+    c.scopes,
+  ]);
+}
+
+// Only the exact selection object can be reused. No callback from a caller
+// gets the held run, and a serialized selection has no binding.
+const bindings = new WeakMap<NativeSelection, string>();
+
+// Descriptions only. Never store an executor, grant or result for reuse.
+export type ReadHint = {
+  name: string;
+  description: string;
+  schema: Record<string, unknown>;
+  contract: string;
+};
+type HintMode = "direct" | "recent";
+const hints = new WeakMap<
+  NativeSelection,
+  { mode: HintMode; reads?: ReadHint[] }
+>();
+export function readHints(selection: NativeSelection) {
+  return hints.get(selection);
+}
+
+/** One explicit local request to prepare terms, never a standing preference.
+ * The name is checked against the same live OpenAPI document as the warm read. */
+export type NativePreparation = Readonly<{ selection: NativeSelection }>;
+export type Preparation = {
+  message: string;
+  operation: string;
+  contract: string;
+  revision?: { ref: ProposalRef; schema: ReadHint["schema"] };
+  optionalSchema?: ReadHint["schema"];
+  current: () => boolean;
+};
+/** Only the definition and exact reference survive a successful preparation. */
+const revisions = new WeakMap<
+  NativeSelection,
+  {
+    ref: ProposalRef;
+    operation: string;
+    contract: string;
+    schema: ReadHint["schema"];
+  }
+>();
+export function rememberRevision(
+  selection: NativeSelection,
+  request: Preparation,
+  ref: ProposalRef,
+  schema: ReadHint["schema"],
+) {
+  if (request.current())
+    revisions.set(selection, {
+      ref: { ...ref },
+      operation: request.operation,
+      contract: request.contract,
+      schema: structuredClone(schema),
+    });
+}
+const preparations = new WeakMap<NativePreparation, Preparation>();
+const latest = new WeakMap<NativeSelection, NativePreparation>();
+export function takePreparation(ticket: NativePreparation) {
+  const entry = preparations.get(ticket);
+  preparations.delete(ticket);
+  return entry;
+}
+
+function revoke(selection: NativeSelection) {
+  revisions.delete(selection);
+  latest.delete(selection);
+  bindings.delete(selection);
+  hints.delete(selection);
+}
+
+export function currentSelection(
+  selection: NativeSelection,
+  held: Conversation,
+) {
+  const expected = bindings.get(selection);
+  if (!expected) return false;
+  if (
+    held.run.busy &&
+    (held.run.busyUntil ?? 0) > Date.now() &&
+    binding(held, selection.company) === expected
+  )
+    return true;
+  revoke(selection);
+  return false;
+}
+
+/** Owned by one local caller, not shared between channels. Pass the
+ * selection captured at submit time, never look it up after awaiting I/O. */
+export class NativeWorkspace {
+  #selection: NativeSelection | undefined;
+  readonly #mode: "list" | HintMode;
+
+  constructor(mode: "list" | HintMode = "list") {
+    this.#mode = mode;
+  }
+
+  get selection() {
+    if (this.#selection && bindings.has(this.#selection))
+      return this.#selection;
+    return undefined;
+  }
+
+  clear() {
+    if (this.#selection) revoke(this.#selection);
+    this.#selection = undefined;
+  }
+
+  /** Called by a local user control, never offered to a model. */
+  prepare(operation: string, message: string): NativePreparation {
+    const selection = this.selection;
+    const hint = selection && hints.get(selection);
+    const contract =
+      hint && hint.mode === "direct" && hint.reads?.[0]?.contract;
+    if (!selection || !contract || !operation || !message.trim())
+      throw Error("Select and inspect the Company first");
+    const ticket = Object.freeze({ selection });
+    const expires = Date.now() + 120000;
+    latest.set(selection, ticket);
+    preparations.set(ticket, {
+      message,
+      operation,
+      contract,
+      current: () =>
+        latest.get(selection) === ticket &&
+        Date.now() < expires &&
+        hints.get(selection)?.reads?.[0]?.contract === contract,
+    });
+    return ticket;
+  }
+
+  /** An explicit per-message capability, never inferred from conversation text.
+   * The local caller pins the one allowed operation and its expected schema. */
+  offer(operation: string, schema: ReadHint["schema"], message: string) {
+    const ticket = this.prepare(operation, message);
+    preparations.get(ticket)!.optionalSchema = structuredClone(schema);
+    return ticket;
+  }
+
+  /** Permit one optional replacement of this exact card, not a new operation. */
+  revise(ref: ProposalRef, message: string) {
+    const selection = this.selection;
+    const hint = selection && revisions.get(selection);
+    if (
+      !selection ||
+      !hint ||
+      hint.ref.company !== ref.company ||
+      hint.ref.proposal !== ref.proposal ||
+      hint.ref.revision !== ref.revision ||
+      hint.contract !== hints.get(selection)?.reads?.[0]?.contract
+    )
+      throw Error("No matching prepared revision");
+    const ticket = this.prepare(hint.operation, message);
+    const entry = preparations.get(ticket)!;
+    entry.revision = {
+      ref: { ...hint.ref },
+      schema: structuredClone(hint.schema),
+    };
+    return ticket;
+  }
+
+  /** Only a user control may call this, never the model or its text. */
+  select(conversation: Conversation, company: string) {
+    this.clear();
+    const expected = binding(conversation, company);
+    if (!expected) throw Error("No active account for this selection");
+    this.#selection = Object.freeze({ company });
+    bindings.set(this.#selection, expected);
+    if (this.#mode !== "list") hints.set(this.#selection, { mode: this.#mode });
+    return this.#selection;
+  }
+}

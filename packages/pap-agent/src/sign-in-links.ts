@@ -23,7 +23,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { overAccountBudget } from "./account-limits";
 import { accountBackend, takeOnce } from "./account-store";
-import { startSignIn, type Result } from "./api";
+import type { startSignIn, Result } from "./api";
 import { heldSession, sessionOfAccessToken } from "./api-sessions";
 import { connectionNamed, originOf } from "./connections";
 import {
@@ -32,7 +32,11 @@ import {
   isHttpsOrigin,
   publicMode,
 } from "./deployment";
-import { readConversation } from "./runs";
+import {
+  ConversationReadConflict,
+  conversationReadConflict,
+  readConversation,
+} from "./runs";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import { APP_SIGN_IN_END, rememberAppSignIn } from "./sign-in-cookie";
 import {
@@ -121,7 +125,14 @@ export async function createSignInLink(
       "rate_limited",
       "Too many attempts. Wait a minute and try again.",
     );
-  const run = await readConversation(user, id);
+  let run;
+  try {
+    run = await readConversation(user, id);
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { ok: false, ...conversationReadConflict };
+    throw error;
+  }
   if (!run)
     return refused(
       404,
@@ -200,6 +211,7 @@ export async function openSignInLink(
   request: Request,
   cookies: CookieStore,
   ticket: string,
+  start: typeof startSignIn,
 ): Promise<Response> {
   const ip = clientAddress(request);
   if (await overAccountBudget("signInLink", { ip })) return failed();
@@ -239,7 +251,7 @@ export async function openSignInLink(
     },
     account: { id: record.account, session: record.session, via: "bearer" },
   };
-  const started = await startSignIn(caller, record.conversation, {
+  const started = await start(caller, record.conversation, {
     company: record.company,
     access: record.access,
   });

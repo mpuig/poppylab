@@ -1,5 +1,7 @@
+import { beginRoutedTask, dropWaitingRequest } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { askModel } from "@poppy-lab/llm-adapters/server";
+import { askModel } from "./observed-model";
+import { observe, hasAnswerText } from "./observe";
 import { consentFor, forgetNeed, needOfError } from "./account-needs";
 import {
   answerStream,
@@ -15,12 +17,21 @@ import {
   before,
   freshProposals,
 } from "./chat-decisions";
-import { keepRequest } from "./chat-questions";
+import { companyChoiceState, keepRequest } from "./chat-questions";
+import { currentResume, matchesResumeAnswer } from "./chat-resume";
 import { checkChatBody } from "./chat-body";
 import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
 import { modelReply, type Read } from "./chat-company-model";
-import { modelUseFor } from "./chat-model-policy";
+import type { ProposalRef } from "./approval-question";
+import { nativeTurn } from "./native-turn";
+import {
+  currentSelection,
+  takePreparation,
+  type NativePreparation,
+  type NativeSelection,
+} from "./native-workspace";
+import { modelUseFor, supportsNativeRead } from "./chat-model-policy";
 import { demoGuided, demoKey, demoReply } from "./chat-demo";
 import { demoExampleAt } from "./demo-examples";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
@@ -40,6 +51,7 @@ import {
 import { newCompaniesUse, type CompaniesUse } from "./companies-tool";
 import { answerLabel, type Choice } from "./company-commands";
 import {
+  companyName,
   companyRef,
   connectionAt,
   connectionNamed,
@@ -67,17 +79,18 @@ import {
   type Reading,
 } from "./message-reading";
 import { say } from "./lines";
-import { conversationEnded, overBudget } from "./limits";
+import { conversationEnded, conversationNotFound, overBudget } from "./limits";
 import { noteOperationAccounts } from "./operation-store";
 import { afterDeclines } from "./decline-tool";
 import { keepForgotten, type Forgot } from "./forget-tool";
 import { offeredTools } from "./routing";
-import { notSaved } from "./run-size";
+import { notSaved, RunNotSaved } from "./run-size";
 import { acquireRun, createRun, releaseRun, saveRun, type Held } from "./runs";
 import {
   connect,
   directConversation,
   type Connection,
+  type Operation,
   type Run,
 } from "./runtime";
 import { shownSkills, shownTasks } from "./shown-tasks";
@@ -123,6 +136,8 @@ type Outcome = {
   language?: Language;
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
   unsaved?: ReturnType<typeof notSaved>;
+  operationState?: Operation["state"];
+  dispatchState?: "not_dispatched";
   /** Whether the conversation had a summary the page could show before the turn. */
   summarized?: boolean;
   /**
@@ -140,8 +155,18 @@ type Outcome = {
  * if any.
  */
 export type ChatInput = {
+  /** Local experiment only. Never taken from the HTTP body. */
+  nativeRead?: true | NativeSelection;
+  /** Only with a workspace selection. Restricts this turn to local tools. */
+  nativeReview?: ProposalRef;
+  /** Mutually exclusive with nativeRead. Single use; no approval authority. */
+  nativePrepare?: NativePreparation;
+  /** Local Native only; never inferred from a request body. */
+  nativeWindow?: "extended";
   read: () => Promise<unknown>;
   conversation?: string | undefined;
+  /** API turns must stay in the named conversation, even if it disappears. */
+  requireConversation?: boolean;
   /** Where the model's answer goes as it is written, for a client that streams it. */
   stream?: TurnStream | undefined;
   /** Live spoken voice client: ask the model for concise conversational prose. */
@@ -164,9 +189,27 @@ export async function chatTurn(
   input: ChatInput,
   caller: Caller,
 ): Promise<ChatTurn> {
+  const startTime = performance.now();
   const started: Outcome = {};
-  const answer = await reply(input, caller, started);
+  let answer: Reply;
+  try {
+    answer = await reply(input, caller, started);
+  } catch (error) {
+    observe("turn.error", startTime);
+    throw error;
+  }
   const failed = started.unsaved;
+  const status = failed?.status ?? answer.status;
+  observe(
+    status >= 500
+      ? "turn.error"
+      : status >= 400
+        ? "turn.refused"
+        : "turn.success",
+    startTime,
+  );
+  if (!input.stream && status < 400 && hasAnswerText(answer.body))
+    observe("first_text.final", startTime);
   // What Iris remembers of the earlier part, for the Inspector to show.
   const remembered =
     started.summary !== undefined &&
@@ -177,7 +220,18 @@ export async function chatTurn(
   return {
     ...(failed
       ? json(
-          { code: failed.code, error: failed.error, stage: "save", trace: [] },
+          {
+            code: failed.code,
+            error: failed.error,
+            stage: "save",
+            trace: [],
+            ...(started.dispatchState
+              ? { dispatchState: started.dispatchState }
+              : {}),
+            ...(started.operationState
+              ? { operationState: started.operationState }
+              : {}),
+          },
           { status: failed.status, headers: { "Cache-Control": "no-store" } },
         )
       : remembered),
@@ -302,6 +356,13 @@ async function reply(
       }
     | undefined;
   try {
+    const ticket = input.nativePrepare;
+    const preparation = ticket && takePreparation(ticket);
+    const readMode = input.nativeRead;
+    const explicitReview =
+      input.nativeReview === undefined ? undefined : { ...input.nativeReview };
+    const review = preparation?.revision?.ref ?? explicitReview;
+    const window = input.nativeWindow;
     const request = checkChatBody(await input.read(), caller);
     if ("refused" in request) return request.refused;
     const { body, pressed } = request;
@@ -322,6 +383,10 @@ async function reply(
     // that isn't connected to the Company the page shows.
     const fresh =
       !held || (body.url !== undefined && !connectionAt(held.run, body.url));
+    if (input.requireConversation && fresh) {
+      const { status, ...body } = conversationNotFound;
+      return json(body, { status, headers: { "Cache-Control": "no-store" } });
+    }
     // The Companies of the conversation the turn would be in: the one
     // named, or a new one's, which starts with the Company at `url`.
     const within: Pick<Run, "connections"> =
@@ -341,6 +406,43 @@ async function reply(
         headers: { "Cache-Control": "no-store" },
       });
     };
+    // The experiment never falls through to ordinary routing, consumes a
+    // pending question, or gives a model a choice among private Companies.
+    const native =
+      ticket !== undefined ||
+      readMode !== undefined ||
+      window !== undefined ||
+      review !== undefined;
+    const selection =
+      ticket?.selection ?? (readMode === true ? undefined : readMode);
+    if (
+      native &&
+      (!caller.localDev ||
+        (ticket !== undefined
+          ? !preparation ||
+            !preparation.current() ||
+            preparation.message !== request.written ||
+            !selection ||
+            readMode !== undefined ||
+            explicitReview !== undefined ||
+            body.noDecisions === true
+          : readMode === undefined) ||
+        !named ||
+        fresh ||
+        !held ||
+        input.voice ||
+        input.stream ||
+        (selection !== undefined &&
+          (!currentSelection(selection, held) ||
+            (body.company !== undefined &&
+              body.company !== selection.company))) ||
+        (review && (!selection || review.company !== selection.company)) ||
+        !supportsNativeRead(request, held.run, review))
+    )
+      return refuse({
+        code: "unsupported_native_turn",
+        error: "Expected an ordinary local text turn without pending work.",
+      });
     // The Company the request names has to be one of the conversation's,
     // and so has the Company a button picks.
     const picked =
@@ -353,6 +455,20 @@ async function reply(
         ? pressed.together.find((origin) => !connectionAt(within, origin))
         : undefined;
     if (outside !== undefined) return refuse(connectionNamed(within, outside));
+    // Check under the lease, before beginTurn consumes the current question.
+    // With no question or waiting input, keep the existing no-request reply.
+    if (
+      held &&
+      !fresh &&
+      pressed &&
+      ("company" in pressed || "together" in pressed) &&
+      companyChoiceState(held.run, pressed) === "stale"
+    )
+      return refuse({
+        code: "invalid_answer",
+        error:
+          "That choice doesn't match the current question. Use the latest options or send a new message.",
+      });
     // A button connects a Company of the catalog's and no other: an address
     // is never taken from a request as something to read. One that is
     // connected already is answered so. A button that makes room for one
@@ -384,6 +500,35 @@ async function reply(
             ? "That question is no longer open, so nothing was removed or connected. To connect that company, give its address again."
             : "That button is for a company this agent doesn't offer. To connect another company, give its address in a message.",
       });
+    // An obsolete Continue is not the next answer to the current question.
+    // Check under the lock, before starting a turn or consuming anything.
+    if (pressed && "resume" in pressed) {
+      const run = held?.run;
+      if (
+        fresh ||
+        !run ||
+        !matchesResumeAnswer(run.asking, pressed) ||
+        !currentResume(run, run.asking)
+      ) {
+        if (held) started.id = held.id;
+        started.entries = [];
+        started.language = run ? languageOf(run) : "en";
+        const connection = run && connectionAt(run, pressed.resume);
+        const text = say(started.language, "nothingToResume", {
+          name: connection ? companyName(connection) : undefined,
+        });
+        return json(
+          {
+            text,
+            spoken: spokenText(text, started.language),
+            mode: "own",
+            language: started.language,
+            trace: [],
+          },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
     // A conversation with no Company yet is for a page that can show one
     // and let the User choose its Companies. A page that shows one
     // Company names it, as it always had to.
@@ -415,7 +560,7 @@ async function reply(
     // The agent's own question, open until this message, which may answer
     // it; and what the conversation held before, for the question after.
     const open = run.asking;
-    delete run.asking;
+    if (!review) delete run.asking;
     scope.before = before(run);
     const modelUse = modelUseFor(request, run, open);
     let provider = request.provider;
@@ -459,7 +604,7 @@ async function reply(
     // A demo example's button sends the example's own words, which are
     // the demo's, not the User's: never read.
     const reads =
-      !direct && !pressed && !request.example && provider !== "demo";
+      !native && !direct && !pressed && !request.example && provider !== "demo";
     const reading = reads
       ? readTyped(
           request.written,
@@ -475,6 +620,8 @@ async function reply(
       scope,
       conversation: run,
       id: held.id,
+      approval: { visitor, held },
+      noDecisions: native || body.noDecisions === true,
       catalog,
       provider,
       modelConfig,
@@ -499,6 +646,16 @@ async function reply(
     // What the User's message is, for each line of theirs the turn keeps:
     // a button's answer, or typed words, a request until the reading says.
     noteKind(run, pressed ? "answer" : "request");
+    // Keep lease, failure handling and save in this envelope. Native has
+    // no ordinary reader, question handler, router or action workflow.
+    if (native)
+      return await nativeTurn(
+        turn,
+        selection ?? body.company,
+        window,
+        preparation,
+        review,
+      );
     if (reading) {
       let taken: Promise<Reading | null> | undefined;
       turn.read = () =>
@@ -575,11 +732,10 @@ async function reply(
         : undefined;
     if (turn.provider === "demo" && !direct && (!example || turn.also.length))
       return demoGuided(turn);
-    // The turn's Company, ready for the request: a newer request here
-    // takes the place of one that waited for a sign-in, and this one is
-    // kept if it stops for one too.
+    // The turn's Company, ready for the request. Task waits are replaced
+    // only once the request's final participant group is known.
     const begin = (at: Connection) => {
-      delete at.resume;
+      if (direct) dropWaitingRequest(run, at);
       forgetNeed(at);
       // What "try again" asks again, should the turn fail. A User's words
       // to a Company in a Direct Conversation are theirs to send again.
@@ -653,10 +809,9 @@ async function reply(
     }
     if (turn.also.length && !direct)
       return await severalTurn(turn, [...turn.also, connection], connection);
+    if (!direct) beginRoutedTask(run, turn.asked, [originOf(connection)]);
     const tools = early ? await early.value() : await connecting();
-    // What it offers stays with the connection, for the next turn's choice.
     connection.offered = offeredTools(tools);
-    // A turn counts once the Company answered; a failed discovery is free.
     run.calls++;
     // Which Company the answer and each piece of Company content came from.
     const from = companyRef(run, originOf(connection));
@@ -684,8 +839,7 @@ async function reply(
           tools,
           caller,
           use,
-          // Only a page that shows several Companies can show another.
-          body.companies === true,
+          body.companies === true ? "companies" : "single",
           // A question of Iris's was open when the message came, though
           // the message went on past it: its words were for it first.
           !!open,
@@ -827,7 +981,7 @@ async function reply(
         ...(own ? { mode: "own" } : { mode: turn.provider, from }),
         // Iris's own line from before it asked the Company, to show first.
         ...(scope.did.before ? { before: scope.did.before } : {}),
-        ...turnState(connection),
+        ...turnState(connection, run),
         company: shown.map((entry) => ({ ...entry, from })),
         ...companiesNow(turn),
         ...lost,
@@ -835,6 +989,7 @@ async function reply(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    if (error instanceof RunNotSaved) started.unsaved = notSaved(error);
     // "Try again", typed next, asks the same request again.
     if (scope.run && scope.retry) {
       scope.run.asking = { retry: scope.retry };
@@ -874,7 +1029,7 @@ async function reply(
             question: brought,
             proposals: brought.proposals,
             // For the cards: the turn's Company's proposals as they are.
-            operations: shownOperations(scope.connection?.operations),
+            operations: shownOperations(scope.connection, scope.run),
           },
         }
       : failed;
@@ -942,8 +1097,14 @@ async function reply(
     }
     if (held && visitor)
       await saveRun(visitor, held).catch((error: unknown) => {
-        started.unsaved = notSaved(error);
+        started.unsaved = notSaved(error, heldTurn?.approval?.operationState);
       });
+    if (started.unsaved && heldTurn?.approval) {
+      if (heldTurn.approval.operationState)
+        started.operationState = heldTurn.approval.operationState;
+      if (heldTurn.approval.dispatchState === "not_dispatched")
+        started.dispatchState = "not_dispatched";
+    }
     // What the free model cost, however the turn ended.
     if (free) await free.settle().catch(() => {});
     active--;
@@ -1069,7 +1230,7 @@ async function directReply(
       from,
       signedIn: !!connection.accountToken && !connection.accountUnavailable,
       scopes: connection.scopes,
-      operations: shownOperations(connection.operations),
+      operations: shownOperations(connection, run),
       company: shown.map((entry) => ({ ...entry, from })),
       excludedTasks: shownTasks(connection),
       skills: shownSkills(connection),

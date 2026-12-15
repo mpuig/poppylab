@@ -178,8 +178,22 @@ const ROUTE_PARAMETERS: Partial<Record<Operation, ZodType>> = {
 const headers = { "Cache-Control": "no-store" };
 const error = (failure: ApiError) =>
   Response.json(
-    { ...(failure.code ? { code: failure.code } : {}), error: failure.error },
-    { status: failure.status, headers },
+    {
+      ...(failure.code ? { code: failure.code } : {}),
+      error: failure.error,
+      ...(failure.dispatchState
+        ? { dispatchState: failure.dispatchState }
+        : {}),
+      ...(failure.operationState
+        ? { operationState: failure.operationState }
+        : {}),
+    },
+    {
+      status: failure.status,
+      headers: failure.retryAfter
+        ? { ...headers, "Retry-After": failure.retryAfter }
+        : headers,
+    },
   );
 const answer = <T>(result: Result<T>, status = 200) =>
   result.ok ? Response.json(result.value, { status, headers }) : error(result);
@@ -266,7 +280,12 @@ async function handleV1(request: Request, cookies: CookieStore) {
     return guarded(redeemOverHttp(request));
   // Opened in an app's browser: the ticket says whose sign-in it is.
   if (route.operation === "openSignInLink")
-    return openSignInLink(request, cookies, route.names.ticket ?? "");
+    return openSignInLink(
+      request,
+      cookies,
+      route.names.ticket ?? "",
+      startSignIn,
+    );
   if (authorization) {
     const token = bearer(authorization);
     const session = token ? await sessionOfAccessToken(token) : undefined;
@@ -519,6 +538,12 @@ async function turned(
           status: result.status,
           ...(result.code ? { code: result.code } : {}),
           error: result.error,
+          ...(result.dispatchState
+            ? { dispatchState: result.dispatchState }
+            : {}),
+          ...(result.operationState
+            ? { operationState: result.operationState }
+            : {}),
         },
         instead: () => error(result),
       };

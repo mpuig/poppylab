@@ -1,6 +1,6 @@
 /**
- * A turn the model wrote no answer to, or stopped at what it was about to
- * do, and a routing question kept cheap. The model is scripted: OpenAI's
+ * Answer-only recovery, terminal prose and a routing question kept cheap.
+ * The model is scripted: OpenAI's
  * Responses API, as GPT-6 Luna answers it, from a local server, and the
  * free model's Workers AI binding, streamed.
  */
@@ -251,14 +251,8 @@ for (const backend of backends)
     it.runIf(streamed).each([
       // Space and line ends around the words of one step.
       [[{ text: "\n  Your order is on Friday.  It's paid.\n\n" }]],
-      // A step that says what it's about to do, asked to go on.
-      [
-        [
-          { text: "I'll check your orders now. " },
-          { call: "my_orders" },
-          { text: " \nYour order is on Friday.\n" },
-        ],
-      ],
+      // A promise without a tool call is still terminal text.
+      [[{ text: "I'll check your orders now. " }]],
       // Tools that ran with no answer, asked for one.
       [[{ call: "my_orders" }, { text: "  " }, { text: "On Friday.\n\n" }]],
       // No answer even then: the caller's line.
@@ -366,23 +360,113 @@ for (const backend of backends)
       );
     });
 
-    it("goes on when the answer stops at what it was about to do", async () => {
+    it("keeps tool results and the recovered answer in an amount recheck", async () => {
       script = [
-        { text: "I'll check your balance for you now." },
-        { call: "accounts" },
-        { text: "Checking has $4,220.00." },
+        { call: "balances" },
+        { text: "" },
+        { text: "The balance is $400." },
+        { text: "It is $17.35." },
       ];
-      const accounts = tool({ checking: 422000 });
+      const balances = tool({
+        balance: "USD 17.35",
+        source: "balance_check_marker",
+      });
+      const metrics: string[] = [];
       const { text } = await run(
-        [{ role: "user", content: "What's my balance?" }],
+        [{ role: "user", content: "Balance?" }],
+        { balances },
+        {
+          onMetric: (name) => {
+            metrics.push(name);
+            throw new Error("Broken exporter");
+          },
+          recheck: () => ({
+            instruction: "Verify the amount from the result.",
+            tools: [],
+          }),
+        },
+      );
+      expect(text).toBe("It is $17.35.");
+      expect(balances.execute).toHaveBeenCalledTimes(1);
+      expect(sent(3).split("balance_check_marker")).toHaveLength(2);
+      expect(sent(3)).toContain("The balance is $400.");
+      expect(metrics).toEqual([
+        "tool.success",
+        "recovery.answer",
+        "recovery.recheck",
+      ]);
+    });
+
+    it.each([
+      "I will not access your account.",
+      "I won’t access your account.",
+      "Let me know if you want me to check.",
+      "I'll wait for your confirmation.",
+      "Voy a esperar tu confirmación.",
+      "Esperaré tu confirmación.",
+      "Je vais attendre votre confirmation.",
+      "Vaig a esperar la teva confirmació.",
+      "I'll check your balance.",
+      "I’ll check your balance.",
+    ])("never reopens tools because of terminal prose: %s", async (answer) => {
+      script = [
+        { text: answer },
+        { call: "accounts" },
+        { text: "Unexpected." },
+      ];
+      const accounts = tool({});
+      const { text, heard } = await run(
+        [{ role: "user", content: "Do not read my account." }],
         { accounts },
       );
-      expect(accounts.execute).toHaveBeenCalledTimes(1);
-      expect(text).toBe(
-        "I'll check your balance for you now.\n\nChecking has $4,220.00.",
+      expect(accounts.execute).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(1);
+      expect(text).toBe(answer);
+      if (streamed) expect(heard).toBe(answer);
+    });
+
+    it("does not resume tools after a tool result and a promise to wait", async () => {
+      script = [{ call: "first" }, { text: "I'll wait." }, { call: "next" }];
+      const first = tool({}),
+        next = tool({});
+      const { text } = await run(
+        [{ role: "user", content: "Only the first." }],
+        { first, next },
       );
-      expect(sent(1)).toContain("said what you were about to do");
-      expect(backend.toolChoice(1)).not.toBe("none");
+      expect(first.execute).toHaveBeenCalledTimes(1);
+      expect(next.execute).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(2);
+      expect(text).toBe("I'll wait.");
+    });
+
+    it("does not execute a tool returned in violation of answer-only recovery", async () => {
+      script = [{ call: "first" }, { text: "" }, { call: "next" }];
+      const first = tool({}),
+        next = tool({});
+      const { text } = await run(
+        [{ role: "user", content: "Only the first." }],
+        { first, next },
+        { unanswered: () => "No answer." },
+      );
+      expect(first.execute).toHaveBeenCalledTimes(1);
+      expect(next.execute).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(3);
+      expect(text).toBe("No answer.");
+    });
+
+    it("never executes an unlisted tool during an explicit recheck", async () => {
+      script = [
+        { text: "Checkable." },
+        { call: "accounts" },
+        { text: "Updated." },
+      ];
+      const accounts = tool({});
+      await run(
+        [{ role: "user", content: "Check the arithmetic." }],
+        { accounts, calculate: tool({}) },
+        { recheck: () => ({ instruction: "Verify.", tools: ["calculate"] }) },
+      );
+      expect(accounts.execute).not.toHaveBeenCalled();
     });
 
     it.each([

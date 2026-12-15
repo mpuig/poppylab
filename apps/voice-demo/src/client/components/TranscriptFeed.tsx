@@ -14,17 +14,30 @@ import {
 import type {
   AgentMessage,
   Answer,
+  ConversationState,
   Proposal,
   SignInLink,
   ToolTraceStep,
 } from "../../shared/types.ts";
 import type { Copy } from "../lib/i18n.ts";
 import { ProposalCard } from "./ProposalCard.tsx";
+import {
+  canChooseAnswer,
+  canDecideProposal,
+  findProposal,
+  pendingVoiceProposal,
+  proposalStateAt,
+  proposalRef,
+} from "../lib/voice-approval.ts";
+
+const revisionKey = (p: Proposal) =>
+  JSON.stringify([p.company.origin, p.id, p.revision]);
 
 type TranscriptFeedProps = {
   copy: Copy;
   messages: AgentMessage[];
-  proposals: Proposal[];
+  conversation: ConversationState | null;
+  now: number;
   partialTranscript: string;
   liveTrace: ToolTraceStep[];
   streamingText: string;
@@ -142,7 +155,8 @@ function TraceBlock({
 export function TranscriptFeed({
   copy,
   messages,
-  proposals,
+  conversation,
+  now,
   partialTranscript,
   liveTrace,
   streamingText,
@@ -165,10 +179,20 @@ export function TranscriptFeed({
     pendingSignIn,
   ]);
 
-  const findProposal = (company: string, id: string): Proposal | undefined =>
-    proposals.find((p) => p.id === id && p.company.origin === company);
+  const proposals = conversation?.proposals ?? [];
+  const active = conversation?.active ?? false;
+  const onlyPendingProposal = pendingVoiceProposal(conversation, now);
+  const canAct = (p: Proposal) =>
+    !!conversation &&
+    canDecideProposal(
+      conversation,
+      conversation.id,
+      proposalRef(p),
+      p.state === "uncertain" ? "settle" : "approve",
+      now,
+    );
 
-  // Track which proposals were rendered inline with a message
+  // Track which exact revisions were rendered inline with a message.
   const shownProposalKeys = new Set<string>();
 
   if (
@@ -198,13 +222,18 @@ export function TranscriptFeed({
           !(prev.proposals && prev.proposals.length > 0);
         const inlineProposals = (msg.proposals ?? [])
           .map((ref) => {
-            const found = findProposal(ref.company, ref.proposal);
-            if (found) {
-              shownProposalKeys.add(`${found.company.origin}::${found.id}`);
-            }
+            const found = findProposal(proposals, ref);
+            if (found) shownProposalKeys.add(revisionKey(found));
             return found;
           })
           .filter((p): p is Proposal => p !== undefined);
+
+        const choices =
+          isLast && conversation
+            ? (msg.choices ?? []).filter(({ answer }) =>
+                canChooseAnswer(conversation, conversation.id, answer, now),
+              )
+            : [];
 
         const traceSteps: ToolTraceStep[] =
           msg.trace ??
@@ -265,17 +294,20 @@ export function TranscriptFeed({
 
             {inlineProposals.map((proposal) => (
               <ProposalCard
-                key={`${proposal.company.origin}-${proposal.id}-${proposal.revision}`}
+                key={revisionKey(proposal)}
                 proposal={proposal}
+                state={proposalStateAt(proposal, now)}
+                active={canAct(proposal)}
+                onlyPendingProposal={proposal === onlyPendingProposal}
                 copy={copy}
                 busy={busy}
                 onDecide={onDecideProposal}
               />
             ))}
 
-            {isLast && msg.choices && msg.choices.length > 0 && (
+            {choices.length > 0 && (
               <div className="choices-row">
-                {msg.choices.map((choice, cIdx) => (
+                {choices.map((choice, cIdx) => (
                   <button
                     key={cIdx}
                     type="button"
@@ -296,13 +328,17 @@ export function TranscriptFeed({
       {proposals
         .filter(
           (p) =>
-            (p.state === "proposed" || p.state === "uncertain") &&
-            !shownProposalKeys.has(`${p.company.origin}::${p.id}`),
+            (proposalStateAt(p, now) === "proposed" ||
+              p.state === "uncertain") &&
+            !shownProposalKeys.has(revisionKey(p)),
         )
         .map((proposal) => (
           <ProposalCard
-            key={`orphan-${proposal.company.origin}-${proposal.id}`}
+            key={`orphan-${revisionKey(proposal)}`}
             proposal={proposal}
+            state={proposalStateAt(proposal, now)}
+            active={canAct(proposal)}
+            onlyPendingProposal={proposal === onlyPendingProposal}
             copy={copy}
             busy={busy}
             onDecide={onDecideProposal}
@@ -339,7 +375,7 @@ export function TranscriptFeed({
         </div>
       )}
 
-      {pendingSignIn && (
+      {active && pendingSignIn && (
         <div className="signin-banner">
           <div className="signin-banner-text">
             <strong>{copy.openSignInLink}</strong>

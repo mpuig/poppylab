@@ -55,7 +55,12 @@ import {
 } from "./api-sessions";
 import { createLinkCode, isChannelName, redeemLinkCode } from "./link-codes";
 import { readPublicInput } from "./public-input";
-import { listConversations, moveConversations, visitorOf } from "./runs";
+import {
+  ConversationReadConflict,
+  listConversations,
+  moveConversations,
+  visitorOf,
+} from "./runs";
 import { grantStepUp, takeStepUp } from "./step-up";
 import {
   accountCookie,
@@ -117,6 +122,13 @@ async function view(
   cookies?: CookieStore,
 ): Promise<AccountView> {
   const visitor = cookies ? visitorOf(cookies) : undefined;
+  let unclaimed;
+  if (cookies)
+    try {
+      unclaimed = visitor ? (await listConversations(visitor)).length : 0;
+    } catch (error) {
+      if (!(error instanceof ConversationReadConflict)) throw error;
+    }
   return {
     id: account.id,
     ...(account.label ? { label: account.label } : {}),
@@ -127,11 +139,7 @@ async function view(
       linked,
     })),
     session,
-    ...(cookies
-      ? {
-          unclaimed: visitor ? (await listConversations(visitor)).length : 0,
-        }
-      : {}),
+    ...(unclaimed === undefined ? {} : { unclaimed }),
   };
 }
 

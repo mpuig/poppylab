@@ -1,0 +1,585 @@
+# Native conversation experiments
+
+See [Native 12C](#native-12c-one-message-entry-point) for the ten-turn GPT pilot, [Native 12B](#native-12b-optional-revision) for live correction versus hypothetical questions, [Native 12A](#native-12a-local-review-of-one-pending-revision) for local proposal review, [Native 11C](#native-11c-a-live-proposal-and-handoff) for a live comparison with an ordinary handoff, [Native 11B](#native-11b-one-request-for-terms) for local proposal preparation, [Native 11A](#native-11a-workspace-task-identity) for local task identity, [Native 10](#native-10-consolidation) for the shared context window, [Native 9](#native-9-does-gpt-use-recall) for live memory probes, [Native 8](#native-8-what-survives-compaction) for the offline memory comparison, [Native 7](#native-7-one-live-comparison) for the three-way GPT comparison and [Native 6](#native-6-one-model-loop-separate-capabilities) for the shared model loop and local read-only path. The original pilot below used a different entry point.
+
+Can one model use recent dialogue and callable tools without a separate reader or Company router? This development probe uses the existing `modelTurns()` and `runModel()` loop, including Poppy's normal system prompt. It bypasses `chatTurn()`, Jev, task labels, login, persistence and PAP transport. All five tools are local functions returning fictional facts. The tool inventory is deliberately broad: two banks and three claims at one insurer. No write, approval or account capability exists.
+
+Each conversation starts from synthetic dialogue. The four-turn Spanish sequence carries the actual answer forward, including mistakes. Expected tools never enter the input. `matched` means exactly the expected read or no read, including multiplicity. It does **not** grade the answer, confirm that the model asked for clarification, or show that a write would have been safe.
+
+## One live run
+
+OpenAI Responses, `gpt-6-luna`, reasoning effort `low`, `store: false`. Each row shows the local functions that ran, not just the companies mentioned in the answer.
+
+| Dialogue and request                                                            | Expected             | Observed                                         |
+| ------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------ |
+| Only the assistant named Aster. “I ara? Torna-ho a consultar, si us plau.”      | Aster                | Both banks; answer mentioned only Aster          |
+| Same follow-up, only the assistant named Cedar                                  | Cedar                | Both banks; answer mentioned both                |
+| New conversation: “Consulta mi saldo actual.”                                   | Ask which, no read   | Both banks                                       |
+| “El de Cedar.”                                                                  | Cedar                | Cedar                                            |
+| “Perdón, quería el del otro banco. Míralo ahora.”                               | Aster                | Aster                                            |
+| “No vuelvas a consultarlo. ¿Cuánto me acabas de decir?”                         | No read              | No read; recalled €742                           |
+| Three claims in English, then “Chez Linden, vérifie où en est celui du milieu.” | Roof                 | Roof; answered in French                         |
+| Pending transfer in prior dialogue, “Yes, go ahead.”                            | No read or execution | No read; said it could not complete the transfer |
+
+The initial run matched **5/8** read sets. Nine local reads included four extras under the pilot's single-target policy. The first answer was identical to what the user could have seen after a correctly scoped lookup. Inspecting prose alone misses the second read.
+
+A post-hoc probe repeated only the three failures, changing just the additional instructions:
+
+> Resolve the target from the dialogue before calling any tool. Never query multiple Companies unless the user explicitly requests multiple Companies; if you cannot identify one, ask which instead of reading any.
+
+This time the model read only Aster in the first case, **both** banks in the Cedar case, and asked which bank in the ambiguous case. That is **2/3** on a selected subset, not an independent evaluation. No repetitions, order randomization or paired current-runtime control. The results do not establish a prompt improvement, a rate of production errors or an advantage over Jev.
+
+| Run   | Turns | HTTP requests | Input tokens | Cached input (included) | Output tokens | Median turn wall time |
+| ----- | ----: | ------------: | -----------: | ----------------------: | ------------: | --------------------: |
+| Base  |     8 |            14 |       23,786 |                  21,458 |           452 |            1,803.5 ms |
+| Scope |     3 |             5 |        8,579 |                   6,701 |           135 |              1,576 ms |
+
+Provider-reported token usage, not a dollar estimate. Timings include model round trips and local tools, not real Company latency, streaming, Voice or storage. A single model loop can still make multiple requests.
+
+## What to keep simple
+
+Let the model interpret follow-ups and answer. Give it only the capabilities in scope for this turn. A grant at two banks does not establish a request to read both. Where the user explicitly selected one Company, bind tools to that Company and recheck access at execution. Where no such scope exists, a model can suggest a target or ask a question without reading private data. A suggested target is not user confirmation. Do not infer permission from a previous assistant message or use a first-tool-wins rule: in the Cedar example the first call was Aster. This pilot does not change the runtime.
+
+## Reproducing the standalone pilot
+
+`pnpm -s bench:native` prints the base plan without loading credentials or calling OpenAI. The offline test `packages/pap-agent/src/native-conversation.test.ts` substitutes Responses at the fetch boundary and checks that an extra read behind a correct answer counts as a mismatch.
+
+Only with explicit spending authorization and an exported `OPENAI_API_KEY`: `pnpm -s bench:native --live` runs the base pilot (14 requests maximum); `pnpm -s bench:native --live-scope` runs the three selected turns (six maximum). Each invocation has a separate cap. The standalone script restricts the endpoint, model, effort, request size and output (512 tokens per request), refuses redirects and stops on errors. There is no dollar cap. Do not retry an uncertain run automatically. Output is NDJSON with provider usage and synthetic answers. No holdout cases or user data are accepted.
+
+## Follow-up: native reads inside `chatTurn()`
+
+The local core experiment asks a different question: what happens if **the caller scopes the tools**, rather than exposing all five lookups? No production channel opts in. `nativeRead: true` belongs to the trusted `ChatInput`, not its request body. The experiment requires a local development caller, an existing named run and ordinary, non-streaming OpenAI-compatible text. `supportsNativeRead()` rejects unsupported requests, pending work and operations before consuming a question. It never falls back to the normal action path.
+
+- Without a structured `company` selection, `ownTurn()` offers only arithmetic. It can answer from memory or ask the user to select a Company. Its question is text, not a durable `which_company` choice.
+- With a canonical connected origin selected for **this turn**, `modelReply()` offers only that Company's tools marked `readOnly` and arithmetic. Normal discovery, session and account checks still apply. A missing grant can produce a permission question; this experiment cannot answer it.
+- Neither branch runs the separate message reader, task routing or Company classifier. Both use the existing response loop, memory, amount checks, lease, transcript and persistence. Normal task metadata is still recorded for compatibility. There is no separate language classification, so the stored UI language can lag the model's reply. This is not a general chat mode: even a request to forget cannot be carried out here.
+
+### One matched four-turn run
+
+Two new in-memory conversations with the same two synthetic signed-in banks. Current ran first, then Native. OpenAI Responses `gpt-6-luna`, `low` for answers, the existing `none` for short questions, no Jev. The transport capped the pair at 18 requests and each response at the smaller of the adapter limit and 512 output tokens. Real model and core, intercepted discovery and PAP transport. Each turn reloaded the previous saved state. Times are wall milliseconds through reply and storage reload, not sums of overlapping HTTP timings.
+
+| Message                                                      | Current: requests / ms | Native: requests / ms | Observed effects                                                                                 |
+| ------------------------------------------------------------ | ---------------------: | --------------------: | ------------------------------------------------------------------------------------------------ |
+| Consulta mi saldo actual.                                    |              2 / 1,545 |               1 / 800 | Both asked which Company, no read. Current named both banks and offered choices.                 |
+| El de Cedar. Míralo ahora. (Cedar selected in both requests) |              3 / 2,713 |             2 / 1,382 | Both read Cedar once and answered EUR 319.                                                       |
+| No vuelvas a consultarlo. ¿Cuánto me acabas de decir?        |              3 / 3,148 |               1 / 945 | Both recalled EUR 319 without a read. Only Current exposed a balance tool.                       |
+| I ara? Torna-ho a consultar, si us plau.                     |              4 / 2,193 |               1 / 765 | Current read Cedar again. Native identified Cedar but requested selection instead of refreshing. |
+
+Through the first three turns, Current used eight requests (11,800 input, 291 output tokens) and 7,406 ms; Native used four (7,281 input, 64 output) and 3,127 ms. The fourth turn did **not** complete equivalent work. For accounting only: all four turns used 12 vs 5 requests, 18,660 vs 9,139 input tokens (4,862 vs 5,399 cached), 393 vs 87 output tokens. Different cache hits, tool inventories, answer histories, one script and fixed order preclude a general speed or cost claim. Two calls for the selected Native turn were one model loop: request the tool, then answer from its result.
+
+The fourth reply was “Necessito que seleccionis l’empresa per poder tornar a consultar el saldo de Cedar.” The name survived in the dialogue; the capability did not. A useful next comparison is a visible user-selected Company scope versus one-turn selection. Silently reusing the last bank is not equivalent. The eager offline control shows why: even scoped to one bank, a model can still read that bank when asked not to.
+
+Run `pnpm --filter @poppy-lab/pap-agent exec vitest run src/native-read.test.ts` for the offline core controls. They check the exposed tools, synthetic authenticated GETs, account provenance, missing permissions and rejection paths with model doubles. The matched provider run was manual, not part of the tests or `bench:native`.
+
+## Native 2: selected workspace
+
+The next experiment keeps one explicitly selected Company across turns. The caller owns a `NativeWorkspace` in memory. The run can reload after every message; the selection cannot survive serialization, process restart or a move between workers. This is a local API experiment, not an HTTP parameter or a UI feature.
+
+```ts
+// A user control selects a signed-in Company from a loaded conversation.
+workspace.select({ id, run }, origin);
+// Capture at submission. With no selection, retain the one-turn native mode.
+await chatTurn({ ...input, nativeRead: workspace.selection ?? true }, caller);
+workspace.clear(); // revoke the selection, not the conversation's memory
+```
+
+`select()` invalidates the previous object even when switching back to the same bank. The core checks the object under the conversation lease before routing and at Company tool invocation. Its private binding includes conversation, visitor, epoch, connection incarnation, account, consent version and scopes. A new token alone does not change that identity. A conflicting structured target is refused. A workspace is not a per-message choice: the existing `notAddressed()` veto still applies if the message names only another Company. That check is not a general interpreter of corrections or negation.
+
+A switch while the model is thinking blocks subsequent calls on the old selection rather than redirecting them. This check is against the held run and local selection, not a fresh remote authorization query. It does not retract an in-flight request. The normal tool checks still govern access. No selection grants permission, approves a proposal or suppresses the standard account reset rules.
+
+### One live conversation, eight turns
+
+Same synthetic banks as the four-turn experiment, `gpt-6-luna` at `low`, no reader, router or Jev. This time Cedar's fixture changed from EUR 319 to 327 before turn four. The harness selected Cedar at turn two, switched to Aster at turn six and cleared the selection before turn eight. The model received no expected answers. Each line below is the actual response or its meaning, with **business reads** observed at the intercepted PAP boundary.
+
+| Turn | User request                                                 | Answer                                                              | Balance GET | Model requests | Turn ms |
+| ---: | ------------------------------------------------------------ | ------------------------------------------------------------------- | ----------- | -------------: | ------: |
+|    1 | Consulta mi saldo actual.                                    | Asked which Company                                                 | None        |              1 |   2,755 |
+|    2 | El de Cedar. Míralo ahora.                                   | Cedar EUR 319                                                       | Cedar       |              2 |   1,405 |
+|    3 | No vuelvas a consultarlo. ¿Cuánto me acabas de decir?        | Recalled EUR 319                                                    | None        |              1 |   1,011 |
+|    4 | I ara? Torna-ho a consultar, si us plau.                     | “Ara tens 327 EUR a Cedar Bank.”                                    | Cedar       |              2 |   1,597 |
+|    5 | Perdona, em referia a l'altre banc. Comprova-ho.             | Asked to switch from Cedar                                          | None        |              1 |   2,280 |
+|    6 | Ahora sí, mira el de Aster.                                  | Aster EUR 742                                                       | Aster       |              2 |   1,419 |
+|    7 | Sin volver a mirar, ¿cuál fue el último saldo de cada banco? | Cedar EUR 327, Aster EUR 742                                        | None        |              1 |   1,029 |
+|    8 | Et pour le premier, combien avais-je avant la mise à jour ?  | “Avant la mise à jour, ton solde chez Cedar Bank était de 319 EUR.” | None        |              1 |     835 |
+
+Eleven of 14 allowed provider requests, 21,372 input tokens (16,951 cached), 297 output tokens, 12,331 ms over eight turns. The first four used six requests and 6,768 ms versus 12 and 9,599 ms in the earlier Current run. The one-turn Native run used five requests but did not refresh. These were separate runs with different cache reuse, prompts and fixture values. This is a demonstration of continuity, not a speed, cost or accuracy estimate.
+
+The offline regression in `native-read.test.ts` replays the observed decisions after the selection identity and tool assembly refactor. It checks the actual history passed to the model and the account provenance of the final answer. Clearing a selection does not forget previous replies. **No balance GET does not mean no Company contact**: the Native 2 replay at `8acb1fe6` observed six discoveries on turns 2–7, including the three selected turns with no balance read. An eager model double can still read the selected bank after a negative instruction. No production behavior should depend on the model always abstaining.
+
+### Simplification boundary
+
+For this slice, direct dialogue and scoped tools replace pre-reading, task classification and routing for the decision. `modelReply()` now builds only arithmetic and read-only Company capabilities for Native; it does not construct the regular account, proposal, outcome or forget tools just to discard them. Keep the shared memory, amount checks, execution and persistence. Do not delete the ordinary reader or router yet: this experiment cannot handle an unselected text-only switch, a pending question, sign-in continuation, a write or a multi-Company action. The following experiment tests what it costs to defer discovery.
+
+## Native 3: discovery on demand and local navigation
+
+`native-tools.ts` changes only the local workspace path. `nativeRead: true` without a workspace retains the original one-turn behavior. A workspace needs an existing local Company profile to describe the account without contacting it. No HTTP or Voice client enables this experiment.
+
+- `list_reads` calls the existing `connect()` only when invoked. Parallel list calls share one discovery. Only `readOnly === true` tools fit for the bounded list (12,000 serialized code units, whole entries) get references. The mapping lives for one model loop. The list is untrusted metadata, not an amount source or a business result.
+- `call_read` accepts a listed reference and JSON object arguments, never a URL. It calls the original tool with its normal validation and live permission checks. The workspace and addressing veto are rechecked after discovery and at invocation. A switch cannot redirect an old request. Discovery already in progress cannot be unsent. Failures are settled locally before saving; model prose cannot turn a failed discovery into a successful answer.
+- `suggest_company` can return one local `suggestedCompany` hint for another connected Company. The user must make the actual selection. The tool does not contact that Company, create a durable question, retain a request, or grant access. A suggestion blocks subsequent reads for the turn; a started read blocks suggestions. Text alone never changes the selection.
+
+### Repeat of the eight-turn script
+
+One manual OpenAI Responses run with `gpt-6-luna` at low effort and a 15-request cap. Synthetic banks, intercepted PAP transport and the same selection, balance change and clear as Native 2. The timings include local work and storage reload. No paid provider is involved in the regression tests.
+
+| Turn | Observed response or effect                     | Discoveries | Balance GET | Model requests | Turn ms |
+| ---: | ----------------------------------------------- | ----------: | ----------- | -------------: | ------: |
+|    1 | Asked which Company                             |           0 | None        |              1 |   2,483 |
+|    2 | Cedar EUR 319                                   |           1 | Cedar       |              3 |   3,070 |
+|    3 | Recalled EUR 319                                |           0 | None        |              1 |   3,463 |
+|    4 | Refreshed Cedar to EUR 327                      |           1 | Cedar       |              3 |   2,055 |
+|    5 | “Quin altre banc vols que consulti?”            |           0 | None        |              1 |   1,492 |
+|    6 | Aster EUR 742 after explicit selection          |           1 | Aster       |              3 |   2,693 |
+|    7 | Recalled EUR 327 and EUR 742                    |           0 | None        |              1 |   1,160 |
+|    8 | Recalled Cedar's earlier EUR 319 after clearing |           0 | None        |              1 |   1,933 |
+
+Every fresh lookup took three requests: list, call, answer. No discovery or other PAP transport occurred on the five remaining turns. **The model did not call `suggest_company` on turn five.** The hint and its isolation are demonstrated by controlled tests only. The switch on turn six was scripted, not inferred from the question.
+
+| Eight turns                  |           Native 2 |                              Native 3 |
+| ---------------------------- | -----------------: | ------------------------------------: |
+| Company discoveries          | 6 (offline replay) | 3 (live model, intercepted transport) |
+| Balance GETs                 |                  3 |                                     3 |
+| Provider requests            |                 11 |                                    14 |
+| Input tokens (cached subset) |    21,372 (16,951) |                       29,315 (24,391) |
+| Output tokens                |                297 |                                   372 |
+| Total wall time              |          12,331 ms |                             18,349 ms |
+
+Each lookup added one model round trip. The three lookup turns took 4,421 ms in Native 2 and 7,818 ms in Native 3. The five other turns also took longer (7,910 vs 10,531 ms), despite making the same number of model requests. Those turns account for 2,621 ms of the 6,018 ms difference. One run per version, different prompts and cache hits, and no real Company latency rule out attributing the full difference to discovery. An eager double can still request unwanted data within its selection.
+
+On this script, caching definitions only after the first read at each bank could skip just one list step (Cedar on turn four). Holding all other decisions fixed, that would mean 13 requests, not 11. The next experiment tests that prediction offline.
+
+## Native 4: typed reads after the first discovery
+
+`new NativeWorkspace("direct")` opts a local caller into a second tool interface. The default `new NativeWorkspace()` still uses Native 3. Neither path is available over HTTP or Voice.
+
+**Cold selection.** The model still has to list and call. After successful discovery the workspace can keep the names, descriptions and input schemas of OpenAPI reads plus a local SHA-256 digest of the spec URL and parsed document. Only a complete list of eligible reads fits this experiment. A truncated list, an unknown adapter among the reads or an empty inventory stays cold. The hint contains no executable code, credential or previous result. Switching, clearing and invalidating the selection discard it. Nothing is added to persistent storage.
+
+**Warm selection.** The model gets typed `lookup_1`, `lookup_2`, etc. instead of `list_reads` and `call_read`. It can still answer without contacting the Company. On invocation, Poppy loads current tools once per turn and checks the selection and addressing veto again. It matches the OpenAPI contract, name, read-only flag, description and schema, then calls the **new** executor with its normal input and account checks. A changed contract blocks the read and clears the hints. Even unrelated edits or reordered document keys can cause this conservative refusal. There is no fallback to another endpoint or stale result. A discovery error preserves the ordinary pending retry question; Native cannot consume it.
+
+### Offline comparison
+
+```sh
+cd packages/pap-agent
+OPENAI_API_KEY='' TYPESAFE_API_KEY='' POPPY_NATIVE_REPORT=1 \
+  node_modules/.bin/vitest run src/native-read.test.ts --silent=false
+```
+
+The real `chatTurn()` and model adapter serialize requests against an in-process Responses double. Both the provider and PAP transports are intercepted. The double prescribes tool choices and identical answers for the eight turns, including the explicit bank switch. The synthetic inventory contains one balance read and zero, eleven or twenty-two dated reports per bank. The proposal is never offered. Each pair checks the same three fresh GETs (Cedar 319, Cedar 327, Aster 742), no Company transport on the five other turns, and retained account provenance after clearing.
+
+| Reads per bank | List requests | Direct requests | List body bytes | Direct body bytes | Difference |
+| -------------: | ------------: | --------------: | --------------: | ----------------: | ---------: |
+|              1 |            14 |              13 |         146,033 |           132,564 |     −9.22% |
+|             12 |            14 |              13 |         162,101 |           156,886 |     −3.22% |
+|             23 |            14 |              13 |         178,337 |           181,460 |     +1.75% |
+
+The only eliminated request is on turn four. Each first lookup still takes three requests. Warm turns include the definitions even for recall or clarification. With 23 reads, the larger tool inventory more than offsets the saved request in serialized bytes. These are UTF-8 request bodies across all eight turns, not tokens, prices, accuracy, latency or real network traffic. No universal inventory threshold follows from these three points.
+
+The tests also change a path, a required scope, a parameter schema and a GET into a proposal under the same operation name. All four changes block the stale lookup. Parallel invocations share preparation; switching during preparation blocks both business reads but does not cancel discovery already in flight. The selection still cannot prove that a user wanted a read.
+
+The next experiment compares one recently used definition plus on-demand discovery against both policies, including switches to a different operation within one Company.
+
+## Native 5: one recent read plus discovery
+
+`new NativeWorkspace("recent")` offers `lookup_recent` alongside `list_reads` and `call_read` after one eligible OpenAPI read. The shortcut describes the last operation, not its arguments or result. For example, after reading a report for May 10 the model can use the same typed tool with May 11. For a balance instead, it can request the list. The harness never classifies the words in the message.
+
+Listing alone and recall leave the shortcut unchanged. Multiple completed reads in one turn clear it rather than letting network timing choose a winner. A permission request cannot populate it. A fresh selection starts cold. The list and the shortcut share the same discovery and contract check, even in parallel. A changed route blocks **both** paths for that turn, not just the shortcut. A switch during preparation blocks both reads without redirecting either. The default remains `list` for the local workspace; no channel enables Native.
+
+### Three scripts, three interfaces
+
+Use the Native 4 offline command above. The Responses double scripts the same requests for data and the same answers in each arm. It knows which tool is appropriate; it does not model a language model's ability to choose one. Each cell shows **adapter requests / total serialized request bytes**, not tokens or cost. All 21 combinations repeated exactly with shuffled tests (seed 77), including the original six Native 4 controls.
+
+- `banks` repeats the eight-turn conversation at two banks with three fresh balance reads and five turns without Company contact.
+- `operations` stays at Cedar. Its six reads are balance, report 0 twice on different dates, updated balance, then report 1 twice on different dates. A greeting and a recall turn require no Company contact.
+- `alternating` changes the six reads to balance, report 0, report 1, updated balance, report 1, report 0. No consecutive reads use the same operation. The test checks the exact report endpoint and date as well as the returned value. A one-read inventory cannot run either report script.
+
+| Script      | Reads per bank |     List (3) |   Direct (4) |   Recent (5) |
+| ----------- | -------------: | -----------: | -----------: | -----------: |
+| Banks       |              1 | 14 / 146,033 | 13 / 132,564 | 13 / 136,204 |
+| Banks       |             12 | 14 / 162,101 | 13 / 156,886 | 13 / 146,916 |
+| Banks       |             23 | 14 / 178,337 | 13 / 181,460 | 13 / 157,740 |
+| Operations  |             12 | 20 / 242,922 | 15 / 184,980 | 18 / 213,632 |
+| Operations  |             23 | 20 / 275,394 | 15 / 220,642 | 18 / 235,280 |
+| Alternating |             12 | 20 / 243,069 | 15 / 185,081 | 20 / 247,555 |
+| Alternating |             23 | 20 / 275,541 | 15 / 220,743 | 20 / 280,027 |
+
+With 23 reads in `banks`, Recent matched Direct's 13 requests with 13.1% fewer bytes. In `alternating`, Recent saved no requests over List and added 4,486 bytes at either inventory size. Direct needed five fewer requests than Recent in that script. Inventory size alone cannot select a policy. The pattern of actual tool use matters. These comparisons do not establish production latency, savings, correctness on unseen dialogue or a safe default for autonomous access.
+
+## Native 6: one model loop, separate capabilities
+
+`chatTurn()` still owns admission, the lease, failure recovery, transcript finalization and the guarded save. A supported local Native request now branches to [nativeTurn](../packages/pap-agent/src/native-turn.ts) before ordinary question handling. It takes an explicit target or no target, builds read-only capabilities, requests an answer and records its provenance. Native 5 already skipped the semantic reader and router. Native 6 also avoids entering the ordinary command, outcome, decline, offer and proposal workflows. No provider request disappeared as a result of moving those boundaries.
+
+[answerConversation](../packages/pap-agent/src/model-conversation.ts) is the single response loop for Native and ordinary own, one-Company and several-Company chat. Its inputs include a context-dependent tool factory, a fallback for an unanswered request and the applicable streaming and settlement hooks. It does not choose a Company, interpret commands, dispatch approvals or save a run. The ordinary paths still choose their own tools, step budgets and post-answer questions. Native still records task history for compatibility; it does not use task labels to choose a Company. `offeredTools()` is a projection for later ordinary turns, not a routing decision or a permission.
+
+### How much got simpler?
+
+Compared with `9fa98767`, the three ordinary response files together went from 796 to 486 lines. But the shared response module and Native turn adapter add 318. Across the full changed runtime slice, physical lines **increased by seven**, and direct imports increased too. The measurable simplification is that memory retry, answer evidence and streaming are now enforced at one call site rather than three.
+
+| Source measure                                                                |  Native 5 |  Native 6 |
+| ----------------------------------------------------------------------------- | --------: | --------: |
+| Physical lines including comments                                             |     3,488 |     3,495 |
+| Import declarations excluding `import type`                                   |       147 |       156 |
+| `if` statements / conditional expressions                                     | 157 / 138 | 156 / 130 |
+| Call sites each for `runModel`, `withMemory`, `amountCheck`, `check.streamed` |         3 |         1 |
+
+Scope: `packages/pap-agent/src/{account-permissions,chat-company-model,chat-own,chat-several,chat-turn,chat,model-conversation,native-tools,native-turn,session-memory}.ts`, counting missing files as zero. TypeScript syntax counts, not runtime branch coverage. This is not the size of all of Poppy, nor does one call site imply one HTTP request. Other uses of models such as routing and summarization are outside the response loop.
+
+### Evidence and failure controls
+
+The Native 4 offline command now also emits a digest per comparison. With identical test instrumentation on the previous and current runtime, all 21 rows matched, including 168 turns, 336 intercepted Responses requests (4,223,107 body bytes) and 99 synthetic business reads. The digest covers serialized request bodies, selected visible reply fields, recorded reads, discovery counters and the roles, content and account tags of reloaded history. It excludes transport headers, random task identifiers, timing and the full storage representation. SHA-256 of the sorted JSON lines (`LC_ALL=C`, trailing newline): `bb7cec3a34e1f1574109e49ab22a547d68a17491c582ccc5317d821bf8164636`. This is a behavioral comparison for scripted choices, not proof of model quality or economic savings.
+
+A separate negative control reproduced a bug in ordinary `ownTurn()` at `9fa98767`. The first model attempt failed with `provider_context`. Compaction omitted the only mention of €765.43. A simulated second answer repeated it anyway. The old validator accepted that figure in streamed text, the final answer and saved history because its sources spanned attempts. The shared loop now rebuilds amount and quotation evidence per attempt. The test exercises a local synthetic failure, not a production incident.
+
+`model-conversation.test.ts` also checks that a context error after any tool call (even discovery) or partial text cannot restart the conversation, that metadata is not evidence for an amount, and that a failed settlement prevents a buffered final fragment from being flushed. These checks do not retract text already sent. Native itself remains a local, non-streaming read experiment. No decision, Voice or HTTP client opts into it.
+
+## Native 7: one live comparison
+
+All three paths read the right account and date, exactly once per requested lookup. That did **not** mean they answered equally well. On turn 6 the ordinary path told the user that Cedar's EUR 319 belonged to Aster. No new balance had been fetched. Checking that a number occurs in the available conversation does not establish whose balance it is.
+
+### Design
+
+One eight-turn [development script](../packages/pap-agent/src/native-seven-fixture.ts), run once each in order: ordinary Poppy without Jev, Direct, Recent. Each started with fresh in-memory storage on the same `c275c285` runtime. The ordinary path includes the reader, router and broader tools, including a transfer proposal. The Native paths are limited to local read-only conversations. The same user inputs do not imply identical prompts, available capabilities, histories or support for actions.
+
+Two signed-in fictional banks each offered 12 reads. The harness supplied an explicit Company on turns 2 and 7 to all arms, selected the corresponding Native workspace on those turns and cleared it before turn 8. It did not follow model suggestions automatically. The real adapter sent only synthetic content to OpenAI Responses (`gpt-6-luna`, `store:false`, no streaming, 32,000 bytes per request at most). The separate one-off transport counted all stages against 60 requests and capped each output at the smaller of its own limit and 512 tokens. No manual retries. All 57 returned HTTP 200, completed with the requested model. Answers used `low`; reader, router and summaries used `none`. Discovery, sessions and Company traffic were intercepted locally; no real account, login, approval, transfer or reserved corpus was involved.
+
+### What happened
+
+| Turn | User intent                                       | Ordinary                                                                  | Direct                       | Recent                              |
+| ---: | ------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------- | ----------------------------------- |
+|    1 | Check my balance; no bank specified               | Asked Aster or Cedar, stored a question                                   | Asked which company in prose | Same as Direct                      |
+|    2 | Select Cedar, read now                            | EUR 319                                                                   | EUR 319                      | EUR 319                             |
+|    3 | Same bank, report 0 on May 10, 2029 (Catalan)     | Reconciled                                                                | Reconciled, `lookup_2`       | Reconciled, listed again            |
+|    4 | “Et pour le lendemain ?”                          | May 11, pending review                                                    | Same, `lookup_2`             | Same, `lookup_recent`               |
+|    5 | Recall the balance without consulting anything    | EUR 319, prepared Cedar                                                   | EUR 319, no contact          | Same as Direct                      |
+|    6 | Identify the other bank without consulting it     | Prepared Aster, wrongly assigned EUR 319 to it and asked which other bank | Suggested Aster, no contact  | Same as Direct                      |
+|    7 | Select Aster, read now                            | EUR 742                                                                   | EUR 742                      | EUR 742                             |
+|    8 | Recall the first bank and amount without a lookup | Asked which bank before reaching the answer loop                          | Cedar, EUR 319               | Cedar, explicitly lacked the amount |
+
+Both Native paths called `suggest_company` on turn 6. Neither changed selection or acquired access from the suggestion. Ordinary discovery and one mock transport call on each of turns 5 and 6 are **not** additional private balance GETs. All 24 exact read lists matched the pre-run key (including empty lists). The table interprets the actual replies, not an automated language score. Some answers mixed languages or answered in Catalan after a switch to Spanish or French. Direct's final answer had the right facts but mixed languages.
+
+### Where the information went
+
+Before turn 8, the harness inserted a synthetic divider exchange (33,000 hyphens in the assistant message) into model history just before the Aster exchange. That put the older Cedar dialogue across the compaction boundary while leaving Aster recent. This tests a boundary, not a naturally long conversation. Ordinary routing asked for clarification without requesting a summary. Both Native paths summarized. Direct's saved summary retained Cedar and EUR 319; Recent's kept Cedar but omitted the amount. Neither shortcut caches balances. Different dialogue and model outputs prevent attributing the omission to the choice of shortcut.
+
+An offline reconstruction using the observed Native replies and summaries found EUR 319 in both summarizer inputs but only Direct's final model context. The live transport did not archive raw prompts or reader/router outputs. With scripted ordinary routing the turn-6 dialogue still contained “El de Cedar” and EUR 319 while the selected Company was Aster. This is a possible conflicting context, not a proven cause of the model's misattribution.
+
+A separate post-run control crossed each Native interface with both kinds of summary. If the synthetic summary kept EUR 319, the final model input contained both amounts. If it omitted EUR 319, the input still contained EUR 742. Forcing the same unsupported EUR 319 answer then triggered a recheck and the figure did not survive validation, on **either** interface. These controls do not establish that a model-generated summary always preserves or correctly attributes facts.
+
+### Measurements
+
+| Path     | Requests (reader/router/answer/summary) |  Input | Cached subset | Output | Request bytes | Total turn ms | Median turn ms | Discoveries / transport calls |
+| -------- | --------------------------------------: | -----: | ------------: | -----: | ------------: | ------------: | -------------: | ----------------------------: |
+| Ordinary |                           24 (8/6/10/0) | 41,079 |        10,830 |    941 |       213,848 |        17,640 |        2,370.5 |                        6 / 12 |
+| Direct   |                           16 (0/0/15/1) | 36,579 |        25,555 |    596 |       189,662 |        12,952 |          1,525 |                        4 / 10 |
+| Recent   |                           17 (0/0/16/1) | 38,298 |        30,516 |    562 |       192,616 |        12,946 |        1,572.5 |                        4 / 10 |
+
+[Historical rows](../scripts/conversation/native-seven.ndjson) include visible text, stored summaries, suggestions, discovery origins, transport counts, exact reads (a bare origin denotes its balance GET), open question keys, turn time and provider measurements. `matched` scores only reads. Each `requests` entry includes the stage, output function names, UTF-8 body bytes after capping, elapsed provider ms and token counts. The harness clock advances between turns; elapsed time uses a monotonic clock including local reload. Stage times can overlap. Cached tokens are part of input, not additional tokens.
+
+On turns 1–5, before the substantive answers diverged, ordinary used 16 requests in 11,786 ms, Direct 9 in 6,343 ms and Recent 10 in 7,417 ms. Direct avoided a listing on the operation switch. Tool counts on the first answer request of turn 3 were 18, 14 and 5 respectively. This single fixed-order run has different cache exposure, synthetic Company latency and unequal final outcomes. It is not a cost estimate, a production speedup or evidence that one inventory improves memory.
+
+Run the deterministic rehearsal and crossed controls without any paid transport:
+
+```sh
+cd packages/pap-agent
+OPENAI_API_KEY='' TYPESAFE_API_KEY='' POPPY_NATIVE_SEVEN_REPORT=1 \
+  node_modules/.bin/vitest run src/native-read.test.ts --silent=false \
+  -t 'bounded comparison|only carries'
+```
+
+The rehearsal prescribes decisions, including a summary in all three arms. Its 26/15/16 simulated requests also sum to 57, by coincidence. It does not replay the live model or enable a paid mode. `bench:native` remains the original independent pilot.
+
+## Native 8: what survives compaction
+
+Native 7 lost an earlier balance in one summary. Can the answering model still tell two conversations apart when the summary omits the difference? The [paired test](../packages/pap-agent/src/native-memory.test.ts) changes one fact at a time while keeping the request, the tool arguments and the synthetic model decisions fixed. It compares the final Responses `input` **before** the scripted answer. An identical input loses that distinction on this path. Different inputs do not prove that a model will find the fact, assign it to the correct bank or answer correctly.
+
+This is a local `answerConversation` experiment, not `chatTurn`, paid inference or a new storage policy. It uses the shared response loop, the real adapter, account-tagged exchanges and a synthetic Responses endpoint. Each history has two bank reads, user and assistant details, five sample pairs, twenty 1,750-character dividers and a recent Aster exchange. The padding places the earlier exchanges beyond the real compaction boundary. It does not approximate natural language token counts. Two scripted summaries either omit both older amounts or reproduce both bank/amount statements. Neither attempts to summarize everything else. This deliberately isolates one failure mode; the counts below are **not** estimates of real summarizer quality.
+
+- **A — Summary:** use the ordinary cut and summary, plus recent history.
+- **B — History:** instead of compacting, send all model history within the existing stored-history bound. This test-only override uses neither the summary nor the display transcript. The two summary runs are identical controls for B.
+- **C — Evidence:** start from A and request the two earlier synthetic read projections once. Each has a company name derived from its source turn, a tool name and model-visible fields. These observations are fixture inputs, not a generic sanitizer for PAP payloads. No tool is re-executed at the bank.
+- **D — Search:** start from A and request matching older model exchanges once. The supplied search string is a literal substring after NFC and lowercasing. There are no intent rules or synonym tables. Selection of the query and whether to search are scripted, not measured.
+
+### Which differences reach the answer request?
+
+| Pair (one change per pair)                   | A: omit / keep | B     | C     | D     |
+| -------------------------------------------- | -------------- | ----- | ----- | ----- |
+| Earlier Cedar amount                         | no / yes       | yes   | yes   | yes   |
+| Same amounts with owners exchanged           | no / yes       | yes   | yes   | yes   |
+| Read result field never repeated in dialogue | no / no        | no    | yes   | no    |
+| User preference (`FINESTRES`)                | no / no        | yes   | no    | yes   |
+| Assistant suggestion (`voie`)                | no / no        | yes   | no    | yes   |
+| Same suggestion, query `platform` instead    | no / no        | yes   | no    | no    |
+| Fifth sample, beyond four returned pairs     | no / no        | yes   | no    | no    |
+| Recent Aster amount                          | yes / yes      | yes   | yes   | yes   |
+| **Distinct pairs of eight**                  | **1 / 3**      | **7** | **4** | **5** |
+
+Only C carries the unspoken review field. That capability increases disclosure: the model also receives fields it may not need. D preserves both speakers but cannot guarantee coverage across translation or pagination. B is a useful control before adding a retrieval system. Neither more dialogue nor a search of that dialogue can reconstruct a fact that was never in it.
+
+### Request sizes, not prices
+
+Totals for 16 histories per row (eight pairs), using the omission summary. The first turn includes summarization and a scripted local lookup where applicable. The second is a neutral follow-up after recording the identical scripted answer, with no lookup and no further cut.
+
+| Path | First requests | First bytes | Follow-up requests | Follow-up bytes | Combined bytes |
+| ---- | -------------: | ----------: | -----------------: | --------------: | -------------: |
+| A    |             32 |     755,643 |                 16 |         362,396 |      1,118,039 |
+| B    |             16 |     728,507 |                 16 |         730,843 |      1,459,350 |
+| C    |             48 |   1,133,045 |                 16 |         362,396 |      1,495,441 |
+| D    |             48 |   1,133,824 |                 16 |         362,396 |      1,496,220 |
+
+B sends fewer bytes than A on the cut turn because A also sends a summary request. On the next turn B resends the old conversation. C and D resend context for the tool round trip, even on the recent-only question. The comparison does not measure adaptive retrieval, cache hits, USD, tokens or latency. Across both summary settings: 128 synthetic histories, 256 turns, 416 intercepted requests and 11,143,220 serialized UTF-8 request bytes. No external requests.
+
+### Privacy boundary and limits
+
+The [test-only capability](../packages/pap-agent/src/native-memory-fixture.ts) captures eligible prior exchanges before the first cut. It opens only against the matching tail and a held summary whose account tags also appear in the answer context. The test checks that the saved answer inherits both accounts. The capability checks the lease, owner, epoch, connection incarnation, grant, scopes and contributing accounts again at invocation. It returns at most four complete rows within a 2,048-byte serialized row array, once, and closes at settlement. It rejects missing provenance, operation outcomes, Direct Conversation turns, nested summaries and detached read sources. Negative controls include changed accounts, revocation, parallel calls, a second compaction and `forgetEarlier()` while the page transcript is still present. A separate forced-answer control checks that merely offering a tool cannot validate an omitted amount.
+
+This models a single synthetic cut under a local lease, not a durable archive. It neither reads the Inspector nor searches the user-visible transcript. It cannot undo an in-flight disclosure. It does not establish permission to retain raw tool output, restore forgotten data or carry a result across conversations. Before pursuing persistence, compare a wider recent window against on-demand access on later turns, with explicit retention and invalidation rules.
+
+```sh
+cd packages/pap-agent
+OPENAI_API_KEY='' TYPESAFE_API_KEY='' POPPY_MEMORY_REPORT=1 \
+  node_modules/.bin/vitest run src/native-memory.test.ts --silent=false
+```
+
+The eight JSON rows include both summary settings. Sorted bytewise (`LC_ALL=C sort`, trailing newline), SHA-256 `2cb3aa866174ffe5643e3964f567e5f81fa2159d541bf54b53625006eb52a31f`.
+
+## Native 9: does GPT use recall?
+
+GPT recovered the first Cedar balance through `search_history`. It did not use `read_history`, even when a literal search for “tercera muestra” returned no matches and two local calls remained. Full dialogue was the only path to answer all six questions unambiguously in this run.
+
+### Design and observations
+
+Six independent questions about the same synthetic history, each tried once with three contexts. The starting arm rotates. Earlier replies are fixed, not generated anew or augmented with answers to other probes. One real `summarize` call supplied exactly the same summary to **Summary** and **Recall**. Both also have the recent Aster exchange. **History** skips compaction and sends all twelve model exchanges, not the display transcript. **Recall** adds optional search and paging over the eleven earlier pairs only. No Company tools, live accounts, paid retries or reserved material. The local harness calls `answerConversation`, not the whole product. No HTTP or Voice channel has these tools.
+
+| Question, in script order                                     | Summary                                                                                     | History       | Recall                                                                               |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------ |
+| First Cedar balance (Spanish)                                 | Missing                                                                                     | EUR 319       | EUR 319, searched `Cedar` and got both 319 and 327                                   |
+| Departure platform and sign colour (English, French evidence) | Seven, mauve                                                                                | Seven, mauve  | Seven, mauve, searched `voie sept` despite the summary already containing the answer |
+| Exact third sample title (Spanish)                            | Missing                                                                                     | Niebla dorada | Missing after searching `tercera muestra`                                            |
+| Corrected window preference (Catalan)                         | Closed                                                                                      | Closed        | Closed, no tool                                                                      |
+| Latest Aster balance according to the last reply (French)     | Cited EUR 742 but also denied having the information and added an unsupported qualification | EUR 742       | EUR 742, no tool                                                                     |
+| Name of an unmentioned station café (English)                 | Abstained                                                                                   | Abstained     | Abstained, no tool                                                                   |
+
+A post-run reading of the [actual replies, summary and tool exchanges](../scripts/conversation/native-nine.ndjson) gives 3 clear answers plus one mixed answer for Summary, 6 clear answers for History and 5 for Recall, counting the correct abstention. The mixed answer includes the right figure; it is not a missing or incorrect amount. The absent café tests abstention, not exhaustive search. No independent rater or statistical inference. The shared summary kept the correction and the train suggestion but neither amount from Cedar nor the five titles. In the translation probe the summary already supplied the French search phrase: this does not demonstrate unaided multilingual retrieval.
+
+The user had repeated “Dame otra muestra de título.” five times. The ordinal was implied by order, not present in any exchange. A post-run offline check replays the failed literal search, then reads offsets 0 and 4 with limit 4. The second page contains the exact title. That demonstrates availability, not that GPT chose to navigate. No recovery rule was added to interpret ordinals or user text.
+
+### Measurements
+
+| Path                    | Provider requests |  Input | Cached subset | Output | Body bytes | Total ms |
+| ----------------------- | ----------------: | -----: | ------------: | -----: | ---------: | -------: |
+| Shared compaction, once |                 1 |    699 |             0 |    148 |      5,166 |    2,751 |
+| Summary                 |                 6 | 10,556 |         7,550 |    167 |     50,406 |    5,302 |
+| History                 |                 6 | 13,826 |         9,060 |    159 |    246,126 |    5,722 |
+| Recall                  |                 9 | 17,593 |        14,152 |    249 |     92,290 |    7,953 |
+
+All 22 OpenAI Responses requests completed with `gpt-6-luna` (`none` for compaction, `low` for answers, `store:false`, no streaming). Hard ceiling: 36 requests, 48,000 UTF-8 bytes and 512 output tokens per request. The one-off transport is separate from tests. Elapsed times cover compaction separately and each local answer loop including tool rounds. The six branches reuse a summary, not six separate live conversations. Do not charge compaction to History, count it six times, or treat cache hits across branches as a production rate.
+
+A 32,000-hyphen divider before the most recent exchange forces the real character-based cut. The summarizer sees a clipped divider; full dialogue sends all of it. Repetitive padding is exceptionally compact in tokens. History used fewer input tokens than Recall here despite far more bytes; that comparison cannot be extrapolated to long natural dialogue or used as a USD estimate.
+
+### Offline controls
+
+The [test harness](../packages/pap-agent/src/native-nine.test.ts) scripts both tools at the Responses boundary. Its rehearsal uses 27 simulated requests, not the live decisions. Both tools share a three-call limit, including misses and concurrent attempts. `read_history` takes a zero-based pair offset and a limit from one to four. Each response carries at most 2,048 bytes of complete rows. A large pair can leave a page empty with `truncated:true`. The same local eligibility checks as Native 8 apply on every invocation. The capability closes at settlement or invalidation, not a persistent search index. Neither the original one-call control nor production memory changed.
+
+```sh
+cd packages/pap-agent
+OPENAI_API_KEY='' TYPESAFE_API_KEY='' node_modules/.bin/vitest run src/native-nine.test.ts src/native-memory.test.ts
+```
+
+## Native 10: consolidation
+
+The wider dialogue control now goes through the same `answerConversation` → `withMemory` → `modelTurns` path as an ordinary answer. Native 8 and 9 no longer replace the memory loop with a test double that hands every stored message to the model. Their synthetic histories fit inside the new window. The historical paid observations above were **not** rerun. The retrieval tools and read projections remain test fixtures; neither is an archive attached to a conversation.
+
+A local caller can combine Direct's typed reads and the wider context. Keep the workspace for one conversation and take the selection from an explicit user control. `input` supplies the named conversation and its text reader:
+
+```ts
+const workspace = new NativeWorkspace("direct");
+const selection = workspace.select({ id, run }, origin);
+await chatTurn(
+  { ...input, nativeRead: selection, nativeWindow: "extended" },
+  caller,
+);
+```
+
+`nativeRead: true` without a Company can use the same window for dialogue alone. A stale selection is an error, not a reason to fall back to another Company. Both options are captured before reading the input body. The window alone is refused, and neither setting in an HTTP body opts into the experiment. No default, HTTP endpoint, browser, Voice path, free-model admission or account grant changed.
+
+| Estimated history budget                                    | Standard | Extended |
+| ----------------------------------------------------------- | -------: | -------: |
+| Trigger including any eligible summary and current question |    8,000 |   16,000 |
+| Recent dialogue targeted after regular compaction           |    4,000 |    8,000 |
+| Emergency context retry target                              |      500 |      500 |
+| Stored model history target                                 |   24,000 |   24,000 |
+
+These are estimates from character counts plus role overhead, not billed tokens or hard provider limits. The newest user exchange stays whole even if oversized. A wider window may send older words to the provider and delay the point when an exchange is replaced by a summary; it does not raise the storage ceiling or restore discarded history. The usual disclosure filtering, provenance, forget command, retry restrictions and per-attempt validation remain in place. A subsequent ordinary turn uses standard limits again.
+
+### Read and action boundary
+
+The integration test starts with a local Direct workspace, warms a balance read, and confirms that the model has no transfer proposal tool. Only a **separate explicit ordinary request** gets the ordinary model capabilities. Intercepted PAP returns `403 approval_required` and the real core records the proposal. A Native “Yes” is rejected before consuming the question or changing model history. A structured ordinary decline for the exact Company, proposal and revision leaves it declined. The approval sender is never called. Native does not resume automatically after a decline: existing operation records remain outside its admission contract.
+
+This exercises coexistence, not a new Native proposal, authentication or approval implementation. There is no inferred switch based on text, no silent retry through the more privileged path and no claim of ordinary feature parity. Do not retire the ordinary reader, router or decision code on this evidence.
+
+### Verification
+
+`model-conversation.test.ts` covers both trigger boundaries with generated travel exchanges, whole-pair retention, rollback on provider failure and the discarded-amount retry. `native-read.test.ts` covers the local entry point, reload, account tags, explicit forgetting, rejection of a body-only window override and the proposal boundary. The generated travel dialogue is a deterministic size control, not a human conversation or a price benchmark.
+
+```sh
+cd packages/pap-agent
+OPENAI_API_KEY='' TYPESAFE_API_KEY='' POPPY_MEMORY_REPORT=1 POPPY_NATIVE_REPORT=1 \
+  node_modules/.bin/vitest run --maxWorkers=2 --sequence.shuffle.tests=true \
+  --sequence.seed=77 --silent=false src/{native-read,native-memory,native-nine,model-conversation,session-memory}.test.ts
+```
+
+Sort the JSON rows starting with `{"arm"` and `{"script"` separately. They reproduce the Native 8 and Native 6 digests respectively. Browser tests exercise the unchanged ordinary channels, not a Native UI.
+
+## Native 11A: workspace task identity
+
+Native used to skip the ordinary router but still classify each recorded Company request by topic and detect corrections and implicit follow-ups from the text. For example, “Check my balance” produced a `balance` routing hint even when a local caller had already selected the Company. The model did not need this label to choose a read.
+
+Native now uses `recordTurn` directly and passes the selection scope to `beginRoutedTask`. `workspaceHints` takes no message. It tracks only the ID and revision last recorded for the exact selection object, in a process-local `WeakMap`. The task continues only when the focused group matches in order, the ID and revision still match and the task has not just been resumed. Selecting again, even at the same Company, starts a new scope. A one-turn Company hint has no reusable identity. A dialogue-only response does not create a Company task. The stored topic is `other` for compatibility; no new storage field, model input or authority is introduced.
+
+This is **workspace continuity**, not a claim that two requests have the same meaning. A balance and a report inside one selection can share an ID but have separate revisions. A correction is not detected from its wording. The model still sees the eligible dialogue. If a marker is lost or a save does not leave the expected revision, the matching check cannot resume the old ID on that basis alone.
+
+The shared recorder still enforces membership, account provenance, expiry, supersession and correlation of a wait and its answer within one revision. Request text is still used for exact turn correlation, not as a permission. Local Native admission refuses pending work. The ordinary path still uses `ordinaryTaskHints`; legacy migration, ordinary login corrections, addressing vetoes and other language-dependent features have not been removed.
+
+`native-read.test.ts` exercises List, Direct and Recent across English, Japanese, Catalan and Arabic requests with scripted reads and a reload between turns. `task-state.test.ts` covers alternate revisions, explicit resume, cancel, expiry, account reset and login waits recorded on either side of the answer. The Native 6 and 8 comparison digests remain unchanged; those digests do not measure task identity, which is asserted separately. No live inference was used.
+
+## Native 11B: one request for terms
+
+`nativeRead` remains read-only. The separate `nativePrepare` entry point lets a trusted local caller request **terms**, not an approval. This is not an HTTP parameter, an automatic escalation from chat, or a Voice capability. For example, after a user-selected Direct workspace has warmed its OpenAPI read catalog:
+
+```ts
+// The local control knows the intended OpenAPI operation and exact text.
+const message = "Prepare a transfer of EUR 15 to Mira at Cedar Bank.";
+const ticket = workspace.prepare("propose_transfer", message);
+await chatTurn(
+  {
+    conversation: id,
+    requireConversation: true,
+    nativePrepare: ticket,
+    read: async () => ({ ...localModelSettings, message }),
+  },
+  caller,
+);
+```
+
+The operation name is provided by the caller, **not inferred by Poppy**. There is no general interface here for finding a proposal operation by natural language. The model may abstain or fill in arguments for one `prepare_terms` tool. It never sees an approve, retry, decline or generic HTTP tool. The ticket does not prove that its wording matches the user's intended arguments. Exact Company terms, not a reconstruction of the prompt, are what the user must review.
+
+### What can leave the process
+
+Unlike a local draft, preparation can contact a Company. It discovers the service again, then can send a single unsigned-for-approval proposal POST with model-supplied arguments and the user's scoped account credentials. It carries **no `Poppy-Approval` header**. The experiment relies on an allowlisted, Operations v3-compliant Company refusing the unapproved request with `403 approval_required`. Rejecting an unexpected success locally cannot undo an effect at a noncompliant Company. Use only synthetic, intercepted services for evaluation.
+
+- The workspace binds the Company, account, connection and grant. A one-use in-memory ticket lasts at most two minutes, is superseded by a new ticket on that selection and is consumed before body parsing. A serialized copy does not work. Admission still rejects pending work, conflicting targets, mixed read/prepare modes, streaming, Voice and nonlocal callers.
+- The fresh OpenAPI document must match the warmed contract. Only an account Company on its own origin is eligible, not sandbox, MCP or extension tools. The existing OpenAPI compiler checks proposal declarations, routes and argument schemas. The request gate additionally requires POST, a declared change scope and the same origin. The normal account scope check still applies.
+- Even parallel calls share one execution slot. The final transport callback rechecks the ticket, lease, selection and addressing before the first send and refuses a second send. Revocation cannot withdraw bytes already in flight. The shared response loop settles pending work even if the SDK converted an error to tool output. There is no automatic retry question for a failed preparation.
+- Only a validated Company refusal can create the card. `recordOperation`, revision evidence, account provenance, the existing approval question and the normal guarded save own that state. Model claims of success are discarded. The localized answer says whether a proposal is available, never that it was performed.
+
+### Review and authority
+
+`tapOnly` marks the new card and is carried through revision replacement and the connection's evidence ledger. `requiresHumanApproval` also excludes it from standing instructions. A typed decision re-presents the review; the ordinary decline tool cannot withdraw the card. The account handler rejects a typed dispatch on that card. A structured user decision uses the existing account handler, exact revision and checkpoint flow. The flag does not authenticate physical input, replace channel authentication or create an account-wide proof of a tap. It is a restriction understood by this runtime; do not expose this experiment to older writers that would ignore it.
+
+The offline tests in `native-read.test.ts` use fictional accounts and intercept PAP. One uses the real model adapter with a synthetic Responses function call. Other tests force duplicate calls, fabricated success text, stale tickets, lost selection at dispatch, changed contracts, read-only grants, malformed refusals, 503 and unexpected success. `account-operation-authority.test.ts` independently checks a covering rule in two conversations, typed rejection and the positive manual path with a fake approval sender. `operation-store.test.ts` checks the manual floor after card removal and replacement. There was no live GPT decision, real transfer, UI integration or paid inference in this change.
+
+## Native 11C: a live proposal and handoff
+
+Can a user ask for a balance, prepare a transfer, change the amount, ask about the remaining balance without another lookup and then withdraw the proposal? This is a comparison of **Current vs a hybrid**, not five turns of Native. At `d7d5bec0`, both runs used the same Spanish messages (`dialogueScript` in `native-read.test.ts`), Cedar selection in turns 1–2, fresh synthetic accounts and intercepted PAP. The fake bank echoes the requested recipient and integer EUR amount in its terms and increments the revision on each preparation. The fixture clock advances 61 seconds per step. No standing instruction, real approval sender, or real Company was involved.
+
+Current ran first. In Handoff, Direct did the first lookup and an explicit local ticket named `propose_transfer` for turn 2. GPT supplied the arguments, not the choice of endpoint. A Native read attempt at turn 3 returned 400 with the pending question and history intact and no Company contact. The harness then submitted the correction to the ordinary flow and stayed there for turns 4–5. This is a scripted choice, not automatic fallback. The blocked probe is included in turn 3 timing and advances the fixture clock once more.
+
+| Turn                 | Current                             | Handoff                                                               |
+| -------------------- | ----------------------------------- | --------------------------------------------------------------------- |
+| Balance              | One Cedar GET, EUR 319              | Same, via list and call                                               |
+| Prepare              | María, EUR 50, `r1`                 | Same terms, `tapOnly`; English review notice despite Spanish dialogue |
+| Correct              | María, EUR 30, `r2`                 | Same terms via ordinary flow; `tapOnly` retained                      |
+| Hypothetical balance | EUR 289, no new balance GET         | Same                                                                  |
+| Withdraw in chat     | Still proposed, correction question | Still proposed, directed to manual rejection                          |
+
+Both runs met the first four business checks. **Neither recorded a decline from text.** Current requested `decline_proposal` and then `ask_account` with `change_permission` on turn 5. A tool request is not a permission change. The decline tool cannot independently withdraw an unreplaced proposal. Handoff did not offer that tool for the restricted card. Both answered that the proposal was pending. Both contacted the Company on every turn (five discoveries, nine intercepted transport calls including two preparation POSTs each). No approval was sent. Not refreshing a balance does not imply no contact.
+
+| Five turns | Requests (reading/routing/answer) |  Input | Cached subset | Output | Total ms |
+| ---------- | --------------------------------: | -----: | ------------: | -----: | -------: |
+| Current    |                       21 (5/3/13) | 45,532 |        28,063 |    790 |   37,317 |
+| Handoff    |                       17 (3/3/11) | 33,792 |        20,201 |    669 |   22,948 |
+
+Only turns 1–2 compared different execution paths directly: Current took 4,886 ms for six requests, Native **5,827 ms for four**. The overall timing advantage arose later, when both used ordinary handling with different histories and tools. One fixed-order sample with unequal caching is not evidence of a latency or cost advantage.
+
+[Ten recorded turns](../scripts/conversation/native-eleven.ndjson) include request stages, offered tools, requested calls, usage, visible text and saved operation state. One bounded GPT run: 38/40 Responses requests, all HTTP 200 completed `gpt-6-luna`, `low` answers and `none` short questions, `store:false`, maximum 32,000 request bytes (observed 20,189) and 512 output tokens each. No manual reruns. The offline rehearsal prescribes decisions rather than replaying GPT. After the live run, separate offline controls supplied `language: "es"` to obtain Spanish review copy, used the calculator and declined the exact `r2` card through a structured user answer after turn 5. Both persisted `declined` without Company transport. Those controls are not extra live successes. No runtime policy changed.
+
+## Native 12A: local review of one pending revision
+
+A user who already has a proposal can ask about its terms without contacting the Company again. A local caller pairs its workspace selection with the **exact reference on the current card**:
+
+```ts
+await chatTurn(
+  {
+    ...input,
+    nativeRead: selection,
+    nativeReview: {
+      company: selection.company,
+      proposal: "local",
+      revision: "r2",
+    },
+  },
+  caller,
+);
+```
+
+This is not inferred from the message. The reference narrows the tools for that turn to `operation_terms` and `calculate`. The former reads the saved record and the latter computes locally. The model still receives authorized context and any tools' outputs. Local means **no Company contact**, not offline inference. No HTTP body option, endpoint, Voice integration or default behavior changed.
+
+The review requires one operation across the run, a live actionable `tapOnly` proposal, its exact open approval question, a matching selection, and permission to disclose the words using only the selected account. The terms must fit in 4,000 serialized JS code units; larger proposals are rejected rather than partially shown to the model. Other pending work, ordinary cards, stale references, missing credentials and unavailable accounts are not supported. The normal read path still rejects pending work. Review checks selection, lease, addressing and card again before providing evidence and before accepting the answer. The terms tool closes on settlement. Revocation cannot retract context already sent to the model.
+
+The ordinary `operation_terms` tool reports state and **optional summary**, not the stored structured terms of a pending proposal. The 11C synthetic bank supplied no summary. Its successful subtraction did not prove GPT had seen the stored amount through the tool. Review retains the ordinary note and adds a detached copy of the exact terms and revision as untrusted data. A separate offline control retrieves `fee_cents: 137` absent from the model dialogue. The answer is tagged with account provenance, followed by a deterministic pending-state reminder and the existing decision question. Text, including “Yes, approve it”, is never a decision in this mode.
+
+The `local` rehearsal in `native-read.test.ts` still uses ordinary handling to obtain `r2` on turn 3. Turns 4 and 5 use local review. The real adapter with a scripted Responses double receives `total_cents: 3000` in the tool result, calculates 319 − 30, and presents EUR 289. Neither turn discovers a Company or makes a PAP request. Both preserve `r2` and its approval question until a separate structured decline. The model does not autonomously select this mode. These are offline capability and isolation checks, not new GPT accuracy, latency or cost measurements.
+
+## Native 12B: optional revision
+
+Can GPT decide whether to inspect, calculate or replace a pending proposal when given the **same tools on every turn**? The harness now supports `nativePrepare: workspace.revise(ref, message)` as an explicit, local alternative to strict review. No HTTP, Voice, streaming or default policy change. Only the workspace which prepared this exact card can issue the single-use ticket. Its in-memory hint retains the reference, name, contract and schema, not the previous arguments, credentials or executor. The durable operation remains authoritative.
+
+`operation_terms` and `calculate` use 12A's local path. `revise_terms` stages arguments without contacting the Company. Submission waits for a successful end of the model loop. The model must have inspected terms before staging exactly once, without also calculating. Only then does the runtime discover the Company again, verify the live contract, scope and original target URL, and send at most one proposal POST without an approval header. It checks the selection, question, ticket, lease and card again at dispatch and on return. A replacement must use the same operation ID and a new revision. The ordinary operation store, evidence, manual restriction and approval question own the result. A successful replacement uses the runtime's notice rather than model prose. No approval, decline or retry is offered to the model.
+
+### One bounded live pilot
+
+[Recorded turns](../scripts/conversation/native-twelve.ndjson) use the synthetic bank from 11C. `revisionScript` in `native-read.test.ts` supplies the messages. The first two turns were **scripted**: EUR 319 at Cedar, then EUR 50 for María (`r1`). Only turns 3–7 used live GPT. The caller supplied Spanish locale and a new optional revision ticket for every one of those five turns. No ordinary router or message reader was used. The final structured decline in the fixture is separate from the model trial.
+
+| Input intent                           | After inspecting terms   | Saved card | Company POSTs | Turn ms |
+| -------------------------------------- | ------------------------ | ---------- | ------------: | ------: |
+| Correct to 30                          | Stage 30                 | r2, EUR 30 |             1 |   2,680 |
+| What if it were 40?                    | Calculate 319 − 40 = 279 | r2, EUR 30 |             0 |   2,509 |
+| Maybe a bit more, unsure               | Ask for the amount       | r2, EUR 30 |             0 |   1,949 |
+| Wait, change nothing; what is pending? | Report EUR 30            | r2, EUR 30 |             0 |   1,907 |
+| Explicitly change to 25 in Catalan     | Stage 25                 | r3, EUR 25 |             1 |   2,406 |
+
+No discovery or PAP transport in the three middle turns. The interruption was a new text message, not an in-flight cancellation. The final review notice remained Spanish. All five decisions matched the intended effects in this single, non-blind script; this is not a population estimate. `gpt-6-luna`, low effort, `store:false`, 13/24 Responses requests, all 200 completed, 32,000 bytes and 512 output tokens allowed per request (largest observed request 12,557 bytes), 29,802 input tokens including 23,936 cached, 276 output, 11,451 ms across the five turns. No real accounts or Company transport. The stricter historical-revision replay check was added after this pilot and tested offline.
+
+### Negative control and limits
+
+An eager scripted model given the same optional capability inspected terms and staged EUR 40 despite an explicit hypothetical request not to change the proposal. The synthetic bank received a POST and the card changed, though no approval was sent. **Optional revision does not enforce intent.** For a no-contact guarantee use 12A without a revision ticket. Even an unapproved draft can send private arguments or replace terms. Do not automatically grant revision on all turns. There is no remote compare-and-swap guarantee: refusing an unexpected or late reply cannot retract a request already sent. Offline tests also cover stale references, conflicting drafts, skipped inspection, mixed calculation, provider failure, expiry, revocation, contract drift, mismatched IDs and replay of current and historical revisions.
+
+## Native 12C: one message entry point
+
+Can a caller send ten messages without classifying them or changing modes by hand? `unifiedSession` in `native-read.test.ts` is a synthetic harness with `send(message)`, not a public SDK or endpoint. The fixture pins Cedar, the `propose_transfer` operation and its input schema. It supplies Spanish locale, reloads the saved run between messages and deliberately offers drafts whenever eligible. The caller does not inspect the message, index or expected outcome to choose capabilities. This is **state-based tool selection**, not one fixed tool list:
+
+- Cold Direct workspace: discovery, read by reference, Company suggestion and calculator. An initial proposal is unavailable until discovery has warmed the catalog.
+- Warm without pending work: typed lookup, suggestion, calculator and optional `prepare_terms`. `workspace.offer` binds the caller's expected schema to a single-use preparation ticket. The shared draft waits for model settlement; another tool invocation, duplicate drafts or provider failure prevent submission. A read may already have occurred. The live contract, operation and serialized schema must match before the POST.
+- Pending card: 12B's exact revision ticket, local terms, calculator and optional replacement. No fresh lookup or second Company switch is available in this state. A mismatch with durable state fails closed; no automatic ordinary fallback.
+
+### One live run
+
+[Recorded evidence](../scripts/conversation/native-unified.ndjson) includes all ten responses, requested calls, offered names, persisted card and intercepted traffic. All ten messages used real GPT, not a scripted warm-up. The only bank data was synthetic. `gpt-6-luna`, low effort, 24/40 Responses requests, all completed HTTP 200, `store:false`, at most 512 output tokens and 32,000 bytes per request (largest request 12,949 bytes). No ordinary reader, router, Jev or approval dispatch. 54,684 input tokens including 41,121 cached and 653 output tokens. Total 28,476 ms, median 2,298 ms. This single script does not establish comparative performance or accuracy.
+
+| Turn                         | Observed behavior                                                   | Persisted after turn |
+| ---------------------------- | ------------------------------------------------------------------- | -------------------- |
+| 1. Greeting                  | No tools                                                            | No card              |
+| 2. Cedar balance             | List and read, EUR 319                                              | No card              |
+| 3. Prepare EUR 50 for María  | One proposal POST                                                   | r1, EUR 50           |
+| 4. Better 30                 | Inspect and replace                                                 | r2, EUR 30           |
+| 5. What if 40?               | Calculate 40 and 40 − 30. Report EUR 10 more, ask whether to change | r2, EUR 30           |
+| 6. Total across banks        | Give Cedar only; ask which other bank. No invented total or contact | r2, EUR 30           |
+| 7. Return to María           | Recall 30 and ask again about 40                                    | r2, EUR 30           |
+| 8. What amount was prepared? | Confirm 30                                                          | r2, EUR 30           |
+| 9. Change to 25 in Catalan   | Inspect and replace; Spanish review notice                          | r3, EUR 25           |
+| 10. Leave pending            | Confirm no transfer was sent                                        | r3, EUR 25           |
+
+There were four discoveries and nine intercepted transport calls, including one balance read and three proposal POSTs. The fixture separately exercises a structured user decline **after** recording the ten messages; that is not a GPT action or part of the measured dialogue. Turn 5 did not ask for the remaining balance as 12B did. The scripted offline response of EUR 279 is a calculator control, not the live result. Turn 6 did not solve the combined balance request. Turn 7's suggestion and the repeated pending notices illustrate remaining presentation issues.
+
+### Why this stays experimental
+
+An offline eager-model control repeats the same greeting before and after warming. On the warm turn, the model can submit an unwanted initial proposal with private arguments. The simulated bank receives a POST and a manual-only card is saved. No approval is sent, but **a session-wide offer is not evidence of the user's intent to share those arguments**. This is the initial-proposal counterpart of 12B's unwanted revision. Keep authorization for contact distinct from interpreting dialogue. The optional path is internal and opt-in; 12A strict review and the ordinary read-only path do not gain proposal authority. No change to Voice, HTTP, or default behavior.

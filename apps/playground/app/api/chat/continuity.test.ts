@@ -7,6 +7,7 @@
  * scripted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { receiptFor } from "../approval-fixture";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
@@ -84,7 +85,11 @@ import {
   readingAnswer,
   readingSent,
 } from "@poppy-lab/pap-agent/testing";
-import { seedRun } from "@poppy-lab/pap-agent/runs";
+import {
+  configureBackend,
+  memoryBackend,
+  seedRun,
+} from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
 import { POST } from "./route";
 
@@ -267,6 +272,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 beforeEach(() => {
+  // Each test reuses the same account and order identifiers.
+  configureBackend(memoryBackend({ seeds: true }));
   read.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport.mockReset().mockImplementation(async (url, init) => {
@@ -283,6 +290,8 @@ beforeEach(() => {
           terms(),
         );
       return {
+        ...receiptFor(init),
+        operation_id: operation,
         summary: "Order ord_1 changed: 3 × Matcha ice cream. Total USD 55.00.",
       };
     }
@@ -374,7 +383,7 @@ describe("a change the User approved in words", () => {
     await say("¿se hizo el cambio?");
     const { config, tools } = given();
     expect(config.context).toContain("operation op_1, last changed ");
-    expect(config.context).toContain("outcome is unknown");
+    expect(config.context).toContain("whether the change was made is unknown");
     expect(config.context).not.toContain("Matcha");
     expect(tools).not.toHaveProperty("operation_terms");
   });
@@ -818,6 +827,7 @@ describe("a question about how a change ended", () => {
   const unknownOne = () =>
     holding("en", {
       operation_id: "op_1",
+      accountWords: "tracked",
       state: "uncertain",
       approval: { approved_at: Date.now(), reference: "apr_1" },
     });

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { signedOutLocally } from "./account-sign-in";
-import { askToResume } from "./chat-questions";
+import { askToResume, keepRequest } from "./chat-questions";
 import { connected } from "./company-fixture";
 import { recordAsked, shownTranscript } from "./transcript";
 import type { Run } from "./runtime";
@@ -37,9 +37,17 @@ describe("the question to go on after a sign-in", () => {
       "You're signed in at Juniper Market. Shall I go on with “my deliveries”?",
     );
     expect(asked.choices).toEqual([
-      { label: "Yes, go on", answer: { resume: shop } },
+      {
+        label: "Yes, go on",
+        answer: { resume: shop, resumeId: expect.any(String) },
+      },
     ]);
-    expect(run.asking).toEqual({ resume: shop });
+    expect(run.asking).toEqual({
+      resume: shop,
+      resumeId: run.connections[0]?.resume?.resumeId,
+      taskId: run.connections[0]?.resume?.taskId,
+      waitingSince: run.connections[0]?.resume?.at,
+    });
     expect(shownTranscript(run).at(-1)).toMatchObject({
       content: asked.text,
       choices: asked.choices,
@@ -47,7 +55,12 @@ describe("the question to go on after a sign-in", () => {
     const spanish = signedIn("es");
     expect(askToResume(spanish, spanish.connections[0]!)!).toMatchObject({
       text: "Ya has iniciado sesión en Juniper Market. ¿Sigo con «my deliveries»?",
-      choices: [{ label: "Sí, sigue", answer: { resume: shop } }],
+      choices: [
+        {
+          label: "Sí, sigue",
+          answer: { resume: shop, resumeId: expect.any(String) },
+        },
+      ],
     });
   });
 
@@ -98,11 +111,7 @@ describe("the question to go on after a sign-in", () => {
     const run = signedIn();
     const connection = run.connections[0]!;
     const first = askToResume(run, connection)!;
-    connection.resume = {
-      asked: "Show my orders",
-      access: "read",
-      at: Date.now(),
-    };
+    keepRequest(run, connection, "Show my orders", { access: "read" });
     const next = askToResume(run, connection)!;
     const shown = shownTranscript(run);
     expect(shown.map((entry) => entry.content)).not.toContain(first.text);
@@ -119,11 +128,9 @@ describe("the question to go on after a sign-in", () => {
     // In the conversation's language.
     const spanish = signedIn("es");
     askToResume(spanish, spanish.connections[0]!);
-    spanish.connections[0]!.resume = {
-      asked: "otra cosa",
+    keepRequest(spanish, spanish.connections[0]!, "otra cosa", {
       access: "read",
-      at: Date.now(),
-    };
+    });
     askToResume(spanish, spanish.connections[0]!);
     expect(
       shownTranscript(spanish).find((entry) => entry.noLongerAsked)?.content,
@@ -144,11 +151,7 @@ describe("the question to go on after a sign-in", () => {
     expect(entry.choices).toBeUndefined();
     expect(entry.noLongerAsked).toBeUndefined();
     // Asked again later about the same request: the answered one stays.
-    connection.resume = {
-      asked: "my deliveries",
-      access: "read",
-      at: Date.now(),
-    };
+    keepRequest(run, connection, "my deliveries", { access: "read" });
     askToResume(run, connection);
     const shown = shownTranscript(run);
     expect(shown.filter((e) => e.content === asked.text)).toHaveLength(2);

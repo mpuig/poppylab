@@ -57,6 +57,26 @@ describe("sign-in continuation", () => {
     ).toBeUndefined();
   });
 
+  it("distinguishes two waits with identical words at the same company", () => {
+    const offer = (resumeId: string, choiceId = resumeId) => ({
+      ...before,
+      messages: [
+        {
+          ...message,
+          goOn: { ...answer, resumeId },
+          choices: [
+            { label: "Continue", answer: { ...answer, resumeId: choiceId } },
+          ],
+        },
+      ],
+    });
+    expect(signInContinuation(offer("first", "next"))).toBeUndefined();
+    expect(
+      newSignInContinuation(offer("first"), offer("next"))?.answer,
+    ).toEqual({ ...answer, resumeId: "next" });
+    expect(newSignInContinuation(offer("next"), offer("next"))).toBeUndefined();
+  });
+
   it("does not continue around a pending proposal", () => {
     const after = { ...before, messages: [{ ...message, goOn: answer }] };
     const blocked: ConversationState = {

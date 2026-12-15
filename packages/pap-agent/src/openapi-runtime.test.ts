@@ -18,6 +18,7 @@ vi.mock("node:fs/promises", () => ({
   }),
 }));
 import { takeNeed } from "./account-needs";
+import { transitionOperation } from "./operation-transitions";
 import { ProtocolError, createIdentity, type JWK } from "@poppy-lab/pap-client";
 import { connect, type Operation } from "./runtime";
 import { example } from "./runtime-fixture";
@@ -66,6 +67,19 @@ it("tells the model an API operation's terms, and its summary only when the Comp
       note: expect.stringContaining("Nothing was done"),
     });
     expect(bare).not.toHaveProperty("summary");
+
+    transitionOperation(r.operations!.op_1!, { kind: "declined" });
+    refuse(operation);
+    const inactive = await tools.place_order!.execute({});
+    expect(inactive).toMatchObject({ status: "not_reopened" });
+    expect(inactive).not.toHaveProperty("terms");
+    refuse({ ...operation, revision: "r2" });
+    expect(await tools.place_order!.execute({})).toMatchObject({
+      status: "approval_required",
+    });
+    refuse(operation);
+    expect(await tools.place_order!.execute({})).toEqual(inactive);
+
     refuse({ ...operation, operation_id: "op_2", summary: "One ramen." });
     expect(await tools.place_order!.execute({})).toMatchObject({
       operation_id: "op_2",
@@ -287,10 +301,10 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
     expect(trace.at(-1)).toContain("already completed");
     expect(trace.filter((line) => line.includes("Approval"))).toEqual([
       "Approval required · nothing performed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
-      "Approval already sent · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
+      "Approval recorded · outcome not known yet · nothing new proposed",
     ]);
   } finally {
     transport.mockReset();

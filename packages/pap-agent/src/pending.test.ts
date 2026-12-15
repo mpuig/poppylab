@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { pendingItems, proposalText } from "./pending";
+import { askOfChoices, pendingItems, proposalText } from "./pending";
 import { openAsk, pendingOf } from "./pending-runs";
+import { askToResume, keepRequest, RESUME_MS } from "./chat-questions";
+import { performCommand } from "./company-commands";
+import { offerChoices, recordOwn, shownTranscript } from "./transcript";
 import { connected } from "./company-fixture";
 import type { ReviewOperation } from "./operation-presentation";
 import type { Operation, Run } from "./runtime";
@@ -19,6 +22,48 @@ const op = (
   summary: "Reply YES to approve.",
   terms: { order_id: "ord_1", new_total_cents: 8800, currency: "USD" },
   ...more,
+});
+
+it("only lists the current, authorized login continuation, without mutating the run", () => {
+  const c = connected(food.origin, food.name, "poppy:read");
+  const run: Run = {
+    expires: Date.now() + RESUME_MS * 2,
+    busy: false,
+    calls: 0,
+    connections: [c],
+    history: [],
+  };
+  keepRequest(run, c, "my deliveries", { access: "read" });
+  const question = askToResume(run, c)!;
+  const waitingAt = c.resume!.at;
+  const open = run.asking!;
+  const check = (wanted: boolean, at = waitingAt) => {
+    const before = structuredClone(run);
+    expect(
+      pendingOf("c1", run, at).some((item) => item.kind === "question"),
+    ).toBe(wanted);
+    expect(shownTranscript(run, at).at(-1)?.choices).toEqual(
+      wanted ? question.choices : undefined,
+    );
+    expect(run).toEqual(before);
+  };
+  check(true);
+  check(false, waitingAt + RESUME_MS);
+  c.resume!.scopes = ["orders:read"];
+  check(false);
+  delete c.resume!.scopes;
+  c.accountUnavailable = true;
+  check(false);
+  delete c.accountUnavailable;
+  delete run.asking;
+  check(false);
+  run.asking = open;
+  const task = run.taskMemory!.tasks[0]!;
+  task.state = "suspended";
+  check(false);
+  task.state = "waiting-login";
+  keepRequest(run, c, "my statement", { access: "read" });
+  check(false, c.resume!.at);
 });
 
 describe("what waits for the User", () => {
@@ -256,4 +301,56 @@ describe("what waits for the User", () => {
       "Comprueba la transferencia de $500.00 que aprobaste: su resultado es desconocido",
     );
   });
+});
+
+it("lists a real connect offer on arrival and restore, but not a singleton directory choice", async () => {
+  const company = { url: `${food.origin}/menu`, name: food.name };
+  const run: Run = {
+    expires: now + 60000,
+    busy: false,
+    calls: 0,
+    connections: [],
+    history: [],
+    language: "fr",
+  };
+  const offered = await performCommand(
+    run,
+    {
+      verb: "connect",
+      sure: false,
+      companies: [],
+      rest: "my bill",
+      offer: company,
+    },
+    [company],
+    [],
+  );
+  expect(offered.offer).toBeDefined();
+  run.asking = { connect: offered.offer! };
+  recordOwn(run, undefined, "my bill", offered.say);
+  offerChoices(run, offered.say, offered.choices!);
+  const toItems = (choices: Parameters<typeof askOfChoices>[0]) =>
+    pendingItems("c1", [], askOfChoices(choices), now, "fr");
+  const server = pendingOf("c1", run, now);
+  expect(server).toEqual([
+    {
+      conversation: "c1",
+      kind: "question",
+      company: food,
+      text: expect.any(String),
+    },
+  ]);
+  expect(toItems(offered.choices)).toEqual(server);
+  expect(toItems(shownTranscript(run, now).at(-1)?.choices)).toEqual(server);
+
+  const directory = await performCommand(
+    run,
+    { verb: "connect", sure: false, unknown: "unknown shop" },
+    [company],
+    [],
+  );
+  expect(directory.choices).toEqual([
+    { label: company.name, answer: { connect: food.origin } },
+  ]);
+  expect(toItems(directory.choices)).toEqual([]);
 });

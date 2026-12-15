@@ -423,7 +423,11 @@ describe("a button that connects a Company", () => {
     commands("connect", ["Lantern"], "connect words");
     const asked = await request("placeholder connect words");
     expect(asked.answer.choices).toEqual([
-      { label: "Lantern Noodle Bar", answer: { connect: food } },
+      {
+        label: "Lantern Noodle Bar",
+        answer: { connect: food },
+        connectOffer: { origin: food, name: "Lantern Noodle Bar" },
+      },
     ]);
     expect(urls(run)).toEqual([other, bank]);
     const turn = await press(asked.answer.choices[0]);

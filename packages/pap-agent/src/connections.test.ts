@@ -616,6 +616,7 @@ describe("a Company removed from the conversation", () => {
     // Signed out and with no Session yet. The User ID is worked out for
     // this Company from the conversation's visitor (`ensureSession`).
     expect(again).toEqual({
+      incarnation: expect.any(String),
       url: lantern,
       user: "",
       visitor: "visitor-fixture",
@@ -664,6 +665,7 @@ describe("connecting a Company to a conversation", () => {
     const b = addConnection(run, `${lantern}/menu`);
     expect(run.connections).toEqual([a, b]);
     expect(b).toEqual({
+      incarnation: expect.any(String),
       url: `${lantern}/menu`,
       user: "",
       visitor: "visitor-fixture",

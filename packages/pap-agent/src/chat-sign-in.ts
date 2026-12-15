@@ -1,3 +1,4 @@
+import { waitingRequest } from "./task-memory";
 /**
  * Sign-in and account words: a sign-in or a sign-out the User asked for,
  * by a button, a yes or the agent's own commands ("sign out of
@@ -11,7 +12,7 @@ import { actOn } from "./account";
 import { createSignInLink } from "./sign-in-links";
 import { consentFor, signsIn, type Need } from "./account-needs";
 import { canChange, canRequestChanges } from "./account-permissions";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { ownAnswer, replaceRequest, type HeldTurn } from "./chat-turn";
 import { choice, type Choice } from "./company-commands";
 import {
   companyName,
@@ -29,7 +30,6 @@ import type { Caller, Reply } from "./web";
 import {
   needQuestion,
   quoted,
-  RESUME_MS,
   says,
   signInAnswer,
   signInQuestion,
@@ -83,7 +83,7 @@ export async function openSignIn(
     write: asked.access === "write",
   });
   const choices = [
-    choice(run, signInAnswer(connection, asked.access), turn.catalog),
+    choice(run, signInAnswer(connection, asked.access, run), turn.catalog),
   ];
   run.asking = { signin: { company: origin, access: asked.access } };
   recordAsked(run, connection, [], { said, text, choices });
@@ -215,8 +215,7 @@ export async function signOut(
         : {}),
     });
     scope.did.before = scope.did.before ? `${scope.did.before} ${text}` : text;
-    turn.asked = then;
-    turn.typed = null;
+    replaceRequest(turn, then, "already-shown");
     return undefined;
   }
   // What the conversation shows after the sign-out comes first, then
@@ -423,16 +422,14 @@ function accessAsk(
           ? say(language, "nothingToSignIn")
           : say(language, "noCompanyYet"),
     );
-  const now = Date.now();
-  const waiting = pool.filter(
-    (c) =>
-      c.resume &&
-      c.resume.at + RESUME_MS > now &&
-      (verb === "access" || c.resume.access === "write"),
-  );
+  const waiting = pool.flatMap((c) => {
+    const waited = waitingRequest(run, c);
+    return waited && (verb === "access" || waited.access === "write")
+      ? [{ c, waited }]
+      : [];
+  });
   if (waiting.length === 1) {
-    const c = waiting[0]!;
-    const waited = c.resume!;
+    const { c, waited } = waiting[0]!;
     const need: Need = !c.accountToken
       ? { kind: "signin" }
       : c.accountUnavailable

@@ -10,7 +10,13 @@
  * compare-and-set on a version, so it holds across Worker isolates.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { randomId } from "@poppy-lab/pap-client";
+import { preserveAuthority, handoffAuthority } from "./authority-handoff";
+import {
+  approvalCheckpointConnection,
+  keepApprovalEvidence,
+} from "./approval-checkpoint";
 import {
   companyName,
   connectionAt,
@@ -18,12 +24,44 @@ import {
   newConnection,
   originOf,
 } from "./connections";
-import { memoryBackend, storage as backend, type Backend } from "./run-backend";
-import { planLostLockMerge } from "./run-operation-merge";
-import { DEMO_KEY, kept, readRun } from "./run-record";
+import { needsReconciliation } from "./operation-policy";
+import { observe } from "./observe";
+import {
+  resolveClaim,
+  confirmActions,
+  type Resolution,
+  type Row,
+} from "./operation-authority-row";
+import {
+  normalizeOperations,
+  operationAccounts,
+  storedOperation,
+} from "./operation-store";
+import {
+  memoryBackend,
+  storage as backend,
+  type Backend,
+  type PutGuard,
+  type Versioned,
+} from "./run-backend";
+import { planOperationMerge } from "./run-operation-merge";
+import {
+  DEMO_KEY,
+  ended,
+  kept,
+  readRun,
+  RUN_MS,
+  startOf,
+  wordless,
+} from "./run-record";
 import { bytesOf, RUN_LIMITS, RunNotSaved } from "./run-size";
+import {
+  readRunTransfer,
+  type RunPlace,
+  type RunTransfer,
+} from "./run-transfer-record";
 import { activeAgentRuntime } from "./runtime-snapshot";
-import type { Connection, Run } from "./runtime";
+import type { Connection, Operation, Run } from "./runtime";
 
 export {
   configureBackend,
@@ -33,6 +71,7 @@ export {
   snapshotRows,
   storage,
   type Backend,
+  type PutGuard,
   type Versioned,
 } from "./run-backend";
 export { readRun } from "./run-record";
@@ -88,113 +127,151 @@ export function visitorOf(store: CookieStore, create = false) {
 // who started it can name it.
 /** How many conversations a user has running at most. */
 export const MAX_RUNS = 5;
-const RUN_MS = 1800000,
-  BUSY_MS = 120000,
-  /** An ended conversation stays readable this long, counted from its start. */
-  KEEP_MS = 7 * 86400000,
+const BUSY_MS = 120000,
   MAX_CONVERSATIONS = 20;
-export type Held = { id: string; run: Run; version: number };
+type StoredRun = { id: string; run: Run; version: number };
+export type Held = StoredRun & {
+  lockId: string;
+  baseline: Run;
+  approvalRefunds?: Array<{
+    checkpointVersion: number;
+    origin: string;
+    operationId: string;
+    resolution?: Resolution;
+    release: (paired: boolean) => Promise<void>;
+  }>;
+};
 export const isConversationId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
 const locked = (run: Run, now = Date.now()) =>
   run.busy && (run.busyUntil ?? 0) > now;
-const startOf = (run: Run) => run.created ?? run.expires - RUN_MS;
-/**
- * Nothing said, or nothing of it left: a sign-in or a sign-out can take
- * back everything the conversation showed.
- */
-const wordless = (run: Run) =>
-  !run.title && !run.history.length && !run.transcript?.length;
-/** Nothing said, no account, no sign-in under way at any Company. */
+/** Nothing said or unresolved, no account or sign-in under way at any Company. */
 const untouched = (run: Run) =>
   wordless(run) && !run.connections.some((c) => c.accountToken || c.auth);
 
-export async function loadRun(visitor: string, id: string | undefined) {
-  if (!isConversationId(id)) return undefined;
-  const entry = await backend().get(visitor, `run:${id}`);
-  const run = readRun(entry?.value);
-  return run &&
-    !run.archived &&
-    run.expires > Date.now() &&
-    run.protocol === "1.0"
-    ? { id, run, version: entry!.version }
-    : undefined;
+async function demoEpoch(b: Backend, visitor: string) {
+  return (
+    (await b.get(visitor, DEMO_KEY))?.value as { epoch?: string } | undefined
+  )?.epoch;
 }
 
-/** What stays of a conversation once it ends: its words, never its keys. */
-function ended(run: Run, now = Date.now()): Run {
-  return {
-    protocol: "1.0",
-    ...(run.visitor ? { visitor: run.visitor } : {}),
-    expires: Math.min(run.expires, now),
-    calls: run.calls,
-    busy: false,
-    // Each Company and how its proposals ended; no Session, key or token.
-    connections: run.connections.map((connection) => ({
-      url: connection.url,
-      user: "",
-      ...(connection.company ? { company: connection.company } : {}),
-      operations: Object.fromEntries(
-        Object.entries(connection.operations ?? {}).map(([id, op]) => {
-          // The stored request could be sent again; an ended one never is.
-          const rest = { ...op };
-          delete rest.request;
-          return [id, rest];
-        }),
-      ),
-    })),
-    // The Companies that had left it, and what they left unanswered.
-    ...(run.former ? { former: run.former } : {}),
-    history: [],
-    transcript: run.transcript ?? run.history,
-    ...(run.log ? { log: run.log } : {}),
-    ...(run.title ? { title: run.title } : {}),
-    created: startOf(run),
-    archived: true,
-    keepUntil: startOf(run) + KEEP_MS,
-  };
+function runEpoch(visitor: string, run: Run) {
+  if (run.storageEpoch !== undefined) return run.storageEpoch ?? undefined;
+  // Older moved conversations still carry their original Company identity.
+  return !run.visitor || run.visitor === visitor ? run.epoch : undefined;
+}
+
+export async function loadRun(visitor: string, id: string | undefined) {
+  if (!isConversationId(id)) return undefined;
+  const b = backend();
+  const key = `run:${id}`;
+  const entry = await recoverOnAccess(
+    b,
+    visitor,
+    key,
+    await b.get(visitor, key),
+  );
+  const run = readRun(entry?.value);
+  if (
+    entry &&
+    run &&
+    !run.archived &&
+    run.protocol === "1.0" &&
+    runEpoch(visitor, run) === (await demoEpoch(b, visitor)) &&
+    (await b.get(visitor, key))?.version === entry.version &&
+    run.expires > Date.now()
+  )
+    return { id, run, version: entry.version };
+}
+
+/** Re-read a lost CAS before reporting state; never expose a stale active row. */
+async function inspectRun(
+  b: Backend,
+  visitor: string,
+  key: string,
+  entry: Versioned | undefined,
+  mode: "read" | "sweep" | "reset",
+): Promise<StoredRun | "conflict" | undefined> {
+  for (let attempt = 0; entry; attempt++) {
+    if (readRunTransfer(entry.value)) {
+      // Hidden transfer rows aren't conversations. A transfer that races
+      // a visible read, however, prevents that read from finishing.
+      return mode === "reset" || (mode === "read" && attempt === 0)
+        ? undefined
+        : "conflict";
+    }
+    const run = readRun(entry.value);
+    const now = Date.now();
+    const id = key.slice(4);
+    const version = entry.version;
+    const invalid = !run || run.protocol !== "1.0";
+    const stale =
+      !invalid &&
+      !run.archived &&
+      runEpoch(visitor, run) !== (await demoEpoch(b, visitor));
+    const expired =
+      !invalid && !run.archived && run.expires <= now && !locked(run, now);
+    const drop =
+      (stale && untouched(run)) ||
+      (mode === "sweep" &&
+        (invalid ||
+          (run.archived &&
+            !locked(run, now) &&
+            (!kept(run, now) || untouched(run))) ||
+          (expired && wordless(run))));
+    const archive = stale || (mode !== "reset" && expired);
+    if (!drop && !archive) {
+      if (invalid || (run.archived && !kept(run, now))) return undefined;
+      if (mode === "reset") return { id, run, version };
+      // A listing or read may have raced a freeze during the epoch lookup.
+      const current = await b.get(visitor, key);
+      if (!current) return undefined;
+      if (current.version === version) return { id, run, version };
+      if (attempt === MERGE_ATTEMPTS) return "conflict";
+      entry = current;
+      continue;
+    }
+    if (attempt === MERGE_ATTEMPTS) return "conflict";
+    if (run && !invalid) await preserveAuthority(b, visitor, run);
+    if (drop) {
+      if (await b.remove(visitor, key, version)) return undefined;
+    } else if (run) {
+      const next = ended(run, now);
+      if (await b.put(visitor, key, next, version))
+        return kept(next, now)
+          ? { id, run: next, version: version + 1 }
+          : undefined;
+    }
+    entry = await b.get(visitor, key);
+  }
 }
 
 /** The visitor's conversations, after ending or dropping expired ones. */
-async function sweep(visitor: string) {
-  const b = backend(),
-    now = Date.now();
-  const all: Held[] = [];
+async function sweep(visitor: string, recover = true) {
+  const b = backend();
+  const all: StoredRun[] = [];
+  const hidden: Array<{ id: string; active: boolean }> = [];
+  let conflicts = 0;
   for (const [key, listed] of await b.list(visitor, "run:")) {
-    let entry = listed;
-    let run = readRun(entry.value);
-    if (!run || !locked(run, now)) {
-      if (
-        !run ||
-        run.protocol !== "1.0" ||
-        (run.archived && (!kept(run, now) || untouched(run))) ||
-        (!run.archived && run.expires <= now && wordless(run))
-      ) {
-        if (await b.remove(visitor, key, entry.version)) continue;
-      } else if (!run.archived && run.expires <= now) {
-        const next = ended(run, now);
-        if (await b.put(visitor, key, next, entry.version)) {
-          all.push({ id: key.slice(4), run: next, version: entry.version + 1 });
-          continue;
-        }
-      } else {
-        all.push({ id: key.slice(4), run, version: entry.version });
-        continue;
-      }
-      // The listing lost a race: count the newer record, not the stale one.
-      const current = await b.get(visitor, key);
-      if (!current) continue;
-      entry = current;
-      run = readRun(entry.value);
+    const entry = recover
+      ? await recoverOnAccess(b, visitor, key, listed)
+      : listed;
+    const transfer = readRunTransfer(entry?.value);
+    if (transfer) {
+      if (transfer.handoff !== "retired")
+        hidden.push({ id: key.slice(4), active: !transfer.run.archived });
+      continue;
     }
-    if (run) all.push({ id: key.slice(4), run, version: entry.version });
+    const found = await inspectRun(b, visitor, key, entry, "sweep");
+    if (found === "conflict") conflicts++;
+    else if (found) all.push(found);
   }
-  await trimArchived(visitor, all);
-  return all;
+  await trimArchived(visitor, all, conflicts + hidden.length);
+  return { all, hidden, conflicts };
 }
 
 /** Drop the oldest idle archives first, leaving `room` for reserved starts. */
-async function trimArchived(visitor: string, all: Held[], room = 0) {
+async function trimArchived(visitor: string, all: StoredRun[], room = 0) {
   const b = backend(),
     now = Date.now();
   const oldest = all
@@ -202,6 +279,7 @@ async function trimArchived(visitor: string, all: Held[], room = 0) {
     .sort((a, c) => startOf(a.run) - startOf(c.run));
   for (const held of oldest) {
     if (all.length + room <= MAX_CONVERSATIONS) break;
+    await preserveAuthority(b, visitor, held.run);
     if (await b.remove(visitor, `run:${held.id}`, held.version))
       all.splice(all.indexOf(held), 1);
   }
@@ -238,7 +316,9 @@ export type ConversationSummary = {
 export async function listConversations(
   visitor: string,
 ): Promise<ConversationSummary[]> {
-  return (await sweep(visitor))
+  const { all, conflicts } = await sweep(visitor);
+  if (conflicts) throw new ConversationReadConflict();
+  return all
     .map(({ id, run }) => ({
       id,
       // For a list that shows one name and one address: with several
@@ -277,23 +357,40 @@ export async function listConversations(
  * in them (`pending-runs.ts`). Read as the list reads them.
  */
 export async function storedConversations(visitor: string) {
-  return (await sweep(visitor)).map(({ id, run }) => ({ id, run }));
+  const { all, conflicts } = await sweep(visitor);
+  if (conflicts) throw new ConversationReadConflict();
+  return all.map(({ id, run }) => ({ id, run }));
 }
 
-/** A conversation to show: running, or ended and read-only. */
+export class ConversationReadConflict extends Error {
+  constructor() {
+    super(conversationReadConflict.error);
+    this.name = "ConversationReadConflict";
+    observe("storage.read_conflict");
+  }
+}
+
+export const conversationReadConflict = {
+  status: 409,
+  code: "conversation_read_conflict",
+  error:
+    "This conversation changed while it was being read. Try again in a moment.",
+} as const;
+
+/** A conversation to show, or `ConversationReadConflict` if it changed repeatedly. */
 export async function readConversation(visitor: string, id: unknown) {
   if (!isConversationId(id)) return undefined;
-  const b = backend(),
-    now = Date.now();
-  const entry = await b.get(visitor, `run:${id}`);
-  let run = readRun(entry?.value);
-  if (!run || run.protocol !== "1.0") return undefined;
-  if (run.archived) return kept(run, now) ? run : undefined;
-  if (run.expires <= now && !locked(run, now)) {
-    const next = ended(run, now);
-    if (await b.put(visitor, `run:${id}`, next, entry!.version)) run = next;
-  }
-  return run;
+  const b = backend();
+  const key = `run:${id}`;
+  const found = await inspectRun(
+    b,
+    visitor,
+    key,
+    await recoverOnAccess(b, visitor, key, await b.get(visitor, key)),
+    "read",
+  );
+  if (found === "conflict") throw new ConversationReadConflict();
+  return found?.run;
 }
 
 /**
@@ -316,27 +413,32 @@ export async function endedConversation(
  * conversations end, since their Sessions belong to the person before.
  * The Companies' old copies lapse on their own idle clocks.
  */
-export async function resetDemo(visitor: string) {
+export async function resetDemo(visitor: string): Promise<boolean> {
   const b = backend();
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const epoch = randomId();
+  let complete = false;
+  for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
     const current = await b.get(visitor, DEMO_KEY);
-    if (
-      await b.put(
-        visitor,
-        DEMO_KEY,
-        { epoch: randomId() },
-        current?.version ?? null,
-      )
-    )
+    if (await b.put(visitor, DEMO_KEY, { epoch }, current?.version ?? null)) {
+      complete = true;
       break;
+    }
   }
-  for (const { id, run, version } of await sweep(visitor)) {
-    // Unlike eviction, an explicit reset invalidates in-flight turns too.
-    // A late save must report a conflict, not reopen the previous session.
-    if (run.archived) continue;
-    if (untouched(run)) await b.remove(visitor, `run:${id}`, version);
-    else await b.put(visitor, `run:${id}`, ended(run), version);
+  if (!complete) {
+    observe("storage.reset_conflict");
+    return false;
   }
+  // Publishing the epoch fences the old runs even if cleanup loses a CAS.
+  for (const [key, entry] of await b.list(visitor, "run:")) {
+    // Re-read the epoch rather than ending a run created after a later reset.
+    if (
+      !readRunTransfer(entry.value) &&
+      (await inspectRun(b, visitor, key, entry, "reset")) === "conflict"
+    )
+      complete = false;
+  }
+  if (!complete) observe("storage.reset_conflict");
+  return complete;
 }
 
 /** Locks a run for one request; `busy` when another request holds it. */
@@ -346,95 +448,329 @@ export async function acquireRun(
 ): Promise<Held | "busy" | undefined> {
   const held = await loadRun(visitor, id);
   if (!held) return undefined;
-  if (held.run.busy && (held.run.busyUntil ?? 0) > Date.now()) return "busy";
-  // The request's own copy (`Backend`), locked as it is stored.
-  const run = Object.assign(held.run, {
-    busy: true,
-    busyUntil: Date.now() + BUSY_MS,
-  });
-  if (!(await backend().put(visitor, `run:${held.id}`, run, held.version)))
-    return "busy";
-  return { id: held.id, run, version: held.version + 1 };
+  if (!(held.run.busy && (held.run.busyUntil ?? 0) > Date.now())) {
+    const acquired = await lockRun(visitor, held);
+    if (acquired) return acquired;
+    if (!(await loadRun(visitor, id))) return undefined;
+  }
+  observe("storage.busy");
+  return "busy";
 }
 
-/**
- * Unlocks the conversation as it was last stored, after a save that
- * didn't happen: the next request isn't told to wait for the two minutes
- * a crashed lock takes.
- */
+async function lockRun(
+  visitor: string,
+  held: StoredRun,
+): Promise<Held | undefined> {
+  const lockId = randomId();
+  const run = Object.assign(structuredClone(held.run), {
+    busy: true,
+    busyUntil: Date.now() + BUSY_MS,
+    lockId,
+  });
+  const b = backend();
+  if (await b.put(visitor, `run:${held.id}`, run, held.version)) {
+    if (
+      !run.archived &&
+      runEpoch(visitor, run) !== (await demoEpoch(b, visitor))
+    )
+      return undefined;
+    return {
+      id: held.id,
+      run,
+      version: held.version + 1,
+      lockId,
+      baseline: held.run,
+    };
+  }
+}
+
+function unlockRun(run: Run): Run {
+  run.busy = false;
+  delete run.busyUntil;
+  delete run.lockId;
+  return run;
+}
+
+/** Unlock only this holder's record, keeping any merged operations. */
 async function unlockStored(visitor: string, held: Held) {
   try {
     const b = backend();
-    const current = await b.get(visitor, `run:${held.id}`);
-    const stored = readRun(current?.value);
-    if (!current || !stored?.busy || current.version !== held.version) return;
-    const { busyUntil, ...rest } = stored;
-    void busyUntil;
-    await b.put(
-      visitor,
-      `run:${held.id}`,
-      { ...rest, busy: false },
-      current.version,
-    );
+    const key = `run:${held.id}`;
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
+      const current = await b.get(visitor, key);
+      const stored = readRun(current?.value);
+      if (!current || !stored?.busy || stored.lockId !== held.lockId) return;
+      if (await b.put(visitor, key, unlockRun(stored), current.version)) return;
+    }
   } catch {
     // The lock then lapses by itself (`BUSY_MS`).
   }
 }
 
 /**
- * Saves and unlocks. If the lock was lost (the request outlived BUSY_MS and
- * another request took the run), the newer copy wins, but this request's
- * operations are merged into it, each into its own Company's connection,
- * so a proposal the Company holds still gets its approval card and an
- * approval sent with an unknown outcome is never forgotten (`planLostLockMerge`).
- * Returns false when the lock was lost.
- *
- * A run too large to store (`RUN_LIMITS`), or one the store refuses, is
- * not saved: this throws `RunNotSaved`, so the request can say so, and the
- * conversation is left unlocked as it was last stored.
+ * Saves and unlocks if this request still holds the lock. Operation merges
+ * bump the record's CAS version, but do not take the lock; fold their delta
+ * into the holder's save. A stale request can only reconcile operations and
+ * returns false, regardless of whether there was anything to reconcile.
  */
 export async function releaseRun(visitor: string, held: Held) {
-  const run = held.run;
-  run.busy = false;
-  delete run.busyUntil;
+  const run = unlockRun(held.run);
   const b = backend();
-  let stored: boolean;
-  try {
-    if (bytesOf(run) > RUN_LIMITS.bytes) throw new RunNotSaved("too_large");
-    stored = await b.put(visitor, `run:${held.id}`, run, held.version);
-  } catch (error) {
-    console.error(
-      "run_not_saved",
-      held.id.slice(0, 6),
-      error instanceof RunNotSaved ? error.reason : "failed",
-    );
-    await unlockStored(visitor, held);
-    throw error instanceof RunNotSaved ? error : new RunNotSaved("failed");
-  }
-  if (stored) return true;
-  console.error("run_lock_lost", held.id.slice(0, 6));
-  // Another save can come between the read and the write: read and merge
-  // again, a few times, then say so. The newer copy then stays as it is.
+  const key = `run:${held.id}`;
+  let ownsLock = true;
   let reason: "conflict" | "too_large" | "failed" = "conflict";
   for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
     try {
-      const current = await b.get(visitor, `run:${held.id}`);
-      if (!current) return false;
-      const merge = planLostLockMerge(current.value, run);
-      if (merge.kind === "unreadable") return false;
-      if (merge.kind === "too_large") {
-        reason = merge.kind;
+      const current = await b.get(visitor, key);
+      const stored = readRun(current?.value);
+      if (!current || !stored || stored.archived) return false;
+      const epoch = runEpoch(visitor, stored);
+      const owns =
+        !!stored.busy &&
+        stored.lockId === held.lockId &&
+        epoch === (await demoEpoch(b, visitor));
+      if (ownsLock && !owns)
+        console.error("run_lock_lost", held.id.slice(0, 6));
+      ownsLock = owns;
+      const merge =
+        owns && current.version === held.version
+          ? undefined
+          : owns
+            ? planOperationMerge(run, stored, held.baseline)
+            : planOperationMerge(stored, run, held.baseline);
+      if (!merge)
+        for (const connection of run.connections)
+          normalizeOperations(connection);
+      if (
+        merge?.kind === "too_large" ||
+        (!merge && bytesOf(run) > RUN_LIMITS.bytes)
+      ) {
+        if (owns) throw new RunNotSaved("too_large");
+        reason = "too_large";
         break;
       }
-      if (await b.put(visitor, `run:${held.id}`, merge.run, current.version))
-        return false;
-    } catch {
+      if (!owns && merge?.kind === "unchanged") return false;
+      // Only an unmerged save replacing this exact checkpoint may retire it.
+      const refunds = (held.approvalRefunds ?? []).filter((refund) => {
+        if (merge || current.version !== refund.checkpointVersion) return false;
+        const connection = connectionAt(run, refund.origin);
+        return !needsReconciliation(
+          connection && storedOperation(connection, refund.operationId),
+        );
+      });
+      // An unrelated delta need not strand a known outcome. Only reconcile
+      // the exact winning card against its checkpoint, never refund on merge.
+      // A late Company receipt can strengthen (not release) a settled fence.
+      const outcomes = merge
+        ? (held.approvalRefunds ?? []).filter(
+            ({ origin, operationId, resolution }) => {
+              if (!resolution) return false;
+              const at = (r: Run) => {
+                const c = connectionAt(r, origin);
+                return c && storedOperation(c, operationId);
+              };
+              const winner = at(merge.run),
+                prior = at(stored);
+              if (
+                !winner ||
+                winner.state === "uncertain" ||
+                !isDeepStrictEqual(winner, at(run))
+              )
+                return false;
+              if (
+                resolution.outcome === "performed" &&
+                winner.state === "succeeded" &&
+                !winner.userSaid &&
+                winner.authorityClaim === resolution.claim
+              )
+                return true;
+              return (
+                owns &&
+                resolution.outcome === "close" &&
+                prior?.state === "uncertain" &&
+                prior.authorityClaim === resolution.claim &&
+                prior.revision === winner.revision
+              );
+            },
+          )
+        : refunds;
+      const guard =
+        b.atomicAuthority && outcomes.length
+          ? await resolutionGuard(b, visitor, outcomes)
+          : undefined;
+      if (
+        await b.put(
+          visitor,
+          key,
+          merge?.run ?? run,
+          current.version,
+          undefined,
+          guard,
+        )
+      ) {
+        if (merge) observe("storage.merge");
+        if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
+        for (const refund of refunds)
+          await refund.release(!!guard).catch(() => undefined);
+        return true;
+      }
+      if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
+    } catch (error) {
+      if (ownsLock) {
+        const failure =
+          error instanceof RunNotSaved ? error : new RunNotSaved("failed");
+        console.error("run_not_saved", held.id.slice(0, 6), failure.reason);
+        await unlockStored(visitor, held);
+        throw failure;
+      }
       reason = "failed";
       break;
     }
   }
+  if (ownsLock) await unlockStored(visitor, held);
   console.error("run_lock_not_merged", held.id.slice(0, 6), reason);
   return false;
+}
+
+/** Publish final state and matching claim changes in the same bucket CAS.
+ * An older, unowned attempt must never be used to release an existing claim. */
+async function resolutionGuard(
+  b: Backend,
+  visitor: string,
+  refunds: NonNullable<Held["approvalRefunds"]>,
+): Promise<PutGuard | undefined> {
+  const resolutions = refunds.flatMap((r) =>
+    r.resolution ? [r.resolution] : [],
+  );
+  const key = resolutions[0]?.key;
+  if (!key || resolutions.some((r) => r.key !== key)) return;
+  const current = await b.get(visitor, key);
+  let row = current?.value as Row | undefined;
+  if (!current || !row || row === "saturated") return;
+  for (const resolution of resolutions) {
+    const next = resolveClaim(row, resolution);
+    if (next) row = next;
+    else if (resolution.outcome === "performed")
+      row = confirmActions(row, resolution);
+    else return;
+  }
+  const version = current.version;
+  return { key, version, authority: { key, version, replace: row } };
+}
+
+/** Checkpoint an approval before dispatch, without releasing the run's lease. */
+export async function checkpointApproval(
+  visitor: string,
+  held: Held,
+  connection: Connection,
+  evidence: Operation<"uncertain">,
+  beforeWrite: () => boolean,
+  onPossibleWrite: (possible: boolean) => void,
+  guard?: PutGuard,
+  refreshManual?: () => Promise<PutGuard["authority"]>,
+): Promise<number | "guard_changed" | undefined> {
+  const b = backend();
+  if (guard?.authority?.replace !== undefined && !b.atomicAuthority)
+    throw new RunNotSaved("conflict");
+  const key = `run:${held.id}`;
+  try {
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt++) {
+      const current = await b.get(visitor, key);
+      const stored = readRun(current?.value);
+      if (!current || !stored || stored.lockId !== held.lockId)
+        throw new RunNotSaved("conflict");
+      const epoch = runEpoch(visitor, stored);
+      const target = approvalCheckpointConnection(
+        stored,
+        held.run,
+        held.baseline,
+        connection,
+        evidence,
+      );
+      if (!target || epoch !== (await demoEpoch(b, visitor)) || !locked(stored))
+        throw new RunNotSaved("conflict");
+      const accounts = operationAccounts(connection, evidence.operation_id);
+      keepApprovalEvidence(target, evidence, accounts);
+      if (bytesOf(stored) > RUN_LIMITS.bytes)
+        throw new RunNotSaved("too_large");
+      if (!locked(stored)) throw new RunNotSaved("conflict");
+      if (!beforeWrite()) return;
+      // A thrown write can have committed. Only a negative CAS result
+      // proves that this attempt did not persist any retry evidence.
+      onPossibleWrite(true);
+      // The guarded CAS is the authorization point. A change before it
+      // prevents the checkpoint; one after it cannot revoke this send.
+      if (
+        !(await b.put(visitor, key, stored, current.version, undefined, guard))
+      ) {
+        onPossibleWrite(false);
+        if (
+          guard &&
+          ((await b.get(visitor, guard.key))?.version !== guard.version ||
+            (guard.authority &&
+              guard.authority.key !== guard.key &&
+              (await b.get(visitor, guard.authority.key))?.version !==
+                guard.authority.version))
+        ) {
+          // A different action may have advanced this shared row. Only a
+          // negative CAS permits rebuilding the same manual reservation.
+          const fresh =
+            refreshManual && attempt + 1 < MERGE_ATTEMPTS
+              ? await refreshManual()
+              : undefined;
+          if (
+            !fresh ||
+            !guard.authority ||
+            fresh.key !== guard.authority.key ||
+            guard.key !== fresh.key
+          ) {
+            observe("storage.guard_changed");
+            return "guard_changed";
+          }
+          guard = { ...guard, version: fresh.version, authority: fresh };
+        }
+        if (attempt + 1 < MERGE_ATTEMPTS) observe("storage.cas_retry");
+        continue;
+      }
+      const savedEntry = await b.get(visitor, key);
+      const saved = readRun(savedEntry?.value);
+      const origin = originOf(connection);
+      const savedAt = saved && connectionAt(saved, origin);
+      const persisted =
+        savedAt && storedOperation(savedAt, evidence.operation_id);
+      if (
+        !savedEntry ||
+        !saved ||
+        !savedAt ||
+        !needsReconciliation(persisted) ||
+        saved.lockId !== held.lockId ||
+        epoch !== (await demoEpoch(b, visitor)) ||
+        !locked(saved) ||
+        (savedEntry.version !== current.version + 1 &&
+          !approvalCheckpointConnection(
+            saved,
+            held.run,
+            stored,
+            connection,
+            evidence,
+          ))
+      )
+        throw new RunNotSaved("conflict");
+      // Advance past our own CAS only: a concurrent operation merge still
+      // has to be folded into the final save, not overwritten by it.
+      if (current.version === held.version) held.version = current.version + 1;
+      const base = connectionAt(held.baseline, origin)!;
+      keepApprovalEvidence(
+        base,
+        persisted,
+        operationAccounts(savedAt, evidence.operation_id),
+      );
+      return current.version + 1;
+    }
+    throw new RunNotSaved("conflict");
+  } catch (error) {
+    throw error instanceof RunNotSaved ? error : new RunNotSaved("failed");
+  }
 }
 
 /** Saves a run before reporting success; operation reconciliation alone isn't a save. */
@@ -442,7 +778,7 @@ export async function saveRun(visitor: string, held: Held) {
   if (!(await releaseRun(visitor, held))) throw new RunNotSaved("conflict");
 }
 
-/** How many times a lost lock's operations are merged before giving up. */
+/** Bound retries when another writer repeatedly wins the version check. */
 const MERGE_ATTEMPTS = 3;
 
 /**
@@ -454,12 +790,12 @@ const MERGE_ATTEMPTS = 3;
  */
 export async function createRun(visitor: string, url?: string): Promise<Held> {
   const id = randomId();
-  const { held } = await holdPlaces(visitor, [id], { start: true });
-  if (!held.length) throw new ConversationLimit();
+  const place = await holdPlace(visitor, id, { active: true, start: true });
+  if (!place) throw new ConversationLimit();
   try {
-    return await storeNewRun(visitor, id, url);
+    return await storeNewRun(visitor, place, url);
   } finally {
-    await freePlaces(visitor, held);
+    await freePlace(backend(), visitor, place);
   }
 }
 
@@ -471,20 +807,22 @@ export async function createRun(visitor: string, url?: string): Promise<Held> {
  * another request has changed since is left as it is.
  */
 export async function discardRun(visitor: string, held: Held) {
-  await backend().remove(visitor, `run:${held.id}`, held.version);
+  if (!(await backend().remove(visitor, `run:${held.id}`, held.version)))
+    await unlockStored(visitor, held);
 }
 
 /** A new conversation's run, stored locked under `id`. */
 async function storeNewRun(
   visitor: string,
-  id: string,
+  place: RunPlace,
   url: string | undefined,
 ): Promise<Held> {
   const b = backend();
-  const epoch = (
-    (await b.get(visitor, DEMO_KEY))?.value as { epoch?: string } | undefined
-  )?.epoch;
+  const { id } = place;
+  const epoch = await demoEpoch(b, visitor);
+  const lockId = randomId();
   const run: Run = {
+    lockId,
     protocol: "1.0",
     expires: Date.now() + RUN_MS,
     calls: 0,
@@ -499,9 +837,25 @@ async function storeNewRun(
     created: Date.now(),
     ...(epoch ? { epoch } : {}),
   };
-  if (!(await b.put(visitor, `run:${id}`, run, null)))
-    throw new Error("Run conflict");
-  return { id, run, version: 1 };
+  if (!(await putInPlace(b, visitor, place, run)))
+    throw new RunNotSaved("conflict");
+  const key = `run:${id}`;
+  const entry = await b.get(visitor, key);
+  // Reset's scan may have passed before the first CAS made this row visible.
+  if (epoch !== (await demoEpoch(b, visitor))) {
+    await inspectRun(b, visitor, key, entry, "reset");
+    throw new RunNotSaved("conflict");
+  }
+  const stored = readRun(entry?.value);
+  if (!entry || stored?.lockId !== lockId || !locked(stored))
+    throw new RunNotSaved("conflict");
+  return {
+    id,
+    run: stored,
+    version: entry.version,
+    lockId,
+    baseline: structuredClone(stored),
+  };
 }
 
 /**
@@ -531,107 +885,119 @@ export const conversationLimit = {
 const STARTING = "starting";
 /** A place held for a conversation that never got stored lapses then. */
 const STARTING_MS = 60_000;
-type Starting = Array<{ id: string; until: number }>;
+type Starting = RunPlace[];
 
-/**
- * Holds places among the user's `MAX_RUNS` for the running conversations
- * `ids`, about to be stored there, in order, as many as are free: `held`
- * says which. The running conversations are counted, and so are the
- * places held for others not stored yet. Those places are one record,
- * changed with a compare-and-set, so two conversations started at once
- * can't both take the last place (as `holdStream` holds a stream's).
- *
- * For a new conversation (`start`) that needs room, an untouched idle
- * conversation goes first, then the oldest idle ones end and stay readable; one
- * another request holds is never ended under it, and none is ended when
- * the start couldn't take a place anyway. Moved-in conversations end
- * none. `stored` is how many conversations the user has, running and
- * ended, for the total limit. `freePlaces` gives the places back.
- */
-async function holdPlaces(
+/** Reserve both limits in one CAS. An incoming conversation never evicts one. */
+async function holdPlace(
   visitor: string,
-  ids: readonly string[],
-  options: { start?: boolean } = {},
-): Promise<{ held: string[]; stored: number }> {
+  id: string,
+  { active, start }: { active: boolean; start?: boolean },
+): Promise<RunPlace | undefined> {
   const b = backend();
-  let stored = 0;
+  const ticket = randomId();
   for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
-    // The record first: a conversation stored after this read had its
-    // place in the record before it, so it is counted either way.
-    const record = await b.get(visitor, STARTING);
-    const all = await sweep(visitor);
-    stored = all.length;
+    // Sample time before listing: a place that was already expired cannot
+    // be used by a write the list missed. A still-valid place is counted
+    // even if it expires during this scan.
     const now = Date.now();
-    const known = new Set(all.map((held) => held.id));
-    const running = all.filter((held) => !held.run.archived);
+    const record = await b.get(visitor, STARTING);
+    const { all, hidden, conflicts } = await sweep(visitor, false);
+    const known = new Set([...all, ...hidden].map((row) => row.id));
     const starting = ((record?.value as Starting | undefined) ?? []).filter(
-      (place) =>
-        place.until > now && !ids.includes(place.id) && !known.has(place.id),
+      (place) => place.until > now && !known.has(place.id),
     );
-    const free = MAX_RUNS - running.length - starting.length;
-    const held = ids.slice(0, Math.max(0, free));
-    if (options.start && !held.length) {
-      // Room by ending idle ones, when there are enough of them. If a
-      // candidate changes, count again and choose using the new snapshot.
+    if (known.has(id) || starting.some((place) => place.id === id)) return;
+    const running = all.filter(({ run }) => !run.archived);
+    const activeCount =
+      running.length +
+      hidden.filter((row) => row.active).length +
+      starting.filter((place) => place.active !== false).length +
+      conflicts;
+    if (active && activeCount >= MAX_RUNS) {
+      if (!start || activeCount > MAX_RUNS) return;
       const idle = running
-        .filter((h) => !locked(h.run, now))
+        .filter((h) => !locked(h.run))
         .sort(
           (a, c) =>
             Number(untouched(c.run)) - Number(untouched(a.run)) ||
             a.run.expires - c.run.expires,
-        );
-      const over = ids.length - free;
-      if (over > idle.length) return { held: [], stored };
-      let evicted = 0;
-      for (const h of idle.slice(0, over)) {
-        const key = `run:${h.id}`;
-        if (untouched(h.run)) {
-          if (!(await b.remove(visitor, key, h.version))) break;
-          all.splice(all.indexOf(h), 1);
-        } else {
-          const archived = ended(h.run, now);
-          if (!(await b.put(visitor, key, archived, h.version))) break;
-          h.run = archived;
-          h.version++;
-        }
-        evicted++;
+        )[0];
+      if (!idle) return;
+      const key = `run:${idle.id}`;
+      if (untouched(idle.run)) {
+        if (!(await b.remove(visitor, key, idle.version))) continue;
+        all.splice(all.indexOf(idle), 1);
+      } else {
+        const archived = ended(idle.run);
+        if (!(await b.put(visitor, key, archived, idle.version))) continue;
+        idle.run = archived;
+        idle.version++;
       }
-      if (evicted < over) continue;
-      held.push(...ids);
     }
-    if (!held.length) return { held, stored };
-    if (options.start) {
-      await trimArchived(visitor, all, starting.length + held.length);
-      stored = all.length;
-      if (stored + starting.length + held.length > MAX_CONVERSATIONS) continue;
-    }
+    const reserved = hidden.length + conflicts + starting.length + 1;
+    if (start) await trimArchived(visitor, all, reserved);
+    if (all.length + reserved > MAX_CONVERSATIONS) return;
+    const place = { id, ticket, active, until: Date.now() + STARTING_MS };
     if (
       await b.put(
         visitor,
         STARTING,
-        [...starting, ...held.map((id) => ({ id, until: now + STARTING_MS }))],
+        [...starting, place],
         record?.version ?? null,
       )
     )
-      return { held, stored };
+      return place;
   }
-  return { held: [], stored };
 }
-/** Gives back the places `holdPlaces` held, once their conversations are stored. */
-async function freePlaces(visitor: string, ids: readonly string[]) {
-  if (!ids.length) return;
-  const b = backend();
+
+async function putInPlace(
+  b: Backend,
+  visitor: string,
+  place: RunPlace,
+  value: unknown,
+) {
+  for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+    const record = await b.get(visitor, STARTING);
+    if (
+      !record ||
+      Date.now() >= place.until ||
+      !(record.value as Starting).some((p) => p.ticket === place.ticket)
+    )
+      return false;
+    if (
+      await b.put(visitor, `run:${place.id}`, value, null, undefined, {
+        key: STARTING,
+        version: record.version,
+        before: place.until,
+      })
+    )
+      return true;
+    if (await b.get(visitor, `run:${place.id}`)) return false;
+  }
+  return false;
+}
+
+/** Cancel only this generation, not a later reservation for the same ID. */
+async function cancelPlace(b: Backend, visitor: string, place: RunPlace) {
+  for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
+    const record = await b.get(visitor, STARTING);
+    if (!record) return true;
+    const places = record.value as Starting;
+    const left = places.filter((p) => p.ticket !== place.ticket);
+    if (
+      left.length === places.length ||
+      (await b.put(visitor, STARTING, left, record.version))
+    )
+      return true;
+  }
+  return false;
+}
+
+async function freePlace(b: Backend, visitor: string, place: RunPlace) {
   try {
-    for (let attempt = 0; attempt < MAX_RUNS + 5; attempt++) {
-      const record = await b.get(visitor, STARTING);
-      const now = Date.now();
-      const places = (record?.value as Starting | undefined) ?? [];
-      const left = places.filter((p) => !ids.includes(p.id) && p.until > now);
-      if (!record || left.length === places.length) return;
-      if (await b.put(visitor, STARTING, left, record.version)) return;
-    }
+    await cancelPlace(b, visitor, place);
   } catch {
-    // The places then lapse by themselves (`STARTING_MS`).
+    // The reservation then lapses by itself.
   }
 }
 
@@ -640,11 +1006,22 @@ async function freePlaces(visitor: string, ids: readonly string[]) {
  * (callback). `connectionForState` says at which of its Companies.
  */
 export async function runForState(visitor: string, state: string) {
-  for (const [key, entry] of await backend().list(visitor, "run:")) {
-    const run = readRun(entry.value);
+  const b = backend();
+  for (const [key, entry] of await b.list(visitor, "run:")) {
+    const visible = await recoverOnAccess(b, visitor, key, entry);
+    const run = readRun(visible?.value);
     const auth = run && connectionForState(run, state)?.auth;
-    if (run && auth && auth.expires > Date.now() && run.expires > Date.now())
-      return { id: key.slice(4), run, version: entry.version };
+    if (
+      visible &&
+      run &&
+      !run.archived &&
+      auth &&
+      runEpoch(visitor, run) === (await demoEpoch(b, visitor)) &&
+      (await b.get(visitor, key))?.version === visible.version &&
+      auth.expires > Date.now() &&
+      run.expires > Date.now()
+    )
+      return { id: key.slice(4), run, version: visible.version };
   }
   return undefined;
 }
@@ -655,82 +1032,276 @@ export async function runForState(visitor: string, state: string) {
  */
 export async function pendingSignIns(visitor: string) {
   const states: string[] = [];
-  for (const [, entry] of await backend().list(visitor, "run:"))
-    for (const connection of readRun(entry.value)?.connections ?? [])
+  const b = backend();
+  for (const [key, entry] of await b.list(visitor, "run:")) {
+    const visible = await recoverOnAccess(b, visitor, key, entry);
+    const run = readRun(visible?.value);
+    if (
+      !visible ||
+      !run ||
+      run.archived ||
+      runEpoch(visitor, run) !== (await demoEpoch(b, visitor)) ||
+      (await b.get(visitor, key))?.version !== visible.version
+    )
+      continue;
+    for (const connection of run.connections)
       if (connection.auth && connection.auth.expires > Date.now())
         states.push(connection.auth.state);
+  }
   return states;
 }
 
 // ---- Moving conversations --------------------------------------------------
-/**
- * Moves one agent user's conversations to another: a visitor's into the
- * account they signed in to, when they ask for it. Each keeps its ID, its
- * words and its Companies, with the User ID each Company knows; one that
- * another request holds right now, or that would put the destination over
- * its active or total conversation limits, stays where it is and is
- * counted.
- */
+/** Moves conversations to the account without ever lending the copy a live owner. */
 export async function moveConversations(from: string, to: string) {
+  if (from === to) return { moved: 0, skipped: 0 };
   const b = backend();
-  const mine = await sweep(from);
-  // The running ones take places among the destination's, held as a new
-  // conversation's is, so one started there meanwhile counts them; none
-  // of the destination's own is ended for them.
-  const { held: places, stored } = await holdPlaces(
-    to,
-    mine.filter(({ run }) => !run.archived && !locked(run)).map(({ id }) => id),
-  );
-  let total = stored;
   let moved = 0,
     skipped = 0;
-  try {
-    for (const { id } of mine) {
-      const held = await acquireStored(from, id);
-      if (!held) {
+  const candidates = await b.list(from, "run:");
+  // A busy legacy sibling may be skipped. Import its restrictions before
+  // publishing any other conversation for that Company account.
+  for (const [, listed] of candidates) {
+    const transfer = readRunTransfer(listed.value);
+    const run = transfer
+      ? transfer.handoff === "outgoing"
+        ? transfer.run
+        : undefined
+      : readRun(listed.value);
+    if (run?.protocol === "1.0") await preserveAuthority(b, from, run);
+  }
+  for (const [key, listed] of candidates) {
+    let entry: Versioned | undefined = listed;
+    const transfer = readRunTransfer(entry.value);
+    if (transfer) {
+      if (transfer.handoff === "incoming" || transfer.peer !== to) {
         skipped++;
         continue;
       }
-      if (
-        total >= MAX_CONVERSATIONS ||
-        (!held.run.archived && !places.includes(id))
-      ) {
-        await unlockStored(from, held);
+      const outcome = await resumeTransfer(b, from, key, transfer);
+      if (outcome === "moved") {
+        moved++;
+        continue;
+      }
+      if (outcome === "pending") {
         skipped++;
         continue;
       }
-      const { busyUntil, ...rest } = held.run;
-      void busyUntil;
-      const run = { ...rest, busy: false };
-      if (await b.put(to, `run:${id}`, run, null)) {
-        if (await b.remove(from, `run:${id}`, held.version)) {
-          moved++;
-          total++;
-        } else {
-          // The source lock lapsed during the copy. Take back only the
-          // destination as we wrote it, not one it has started using.
-          if (!(await b.remove(to, `run:${id}`, 1))) total++;
-          skipped++;
-        }
-      } else {
-        await unlockStored(from, held);
-        skipped++;
-      }
+      entry = await b.get(from, key);
     }
-  } finally {
-    await freePlaces(to, places);
+    const found = await inspectRun(b, from, key, entry, "sweep");
+    if (found === "conflict") {
+      skipped++;
+      continue;
+    }
+    if (!found) continue;
+    if (locked(found.run)) {
+      skipped++;
+      continue;
+    }
+    const place = await holdPlace(to, found.id, {
+      active: !found.run.archived,
+    });
+    if (!place) {
+      skipped++;
+      continue;
+    }
+    try {
+      const frozen = await acquireStored(b, from, to, key, place);
+      if (frozen && (await resumeTransfer(b, from, key, frozen)) === "moved")
+        moved++;
+      else skipped++;
+    } finally {
+      await freePlace(b, to, place);
+    }
   }
   return { moved, skipped };
 }
-/** A conversation locked for the move, running or ended. */
-async function acquireStored(visitor: string, id: string) {
-  const entry = await backend().get(visitor, `run:${id}`);
+
+type Outgoing = Extract<RunTransfer, { handoff: "outgoing" }>;
+type Retirement = Extract<RunTransfer, { handoff: "retired" }>;
+
+/** Freezes the source itself, by CAS. This is not a lock that can lapse. */
+async function acquireStored(
+  b: Backend,
+  from: string,
+  to: string,
+  key: string,
+  place: RunPlace,
+): Promise<Outgoing | undefined> {
+  const targetEpoch = (await demoEpoch(b, to)) ?? null;
+  const entry = await b.get(from, key);
   const run = readRun(entry?.value);
-  if (!entry || !run || locked(run)) return undefined;
-  const next = { ...run, busy: true, busyUntil: Date.now() + BUSY_MS };
-  if (!(await backend().put(visitor, `run:${id}`, next, entry.version)))
-    return undefined;
-  return { id, run: next, version: entry.version + 1 } satisfies Held;
+  if (
+    !entry ||
+    !run ||
+    run.protocol !== "1.0" ||
+    locked(run) ||
+    (!run.archived && !place.active)
+  )
+    return;
+  const epoch = await b.get(from, DEMO_KEY);
+  if (
+    !run.archived &&
+    (run.expires <= Date.now() ||
+      runEpoch(from, run) !==
+        (epoch?.value as { epoch?: string } | undefined)?.epoch)
+  )
+    return;
+  const frozen: Outgoing = {
+    handoff: "outgoing",
+    peer: to,
+    place,
+    run: unlockRun(run),
+    targetEpoch,
+  };
+  if (
+    await b.put(from, key, frozen, entry.version, undefined, {
+      key: DEMO_KEY,
+      version: epoch?.version ?? null,
+      before: place.until,
+    })
+  )
+    return frozen;
+}
+
+/**
+ * A frozen source cannot be leased again. Only a matching hidden copy
+ * allows retirement; only the durable retirement proof allows publication.
+ * To roll back, first fence all delayed destination writes, then re-read it.
+ */
+async function resumeTransfer(
+  b: Backend,
+  from: string,
+  key: string,
+  transfer: Outgoing | Retirement,
+) {
+  const to = transfer.peer;
+  const { place } = transfer;
+  for (let attempt = 0; attempt < MERGE_ATTEMPTS + 2; attempt++) {
+    const source = await b.get(from, key);
+    const row = readRunTransfer(source?.value);
+    if (!source || !row || row.place.ticket !== place.ticket) {
+      const destination = await b.get(to, key);
+      return !source && readRun(destination?.value) ? "moved" : "stayed";
+    }
+    if (row.handoff === "incoming") return "stayed";
+    if (row.handoff === "retired") {
+      if ((await publishTransfer(b, from, key, source, row)) === "moved")
+        return "moved";
+      continue;
+    }
+
+    let copy = readRunTransfer((await b.get(to, key))?.value);
+    if (!copy && Date.now() < place.until) {
+      const run = { ...row.run };
+      if (!run.archived) run.storageEpoch = row.targetEpoch;
+      await putInPlace(b, to, place, {
+        handoff: "incoming",
+        peer: from,
+        place,
+        run,
+      } satisfies RunTransfer);
+      copy = readRunTransfer((await b.get(to, key))?.value);
+    }
+    if (copy?.handoff !== "incoming" || copy.place.ticket !== place.ticket) {
+      if (!(await cancelPlace(b, to, place))) continue;
+      const afterCancel = readRunTransfer((await b.get(to, key))?.value);
+      if (
+        afterCancel?.handoff === "incoming" &&
+        afterCancel.place.ticket === place.ticket
+      )
+        continue;
+      if (await b.put(from, key, row.run, source.version)) return "stayed";
+      continue;
+    }
+
+    const epoch = await b.get(from, DEMO_KEY);
+    const archive =
+      !row.run.archived &&
+      runEpoch(from, row.run) !==
+        (epoch?.value as { epoch?: string } | undefined)?.epoch;
+    const retired: Retirement = {
+      handoff: "retired",
+      peer: to,
+      place,
+      archive,
+    };
+    await b.put(from, key, retired, source.version, undefined, {
+      key: DEMO_KEY,
+      version: epoch?.version ?? null,
+    });
+  }
+  return "pending";
+}
+
+async function publishTransfer(
+  b: Backend,
+  from: string,
+  key: string,
+  source: Versioned,
+  retired: Retirement,
+) {
+  const to = retired.peer;
+  const destination = await b.get(to, key);
+  const copy = readRunTransfer(destination?.value);
+  if (
+    copy?.handoff === "incoming" &&
+    copy.place.ticket === retired.place.ticket
+  ) {
+    // The source is retired and the destination is still hidden. Publish
+    // the account fences before making any transferred proposal actionable.
+    await handoffAuthority(b, from, to, copy.run);
+    const now = Date.now();
+    const archive =
+      !copy.run.archived &&
+      (retired.archive ||
+        copy.run.expires <= now ||
+        runEpoch(to, copy.run) !== (await demoEpoch(b, to)));
+    if (
+      !(await b.put(
+        to,
+        key,
+        archive ? ended(copy.run, now) : copy.run,
+        destination!.version,
+      ))
+    )
+      return "pending";
+  }
+  // If the hidden row is gone, a previous publication already won.
+  await b.remove(from, key, source.version);
+  return "moved";
+}
+
+/** Access can finish a decided transfer or recover one abandoned past its lease. */
+async function recoverOnAccess(
+  b: Backend,
+  visitor: string,
+  key: string,
+  entry: Versioned | undefined,
+) {
+  const row = readRunTransfer(entry?.value);
+  if (!entry || !row) return entry;
+  if (row.handoff === "incoming") {
+    const source = await b.get(row.peer, key);
+    const retired = readRunTransfer(source?.value);
+    if (
+      source &&
+      retired?.handoff === "retired" &&
+      retired.place.ticket === row.place.ticket
+    ) {
+      await publishTransfer(b, row.peer, key, source, retired);
+    } else if (
+      retired?.handoff === "outgoing" &&
+      retired.place.ticket === row.place.ticket &&
+      Date.now() >= row.place.until
+    ) {
+      await resumeTransfer(b, row.peer, key, retired);
+    } else return entry;
+  } else if (row.handoff === "retired" || Date.now() >= row.place.until) {
+    await resumeTransfer(b, visitor, key, row);
+  } else return entry;
+  return b.get(visitor, key);
 }
 
 // ---- Rate limits -----------------------------------------------------------

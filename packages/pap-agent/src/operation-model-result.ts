@@ -32,7 +32,7 @@ export const outcomeUnknown = (
         terms: structuredClone(op.terms),
       }
     : {}),
-  note: "An approval of these terms was already sent and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing to approve: what the Company answered now doesn't say whether that approval was performed. Tell the user what is unknown and what they can do: retry the same approval, which the Company performs at most once, or check with the Company whether the change was made and say what they found, which settles it as their word. Don't ask for the change again.",
+  note: "An approval of these terms may have reached the Company and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing to approve: what the Company answered now doesn't say whether that approval was performed. Tell the user what is unknown and what they can do: retry the same approval, which the Company performs at most once, or check with the Company whether the change was made and say what they found, which settles it as their word. Don't ask for the change again.",
 });
 
 /** A replay is not evidence of a new proposal or of a new completion. */
@@ -42,6 +42,11 @@ export const succeededReplay = (op: Operation<"succeeded">) => ({
   note: op.userSaid
     ? "The user already checked and said this change was done; the Company did not confirm it here. Nothing new was proposed or approved. Don't ask for the change again."
     : "The Company already performed this operation. Nothing new was proposed or approved. Don't ask for the change again.",
+});
+
+export const inactiveReplay = () => ({
+  status: "not_reopened",
+  note: "Nothing new was proposed or performed. These terms are not open for approval; do not ask for approval or repeat the request.",
 });
 
 export const approvalRequired = (

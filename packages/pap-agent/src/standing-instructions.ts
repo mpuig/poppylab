@@ -41,8 +41,14 @@ const named = (key: string) => fieldLabel(key).toLowerCase();
  */
 function amounts(
   terms: Record<string, unknown>,
-): { label: string; cents: number; balance?: true }[] | { why: string } {
-  const found: { label: string; cents: number; balance?: true }[] = [];
+):
+  | { label: string; cents: number; balance?: "debit" | "credit" }[]
+  | { why: string } {
+  const found: {
+    label: string;
+    cents: number;
+    balance?: "debit" | "credit";
+  }[] = [];
   let visited = 0,
     why = "";
   const fail = (reason: string) => {
@@ -63,6 +69,8 @@ function amounts(
     const fields = value as Record<string, unknown>;
     for (const [key, v] of Object.entries(fields)) {
       if (++visited > 200) return fail("the terms hold more than it can check");
+      if (/(?:^|_)currency$/i.test(key) && v !== terms.currency)
+        return fail("the currencies in the terms do not agree");
       if (/refund/i.test(key)) {
         if (key.endsWith("_cents") ? v === 0 : typeof v === "string") continue;
         return fail("the terms include a refund, which it never approves");
@@ -93,7 +101,7 @@ function amounts(
         found.push({
           label: `the change to the ${named(side.name)}`,
           cents: Math.abs(after - before),
-          balance: true,
+          balance: after < before ? "debit" : "credit",
         });
     }
     return true;
@@ -158,6 +166,18 @@ function check(
   if (over)
     return {
       why: `${over.label}, ${money(over.cents, instruction.currency)}, is over your limit of ${formatLimit(instruction)}`,
+    };
+  // The allowance is charged once, for exactly `cents`. The two legs of
+  // a transfer each describe that same movement, not two smaller amounts.
+  if (all.some((amount) => amount.balance && amount.cents !== cents))
+    return { why: "a balance change does not match the amount to pay or move" };
+  const legs = all.filter((amount) => amount.balance);
+  if (
+    legs.length > 2 ||
+    (legs.length === 2 && legs[0]!.balance === legs[1]!.balance)
+  )
+    return {
+      why: "the balance changes do not describe a single payment or transfer",
     };
   if (summaryDisagreements(op).length)
     return {

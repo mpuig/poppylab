@@ -61,6 +61,19 @@ describe("a name a model gives connect_company", () => {
       });
   });
 
+  it("does not truncate a distinguishing suffix before matching", () => {
+    const stem = "A".repeat(80);
+    const short = { url: "https://short.example", name: stem };
+    const long = { url: "https://long.example", name: `${stem} 東京` };
+    const known = { connected: [short, long], catalog: [] };
+    expect(namedCommand("connect", long.name, known)).toMatchObject({
+      companies: [long],
+    });
+    expect(namedCommand("remove", `${stem} 大阪`, known)).toMatchObject({
+      unknown: `${stem} 大阪`,
+    });
+  });
+
   it("asks which when a name fits two, and is never sure of a removal", () => {
     const twin = { url: "https://trust.example", name: "Harborline Trust" };
     expect(

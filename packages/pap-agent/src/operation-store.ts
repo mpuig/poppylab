@@ -1,5 +1,19 @@
-import { createHash } from "node:crypto";
 import { originOf } from "./connections";
+import {
+  applyManualOnly,
+  assertHistoricalRevision,
+  ClosedRevisionReplay,
+  fingerprint,
+  rememberOperation,
+  rememberOperations,
+  rememberSupersededAgentApproval,
+  revisionUnavailable,
+} from "./operation-evidence";
+import {
+  closesRevision,
+  loseOperationContext,
+  needsReconciliation,
+} from "./operation-policy";
 import { changesNothing } from "./operation-presentation";
 import type { Connection, Operation, OperationState } from "./run-types";
 import {
@@ -7,6 +21,12 @@ import {
   validateOperation,
   validateRevision,
 } from "./operation-validation";
+
+export {
+  ClosedRevisionReplay,
+  MAX_CLOSED_REVISIONS,
+  revisionUnavailable,
+} from "./operation-evidence";
 
 /**
  * A proposal whose terms change nothing: its before is its after. It is
@@ -21,14 +41,17 @@ export class UnchangedProposal extends Error {
 
 type Operations = Pick<
   Connection,
-  "operations" | "operationAccounts" | "companyAccount" | "retiredActions"
+  | "operations"
+  | "operationAccounts"
+  | "companyAccount"
+  | "retiredActions"
+  | "closedRevisions"
+  | "operationEvidence"
 >;
 
 // Never rotate away replay protection. At capacity stop accepting new actions
 // on this connection, but allow outstanding approvals to be reconciled.
 const MAX_RETIRED = 256;
-const fingerprint = (id: string) =>
-  createHash("sha256").update(id).digest("base64url");
 
 export function retiredAction(connection: Operations, id: string) {
   return connection.retiredActions?.includes(fingerprint(id)) ?? false;
@@ -42,6 +65,7 @@ export function mergeRetiredActions(current: Operations, stale: Operations) {
 }
 
 export function retireAction(connection: Operations, op: Operation) {
+  rememberOperation(connection, op);
   if (op.state !== "succeeded") return;
   const retired = (connection.retiredActions ??= []);
   const key = fingerprint(op.operation_id);
@@ -52,6 +76,7 @@ type OfferContext = {
   answers?: Operation;
   labels?: Record<string, string> | undefined;
   direct?: true;
+  tapOnly?: true;
 };
 
 export const storedOperation = (connection: Operations, id: string) =>
@@ -77,7 +102,7 @@ export function recordOperation(
   connection: Operations,
   raw: unknown,
   request: NonNullable<Operation["request"]>,
-  { answers, labels, direct }: OfferContext = {},
+  { answers, labels, direct, tapOnly }: OfferContext = {},
 ) {
   const clean = validateOperation(raw);
   const previous = storedOperation(connection, clean.operation_id);
@@ -89,15 +114,22 @@ export function recordOperation(
     throw new Error("Operation no longer available on this connection");
   validateRevision(clean, previous);
   if (hasState(previous, "succeeded")) return previous;
+  if (previous?.revision === clean.revision && closesRevision(previous))
+    return previous;
   // §7: an answer to a retry with different terms does not resolve it.
-  const answeringUncertain = mustReconcile(answers);
+  const answeringUncertain = needsReconciliation(answers);
   if (
     answeringUncertain &&
     (answers.operation_id !== clean.operation_id ||
       answers.revision !== clean.revision)
   )
     return answers;
-  if (mustReconcile(previous) && answers !== previous) return previous;
+  if (needsReconciliation(previous) && answers !== previous) return previous;
+
+  rememberOperations(connection);
+  assertHistoricalRevision(connection, clean);
+  if (revisionUnavailable(connection, clean.operation_id, clean.revision))
+    throw new ClosedRevisionReplay();
 
   const now = Date.now();
   if (Date.parse(clean.expires_at) <= now)
@@ -123,11 +155,13 @@ export function recordOperation(
   const agentSuperseded = answers?.agentSuperseded || previous?.agentSuperseded;
   const ops = connection.operations ?? {};
   const entries = Object.values(ops);
-  const over = entries.length + (previous ? 0 : 1) - MAX_OPERATIONS;
-  const evictable = entries.filter(
-    (entry) => entry !== previous && !mustReconcile(entry),
-  );
-  if (!previous && over > evictable.length) throw new ProposalsFull();
+  // A raced merge can fill even the nominal limit with uncertain approvals.
+  // An offer cannot replace one of those or displace it with a new ID.
+  if (
+    entries.filter(needsReconciliation).length >= MAX_OPERATIONS &&
+    !(previous && needsReconciliation(previous) && previous === answers)
+  )
+    throw new ProposalsFull();
 
   const op: Operation<"proposed"> = {
     ...clean,
@@ -145,6 +179,9 @@ export function recordOperation(
       : same.offered !== undefined
         ? { offered: same.offered }
         : {}),
+    ...(provenance?.accountContextLost || previous?.accountContextLost
+      ? { accountContextLost: true }
+      : {}),
     ...(termLabels ? { labels: termLabels } : {}),
     ...(account ? { account } : {}),
     ...(withheld
@@ -153,6 +190,9 @@ export function recordOperation(
         ? { accountWords: "tracked" }
         : {}),
     ...(direct || previous?.direct || answers?.direct ? { direct: true } : {}),
+    ...(tapOnly || answers?.tapOnly || previous?.tapOnly
+      ? { tapOnly: true as const, requiresHumanApproval: true as const }
+      : {}),
     ...(approval ? { approval } : {}),
     ...(same?.notApplied ? { notApplied: same.notApplied } : {}),
     ...(agentDeclined ? { agentDeclined } : {}),
@@ -164,18 +204,56 @@ export function recordOperation(
       ...operationAccounts(connection, op.operation_id),
     ]),
   ];
-  if (over > 0) {
-    for (const entry of evictable.sort(compareOperationAge).slice(0, over)) {
-      retireAction(connection, entry);
-      delete ops[entry.operation_id];
-      if (connection.operationAccounts)
-        delete connection.operationAccounts[entry.operation_id];
-    }
+  rememberOperation(connection, op);
+  if (
+    answers?.approval?.approver === "agent" &&
+    (answers.operation_id !== op.operation_id ||
+      answers.revision !== op.revision)
+  ) {
+    // The old card can be evicted before the caller marks it superseded.
+    rememberSupersededAgentApproval(connection, answers.operation_id);
+    rememberSupersededAgentApproval(connection, op.operation_id);
+  }
+  if (revisionUnavailable(connection, op.operation_id, op.revision)) {
+    normalizeOperations(connection);
+    throw new ClosedRevisionReplay();
   }
   (connection.operations ??= ops)[op.operation_id] = op;
   if (accounts?.length)
     (connection.operationAccounts ??= {})[op.operation_id] = accounts;
+  normalizeOperations(connection, op);
   return op;
+}
+
+/** Evict ordinary records first; only already-sent approvals may overflow. */
+export function normalizeOperations(connection: Operations, added?: Operation) {
+  rememberOperations(connection);
+  const operations = connection.operations ?? {};
+  for (const [id, op] of Object.entries(operations)) {
+    if (op.state !== "proposed") continue;
+    if (revisionUnavailable(connection, id, op.revision)) delete operations[id];
+    else applyManualOnly(connection, op);
+  }
+  const entries = Object.values(operations);
+  const over = entries.length - MAX_OPERATIONS;
+  if (over > 0) {
+    const evictable = entries.filter((op) => !needsReconciliation(op));
+    evictable.sort(
+      (a, b) =>
+        Number(a === added) - Number(b === added) || compareOperationAge(a, b),
+    );
+    for (const op of evictable.slice(0, over)) {
+      retireAction(connection, op);
+      delete operations[op.operation_id];
+    }
+  }
+  if (connection.operationAccounts) {
+    for (const id of Object.keys(connection.operationAccounts))
+      if (!Object.hasOwn(operations, id))
+        delete connection.operationAccounts[id];
+    if (!Object.keys(connection.operationAccounts).length)
+      delete connection.operationAccounts;
+  }
 }
 
 function compareOperationAge(a: Operation, b: Operation) {
@@ -186,15 +264,8 @@ function compareOperationAge(a: Operation, b: Operation) {
   );
 }
 
-/** How many proposals a connection keeps. */
+/** Ordinary per-connection limit; a raced merge can leave only uncertain approvals above it. */
 export const MAX_OPERATIONS = 20;
-/**
- * An operation the agent has to find out about before anything new is
- * approved for its action (§7): an approval of it was sent, and what came
- * of it isn't known.
- */
-const mustReconcile = (op: Operation | undefined) => hasState(op, "uncertain");
-
 function hasState<State extends OperationState>(
   op: Operation | undefined,
   state: State,
@@ -267,17 +338,12 @@ export function noteOperationAccounts(
 export function keepUncertainOperations(connection: Operations) {
   for (const op of Object.values(connection.operations ?? {}))
     retireAction(connection, op);
-  const unknown = Object.entries(connection.operations ?? {}).filter(([, op]) =>
-    mustReconcile(op),
-  );
-  connection.operations = Object.fromEntries(unknown);
-  const accounts = connection.operationAccounts;
-  const listed = Object.fromEntries(
-    unknown.flatMap(([id]) => {
-      const held = own(accounts, id);
-      return held ? [[id, held] as const] : [];
+  connection.operations = Object.fromEntries(
+    Object.entries(connection.operations ?? {}).filter(([, op]) => {
+      if (!needsReconciliation(op)) return false;
+      loseOperationContext(op);
+      return true;
     }),
   );
-  if (Object.keys(listed).length) connection.operationAccounts = listed;
-  else delete connection.operationAccounts;
+  normalizeOperations(connection);
 }

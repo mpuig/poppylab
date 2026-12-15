@@ -1,7 +1,17 @@
+import {
+  canDecideProposal as canDecideChannelProposal,
+  findProposal,
+  isPendingProposal,
+  type ProposalAction,
+  type ProposalPresence,
+} from "@poppy-lab/pap-channel";
+export { findProposal, proposalRef } from "@poppy-lab/pap-channel";
 import type {
+  AgentEvent,
   Answer,
   ConversationState,
   Proposal,
+  ProposalRef,
 } from "../../shared/types.ts";
 import { VOICE_APPROVAL_MAX_CHARS } from "../../shared/voice-approval.ts";
 import { checkJev } from "./jev.ts";
@@ -13,12 +23,107 @@ const DAYS = {
   Saturday: "sábado",
 } as const;
 
+export function withVoiceProposalExpiry(event: AgentEvent): AgentEvent {
+  // The stream can announce expiry without rewriting the wire snapshot.
+  // Honor the server's clock even if the device still sees time remaining.
+  return event.type === "proposal.expired" &&
+    event.proposal.state === "proposed"
+    ? { ...event, proposal: { ...event.proposal, state: "expired" } }
+    : event;
+}
+
+export function proposalStateAt(p: Proposal, now: number): Proposal["state"] {
+  // An unknown outcome represents an approval already sent, not terms waiting.
+  return p.state === "proposed" && !isPendingProposal(p, now)
+    ? "expired"
+    : p.state;
+}
+
+export function pendingProposals(
+  state: ConversationState | null,
+  now = Date.now(),
+): Proposal[] {
+  return state?.active
+    ? state.proposals.filter(
+        (p) => !p.informational && isPendingProposal(p, now),
+      )
+    : [];
+}
+
 export function pendingVoiceProposal(
   state: ConversationState | null,
+  now = Date.now(),
 ): Proposal | undefined {
-  if (!state?.active) return undefined;
-  const pending = state.proposals.filter((p) => p.state === "proposed");
+  const pending = pendingProposals(state, now);
   return pending.length === 1 ? pending[0] : undefined;
+}
+
+function proposalPresence(
+  state: ConversationState | null,
+  proposal: Proposal | undefined,
+): ProposalPresence {
+  if (proposal?.informational) return "removed";
+  if (
+    state?.companies.some(
+      (company) => company.origin === proposal?.company.origin,
+    )
+  ) {
+    // A legacy view can list unmarked former uncertainties beside a new
+    // connection. A marked former record distinguishes the current records.
+    if (
+      proposal?.state === "uncertain" &&
+      state.removed.some((c) => c.origin === proposal.company.origin) &&
+      !state.proposals.some(
+        (p) => p.informational && p.company.origin === proposal.company.origin,
+      )
+    )
+      return "unknown";
+    return "active";
+  }
+  return state?.removed.some(
+    (company) => company.origin === proposal?.company.origin,
+  )
+    ? "removed"
+    : "unknown";
+}
+
+export function canDecideProposal(
+  state: ConversationState | null,
+  id: string,
+  ref: ProposalRef,
+  decision: ProposalAction,
+  now = Date.now(),
+): boolean {
+  const proposals = state?.proposals ?? [];
+  return canDecideChannelProposal(
+    state,
+    id,
+    proposals,
+    ref,
+    proposalPresence(state, findProposal(proposals, ref)),
+    decision,
+    now,
+  );
+}
+
+export function canChooseAnswer(
+  state: ConversationState | null,
+  id: string,
+  answer: Answer,
+  now = Date.now(),
+): boolean {
+  if (!state?.active || state.id !== id) return false;
+  if ("message" in answer) return canSendConversationMessage(state, id);
+  const ref =
+    "approve" in answer
+      ? answer.approve
+      : "decline" in answer
+        ? answer.decline
+        : "wait" in answer
+          ? answer.wait
+          : undefined;
+  if (!ref) return true;
+  return canDecideProposal(state, id, ref, "wait", now);
 }
 
 export function proposalKey(
@@ -29,26 +134,7 @@ export function proposalKey(
 }
 
 export function hasPendingProposal(state: ConversationState | null): boolean {
-  return !!state?.proposals.some((p) => p.state === "proposed");
-}
-
-// Mutations can finish before /events delivers their proposal.created event.
-// Never replay their transcript or overwrite a newer revision already seen on SSE.
-export function includePendingProposals(
-  current: ConversationState | null,
-  result: ConversationState,
-): ConversationState | null {
-  if (!current?.active || current.id !== result.id) return current;
-  const added = result.proposals.filter(
-    (p) =>
-      p.state === "proposed" &&
-      !current.proposals.some(
-        (seen) => seen.id === p.id && seen.company.origin === p.company.origin,
-      ),
-  );
-  return added.length
-    ? { ...current, proposals: [...current.proposals, ...added] }
-    : current;
+  return pendingProposals(state).length > 0;
 }
 
 export function canSendConversationMessage(
@@ -90,6 +176,19 @@ export function isVoiceApprovalEligible(p: Proposal): boolean {
   );
 }
 
+export function canUseVoiceApproval(p: Proposal): boolean {
+  const spoken = p.spoken.trim();
+  return (
+    spoken.length > 0 &&
+    spoken.length <= VOICE_APPROVAL_MAX_CHARS &&
+    isVoiceApprovalEligible(p)
+  );
+}
+
+export function explicitDeclinePhrase(language: "en" | "es"): string {
+  return language === "es" ? "Rechazo esta propuesta" : "Decline this proposal";
+}
+
 export async function voiceDecisionProblem({
   proposal,
   decision,
@@ -109,9 +208,7 @@ export async function voiceDecisionProblem({
     !current() ||
     !text ||
     text.trim().length > VOICE_APPROVAL_MAX_CHARS ||
-    !proposal.spoken.trim() ||
-    proposal.spoken.trim().length > VOICE_APPROVAL_MAX_CHARS ||
-    !isVoiceApprovalEligible(proposal)
+    !canUseVoiceApproval(proposal)
   )
     return "tap";
   const normalized = text.trim().toLowerCase().replace(/\.$/, "");
@@ -161,4 +258,16 @@ export function explicitApprovalPhrase(
   return language === "es"
     ? `Apruebo cambiar mi entrega recurrente al ${DAYS[day]}`
     : `I approve moving my recurring delivery to ${day}`;
+}
+
+export function canStartCompanySignIn(
+  state: ConversationState | null,
+  id: string,
+  origin: string,
+): boolean {
+  return (
+    !!state?.active &&
+    state.id === id &&
+    state.companies.some((c) => c.origin === origin)
+  );
 }

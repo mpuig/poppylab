@@ -1,4 +1,4 @@
-import { askModel } from "@poppy-lab/llm-adapters/server";
+import { askModel } from "./observed-model";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
 import { severalTurn } from "./chat-several";
@@ -10,6 +10,7 @@ import {
   holdRequest,
   ownAnswer,
   readingOf,
+  replaceRequest,
   typedBy,
   type HeldTurn,
 } from "./chat-turn";
@@ -19,6 +20,7 @@ import {
   choice,
   companiesAt,
   connectFor,
+  connectOfferChoice,
   keepCompanies,
   performCommand,
   swapCompanies,
@@ -50,6 +52,7 @@ import {
 } from "./routing";
 import { boundHistory } from "./session-memory";
 import { taskControlReply } from "./task-control-reply";
+import { changeTask } from "./task-memory";
 import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
 import { appendHistory } from "./history-provenance";
 import { recordOwn } from "./transcript";
@@ -72,7 +75,8 @@ export async function chooseCompany(
   const { body, direct, pressed } = request;
   const own = (text: string, choices?: Parameters<typeof ownAnswer>[2]) =>
     ownAnswer(turn, text, choices);
-  const hint = body.company ?? body.url;
+  const hint = turn.resumeCompanies?.at(-1) ?? body.company ?? body.url;
+  const hinted = hint === undefined ? undefined : connectionAt(run, hint);
   // What Iris was asked before it asked which Company: this message may
   // say which, and otherwise that request is dropped.
   const waiting = run.waiting;
@@ -109,8 +113,7 @@ export async function chooseCompany(
       return own(words);
     }
     scope.connection = connectionAt(run, picked);
-    turn.asked = waiting;
-    turn.typed = message;
+    replaceRequest(turn, waiting, { show: message });
     return undefined;
   }
   // The User's answer to Iris asking whether to look at another Company
@@ -122,8 +125,7 @@ export async function chooseCompany(
     if (at.length) {
       scope.connection = at.at(-1)!;
       turn.also = at.slice(0, -1);
-      turn.asked = waiting;
-      turn.typed = message;
+      replaceRequest(turn, waiting, { show: message });
       return undefined;
     }
   }
@@ -215,8 +217,9 @@ export async function chooseCompany(
     const already = connectionAt(run, turn.offer.company);
     if (already) {
       scope.connection = already;
-      turn.asked = turn.offer.asked || nameOf(already);
-      turn.typed = message;
+      replaceRequest(turn, turn.offer.asked || nameOf(already), {
+        show: message,
+      });
       return undefined;
     }
     // Any other is connected as "connect with" it is, and the request that
@@ -295,11 +298,22 @@ export async function chooseCompany(
     if (answered) return answered;
   }
   if (scope.connection) return undefined;
+  const resumeCompanies = turn.resumeCompanies;
+  const resumed = resumeCompanies?.flatMap((at) => connectionAt(run, at) ?? []);
+  if (resumed && resumed.length !== resumeCompanies?.length) {
+    const words = say(languageOf(run), "nothingToResume", {});
+    recordOwn(run, undefined, message, words, false);
+    return own(words);
+  }
+  if (resumed?.length && provider !== "demo") {
+    scope.connection = resumed.at(-1)!;
+    turn.also = resumed.slice(0, -1);
+    return undefined;
+  }
   const asked = turn.asked;
   const typed = turn.typed;
-  // The Company the page had chosen may be the one just removed.
-  const chose =
-    hint !== undefined && connectionAt(run, hint) ? hint : undefined;
+  // A removal in this very turn can leave a new request to route.
+  const chose = hinted && !run.connections.includes(hinted) ? undefined : hint;
   // Demo mode runs its scripted examples and nothing else: a message is
   // one only when it has an example's own words, and its Company is the
   // example's; nothing else of the message is read. Any other message,
@@ -311,12 +325,20 @@ export async function chooseCompany(
   const chosen = chose === undefined ? undefined : keyOf({ url: chose });
   const examples =
     provider === "demo"
-      ? demoExamplesFor(asked, catalogKeys(catalog)).filter(
-          (e) =>
+      ? demoExamplesFor(asked, catalogKeys(catalog)).filter((e) => {
+          if (resumed) {
+            const keys = e.with ? [e.with, e.company] : [e.company];
+            return (
+              resumed.length === keys.length &&
+              resumed.every((c, index) => keyOf(c) === keys[index])
+            );
+          }
+          return (
             chose === undefined ||
             (chosen !== undefined &&
-              (e.company === chosen || e.with === chosen)),
-        )
+              (e.company === chosen || e.with === chosen))
+          );
+        })
       : [];
   if (provider === "demo" && !examples.length) return demoGuided(turn);
   // The same words can be an example at several Companies ("my
@@ -404,7 +426,8 @@ export async function chooseCompany(
   // With one Company connected, its discovery and Session start now,
   // while the routing question is asked (`HeldTurn.prepare`): its answer
   // only decides whether to offer another, or to go elsewhere.
-  if (run.connections.length === 1) turn.prepare?.(run.connections[0]!);
+  if (run.connections.length === 1 && (chose === undefined || hinted))
+    turn.prepare?.(run.connections[0]!);
   // The routing question, asked now: the reading of the User's words runs
   // alongside it, and is waited for only where it decides something.
   const routing = turnConnection(run, asked, chose, {
@@ -472,7 +495,7 @@ export async function chooseCompany(
     };
     recordOwn(run, undefined, asked, words, words, typed !== null);
     boundHistory(run);
-    return own(words, [choice(run, { connect: originOf(company) }, catalog)]);
+    return own(words, [connectOfferChoice(run, company, catalog)]);
   }
   if (!run.connections.length) {
     const words = say(languageOf(run), "noCompanyToAsk", {
@@ -538,6 +561,14 @@ async function replyToTaskControl(
   const { conversation: run, asked, typed } = turn;
   await readingOf(turn);
   const words = taskControlReply(languageOf(run), route.taskControl);
+  if (route.taskControl === "resumed")
+    changeTask(run, "resumed", route.task.id);
+  else if (
+    route.taskControl === "cancelled" ||
+    route.taskControl === "completed" ||
+    route.taskControl === "suspended"
+  )
+    changeTask(run, route.taskControl);
   recordOwn(run, undefined, asked, words, false, typed !== null);
   if (route.taskControl === "resumed")
     appendHistory(
@@ -588,8 +619,7 @@ function performedFor(turn: HeldTurn, done: Performed): Reply | undefined {
   if (!done.rest) return ownAnswer(turn, done.say, done.choices);
   // After the line about the free model, when the turn has one.
   did.before = did.before ? `${did.before} ${done.say}` : done.say;
-  turn.asked = done.rest;
-  turn.typed = null;
+  replaceRequest(turn, done.rest, "already-shown");
   scope.connection = done.at;
   return undefined;
 }

@@ -19,26 +19,29 @@ import { connectCompany } from "./connecting";
 import { originOf, type CompanyRef } from "./connections";
 import type { ConnectionView, FormerView } from "./conversation-view";
 import { allowedLocalOrigins, serving } from "./deployment";
-import { overBudget } from "./limits";
+import { conversationNotFound, overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
 import { spokenText } from "./spoken";
 import { isLanguage, languageOf, type Language } from "./language";
-import { notSaved } from "./run-size";
+import { notSaved, RunNotSaved } from "./run-size";
 import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
 import {
   ConversationLimit,
+  ConversationReadConflict,
   conversationLimit,
+  conversationReadConflict,
   createRun,
   discardRun,
   readConversation as storedConversation,
   releaseRun,
   saveRun,
 } from "./runs";
+import { isOperationState } from "./run-types";
 import type { Operation, Run } from "./runtime";
 import { summaryView } from "./session-memory";
-import type { ShownOperation } from "./shown-operation";
+import { shownOperationStatus, type ShownOperation } from "./shown-operation";
 import {
   standingInstructionsView,
   type InstructionView,
@@ -50,7 +53,14 @@ import { PapDiscoveryError } from "@poppy-lab/pap-core";
 export type { Answer, Choice, CompanyRef, PendingItem };
 
 /** What went wrong, in words a channel can show the User as they are. */
-export type ApiError = { status: number; code?: string; error: string };
+export type ApiError = {
+  status: number;
+  code?: string;
+  error: string;
+  operationState?: Operation["state"];
+  dispatchState?: "not_dispatched";
+  retryAfter?: string;
+};
 export type Result<T> = { ok: true; value: T } | ({ ok: false } & ApiError);
 
 /** One of the conversation's Companies, and where the User stands there. */
@@ -88,6 +98,10 @@ export type Proposal = {
   labels?: Record<string, string>;
   state: Operation["state"];
   expiresAt: string;
+  /** Stored operation change time, in milliseconds; not an execution time. */
+  changedAt?: number;
+  /** Evidence not available for action (for example, from a removed connection). */
+  informational?: true;
   /** How it ended, in the Company's words or the agent's. */
   result?: string;
   /**
@@ -340,6 +354,7 @@ const proposalOf = (
   company: CompanyRef,
   op: ShownOperation,
   language: Language = "en",
+  informational?: true,
 ): Proposal => ({
   id: op.operation_id,
   company,
@@ -349,11 +364,17 @@ const proposalOf = (
   ...(op.labels ? { labels: op.labels } : {}),
   state: op.state,
   expiresAt: op.expires_at,
+  ...(op.changed !== undefined ? { changedAt: op.changed } : {}),
+  ...(informational ? { informational } : {}),
   ...(op.result?.summary ? { result: op.result.summary } : {}),
   ...(op.approvedBy ? { approvedBy: op.approvedBy } : {}),
   ...(op.declinedBy ? { declinedBy: op.declinedBy } : {}),
   ...(op.userSaid ? { userSaid: op.userSaid } : {}),
-  spoken: spokenProposal(op, company.name, language),
+  spoken: informational
+    ? language === "es"
+      ? `Estado de una operación en ${company.name}.`
+      : `Status of an operation at ${company.name}.`
+    : spokenProposal(op, company.name, language),
 });
 /**
  * A sign-in waiting for its callback there, and only that. The page's
@@ -403,7 +424,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
       ),
       ...view.former.flatMap((f) =>
         f.operations.map((op) =>
-          proposalOf({ origin: f.origin, name: f.name }, op, language),
+          proposalOf({ origin: f.origin, name: f.name }, op, language, true),
         ),
       ),
     ],
@@ -412,10 +433,23 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
 }
 
 const failure = (reply: Reply): { ok: false } & ApiError => {
-  const body = (reply.body ?? {}) as { code?: unknown; error?: unknown };
+  const body = (reply.body ?? {}) as {
+    code?: unknown;
+    error?: unknown;
+    operationState?: unknown;
+    dispatchState?: unknown;
+  };
+  const retryAfter = reply.headers["Retry-After"];
   return {
     ok: false,
     status: reply.status,
+    ...(body.dispatchState === "not_dispatched"
+      ? { dispatchState: body.dispatchState }
+      : {}),
+    ...(isOperationState(body.operationState)
+      ? { operationState: body.operationState }
+      : {}),
+    ...(retryAfter ? { retryAfter } : {}),
     ...(typeof body.code === "string" ? { code: body.code } : {}),
     error:
       typeof body.error === "string"
@@ -428,11 +462,7 @@ const refused = (
   code: string,
   error: string,
 ): { ok: false } & ApiError => ({ ok: false, status, code, error });
-const NOT_FOUND = refused(
-  404,
-  "conversation_not_found",
-  "There is no such conversation for this user. Start a new one.",
-);
+const NOT_FOUND = { ok: false, ...conversationNotFound } as const;
 
 // ---- Conversations ---------------------------------------------------------
 
@@ -489,8 +519,15 @@ export async function startConversation(
   try {
     held = await createRun(user);
   } catch (error) {
-    if (!(error instanceof ConversationLimit)) throw error;
-    const { status, code, error: words } = conversationLimit;
+    if (!(error instanceof ConversationLimit || error instanceof RunNotSaved))
+      throw error;
+    const {
+      status,
+      code,
+      error: words,
+    } = error instanceof ConversationLimit
+      ? conversationLimit
+      : notSaved(error);
     return refused(status, code, words);
   }
   if (input.company !== undefined) {
@@ -528,15 +565,21 @@ export async function startConversation(
   return getConversation(caller, held.id);
 }
 
-/** Whether `id` names a conversation of this user that is still running. */
-async function running(
+/** Read the targeted conversation without mistaking contention for absence. */
+async function findConversation(
   caller: Caller,
   id: string,
-): Promise<({ ok: false } & ApiError) | undefined> {
+): Promise<Result<{ user: string; run: Run }>> {
   const user = caller.user();
-  const run = user ? await storedConversation(user, id) : undefined;
-  if (!run) return NOT_FOUND;
-  return undefined;
+  if (!user) return NOT_FOUND;
+  try {
+    const run = await storedConversation(user, id);
+    return run ? { ok: true, value: { user, run } } : NOT_FOUND;
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { ok: false, ...conversationReadConflict };
+    throw error;
+  }
 }
 
 /** A turn of the chat, in the plainer terms: what it added, and the state. */
@@ -546,19 +589,20 @@ async function turn(
   body: Record<string, unknown>,
   options: TurnOptions = {},
 ): Promise<Result<TurnResult>> {
-  const gone = await running(caller, id);
-  if (gone) return gone;
+  const found = await findConversation(caller, id);
+  if (!found.ok) return found;
   const done = await chatTurn(
     {
       read: async () => ({ ...body, companies: true }),
       conversation: id,
+      requireConversation: true,
       stream: options.stream,
       voice: options.voice,
     },
     caller,
   );
   if (done.status !== 200) return failure(done);
-  const state = await getConversation(caller, done.conversation ?? id);
+  const state = await getConversation(caller, id);
   if (!state.ok) return state;
   const doneBody = done.body && typeof done.body === "object" ? done.body : {};
   const replaced = "history" in doneBody;
@@ -682,7 +726,13 @@ export async function listPending(
       "The agent is disabled on this deployment.",
     );
   const user = caller.user();
-  return { ok: true, value: { items: user ? await pendingFor(user) : [] } };
+  try {
+    return { ok: true, value: { items: user ? await pendingFor(user) : [] } };
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return { ok: false, ...conversationReadConflict };
+    throw error;
+  }
 }
 
 // ---- Proposals and sign-in -------------------------------------------------
@@ -692,10 +742,10 @@ async function act(
   id: string,
   body: Record<string, unknown>,
 ): Promise<Result<Record<string, unknown>>> {
-  const gone = await running(caller, id);
-  if (gone) return gone;
+  const found = await findConversation(caller, id);
+  if (!found.ok) return found;
   const done = await accountAction(
-    { read: async () => body, conversation: id, shown: null },
+    { read: async () => body, conversation: id, requireConversation: true },
     caller,
   );
   if (done.status !== 200) return failure(done);
@@ -732,7 +782,13 @@ export async function decideProposal(
     /** With `settle` only: whether the User found the change done. */
     outcome?: "done" | "not_done" | undefined;
   },
-): Promise<Result<{ proposal: Proposal; state: ConversationState }>> {
+): Promise<
+  Result<{
+    proposal: Proposal;
+    state: ConversationState;
+    code?: "agent_approval_declined";
+  }>
+> {
   if (!DECISIONS.includes(input.decision))
     return refused(
       400,
@@ -759,22 +815,43 @@ export async function decideProposal(
   if (!done.ok) return done;
   const read = await readState(caller, id);
   if (!read.ok) return read;
-  const { state, language } = read.value;
+  const { state } = read.value;
   const op = done.value.operation as ShownOperation;
-  // The Company the decision named: an operation ID is only that
-  // Company's own, and another one can use the same.
   const origin = originOf({ url: input.company });
+  const proposal = state.proposals.find(
+    (p) =>
+      p.company.origin === origin &&
+      p.id === op.operation_id &&
+      p.revision === op.revision &&
+      !p.informational,
+  );
+  // Another request may have revoked disclosure after the decision saved.
+  // The completed handler's old card is not authority to disclose it.
+  if (proposal)
+    return {
+      ok: true,
+      value: {
+        proposal,
+        state,
+        ...(done.value.code === "agent_approval_declined" &&
+        proposal.state === "proposed"
+          ? { code: "agent_approval_declined" }
+          : {}),
+      },
+    };
+  // A privacy reset or retention may take back the card after the decision
+  // was saved. Acknowledge only its status, with no receipt-bearing words.
   const company = [...state.companies, ...state.removed].find(
     (c) => c.origin === origin,
-  ) ?? { origin, name: origin };
+  );
   return {
     ok: true,
     value: {
-      // Said as the conversation's proposals are, in its language.
       proposal: proposalOf(
-        { origin: company.origin, name: company.name },
-        op,
-        language,
+        { origin, name: company?.name ?? origin },
+        shownOperationStatus(op),
+        read.value.language,
+        true,
       ),
       state,
     },
@@ -820,9 +897,9 @@ export async function getStandingInstructions(
       "disabled",
       "The agent is disabled on this deployment.",
     );
-  const user = caller.user();
-  const run = user ? await storedConversation(user, id) : undefined;
-  if (!run) return NOT_FOUND;
+  const found = await findConversation(caller, id);
+  if (!found.ok) return found;
+  const { user, run } = found.value;
   return {
     ok: true,
     value: { instructions: await standingInstructionsView(user, run) },

@@ -122,7 +122,18 @@ vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
 
 vi.mock("@poppy-lab/pap-agent/runtime", async () => ({
   allowedLocalOrigins: () => ["http://juniper.localhost:4100"],
-  sendApproval: state.request,
+  // The checkpoint, not the mock transport, now creates the reference.
+  approvalFor: (
+    await vi.importActual<typeof Runtime>("@poppy-lab/pap-agent/runtime")
+  ).approvalFor,
+  sendApproval: async (
+    ...[connection, op, approver, input]: Parameters<
+      typeof Runtime.sendApproval
+    >
+  ) => ({
+    operation_id: op.operation_id,
+    ...(await state.request(connection, op, approver, input)),
+  }),
   recordOperation: (
     await vi.importActual<typeof OperationStore>(
       "@poppy-lab/pap-agent/operation-store",
@@ -227,31 +238,49 @@ function request(body: unknown, origin = "http://localhost:3000") {
     body: JSON.stringify(body),
   });
 }
-/**
- * The next approval is sent and then fails with `error`. As sendApproval
- * does before it sends, the approval stays with the operation.
- */
+let sentReference: string | undefined;
+/** Capture the first actual reference before the simulated failure. */
 function sendThenFail(error: () => unknown) {
   state.request.mockImplementationOnce(
-    async (_run: unknown, op: Record<string, unknown>, approver = "user") => {
-      op.approval ??= { approver, approved_at: 1791487260, reference: "a1" };
+    async (_run: unknown, op: Runtime.Operation) => {
+      sentReference ??= op.approval?.reference;
       throw error();
     },
   );
 }
+function firstReference() {
+  expect(sentReference).toMatch(/^apr_/);
+  return sentReference;
+}
 const lost = () => new Error("socket hang up");
 beforeEach(async () => {
+  sentReference = undefined;
   vi.stubEnv("NODE_ENV", "development");
   Object.assign(state.run, { protocol: "1.0", busy: false });
+  // seedRun reuses this fixture. Do not carry a task or a decision about
+  // the same fixture revision into an unrelated conversation.
+  delete (state.run as { taskMemory?: unknown }).taskMemory;
+  delete (state.connection as { closedRevisions?: string[] }).closedRevisions;
+  delete (state.connection as { operationEvidence?: unknown })
+    .operationEvidence;
   (state.connection as { companyAccount?: string }).companyAccount = ELENA;
   visitor = await seedRun(
     "v".repeat(43),
     "run_fixture_0001",
     state.run as never,
   );
+  // The same account and action IDs are minted anew by every test. Reset
+  // both the shared guard and the sibling conversation used for races.
+  await storage().remove(
+    visitor,
+    "operation-authority:http://juniper.localhost:4100",
+  );
+  await storage().remove(visitor, "run:run_fixture_0002");
   await stand(null);
   state.connection.operations.op_test = {
     operation_id: "op_test",
+    account: ELENA,
+    accountWords: "tracked",
     revision: "r1",
     state: "proposed",
     summary: "Move fictional delivery",
@@ -622,13 +651,14 @@ describe("Human-controlled account boundary", () => {
         state: "declined",
         changed: time,
       });
-      // An approval the Company performs.
+      // A new revision: declining r1 closed it permanently.
+      op().revision = "r2";
       op().state = "proposed";
       op().request = { url: "http://juniper.localhost:4100/x", body: {} };
       time = at(3000);
       state.request.mockResolvedValueOnce({ summary: "Done" });
       const approved = await POST(
-        request({ action: "approve", id: "op_test", revision: "r1" }),
+        request({ action: "approve", id: "op_test", revision: "r2" }),
       );
       expect((await approved.json()).operation).toMatchObject({
         state: "succeeded",
@@ -872,7 +902,7 @@ describe("Human-controlled account boundary", () => {
       },
     );
 
-    it("drops it when the User declines, or the terms expire", async () => {
+    it("drops it when the User declines", async () => {
       refuse();
       await act("approve");
       await act("decline");
@@ -881,8 +911,9 @@ describe("Human-controlled account boundary", () => {
         result: { summary: "Declined. No approval was sent to the Company." },
       });
       expect(stored()).not.toHaveProperty("notPerformed");
+    });
 
-      Object.assign(stored(), { state: "proposed", request: {} });
+    it("drops it when the terms expire", async () => {
       refuse();
       await act("approve");
       stored().expires_at = new Date(Date.now() - 1).toISOString();
@@ -1120,7 +1151,7 @@ describe("Human-controlled account boundary", () => {
       expect(state.request).toHaveBeenCalledTimes(2);
       expect(state.request.mock.calls[1]![1]).toMatchObject({
         revision: "r1",
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -1166,7 +1197,7 @@ describe("Human-controlled account boundary", () => {
       expect(again.status).toBe(200);
       expect((await again.json()).operation.state).toBe("succeeded");
       expect(state.request.mock.calls[1]![1]).toMatchObject({
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -1286,7 +1317,7 @@ describe("Human-controlled account boundary", () => {
     expect((await r.json()).code).toBe("outcome_unknown");
     expect(state.connection.operations.op_test).toMatchObject({
       state: "uncertain",
-      approval: { approver: "user", reference: "a1" },
+      approval: { approver: "user", reference: firstReference() },
     });
     expect((await act("approve")).status).toBe(409);
   });
@@ -1349,7 +1380,7 @@ describe("Human-controlled account boundary", () => {
       });
       expect(state.request.mock.calls[2]![1]).toMatchObject({
         revision: "r1",
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -1375,7 +1406,7 @@ describe("Human-controlled account boundary", () => {
         revision: "r1",
         state: "uncertain",
         terms: { to: "Saturday" },
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
       // No revision of it can be approved, by the User or by a rule.
       for (const revision of ["r1", "r2"])
@@ -1400,7 +1431,7 @@ describe("Human-controlled account boundary", () => {
       expect((await retried.json()).operation.state).toBe("succeeded");
       expect(state.request.mock.calls[1]![1]).toMatchObject({
         revision: "r1",
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -2080,17 +2111,28 @@ describe("An operation whose conversation refuses the approval (§8.10, §8.12)"
     },
   );
 
-  it("knows a retry the closed conversation refuses was never taken", async () => {
+  it("does not infer nonperformance from a closed thread after losing an approval reply", async () => {
     sendThenFail(lost);
     expect((await act("approve")).status).toBe(502);
     expect(state.connection.operations.op_test.state).toBe("uncertain");
-    // §8.3: had the Company accepted the message, it would answer it again.
+    // The gateway's bounded request history can lose the original ID.
+    const original = structuredClone(state.connection.operations.op_test);
     state.request.mockRejectedValueOnce(
       new ProtocolError(409, "conversation_closed"),
     );
     const r = await act("retry");
-    expect(r.status).toBe(409);
-    expect((await r.json()).operation).toMatchObject({ state: "expired" });
+    expect(r.status).toBe(502);
+    expect(await r.json()).toMatchObject({
+      code: "outcome_unknown",
+      operationState: "uncertain",
+    });
+    expect(state.connection.operations.op_test).toMatchObject({
+      state: "uncertain",
+      approval: original.approval,
+      request: original.request,
+    });
+    expect((await act("decline")).status).toBe(409);
+    expect(state.request).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the outcome unknown when a retry finds the conversation gone", async () => {
@@ -2120,7 +2162,7 @@ describe("An operation whose conversation refuses the approval (§8.10, §8.12)"
       state.request.mockResolvedValueOnce({ summary: "Refunded." });
       expect((await act("retry")).status).toBe(200);
       expect(state.request.mock.calls[1]![1]).toMatchObject({
-        approval: { approver: "user", reference: "a1" },
+        approval: { approver: "user", reference: firstReference() },
       });
     },
   );
@@ -2443,9 +2485,11 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
   const juniper = "http://juniper.localhost:4100";
   /** The hour's agent approvals at Juniper, as the server keeps them. */
   const approvals = () => recentAgentApprovals(visitor, juniper);
-  const propose = (cents = 1200) => {
-    connection.operations.op_rule = {
-      operation_id: "op_rule",
+  const propose = (cents = 1200, id = "op_rule") => {
+    connection.operations[id] = {
+      operation_id: id,
+      account: ELENA,
+      accountWords: "tracked",
       revision: "r1",
       state: "proposed",
       summary: "Place the basket order.",
@@ -2461,11 +2505,11 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     await storage().remove(visitor, `agent-approvals:${juniper}`);
     propose();
   });
-  const approve = (instruction?: unknown, revision = "r1") =>
+  const approve = (instruction?: unknown, revision = "r1", id = "op_rule") =>
     POST(
       request({
         action: "approve",
-        id: "op_rule",
+        id,
         revision,
         ...(instruction ? { instruction } : {}),
       }),
@@ -2701,17 +2745,17 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     sendThenFail(() => new ProtocolError(409, "out_of_stock"));
     expect((await approve(rule)).status).toBe(409);
     expect(await approvals()).toHaveLength(4);
-    // Declined: given back too.
-    propose();
+    // A different order is declined: its place is given back too.
+    propose(1200, "op_declined");
     state.request.mockRejectedValueOnce(
       new ProtocolError(403, "approval_declined"),
     );
-    expect((await approve(rule)).status).toBe(200);
+    expect((await approve(rule, "r1", "op_declined")).status).toBe(200);
     expect(await approvals()).toHaveLength(4);
     // An unknown outcome keeps it: it may have been performed.
-    propose();
+    propose(1200, "op_unknown");
     sendThenFail(lost);
-    expect((await approve(rule)).status).toBe(502);
+    expect((await approve(rule, "r1", "op_unknown")).status).toBe(502);
     expect(await approvals()).toHaveLength(5);
   });
 
@@ -2739,9 +2783,10 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
     });
     // The retry is the same approval: not zero cents, and not a second one.
     expect(await approvals()).toMatchObject([{ cents: 2000 }]);
-    for (const status of [200, 200, 409]) {
-      propose(2000);
-      expect((await approve(rule)).status).toBe(status);
+    for (const [index, status] of [200, 200, 409].entries()) {
+      const id = `op_order_${index}`;
+      propose(2000, id);
+      expect((await approve(rule, "r1", id)).status).toBe(status);
     }
     expect(state.request).toHaveBeenCalledTimes(4);
   });
@@ -3100,10 +3145,11 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       expect(await traced(rule)).toEqual([
         "Standing instruction not applied · the terms include a refund, which it never approves; waiting for you",
       ]);
-      propose();
-      await note(lower);
+      const id = "op_without_refund";
+      propose(1200, id);
+      await note(lower, { id });
       // The User lowered the limit: the reason is another, and is kept too.
-      await note({ maxCents: 500, currency: "USD" });
+      await note({ maxCents: 500, currency: "USD" }, { id });
       expect(kept().slice(-2)).toEqual([
         over,
         "Standing instruction not applied · the total, $12.00, is over your limit of $5.00; waiting for you",
@@ -3136,8 +3182,10 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       propose();
       connection.operations.op_rule!.state = "declined";
       expect(await traced(lower)).toEqual([]);
-      // Not a rule, or not these terms.
-      propose();
+      expect(kept()).toEqual([]);
+    });
+
+    it("rejects invalid instructions and stale terms without logging a decision", async () => {
       expect((await note({ maxCents: -5, currency: "USD" })).status).toBe(400);
       expect(
         (
@@ -3186,7 +3234,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       "a closed conversation",
       () => new ProtocolError(409, "conversation_closed"),
       "expired",
-      "expired",
+      "uncertain",
     ],
     [
       "a conversation the Company no longer has",
@@ -3251,6 +3299,13 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
           const unknown = op.state === "uncertain";
           // What Retry would resend is the approval that was sent, or nothing.
           if (unknown) expect(op.approval).toMatchObject({ approver: by });
+          if (unknown && name === "access it no longer accepts") {
+            // A retry cannot leave the device until access has been restored.
+            expect((await retry()).status).toBe(401);
+            expect(approvers()).toEqual(Array(sends).fill(by));
+            // Simulate a verified return to the same account.
+            state.connection.accountUnavailable = false;
+          }
           state.request.mockResolvedValue({ summary: "Paid." });
           // A known outcome has nothing to retry: `outcome_known`.
           expect((await retry(op.revision as string)).status).toBe(
@@ -3261,7 +3316,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
           );
           if (unknown)
             expect(state.request.mock.calls[sends]![1]).toMatchObject({
-              approval: { approver: by, reference: "a1" },
+              approval: { approver: by, reference: firstReference() },
             });
         },
       );

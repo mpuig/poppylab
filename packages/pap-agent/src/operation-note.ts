@@ -75,7 +75,7 @@ export function stateOf(op: Operation, now: number): string {
     case "superseded":
       return "replaced by newer terms";
     case "uncertain":
-      return "the user's approval was sent and its outcome is unknown: the change may or may not have been made";
+      return "the approval may have reached the Company; whether the change was made is unknown";
   }
 }
 

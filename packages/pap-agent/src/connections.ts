@@ -224,6 +224,7 @@ export const newConnection = (
 ): Connection => ({
   url,
   user: "",
+  incarnation: crypto.randomUUID(),
   ...(run.visitor ? { visitor: run.visitor } : {}),
   ...(run.epoch ? { epoch: run.epoch } : {}),
 });
@@ -255,17 +256,18 @@ export function addConnection(run: Run, url: string): Connection {
   return connection;
 }
 
-/** A conversation remembers at most this many Companies that left it. */
-const MAX_FORMER = 8;
+const FORMER_NOTE_LIMIT = 8;
 
 /**
  * Notes that a Company left the conversation: its name, and any approval
- * left with an unknown outcome. Over the bound, the oldest note that holds
- * no such approval goes first.
+ * left with an unknown outcome. Prune the oldest name-only notes until
+ * there are at most eight records or only approval evidence remains.
+ * An approval may arrive after its name note is gone, so only the global
+ * stored-run byte limit bounds that evidence (see `planOperationMerge`).
  */
 export function noteFormer(run: Run, left: FormerConnection) {
   const before = run.former?.find((f) => originOf(f) === originOf(left));
-  const operations = { ...before?.operations, ...left.operations };
+  const operations = { ...left.operations, ...before?.operations };
   const former = [
     ...(run.former ?? []).filter((f) => f !== before),
     {
@@ -274,9 +276,10 @@ export function noteFormer(run: Run, left: FormerConnection) {
       ...(Object.keys(operations).length ? { operations } : {}),
     },
   ];
-  while (former.length > MAX_FORMER) {
+  while (former.length > FORMER_NOTE_LIMIT) {
     const spare = former.findIndex((f) => !f.operations);
-    former.splice(Math.max(spare, 0), 1);
+    if (spare === -1) break;
+    former.splice(spare, 1);
   }
   run.former = former;
 }

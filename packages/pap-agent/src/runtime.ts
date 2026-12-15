@@ -25,7 +25,7 @@ import { espiConnect } from "./espi-runtime";
 import { fdxConnect, fdxShaped, under } from "./fdx-runtime";
 import { mcpConnect } from "./mcp-runtime";
 import { ucpConnect } from "./ucp-runtime";
-import { openApiConnect } from "./openapi-runtime";
+import { openApiConnect, type ProposalGate } from "./openapi-runtime";
 import type { Connection } from "./run-types";
 import {
   declaredExtensions,
@@ -124,6 +124,9 @@ export async function connect(
   /** Company messages the chat shows for this turn (conversations, §8). */
   shown: CompanyEntry[] = [],
   addressed?: Addressed,
+  /** Optional, turn-local identity of OpenAPI reads, not their authority. */
+  readContracts?: Map<string, string>,
+  gate?: ProposalGate,
 ): Promise<Record<string, ApiTool>> {
   const company = await outgoingDiscoverCompany(connection.url);
   connection.company = company;
@@ -159,6 +162,27 @@ export async function connect(
     }
   }
   api ??= company.document.apis?.find((item) => item.type === "mcp");
+  if (gate) {
+    const origin = new URL(connection.url).origin;
+    if (
+      !addressed ||
+      api?.type !== "openapi" ||
+      isSandbox(origin) ||
+      profile.issuer !== origin ||
+      new URL(api.url).origin !== origin
+    )
+      throw Error("Expected an account OpenAPI Company");
+    const tools = await openApiConnect(
+      connection,
+      api.url,
+      trace,
+      false,
+      spec,
+      undefined,
+      gate,
+    );
+    return onlyAsked(connection, tools, addressed, trace);
+  }
   const fdx = fdxEntry(connection);
   const espi = espiEntry(connection);
   const ucp = await ucpConnect(
@@ -216,8 +240,20 @@ export async function connect(
   const tools =
     api.type === "mcp"
       ? await mcpConnect(connection, api.url, trace)
-      : await openApiConnect(connection, api.url, trace, sandbox, spec);
-  return offered({ ...tools, ...domainSet, ...conversation, ...taskTools });
+      : await openApiConnect(
+          connection,
+          api.url,
+          trace,
+          sandbox,
+          spec,
+          readContracts,
+        );
+  const merged = { ...tools, ...domainSet, ...conversation, ...taskTools };
+  // An extension that shadows a name is not the same OpenAPI read.
+  if (readContracts)
+    for (const name of readContracts.keys())
+      if (merged[name] !== tools[name]) readContracts.delete(name);
+  return offered(merged);
 }
 
 /**

@@ -22,6 +22,7 @@ import {
 
 const origin = "https://juniper.example";
 const now = 1_800_000_000_000;
+const epoch = "epoch_1";
 const company = { document: { organization: { name: "Juniper Market" } } };
 const proposal = {
   operation_id: "op_1",
@@ -36,7 +37,7 @@ const proposal = {
 const running = () => ({
   protocol: "1.0",
   visitor: "v",
-  epoch: "epoch_1",
+  epoch,
   url: origin,
   user: "usr_elena",
   expires: now + 600000,
@@ -100,10 +101,11 @@ const OWN = [
 ] as const;
 
 let backend: Backend;
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ now });
   backend = memoryBackend();
   configureBackend(backend);
+  await backend.put("v", "demo", { epoch }, null);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -157,6 +159,7 @@ it("reads one that was started at an address that isn't one", async () => {
   const typed = {
     protocol: "1.0",
     visitor: "v",
+    epoch,
     url: "not an address",
     user: "",
     expires: now + 600000,

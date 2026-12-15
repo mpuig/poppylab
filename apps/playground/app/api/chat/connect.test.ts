@@ -700,7 +700,11 @@ describe("connect, as the reading finds it in the User's words", () => {
         /^I've connected Fernwick Power & Light\..* That looks like one for Harborline Bank\. Shall I connect it\?$/,
       );
       expect(turn.answer.choices).toEqual([
-        { label: "Harborline Bank", answer: { connect: bank } },
+        {
+          label: "Harborline Bank",
+          answer: { connect: bank },
+          connectOffer: { origin: bank, name: "Harborline Bank" },
+        },
       ]);
       expect(run.connections.map((c) => c.url)).toEqual([shop, power]);
     }
@@ -745,7 +749,11 @@ describe("connect, as the reading finds it in the User's words", () => {
       }),
     );
     expect(turn.answer.choices).toEqual([
-      { label: "Fernwick Power & Light", answer: { connect: power } },
+      {
+        label: "Fernwick Power & Light",
+        answer: { connect: power },
+        connectOffer: { origin: power, name: "Fernwick Power & Light" },
+      },
     ]);
     expect(run.connections.map((c) => c.url)).toEqual([shop]);
     expect(discoveredNew()).toEqual([]);
@@ -953,7 +961,7 @@ describe("remove, as the reading finds it: only ever asked about", () => {
       about: ["Juniper"],
     });
     expect(turn.answer.text).toBe(
-      "An approval sent to Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
+      "An approval for Juniper Market has an unknown outcome, so Juniper Market can't be removed yet: without Juniper Market, that approval could never be retried, and the same change could be asked for twice. Retry the same approval, which Juniper Market performs at most once, or check with Juniper Market and tell me whether the change was done.",
     );
     expect(turn.answer).not.toHaveProperty("connections");
     expect(carried()).toEqual([]);
@@ -2193,7 +2201,11 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
           }),
         );
         expect(turn.answer.choices).toEqual([
-          { label: "Fernwick Power & Light", answer: { connect: power } },
+          {
+            label: "Fernwick Power & Light",
+            answer: { connect: power },
+            connectOffer: { origin: power, name: "Fernwick Power & Light" },
+          },
         ]);
         expect(run.connections.map((c) => c.url)).toEqual([shop]);
         expect(discoveredNew()).toEqual([]);
@@ -2313,7 +2325,11 @@ describe("a Company the routing question offers", () => {
         line(language, "offerConnect", { name, goOn: true }),
       );
       expect(offer.answer.choices).toEqual([
-        { label: name, answer: { connect: origin } },
+        {
+          label: name,
+          answer: { connect: origin },
+          connectOffer: { origin, name },
+        },
       ]);
       expect(run.connections).toEqual([]);
       expect(discoveredNew()).toEqual([]);

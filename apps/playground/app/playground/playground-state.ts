@@ -47,6 +47,8 @@ export type ChatReply = ChatAnswer &
   Parameters<typeof afterTurn>[1] & {
     code?: string;
     error?: string;
+    operationState?: unknown;
+    dispatchState?: unknown;
     conversation?: boolean;
     connections?: unknown;
     former?: unknown;

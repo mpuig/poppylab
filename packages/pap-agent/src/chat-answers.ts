@@ -1,3 +1,4 @@
+import { dropWaitingRequest, invalidateLoginContinuation } from "./task-memory";
 /**
  * The agent asks, and the User can answer in words. Everything that waits
  * for the person (a proposal to approve, a sign-in, a request to go on
@@ -44,6 +45,7 @@ import {
   holdRequest,
   ownAnswer,
   readingOf,
+  replaceRequest,
   type HeldTurn,
 } from "./chat-turn";
 import { pointsAt } from "./company-names";
@@ -282,7 +284,7 @@ export async function answerQuestion(
       return openSignIn(turn, caller, pressed.signin, said);
     if ("signout" in pressed)
       return signOut(turn, caller, pressed.signout, said, held);
-    if ("resume" in pressed) return resume(turn, request, pressed.resume);
+    if ("resume" in pressed) return resume(turn, request, pressed.resume, open);
     if ("invitation" in pressed)
       return invitation(
         turn,
@@ -311,18 +313,14 @@ export async function answerQuestion(
     dropResume(run, open);
     return undefined;
   }
+  if (!request.example && invalidateLoginContinuation(run, written)) {
+    turn.correctedLogin = true;
+    if (open && ("resume" in open || "signin" in open)) return undefined;
+  }
   // Local task controls and follow-ups for a dropped topic aren't answers
   // to old questions, even when the reading mistakes them for one.
   const task = !request.example && localTaskRoute(run, written);
-  if (task) {
-    dropResume(run, open);
-    // A dropped request must not reappear after its outstanding sign-in.
-    if (task.taskControl === "cancelled" && open && "signin" in open) {
-      const connection = connectionAt(run, open.signin.company);
-      if (connection) delete connection.resume;
-    }
-    return undefined;
-  }
+  if (task) return undefined;
   // Other words typed while a question of Iris's is open are its answer
   // first, as the reading finds it: it is waited for here.
   const asked = openQuestion(run, open);
@@ -548,8 +546,7 @@ function askLater(
 ) {
   const entry = lastQuestion(turn.conversation);
   if (entry) turn.askLater = { question, entry };
-  turn.asked = besides;
-  turn.typed = said;
+  replaceRequest(turn, besides, { show: said });
   return { answered: undefined };
 }
 
@@ -735,7 +732,7 @@ async function answerWith(
       return done(await openSignIn(turn, caller, open.signin, said));
     const connection = connectionAt(run, open.signin.company);
     const waited = connection?.resume?.asked;
-    if (connection) delete connection.resume;
+    if (connection) dropWaitingRequest(run, connection);
     const name = nameFor(run, originOf({ url: open.signin.company }));
     const words = { name, waited: waited ? quoted(waited) : undefined };
     return done(
@@ -761,10 +758,11 @@ async function answerWith(
     );
   }
   if ("resume" in open) {
-    if (means === "resume") return done(resume(turn, request, open.resume));
+    if (means === "resume")
+      return done(resume(turn, request, open.resume, open));
     const connection = connectionAt(run, open.resume);
     const waited = connection?.resume?.asked;
-    if (connection) delete connection.resume;
+    if (connection) dropWaitingRequest(run, connection);
     return done(
       says(
         turn,
@@ -783,8 +781,7 @@ async function answerWith(
     );
   if ("retry" in open) {
     // The request that failed, asked again.
-    turn.asked = open.retry.asked;
-    turn.typed = said;
+    replaceRequest(turn, open.retry.asked, { show: said });
     const at = open.retry.company;
     if (at && connectionAt(run, at) && !pairExample(turn.asked))
       request.body.company = at;
@@ -869,8 +866,7 @@ function unasked(
   if (means !== "approve") return undefined;
   if (besides) {
     turn.reask = [proposal];
-    turn.asked = besides;
-    turn.typed = said;
+    replaceRequest(turn, besides, { show: said });
     return { answered: undefined };
   }
   const question = approvalAgain(turn, [proposal], said);
@@ -907,8 +903,7 @@ function goOnWith(
   rest: string,
   said: string,
 ) {
-  turn.asked = held ? `${held}\n${rest}` : rest;
-  turn.typed = said;
+  replaceRequest(turn, held ? `${held}\n${rest}` : rest, { show: said });
 }
 
 /**

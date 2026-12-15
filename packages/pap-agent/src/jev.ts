@@ -12,6 +12,7 @@ import type {
   SemanticQuestion,
 } from "./semantic-classifier";
 import { SIGNALS } from "./system-one";
+import { observe } from "./observe";
 
 const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 const DEFAULT_JEV_MODEL = "jev-latest";
@@ -252,11 +253,35 @@ export async function jevRouteCompany(
   };
 
   const provider = classifier ?? jevSemanticClassifier();
-  const answers = await classifyWithin(input.timeoutMs, (signal) =>
-    provider.classify({ state, questions, signal }),
+  const started = performance.now();
+  let deadline: AbortSignal | undefined;
+  const answers = await classifyWithin(input.timeoutMs, (signal) => {
+    deadline = signal;
+    return provider.classify({ state, questions, signal });
+  });
+  if (!answers) {
+    observe(
+      deadline?.aborted ? "system_one.timeout" : "system_one.unavailable",
+      started,
+    );
+    return undefined;
+  }
+  const result = chooseCompany(input, answers);
+  observe(
+    !result
+      ? "system_one.defer"
+      : result.chosen === "none"
+        ? "system_one.none"
+        : "system_one.company",
+    started,
   );
-  if (!answers) return undefined;
+  return result;
+}
 
+function chooseCompany(
+  input: Parameters<typeof jevRouteCompany>[0],
+  answers: NonNullable<Awaited<ReturnType<SemanticClassifier["classify"]>>>,
+): JevRoutingResult | undefined {
   const score = (name: string) => {
     const answer = answers[name];
     return answer?.type === "score" && probability(answer.score)

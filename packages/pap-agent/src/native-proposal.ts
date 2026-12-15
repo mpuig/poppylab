@@ -1,0 +1,208 @@
+/** Local, one request for terms. Never expose approval, retry, login or a
+ * generic Company executor. The caller renders only core-owned state. */
+import { forgetNeed } from "./account-needs";
+import { notAddressed } from "./addressed";
+import { freshProposals } from "./chat-decisions";
+import { turnAddressed, turnInstructions, type HeldTurn } from "./chat-turn";
+import { accountsIn } from "./history-provenance";
+import { languageOf } from "./language";
+import { say } from "./lines";
+import { answerConversation } from "./model-conversation";
+import {
+  currentSelection,
+  rememberRevision,
+  type NativeSelection,
+  type Preparation,
+} from "./native-workspace";
+import { noteOperationAccounts } from "./operation-store";
+import { connect, type Connection } from "./runtime";
+import { beginRoutedTask } from "./task-memory";
+
+/** Defer discovery and the single unsigned POST until the model has finished.
+ * No first-call-wins race: multiple draft calls invalidate the entire draft. */
+export function proposalDraft(
+  turn: HeldTurn,
+  at: Connection,
+  selection: NativeSelection,
+  request: Preparation,
+  check: () => void,
+  consulted: () => boolean,
+) {
+  const revision = request.revision;
+  const schema = revision?.schema ?? request.optionalSchema;
+  if (!schema) throw Error("Missing proposal schema");
+  const ref = revision?.ref;
+  const url = ref && at.operations?.[ref.proposal]?.request?.url;
+  if (ref && !url) throw Error("Missing original request");
+  let calls = 0,
+    closed = false;
+  let draft: Record<string, unknown> | undefined;
+  const tool = {
+    schema: structuredClone(schema),
+    description: !revision
+      ? `Stage ${request.operation} only for an explicit, complete request for a new proposal at the selected Company. Never for a question, a hypothetical or a lookup. No approval or execution.`
+      : `Stage a complete replacement for ${request.operation} only if the user explicitly requests changing this pending proposal. Inspect operation_terms first. Not for hypothetical questions, cancellation, approval or unclear requests. Never executes or approves.`,
+    execute: async (input?: Record<string, unknown>) => {
+      if (closed) throw Error("Review ended");
+      check();
+      calls++;
+      if (calls === 1 && consulted()) draft = structuredClone(input);
+      return { staged: calls === 1 && !!draft, sent: false };
+    },
+  };
+  return {
+    tool,
+    close: () => {
+      closed = true;
+    },
+    submit: async (conflict: boolean) => {
+      if (!calls) return false;
+      if (!closed || calls !== 1 || !draft || conflict)
+        throw Error("Expected one isolated proposal draft");
+      check();
+      const { scope, conversation: run } = turn;
+      scope.stage = "pap";
+      scope.proposals = new Set(Object.values(at.operations ?? {}));
+      let sent = false;
+      const available = await connect(
+        at,
+        scope.trace,
+        [],
+        turnAddressed(turn, [at]),
+        undefined,
+        {
+          operation: request.operation,
+          contract: request.contract,
+          ...(ref && url ? { replacement: { ...ref, url, check } } : {}),
+          beforeSend() {
+            check();
+            if (sent) throw Error("Already sent");
+            sent = true;
+          },
+        },
+      );
+      run.calls++;
+      check();
+      const live = available[request.operation];
+      if (!live || JSON.stringify(live.schema) !== JSON.stringify(schema))
+        throw Error("Unexpected proposal schema");
+      try {
+        await live.execute(draft);
+      } finally {
+        noteOperationAccounts(
+          at,
+          scope.proposals,
+          accountsIn(run, at, scope.context),
+        );
+      }
+      const [op] = freshProposals(run, scope.before!);
+      if (!op) throw Error("No new proposal returned");
+      rememberRevision(
+        selection,
+        request,
+        {
+          company: selection.company,
+          proposal: op.operation_id,
+          revision: op.revision,
+        },
+        schema,
+      );
+      return true;
+    },
+  };
+}
+
+export async function prepareTerms(
+  turn: HeldTurn,
+  at: Connection,
+  selection: NativeSelection,
+  request: Preparation,
+  window?: "extended",
+) {
+  const { conversation: run, scope, id } = turn;
+  if (!id || !scope.before || request.message !== turn.asked)
+    throw Error("Invalid preparation");
+  scope.connection = at;
+  scope.fallback = true;
+  scope.knewLost = !!at.accountUnavailable;
+  scope.proposals = new Set(Object.values(at.operations ?? {}));
+  forgetNeed(at);
+  const addressed = turnAddressed(turn, [at]);
+  const current = () =>
+    request.current() &&
+    currentSelection(selection, { id, run }) &&
+    !notAddressed(at, addressed);
+  let closed = false;
+  let sent = false;
+  const beforeSend = () => {
+    if (closed || sent || !current())
+      throw Error("Preparation no longer available");
+    sent = true;
+  };
+  if (!current()) throw Error("Not addressed to this selection");
+  scope.stage = "pap";
+  const tools = await connect(at, scope.trace, [], addressed, undefined, {
+    operation: request.operation,
+    contract: request.contract,
+    beforeSend,
+  });
+  run.calls++;
+  const tool = tools[request.operation];
+  if (!tool || !current()) throw Error("Preparation unavailable");
+  beginRoutedTask(run, turn.asked, [selection.company], { selection });
+  let pending: Promise<unknown> | undefined;
+  let settling = false;
+  const execute = async (input?: Record<string, unknown>) => {
+    if (settling || pending || !current()) return { sent: false };
+    pending = Promise.resolve().then(() => tool.execute(input));
+    // The SDK may turn thrown errors into model output. Settle locally.
+    return pending.catch(() => ({ error: "preparation_failed" }));
+  };
+  const nothing = () => say(languageOf(run), "noTerms");
+  await answerConversation(turn, {
+    window,
+    steps: 1,
+    prepare: () => ({
+      instructions: turnInstructions(
+        turn,
+        "Only prepare terms for the explicit request if all details are clear. Otherwise do not call the tool. Nothing can be approved or executed here.",
+      ),
+      tools: {
+        prepare_terms: {
+          ...tool,
+          description: `${request.operation}: ${tool.description}`,
+          execute,
+        },
+      },
+    }),
+    unanswered: nothing,
+    finish: async () => {
+      settling = true;
+      try {
+        await pending;
+      } finally {
+        closed = true;
+        noteOperationAccounts(
+          at,
+          scope.proposals!,
+          accountsIn(run, at, scope.context),
+        );
+      }
+    },
+  });
+  // Never accept a model's assertion that something happened, or reuse the
+  // draft as the authoritative description of the Company's terms.
+  const [op] = freshProposals(run, scope.before);
+  if (!op) return nothing();
+  rememberRevision(
+    selection,
+    request,
+    {
+      company: selection.company,
+      proposal: op.operation_id,
+      revision: op.revision,
+    },
+    tool.schema,
+  );
+  return say(languageOf(run), "termsReady");
+}

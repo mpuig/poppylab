@@ -1,3 +1,4 @@
+import type { ApprovalDispatch } from "./account-request";
 import { accountUnavailableNotice } from "./account-recovery";
 import type { Addressed } from "./addressed";
 import type { ProposalRef } from "./approval-question";
@@ -11,13 +12,14 @@ import { companiesView } from "./conversation-view";
 import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
-import { languageOf, type Language } from "./language";
+import { languageNote, languageOf, type Language } from "./language";
 import { asksNothing, readLanguage, type Reading } from "./message-reading";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { shownOperations } from "./shown-operation";
 import { spokenText } from "./spoken";
+import { rememberedTasks } from "./task-memory";
 import { readContinuingTopic } from "./task-routing-context";
 import {
   offerChoices,
@@ -118,6 +120,8 @@ export const VOICE_STYLE_NOTE = [
 export type HeldTurn = {
   scope: TurnScope;
   conversation: Run;
+  approval?: ApprovalDispatch;
+  noDecisions?: boolean;
   /** The conversation's ID, once the turn holds it. */
   id?: string;
   catalog: readonly CatalogCompany[];
@@ -183,13 +187,17 @@ export type HeldTurn = {
    * nothing more (`null`), when the request is the rest of a message the
    * page already shows.
    */
-  asked: string;
-  typed: string | null | undefined;
+  readonly asked: string;
+  readonly typed: string | null | undefined;
   /**
    * The other Companies the turn's task needs, before `connection`, in
    * the order it uses them.
    */
   also: Connection[];
+  /** The exact ordered participants of an accepted login continuation. */
+  resumeCompanies?: readonly string[];
+  /** Typed words replaced a login continuation rather than answering it. */
+  correctedLogin?: true;
   /**
    * Iris asked whether to connect this Company, one of the catalog's, and go
    * on with the request that waited (`Asking`'s `connect`): the User said
@@ -257,6 +265,35 @@ export type HeldTurn = {
   withdraw?: Array<{ connection: Connection; op: Operation; revision: string }>;
 };
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+/** Presentation instructions are the same for each conversation mode. */
+export function turnInstructions(
+  turn: Pick<HeldTurn, "voice" | "reading">,
+  ...notes: (string | undefined)[]
+) {
+  return [
+    ...notes,
+    turn.voice ? VOICE_STYLE_NOTE : undefined,
+    languageNote(turn.reading?.language),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Switch the effective request and its transcript provenance together.
+ * Only the original input can have `typed === undefined`: reusing the
+ * reading of a choice for the request it unlocks would change task identity.
+ * Keep the turn object live for tools prepared before the choice settled. */
+export function replaceRequest(
+  turn: Mutable<Pick<HeldTurn, "asked" | "typed">>,
+  asked: string,
+  transcript: { show: string } | "already-shown",
+) {
+  turn.asked = asked;
+  turn.typed = transcript === "already-shown" ? null : transcript.show;
+}
+
 /**
  * Keeps a request waiting for the User to say which Company it is for
  * (`Run.waiting`), and whether it is their own typed words (`typed`):
@@ -285,9 +322,10 @@ export function dropRequest(run: Pick<Run, "waiting" | "waitingTyped">) {
  * reading found it: an answer to a question, a command, or a request.
  */
 export function messageKind(
-  turn: Pick<HeldTurn, "written" | "reading">,
+  turn: Pick<HeldTurn, "written" | "reading" | "correctedLogin">,
 ): ReadKind {
   if (turn.written === undefined) return "answer";
+  if (turn.correctedLogin) return "request";
   const reading = turn.reading;
   if (reading?.answer && "option" in reading.answer) return "answer";
   if (reading?.only_acknowledges) return "answer";
@@ -300,7 +338,10 @@ export function messageKind(
  * it, or a request of theirs that waited for it, or the rest of it.
  */
 export const askedKind = (
-  turn: Pick<HeldTurn, "written" | "reading" | "asked" | "message">,
+  turn: Pick<
+    HeldTurn,
+    "written" | "reading" | "asked" | "message" | "correctedLogin"
+  >,
 ): ReadKind => (turn.asked === turn.message ? messageKind(turn) : "request");
 
 /** Whether these words are the User's own, typed this turn. */
@@ -318,7 +359,10 @@ export const readingOf = (
 
 /** Record the typed request's routing evidence, never a reading of different words. */
 export function recordCompanyTurn(
-  turn: HeldTurn,
+  turn: Pick<
+    HeldTurn,
+    "written" | "asked" | "typed" | "conversation" | "reading"
+  >,
   connection: Connection,
   answer: string,
   shown: Omit<Shown, "continuingTopic"> = {},
@@ -326,7 +370,7 @@ export function recordCompanyTurn(
   const continuingTopic =
     turn.written === turn.asked && turn.typed === undefined
       ? readContinuingTopic(
-          turn.conversation,
+          rememberedTasks(turn.conversation).active,
           (shown.turn ?? [connection]).map(originOf),
           turn.asked,
           turn.reading,
@@ -397,7 +441,12 @@ export function companyTools<T extends { readOnly?: boolean | undefined }>(
   turn: Pick<HeldTurn, "reading">,
   tools: Record<string, T>,
 ): Record<string, T> {
-  if (!asksNothing(turn.reading)) return tools;
+  return asksNothing(turn.reading) ? readOnlyTools(tools) : tools;
+}
+
+export function readOnlyTools<T extends { readOnly?: boolean | undefined }>(
+  tools: Record<string, T>,
+) {
   return Object.fromEntries(
     Object.entries(tools).filter(([, tool]) => tool.readOnly === true),
   );
@@ -408,14 +457,14 @@ export function companyTools<T extends { readOnly?: boolean | undefined }>(
  * proposals, what its Session read (§9.1, §9.4; never for the model) and
  * its Direct Conversation. For a conversation with no Company, none.
  */
-export const turnState = (connection: Connection | undefined) => ({
+export const turnState = (connection: Connection | undefined, run: Run) => ({
   sessionId: connection?.sessionId,
   signedIn: !!connection?.accountToken && !connection.accountUnavailable,
   scopes: connection?.scopes,
   recovery: connection?.accountUnavailable
     ? accountUnavailableNotice
     : undefined,
-  operations: shownOperations(connection?.operations),
+  operations: shownOperations(connection, run),
   excludedTasks: connection ? shownTasks(connection) : [],
   skills: connection ? shownSkills(connection) : [],
   ...directState(connection ?? {}),
@@ -459,7 +508,7 @@ export function ownAnswer(
       // The conversation's language, for the page's own lines in it.
       language: languageOf(conversation),
       ...(choices.length ? { choices } : {}),
-      ...turnState(conversation.connections[0]),
+      ...turnState(conversation.connections[0], conversation),
       company: [],
       ...companiesNow(turn),
       ...extra,

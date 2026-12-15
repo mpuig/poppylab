@@ -348,6 +348,7 @@ describe("what only the User can do at a Company, as one need", () => {
         expect(goOn.text).toContain("añade una bolsa de naranjas");
         expect(goOn.choices[0]!.answer).toEqual({
           resume: row.company.origin,
+          resumeId: expect.any(String),
         });
       });
 

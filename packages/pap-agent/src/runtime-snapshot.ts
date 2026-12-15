@@ -25,6 +25,8 @@ export type FreeModelRuntimeConfig = {
  * binding, no storage on Workers, and `serving: false` outside development).
  */
 export type AgentRuntimeConfig = {
+  /** Optional request-local sink for closed, content-free metrics. */
+  observe?: import("./conversation-metrics").ConversationObserver | undefined;
   /** How the agent is named to the User, as in "Mira connected it". */
   agentName?: string | undefined;
   /** Whether this deployment is in public mode. */
@@ -64,6 +66,7 @@ export type AgentRuntimeConfig = {
 
 /** Frozen, resolved configuration snapshot held for one in-flight request. */
 export type AgentRuntimeSnapshot = {
+  readonly observe?: AgentRuntimeConfig["observe"];
   readonly agentName: string;
   readonly nodeEnv: string | undefined;
   readonly publicOrigin: string | undefined;

@@ -512,7 +512,9 @@ describe("forgetting what came before, on the reading of the User's words", () =
 
   it("is never offered for a button's label", async () => {
     const run = await conversation([bank, food]);
-    // A button for Harborline, in answer to "which Company?".
+    // A button for Harborline, in answer to "which Company?". A retained
+    // message alone is not a Company question.
+    run.asking = { which_company: [bank, food] };
     const response = await POST(
       new Request("http://localhost:3000/api/chat", {
         method: "POST",

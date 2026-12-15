@@ -24,6 +24,9 @@ import { recordTurn, removeConnection } from "./transcript";
 import type { Operation } from "./runtime";
 import { recordOperation } from "./operation-store";
 import { shownOperation } from "./shown-operation";
+import { signedOutLocally } from "./account-sign-in";
+import { pendingFor } from "./pending-runs";
+import { companiesView } from "./conversation-view";
 
 function jar(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -316,6 +319,186 @@ async function twoHolders() {
   return { first, second };
 }
 
+it("does not write a no-op lost-lock merge before the current holder saves", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  const version = (await loadRun("v", first.id))!.version;
+  second.run.title = "Newer reply";
+
+  expect(await releaseRun("v", first)).toBe(false);
+  expect(await loadRun("v", first.id)).toMatchObject({
+    version,
+    run: { busy: true },
+  });
+  expect(await releaseRun("v", second)).toBe(true);
+  expect(await loadRun("v", first.id)).toMatchObject({
+    run: { title: "Newer reply", busy: false },
+  });
+});
+
+it("saves the current turn above a real merge without losing approval reconciliation", async () => {
+  configureBackend(memoryBackend());
+  const { first, second } = await twoHolders();
+  const approval = {
+    approver: "user" as const,
+    approved_at: 1,
+    reference: "apr_1",
+  };
+  const uncertain = operation("uncertain", 2, { approval });
+  onlyConnection(first.run).operations!.op_1 = uncertain;
+  first.run.calls = 3;
+  second.run.title = "Newer reply";
+  const newer = operation("proposed", 4, { operation_id: "op_2" });
+  onlyConnection(second.run).operations!.op_2 = newer;
+
+  expect(await releaseRun("v", first)).toBe(false);
+  expect(await acquireRun("v", first.id)).toBe("busy");
+  expect(await releaseRun("v", second)).toBe(true);
+  const stored = (await loadRun("v", first.id))!.run;
+  expect(stored).toMatchObject({ title: "Newer reply", busy: false, calls: 3 });
+  expect(onlyConnection(stored).operations).toEqual({
+    op_1: { ...uncertain, accountWords: "withheld" },
+    op_2: newer,
+  });
+});
+
+it.each([
+  "sign-out",
+  "another account",
+  "new consent",
+  "foreign sign-out",
+] as const)(
+  "does not resurrect a late ordinary proposal after %s, in either save order",
+  async (change) => {
+    for (const staleFirst of [false, true]) {
+      configureBackend(memoryBackend());
+      vi.useFakeTimers();
+      const created = await createRun("v", "https://juniper.example");
+      created.run.title = "My conversation";
+      const company =
+        change === "foreign sign-out"
+          ? addConnection(created.run, "https://bank.example")
+          : onlyConnection(created.run);
+      Object.assign(company, {
+        companyAccount: "old",
+        accountToken: "old-token",
+        consentVersion: 1,
+      });
+      await releaseRun("v", created);
+      const first = (await acquireRun("v", created.id)) as Taken;
+      vi.advanceTimersByTime(121000);
+      const second = (await acquireRun("v", created.id)) as Taken;
+      const mine = first.run.connections[0]!;
+      mine.operations = {
+        op_1: operation("proposed", Date.now(), {
+          summary: "Old private terms",
+        }),
+      };
+      if (change === "foreign sign-out")
+        mine.operationAccounts = { op_1: [company.url] };
+      const current = connectionAt(second.run, company.url)!;
+      if (change === "sign-out" || change === "foreign sign-out")
+        signedOutLocally(second.run, current);
+      else if (change === "another account") current.companyAccount = "new";
+      else current.consentVersion = 2;
+
+      if (staleFirst) expect(await releaseRun("v", first)).toBe(false);
+      expect(await releaseRun("v", second)).toBe(true);
+      if (!staleFirst) expect(await releaseRun("v", first)).toBe(false);
+      const stored = (await loadRun("v", created.id))!.run;
+      expect(stored.connections[0]!.operations?.op_1).toBeUndefined();
+      expect(companiesView(stored).connections[0]!.operations).toEqual([]);
+      expect(await pendingFor("v")).toEqual([]);
+    }
+  },
+);
+
+it("keeps reset archives unchanged when a stale holder has private session state and proposals", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const created = await createRun("v", "https://juniper.example");
+  created.run.title = "First message";
+  onlyConnection(created.run).operations = { op_1: operation("proposed", 1) };
+  await releaseRun("v", created);
+  const old = (await acquireRun("v", created.id)) as Taken;
+  Object.assign(onlyConnection(old.run), {
+    sessionId: "private-session",
+    accountToken: "private-token",
+    operations: {
+      op_1: operation("uncertain", 2),
+      op_2: operation("proposed", 3, { operation_id: "op_2" }),
+    },
+  });
+
+  await resetDemo("v");
+  const key = `run:${created.id}`;
+  const archived = await store.get("v", key);
+  const read = (await readConversation("v", created.id))!;
+  expect(read.archived).toBe(true);
+  expect(onlyConnection(read).operations?.op_1?.request).toBeUndefined();
+  expect(await releaseRun("v", old)).toBe(false);
+  expect(await store.get("v", key)).toEqual(archived);
+  expect(await acquireRun("v", created.id)).toBeUndefined();
+});
+
+it("bounds reset conflicts and still archives the other conversations", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const first = await createRun("v");
+  first.run.title = "Contended";
+  await releaseRun("v", first);
+  const second = await createRun("v");
+  second.run.title = "Uncontended";
+  await releaseRun("v", second);
+  const put = store.put;
+  let attempts = 0;
+  store.put = async (...args) => {
+    if (args[1] !== `run:${first.id}`) return put(...args);
+    if (++attempts > 3) throw new Error("unbounded reset");
+    return false;
+  };
+  expect(await resetDemo("v")).toBe(false);
+  expect(attempts).toBe(3);
+  expect((await readConversation("v", second.id))?.archived).toBe(true);
+  store.put = put;
+  expect(await resetDemo("v")).toBe(true);
+  expect((await readConversation("v", first.id))?.archived).toBe(true);
+});
+
+it("retries reset when a stale merge races the archive write", async () => {
+  const store = memoryBackend();
+  configureBackend(store);
+  const { first, second } = await twoHolders();
+  // Keep a readable archive rather than dropping an untouched conversation.
+  await releaseRun("v", second);
+  const titled = (await acquireRun("v", first.id)) as Taken;
+  titled.run.title = "Stored title";
+  await releaseRun("v", titled);
+  const current = (await acquireRun("v", first.id)) as Taken;
+  onlyConnection(first.run).operations!.op_1 = operation("uncertain", 2);
+  current.run.title = "Not saved yet";
+  const put = store.put;
+  let raced = false;
+  store.put = async (visitor, key, value, version, expires) => {
+    if (!raced && key === `run:${first.id}`) {
+      raced = true;
+      expect(await releaseRun("v", first)).toBe(false);
+    }
+    return put(visitor, key, value, version, expires);
+  };
+
+  await resetDemo("v");
+  expect(raced).toBe(true);
+  expect(await releaseRun("v", current)).toBe(false);
+  const archived = (await readConversation("v", first.id))!;
+  expect(archived).toMatchObject({ archived: true, busy: false });
+  expect(archived.title).toBe("Stored title");
+  expect(onlyConnection(archived).operations?.op_1).toMatchObject({
+    state: "uncertain",
+  });
+  expect(onlyConnection(archived).operations?.op_1?.request).toBeUndefined();
+});
+
 it("keeps an approval whose outcome is unknown when the lock was lost to a copy that still proposes it", async () => {
   configureBackend(memoryBackend());
   const { first, second } = await twoHolders();
@@ -394,7 +577,7 @@ it("merges again when another save comes between", async () => {
   const put = store.put.bind(store);
   let between = 0;
   store.put = async (bucket, key, value, version) => {
-    if (key === `run:${first.id}` && version !== null && between++ === 1) {
+    if (key === `run:${first.id}` && version !== null && between++ === 0) {
       const now = await store.get(bucket, key);
       await put(bucket, key, now!.value, now!.version);
     }
@@ -405,6 +588,7 @@ it("merges again when another save comes between", async () => {
   expect(
     onlyConnection((await loadRun("v", first.id))!.run).operations?.op_1?.state,
   ).toBe("uncertain");
+  expect(between).toBe(2);
   store.put = put;
   errors.mockRestore();
 });
@@ -482,13 +666,13 @@ it("never drops an approval with an unknown outcome for another revision of the 
     revision: "r2",
     state: "uncertain",
   });
-  // Otherwise the later revision, whatever either copy did to it.
+  // A confirmed execution closes the operation, not just that revision.
   expect(
     await merged(
       operation("succeeded", 5),
       operation("proposed", 4, { revision: "r2", expires_at: later }),
     ),
-  ).toMatchObject({ revision: "r2", state: "proposed" });
+  ).toMatchObject({ revision: "r1", state: "succeeded" });
   // Both out with an unknown outcome: the later revision, whose retry the
   // Company answers about the terms it now holds.
   expect(
@@ -704,7 +888,12 @@ it("starts a conversation at whatever address was typed: discovery says whether 
   configureBackend(memoryBackend());
   const held = await createRun("v", "juniper.example");
   expect(held.run.connections).toEqual([
-    { url: "juniper.example", user: "", visitor: "v" },
+    {
+      url: "juniper.example",
+      user: "",
+      visitor: "v",
+      incarnation: expect.any(String),
+    },
   ]);
 });
 

@@ -57,6 +57,34 @@ describe("the Companies a person names", () => {
     expect(namedBy(said, all)).toEqual([]);
   });
 
+  it.each([
+    ["Aster 東京", "Aster 大阪"],
+    ["東京銀行", "大阪銀行"],
+    ["Aster 서울", "Aster 香港"],
+    ["شركة النور", "شركة الشرق"],
+    ["बैंक", "बक"],
+    ["はな", "ばな"],
+    ["Store ١", "Store ٢"],
+    ["Астер", "Aстер"],
+  ])("keeps distinct words and combining marks in %s and %s", (name, other) => {
+    const a = { ...lantern, name },
+      b = { ...harborline, name: other };
+    expect(namedFully(name.normalize("NFD"), [b, a])).toEqual([a]);
+    expect(namedBy(other, [a, b])).toEqual([b]);
+    expect(pointsAt(`At ${name}?`, a, true)).toBe(true);
+    expect(pointsAt(`At ${other}?`, a, true)).toBe(false);
+    expect(namedFully(other, [a])).toEqual([]);
+  });
+  it("does not collapse a suffix into an exact name, or a nonword into a candidate", () => {
+    const item = { ...harborline, name: "Aster 東京" };
+    expect(namedFully("Aster", [item])).toEqual([]);
+    expect(namedFully("東京銀行", [{ ...lantern, name: "大阪銀行" }])).toEqual(
+      [],
+    );
+    expect(namedBy("…", [{ ...lantern, name: "…" }])).toEqual([]);
+    expect(namedBy("Cafe", [{ ...lantern, name: "Café" }])).toHaveLength(1);
+  });
+
   it("goes by the catalog's name for it as well as its own", () => {
     const juniper = {
       url: "https://shop.example",

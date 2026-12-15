@@ -921,14 +921,19 @@ describe("a conversation stored before the core was a package", () => {
 
   describe("an approval whose outcome is unknown", () => {
     /** The stored conversation, with Harborline's transfer approved and its outcome unknown. */
-    const seedUnknown = async () => {
+    const seedUnknown = async (
+      tracked = true,
+      approver: "user" | "agent" = "user",
+    ) => {
       vi.useFakeTimers({ now: two.capturedAt, toFake: ["Date"] });
       const run = structuredClone(two.run) as unknown as Run;
       const bank = run.connections[1]!;
       const op = Object.values(bank.operations!)[0]!;
       op.state = "uncertain";
+      if (tracked) op.accountWords = "tracked";
+      else delete op.accountWords;
       op.approval = {
-        approver: "user",
+        approver,
         approved_at: Math.floor(two.capturedAt / 1000),
         reference: "apr_unknown_1",
       };
@@ -964,7 +969,7 @@ describe("a conversation stored before the core was a package", () => {
         expect(answer.data.code).toBe("outcome_unknown");
         // Never "ask for the change again": it may have been made.
         expect(answer.data.error).toBe(
-          "An approval of this change was already sent to Harborline Bank, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which Harborline Bank performs at most once, or check with Harborline Bank and say whether the change was done.",
+          "An approval of this change may already have reached Harborline Bank, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which Harborline Bank performs at most once, or check with Harborline Bank and say whether the change was done.",
         );
       }
       expect((await shown(p)).state).toBe("uncertain");
@@ -1017,12 +1022,67 @@ describe("a conversation stored before the core was a package", () => {
       expect(settled.data.proposal).not.toHaveProperty("approvedBy");
     });
 
+    it("acknowledges a legacy retry without disclosing an unattributable result", async () => {
+      const p = await seedUnknown(false);
+      papMocks.protocolRequest = async () => ({
+        operation_id: p.id,
+        revision: p.revision,
+        approver: "user",
+        reference: "apr_unknown_1",
+        summary: "Private legacy result",
+      });
+      const retried = await decide(p, { decision: "retry" });
+      expect(retried.status).toBe(200);
+      fits("decideProposal", retried);
+      expect(retried.data.proposal).toMatchObject({
+        state: "succeeded",
+        informational: true,
+        terms: {},
+      });
+      expect(JSON.stringify(retried.data)).not.toContain(
+        "Private legacy result",
+      );
+      expect(await shown(p)).toBeUndefined();
+    });
+
+    it("returns agent_approval_declined when a Retry reopens the proposal for the User", async () => {
+      const p = await seedUnknown(true, "agent");
+      const { ProtocolError } = await import("@poppy-lab/pap-client");
+      const send = vi.fn(async () => {
+        throw new ProtocolError(
+          403,
+          "approval_declined",
+          undefined,
+          undefined,
+          undefined,
+          { operation_id: p.id, revision: p.revision },
+        );
+      });
+      papMocks.protocolRequest = send;
+      const retried = await decide(p, { decision: "retry" });
+      expect(retried.status).toBe(200);
+      fits("decideProposal", retried);
+      expect(retried.data).toMatchObject({
+        code: "agent_approval_declined",
+        proposal: { id: p.id, revision: p.revision, state: "proposed" },
+      });
+      expect(retried.data.proposal).not.toHaveProperty("result");
+      expect((await decide(p, { decision: "decline" })).status).toBe(200);
+      expect(send).toHaveBeenCalledOnce();
+    });
+
     it("retries the same approval, as the page does", async () => {
       const p = await seedUnknown();
       const sent: unknown[] = [];
       papMocks.protocolRequest = async (...args: unknown[]) => {
         sent.push(args);
-        return { summary: "Moved $25.00 to Reserve savings." };
+        return {
+          operation_id: p.id,
+          revision: p.revision,
+          approver: "user",
+          reference: "apr_unknown_1",
+          summary: "Moved $25.00 to Reserve savings.",
+        };
       };
       const retried = await decide(p, { decision: "retry" });
       expect(retried.status).toBe(200);
@@ -1074,6 +1134,59 @@ describe("a conversation stored before the core was a package", () => {
         revision: op.revision,
       };
     };
+    it("identifies the account budget refusal before dispatch without changing a pending proposal", async () => {
+      const p = await transfer();
+      const key = createHash("sha256")
+        .update("t".repeat(43))
+        .digest("base64url");
+      for (let i = 0; i < 20; i++)
+        await storage().count(key, "account:m", 60_000);
+      const send = vi.fn();
+      papMocks.protocolRequest = send;
+      const previous = {
+        public: process.env.POPPY_PUBLIC,
+        origin: process.env.AGENT_PUBLIC_ORIGIN,
+      };
+      try {
+        process.env.POPPY_PUBLIC = "true";
+        process.env.AGENT_PUBLIC_ORIGIN = "https://agent.example";
+        const response = await POST(
+          new Request(
+            `https://agent.example/api/v1/conversations/${two.id}/proposals/${p.id}/decision`,
+            {
+              method: "POST",
+              headers: {
+                origin: "https://agent.example",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                company: p.company,
+                revision: p.revision,
+                decision: "approve",
+              }),
+            },
+          ),
+        );
+        expect(response.status).toBe(429);
+        expect(response.headers.get("Retry-After")).toBe("60");
+        const data = await response.json();
+        fits("decideProposal", { status: 429, data });
+        expect(data).toMatchObject({ code: "account_rate_limited" });
+        expect(data).not.toHaveProperty("operationState");
+      } finally {
+        if (previous.public === undefined) delete process.env.POPPY_PUBLIC;
+        else process.env.POPPY_PUBLIC = previous.public;
+        if (previous.origin === undefined)
+          delete process.env.AGENT_PUBLIC_ORIGIN;
+        else process.env.AGENT_PUBLIC_ORIGIN = previous.origin;
+      }
+      expect(send).not.toHaveBeenCalled();
+      const read = await call("GET", `/conversations/${two.id}`);
+      expect(read.data.proposals).toContainEqual(
+        expect.objectContaining({ id: p.id, state: "proposed" }),
+      );
+    });
+
     const decide = (
       p: { id: string; company: string; revision: string },
       body: Record<string, unknown>,
@@ -1083,6 +1196,51 @@ describe("a conversation stored before the core was a package", () => {
         revision: p.revision,
         ...body,
       });
+
+    it.each(["approve", "decline"] as const)(
+      "proves no dispatch after a failed %s write and leaves the proposal available",
+      async (decision) => {
+        const p = await transfer();
+        const store = storage();
+        const put = store.put;
+        const send = vi.fn();
+        papMocks.protocolRequest = send;
+        store.put = async (...args) => {
+          const [, key, value] = args;
+          if (
+            key === `run:${two.id}` &&
+            (value as Run).connections[1]?.operations?.[p.id]?.state ===
+              (decision === "approve" ? "uncertain" : "declined")
+          ) {
+            store.put = put;
+            throw new Error("Checkpoint unavailable");
+          }
+          return put(...args);
+        };
+        try {
+          const failed = await decide(p, { decision });
+          expect(failed.status).toBe(503);
+          fits("decideProposal", failed);
+          expect(failed.data).toMatchObject({
+            code: "conversation_not_saved",
+            dispatchState: "not_dispatched",
+          });
+          expect(failed.data).not.toHaveProperty("operationState");
+          const fresh = await call("GET", `/conversations/${two.id}`);
+          expect(fresh.data.proposals).toContainEqual(
+            expect.objectContaining({
+              id: p.id,
+              revision: p.revision,
+              state: "proposed",
+            }),
+          );
+          expect((await decide(p, { decision: "decline" })).status).toBe(200);
+          expect(send).not.toHaveBeenCalled();
+        } finally {
+          store.put = put;
+        }
+      },
+    );
 
     it("says a decided proposal's outcome is known, and never to ask again", async () => {
       const p = await transfer();
@@ -1227,7 +1385,8 @@ describe("a conversation stored before the core was a package", () => {
               id: "evt_direct_1",
               type: "message",
               message: {
-                role: "assistant",
+                id: "msg_direct_1",
+                role: "company",
                 author: { type: "human", name: "Maya" },
                 text: "Hi! I can update your delivery slot directly.",
               },

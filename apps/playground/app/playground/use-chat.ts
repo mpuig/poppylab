@@ -4,27 +4,53 @@
  * streams in sentence by sentence; and the Error row's "Try again".
  */
 import type { FormEvent } from "react";
+import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
 import { pageSay } from "@/lib/page-lines";
 import { turnstileToken } from "../turnstile";
 import type { Choice, Message } from "./companies";
 import { accessLost, afterTurn, patchCompany } from "./company-state";
 import { turnMessages } from "./answers";
-import { readAnswer, withDelta, withoutStreamed } from "./answer-events";
-import { choiceMayAskModel, signInOf } from "./typed";
+import { confirmedPreDispatch, decisionRetryAt } from "./decision-recovery";
+import {
+  isChatReply,
+  readAnswer,
+  withDelta,
+  withoutStreamed,
+} from "./answer-events";
+import {
+  choiceMayAskModel,
+  decisionRef,
+  openQuestion,
+  signInOf,
+} from "./typed";
 import {
   applyRetryMessage,
+  CONVERSATION,
   retryOriginFor,
-  type ChatReply,
   type ChatRequest,
 } from "./playground-state";
+import { CHAT_POST_TIMEOUT, withPostDeadline } from "./post-deadline";
 import type { AccountActions } from "./use-account-actions";
 import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
 
 export function useChat(
   s: PlaygroundStore,
-  { conversationWork, restore, takeConversation }: ConversationLifecycle,
-  { showOperations, lostAt, openStartedSignIn, accountAction }: AccountActions,
+  {
+    conversationChange,
+    canMutate,
+    restore,
+    takeConversation,
+    showPendingMessages,
+  }: ConversationLifecycle,
+  {
+    showOperations,
+    lostAt,
+    openStartedSignIn,
+    accountAction,
+    decisionBlocked,
+    reconcileDecision,
+  }: AccountActions,
 ) {
   const {
     current,
@@ -55,9 +81,8 @@ export function useChat(
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!task.trim() || busy || ended || missing) return;
+    if (!task.trim() || busy || ended || missing || !canMutate()) return;
     const message = task.trim();
-    setTask("");
     // §8.10: in a Direct Conversation, the User's words go to the Company.
     const action = directWith ? "say" : startingDirect ? "start" : undefined;
     // Iris works out which Company the words are for, and asks when it
@@ -68,11 +93,11 @@ export function useChat(
     const said: Message[] = [
       { role: "You", text: message, ...(action ? { direct: true } : {}) },
     ];
-    setMessages((old) => [...old, ...said]);
     await post(
       { message, ...(action ? { direct: action } : {}), company },
       said,
       !action,
+      true,
     );
   }
 
@@ -82,9 +107,8 @@ export function useChat(
    * What the message box holds stays there.
    */
   async function suggest(text: string, origin: string) {
-    if (busy || ended || missing) return;
+    if (busy || ended || missing || !canMutate()) return;
     const said: Message[] = [{ role: "You", text }];
-    setMessages((old) => [...old, ...said]);
     // A scripted example, sent as its button's answer: the demo's rules
     // run it, with no browser check. The same words typed go to the
     // selected model.
@@ -93,19 +117,22 @@ export function useChat(
 
   /** One of Iris's buttons: its answer goes as it came, its label is shown. */
   async function choose(choice: Choice) {
-    if (busy || ended || missing) return;
+    if (busy || ended || missing || !canMutate()) return;
     const said: Message[] = [{ role: "You", text: choice.label }];
-    setMessages((old) => [...old, ...said]);
     // A sign-in opens the Company's page now, in this click.
     const signIn = signInOf(choice);
     if (signIn) {
+      const confirm = showPendingMessages(said);
       void accountAction(
         "signin",
         signIn.company,
         undefined,
         signIn.access,
         undefined,
-        undefined,
+        (answer) => {
+          if (answer !== "lost" && answer.status >= 200 && answer.status < 300)
+            confirm();
+        },
         true,
       );
       return;
@@ -125,7 +152,7 @@ export function useChat(
     action: "accept" | "decline" | "close",
     origin: string,
   ) {
-    if (busy || ended || missing) return;
+    if (busy || ended || missing || !canMutate()) return;
     const label = {
       accept: "Talk to the Company directly",
       decline: "Not now",
@@ -140,79 +167,158 @@ export function useChat(
     said: Message[],
     /** The turn may be asked of a model, not only of Iris's own rules. */
     model = true,
+    fromComposer = false,
   ) {
-    const { isCurrent, adopt } = conversationWork();
+    const explicit = decisionRef(request.answer);
+    const candidates = explicit
+      ? [explicit]
+      : request.message !== undefined && !request.direct
+        ? (openQuestion(messages) ?? []).flatMap(
+            ({ answer }) => decisionRef(answer) ?? [],
+          )
+        : [];
+    const potential = [
+      ...new Map(
+        candidates.map((ref) => [
+          JSON.stringify([ref.company, ref.proposal, ref.revision]),
+          ref,
+        ]),
+      ).values(),
+    ];
+    const blocked = potential
+      .map((ref) => decisionBlocked(ref, "approve"))
+      .find(Boolean);
+    if (blocked && explicit) {
+      setError(blocked);
+      return;
+    }
+    // Only the server interprets free text. During reconciliation let it
+    // answer unrelated questions, but prohibit decisions on this turn.
+    const noDecisions =
+      !!blocked ||
+      (request.message !== undefined &&
+        !request.direct &&
+        companies.some((company) =>
+          company.operations.some(
+            (op) =>
+              (op.state === "proposed" || op.state === "uncertain") &&
+              decisionBlocked(
+                {
+                  company: company.origin,
+                  proposal: op.operation_id,
+                  revision: op.revision,
+                },
+                "approve",
+              ),
+          ),
+        ));
+    const refs = noDecisions ? [] : potential;
+    const work = conversationChange();
+    if (!work) return;
+    if (fromComposer) setTask("");
+    const { isCurrent, adopt } = work;
+    const confirm = showPendingMessages(said);
     setSending(true);
     setError("");
     setBarNote("");
-    const retry = retryOriginFor(request, said);
+    const retry =
+      refs.length || noDecisions ? undefined : retryOriginFor(request, said);
+    let dispatched = false;
+    let retryAt: number | undefined;
     try {
-      // The free model's turn carries a Turnstile token of its own.
-      const turnstile =
-        modelConfig.provider === "free" && !request.direct && model
-          ? await turnstileToken()
-          : undefined;
-      if (!isCurrent()) return;
-      const sent = await fetch("/api/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          // The model's answer as it is written, sentence by sentence.
-          Accept: "text/event-stream, application/json",
-          ...named(),
-        },
-        body: JSON.stringify({
-          ...(request.message !== undefined
-            ? { message: request.message }
-            : {}),
-          ...(request.answer ? { answer: request.answer } : {}),
-          ...modelConfig,
-          ...(turnstile ? { turnstile } : {}),
-          ...(request.direct ? { direct: request.direct } : {}),
-          ...(request.company ? { company: request.company } : {}),
-          // This page shows several Companies: the User's words may connect
-          // or remove one, and a conversation may start with none.
-          companies: true,
-          // The device's locale: Iris's own lines use it only until the
-          // conversation has a language of its own.
-          language: deviceLanguage(),
-        }),
-      });
-      if (!isCurrent()) return;
-      const response = await readAnswer(sent, (delta) => {
-        if (isCurrent()) setMessages((old) => withDelta(old, delta));
-      });
-      if (!isCurrent()) return;
-      if (!response) {
-        // The stream stopped before the turn's answer: what was written of
-        // it goes, and the conversation is read again as the server keeps
-        // it, with the whole answer once the turn has ended.
-        setMessages(withoutStreamed);
-        if (current.current) await restore(current.current);
-        else
-          setMessages((old) => [
-            ...old,
-            {
-              role: "Error",
-              text: pageSay(language, "chatFailedRetry"),
-              ...(retry ? { retry } : {}),
+      const { response, data } = await withPostDeadline(
+        work.signal,
+        CHAT_POST_TIMEOUT,
+        async (signal) => {
+          // The free model's turn carries a Turnstile token of its own.
+          const turnstile =
+            modelConfig.provider === "free" && !request.direct && model
+              ? await turnstileToken()
+              : undefined;
+          signal.throwIfAborted();
+          dispatched = true;
+          const sent = await fetch("/api/chat", {
+            method: "POST",
+            signal,
+            headers: {
+              "Content-Type": "application/json",
+              // The model's answer as it is written, sentence by sentence.
+              Accept: "text/event-stream, application/json",
+              ...named(),
             },
-          ]);
-        return;
-      }
-      const data = (await response.json()) as ChatReply;
+            body: JSON.stringify({
+              ...(request.message !== undefined
+                ? { message: request.message }
+                : {}),
+              ...(request.answer ? { answer: request.answer } : {}),
+              ...modelConfig,
+              ...(noDecisions ? { noDecisions: true } : {}),
+              ...(turnstile ? { turnstile } : {}),
+              ...(request.direct ? { direct: request.direct } : {}),
+              ...(request.company ? { company: request.company } : {}),
+              // This page shows several Companies: the User's words may connect
+              // or remove one, and a conversation may start with none.
+              companies: true,
+              // The device's locale: Iris's own lines use it only until the
+              // conversation has a language of its own.
+              language: deviceLanguage(),
+            }),
+          });
+          signal.throwIfAborted();
+          const response = await readAnswer(
+            sent,
+            (delta) => {
+              if (!signal.aborted && isCurrent())
+                setMessages((old) => withDelta(old, delta));
+            },
+            signal,
+          );
+          if (!response) throw new Error(pageSay(language, "chatFailedRetry"));
+          retryAt = decisionRetryAt(response);
+          const data: unknown = await response.json();
+          if (!isChatReply(data))
+            throw new Error(pageSay(language, "chatFailedRetry"));
+          return { response, data };
+        },
+      );
       if (!isCurrent()) return;
-      const moved = adopt(response);
-      if (data.code === "conversation_ended") {
+      if (!response.ok && data.code === "conversation_ended") {
         // Nothing was sent. The words go back to the box, and not into a
         // conversation that is over.
         if (said.length) {
-          setMessages((old) => old.slice(0, -said.length));
+          setMessages((old) =>
+            withoutStreamed(old).filter((m) => !said.includes(m)),
+          );
           // Only what the User typed: never a button's label.
           if (request.message !== undefined) setTask(request.message);
         }
+        adopt(response);
         return;
       }
+      if (!response.ok && (refs.length || data.operationState !== undefined)) {
+        setMessages((old) =>
+          withoutStreamed(old).filter((message) => !said.includes(message)),
+        );
+        const returned = response.headers.get(CONVERSATION);
+        const matches = !returned || returned === current.current;
+        const hint =
+          matches && isOperationState(data.operationState)
+            ? data.operationState
+            : undefined;
+        const text = await reconcileDecision(refs, {
+          state: refs.length === 1 ? hint : undefined,
+          beforeSend:
+            refs.length === 1 && matches && confirmedPreDispatch(data),
+          retryAt,
+        });
+        if (isCurrent())
+          setError(
+            text ?? data.error ?? pageSay(language, "decisionUnconfirmed"),
+          );
+        return;
+      }
+      const moved = adopt(response);
+      if (!isCurrent()) return;
       // The request was answered in another conversation than the one the
       // page showed: show that one as the server keeps it.
       if (moved && current.current) {
@@ -254,6 +360,7 @@ export function useChat(
           showOperations(from.origin, ...data.operations);
         return;
       }
+      confirm();
       // The answer, in the place of what was written of it.
       setMessages((old) => [...withoutStreamed(old), ...turnMessages(data)]);
       if (data.signIn)
@@ -281,6 +388,22 @@ export function useChat(
       if (request.direct === "start") setStartingDirect(undefined);
     } catch (caught) {
       if (!isCurrent()) return;
+      setMessages(withoutStreamed);
+      if (!dispatched && fromComposer && request.message !== undefined) {
+        setTask(request.message);
+        setMessages((old) => old.filter((message) => !said.includes(message)));
+        setError(pageSay(language, "chatFailedRetry"));
+        return;
+      }
+      if (dispatched && refs.length) {
+        setMessages((old) => old.filter((message) => !said.includes(message)));
+        const text = await reconcileDecision(refs, { retryAt });
+        if (isCurrent())
+          setError(text ?? pageSay(language, "decisionUnconfirmed"));
+        return;
+      }
+      if (dispatched && current.current) await restore(current.current);
+      if (!isCurrent()) return;
       setMessages((old) => [
         ...withoutStreamed(old),
         {
@@ -299,12 +422,15 @@ export function useChat(
 
   /** Puts the message that failed back in the composer and drops it and the error. */
   function retryMessage(index: number) {
+    if (!canMutate()) return;
     const next = applyRetryMessage(messages, index);
     if (next.task !== undefined) setTask(next.task);
     setMessages(next.messages);
   }
-  const removeMessage = (index: number) =>
+  function removeMessage(index: number) {
+    if (!canMutate()) return;
     setMessages((old) => old.filter((_, i) => i !== index));
+  }
 
   return {
     directWith,

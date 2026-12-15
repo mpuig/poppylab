@@ -195,6 +195,7 @@ describe("PoppyExternalClient.refreshTokens", () => {
         code: "session_changed",
       });
 
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       const replacement = tokens("new");
       client.setTokens(replacement);
       const newRefresh = client.refreshTokens();
@@ -208,7 +209,7 @@ describe("PoppyExternalClient.refreshTokens", () => {
       expect(onTokens).toHaveBeenCalledTimes(2);
 
       const sameFlight = client.refreshTokens();
-      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
       const refreshed = { ...replacement, refreshToken: "rotated" };
       newResponse.resolve(Response.json(refreshed));
       await expect(newRefresh).resolves.toEqual(refreshed);
@@ -229,14 +230,27 @@ function sharedSessionFixture(initial: SessionTokens, withLocks = true) {
   };
   // Model Web Locks queuing by name and holding the lock until the callback settles.
   const queues = new Map<string, Promise<unknown>>();
-  const request = vi.fn((name: string, run: () => unknown) => {
-    const pending = (queues.get(name) ?? Promise.resolve()).then(run);
-    queues.set(
-      name,
-      pending.catch(() => {}),
-    );
-    return pending;
-  });
+  const request = vi.fn(
+    (
+      name: string,
+      options: LockOptions | (() => unknown),
+      callback?: () => unknown,
+    ) => {
+      const run =
+        typeof options === "function"
+          ? options
+          : () => {
+              options.signal?.throwIfAborted();
+              return callback!();
+            };
+      const pending = (queues.get(name) ?? Promise.resolve()).then(run);
+      queues.set(
+        name,
+        pending.catch(() => {}),
+      );
+      return pending;
+    },
+  );
   vi.stubGlobal("navigator", withLocks ? { locks: { request } } : {});
   const storage = { local: () => local, session: () => local };
   saveVoiceSession(storage, target, initial);
@@ -477,19 +491,22 @@ function eventFrame(event: AgentEvent): string {
 
 function openEventResponse(...events: AgentEvent[]) {
   const cancel = vi.fn();
-  let enqueue!: (event: AgentEvent) => void;
+  let enqueueText!: (text: string) => void;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      enqueue = (event) => {
-        controller.enqueue(new TextEncoder().encode(eventFrame(event)));
+      enqueueText = (text) => {
+        controller.enqueue(new TextEncoder().encode(text));
       };
-      controller.enqueue(
-        new TextEncoder().encode(events.map(eventFrame).join("")),
-      );
+      enqueueText(events.map(eventFrame).join(""));
     },
     cancel,
   });
-  return { response: new Response(body), cancel, enqueue };
+  return {
+    response: new Response(body),
+    cancel,
+    enqueue: (event: AgentEvent) => enqueueText(eventFrame(event)),
+    enqueueText,
+  };
 }
 
 const opening: AgentEvent = { type: "state", state: state() };
@@ -499,16 +516,19 @@ const delta: AgentEvent = {
 };
 
 describe("PoppyExternalClient.subscribeConversationEvents", () => {
-  function subscribe(fetch: ReturnType<typeof vi.fn>) {
+  function subscribe(fetch: ReturnType<typeof vi.fn>, signal?: AbortSignal) {
     vi.stubGlobal("fetch", fetch);
     const client = new PoppyExternalClient(target);
     client.setTokens(tokens("old"));
     const onEvent = vi.fn();
+    const onUnavailable = vi.fn();
     const unsubscribe = client.subscribeConversationEvents(
       "conversation",
       onEvent,
+      signal,
+      onUnavailable,
     );
-    return { client, onEvent, unsubscribe };
+    return { client, onEvent, onUnavailable, unsubscribe };
   }
 
   afterEach(() => {
@@ -541,15 +561,255 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
     },
   );
 
-  it("does not retry a missing conversation", async () => {
+  it.each([404, 410])(
+    "reports HTTP %i on reconnect without clearing the session or retrying",
+    async (status) => {
+      vi.useFakeTimers();
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(eventResponse(opening))
+        .mockReturnValueOnce(new Response(null, { status }));
+      const { client, onEvent, onUnavailable } = subscribe(fetch);
+      const initialTokens = client.getTokens();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onEvent.mock.calls).toEqual([[opening]]);
+      expect(onUnavailable).toHaveBeenCalledOnce();
+      expect(client.getTokens()).toBe(initialTokens);
+    },
+  );
+
+  it("ignores a late missing response for an aborted conversation", async () => {
     vi.useFakeTimers();
-    const fetch = vi.fn(() =>
-      Response.json({ code: "conversation_not_found" }, { status: 404 }),
-    );
-    const { onEvent } = subscribe(fetch);
+    const parent = new AbortController();
+    const late = deferredResponse();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(eventResponse(opening))
+      .mockReturnValueOnce(late.promise);
+    const { onUnavailable } = subscribe(fetch, parent.signal);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    parent.abort();
+    late.resolve(new Response(null, { status: 404 }));
     await vi.advanceTimersByTimeAsync(120_000);
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "foreign opening state",
+      eventFrame({ type: "state", state: state({ id: "other" }) }),
+    ],
+    [
+      "foreign terminal state",
+      eventFrame({
+        type: "state",
+        state: state({ id: "other", active: false }),
+      }),
+    ],
+    ["invalid JSON", "event: state\ndata: {\n\n"],
+    [
+      "mismatched terminal payload",
+      'event: state\ndata: {"type":"conversation.ended"}\n\n',
+    ],
+    [
+      "explicit message event with a terminal payload",
+      'event: message\ndata: {"type":"conversation.ended"}\n\n',
+    ],
+    [
+      "missing messages",
+      'data: {"type":"state","state":{"id":"conversation","active":true,"companies":[],"removed":[],"proposals":[]}}\n\n',
+    ],
+    ["leading delta", eventFrame(delta)],
+    ["leading terminal delta", eventFrame({ type: "conversation.ended" })],
+    [
+      "leading replacement",
+      eventFrame({ type: "messages.replaced", state: state() }),
+    ],
+  ])(
+    "rejects a %s on reconnect and resumes only from a new snapshot",
+    async (_case, badFrame) => {
+      vi.useFakeTimers();
+      const recovered = {
+        type: "state" as const,
+        state: state({ messages: [{ from: "agent", text: "Recovered" }] }),
+      };
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(eventResponse(opening))
+        .mockReturnValueOnce(
+          new Response(
+            badFrame +
+              eventFrame(delta) +
+              eventFrame({ type: "conversation.ended" }),
+          ),
+        )
+        .mockReturnValueOnce(openEventResponse(recovered, delta).response);
+      const { onEvent, onUnavailable, unsubscribe } = subscribe(fetch);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(onEvent.mock.calls).toEqual([[opening]]);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(onEvent.mock.calls).toEqual([[opening], [recovered], [delta]]);
+      expect(onUnavailable).not.toHaveBeenCalled();
+      unsubscribe();
+    },
+  );
+
+  it("rejects a foreign replacement and drops the deltas that follow it", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(
+        eventResponse(
+          opening,
+          {
+            type: "messages.replaced",
+            state: state({ id: "other", active: false }),
+          },
+          delta,
+        ),
+      )
+      .mockReturnValueOnce(openEventResponse(opening).response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(onEvent.mock.calls).toEqual([[opening], [opening]]);
+    unsubscribe();
+  });
+
+  it.each([
+    { type: "message" },
+    {
+      type: "message",
+      message: { from: "agent", text: "Bad trace", trace: [null] },
+    },
+    { type: "messages.changed", start: -1, deleteCount: 0, messages: [] },
+    { type: "messages.changed", start: 0.5, deleteCount: 0, messages: [] },
+    { type: "messages.changed", start: 2, deleteCount: 0, messages: [] },
+    { type: "messages.changed", start: 1, deleteCount: 1, messages: [] },
+    { type: "messages.changed", start: 0, deleteCount: 1, messages: [null] },
+    {
+      type: "proposal.created",
+      proposal: { ...proposal("a", alpha, "proposed"), spoken: undefined },
+    },
+    {
+      type: "proposal.updated",
+      proposal: { ...proposal("a", alpha, "proposed"), state: "unknown" },
+    },
+    { type: "proposal.expired" },
+    { type: "proposal.replaced" },
+    { type: "company.added", company: { ...alpha, direct: null } },
+    { type: "company.updated", company: ref(alpha) },
+    { type: "company.removed", company: { origin: alpha.origin } },
+    {
+      type: "signin.completed",
+      company: { ...ref(alpha), origin: "not an origin" },
+    },
+    { type: "signin.failed" },
+    { type: "signout", company: null },
+    { type: "access.lost" },
+    { type: "conversation.ended", keptUntil: "tomorrow" },
+    { type: "session.ended", code: "unknown" },
+    { type: "unknown" },
+  ])("restarts from a fresh base after malformed $type ($#)", async (bad) => {
+    vi.useFakeTimers();
+    const stream = openEventResponse(opening, delta);
+    stream.enqueueText(`data: ${JSON.stringify(bad)}\n\n`);
+    stream.enqueue({ type: "conversation.ended" });
+    const replacement = openEventResponse(opening, delta);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(stream.response)
+      .mockReturnValueOnce(replacement.response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls).toEqual([
+      [opening],
+      [delta],
+      [opening],
+      [delta],
+    ]);
+    expect(stream.cancel).toHaveBeenCalledOnce();
+    unsubscribe();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(replacement.cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("uses the latest streamed message count for valid splices and drops an old bound", async () => {
+    vi.useFakeTimers();
+    const cut: AgentEvent = {
+      type: "messages.changed",
+      start: 0,
+      deleteCount: 1,
+      messages: [],
+    };
+    const stream = openEventResponse(opening, delta, cut, cut);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(stream.response)
+      .mockReturnValueOnce(openEventResponse(opening).response);
+    const { onEvent, unsubscribe } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(onEvent.mock.calls).toEqual([[opening], [delta], [cut], [opening]]);
+    unsubscribe();
+  });
+
+  it("counts keepalive comments, then cancels an idle stream and reconnects", async () => {
+    vi.useFakeTimers();
+    const stream = openEventResponse(opening);
+    const replacement = openEventResponse(opening, delta);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(stream.response)
+      .mockReturnValueOnce(replacement.response);
+    const parent = new AbortController();
+    const { onEvent } = subscribe(fetch, parent.signal);
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      stream.enqueueText(": keep-alive\r\n\r\n");
+    }
+    expect(stream.cancel).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledOnce();
-    expect(onEvent).not.toHaveBeenCalled();
+    expect(onEvent.mock.calls).toEqual([[opening]]);
+    await vi.advanceTimersByTimeAsync(17_500);
+    expect(stream.cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls).toEqual([[opening], [opening], [delta]]);
+    parent.abort();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(replacement.cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reconnects while headers are stalled and cancels a late old response", async () => {
+    vi.useFakeTimers();
+    const late = deferredResponse();
+    const stale = openEventResponse({
+      type: "state",
+      state: state({ active: false }),
+    });
+    const replacement = openEventResponse(opening, delta);
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(late.promise)
+      .mockReturnValueOnce(replacement.response);
+    const { client, onEvent } = subscribe(fetch);
+    await vi.advanceTimersByTimeAsync(17_500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls).toEqual([[opening], [delta]]);
+    late.resolve(stale.response);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stale.cancel).toHaveBeenCalledOnce();
+    expect(onEvent.mock.calls).toEqual([[opening], [delta]]);
+    client.setTokens(tokens("replacement"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(replacement.cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each(["seconds", "HTTP-date"])(
@@ -746,3 +1006,319 @@ describe("PoppyExternalClient.subscribeConversationEvents", () => {
     expect(onEvent).not.toHaveBeenCalled();
   });
 });
+
+it("ends a stuck refresh and never replays its possibly spent token", async () => {
+  const initial = expiredAccess();
+  const { tab, saved, request } = sharedSessionFixture(initial);
+  const client = tab();
+  const expires = new AbortController();
+  const timer = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(expires.signal);
+  const refresh = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", refresh);
+  try {
+    const restore = client.restoreSession(initial);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expires.abort(new DOMException("Timed out", "TimeoutError"));
+    await expect(restore).rejects.toBeDefined();
+    await request(VOICE_SESSION_STORAGE_KEY, () => {});
+    expect(saved()).toBeNull();
+    expect(client.getTokens()).toBeNull();
+    await expect(client.getConversation("next")).rejects.toBeDefined();
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally {
+    timer.mockRestore();
+  }
+}, 1500);
+
+it("logs out both tabs before a refresh holding the web lock settles", async () => {
+  const initial = expiredAccess();
+  const { tab, saved } = sharedSessionFixture(initial);
+  const pending = deferredResponse();
+  const refresh = vi.fn(() => pending.promise);
+  vi.stubGlobal("fetch", (url: string) =>
+    url.endsWith("/refresh") ? refresh() : Response.json(account),
+  );
+  const a = tab();
+  const b = tab();
+  const restores = Promise.allSettled([
+    a.restoreSession(initial),
+    b.restoreSession(initial),
+  ]);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const logout = a.signOut();
+  try {
+    expect(saved()).toBeNull();
+    b.syncSharedSession();
+    expect(b.getTokens()).toBeNull();
+  } finally {
+    pending.resolve(Response.json(rotated()));
+    await restores;
+    await logout;
+  }
+  expect(saved()).toBeNull();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it("commits a final turn frame without waiting for SSE EOF or repeating the POST", async () => {
+  const result = {
+    conversation: "conv",
+    replaced: false,
+    state: state({ id: "conv" }),
+    messages: [],
+  };
+  const cancel = vi.fn();
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `data: ${JSON.stringify({ type: "turn", result })}\n\n`,
+          ),
+        );
+      },
+      cancel,
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+  const fetch = vi.fn(async () => response);
+  vi.stubGlobal("fetch", fetch);
+  const client = new PoppyExternalClient(target);
+  client.setTokens(tokens("live"));
+  const onEvent = vi.fn();
+  await expect(
+    client.sendMessageStream("conv", { text: "Read" }, onEvent),
+  ).resolves.toEqual(result);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(onEvent).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+}, 500);
+
+it("bounds best-effort revocation and refuses to restore a late write of the logged-out identity", async () => {
+  const initial = tokens("shared");
+  const { tab, saved, storage } = sharedSessionFixture(initial);
+  const deadline = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(deadline.signal);
+  const revoke = vi.fn<
+    (signal: AbortSignal | null | undefined) => Promise<Response>
+  >(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    url.endsWith("/sign-out") ? revoke(init.signal) : Response.json(account),
+  );
+  try {
+    const client = tab();
+    await client.restoreSession(initial);
+    const logout = client.signOut();
+    await vi.waitFor(() =>
+      expect(revoke).toHaveBeenCalledExactlyOnceWith(deadline.signal),
+    );
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
+    // Simulate an older writer that passed its storage guard before logout.
+    storage
+      .local()
+      .setItem(
+        VOICE_SESSION_STORAGE_KEY,
+        JSON.stringify({ target, tokens: rotated() }),
+      );
+    expect(saved()).toBeNull();
+    await expect(tab().restoreSession(rotated())).rejects.toMatchObject({
+      code: "not_signed_in",
+    });
+    deadline.abort(
+      new DOMException("Revocation limit reached", "TimeoutError"),
+    );
+    await logout;
+    expect(client.getTokens()).toBeNull();
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+it.each([
+  ["truncated JSON", () => new Response("{")],
+  ["missing credential fields", () => Response.json({ session: "shared" })],
+  ["wrong session", () => Response.json(tokens("other"))],
+  ["reused refresh token", () => Response.json(expiredAccess())],
+])(
+  "never replays a spent refresh credential after %s",
+  async (_case, malformed) => {
+    const client = new PoppyExternalClient(target);
+    client.setTokens(expiredAccess());
+    const refresh = vi.fn(malformed);
+    vi.stubGlobal("fetch", refresh);
+    await expect(client.refreshTokens()).rejects.toMatchObject({ status: 502 });
+    expect(client.getTokens()).toBeNull();
+    await expect(client.refreshTokens()).rejects.toMatchObject({ status: 401 });
+    expect(refresh).toHaveBeenCalledOnce();
+  },
+);
+
+it("retires the shared spent credential before another tab acquires the refresh lock", async () => {
+  const initial = expiredAccess();
+  const { tab, saved } = sharedSessionFixture(initial);
+  const response = deferredResponse();
+  const refresh = vi.fn(() => response.promise);
+  vi.stubGlobal("fetch", refresh);
+  const a = tab();
+  const b = tab();
+  const results = Promise.allSettled([
+    a.restoreSession(initial),
+    b.restoreSession(initial),
+  ]);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  response.resolve(new Response("{"));
+  expect(await results).toEqual([
+    { status: "rejected", reason: expect.objectContaining({ status: 502 }) },
+    { status: "rejected", reason: expect.objectContaining({ status: 401 }) },
+  ]);
+  expect(saved()).toBeNull();
+  expect(a.getTokens()).toBeNull();
+  expect(b.getTokens()).toBeNull();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it("leaves a newer saved credential intact when an old refresh returns malformed JSON", async () => {
+  const initial = expiredAccess();
+  const replacement = tokens("replacement");
+  const { tab, saved, storage } = sharedSessionFixture(initial);
+  const response = deferredResponse();
+  const refresh = vi.fn(() => response.promise);
+  vi.stubGlobal("fetch", refresh);
+  const client = tab();
+  const failed = expect(client.restoreSession(initial)).rejects.toMatchObject({
+    code: "session_changed",
+  });
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  saveVoiceSession(storage, target, replacement);
+  response.resolve(new Response("{"));
+  await failed;
+  expect(saved()).toEqual({ target, tokens: replacement });
+  expect(client.getTokens()).toBeNull();
+});
+
+describe("conversation responses", () => {
+  function signedInClient() {
+    const client = new PoppyExternalClient(target);
+    client.setTokens(tokens("live"));
+    return client;
+  }
+
+  it.each([
+    ["truncated JSON", () => new Response("{")],
+    ["empty ID", () => Response.json(state({ id: " " }))],
+    ["missing arrays", () => Response.json({ id: "new", active: true })],
+    [
+      "malformed contents",
+      () => Response.json({ ...state(), proposals: [null] }),
+    ],
+    ["closed new conversation", () => Response.json(state({ active: false }))],
+  ])(
+    "rejects creation with %s and accepts a valid retry",
+    async (_case, malformed) => {
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockImplementationOnce(malformed)
+          .mockImplementationOnce(() => Response.json(state())),
+      );
+      const client = signedInClient();
+      await expect(client.startConversation()).rejects.toMatchObject({
+        status: 502,
+      });
+      await expect(client.startConversation()).resolves.toEqual(state());
+    },
+  );
+
+  it("rejects the wrong conversation ID but can load the requested ended snapshot", async () => {
+    const ended = state({ active: false });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockReturnValueOnce(Response.json(state({ id: "other" })))
+        .mockReturnValueOnce(Response.json(ended)),
+    );
+    const client = signedInClient();
+    await expect(client.getConversation(ended.id)).rejects.toMatchObject({
+      status: 502,
+    });
+    await expect(client.getConversation(ended.id)).resolves.toEqual(ended);
+  });
+
+  it.each(["JSON", "SSE"])(
+    "rejects a cross-conversation %s turn before publishing it",
+    async (transport) => {
+      const result = {
+        conversation: "conversation",
+        replaced: false,
+        messages: [],
+        state: state({ id: "other" }),
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          transport === "JSON"
+            ? Response.json(result)
+            : new Response(
+                `data: ${JSON.stringify({ type: "turn", result })}\n\n`,
+                { headers: { "content-type": "text/event-stream" } },
+              ),
+        ),
+      );
+      const publish = vi.fn();
+      await expect(
+        signedInClient().answerChoiceStream(
+          "conversation",
+          { answer: { resume: alpha.origin } },
+          publish,
+        ),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects malformed JSON turn bodies instead of returning an HTTP 200 error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Response.json(null)),
+    );
+    await expect(
+      signedInClient().sendMessageStream(
+        "conversation",
+        { text: "Read" },
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+it("cancels a named but corrupt final SSE frame without waiting for EOF", async () => {
+  const cancel = vi.fn();
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode("event: turn\ndata: {\n\n"),
+        );
+      },
+      cancel,
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => response),
+  );
+  const client = new PoppyExternalClient(target);
+  client.setTokens(tokens("live"));
+  const publish = vi.fn();
+  await expect(
+    client.sendMessageStream("conv", { text: "Read" }, publish),
+  ).rejects.toMatchObject({ status: 502 });
+  expect(publish).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledOnce();
+}, 500);

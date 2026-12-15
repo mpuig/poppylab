@@ -7,6 +7,7 @@ import type { ConversationState } from "./conversations";
 import type { KeptLine } from "./inspector-log";
 import type { Language } from "./language";
 import type { OfferedTool } from "./routing";
+import type { TaskMemory } from "./task-memory";
 import type { RoutingTask } from "./task-routing-context";
 import type { TranscriptEntry } from "./transcript";
 
@@ -14,14 +15,18 @@ import type { TranscriptEntry } from "./transcript";
  * `declined`: by the User, locally. `refused`: the Company declined it.
  * `superseded`: the Company answered its approval with another operation.
  */
-export type OperationState =
-  | "proposed"
-  | "succeeded"
-  | "declined"
-  | "refused"
-  | "expired"
-  | "superseded"
-  | "uncertain";
+export const OPERATION_STATES = [
+  "proposed",
+  "succeeded",
+  "declined",
+  "refused",
+  "expired",
+  "superseded",
+  "uncertain",
+] as const;
+export type OperationState = (typeof OPERATION_STATES)[number];
+export const isOperationState = (value: unknown): value is OperationState =>
+  OPERATION_STATES.some((state) => state === value);
 
 /**
  * An Operations v3 operation (§3) plus this playground's local state. The
@@ -80,6 +85,12 @@ export type Operation<State extends OperationState = OperationState> = {
    * when they said it; never inferred, and never the Company's.
    */
   userSaid?: { outcome: "done" | "not_done"; at: number };
+  /** Identifies a settled send without keeping an approval that could be retried. */
+  settledApprovalReference?: string;
+  /** Private fence for this checkpoint, never part of the wire approval. */
+  authorityClaim?: string;
+  /** This first send was protected by the replacement-aware authority protocol. */
+  authorityV2?: true;
   /**
    * The Company's own names for its terms' fields, from its description
    * of the endpoint that answered with the operation (`term-labels.ts`).
@@ -103,6 +114,10 @@ export type Operation<State extends OperationState = OperationState> = {
    * a new approval of their own. Iris never resends the declined one.
    */
   agentDeclined?: { reason?: string };
+  /** The Company rejected the User's approval. Do not delegate a new revision. */
+  requiresHumanApproval?: true;
+  /** Explicit review only; no typed decision or standing instruction. */
+  tapOnly?: true;
   /**
    * The Company answered an agent approval with a new revision (§5). Iris
    * doesn't approve the new terms on the same instruction: the User decides.
@@ -129,6 +144,8 @@ export type Operation<State extends OperationState = OperationState> = {
   account?: string;
   /** Whether the terms can still be attributed to the accounts that supplied them. */
   accountWords?: "tracked" | "withheld";
+  /** Reconciliation no longer grants access to the earlier account’s cards or receipts. */
+  accountContextLost?: true;
   /** An API request to resend, or the conversation the operation is in (§8). */
   request?:
     | { url: string; body: unknown; conversation?: undefined }
@@ -143,8 +160,22 @@ export type Operation<State extends OperationState = OperationState> = {
  * Company it was issued by.
  */
 export type Connection = {
+  /** Stable for a connection's lifetime, including sign-ins; absent on legacy records. */
+  incarnation?: string;
   /** Digests only: a completed action must not reopen after its card is discarded. */
   retiredActions?: string[];
+  /** Digests of explicitly closed (operation ID, revision) pairs, scoped to this connection. */
+  closedRevisions?: string[];
+  /** Server-only digests and flags; must survive the loss of proposal cards. */
+  operationEvidence?: {
+    /** Null means concurrent records disagreed about these immutable terms. */
+    revisions: Record<string, string | null>;
+    manual: Record<
+      string,
+      { declined?: true; superseded?: true; refused?: true; tapOnly?: true }
+    >;
+    saturated?: true;
+  };
   /** The Company's address, as it was connected. Its origin names it. */
   url: string;
   /**
@@ -225,6 +256,8 @@ export type Connection = {
         expires: number;
         issuer: string;
         scopes: string;
+        /** Wait at authorization start. Null means none; absent on old sign-ins. */
+        resumeId?: string | null;
         dpop?: JWK;
       }
     | undefined;
@@ -257,6 +290,13 @@ export type Connection = {
    */
   resume?: {
     asked: string;
+    /** Opaque token for this wait's Continue button; absent on old records. */
+    resumeId?: string;
+    taskId?: string;
+    /** Request generation within the task, even before an answer is recorded. */
+    taskRevision?: number;
+    /** Ordered participants of this request, not of its topic. */
+    companies?: readonly string[];
     access: "read" | "write";
     at: number;
     scopes?: string[];
@@ -277,8 +317,10 @@ export type Turn = {
   company?: string;
   /** Ordered Companies of a multi-company user turn, ending at company. */
   using?: string[];
-  /** Routing-only evidence that this continues a retained task, not a task seed. */
+  /** Routing-only topic of the task this user turn continued. */
   continuingTopic?: RoutingTask["topic"];
+  /** Internal association; not part of the model or transcript message. */
+  taskId?: string;
   /** Routing-only snapshot written on a successful local resume reply. */
   resumedTask?: RoutingTask;
   accounts?: string[];
@@ -322,6 +364,14 @@ export type SessionSummary = {
    */
   held: Record<string, string | undefined>;
 };
+export type DisplacedApproval = {
+  origin: string;
+  operation_id: string;
+  revision: string;
+  reference?: string;
+  approved_at?: number;
+};
+
 /**
  * A Company the conversation was connected to and no longer is. Its name
  * stays for what the page still shows from it, and so does an approval
@@ -347,6 +397,8 @@ export type Run = {
   visitor?: string;
   /** While `busy`, the lock lapses after this time (a crashed request). */
   busyUntil?: number;
+  /** One holder's identity, unchanged by lost-lock operation merges. */
+  lockId?: string;
   expires: number;
   /**
    * How many turns the conversation has had with Iris, whichever Company
@@ -360,11 +412,14 @@ export type Run = {
   connections: Connection[];
   /** The Companies that were removed from the conversation. */
   former?: FormerConnection[];
+  /** Server-only evidence of unresolved sends that lost their actionable slot in a merge. */
+  displacedApprovals?: DisplacedApproval[];
   /**
    * The model's turns, the newest of the conversation: within a budget of
    * tokens, with the earlier ones in `summary` (`session-memory.ts`).
    */
   history: Turn[];
+  taskMemory?: TaskMemory;
   /** What the model remembers of the turns before `history`. */
   summary?: SessionSummary;
   /**
@@ -423,6 +478,8 @@ export type Run = {
   title?: string;
   /** The visitor's demo epoch when it started (see `userFor`). */
   epoch?: string;
+  /** After a move, the destination’s reset epoch, apart from Company identity. */
+  storageEpoch?: string | null;
   /**
    * An ended conversation: readable until `keepUntil`, with every token,
    * key and Session removed. It can't be continued.

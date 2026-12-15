@@ -10,7 +10,7 @@ import {
   proposalName,
   type ProposalRef,
 } from "./approval-question";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { ownAnswer, replaceRequest, type HeldTurn } from "./chat-turn";
 import type { Nameable } from "./company-names";
 import { choice } from "./company-commands";
 import {
@@ -26,7 +26,12 @@ import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { lastAsked } from "./message-reading";
 import { spokenText } from "./spoken";
-import { operationAccounts } from "./operation-store";
+import {
+  canDecideOperation,
+  operationActionable,
+  operationDisclosure,
+} from "./operation-policy";
+import { operationAccounts, storedOperation } from "./operation-store";
 import { PROPOSED_THEN, stillWaitingRead } from "./operation-note";
 import type { Connection, Operation, Run } from "./runtime";
 import type { ShownOperation } from "./shown-operation";
@@ -55,14 +60,17 @@ export const before = (run: Run): Before => ({
 });
 
 export const live = (op: Operation, now = Date.now()) =>
-  op.state === "proposed" && Date.parse(op.expires_at) > now;
+  canDecideOperation(op) && Date.parse(op.expires_at) > now;
 
 /** The proposals that wait for the User, in the order they came. */
 export function waitingProposals(run: Run, now = Date.now()) {
   return run.connections
     .flatMap((connection) =>
       Object.values(connection.operations ?? {})
-        .filter((op) => live(op, now))
+        .filter(
+          (op) =>
+            live(op, now) && operationActionable(run, connection, op, now),
+        )
         .map((op) => ({ connection, op })),
     )
     .sort((a, b) => (a.op.changed ?? 0) - (b.op.changed ?? 0));
@@ -234,7 +242,7 @@ export async function keepWaiting(
 ): Promise<Answered> {
   const run = turn.conversation;
   const connection = connectionAt(run, ref.company);
-  const op = connection?.operations?.[ref.proposal];
+  const op = decisionOperation(run, connection, ref.proposal);
   if (!connection || !op || !live(op) || op.revision !== ref.revision)
     return decide(turn, caller, ref, "decline", said, true);
   const kept = say(languageOf(run), "correctionKept", {
@@ -395,6 +403,20 @@ export const askedReply = (turn: HeldTurn, question: Question): Answered => ({
     ...(question.proposals?.length ? { proposals: question.proposals } : {}),
   }),
 });
+function decisionOperation(
+  run: Run,
+  connection: Connection | undefined,
+  id: string,
+) {
+  const op = connection && storedOperation(connection, id);
+  return connection &&
+    op &&
+    operationActionable(run, connection, op) &&
+    operationDisclosure(op) === "full"
+    ? op
+    : undefined;
+}
+
 /**
  * The User's decision on one proposal, at the revision the question
  * named: through the account route's own handler, as the card's button.
@@ -417,7 +439,7 @@ export async function decide(
 ): Promise<Answered> {
   const run = turn.conversation;
   const connection = connectionAt(run, ref.company);
-  const op = connection?.operations?.[ref.proposal];
+  const op = decisionOperation(run, connection, ref.proposal);
   const name = connection
     ? companyName(connection)
     : nameFor(run, originOf({ url: ref.company }));
@@ -442,8 +464,7 @@ export async function decide(
     const { scope } = turn;
     scope.trace.push(...trace);
     scope.did.before = scope.did.before ? `${scope.did.before} ${text}` : text;
-    turn.asked = then!;
-    turn.typed = null;
+    replaceRequest(turn, then!, "already-shown");
     return undefined;
   };
   // The rest goes on only with a model to ask it: with none this turn
@@ -485,6 +506,22 @@ export async function decide(
   }
   if (op.state !== "proposed" || (decision === "decline" && !live(op)))
     return record(settled(op, what, name, done.approve, language));
+  if (op.tapOnly && typed) {
+    const review = askApproval(
+      run,
+      [{ connection, op }],
+      waitingProposals(run).filter((w) => w.op !== op),
+      turn.catalog,
+      said,
+      undefined,
+    );
+    if (review) return askedReply(turn, review);
+  }
+  if (turn.noDecisions || (op.tapOnly && typed)) {
+    const text = say(language, "notSent", { name, ...done });
+    recordAsked(run, connection, accounts, { said, text });
+    return { reply: ownAnswer(turn, text, []) };
+  }
   const answer = await actOn(
     run,
     connection,
@@ -497,6 +534,7 @@ export async function decide(
       ...(typed ? { input: "typed" } : {}),
     },
     caller,
+    turn.approval,
   );
   const result = (answer.body ?? {}) as {
     operation?: ShownOperation;

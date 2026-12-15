@@ -19,6 +19,9 @@ async function lab() {
     const r = await x.post(path, body);
     return {
       status: r.status,
+      ...(r.headers.has("Retry-After")
+        ? { retryAfter: r.headers.get("Retry-After") }
+        : {}),
       body: (await r.json()) as { conversation_id?: string; error?: string },
     };
   };
@@ -50,18 +53,20 @@ async function lab() {
   };
 }
 
-it("keeps a bounded number of request IDs for a conversation, open or closed, and replays a recent one", async () => {
+it("refuses excess requests before acting instead of losing accepted IDs", async () => {
   const x = await lab();
   const path = `${BASE}/${x.id}`;
   const first = fresh();
   expect((await x.post(`${path}/handoff`, { id: first })).status).toBe(202);
-  for (let i = 0; i < 100; i++) {
+  const original = message();
+  expect((await x.post(`${path}/messages`, original)).status).toBe(202);
+  for (let i = 0; i < 60; i++) {
     const route = i % 2 ? "handoff/cancel" : "handoff";
     expect((await x.post(`${path}/${route}`, { id: fresh() })).status).toBe(
       202,
     );
   }
-  expect(x.stored()).toBe(64);
+  expect(x.stored()).toBe(63);
 
   // A recent ID: the same request changes nothing, another one conflicts.
   const recent = fresh();
@@ -73,13 +78,21 @@ it("keeps a bounded number of request IDs for a conversation, open or closed, an
     { error: "request_id_conflict" },
   );
 
-  // An ID dropped long ago counts as a new request: the reply comes again.
+  for (const route of ["handoff", "handoff/cancel", "messages"]) {
+    const full = await x.post(`${path}/${route}`, message());
+    expect(full.status).toBe(409);
+    expect(full.body).toMatchObject({ error: "conversation_capacity" });
+    expect(full.retryAfter).toBeUndefined();
+  }
   expect((await x.post(`${path}/handoff`, { id: first })).status).toBe(202);
-  expect(x.events()).toBeGreaterThan(before);
-
-  // Closing again with new IDs adds nothing either.
-  for (let i = 0; i < 100; i++)
-    expect((await x.post(`${path}/close`, { id: fresh() })).status).toBe(202);
+  expect((await x.post(`${path}/messages`, original)).status).toBe(202);
+  expect((await x.post(BASE, x.start)).body.conversation_id).toBe(x.id);
+  expect(
+    (await x.post(`${path}/messages`, { ...original, other: true })).status,
+  ).toBe(409);
+  expect(x.events()).toBe(before);
+  expect(x.conversation().closed).toBe(false);
+  // A final slot is reserved to close the conversation.
   expect(x.stored()).toBe(64);
   const closing = fresh();
   expect((await x.post(`${path}/close`, { id: closing })).status).toBe(202);
@@ -87,7 +100,44 @@ it("keeps a bounded number of request IDs for a conversation, open or closed, an
   expect((await x.post(`${path}/handoff`, { id: closing })).body).toEqual({
     error: "request_id_conflict",
   });
-  expect(x.stored()).toBe(64);
+  expect((await x.post(`${path}/close`, { id: fresh() })).status).toBe(409);
+  expect((await x.post(`${path}/messages`, original)).status).toBe(202);
+  expect((await x.post(BASE, x.start)).body.conversation_id).toBe(x.id);
+  expect(x.stored()).toBe(65);
+});
+
+it("keeps an accepted message when its wait response loses the cursor to eviction", async () => {
+  const x = await lab();
+  const path = `${BASE}/${x.id}/messages`;
+  const longMessage = () => ({
+    ...message(),
+    message: { author: { type: "agent" }, text: "x".repeat(4000) },
+  });
+  const eventIds = x.conversation().events.map((event) => event.id);
+  for (let i = 0; i < 20; i++) {
+    expect((await x.post(path, longMessage())).status).toBe(202);
+    eventIds.push(
+      ...x
+        .conversation()
+        .events.slice(-2)
+        .map((event) => event.id),
+    );
+  }
+  const oldestIndex = eventIds.indexOf(x.conversation().events[0]!.id);
+  expect(oldestIndex).toBeGreaterThan(0);
+  const cursor = eventIds[oldestIndex - 1];
+  const waiting = `${path}?wait=0&cursor=${cursor}`;
+  const pending = longMessage();
+  const before = x.events();
+  expect(await x.post(waiting, pending)).toEqual({
+    status: 410,
+    body: { error: "cursor_expired" },
+  });
+  expect(x.events()).toBe(before + 2);
+  expect(x.conversation().events.at(-1)).toMatchObject({
+    type: "message",
+    message: { role: "company", as_of_request: pending.id },
+  });
 });
 
 it("keeps the ID of every message a conversation can take", async () => {

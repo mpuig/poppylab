@@ -633,24 +633,28 @@ describe("Use FDX against Harborline, end to end", () => {
     });
     expect(pressed.status).toBe(200);
     const started = (await pressed.json()) as { signIn: { url: string } };
-    await withRun(async (run) =>
-      expect(run.resume).toMatchObject({ asked: "my recent transactions" }),
-    );
+    const previousAccount = await withRun(async (run) => {
+      expect(run.resume).toMatchObject({ asked: "my recent transactions" });
+      return run.companyAccount;
+    });
+    expect(previousAccount).toBeDefined();
     // Signed in again on the bank's page, sharing an account over FDX.
     const back = await consent(started.signIn.url, ["acc_HLB_A100"]);
     expect((await callback(new Request(back))).headers.get("Location")).toBe(
       "/playground/sign-in/done",
     );
-    // The agent asks to go on with the request that waited, a read it goes
-    // on with by itself, and going on reads the transactions.
-    const asking = await withRun(async (run) => {
+    // With the old consent revoked, the Session cannot prove continuity.
+    // Do not carry the request across this boundary, even for a read.
+    await withRun(async (run) => {
       expect(run.accountUnavailable).toBeUndefined();
-      return run.resume;
+      expect(run.companyAccount).toBeDefined();
+      expect(run.companyAccount).not.toBe(previousAccount);
+      expect(run.resume).toBeUndefined();
     });
-    expect(asking).toMatchObject({ asked: "my recent transactions" });
+    // A fresh request can use the newly granted consent.
     const resumed = await post(chat, "/api/chat", {
       url: origin,
-      answer: { resume: origin },
+      message: "my recent transactions",
       provider: "demo",
     });
     expect(resumed.status).toBe(200);

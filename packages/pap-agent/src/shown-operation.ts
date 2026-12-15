@@ -8,7 +8,13 @@
  * stays on the server until it is added here.
  */
 import type { ReviewOperation } from "./operation-presentation";
-import type { Operation } from "./run-types";
+import { originOf } from "./connections";
+import {
+  formerApproval,
+  needsReconciliation,
+  operationDisclosure,
+} from "./operation-policy";
+import type { Connection, Operation, Run } from "./run-types";
 
 export type ShownOperation = Pick<
   Operation,
@@ -25,6 +31,8 @@ export type ShownOperation = Pick<
   | "declinedBy"
   | "agentDeclined"
   | "agentSuperseded"
+  | "requiresHumanApproval"
+  | "tapOnly"
   | "notApplied"
   | "userSaid"
   | "labels"
@@ -34,6 +42,8 @@ export type ShownOperation = Pick<
 };
 
 export function shownOperation(op: Operation): ShownOperation {
+  // Responses to attempted decisions must not disclose hidden terms either.
+  if (operationDisclosure(op) !== "full") return shownOperationStatus(op);
   return {
     operation_id: op.operation_id,
     revision: op.revision,
@@ -74,6 +84,10 @@ export function shownOperation(op: Operation): ShownOperation {
         }
       : {}),
     ...(op.agentSuperseded ? { agentSuperseded: true as const } : {}),
+    ...(op.tapOnly ? { tapOnly: true as const } : {}),
+    ...(op.requiresHumanApproval
+      ? { requiresHumanApproval: true as const }
+      : {}),
     ...(op.notApplied !== undefined ? { notApplied: op.notApplied } : {}),
     ...(op.userSaid
       ? { userSaid: { outcome: op.userSaid.outcome, at: op.userSaid.at } }
@@ -90,7 +104,40 @@ type Missing = Exclude<keyof ReviewOperation, keyof ShownOperation>;
 export const everyReviewFieldShown: [Missing] extends [never] ? true : Missing =
   true;
 
-/** A connection's or a former Company's operations, as the page is told. */
-export const shownOperations = (
+export function shownOperationStatus(
+  op: Pick<
+    Operation,
+    "operation_id" | "revision" | "expires_at" | "state" | "changed"
+  >,
+): ShownOperation {
+  return {
+    operation_id: op.operation_id,
+    revision: op.revision,
+    expires_at: op.expires_at,
+    state: op.state,
+    ...(op.changed !== undefined ? { changed: op.changed } : {}),
+  };
+}
+
+export function shownOperations(
+  connection: Pick<Connection, "url" | "operations"> | undefined,
+  run: Pick<Run, "former"> | undefined,
+): ShownOperation[] {
+  return Object.values(connection?.operations ?? {}).flatMap((op) =>
+    operationDisclosure(op) === "hidden" ||
+    (run &&
+      connection &&
+      formerApproval(run, originOf(connection), op.operation_id))
+      ? []
+      : [shownOperation(op)],
+  );
+}
+
+/** Also limits former records written before removal stripped account data. */
+export function shownFormerOperations(
   operations: Record<string, Operation> | undefined,
-) => Object.values(operations ?? {}).map(shownOperation);
+): ShownOperation[] {
+  return Object.values(operations ?? {}).flatMap((op) =>
+    needsReconciliation(op) ? [shownOperationStatus(op)] : [],
+  );
+}

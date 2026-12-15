@@ -4,21 +4,22 @@
  * a Company before a consent and after one, and the answers that go on
  * with the request that waited there or with a Company's invitation.
  */
-import { companyProfile } from "@poppy-lab/pap-core";
 import { boundedScopes, consentFor, type Need } from "./account-needs";
-import { canChange } from "./account-permissions";
+import { canResume, currentResume, matchesResumeAnswer } from "./chat-resume";
 import type { ProposalRef } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
-import { ownAnswer, type HeldTurn } from "./chat-turn";
+import { ownAnswer, replaceRequest, type HeldTurn } from "./chat-turn";
 import type { Nameable } from "./company-names";
-import { choice, type Choice } from "./company-commands";
+import { choice, type Answer, type Choice } from "./company-commands";
 import { companyName, connectionAt, nameFor, originOf } from "./connections";
 import type { DirectAction } from "./conversations";
 import { demoExamplesFor } from "./demo-examples";
 import { directState } from "./direct-state";
+import { accountsIn } from "./history-provenance";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { consentKind } from "./pending";
+import { modelTurns } from "./session-memory";
 import { spokenText } from "./spoken";
 import type { Connection, Run } from "./runtime";
 import {
@@ -27,6 +28,14 @@ import {
   replaceGoOn,
   type ReadKind,
 } from "./transcript";
+import {
+  continueLoginTask,
+  RESUME_MS,
+  keepWaitingRequest,
+  isCurrentWaitingRequest,
+  dropWaitingRequest,
+  waitingRequest,
+} from "./task-memory";
 import type { Reply } from "./web";
 
 /**
@@ -60,7 +69,12 @@ export type Asking =
   | { correction: { approve: ProposalRef; rest?: string } }
   | { signin: { company: string; access: "read" | "write" } }
   | { signout: string[] }
-  | { resume: string }
+  | {
+      resume: string;
+      resumeId?: string;
+      taskId?: string;
+      waitingSince?: number;
+    }
   | { invitation: string }
   | { retry: { asked: string; company?: string } }
   | { connect: { company: string; name: string; asked: string } }
@@ -78,8 +92,33 @@ export type Question = {
   proposals?: ProposalRef[];
 };
 
-/** How long a request waits for its sign-in: the conversation's own time. */
-export const RESUME_MS = 30 * 60000;
+export { RESUME_MS } from "./task-memory";
+
+/** A Company button can consume only the request held for that choice.
+ * The old `together` question offers the primary alone or the entire group
+ * in order. A connected origin by itself is not an offer. */
+export function companyChoiceState(
+  run: Pick<Run, "asking" | "waiting" | "removing">,
+  answer: Extract<Answer, { company: string } | { together: string[] }>,
+): "current" | "absent" | "stale" {
+  const open = run.asking;
+  if (!open && !run.waiting && !run.removing) return "absent";
+  if (!open || !run.waiting || run.removing) return "stale";
+  if ("company" in answer) {
+    const origin = originOf({ url: answer.company });
+    if ("which_company" in open && open.which_company.includes(origin))
+      return "current";
+    return "together" in open && open.together.at === origin
+      ? "current"
+      : "stale";
+  }
+  if (!("together" in open)) return "stale";
+  const offered = [...open.together.also, open.together.at];
+  return offered.length === answer.together.length &&
+    answer.together.every((url, i) => originOf({ url }) === offered[i])
+    ? "current"
+    : "stale";
+}
 
 /** The User's words, quoted in a sentence of the agent's. */
 export const quoted = (request: string) => {
@@ -112,15 +151,20 @@ export function keepRequest(
     kind === "request" ? asked : asked && earlierRequest(run)
   )?.trim();
   if (!request) return undefined;
-  connection.resume = {
-    asked: request.slice(0, 2000),
-    access: consent.access,
-    at: Date.now(),
-    // Each once and at most 16, as a sign-in's answer can carry them.
-    ...(consent.scopes ? { scopes: boundedScopes(consent.scopes) } : {}),
-    ...(read ? { read: true as const } : {}),
-  };
-  return request;
+  const kept = keepWaitingRequest(
+    run,
+    connection,
+    {
+      asked: request.slice(0, 2000),
+      access: consent.access,
+      at: Date.now(),
+      // Each once and at most 16, as a sign-in's answer can carry them.
+      ...(consent.scopes ? { scopes: boundedScopes(consent.scopes) } : {}),
+      ...(read ? { read: true as const } : {}),
+    },
+    accountsIn(run, connection, modelTurns(run)),
+  );
+  return kept ? request : undefined;
 }
 
 /**
@@ -216,8 +260,12 @@ export const askedScopes = (
 export const signInAnswer = (
   connection: Connection,
   access: "read" | "write",
+  run?: Run,
 ) => {
-  const scopes = askedScopes(connection, access);
+  const scopes =
+    !run || waitingRequest(run, connection)
+      ? askedScopes(connection, access)
+      : undefined;
   return {
     signin: {
       company: originOf(connection),
@@ -274,8 +322,37 @@ export function signInQuestion(
   return {
     text,
     spoken,
-    choices: [choice(run, signInAnswer(connection, access), catalog)],
+    choices: [choice(run, signInAnswer(connection, access, run), catalog)],
   };
+}
+
+/** A successful grant does not own the next conversational turn. An old
+ * callback must neither consume a newer wait nor replace a different question.
+ * Pending authorizations written before wait binding have no resumeId. */
+export function finishSignInWait(
+  run: Run,
+  connection: Connection,
+  pending: NonNullable<Connection["auth"]>,
+) {
+  const id = pending.resumeId;
+  if (id === null || (id !== undefined && id !== connection.resume?.resumeId))
+    return;
+  const open = run.asking;
+  const origin = originOf(connection);
+  const related =
+    !open ||
+    ("signin" in open &&
+      open.signin.company === origin &&
+      open.signin.access === connection.resume?.access) ||
+    ("resume" in open &&
+      open.resume === origin &&
+      open.resumeId === connection.resume?.resumeId);
+  if (!related || run.removing || run.waiting) {
+    // Do not retire a suspended task's wait when another task owns focus.
+    if (waitingRequest(run, connection)) dropWaitingRequest(run, connection);
+    return;
+  }
+  return askToResume(run, connection);
 }
 
 /**
@@ -288,21 +365,13 @@ export function askToResume(
   connection: Connection,
   now = Date.now(),
 ) {
-  const resume = connection.resume;
+  const resume = waitingRequest(run, connection, now);
   if (!resume) return undefined;
-  const profile = connection.company
-    ? companyProfile(connection.company)
-    : undefined;
-  const granted = (connection.scopes ?? "").split(" ");
   if (
-    resume.at + RESUME_MS < now ||
-    !connection.accountToken ||
-    (resume.access === "write" &&
-      !canChange(profile, connection.scopes ?? "")) ||
-    // The exact permissions it waited for, every one.
-    resume.scopes?.some((s) => !granted.includes(s))
+    !canResume(connection, resume) ||
+    !isCurrentWaitingRequest(run, connection, now)
   ) {
-    delete connection.resume;
+    dropWaitingRequest(run, connection);
     return undefined;
   }
   const name = companyName(connection);
@@ -312,6 +381,7 @@ export function askToResume(
   // read what they asked to read is one question too many. A change still
   // asks, though it ends in a proposal they approve.
   const read = !!resume.read;
+  const resumeId = (resume.resumeId ??= crypto.randomUUID());
   const words = { name, request: quoted(resume.asked) };
   const text = read
     ? say(language, "resumeReading", words)
@@ -322,10 +392,19 @@ export function askToResume(
       ? spokenText(text, language)
       : say(language, "resumeAskSpoken", { name }),
     choices: [
-      { label: say(language, "resumeButton"), answer: { resume: origin } },
+      {
+        label: say(language, "resumeButton"),
+        answer: { resume: origin, resumeId },
+      },
     ],
   };
-  run.asking = { resume: origin };
+  run.asking = {
+    resume: origin,
+    resumeId,
+    ...(resume.taskId
+      ? { taskId: resume.taskId, waitingSince: resume.at }
+      : {}),
+  };
   // One question per request, and only the newest can be answered: an
   // earlier one about this request goes, one about another folds.
   const request = quoted(resume.asked);
@@ -385,7 +464,7 @@ export const pairExample = (asked: string) =>
 export function dropResume(run: Run, open: Asking | undefined) {
   if (open && "resume" in open) {
     const connection = connectionAt(run, open.resume);
-    if (connection) delete connection.resume;
+    if (connection) dropWaitingRequest(run, connection);
   }
 }
 
@@ -422,12 +501,19 @@ export function resume(
   turn: HeldTurn,
   request: ChatRequest,
   company: string,
+  open: Asking | undefined,
 ): Answered {
   const run = turn.conversation;
   const connection = connectionAt(run, company);
-  const waited = connection?.resume;
-  if (connection) delete connection.resume;
-  if (!connection || !waited || waited.at + RESUME_MS < Date.now())
+  const pressed = request.pressed;
+  const current = currentResume(run, open);
+  const waited =
+    connection &&
+    current?.connection === connection &&
+    (!pressed || ("resume" in pressed && matchesResumeAnswer(open, pressed)))
+      ? waitingRequest(run, connection)
+      : undefined;
+  if (!connection || !waited?.taskId)
     return says(
       turn,
       connection,
@@ -436,9 +522,12 @@ export function resume(
       }),
       turn.message,
     );
-  turn.asked = waited.asked;
-  turn.typed = turn.message;
-  if (!pairExample(waited.asked)) request.body.company = originOf(connection);
+  dropWaitingRequest(run, connection);
+  continueLoginTask(run, waited.taskId, waited.asked, waited.companies);
+  turn.resumeCompanies = waited.companies;
+  replaceRequest(turn, waited.asked, { show: turn.message });
+  if (waited.companies.length === 1 && !pairExample(waited.asked))
+    request.body.company = originOf(connection);
   return undefined;
 }
 

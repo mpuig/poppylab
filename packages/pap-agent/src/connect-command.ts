@@ -120,7 +120,9 @@ export function namedCommand(
   name: string,
   known: Known,
 ): ConnectCommand {
-  const said = name.trim().slice(0, 80);
+  // The tool already bounds input to 120 characters. Never match a
+  // truncated prefix: the discarded suffix may identify another origin.
+  const said = name.trim();
   const found = namedBy(said, namePool(known)).filter(
     (c, i, all) => all.findIndex((o) => place(o.url) === place(c.url)) === i,
   );

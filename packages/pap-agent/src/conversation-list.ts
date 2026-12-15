@@ -6,8 +6,8 @@
  * a conversation's words come from `/api/account?conversation=`.
  */
 import { serving } from "./deployment";
-import { listConversations, resetDemo } from "./runs";
-import { overBudget } from "./limits";
+import { ConversationReadConflict, listConversations, resetDemo } from "./runs";
+import { overBudget, conversationReadConflictReply } from "./limits";
 import {
   clearStandingInstructions,
   importStandingInstructions,
@@ -31,10 +31,16 @@ const disabled = () =>
 export async function conversationList(cookies: CookieStore) {
   if (!serving()) return disabled();
   const visitor = await browserUser(cookies);
-  return Response.json(
-    { conversations: visitor ? await listConversations(visitor) : [] },
-    { headers },
-  );
+  try {
+    return Response.json(
+      { conversations: visitor ? await listConversations(visitor) : [] },
+      { headers },
+    );
+  } catch (error) {
+    if (error instanceof ConversationReadConflict)
+      return toResponse(conversationReadConflictReply());
+    throw error;
+  }
 }
 
 /**
@@ -73,8 +79,16 @@ export async function conversationAction(
     );
   if (body?.action !== "reset-demo")
     return Response.json({ error: "Unknown action" }, { status: 400, headers });
-  await resetDemo(visitor);
-  // The rules were given for the old test customers' accounts.
+  const complete = await resetDemo(visitor);
+  // Even a partial reset may have changed the test customers' accounts.
   await clearStandingInstructions(visitor);
+  if (!complete)
+    return Response.json(
+      {
+        code: "conversation_reset_conflict",
+        error: "The reset could not finish. Reload and try again.",
+      },
+      { status: 409, headers },
+    );
   return Response.json({ reset: true }, { headers });
 }

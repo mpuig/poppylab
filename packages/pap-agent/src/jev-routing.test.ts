@@ -70,7 +70,10 @@ afterEach(() => {
 
 describe("Jev routing context", () => {
   it("can route the elliptical payment request to the earlier bill rather than the latest balance", async () => {
-    const run = conversation();
+    const run: Run = JSON.parse(JSON.stringify(conversation()));
+    const ids = run.taskMemory!.tasks.map((task) => task.id);
+    run.history = [];
+    delete run.transcript;
     const fetchMock = mockJev();
     const ask = vi.fn(async () => harborline);
     expect(await turnConnection(run, message, undefined, { ask })).toEqual({
@@ -80,6 +83,7 @@ describe("Jev routing context", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const body = String(fetchMock.mock.calls[0]![1].body);
     expect(body).not.toMatch(/PRIVATE-|156\.37|Mira mi factura|Qué saldo/);
+    for (const id of ids) expect(body).not.toContain(id);
     const { state, questions } = JSON.parse(body);
     expect(state).toEqual({
       message,

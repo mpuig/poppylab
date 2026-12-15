@@ -43,15 +43,12 @@ export { extensionOf } from "./playground-state";
 
 export function usePlayground(options: { onConnected?: () => void } = {}) {
   const s = usePlaygroundStore();
-  // An effect of the lifecycle's connects a Company, and the consent poll's
-  // callback posts to the chat: both reach a hook called after theirs, as
-  // it is in this render, once the render has run.
+  // Lifecycle effects reach hooks called later in this render.
   const lifecycle = useConversationLifecycle(s, {
     connectTo: (url) => companyActions.connectTo(url),
-  });
-  const account = useAccountActions(s, lifecycle, {
     post: (request, said, model) => chat.post(request, said, model),
   });
+  const account = useAccountActions(s, lifecycle);
   const companyActions = useCompanies(s, lifecycle, account, options);
   const extras = useCompanyExtras(s, lifecycle, account);
   const { setLimit } = useStandingInstructions(s, lifecycle, account);
@@ -64,6 +61,9 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     readOnly: !!s.ended,
     keptUntil: s.ended?.keptUntil,
     missing: s.missing,
+    restoring: s.phase === "opening" || s.phase === "restore-failed",
+    restoreFailed: s.phase === "restore-failed",
+    retryRestore: lifecycle.retryRestore,
     reloadConversation: lifecycle.reloadConversation,
     /**
      * The demo was reset under this page: its conversation has ended, and

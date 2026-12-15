@@ -144,6 +144,14 @@ export function ConversationLab() {
               >
                 <Square size={16} aria-hidden="true" /> Stop recording
               </button>
+            ) : capture.phase === "requesting" ? (
+              <button
+                type="button"
+                className={styles.primary}
+                onClick={capture.cancelPermission}
+              >
+                <Square size={16} aria-hidden="true" /> Cancel recording request
+              </button>
             ) : (
               <button
                 type="button"

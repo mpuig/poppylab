@@ -19,7 +19,7 @@
  *
  * Plain data and no I/O.
  */
-import { pointsAt, type Nameable } from "./company-names";
+import { pointsAt, routingNames, type Nameable } from "./company-names";
 import { companyName, originOf } from "./connections";
 import type { Connection } from "./run-types";
 
@@ -53,7 +53,9 @@ export function notAddressed(
 ): string | undefined {
   const here = originOf(connection);
   if (scope.chosen.includes(here)) return undefined;
-  const named = namedIn(scope.asked, scope.companies());
+  // A shared prefix is not a second addressee when another Company was
+  // named in full. Keep the broader veto for feedback report text below.
+  const { matches: named } = routingNames(scope.asked, scope.companies());
   if (!named.length || named.some((c) => originOf(c) === here))
     return undefined;
   const name = companyName(connection);

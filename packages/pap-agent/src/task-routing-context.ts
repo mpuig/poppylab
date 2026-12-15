@@ -1,25 +1,43 @@
-import { MAX_TURN_COMPANIES, originOf } from "./connections";
+import { MAX_TURN_COMPANIES } from "./connections";
 import type { Reading } from "./message-reading";
 import type { Run, Turn } from "./run-types";
 
 const HISTORY_LIMIT = 12;
 const SUSPENDED_LIMIT = 2;
 
-type Topic = "bill" | "balance" | "other";
+export type Topic = "bill" | "balance" | "other";
+const isTopic = (topic: unknown): topic is Topic =>
+  topic === "bill" || topic === "balance" || topic === "other";
 export type RoutingTask = { companies: readonly string[]; topic: Topic };
 export type TaskRoutingContext = {
   active: RoutingTask | undefined;
-  suspended: RoutingTask[];
+  suspended: readonly RoutingTask[];
   cancelled: boolean;
 };
 
+/** Project an already maintained view once for both routing interpreters.
+ * Copy only the fields in the routing contract. Never freeze the live task,
+ * carry account provenance or make an interpreter responsible for pruning. */
+export function routingSnapshot(context: TaskRoutingContext) {
+  const label = ({ companies, topic }: RoutingTask) =>
+    Object.freeze({ companies: Object.freeze([...companies]), topic });
+  return Object.freeze({
+    active: context.active && label(context.active),
+    suspended: Object.freeze(context.suspended.map(label)),
+    cancelled: context.cancelled,
+  });
+}
+
 export type TaskControl =
-  { cancel: true } | { resume: Topic | "previous" | "any" };
+  | { cancel: true }
+  | { complete: true }
+  | { suspend: true }
+  | { resume: Topic | "previous" | "any" };
 
 const BILL = /\b(?:bills?|invoices?|facturas?|recibos?)\b/;
 const BALANCE = /\b(?:balances?|saldos?)\b/;
 
-function topicOf(content: string): Topic {
+export function topicOf(content: string): Topic {
   const words = content.slice(0, 512).toLowerCase();
   const bill = BILL.test(words);
   const balance = BALANCE.test(words);
@@ -34,13 +52,28 @@ export function taskControlOf(content: string): TaskControl | undefined {
     .trim()
     .replace(/[.!¡]+$/u, "")
     .replace(/^¡/u, "")
-    .trim();
+    .trim()
+    // Expand Spanish “al” only after the return command. The entire target
+    // must still match a known topic, never a compound request or payment.
+    .replace(/^volvamos al /u, "volvamos a el ");
   if (
     /^(?:never mind|nevermind|forget it|cancel (?:this|the current) task|olvídalo|olvidalo|déjalo|dejalo|cancela (?:esta|la) tarea)$/u.test(
       words,
     )
   )
     return { cancel: true };
+  if (
+    /^(?:finish (?:this|the current) task|i[’']m done with this task|termina (?:esta|la) tarea)$/u.test(
+      words,
+    )
+  )
+    return { complete: true };
+  if (
+    /^(?:pause (?:this|the current) task|suspend (?:this|the current) task|pausa (?:esta|la) tarea)$/u.test(
+      words,
+    )
+  )
+    return { suspend: true };
   const resume =
     /^(?:resume|continue|(?:let['’]s )?(?:go )?back to|retomemos|retoma|reanuda|volvamos a)(?: (.+))?$/u.exec(
       words,
@@ -101,6 +134,13 @@ const temporalFragments = new Set([
   "last night",
   "last week",
   "last month",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
   "hoy",
   "ayer",
   "anteayer",
@@ -108,23 +148,51 @@ const temporalFragments = new Set([
   "anoche",
   "la semana pasada",
   "el mes pasado",
+  "lunes",
+  "martes",
+  "miercoles",
+  "jueves",
+  "viernes",
+  "sabado",
+  "domingo",
 ]);
 
 /** Without routing evidence, only inherit for wording that supplies no new task. */
-function implicitFollowUp(message: string): boolean {
+export function implicitFollowUp(message: string): boolean {
   if (message.length > 120) return false;
   const words = normalized(message);
   const detail = words.replace(
     /^(?:and |what about |how about |que tal |y el de |y la de |y )/u,
     "",
   );
-  return isBareTaskFollowUp(message) || temporalFragments.has(detail);
+  return (
+    isBareTaskFollowUp(message) ||
+    temporalFragments.has(detail.replace(/^(?:on |el )/u, ""))
+  );
 }
 
 export const isTaskCorrection = (message: string) =>
   /^(?:(?:no|actually|rather|en realidad|mejor|perdón|perdon)\s*[,;:]|(?:actually|instead|mejor)\s)/iu.test(
     message.trim(),
   );
+
+/** Ordinary routing hints only. Identity, revisions, account provenance and
+ * continuation of a pending login are decided separately by task memory. */
+export function ordinaryTaskHints(
+  asked: string,
+  focused: RoutingTask | undefined,
+  continuingTopic?: Topic,
+) {
+  const topic = topicOf(asked);
+  const correction = isTaskCorrection(asked);
+  const continues =
+    !!focused &&
+    (topic === "other" || topic === focused.topic) &&
+    (continuingTopic === focused.topic ||
+      correction ||
+      implicitFollowUp(asked));
+  return { topic, correction, continues };
+}
 
 const primary = (task: RoutingTask) => task.companies.at(-1)!;
 const sameTask = (a: RoutingTask, b: RoutingTask) =>
@@ -134,7 +202,7 @@ const sameTask = (a: RoutingTask, b: RoutingTask) =>
 
 /** Preserve the reading only when routing kept the same ordered task group. */
 export function readContinuingTopic(
-  run: Pick<Run, "connections" | "history" | "transcript">,
+  active: RoutingTask | undefined,
   companies: readonly string[],
   message: string,
   reading: Reading | null | undefined,
@@ -148,11 +216,6 @@ export function readContinuingTopic(
     reading.mentions.some((origin) => !companies.includes(origin))
   )
     return undefined;
-  const { active } = taskRoutingContext(
-    run.history,
-    new Set(run.connections.map(originOf)),
-    run.transcript,
-  );
   const topic = topicOf(message);
   return active &&
     (topic === "other" || topic === active.topic) &&
@@ -161,10 +224,10 @@ export function readContinuingTopic(
     : undefined;
 }
 
-export function resumeTask(
-  context: TaskRoutingContext,
+export function resumeTask<T extends RoutingTask>(
+  context: { active: T | undefined; suspended: readonly T[] },
   resume: Extract<TaskControl, { resume: unknown }>["resume"],
-): RoutingTask | undefined {
+): T | undefined {
   const { active, suspended } = context;
   if (resume === "previous") return suspended[0];
   if (resume === "any")
@@ -200,13 +263,8 @@ function legacyUsing(
   user: Turn,
   answer: Turn | undefined,
   shown: NonNullable<Run["transcript"]>,
-): string[] | undefined {
-  if (
-    !eligible(answer) ||
-    answer.role !== "assistant" ||
-    answer.company !== user.company
-  )
-    return undefined;
+  strict = false,
+): string[] | null | undefined {
   const matches = shown.flatMap((entry, index) => {
     if (
       entry.role !== "user" ||
@@ -222,12 +280,64 @@ function legacyUsing(
     return next?.role === "assistant" &&
       !next.earlier &&
       !next.direct &&
-      next.company === user.company &&
-      next.content === answer.content
+      next.company === user.company
       ? [next]
       : [];
   });
-  return matches.length === 1 ? matches[0]?.using : undefined;
+  const exact =
+    eligible(answer) &&
+    answer.role === "assistant" &&
+    answer.company === user.company
+      ? matches.filter((entry) => entry.content === answer.content)
+      : [];
+  if (exact.length === 1 && (!strict || matches.length === 1))
+    return exact[0]?.using;
+  return strict && matches.some((entry) => entry.using?.length)
+    ? null
+    : undefined;
+}
+
+export const taskRequestKey = (text: string) => text.trim().slice(0, 2000);
+
+/** Legacy waits can use only an unambiguous request anchor, not a coarse topic. */
+export function legacyRequestGroup(
+  run: Pick<Run, "history" | "transcript">,
+  asked: string,
+) {
+  const shown = run.transcript ?? [];
+  for (let index = shown.length - 1; index >= 0; index--) {
+    const entry = shown[index]!;
+    if (entry.role !== "user" || entry.direct || entry.earlier) continue;
+    if (taskRequestKey(entry.content) === asked) break;
+    if (isTaskCorrection(entry.content)) return null;
+  }
+  const matches = run.history.flatMap((turn, index) =>
+    eligible(turn) &&
+    turn.role === "user" &&
+    turn.company &&
+    taskRequestKey(turn.content) === asked
+      ? [{ turn, index }]
+      : [],
+  );
+  if (!matches.length) return undefined;
+  if (matches.length !== 1) return null;
+  const { turn, index } = matches[0]!;
+  if (
+    run.history
+      .slice(index + 1)
+      .some(
+        (later) =>
+          eligible(later) &&
+          later.role === "user" &&
+          isTaskCorrection(later.content),
+      )
+  )
+    return null;
+  const companies =
+    turn.using ?? legacyUsing(turn, run.history[index + 1], shown, true);
+  if (companies === null || (companies && companies.at(-1) !== turn.company))
+    return null;
+  return companies ?? [turn.company!];
 }
 
 function confirmedResume(
@@ -237,7 +347,7 @@ function confirmedResume(
 ): RoutingTask | undefined {
   const { topic, companies } = answer.resumedTask ?? {};
   if (
-    (topic !== "bill" && topic !== "balance" && topic !== "other") ||
+    !isTopic(topic) ||
     (resume !== "any" && resume !== "previous" && resume !== topic) ||
     answer.content !== TASK_RESUMED[topic] ||
     !Array.isArray(companies) ||
@@ -255,13 +365,23 @@ function confirmedResume(
 export function taskRoutingContext(
   history: readonly Turn[],
   connected: ReadonlySet<string>,
-  transcript: Run["transcript"] = [],
+  transcript?: Run["transcript"],
 ): TaskRoutingContext {
+  return scanTasks(history, connected, transcript).context;
+}
+
+export function scanTasks(
+  history: readonly Turn[],
+  connected: ReadonlySet<string>,
+  transcript: Run["transcript"] = [],
+) {
   const context: TaskRoutingContext = {
     active: undefined,
     suspended: [],
     cancelled: false,
   };
+  // Only the latest request in a task can anchor a legacy login wait.
+  const latestRequests = new Map<RoutingTask, string>();
   const activate = (task: RoutingTask) => {
     context.suspended = [
       ...(context.active ? [context.active] : []),
@@ -289,7 +409,10 @@ export function taskRoutingContext(
           context.cancelled = true;
         } else if (control && "resume" in control) {
           const task = confirmedResume(answer, control.resume, connected);
-          if (task) activate(task);
+          if (task) {
+            const suspended = context.suspended.find((t) => sameTask(t, task));
+            if (suspended || !context.cancelled) activate(suspended ?? task);
+          }
         }
       }
       continue;
@@ -303,22 +426,25 @@ export function taskRoutingContext(
       !companies.every((origin) => connected.has(origin))
     )
       continue;
-    const topic = topicOf(turn.content);
+    let topic = topicOf(turn.content);
     const previous = context.active;
-    const task = { companies, topic };
-    if (
-      topic === "other" &&
-      previous &&
-      sameTask({ companies, topic: previous.topic }, previous) &&
-      (isTaskCorrection(turn.content) ||
-        (turn.continuingTopic === undefined
-          ? implicitFollowUp(turn.content)
-          : turn.continuingTopic === previous.topic))
-    )
-      continue;
-    activate(task);
+    if (topic === "other" && !context.cancelled) {
+      // This label was saved only after routing to the same ordered group.
+      // It remains evidence when the earlier request leaves the window.
+      if (isTopic(turn.continuingTopic)) topic = turn.continuingTopic;
+      else if (
+        previous &&
+        sameTask({ companies, topic: previous.topic }, previous) &&
+        (isTaskCorrection(turn.content) || implicitFollowUp(turn.content))
+      )
+        topic = previous.topic;
+    }
+    const hint = { companies, topic };
+    const task = previous && sameTask(previous, hint) ? previous : hint;
+    if (task !== previous) activate(task);
+    latestRequests.set(task, taskRequestKey(turn.content));
   }
-  return context;
+  return { context, latestRequests };
 }
 
 /** The compatible single-origin projection consumed by the Jev classifier. */

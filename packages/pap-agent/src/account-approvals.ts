@@ -1,20 +1,48 @@
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
+import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { agentName } from "./agent";
 import { canChange } from "./account-permissions";
+import {
+  accountOperationAttempt,
+  fenceReplacement,
+  finishRetry,
+  retryGuard,
+  accountOperationGuard,
+  priorApprovalBlock,
+  reconcileAccountOperation,
+  reserveAccountOperation,
+} from "./account-operation-authority";
 import { accountRecovery } from "./account-recovery";
 import type { AccountRequest } from "./account-request";
 import { allowanceReason, BUDGET_FACTOR, MAX_PER_HOUR } from "./auto-approval";
 import { applyingLine, notAppliedLine } from "./inspector-log";
+import {
+  canDecideOperation,
+  canSettleOperation,
+  hasRetryEvidence,
+  operationActionable,
+  operationDisclosure,
+  retryAccountAllowed,
+} from "./operation-policy";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
 import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
-import { recordOperation, sendApproval, type Operation } from "./runtime";
+import {
+  approvalFor,
+  recordOperation,
+  sendApproval,
+  type Operation,
+} from "./runtime";
+import {
+  confirmedApprovalSummary,
+  validateOperation,
+} from "./operation-validation";
 import { shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
-  activeInstruction,
+  readInstructionAuthority,
   releaseAgentApproval,
   reserveAgentApproval,
 } from "./standing-instruction-store";
@@ -23,6 +51,9 @@ import { companyName, originOf } from "./connections";
 import { languageOf } from "./language";
 import { say } from "./lines";
 import { recordOutcome, settleQuestion, shownTranscript } from "./transcript";
+import { RunNotSaved } from "./run-size";
+import { checkpointApproval } from "./runs";
+import { observe } from "./observe";
 import { json } from "./web";
 
 /**
@@ -95,9 +126,10 @@ function outcomeUnknown(
   return json(
     {
       code: "outcome_unknown",
+      operationState: "uncertain",
       next: "status",
       operation: shownOperation(op),
-      error: `An approval of this change was already sent to ${name}, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which ${name} performs at most once, or check with ${name} and say whether the change was done.`,
+      error: `An approval of this change may already have reached ${name}, and its outcome is unknown: the change may have been made. Nothing was sent now. Retry the same approval, which ${name} performs at most once, or check with ${name} and say whether the change was done.`,
     },
     { status: 409, headers: { "Cache-Control": "no-store" } },
   );
@@ -139,8 +171,36 @@ function settle(request: AccountRequest, op: Operation) {
   const { run, connection, body, said } = request;
   const outcome = body.outcome;
   if (outcome !== "done" && outcome !== "not_done") throw new Error();
-  if (op.state !== "uncertain") return outcomeKnown(op, "settle");
+  if (!canSettleOperation(op)) return outcomeKnown(op, "settle");
   const name = companyName(connection);
+  const dispatch = request.approval;
+  if (dispatch) {
+    dispatch.dispatchState ??= "not_dispatched";
+    const attempt = accountOperationAttempt(
+      dispatch.visitor,
+      connection,
+      op,
+      dispatch.held.id,
+      true,
+    );
+    if (attempt) {
+      const result =
+        outcome === "done"
+          ? "performed"
+          : op.agentSuperseded || op.requiresHumanApproval || op.agentDeclined
+            ? "close"
+            : "release";
+      (dispatch.held.approvalRefunds ??= []).push({
+        checkpointVersion: dispatch.held.version,
+        origin: originOf(connection),
+        operationId: op.operation_id,
+        resolution: { ...attempt, outcome: result },
+        release: async (paired) => {
+          if (!paired) await reconcileAccountOperation(attempt, result);
+        },
+      });
+    }
+  }
   transitionOperation(op, {
     kind: "settled",
     outcome,
@@ -179,33 +239,48 @@ function settle(request: AccountRequest, op: Operation) {
  * outcome isn't known (§7).
  *
  * An agent approval takes one of the hour's places before it is sent
- * (`reserveAgentApproval`), and keeps it when it is performed or possibly
- * performed (`keep`). Its retry is the same approval (§7) and takes none.
- * Any other answer shows nothing was performed, and the place is given
- * back. A store that fails then fails nothing the Company already did.
+ * (`reserveAgentApproval`). Its retry is the same approval (§7) and
+ * takes none. Once a checkpoint may have committed, return the place
+ * only when a save durably replaces that evidence with nonperformance.
  */
 export async function decide(request: AccountRequest) {
-  const hour: AgentPlace = { keep: false };
+  const hour: ApprovalReservation = { mayBeCheckpointed: false };
   try {
     return await decideOn(request, hour);
   } finally {
-    const user = request.caller.user();
-    if (hour.place && !hour.keep && user)
-      await releaseAgentApproval(
-        user,
-        originOf(request.connection),
-        hour.place,
-      ).catch(() => undefined);
+    if (!hour.mayBeCheckpointed) {
+      if (hour.uncheckpointedAttempt)
+        await reconcileAccountOperation(
+          hour.uncheckpointedAttempt,
+          "release",
+        ).catch(() => undefined);
+      const user = request.caller.user();
+      if (hour.place && user)
+        await releaseAgentApproval(
+          user,
+          originOf(request.connection),
+          hour.place,
+        ).catch(() => undefined);
+    }
   }
 }
 
-/** The hour's place an agent approval took, and whether it keeps it. */
-type AgentPlace = { place?: string; keep: boolean };
+type ApprovalReservation = {
+  place?: string;
+  mayBeCheckpointed: boolean;
+  uncheckpointedAttempt?: NonNullable<
+    ReturnType<typeof accountOperationAttempt>
+  >;
+};
 
-async function decideOn(request: AccountRequest, hour: AgentPlace) {
+async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
   const { run, connection, body, trace, said, written } = request;
   const op = storedOperation(connection, body.id ?? "");
-  if (!op)
+  if (
+    !op ||
+    !operationActionable(run, connection, op) ||
+    operationDisclosure(op) === "hidden"
+  )
     return json(
       {
         code: "proposal_not_found",
@@ -232,10 +307,12 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   // keeps it, never from the request: the one set for the account this
   // sign-in is for, or none (`standing-instruction-store.ts`).
   const user = request.caller.user();
-  const standing =
-    body.instruction !== undefined
-      ? await activeInstruction(user, connection)
+  const authority =
+    body.instruction !== undefined &&
+    (body.action === "approve" || body.action === "not_applied")
+      ? await readInstructionAuthority(user, connection)
       : undefined;
+  const standing = authority?.instruction;
   if (body.action === "not_applied") {
     // The page runs the instruction's check as proposals arrive, so it is
     // the one to see that it leaves these terms to the User. The check is
@@ -245,7 +322,8 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     if (!instruction) throw new Error();
     // An approval the Company declined or answered with new terms got
     // its own line then.
-    const answered = op.agentDeclined || op.agentSuperseded;
+    const answered =
+      op.agentDeclined || op.agentSuperseded || op.requiresHumanApproval;
     // Only the hour's allowance can hold back terms the instruction
     // covers. The page counts it, over every conversation with the
     // Company as the server does, so the page says which limit.
@@ -280,20 +358,32 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
   // approval, in the User's name or Iris's, is only ever made by "approve".
   if (
     body.action === "retry" &&
-    (op.state === "proposed" || (op.state === "uncertain" && !op.approval))
+    (op.state === "proposed" ||
+      (canSettleOperation(op) && !hasRetryEvidence(op)))
   )
     return nothingToRetry(op);
-  if (body.action === "retry" && op.state !== "uncertain")
+  if (body.action === "retry" && !canSettleOperation(op))
     return outcomeKnown(op, "retry");
   // Terms already decided or answered are never decided again; terms
   // that ran out are asked for again.
   if (
     (body.action === "approve" || body.action === "decline") &&
-    op.state !== "proposed"
+    !canDecideOperation(op)
   )
     return ranOut(op) ? noLongerWaits(op) : outcomeKnown(op, body.action);
+  if (op.tapOnly && body.input === "typed") {
+    if (request.approval) request.approval.dispatchState ??= "not_dispatched";
+    return json(
+      {
+        code: "manual_review_required",
+        error: "Review the exact terms and decide on the proposal itself.",
+      },
+      { status: 409 },
+    );
+  }
   // Declining is local: the Company kept nothing to cancel (Operations v3).
   if (body.action === "decline") {
+    if (request.approval) request.approval.dispatchState ??= "not_dispatched";
     transitionOperation(op, { kind: "declined" });
     return json(
       {
@@ -303,12 +393,27 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       { headers: { "Cache-Control": "no-store" } },
     );
   }
-  if (!connection.accountToken) throw new ProtocolError(401, undefined);
+  if (!connection.accountToken || connection.accountUnavailable)
+    throw new ProtocolError(401, undefined);
+  if (body.action === "retry" && !retryAccountAllowed(connection, op))
+    return json(
+      {
+        code: "approval_account_changed",
+        next: "status",
+        operation: shownOperation(op),
+        error:
+          "This approval cannot be retried with this sign-in. Check with the Company to find out what happened. Nothing was sent.",
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
   // Approving needs a scope that can change something (Company hints).
   if (!canChange(companyProfile(connection.company!), connection.scopes ?? ""))
     throw new ProtocolError(403, "insufficient_scope");
   // Terms whose time ran out while they waited.
-  if (body.action === "approve" && Date.parse(op.expires_at) <= Date.now()) {
+  const deadline =
+    body.action === "approve" ? Date.parse(op.expires_at) : undefined;
+  const expired = () => deadline !== undefined && !(Date.now() < deadline);
+  if (expired()) {
     transitionOperation(op, { kind: "expired" });
     return noLongerWaits(op);
   }
@@ -324,15 +429,19 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     const covered = instruction && coveredBy(op, instruction);
     // The page wrote this line before it asked.
     if (covered) written.push(applyingLine(covered.text));
-    let refusal = op.agentDeclined
-      ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
-      : op.agentSuperseded
-        ? "The Company answered an approval on your standing instruction with new terms. Approve them yourself if you want them."
-        : !instruction
-          ? "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them."
-          : !covered
-            ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
-            : undefined;
+    let refusal = op.tapOnly
+      ? "Review and decide on the proposal yourself."
+      : op.requiresHumanApproval
+        ? "The Company declined your earlier approval. Review these terms yourself before deciding again."
+        : op.agentDeclined
+          ? "The Company declined an approval on your standing instruction for this. Approve it yourself if you want it."
+          : op.agentSuperseded
+            ? "The Company answered an approval on your standing instruction with new terms. Approve them yourself if you want them."
+            : !instruction
+              ? "No standing instruction of yours applies to the account you're signed in with here. Approve these terms yourself if you want them."
+              : !covered
+                ? "Your standing instruction doesn't cover these exact terms. Approve them yourself if you want them."
+                : undefined;
     // The hour's approvals on the User's instructions at this Company, in
     // every conversation of theirs: kept with the instruction, so a client
     // that skips the page's own count can't spread them over several. The
@@ -383,9 +492,144 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     approver = "agent";
     rule = covered.text;
   }
-  // This approval gets its own answer, and however the Company answers
-  // it, this operation is the one something happened to last.
-  transitionOperation(op, { kind: "send" });
+  if (expired()) {
+    transitionOperation(op, { kind: "expired" });
+    return noLongerWaits(op);
+  }
+  const dispatch = request.approval;
+  if (!dispatch || dispatch.held.run !== run || !op.request)
+    throw new RunNotSaved("conflict");
+  const instructionGuard =
+    authority && deadline !== undefined && dispatch.visitor === user
+      ? { ...authority.guard, before: deadline }
+      : undefined;
+  if (hour.place && !instructionGuard) throw new RunNotSaved("conflict");
+  const input = body.input === "typed" ? "typed" : "tap";
+  const prepared = structuredClone(op);
+  transitionOperation(prepared, { kind: "send" });
+  approvalFor(prepared, approver, input);
+  // Only a positive pre-transport observation permits recovery as proposed.
+  // A failed storage acknowledgement may still leave an uncertain checkpoint.
+  dispatch.dispatchState ??= "not_dispatched";
+  const automatic = !!hour.place;
+  const attempt = accountOperationAttempt(
+    dispatch.visitor,
+    connection,
+    prepared,
+    dispatch.held.id,
+    body.action === "retry",
+  );
+  let fence;
+  if (attempt && !attempt.retry) {
+    const legacy = await priorApprovalBlock(
+      dispatch.visitor,
+      connection,
+      op.operation_id,
+    );
+    const reservation =
+      legacy === "unknown"
+        ? "blocked"
+        : await reserveAccountOperation(
+            attempt,
+            automatic,
+            legacy === "closed",
+            dispatch.held.run.busyUntil,
+          );
+    if (reservation === "reserved") {
+      hour.uncheckpointedAttempt = attempt;
+      prepared.authorityClaim = attempt.claim;
+      prepared.authorityV2 = true;
+      fence = await accountOperationGuard(attempt, automatic);
+    }
+    if (reservation === "blocked" || !fence) {
+      observe("operation.blocked");
+      return json(
+        {
+          code: automatic ? "not_covered" : "approval_unsettled",
+          operation: shownOperation(op),
+          error:
+            "Nothing was sent. Check earlier approvals of this change and resolve any unknown outcome in its original conversation.",
+          trace,
+        },
+        { status: 409, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  } else if (attempt?.retry) {
+    fence = await retryGuard(attempt);
+    if (!fence) throw new RunNotSaved("conflict");
+    prepared.authorityClaim = attempt.claim;
+  } else if (automatic) throw new RunNotSaved("conflict");
+  const checkpointVersion = await checkpointApproval(
+    dispatch.visitor,
+    dispatch.held,
+    connection,
+    { ...prepared, state: "uncertain" },
+    () => !expired(),
+    (possible) => {
+      hour.mayBeCheckpointed = possible;
+    },
+    fence
+      ? {
+          ...(instructionGuard ?? { key: fence.key, version: fence.version }),
+          authority: fence,
+          before: Math.min(
+            deadline ?? Infinity,
+            dispatch.held.run.busyUntil ?? 0,
+          ),
+        }
+      : undefined,
+    attempt && !attempt.retry && !automatic
+      ? () => accountOperationGuard(attempt, false)
+      : undefined,
+  );
+  if (checkpointVersion === "guard_changed")
+    return json(
+      {
+        code: automatic ? "not_covered" : "approval_unsettled",
+        operation: shownOperation(op),
+        error:
+          "The approval status or standing instruction changed. Nothing was submitted. Check the current status before deciding.",
+        trace,
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
+  if (checkpointVersion !== undefined) observe("operation.checkpoint");
+  const reconcileOnSave = (
+    automaticOutcome: "release" | "close" | "performed",
+    refund: boolean,
+  ) => {
+    const place = refund ? hour.place : undefined;
+    if (checkpointVersion === undefined || (!attempt && !(place && user)))
+      return;
+    const origin = originOf(connection);
+    (dispatch.held.approvalRefunds ??= []).push({
+      checkpointVersion,
+      origin,
+      operationId: op.operation_id,
+      ...(attempt && { resolution: { ...attempt, outcome: automaticOutcome } }),
+      release: async (paired) => {
+        if (attempt && !paired)
+          await reconcileAccountOperation(attempt, automaticOutcome).catch(
+            () => undefined,
+          );
+        if (place && user) await releaseAgentApproval(user, origin, place);
+      },
+    });
+  };
+  const refundOnSave = () => reconcileOnSave("release", true);
+  // A first approval can expire while storage is checkpointing it. A
+  // retry answers a different question: what became of that same send.
+  if (checkpointVersion === undefined || expired()) {
+    transitionOperation(op, { kind: "expired" });
+    refundOnSave();
+    return noLongerWaits(op);
+  }
+  // Only storage calls it uncertain provisionally. The answer handler
+  // still distinguishes a first send from a retry of an earlier approval.
+  transitionOperation(op, { kind: "send" }, prepared.changed);
+  op.approval = prepared.approval!;
+  if (prepared.authorityClaim) op.authorityClaim = prepared.authorityClaim;
+  if (prepared.authorityV2) op.authorityV2 = true;
   // The request that carries the approval, for the page's log: its method
   // and path, as a tool's own line names it. Read now, since an answer
   // that ends the operation forgets the request.
@@ -404,19 +648,21 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       `POST ${sent ? new URL(sent).pathname : "approval"} · refused by the Company · HTTP ${error.status}${code ? ` ${code}` : ""}`,
     );
   };
-  request.operationRequested = true;
+  dispatch.dispatchState = "attempted";
+  if (body.action === "retry") observe("operation.retry");
+  request.operationRequested = op;
   let completedSummary: string;
+  let lostLink = false;
   try {
-    // How the User answered: in words in the chat, or with a button.
-    const input = body.input === "typed" ? "typed" : "tap";
-    const result = (await sendApproval(connection, op, approver, input)) as {
-      summary?: unknown;
-    } | null;
-    hour.keep = true;
-    completedSummary =
-      typeof result?.summary === "string"
-        ? result.summary.slice(0, 2000)
-        : "The Company performed the approved operation.";
+    const result = await sendApproval(
+      connection,
+      prepared,
+      approver,
+      input,
+      deadline,
+    );
+    completedSummary = confirmedApprovalSummary(op, result);
+    reconcileOnSave("performed", false);
     transitionOperation(op, {
       kind: "performed",
       approver,
@@ -424,11 +670,18 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       summary: completedSummary,
     });
   } catch (error) {
+    if (deadline !== undefined && error instanceof ApprovalDeadlineExceeded) {
+      delete request.operationRequested;
+      transitionOperation(op, { kind: "expired" });
+      refundOnSave();
+      return noLongerWaits(op);
+    }
     if (
       error instanceof ProtocolError &&
       error.status === 403 &&
       error.code === "approval_declined"
     ) {
+      reconcileOnSave("close", approver === "agent");
       if (approver === "agent") {
         // §6: the Company won't take Iris's approval. Nothing was done;
         // the User decides now, with an approval of their own.
@@ -476,6 +729,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     }
     // §6: the Company returned other terms. Never approve them for the User.
     let next: ReturnType<typeof recordOperation> | undefined;
+    let agentAnswer = false;
     if (
       error instanceof ProtocolError &&
       error.status === 403 &&
@@ -485,6 +739,37 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         operation_id?: unknown;
         revision?: unknown;
       };
+      if (attempt && (approver === "agent" || attempt.retry)) {
+        // Even if the Company supplies terms we can't present or the run
+        // save loses its lease, their ID must not regain automatic approval.
+        let replacement: ReturnType<typeof validateOperation> | undefined;
+        try {
+          replacement = validateOperation(error.operation);
+        } catch {
+          // A malformed response establishes no new operation identity.
+        }
+        if (replacement) {
+          agentAnswer = approver === "agent";
+          if (
+            replacement.operation_id !== op.operation_id ||
+            (attempt.retry &&
+              agentAnswer &&
+              replacement.revision !== op.revision)
+          ) {
+            // A failed acknowledgement is ambiguous. Only re-read and strengthen
+            // the row; never resend an approval or offer a replacement on error.
+            const fence = () =>
+              fenceReplacement(attempt, replacement.operation_id, agentAnswer);
+            try {
+              await fence().catch(fence);
+            } catch {
+              lostLink = true;
+              transitionOperation(op, { kind: "unknown" });
+              throw new RunNotSaved("failed");
+            }
+          }
+        }
+      }
       if (
         body.action === "retry" &&
         (named.operation_id !== op.operation_id ||
@@ -552,6 +837,10 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
             why: "refused",
             summary: again,
           });
+        // recordOperation replaced the card. All downstream consumers must
+        // classify the refusal from the same canonical operation.
+        request.operationRequested = next;
+        reconcileOnSave("close", true);
         return json(
           {
             code: "approval_not_accepted",
@@ -580,6 +869,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         approver,
         summary: changed,
       });
+      reconcileOnSave(approver === "agent" ? "close" : "release", true);
       return json(
         {
           code: "terms_changed",
@@ -614,6 +904,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
           why: "refused",
           summary: waits,
         });
+      if (body.action === "approve") refundOnSave();
       return json(
         {
           code: refusal,
@@ -626,15 +917,19 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
       );
     }
     if (
-      // §8.12, §8.3: closed for good, and a message the Company had
-      // accepted would have got its first answer again.
-      refusal === "conversation_closed" ||
-      // The Company no longer has it. Only a first send is known then.
-      (refusal === "conversation_not_found" && body.action === "approve")
+      // A closed or missing thread refuses this send. Its bounded request
+      // history may have evicted an earlier success; never settle a retry here.
+      body.action === "approve" &&
+      (refusal === "conversation_closed" ||
+        refusal === "conversation_capacity" ||
+        refusal === "conversation_not_found")
     ) {
       const summary =
-        "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.";
+        refusal === "conversation_capacity"
+          ? "This conversation is full. Nothing was performed. Ask for fresh terms in a new conversation."
+          : "The conversation this was proposed in has ended, so it can't be approved any more. Nothing was performed. Ask for the change again to get fresh terms.";
       transitionOperation(op, { kind: "expired", summary });
+      refundOnSave();
       return json(
         {
           code: refusal,
@@ -659,8 +954,6 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
     ) {
       // Lost response, timeout, 503 in progress: the outcome is unknown.
       transitionOperation(op, { kind: "unknown" });
-      // It may have been performed, so it keeps its place in the hour.
-      hour.keep = true;
     } else if (body.action === "approve" && !accountRecovery(error)) {
       // Any other 4xx is the Company refusing the request: it performed
       // nothing, and no allowance is used. The terms and the approval
@@ -680,6 +973,7 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         why: "refused",
         summary: refused,
       });
+      reconcileOnSave(agentAnswer ? "close" : "release", true);
       return json(
         {
           code: "not_performed",
@@ -690,8 +984,25 @@ async function decideOn(request: AccountRequest, hour: AgentPlace) {
         },
         { status: 409, headers: { "Cache-Control": "no-store" } },
       );
+    } else if (body.action === "approve") {
+      // Sign-in and permission refusals are rendered by the account route.
+      refundOnSave();
     }
     throw error;
+  } finally {
+    // A retry can leave the old uncertainty untouched (e.g. a closed thread).
+    // Classify once at the end of the attempt, not just on state transitions.
+    if (body.action === "retry") {
+      const final = request.operationRequested ?? op;
+      if (attempt && final.state === "uncertain" && !lostLink)
+        await finishRetry(attempt).catch(() => undefined);
+      if (final.state === "uncertain") observe("operation.retry_unresolved");
+      else if (final.state === "succeeded")
+        observe("operation.retry_confirmed");
+      else if (final.state === "superseded")
+        observe("operation.retry_superseded");
+      else observe("operation.retry_refused");
+    } else if (op.state === "uncertain") observe("operation.uncertain");
   }
   recordOutcome(
     run,

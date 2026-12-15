@@ -141,8 +141,8 @@ describe("the model's instructions", () => {
     // the broader-change example left, now that code backs both. The
     // arithmetic rule took what the proposal example's second half and
     // two restatements left: the answer after new terms is cut to what
-    // doesn't repeat them (`withoutTerms`), a step that only says what
-    // it will do is asked to go on (`promises`), and a Company's own
+    // doesn't repeat them (`withoutTerms`), a text-only step is final
+    // (so a tool must be called in the same step), and a Company's own
     // agent is offered only where it has one. What matches nothing, also
     // in a follow-up, took what "is ready", the read example's flight
     // number and the rest of that room left. The language rule's latest

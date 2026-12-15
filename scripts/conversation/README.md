@@ -1,5 +1,19 @@
 # Synthetic conversation benchmark
 
+Use `pnpm -s bench:architecture --details` for the [Native 13A architecture comparison](../../docs/native-architecture.md). It pairs ordinary chat, simulated Jev routing and Native windows on two development scripts, with separate eager-model and virtual Voice controls. Offline only.
+
+Use `pnpm -s bench:intent --details` for the [read intent experiment](../../docs/read-intent.md). It compares proposed tool calls, blocked invocations, observed status GETs and sign-in questions across synthetic account states. No provider or real account is used.
+
+Use `pnpm -s bench:zero contrast --details` to distinguish a local reading, a route and an actual simulated status read, or `pnpm -s bench:zero development` for the original A1 scripts. [System Zero](../../docs/system-zero.md) describes the decision inventory, contrast labels and limitations.
+
+To compare combined Jev reads with both the reference hybrid and local rules, use `pnpm -s bench:fusion pilot` or `pnpm -s bench:fusion development --details`. See [System One fusion](../../docs/system-one-fusion.md) for the scope and limitations.
+
+For the seven-slot offline [semantic evaluation](../../docs/semantic-evaluation.md), start with `pnpm -s bench:semantic --plan`. The pilot and development rehearsals do not call providers or run the reserved evaluation split.
+
+For multi-turn runtime replay with simulated Companies, run `pnpm -s bench:intelligence`. See [Conversation intelligence](../../docs/conversation-intelligence.md) for the corpus, scoring and limits of the scripted baselines.
+
+For paired Voice trials, three-mode controller simulation and offline rescoring of existing reports, see [Conversation Benchmark 2.0](../../docs/conversation-benchmark.md). `pnpm -s bench:conversation` needs no provider keys.
+
 Compare inference-only classifiers on the same synthetic English (`en`) and Spanish (`es`) conversation checkpoints. This is a benchmark simulation, **not** a test of a deployed agent or voice session. It never connects to a company, sends messages to users, changes conversation state, or executes or approves a payment. The company origins use `.invalid` and are only labels.
 
 ## Run

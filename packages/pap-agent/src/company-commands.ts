@@ -26,8 +26,9 @@ import {
   questionCents,
   type ProposalRef,
 } from "./approval-question";
+import { RESUME_ID_PATTERN, type ResumeAnswer } from "./resume-answer";
 import { money } from "./operation-presentation";
-import { consentKind } from "./pending";
+import { consentKind, type CompanyRef } from "./pending";
 import type { Nameable } from "./company-names";
 
 /** A permission's name, as a Company names it: visible ASCII, no spaces. */
@@ -102,7 +103,7 @@ export type Answer =
       };
     }
   | { signout: string }
-  | { resume: string }
+  | ResumeAnswer
   | { invitation: { company: string; accept: boolean } };
 
 /**
@@ -110,7 +111,12 @@ export type Answer =
  * the chat route in place of a message, and the page shows `label` as
  * what the User said. `label` is text to show and nothing else.
  */
-export type Choice = { label: string; answer: Answer };
+export type Choice = {
+  label: string;
+  answer: Answer;
+  /** An open question, not just a button to connect a directory listing. */
+  connectOffer?: CompanyRef;
+};
 
 /** A removal Iris asked the User to confirm, kept until they answer. */
 export type Removing = {
@@ -192,6 +198,17 @@ export function readAnswer(value: unknown): Answer | undefined {
       ? { message, ...(company !== undefined ? { company } : {}) }
       : undefined;
   }
+  if ("resume" in value) {
+    const { resume, resumeId, ...other } = value as Record<string, unknown>;
+    if (
+      !origin(resume) ||
+      Object.keys(other).length ||
+      (resumeId !== undefined &&
+        (typeof resumeId !== "string" || !RESUME_ID_PATTERN.test(resumeId)))
+    )
+      return undefined;
+    return { resume, ...(resumeId !== undefined ? { resumeId } : {}) };
+  }
   const [[kind, named] = [], ...more] = Object.entries(value);
   if (more.length) return undefined;
   const fields = (one: unknown) =>
@@ -253,12 +270,7 @@ export function readAnswer(value: unknown): Answer | undefined {
       ? { invitation: { company: asked.company, accept: asked.accept } }
       : undefined;
   }
-  if (kind === "signout" || kind === "resume")
-    return !origin(named)
-      ? undefined
-      : kind === "signout"
-        ? { signout: named }
-        : { resume: named };
+  if (kind === "signout") return origin(named) ? { signout: named } : undefined;
   if (kind === "swap") {
     const asked = fields(named);
     const keys = asked ? Object.keys(asked) : [];
@@ -419,6 +431,19 @@ export const choice = (
   catalog: readonly Nameable[],
 ): Choice => ({ label: answerLabel(run, answer, catalog), answer });
 
+/** The button under a question about connecting one Company and going on. */
+export function connectOfferChoice(
+  run: Pick<Run, "connections" | "former" | "language">,
+  company: Nameable,
+  catalog: readonly Nameable[],
+): Choice {
+  const origin = originOf(company);
+  return {
+    ...choice(run, { connect: origin }, catalog),
+    connectOffer: { origin, name: company.name },
+  };
+}
+
 /** The Companies an answer names, as a request to remove them names them. */
 export const companiesAt = (
   run: Pick<Run, "connections" | "former">,
@@ -560,7 +585,7 @@ export async function performCommand(
       ...(done ?? { changed: false, trace: [] }),
       say: done ? `${done.say} ${asked}` : asked,
       told: done ? `${done.told} ${asked}` : asked,
-      choices: [choice(run, { connect: originOf(offer) }, catalog)],
+      choices: [connectOfferChoice(run, offer, catalog)],
       offer: { company: offer.url, name: offer.name, asked: command.rest },
     };
   }

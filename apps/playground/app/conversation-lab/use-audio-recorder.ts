@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 
 export const recordingLimitSeconds = 60;
 
-type Capture = { dispose: () => void; stop?: () => void };
+type Capture = {
+  dispose: () => void;
+  cancelPermission?: () => void;
+  stop?: () => void;
+};
 
 export function useAudioRecorder() {
   const capture = useRef<Capture | null>(null);
@@ -13,8 +17,9 @@ export function useAudioRecorder() {
 
   useEffect(
     () => () => {
-      capture.current?.dispose();
+      const current = capture.current;
       capture.current = null;
+      current?.dispose();
     },
     [],
   );
@@ -35,23 +40,38 @@ export function useAudioRecorder() {
     let stream: MediaStream | undefined;
     let recorder: MediaRecorder | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    function releaseStream() {
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = undefined;
+    }
     const pending: Capture = {
       dispose: () => {
         clearTimeout(timer);
-        if (recorder) {
-          recorder.onstop = recorder.onerror = recorder.ondataavailable = null;
-          if (recorder.state !== "inactive") recorder.stop();
+        try {
+          if (recorder) {
+            recorder.onstop =
+              recorder.onerror =
+              recorder.ondataavailable =
+                null;
+            if (recorder.state !== "inactive") recorder.stop();
+          }
+        } finally {
+          releaseStream();
         }
-        stream?.getTracks().forEach((track) => track.stop());
+      },
+      cancelPermission: () => {
+        finish();
       },
     };
     capture.current = pending;
     setPhase("requesting");
 
     function finish() {
-      pending.dispose();
+      if (capture.current !== pending) return false;
       capture.current = null;
+      pending.dispose();
       setPhase("idle");
+      return true;
     }
 
     try {
@@ -60,6 +80,7 @@ export function useAudioRecorder() {
         pending.dispose();
         return;
       }
+      delete pending.cancelPermission;
       const media = new MediaRecorder(stream);
       recorder = media;
       const chunks: Blob[] = [];
@@ -70,26 +91,25 @@ export function useAudioRecorder() {
         const blob = new Blob(chunks, {
           type: media.mimeType || chunks[0]?.type || "",
         });
-        finish();
+        if (!finish()) return;
         if (blob.size) onClip(blob);
         else setError("No audio was captured. Try again or import a file.");
       };
       media.onerror = () => {
-        finish();
+        if (!finish()) return;
         setError("Recording failed. Try again or import a file.");
       };
       pending.stop = () => {
-        if (media.state === "inactive") return;
+        if (capture.current !== pending || media.state === "inactive") return;
         setPhase("stopping");
         media.stop();
-        stream?.getTracks().forEach((track) => track.stop());
+        releaseStream();
       };
       media.start();
       setPhase("recording");
       timer = setTimeout(pending.stop, recordingLimitSeconds * 1000);
     } catch (cause) {
-      if (capture.current !== pending) return;
-      finish();
+      if (!finish()) return;
       setError(
         cause instanceof DOMException && cause.name === "NotAllowedError"
           ? "Microphone permission was denied. Enable it in your browser or import a file."
@@ -100,6 +120,7 @@ export function useAudioRecorder() {
 
   return {
     start,
+    cancelPermission: () => capture.current?.cancelPermission?.(),
     stop: () => capture.current?.stop?.(),
     phase,
     error,

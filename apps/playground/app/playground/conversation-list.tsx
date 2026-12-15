@@ -111,7 +111,7 @@ export function ConversationList({
       onReset();
       load();
     } catch {
-      setError("The reset didn’t go through. Nothing changed; try again.");
+      setError("Couldn’t confirm the reset. Reload the page and try again.");
     } finally {
       setWorking(false);
     }

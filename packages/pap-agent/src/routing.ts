@@ -42,16 +42,17 @@ import { agentName } from "./agent";
 import { jevAvailable, jevRouteCompany } from "./jev";
 import { jevTaskHints } from "./jev-routing-context";
 import {
-  isBareTaskFollowUp,
+  implicitFollowUp,
   isTaskCorrection,
   resumeTask,
+  routingSnapshot,
   taskControlOf,
-  taskRoutingContext,
   type TaskRoutingContext,
   type RoutingTask,
 } from "./task-routing-context";
+import { rememberedTasks } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { namedBy, namedFully, pointsAt } from "./company-names";
+import { namedBy, namedFully, routingNames } from "./company-names";
 import {
   companyName,
   connectionAt,
@@ -245,8 +246,16 @@ export function directConnection(
 }
 
 type TaskRoute =
-  | { taskControl: "cancelled" | "noActive" | "noMatch" | "needRequest" }
-  | { taskControl: "resumed"; task: RoutingTask };
+  | {
+      taskControl:
+        | "cancelled"
+        | "completed"
+        | "suspended"
+        | "noActive"
+        | "noMatch"
+        | "needRequest";
+    }
+  | { taskControl: "resumed"; task: RoutingTask & { id: string } };
 
 /**
  * The Company a turn is for, with the others its task needs at once
@@ -319,6 +328,11 @@ export const ROUTING_INTRO = "You choose which Company a User's message to";
  * quoted as data that the instructions say is never an instruction.
  * §10.2: nothing of the User's sign-in is in it, no token, key or secret.
  */
+const routingLabel = ({ companies, topic }: RoutingTask): RoutingTask => ({
+  companies,
+  topic,
+});
+
 function modelQuestion(
   message: string,
   connected: readonly Candidate[],
@@ -377,8 +391,8 @@ function modelQuestion(
       ...(context.active || context.suspended.length
         ? {
             task_context: {
-              active: context.active ?? null,
-              suspended: context.suspended,
+              active: context.active ? routingLabel(context.active) : null,
+              suspended: context.suspended.map(routingLabel),
             },
           }
         : {}),
@@ -522,9 +536,9 @@ function chosenOf(
  * a bank account goes on with both.
  */
 export function lastTask(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
 ): Connection[] {
-  const origins = contextOf(run).active?.companies ?? [];
+  const origins = rememberedTasks(run).active?.companies ?? [];
   return origins.length > 1
     ? origins.map((origin) => connectionAt(run, origin)!)
     : [];
@@ -532,27 +546,25 @@ export function lastTask(
 
 /** Local task controls and bare continuations of a dropped task take precedence over model interpretation. */
 export function localTaskRoute(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
   message: string,
-  context?: TaskRoutingContext,
+  context?: ReturnType<typeof rememberedTasks>,
 ): TaskRoute | undefined {
   const control = taskControlOf(message);
-  if (!control && !isBareTaskFollowUp(message)) return undefined;
-  context ??= contextOf(run);
+  if (!control && !implicitFollowUp(message)) return undefined;
+  context ??= rememberedTasks(run);
   if (!control)
-    return context.cancelled ? { taskControl: "needRequest" } : undefined;
+    return context.cancelled || (!context.active && context.suspended.length)
+      ? { taskControl: "needRequest" }
+      : undefined;
   if ("cancel" in control)
     return { taskControl: context.active ? "cancelled" : "noActive" };
+  if ("complete" in control)
+    return { taskControl: context.active ? "completed" : "noActive" };
+  if ("suspend" in control)
+    return { taskControl: context.active ? "suspended" : "noActive" };
   const task = resumeTask(context, control.resume);
   return task ? { taskControl: "resumed", task } : { taskControl: "noMatch" };
-}
-
-function contextOf(run: Pick<Run, "connections" | "transcript" | "history">) {
-  return taskRoutingContext(
-    run.history,
-    new Set(run.connections.map(originOf)),
-    run.transcript,
-  );
 }
 
 /**
@@ -594,7 +606,7 @@ function contextOf(run: Pick<Run, "connections" | "transcript" | "history">) {
  * approval.
  */
 export async function turnConnection(
-  run: Pick<Run, "connections" | "transcript" | "history">,
+  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
   message: string,
   hint?: string,
   how: {
@@ -607,21 +619,20 @@ export async function turnConnection(
     reading?: () => Promise<Reading | null | undefined>;
   } = {},
 ): Promise<Routed> {
-  const context = contextOf(run);
+  const tasks = rememberedTasks(run);
   const local =
-    how.taskControls !== false && localTaskRoute(run, message, context);
+    how.taskControls !== false && localTaskRoute(run, message, tasks);
   if (local) return local;
   const catalog = how.catalog ?? [];
   const others = catalog.filter((c) => !connectionAt(run, c.url));
-  const outside = run.connections.filter(
-    (c) => !catalog.some((l) => originOf(l) === originOf(c)),
-  );
-  // The Companies the message names exactly, the connected ones first: a
-  // Company outside the catalog by its whole name only.
-  const namedConnected = run.connections.filter((c) =>
-    pointsAt(message, nameable(c, catalog), outside.includes(c)),
-  );
-  const namedOthers = others.filter((c) => pointsAt(message, c));
+  const pool = [
+    ...run.connections.map((c) => ({
+      ...nameable(c, catalog),
+      item: c,
+      allowPrefix: catalog.some((l) => originOf(l) === originOf(c)),
+    })),
+    ...others.map((c) => ({ ...c, item: c, allowPrefix: true })),
+  ];
   let read: Reading | null | undefined;
   const reading = async () =>
     read === undefined ? (read = (await how.reading?.()) ?? null) : read;
@@ -636,21 +647,31 @@ export async function turnConnection(
   // offer; or a connected Company outside the catalog by its whole name,
   // never by words it begins with (a Company called "Yes Please Pay" is
   // no answer to "yes").
-  const byCatalog = namedBy(
-    message,
-    catalog.map((c) => ({ ...c, item: connectionAt(run, c.url) ?? c })),
-  );
-  const byWhole = namedFully(
-    message,
-    outside.map((c) => ({ ...nameable(c, catalog), item: c })),
-  );
-  const alone = byCatalog.length ? byCatalog : byWhole;
+  const listed = catalog.map((c) => ({
+    ...c,
+    item: connectionAt(run, c.url) ?? c,
+  }));
+  const full = namedFully(message, [
+    ...listed,
+    ...pool.filter((c) => !c.allowPrefix),
+  ]);
+  const alone = full.length ? full : namedBy(message, listed);
+  if (alone.length > 1) return { ask: [...run.connections], why: "none" };
   if (alone.length === 1) {
     const { item } = alone[0]!;
     return run.connections.includes(item as Connection)
       ? { connection: item as Connection }
       : { offer: item as CatalogCompany, why: "name", alone: true };
   }
+  const { matches, conflict } = routingNames(
+    message,
+    pool,
+    (c) => c.allowPrefix,
+  );
+  const namedConnected = run.connections.filter((c) =>
+    matches.some((m) => m.item === c),
+  );
+  const namedOthers = others.filter((c) => matches.some((m) => m.item === c));
   const correction = isTaskCorrection(message);
   const rejectedTarget =
     correction && /\b(?:not|except|sin|excepto)\b|[,;:]\s*no\b/iu.test(message);
@@ -659,14 +680,27 @@ export async function turnConnection(
   const [only, ...rest] = run.connections;
   // Nothing to choose between: the only Company, with no other to offer.
   if (only && !rest.length && !others.length)
-    return { connection: only, fallback: true };
+    return conflict
+      ? { ask: [only], why: "none" }
+      : { connection: only, fallback: true };
   const connected = candidates(run);
+  const context = routingSnapshot(tasks);
   const active =
     context.active?.companies.map((origin) => connectionAt(run, origin)!) ?? [];
-  const last = active.at(-1);
+  const latestRequest = run.history
+    .filter((entry) => entry.role === "user" && !entry.direct)
+    .at(-1);
+  // A local connection command can focus the next ellipsis without
+  // replacing the active task or becoming a resumable task itself.
+  const ownCompany =
+    active.length && latestRequest?.company && !latestRequest.taskId
+      ? connectionAt(run, latestRequest.company)
+      : undefined;
+  const last = ownCompany ?? active.at(-1);
   const task = active.length > 1 ? active : [];
   if (
     correction &&
+    !conflict &&
     !rejectedTarget &&
     namedConnected.length === 1 &&
     !namedOthers.length
@@ -709,6 +743,10 @@ export async function turnConnection(
           how.timeout ?? MODEL_CHOICE_MS,
         )
       : undefined);
+  // Do not turn a conflicting name into a decision by falling back to the
+  // previous task, even if the reading suggests continuity.
+  if (conflict && (!chosen || chosen === "unsure" || chosen === "none"))
+    return { ask: [...run.connections], why: "none" };
   // About no Company, as the model says, unless the message names a
   // connected one, or the reading says it is a request or goes on from
   // the last turn: then the model's "none" is no answer.

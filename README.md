@@ -68,6 +68,8 @@ To try [two Companies in one request](docs/chat-workspace.md#several-companies-i
 
 ## How it works
 
+Follow a bill request from speech or text through sign-in and approval in the [architecture guide](docs/architecture.md). It explains what Jev and the language model can suggest, what the runtime checks, and how Iris remembers a task across turns.
+
 - **Discovery and access.** The [protocol client](packages/pap-client) discovers Company endpoints and handles signed Sessions, OAuth, and DPoP-bound tokens. Sign-in starts with read access. Permission to propose changes is separate from approval.
 - **Approvals.** Under [Operations v3](spec/1.0/extensions-operations.md), the Company supplies the terms and revision. Iris asks for approval unless an account-specific standing instruction covers the change. If the outcome is unknown, retry the same approval instead of requesting a new change.
 - **Privacy.** Direct Conversation messages stay out of model prompts. If an account changes during an unresolved approval, Iris can still check the outcome without exposing the previous account’s details to the model. See [data retention](https://poppylab.dev/privacy).
@@ -79,6 +81,7 @@ To try [two Companies in one request](docs/chat-workspace.md#several-companies-i
 | [apps/playground](apps/playground)             | Next.js playground, Inspector, docs, and `/api/v1`                                          |
 | [apps/voice-demo](apps/voice-demo)             | Standalone voice client                                                                     |
 | [packages/pap-agent](packages/pap-agent)       | Iris, conversations, approvals, and the [OpenAPI contract](packages/pap-agent/openapi.json) |
+| [packages/pap-channel](packages/pap-channel)   | Shared client lifecycle, consent, proposal ordering and stream coordination                 |
 | [packages/pap-company](packages/pap-company)   | Shared gateway and visitor isolation for the five [Company apps](apps)                      |
 | [packages/pap-client](packages/pap-client)     | Protocol transport, discovery, OpenAPI and MCP tools                                        |
 | [packages/pap-core](packages/pap-core)         | Shared schemas, types, and specification references                                         |

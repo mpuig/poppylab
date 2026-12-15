@@ -68,7 +68,7 @@ export function parsePricing(text) {
   return pricing;
 }
 
-function estimate(attempt, rates) {
+export function estimate(attempt, rates) {
   if (!rates) return null;
   if (Object.hasOwn(rates, "usdPerRequest"))
     return attempt.httpOk ? rates.usdPerRequest : null;
@@ -110,7 +110,7 @@ export function accountForComparison(rows, pricing) {
   });
 }
 
-function ledger(attempts) {
+export function ledger(attempts) {
   const knownCosts = attempts.flatMap(({ estimatedUsd }) =>
     estimatedUsd === null ? [] : [estimatedUsd],
   );

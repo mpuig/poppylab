@@ -7,7 +7,11 @@ import {
   type ContractStore,
 } from "@poppy-lab/pap-agent/testing";
 import { importStateKey, sealedBackend } from "@poppy-lab/pap-agent/sealed";
-import { vi } from "vitest";
+import {
+  inspectOperationRecovery,
+  recoverOperationReservations,
+} from "@poppy-lab/pap-agent/operation-recovery";
+import { expect, it, vi } from "vitest";
 import { plainDurableBackend } from "./visitor-storage";
 
 vi.mock("cloudflare:workers", () => ({
@@ -39,16 +43,30 @@ const { PoppyVisitor } = (await import(/* @vite-ignore */ visitorModule)) as {
  * what is put and hands out a clone of what it keeps. `fail` makes its
  * next write throw, as a storage error does, before anything is kept.
  */
-function storage(failing: { next: boolean }) {
-  const data = new Map<string, unknown>();
+function storage(failing: { next: boolean; after?: number }) {
+  let data = new Map<string, unknown>();
   let alarm: number | null = null;
   const write = () => {
-    if (failing.next) {
+    if (
+      failing.next ||
+      (failing.after !== undefined && failing.after-- === 0)
+    ) {
       failing.next = false;
       throw new Error("Durable Object storage operation failed");
     }
   };
-  return {
+  const store = {
+    async transaction<T>(apply: (txn: unknown) => Promise<T>) {
+      const before = structuredClone(data);
+      const previousAlarm = alarm;
+      try {
+        return await apply(store);
+      } catch (error) {
+        data = before;
+        alarm = previousAlarm;
+        throw error;
+      }
+    },
     async get<T>(key: string) {
       return structuredClone(data.get(key)) as T | undefined;
     },
@@ -79,14 +97,16 @@ function storage(failing: { next: boolean }) {
       alarm = null;
     },
   };
+  return store;
 }
 
 /**
  * One object per visitor, reached as the Worker reaches it: by RPC, which
  * copies the arguments and the answer.
  */
-function durable(): ContractStore {
-  const failing = { next: false };
+function durable(
+  failing: { next: boolean; after?: number } = { next: false },
+): ContractStore {
   const objects = new Map<string, VisitorObject>();
   const stub = (visitor: string) => {
     let object = objects.get(visitor);
@@ -115,6 +135,42 @@ function durable(): ContractStore {
 }
 
 const stateKey = importStateKey(Buffer.alloc(32, 9).toString("base64url"));
+
+it("recovers a sealed preparation after failure on the second transactional write", async () => {
+  const failing: { next: boolean; after?: number } = { next: false };
+  const inner = durable(failing).backend;
+  const backend = sealedBackend(inner, stateKey);
+  const origin = "https://store.example";
+  const key = `operation-authority:${origin}`;
+  const claim = "a".repeat(43);
+  const pending = { claim, manual: true };
+  await backend.put(
+    "bucket",
+    key,
+    { action: { ...pending, prepareUntil: 1 } },
+    null,
+  );
+  failing.after = 1;
+  await expect(
+    backend.put("bucket", "run:a", "checkpoint", null, undefined, {
+      key,
+      version: 1,
+      authority: { key, version: 1, replace: { action: pending } },
+    }),
+  ).rejects.toThrow("storage operation failed");
+  expect(await backend.get("bucket", "run:a")).toBeUndefined();
+  expect(
+    (await inspectOperationRecovery(backend, "bucket", origin)).counts
+      .reclaimable,
+  ).toBe(1);
+  expect(
+    (await recoverOperationReservations(backend, "bucket", origin)).recovered,
+  ).toBe(1);
+  expect(await backend.get("bucket", key)).toEqual({
+    version: 2,
+    value: { action: true },
+  });
+});
 
 backendContract("the visitor's Durable Object", durable);
 backendContract("the sealed visitor's Durable Object", () => {

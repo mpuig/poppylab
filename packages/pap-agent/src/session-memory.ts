@@ -1,3 +1,4 @@
+import { clearTaskRecording } from "./task-memory";
 /**
  * Session memory: what the model keeps of a conversation that goes on for
  * longer than it can be sent word for word. The newest turns are sent as
@@ -24,7 +25,8 @@
  *   whose summary fails answers from its recent turns alone, and keeps
  *   the others for the next try.
  */
-import { ModelRequestError, summarize } from "@poppy-lab/llm-adapters/server";
+import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
+import { summarize } from "./observed-model";
 import { agentName } from "./agent";
 import type { HeldTurn } from "./chat-turn";
 import { connectionAt, originOf } from "./connections";
@@ -66,6 +68,15 @@ export const MEMORY_LIMITS = {
   /** Characters of one turn's words, as the summarizer reads them. */
   part: 2000,
 } as const;
+
+/** A wider model window is not a larger retention allowance. Only the
+ * opt-in local Native path uses it. The emergency retry stays small. */
+export type MemoryWindow = "standard" | "extended";
+function limits(window: MemoryWindow) {
+  return window === "extended"
+    ? { trigger: 2 * TRIGGER_TOKENS, keep: TRIGGER_TOKENS }
+    : MEMORY_LIMITS;
+}
 
 /**
  * About four characters to a token, as pi estimates it: no tokenizer, and
@@ -172,6 +183,8 @@ export function forgetSummaryWith(
  * and standing instructions stay: those are the User's, not its memory.
  */
 export function forgetEarlier(run: Run) {
+  run.taskMemory = { tasks: [] };
+  clearTaskRecording(run);
   delete run.summary;
   run.history = [];
   delete run.asking;
@@ -219,6 +232,7 @@ function summaryTurn(summary: SessionSummary): Turn {
  */
 export function modelTurns(
   run: Pick<Run, "connections" | "history" | "summary">,
+  window: MemoryWindow = "standard",
 ) {
   const summary = currentSummary(run);
   // Within the budget, as after a summary: turns a failed summary left
@@ -227,7 +241,7 @@ export function modelTurns(
     ...(summary ? [summaryTurn(summary)] : []),
     ...recentTurns(
       run.history.filter((turn) => outcomeHistoryAllowed(run, turn)),
-      MEMORY_LIMITS.trigger,
+      limits(window).trigger,
     ),
   ];
 }
@@ -306,13 +320,14 @@ function bounded(text: string) {
 export function wouldSummarize(
   run: Pick<Run, "connections" | "history" | "summary">,
   asked: string,
+  window: MemoryWindow = "standard",
 ) {
   const summary = currentSummary(run);
   return (
     (summary ? tokensOf(summaryTurn(summary).content) : 0) +
       turnsTokens(run.history) +
       tokensOf(asked) >
-    MEMORY_LIMITS.trigger
+    limits(window).trigger
   );
 }
 
@@ -331,7 +346,7 @@ export function wouldSummarize(
  * says. The Inspector says which.
  */
 async function compact(
-  turn: HeldTurn,
+  turn: Pick<HeldTurn, "conversation" | "provider" | "modelConfig">,
   trace: string[],
   keep: number,
   cutAnyway: boolean,
@@ -438,10 +453,11 @@ export function watched<T extends { execute: (...args: never[]) => unknown }>(
  * (`fresh`). Demo mode never comes here: it has no model to summarize with.
  */
 export async function withMemory<T>(
-  turn: HeldTurn,
+  turn: Pick<HeldTurn, "conversation" | "provider" | "modelConfig" | "asked">,
   trace: string[],
   ask: (turns: Turn[]) => Promise<T>,
   fresh: () => boolean,
+  window: MemoryWindow = "standard",
 ): Promise<T> {
   const run = turn.conversation;
   // What a turn that fails puts back: no summary or cut is kept for it.
@@ -450,12 +466,12 @@ export async function withMemory<T>(
     for (const back of undo.reverse()) back();
     return error;
   };
-  if (wouldSummarize(run, turn.asked)) {
-    const back = await compact(turn, trace, MEMORY_LIMITS.keep, false);
+  if (wouldSummarize(run, turn.asked, window)) {
+    const back = await compact(turn, trace, limits(window).keep, false);
     if (back) undo.push(back);
   }
   try {
-    return await ask(modelTurns(run));
+    return await ask(modelTurns(run, window));
   } catch (error) {
     const tooLong =
       error instanceof ModelRequestError &&

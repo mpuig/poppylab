@@ -1,12 +1,10 @@
 import { randomId } from "@poppy-lab/pap-client";
-import { companyProfile } from "@poppy-lab/pap-core";
-import { runModel } from "@poppy-lab/llm-adapters/server";
-import { agentName } from "./agent";
-import { accountNote } from "./account-permissions";
+import { answerConversation } from "./model-conversation";
+import { connectionNote } from "./account-permissions";
+import { forgetNeed } from "./account-needs";
 import { companyRef, originOf } from "./connections";
 import { companiesView, lostAccess } from "./conversation-view";
 import { demoPayBill } from "./demo-pay-bill";
-import { modelProvider } from "./free-model";
 import { readable } from "./demo-text";
 import { offeredTools } from "./routing";
 import { connect, type Connection, type Operation } from "./runtime";
@@ -32,10 +30,10 @@ import {
   recordCompanyTurn,
   turnAddressed,
   turnState,
-  VOICE_STYLE_NOTE,
+  turnInstructions,
   type HeldTurn,
 } from "./chat-turn";
-import { languageNote, languageOf } from "./language";
+import { languageOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import {
@@ -44,11 +42,11 @@ import {
   waitingReminder,
 } from "./operation-note";
 import { ProposalsFull } from "./operation-store";
-import { boundHistory, watched, withMemory } from "./session-memory";
+import { boundHistory } from "./session-memory";
 import { calculateTool } from "./calculate-tool";
-import { amountCheck } from "./amount-check";
 import { spokenText } from "./spoken";
 import { json } from "./web";
+import { beginRoutedTask } from "./task-memory";
 
 /**
  * A turn whose task needs several Companies (`several.ts`): the tools of
@@ -63,6 +61,8 @@ export async function severalTurn(
   at: Connection,
 ) {
   const { scope, conversation, catalog, provider } = turn;
+  beginRoutedTask(conversation, turn.asked, companies.map(originOf));
+  for (const company of companies) forgetNeed(company);
   // The reading's language, for the note and the stream, before any word.
   await readingOf(turn);
   scope.parts = newParts(
@@ -133,125 +133,46 @@ export async function severalTurn(
     part.trace.push(
       `Offered the model ${Object.keys(part.tools).length - count} of ${part.ref.name}'s ${Object.keys(part.tools).length} tools · at most ${SEVERAL_LIMITS.tools} in a turn with several Companies`,
     );
-  if (scope.did.before) turn.stream?.line(scope.did.before);
-  // The changes whose terms the model read with `operation_terms`.
   const read: Array<{ connection: Connection; op: Operation }> = [];
-  // Every amount the answer states has to come from what the turn holds.
-  const check = amountCheck(
-    conversation,
-    scope.trace,
-    [turn.message, turn.asked, turn.typed ?? ""],
-    turn.asked,
-  );
-  check.sources.push(scope.did.before ?? "");
-  // Whether the model said or did anything: a turn that did is never
-  // asked again (`withMemory`).
-  const ran = { any: false };
-  let wrote = false;
-  const stream = turn.stream;
-  // Each sentence checked for an amount with no source before it is sent.
-  const checked = stream ? check.streamed((s) => stream.text(s)) : undefined;
-  const onText = checked
-    ? (piece: string) => {
-        wrote = true;
-        checked.push(piece);
-      }
-    : undefined;
-  // The conversation's newest turns, after the summary of the earlier
-  // ones (`session-memory.ts`). Its memory lines are the turn's own.
-  const text = await withMemory(
-    turn,
-    scope.trace,
-    (context) => {
-      scope.context = context;
+  const text = await answerConversation(turn, {
+    steps: SEVERAL_LIMITS.steps,
+    prepare(context) {
       // The Companies' own words for the changes asked for at them, as a
       // tool's result marked as Company content, never in the system
       // context.
       const terms = operationTermsTool(
-        parts.map((part) => part.connection),
-        turnAccounts(
-          conversation,
-          parts.map((part) => part.connection),
-          context,
-        ),
+        companies,
+        turnAccounts(conversation, companies, context),
         (told) => read.push(...told),
       );
       // What waits for the User, said again next to their message.
-      const waiting = waitingReminder(parts.map((part) => part.connection));
+      const waiting = waitingReminder(companies);
       // Whose each tool is and what may cross between them (§10.1), then
       // the User's account at each, as a turn with one is told.
-      const told = [
+      const told = turnInstructions(
+        turn,
         severalNote(parts),
-        ...parts.map(({ connection: c }) =>
-          accountNote(c.company!.document.organization.name, {
-            signedIn: !!c.accountToken,
-            lost: !!c.accountUnavailable,
-            granted: c.scopes ?? "",
-            profile: companyProfile(c.company!),
-          }),
-        ),
-        // What became of the changes asked for at them, as stored.
-        operationsNote(
-          parts.map((part) => part.connection),
-          Date.now(),
-          !!terms,
-        ),
-        turn.voice ? VOICE_STYLE_NOTE : undefined,
-        // The language the agent's own lines are in.
-        languageNote(turn.reading?.language),
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      check.sources.push(
-        told,
-        waiting ?? "",
-        ...context.map(({ content }) => content),
+        ...companies.map(connectionNote),
+        operationsNote(companies, Date.now(), !!terms),
       );
-      return runModel(
-        modelProvider(provider),
-        [
-          ...context.map(({ role, content }) => ({ role, content })),
-          ...(waiting ? [{ role: "user" as const, content: waiting }] : []),
-          { role: "user", content: turn.asked },
-        ],
-        check.tools(
-          watched(
-            {
-              ...offered.tools,
-              ...(terms ? { operation_terms: terms } : {}),
-              // Arithmetic on amounts, exact: never the model's own.
-              calculate: calculateTool(),
-            },
-            ran,
-          ),
-        ),
-        {
-          ...turn.modelConfig,
-          name: agentName(),
-          steps: SEVERAL_LIMITS.steps,
-          onText,
-          // No answer from the model, even asked again: what was done where.
-          unanswered: () =>
-            noAnswer(
-              languageOf(conversation),
-              calls.map((c) => ({ ...c, company: c.company.name })),
-            ),
-          // An amount with no source: asked once more, with `calculate`.
-          recheck: (answer) => check.recheck(answer),
-          context: told,
+      return {
+        instructions: told,
+        waiting,
+        tools: {
+          ...offered.tools,
+          ...(terms ? { operation_terms: terms } : {}),
+          calculate: calculateTool(),
         },
-      );
+      };
     },
-    () => !ran.any && !wrote,
-  )
-    .then((answer) => {
-      // The answer's last sentence, which nothing after it ended.
-      checked?.end();
-      return check.final(answer, languageOf(conversation));
-    })
-    .catch((error: unknown) => {
-      throw stop.full?.error ?? error;
-    });
+    unanswered: () =>
+      noAnswer(
+        languageOf(conversation),
+        calls.map((c) => ({ ...c, company: c.company.name })),
+      ),
+  }).catch((error: unknown) => {
+    throw stop.full?.error ?? error;
+  });
   // A proposal with nowhere to keep it ends the turn with the agent's own
   // words, whatever the model went on to say (`ProposalsFull`).
   if (stop.full) {
@@ -357,7 +278,7 @@ function severalAnswer(
       mode: turn.provider,
       from,
       ...(scope.did.before ? { before: scope.did.before } : {}),
-      ...turnState(at),
+      ...turnState(at, conversation),
       company: parts.flatMap((part) =>
         part.shown.map((entry) => ({ ...entry, from: part.ref })),
       ),

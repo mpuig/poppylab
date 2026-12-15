@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   openApiTools,
   ProtocolError,
@@ -13,12 +14,14 @@ import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
 import {
   accountWordsWithheld,
+  ClosedRevisionReplay,
   recordOperation,
   UnchangedProposal,
 } from "./operation-store";
 import { outcomeAllowed } from "./operation-disclosure";
 import {
   approvalRequired,
+  inactiveReplay,
   outcomeUnknown,
   succeededReplay,
   unchangedResult,
@@ -26,9 +29,21 @@ import {
 import { refusedLine } from "./protocol-log";
 import { termLabelRoutes, termLabelsAt } from "./term-labels";
 import type { Connection } from "./run-types";
+import { knownRevision } from "./operation-evidence";
 import { outgoingProtocolRequest, papRequest } from "./transport";
 import { UserFacingError } from "./user-error";
 
+export type ProposalGate = {
+  replacement?: {
+    url: string;
+    proposal: string;
+    revision: string;
+    check: () => void;
+  };
+  operation: string;
+  contract: string;
+  beforeSend: () => void;
+};
 export async function openApiConnect(
   connection: Connection,
   url: string,
@@ -36,6 +51,8 @@ export async function openApiConnect(
   sandbox: boolean,
   /** The description, when `connect` has read it already. */
   described?: unknown,
+  readContracts?: Map<string, string>,
+  gate?: ProposalGate,
 ): Promise<Record<string, ApiTool>> {
   const company = connection.company!;
   const profile = companyProfile(company);
@@ -96,6 +113,20 @@ export async function openApiConnect(
       // Stopped here, before the Company is asked: `sent: false` tells the
       // model and the demo that this is no answer of the Company's.
       // A read only reads: once allowed, the agent goes on with it.
+      if (
+        gate &&
+        (method !== "POST" ||
+          (gate.replacement && gate.replacement.url !== target) ||
+          !scopes.some((scope) => {
+            const changes = profile.scopeHints[scope]?.changes;
+            return (
+              profile.scopes.includes(scope) &&
+              (changes === "reversible" || changes === "irreversible")
+            );
+          }) ||
+          new URL(target).origin !== new URL(connection.url).origin)
+      )
+        throw Error("Not a scoped proposal");
       const read = method === "GET" ? { read: true as const } : {};
       if (scopes.length && !connection.accountToken) {
         notSent(trace, "sign-in needed");
@@ -113,9 +144,15 @@ export async function openApiConnect(
       try {
         // An error body of the Company's own is kept on the error, so the
         // chat can show a number from it (never its words).
-        return await papRequest(connection, target, method, body, {
+        const response = await papRequest(connection, target, method, body, {
           errorBody: true,
+          ...(gate ? { beforeSend: gate.beforeSend } : {}),
         });
+        if (gate)
+          throw new UserFacingError(
+            "The Company did not return reviewable terms. Check its records before making another request.",
+          );
+        return response;
       } catch (error) {
         // Operations v3 §4: refused, nothing performed, operation attached.
         if (
@@ -145,15 +182,36 @@ export async function openApiConnect(
           }
           throw error;
         }
+        if (gate?.replacement) {
+          gate.replacement.check();
+          const raw = error.operation as
+            { operation_id?: unknown; revision?: unknown } | undefined;
+          if (
+            raw?.operation_id !== gate.replacement.proposal ||
+            typeof raw.revision !== "string" ||
+            raw.revision === gate.replacement.revision ||
+            knownRevision(connection, gate.replacement.proposal, raw.revision)
+          )
+            throw new UserFacingError(
+              "The Company did not return a new revision of this proposal.",
+            );
+        }
         let op;
         try {
           op = recordOperation(
             connection,
             error.operation,
             { url: target, body },
-            { labels: termLabelsAt(labelRoutes, target, method) },
+            {
+              labels: termLabelsAt(labelRoutes, target, method),
+              ...(gate ? { tapOnly: true as const } : {}),
+            },
           );
         } catch (refused) {
+          if (refused instanceof ClosedRevisionReplay) {
+            trace.push("Operation not reopened · nothing new proposed");
+            return inactiveReplay();
+          }
           // Terms whose before is their after: no card, and the model is
           // told why, so it doesn't ask for the same again.
           if (!(refused instanceof UnchangedProposal)) throw refused;
@@ -163,13 +221,17 @@ export async function openApiConnect(
         // §7: an approval for it is out, so no new proposal was recorded.
         if (op.state === "uncertain") {
           trace.push(
-            "Approval already sent · outcome not known yet · nothing new proposed",
+            "Approval recorded · outcome not known yet · nothing new proposed",
           );
           return outcomeUnknown(op, outcomeAllowed(connection, op));
         }
         if (op.state === "succeeded") {
           trace.push("Operation already completed · nothing new proposed");
           return succeededReplay(op);
+        }
+        if (op.state !== "proposed") {
+          trace.push("Operation not reopened · nothing new proposed");
+          return inactiveReplay();
         }
         trace.push("Approval required · nothing performed");
         return approvalRequired(
@@ -191,5 +253,26 @@ export async function openApiConnect(
   trace.push(
     `Loaded ${Object.keys(tools).length} API tools; confirmation is never a model tool`,
   );
+  if (readContracts || gate) {
+    // A matching name and schema can still target a different service,
+    // route or scope. Reject even unrelated changes to the document.
+    const contract = createHash("sha256")
+      .update(JSON.stringify([url, spec]))
+      .digest("base64url");
+    if (gate) {
+      const tool =
+        Object.hasOwn(tools, gate.operation) && tools[gate.operation];
+      if (
+        sandbox ||
+        contract !== gate.contract ||
+        !tool ||
+        tool.readOnly !== undefined
+      )
+        throw Error("Unavailable proposal definition");
+      return { [gate.operation]: tool };
+    }
+    for (const [name, tool] of Object.entries(tools))
+      if (tool.readOnly === true) readContracts?.set(name, contract);
+  }
   return tools;
 }

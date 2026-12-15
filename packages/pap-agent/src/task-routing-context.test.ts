@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerQuestion } from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
+import { askToResume, keepRequest } from "./chat-questions";
+import { matchesResumeAnswer, currentResume } from "./chat-resume";
+import { rememberedTasks, beginRoutedTask } from "./task-memory";
 import { chooseCompany } from "./chat-companies";
+import * as several from "./chat-several";
 import { recordCompanyTurn, type HeldTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
+import { jevRoutingContext } from "./jev-routing-context";
 import type { Reading } from "./message-reading";
 import { turnConnection } from "./routing";
 import type { Operation, Run } from "./runtime";
@@ -12,6 +17,7 @@ import {
   resumeTask,
   TASK_CANCELLED,
   TASK_RESUMED,
+  taskControlOf,
   taskRoutingContext,
 } from "./task-routing-context";
 import {
@@ -69,25 +75,27 @@ const bill = (run: Run) =>
     },
   );
 
-async function routeTyped(
+async function routeMessage(
   run: Run,
   message: string,
   options: {
     provider?: string;
     reading?: Reading | null | undefined;
     hint?: string | undefined;
+    pressed?: ChatRequest["pressed"];
+    catalog?: HeldTurn["catalog"];
   } = {},
 ) {
   const open = run.asking;
   delete run.asking;
   const turn: HeldTurn = {
     conversation: run,
-    catalog: [],
+    catalog: options.catalog ?? [],
     modelConfig: { apiKey: undefined, model: undefined },
     provider: options.provider ?? "anthropic",
     message,
     asked: message,
-    written: message,
+    ...(options.pressed ? {} : { written: message }),
     typed: undefined,
     also: [],
     scope: {
@@ -106,7 +114,7 @@ async function routeTyped(
   const request: ChatRequest = {
     body: { companies: true, company: options.hint },
     direct: undefined,
-    pressed: undefined,
+    pressed: options.pressed,
     written: message,
     example: false,
     provider: turn.provider,
@@ -114,13 +122,15 @@ async function routeTyped(
     turnstile: undefined,
   };
   const beforeRouting = await answerQuestion(turn, request, open, {} as Caller);
+  if (beforeRouting && "reply" in beforeRouting)
+    return { reply: beforeRouting.reply, turn };
   expect(beforeRouting).toBeUndefined();
   const reply = await chooseCompany(turn, request);
   return { reply, turn };
 }
 
-async function typed(...args: Parameters<typeof routeTyped>) {
-  const { reply, turn } = await routeTyped(...args);
+async function typed(...args: Parameters<typeof routeMessage>) {
+  const { reply, turn } = await routeMessage(...args);
   expect(turn.scope.connection).toBeUndefined();
   expect(turn.prepare).not.toHaveBeenCalled();
   return reply;
@@ -129,9 +139,9 @@ async function typed(...args: Parameters<typeof routeTyped>) {
 async function answered(
   run: Run,
   message: string,
-  options: Parameters<typeof routeTyped>[2] = {},
+  options: Parameters<typeof routeMessage>[2] = {},
 ) {
-  const { reply, turn } = await routeTyped(run, message, options);
+  const { reply, turn } = await routeMessage(run, message, options);
   expect(reply).toBeUndefined();
   const at = turn.scope.connection!;
   expect(at).toBeDefined();
@@ -227,6 +237,96 @@ describe("history-derived task routing", () => {
     expect(run.calls).toBe(0);
   });
 
+  it.each([false, true])(
+    "keeps a structured topic past the routing window (several Companies: %s)",
+    async (several) => {
+      const run = conversation();
+      const at = run.connections[1]!;
+      const group = several ? run.connections.slice(0, 2) : [at];
+      const companies = group.map(({ url }) => url);
+      recordTurn(run, at, "Check my balance", "OK", { turn: group });
+      for (const day of [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+      ]) {
+        const asked = `And ${day}?`;
+        recordCompanyTurn(
+          {
+            written: asked,
+            asked,
+            typed: undefined,
+            conversation: run,
+            reading: followsOn,
+          },
+          at,
+          "OK",
+          { turn: group },
+        );
+      }
+      const history = run.history.slice(-12);
+      expect(
+        history
+          .filter(({ role }) => role === "user")
+          .map(({ continuingTopic }) => continuingTopic),
+      ).toEqual(Array(6).fill("balance"));
+      expect(history.some(({ content }) => content.includes("balance"))).toBe(
+        false,
+      );
+      const connected = new Set(run.connections.map(({ url }) => url));
+      expect(jevRoutingContext(history, connected)).toEqual({
+        active_task: { company: bank, topic: "balance" },
+        recent_tasks: [],
+      });
+      expect(context(run).active).toEqual({ companies, topic: "balance" });
+      if (several) {
+        expect(
+          taskRoutingContext(history, new Set([bank, shop])).active,
+        ).toBeUndefined();
+        expect(
+          await turnConnection(
+            run,
+            "Could you compare that with last year?",
+            undefined,
+            {
+              ask: async () => "unsure",
+              reading: async () => followsOn,
+            },
+          ),
+        ).toEqual({ connection: at, also: [group[0]] });
+      }
+
+      await typed(run, "Resume the balance");
+      expect(run.history.at(-1)?.resumedTask).toEqual({
+        companies,
+        topic: "balance",
+      });
+      await typed(run, "Cancel this task");
+      expect(context(run)).toEqual({
+        active: undefined,
+        suspended: [],
+        cancelled: true,
+      });
+      expect(await turnConnection(run, "Resume the balance")).toEqual({
+        taskControl: "noMatch",
+      });
+      expect(await turnConnection(run, "Do it")).toEqual({
+        taskControl: "needRequest",
+      });
+      forgetEarlier(run);
+      expect(context(run)).toEqual({
+        active: undefined,
+        suspended: [],
+        cancelled: false,
+      });
+      expect(run.calls).toBe(0);
+    },
+  );
+
   it.each([
     {
       request: "What about my recent transfers?",
@@ -259,6 +359,17 @@ describe("history-derived task routing", () => {
       });
     },
   );
+
+  it("recognizes the Spanish contraction only in a standalone return to a known topic", () => {
+    expect(taskControlOf("¡Volvamos al saldo!")).toEqual({ resume: "balance" });
+    expect(taskControlOf("Volvamos al recibo")).toEqual({ resume: "bill" });
+    expect(taskControlOf("Volvamos al tema anterior")).toEqual({
+      resume: "previous",
+    });
+    expect(taskControlOf("Volvamos al saldo y paga el recibo")).toBeUndefined();
+    expect(taskControlOf("Volvamos al mercado")).toBeUndefined();
+    expect(taskControlOf("No volvamos al saldo")).toBeUndefined();
+  });
 
   it.each(["Back to the bill", "Volvamos a la factura"])(
     "resumes the ordered group locally with %s, then routes a new follow-up",
@@ -617,7 +728,7 @@ describe("history-derived task routing", () => {
         language === "es"
           ? "Paga mi factura de electricidad ahora, por favor."
           : "Pay my electricity bill now please";
-      const routed = await routeTyped(run, fresh, { reading: followsOn });
+      const routed = await routeMessage(run, fresh, { reading: followsOn });
       expect(routed.reply).toBeUndefined();
       expect(routed.turn.scope.connection).toBe(connection);
     },
@@ -651,6 +762,103 @@ describe("history-derived task routing", () => {
       cancelled: false,
     });
     expect(run.calls).toBe(0);
+  });
+
+  it.each([6, 80])(
+    "never resumes a cancelled login request after %i follow-ups and reload",
+    async (count) => {
+      let run = conversation();
+      const at = run.connections[1]!;
+      recordTurn(run, at, "Show my balance", "Sign in first");
+      keepRequest(run, at, "Show my balance", { access: "read" }, true);
+      at.auth = {
+        state: "pending",
+        verifier: "mock",
+        expires: Date.now() + 60_000,
+        issuer: bank,
+        scopes: "read",
+      };
+      for (let n = 0; n < count; n++) {
+        const asked = `And day ${n}?`;
+        recordCompanyTurn(
+          {
+            written: asked,
+            asked,
+            conversation: run,
+            typed: undefined,
+            reading: followsOn,
+          },
+          at,
+          "OK",
+        );
+        run.history = run.history.slice(-12);
+      }
+      run = JSON.parse(JSON.stringify(run)) as Run;
+      await typed(run, "Cancel this task");
+      const completed = run.connections[1]!;
+      expect(completed.auth?.state).toBe("pending");
+      delete completed.auth;
+      completed.accountToken = "mock-token";
+      completed.scopes = "read";
+      backToPublic(run, completed);
+      expect(askToResume(run, completed)).toBeUndefined();
+      expect(await turnConnection(run, "Resume the balance")).toEqual({
+        taskControl: "noMatch",
+      });
+    },
+  );
+
+  it("distinguishes two new requests for the same topic and company", async () => {
+    const run = conversation();
+    await answered(run, "Show my checking balance", { hint: bank });
+    await answered(run, "Show my savings balance", { hint: bank });
+    expect(await turnConnection(run, "Resume the balance")).toEqual({
+      taskControl: "noMatch",
+    });
+    expect((await typed(run, "Resume the previous task"))?.body).toMatchObject({
+      text: expect.stringContaining("back to that topic"),
+    });
+  });
+
+  it("drops an outstanding sign-in request on cancellation after a local resume", async () => {
+    const run = conversation();
+    bill(run);
+    const [utility, bankConnection] = run.connections;
+    utility!.resume = {
+      at: Date.now(),
+      access: "read",
+      asked: run.history[0]!.content,
+      read: true,
+    };
+    recordTurn(run, bankConnection!, "Check my balance", "OK");
+    await typed(run, "Resume the bill");
+    expect(context(run).active?.topic).toBe("bill");
+    expect(utility!.resume).toBeDefined();
+    await typed(run, "Cancel this task");
+    expect(utility!.resume).toBeUndefined();
+    expect(run.calls).toBe(0);
+  });
+
+  it("drops the waiting request on a non-primary group member, not a different request on its primary", async () => {
+    const run = conversation();
+    bill(run);
+    const [utility, bankConnection] = run.connections;
+    utility!.resume = {
+      at: Date.now(),
+      access: "read",
+      asked: run.history[0]!.content,
+      read: true,
+    };
+    const unrelated = {
+      at: Date.now(),
+      access: "read" as const,
+      asked: "Show a separate invoice from last year",
+      read: true as const,
+    };
+    bankConnection!.resume = unrelated;
+    await typed(run, "Cancel this task");
+    expect(utility!.resume).toBeUndefined();
+    expect(bankConnection!.resume).toEqual(unrelated);
   });
 
   it("does not widen a named correction back to the earlier group", async () => {
@@ -724,5 +932,214 @@ describe("history-derived task routing", () => {
       [bank],
       [power],
     ]);
+  });
+});
+
+describe("login continuation routing", () => {
+  const asked = "Compare my power bill with my checking balance";
+  const corrected = "Actually, show only my power bill from Wednesday";
+  const read = { access: "read", scopes: ["poppy:read"] } as const;
+
+  function waitForPower(run: Run, recorded = true) {
+    const [utility, primary] = run.connections;
+    const companies = [utility!, primary!];
+    if (recorded)
+      recordTurn(run, primary!, asked, "Sign in at Power Utility first", {
+        turn: companies,
+      });
+    else
+      beginRoutedTask(
+        run,
+        asked,
+        companies.map((c) => c.url),
+      );
+    keepRequest(
+      run,
+      utility!,
+      asked,
+      { ...read, scopes: [...read.scopes] },
+      true,
+    );
+    return utility!;
+  }
+
+  it.each([true, false])(
+    "restores ordered participants after reload, even when the first needed sign-in (recorded: %s)",
+    async (recorded) => {
+      const run = conversation();
+      const at = waitForPower(run, recorded);
+      expect(at.resume?.companies).toEqual([power, bank]);
+      const restored: Run = JSON.parse(JSON.stringify(run));
+      // Routing does not have to recover the exact text from model history.
+      restored.history = [];
+      const utility = restored.connections[0]!;
+      Object.assign(utility, { accountToken: "granted", scopes: "poppy:read" });
+      const pressed = askToResume(restored, utility)?.choices[0]?.answer;
+      expect(pressed).toMatchObject({
+        resume: power,
+        resumeId: expect.any(String),
+      });
+      if (!pressed || !("resume" in pressed))
+        throw new Error("Expected Continue");
+      const { turn, reply } = await routeMessage(restored, "Continue", {
+        pressed,
+        hint: shop,
+      });
+      expect(reply).toBeUndefined();
+      expect(turn.asked).toBe(asked);
+      expect(turn.scope.connection).toBe(restored.connections[1]);
+      expect(turn.also).toEqual([utility]);
+      expect(turn.prepare).not.toHaveBeenCalled();
+      expect(utility.resume).toBeUndefined();
+    },
+  );
+
+  it("uses a legacy wait's exact single-Company anchor, not its wider task hint", async () => {
+    const run = conversation();
+    const at = waitForPower(run);
+    const wait = at.resume!;
+    delete wait.companies;
+    run.history = [
+      { role: "user", company: power, content: asked, taskId: wait.taskId! },
+      { role: "assistant", company: power, content: "Sign in first" },
+    ];
+    run.transcript = [];
+    Object.assign(at, { accountToken: "granted", scopes: "poppy:read" });
+    const pressed = askToResume(run, at)?.choices[0]?.answer;
+    if (!pressed || !("resume" in pressed))
+      throw new Error("Expected Continue");
+    const { turn, reply } = await routeMessage(run, "Continue", { pressed });
+    expect(reply).toBeUndefined();
+    expect(turn.scope.connection).toBe(at);
+    expect(turn.also).toEqual([]);
+  });
+
+  it("restores the scripted pair without billing at the sign-in Company alone", async () => {
+    const run = conversation();
+    const asked = "Pay my Fernwick bill from checking.";
+    const [utility, primary] = run.connections;
+    recordTurn(run, primary!, asked, "Sign in first", {
+      turn: [utility!, primary!],
+    });
+    keepRequest(run, utility!, asked, { access: "read" });
+    utility!.accountToken = "granted";
+    const catalog = [
+      { url: power, name: "Fernwick", key: "fernwick" },
+      { url: bank, name: "Harborline", key: "harborline" },
+    ].map((c) => ({ ...c, topics: [], area: {}, oneAccountPerSession: false }));
+    const pressed = askToResume(run, utility!)?.choices[0]?.answer;
+    if (!pressed || !("resume" in pressed))
+      throw new Error("Expected Continue");
+    const noNetwork = new Error("scripted pair dispatched");
+    const severalTurn = vi
+      .spyOn(several, "severalTurn")
+      .mockRejectedValueOnce(noNetwork);
+    try {
+      await expect(
+        routeMessage(run, "Continue", {
+          pressed,
+          catalog,
+          provider: "demo",
+          hint: shop,
+        }),
+      ).rejects.toBe(noNetwork);
+      expect(severalTurn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ asked }),
+        [utility, primary],
+        primary,
+      );
+    } finally {
+      severalTurn.mockRestore();
+    }
+  });
+
+  it.each([
+    "participant removed",
+    "participant access lost",
+    "requested scope missing",
+  ] as const)("rejects a once-valid Continue when %s", async (change) => {
+    const run = conversation();
+    const [utility, at] = run.connections;
+    Object.assign(at!, { accountToken: "bank-grant", scopes: "poppy:read" });
+    waitForPower(run);
+    Object.assign(utility!, {
+      accountToken: "power-grant",
+      scopes: "poppy:read",
+    });
+    const pressed = askToResume(run, utility!)?.choices[0]?.answer;
+    if (!pressed || !("resume" in pressed))
+      throw new Error("Expected Continue");
+    if (change === "participant removed") run.connections.splice(1, 1);
+    else if (change === "participant access lost")
+      at!.accountUnavailable = true;
+    else utility!.scopes = "";
+    expect(currentResume(run, run.asking)).toBeUndefined();
+    const { turn, reply } = await routeMessage(run, "Continue", { pressed });
+    expect(reply).toBeDefined();
+    expect(turn.asked).toBe("Continue");
+    expect(turn.scope.connection).toBeUndefined();
+    expect(turn.also).toEqual([]);
+  });
+
+  it("does not route a supplied unknown target to the last remaining Company", async () => {
+    const run = conversation();
+    run.connections.splice(1);
+    const { turn, reply } = await routeMessage(run, "Show my balance", {
+      hint: bank,
+    });
+    expect(reply).toBeDefined();
+    expect(turn.scope.connection).toBeUndefined();
+    expect(turn.prepare).not.toHaveBeenCalled();
+  });
+
+  it("invalidates the pending wait before a narrowed correction has an answer or a new consent", async () => {
+    const run = conversation();
+    const at = waitForPower(run);
+    at.auth = {
+      state: "pending",
+      verifier: "mock",
+      expires: Date.now() + 60_000,
+      issuer: power,
+      scopes: "poppy:read",
+    };
+    run.asking = { signin: { company: power, access: "read" } };
+    const { turn } = await routeMessage(run, corrected, { hint: power });
+    expect(turn.asked).toBe(corrected);
+    expect(at.resume).toBeUndefined();
+    expect(at.auth?.state).toBe("pending");
+    Object.assign(at, { accountToken: "granted", scopes: "poppy:read" });
+    expect(askToResume(run, at)).toBeUndefined();
+    expect(shownTranscript(run).some((entry) => entry.goOn?.auto)).toBe(false);
+  });
+
+  it("disarms an advertised automatic button and uses a fresh nonce for a corrected, narrowed wait", async () => {
+    const run = conversation();
+    const at = waitForPower(run);
+    Object.assign(at, { accountToken: "granted", scopes: "poppy:read" });
+    const stale = askToResume(run, at)?.choices[0]?.answer;
+    if (!stale || !("resume" in stale)) throw new Error("Expected Continue");
+    expect(shownTranscript(run).at(-1)?.goOn?.auto).toBe(true);
+    const { turn } = await routeMessage(run, corrected, { hint: power });
+    expect(turn.asked).toBe(corrected);
+    expect(shownTranscript(run).at(-1)?.goOn).toBeUndefined();
+    recordCompanyTurn(turn, at, "Sign in first");
+    keepRequest(run, at, corrected, { access: "read" }, true);
+    const next = askToResume(run, at)?.choices[0]?.answer;
+    if (!next || !("resume" in next)) throw new Error("Expected Continue");
+    expect(matchesResumeAnswer(run.asking, stale)).toBe(false);
+    const rejected = await routeMessage(structuredClone(run), "Continue", {
+      pressed: stale,
+    });
+    expect(rejected.reply).toBeDefined();
+    expect(rejected.turn.asked).toBe("Continue");
+    const resumed = await routeMessage(run, "Continue", {
+      pressed: next,
+      hint: bank,
+    });
+    expect(resumed.reply).toBeUndefined();
+    expect(resumed.turn.asked).toBe(corrected);
+    expect(resumed.turn.scope.connection).toBe(at);
+    expect(resumed.turn.also).toEqual([]);
+    expect(rememberedTasks(run).active?.companies).toEqual([power]);
   });
 });

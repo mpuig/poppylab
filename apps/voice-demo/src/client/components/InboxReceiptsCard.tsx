@@ -174,7 +174,7 @@ function ReceiptTicket({ rec }: { rec: ActionReceipt }): React.JSX.Element {
         </div>
         {amount ? (
           <span className="receipt-amount">{amount}</span>
-        ) : (
+        ) : rec.userSaid ? null : (
           <span className="receipt-verified-tag">
             <CheckCircle2 size={12} />
             OK
@@ -199,9 +199,15 @@ function ReceiptTicket({ rec }: { rec: ActionReceipt }): React.JSX.Element {
 
       <div className="receipt-footer">
         <span className="receipt-stamp">
-          <ShieldCheck size={12} />
-          {rec.approver === "agent" ? "Standing rule" : "Approved"} ·{" "}
-          {formatDateShort(rec.recordedAt)}, {formatTime(rec.recordedAt)}
+          {!rec.userSaid && <ShieldCheck size={12} />}
+          {rec.userSaid
+            ? "User-reported done (not company-confirmed)"
+            : rec.approver === "agent"
+              ? "Standing rule"
+              : "Approved"}{" "}
+          · {rec.changedAt === undefined ? "Recorded" : "Status updated"}{" "}
+          {formatDateShort(rec.changedAt ?? rec.recordedAt)},{" "}
+          {formatTime(rec.changedAt ?? rec.recordedAt)}
         </span>
 
         {rec.reference && (
@@ -315,8 +321,8 @@ export function InboxReceiptsCard({
         )
       ) : receipts.length === 0 ? (
         <p className="inbox-empty">
-          Approved bookings, orders, and changes will appear here as verifiable
-          receipts.
+          No receipts yet. Completed actions and user-reported outcomes appear
+          here.
         </p>
       ) : (
         <ul className="inbox-list">

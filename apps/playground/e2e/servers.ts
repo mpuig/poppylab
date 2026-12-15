@@ -122,7 +122,9 @@ async function stop({ child }: Started) {
 }
 
 /** Starts everything and answers how to stop it all again. */
-export async function startServers(): Promise<() => Promise<void>> {
+export async function startServers({ playgroundOnly = false } = {}): Promise<
+  () => Promise<void>
+> {
   mkdirSync(LOGS, { recursive: true });
   const state = mkdtempSync(path.join(tmpdir(), "poppy-e2e-"));
   const nextEnv = path.join(playgroundDir, "next-env.d.ts");
@@ -138,31 +140,33 @@ export async function startServers(): Promise<() => Promise<void>> {
     rmSync(state, { recursive: true, force: true });
   };
   try {
-    const modelLog = createWriteStream(path.join(LOGS, "model.log"));
-    model = await startFakeModel(MODEL_PORT, (line) =>
-      modelLog.write(`${line}\n`),
-    );
     const local = { POPPY_LOCAL_PORT_OFFSET: String(OFFSET) };
-    for (const [app, origin] of Object.entries(COMPANIES)) {
-      const dir = path.join(appsDir, app);
-      const cwd = path.join(state, app);
-      mkdirSync(cwd);
-      // Run from the state folder: its vault is there, and no .env.local is.
-      started.push(
-        start(
-          app,
-          path.join(dir, "node_modules", ".bin", "tsx"),
-          [
-            "--tsconfig",
-            path.join(dir, "tsconfig.json"),
-            path.join(dir, "src", "node.ts"),
-          ],
-          {
-            cwd,
-            env: { ...local, HOST: "127.0.0.1", PUBLIC_ORIGIN: origin },
-          },
-        ),
+    if (!playgroundOnly) {
+      const modelLog = createWriteStream(path.join(LOGS, "model.log"));
+      model = await startFakeModel(MODEL_PORT, (line) =>
+        modelLog.write(`${line}\n`),
       );
+      for (const [app, origin] of Object.entries(COMPANIES)) {
+        const dir = path.join(appsDir, app);
+        const cwd = path.join(state, app);
+        mkdirSync(cwd);
+        // Run from the state folder: its vault is there, and no .env.local is.
+        started.push(
+          start(
+            app,
+            path.join(dir, "node_modules", ".bin", "tsx"),
+            [
+              "--tsconfig",
+              path.join(dir, "tsconfig.json"),
+              path.join(dir, "src", "node.ts"),
+            ],
+            {
+              cwd,
+              env: { ...local, HOST: "127.0.0.1", PUBLIC_ORIGIN: origin },
+            },
+          ),
+        );
+      }
     }
     const playground = start(
       "playground",
@@ -179,6 +183,12 @@ export async function startServers(): Promise<() => Promise<void>> {
           // Over any of a developer's .env.local, which next dev still reads.
           AGENT_PUBLIC_ORIGIN: PLAYGROUND,
           POPPY_PUBLIC: "false",
+          // Never send scripted conversations to a developer's Jev account.
+          TYPESAFE_API_KEY: "",
+          POPPY_CONVERSATION_METRICS:
+            process.env.POPPY_CONVERSATION_METRICS === "true"
+              ? "true"
+              : "false",
           OPENAI_API_KEY: "scripted-model-no-key",
           OPENAI_BASE_URL: `http://127.0.0.1:${MODEL_PORT}/v1`,
           OPENAI_MODEL: "scripted",

@@ -7,6 +7,7 @@
  * `api-http.ts`, and the tests hold every route and real answer to it.
  */
 import { z, type ZodType } from "zod";
+import { OPERATION_STATES } from "./run-types";
 import { MAX_LABEL_LENGTH, MAX_LABELS } from "./term-labels";
 import {
   accountOperations,
@@ -21,6 +22,19 @@ import {
 } from "./api-contract/index.ts";
 
 type Schema = Record<string, unknown>;
+const dispatchStateOnError = {
+  type: "string",
+  enum: ["not_dispatched"],
+  description:
+    "This request stopped before approval transport. Reload the exact proposal before allowing a new manual decision. This does not rule out an earlier attempt or a saved checkpoint. Absence is not proof of dispatch or non-dispatch.",
+};
+
+const operationStateOnError = {
+  type: "string",
+  enum: OPERATION_STATES,
+  description:
+    "Optional status of an approval already dispatched. After a save failure, this is the observed outcome, not a guarantee it was saved. Reload to check; an uncertain approval must be retried as the same approval or settled, not replaced.",
+};
 type DescriptionOverlay = {
   description?: string;
   properties?: Record<string, string | DescriptionOverlay>;
@@ -323,7 +337,7 @@ function buildSchemas(): Record<string, Schema> {
       answerInputSchema,
       {
         description:
-          "Structured payload carried by a quick-reply `Choice`. Must contain exactly one member; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in; `invitation` accepts or declines a Direct Conversation.",
+          "Structured payload carried by a quick-reply `Choice`. Carries exactly one command, with only that command’s allowed fields; Companies are referenced by origin and values are never parsed as free text. `approve` and `decline` decide a proposal at its exact revision, and `wait` leaves it waiting; `signin` starts that Company's sign-in, and the turn's `TurnResult.signIn` says what to open, as `POST /api/v1/conversations/{id}/sign-ins` would; `signout` signs out of that Company; `resume` retries the request that waited for sign-in when its opaque `resumeId` matches the open wait; `invitation` accepts or declines a Direct Conversation.",
         oneOfByKey: {
           company: "Selects an already-connected Company by origin.",
           together:
@@ -361,8 +375,14 @@ function buildSchemas(): Record<string, Schema> {
             },
           },
           signout: "Origin URL of the Company to sign out from.",
-          resume:
-            "Origin URL of the Company whose pending request should resume after sign-in.",
+          resume: {
+            description:
+              "Origin URL of the Company whose pending request should resume after sign-in.",
+            beside: {
+              resumeId:
+                "Opaque nonce for this wait. Send the complete answer unchanged, including this value. Only pre-existing waits and questions issued without a nonce accept its absence. A stale or mismatched answer does not consume the current wait.",
+            },
+          },
           invitation: {
             description:
               "Responds to a Company's invitation to speak directly with the user.",
@@ -460,7 +480,7 @@ function buildSchemas(): Record<string, Schema> {
           type: "string",
           enum: ["proposal", "signin", "question"],
           description:
-            "`proposal`: a Company holds a change for the user's approval, or an approval was sent and its outcome is unknown, for the user to check with the Company. `signin`: a Company sign-in to finish or to do again. `question`: the agent asked, and the user's next message or a quick reply answers.",
+            "`proposal`: a Company holds a change for the user's approval, or an approval was recorded and its outcome is unknown, for the user to check with the Company. `signin`: a Company sign-in to finish or to do again. `question`: the agent asked, and the user's next message or a quick reply answers.",
         },
         company: ref("CompanyRef", "Company it is at, when it is at one."),
         text: str(
@@ -546,20 +566,21 @@ function buildSchemas(): Record<string, Schema> {
         },
         state: {
           type: "string",
-          enum: [
-            "proposed",
-            "succeeded",
-            "declined",
-            "refused",
-            "expired",
-            "superseded",
-            "uncertain",
-          ],
+          enum: OPERATION_STATES,
           description: "Current lifecycle state of the operation.",
         },
         expiresAt: str(
           "ISO 8601 timestamp after which the proposal cannot be approved.",
         ),
+        changedAt: int(
+          "When the recorded state last changed, as a Unix timestamp (ms). Not the time the Company executed the operation.",
+        ),
+        informational: {
+          type: "boolean",
+          enum: [true],
+          description:
+            "This record is for information only. Do not offer decisions, retries or settlement, or create a receipt from it.",
+        },
         result: str("Outcome message or refusal reason once resolved."),
         approvedBy: object(
           {
@@ -740,6 +761,8 @@ function buildSchemas(): Record<string, Schema> {
             status: int("The HTTP status the JSON answer would have had."),
             code: str("Machine-readable error code, when there is one."),
             error: str("User-facing explanation that can be shown as is."),
+            dispatchState: dispatchStateOnError,
+            operationState: operationStateOnError,
           },
           ["type", "status", "error"],
           "The turn failed after its first sentence: drop the sentences shown and show `error`.",
@@ -766,6 +789,12 @@ function buildSchemas(): Record<string, Schema> {
           "Updated proposal after applying the decision.",
         ),
         state: ref("ConversationState", "Full updated conversation state."),
+        code: {
+          type: "string",
+          enum: ["agent_approval_declined"],
+          description:
+            "The Company declined the retried agent approval without performing it; the proposal is pending for a manual decision.",
+        },
       },
       ["proposal", "state"],
       "Outcome of approving or declining a proposal.",
@@ -879,6 +908,8 @@ function buildSchemas(): Record<string, Schema> {
           "Stable machine-readable error code for programmatic handling.",
         ),
         error: str("Plain-language error message safe to show to the user."),
+        dispatchState: dispatchStateOnError,
+        operationState: operationStateOnError,
       },
       ["error"],
       "Standard error envelope returned on 4xx and 5xx responses.",
@@ -1110,7 +1141,7 @@ const errors = {
   },
   "409": {
     description:
-      "Conversation is busy with another request, or the Company cannot be added.",
+      "Conversation is busy with another request, a consistent read could not be obtained (`conversation_read_conflict`; retry the read, not a mutation), or the Company cannot be added.",
     ...json(ref("Error")),
   },
   "410": {
@@ -1294,6 +1325,7 @@ export function openApiDocument() {
                 }),
               ),
             },
+            "409": errors["409"],
             "403": {
               description: "The agent is disabled on this deployment.",
               ...json(ref("Error")),
@@ -1358,6 +1390,7 @@ export function openApiDocument() {
               ...json(ref("ConversationState")),
             },
             "404": errors["404"],
+            "409": errors["409"],
           },
         },
       },
@@ -1415,7 +1448,7 @@ export function openApiDocument() {
           operationId: "decideProposal",
           summary: "Decide a proposal, or an approval whose outcome is unknown",
           description:
-            "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).\n\nAn approval whose outcome is unknown (`state: uncertain`: it was sent and no answer came) may have been performed, so it is neither approved again nor declined (409 `outcome_unknown`). Two decisions answer it, as the playground's own do: `retry` resends that same approval, which the Company performs at most once; `settle`, with `outcome` (`done` or `not_done`), records what the user found when they checked with the Company, and sends nothing. A settled proposal carries `userSaid`. Either is answered 409 `outcome_known` once the outcome is known, and a `retry` with no approval out 409 `nothing_to_retry`.\n\nA decision is never made twice: on a proposal already decided or answered (performed, declined, refused, superseded, settled) it is answered 409 `outcome_known` and nothing is sent, so a client that resends a decision whose answer was lost learns what happened. Only terms that ran out are answered 410 `proposal_expired`, the one case to ask for the change again.",
+            "Approves or declines a pending Operations v3 proposal. Approvals bind strictly to `revision` and execute at most once. A decline is kept by the agent; nothing is sent to the Company. If the Company answers the approval with other terms, nothing is performed: the answer is 409 `terms_changed`, and the proposal waits again at a new `revision` (or, when the Company gave the new terms another ID, this one becomes `superseded` and a new proposal waits).\n\nAn approval whose outcome is unknown (`state: uncertain`: the agent recorded the approval but cannot confirm the outcome or even guarantee delivery) may have been performed, so it is neither approved again nor declined (409 `outcome_unknown`). Two decisions answer it, as the playground's own do: `retry` resends that same approval, which the Company performs at most once; `settle`, with `outcome` (`done` or `not_done`), records what the user found when they checked with the Company, and sends nothing. A settled proposal carries `userSaid`. Either is answered 409 `outcome_known` once the outcome is known, and a `retry` with no approval out 409 `nothing_to_retry`.\n\nA decision is never made twice: on a proposal already decided or answered (performed, declined, refused, superseded, settled) it is answered 409 `outcome_known` and nothing is sent, so a client that resends a decision whose answer was lost learns what happened. Only terms that ran out are answered 410 `proposal_expired`, the one case to ask for the change again.",
           parameters: pathParameters(
             conversationOperations.decideProposal.parameters,
             {
@@ -1439,7 +1472,7 @@ export function openApiDocument() {
           responses: {
             "200": {
               description:
-                "Decision recorded. A retry performed is `succeeded`; a settle is `succeeded` (`done`) or `expired` (`not_done`), with `userSaid`.",
+                "Decision recorded. A retry performed is `succeeded`; `agent_approval_declined` leaves the proposal `proposed` for manual decision. A settle is `succeeded` (`done`) or `expired` (`not_done`), with `userSaid`.",
               ...json(ref("Decision")),
             },
             ...errors,
@@ -1450,7 +1483,7 @@ export function openApiDocument() {
             },
             "409": {
               description:
-                "Another request holds the conversation; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already sent and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
+                "Another request holds the conversation; the account-wide approval fence prevented a new decision (`approval_unsettled`): no new request was sent, check the original conversation and do not ask for a new approval; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
               ...json(ref("Error")),
             },
             "410": {
@@ -1458,9 +1491,24 @@ export function openApiDocument() {
                 "The conversation has ended (`conversation_ended`), or the proposal's terms ran out before it was approved (`proposal_expired`): nothing was sent. Ask for the change again to get fresh terms.",
               ...json(ref("Error")),
             },
+            "429": {
+              ...accountErrors["429"],
+              description:
+                "With `account_rate_limited`, this request was refused before dispatch; wait for `Retry-After` before taking another action, without replaying automatically. Otherwise the Company may already have performed the approval: wait for `Retry-After` before retrying the same approval, or settle after verifying the outcome.",
+            },
+            "503": {
+              description:
+                "Conversation storage unavailable (`conversation_not_saved`). If present, `operationState` is the observed outcome of a dispatched approval; reload before any further decision.",
+              ...json(ref("Error")),
+            },
+            "507": {
+              description:
+                "Conversation storage size limit exceeded (`conversation_too_large`). If present, `operationState` is the observed outcome of a dispatched approval; reload before any further decision.",
+              ...json(ref("Error")),
+            },
             "502": {
               description:
-                "The approval (or its retry) was sent and the Company's answer was lost (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
+                "The agent cannot confirm the outcome of the approval or its retry (`outcome_unknown`): the change may have been made, and the proposal is now `uncertain`. `retry` it or `settle` it; don't ask for the change again.",
               ...json(ref("Error")),
             },
           },
@@ -1545,6 +1593,7 @@ export function openApiDocument() {
               ...json(ref("Error")),
             },
             "404": errors["404"],
+            "409": errors["409"],
           },
         },
         put: {
@@ -1611,6 +1660,7 @@ export function openApiDocument() {
               content: { "text/event-stream": { schema: ref("AgentEvent") } },
             },
             "404": errors["404"],
+            "409": errors["409"],
             "429": accountErrors["429"],
           },
         },

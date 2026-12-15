@@ -1,4 +1,8 @@
-import type { Language } from "../../shared/types.ts";
+import {
+  explicitApprovalPhrase,
+  explicitDeclinePhrase,
+} from "./voice-approval.ts";
+import type { Language, Proposal } from "../../shared/types.ts";
 
 export type Copy = {
   appName: string;
@@ -23,6 +27,8 @@ export type Copy = {
   // Voice stage
   startContinuous: string;
   stopContinuous: string;
+  cancelVoiceStartup: string;
+  checkCompanyOutcome: string;
   muteMic: string;
   unmuteMic: string;
   interruptSpeech: string;
@@ -56,7 +62,8 @@ export type Copy = {
   retry: string;
   markDone: string;
   markNotDone: string;
-  voiceApprovalHint: string;
+  voiceApprovalHint: (proposal: Proposal) => string;
+  tapApprovalHint: string;
   proposalPending: string;
   proposalSucceeded: string;
   proposalDeclined: string;
@@ -116,6 +123,8 @@ const es: Copy = {
     "Nota: los navegadores restringen WebAuthn entre dominios distintos. Desde localhost, los passkeys funcionan contra http://localhost:3000; para https://poppylab.dev pega un par de tokens de sesión API o despliega esta app bajo el mismo dominio.",
   startContinuous: "Iniciar conversación continua",
   stopContinuous: "Pausar voz",
+  cancelVoiceStartup: "Cancelar inicio de voz",
+  checkCompanyOutcome: "Consulta con la empresa para saber qué ocurrió.",
   muteMic: "Silenciar micro",
   unmuteMic: "Activar micro",
   interruptSpeech: "Interrumpir",
@@ -151,8 +160,9 @@ const es: Copy = {
   retry: "Reintentar",
   markDone: "Confirmar realizada",
   markNotDone: "No se realizó",
-  voiceApprovalHint:
-    "También puedes responder por voz: «Sí, apruébalo» o «No».",
+  voiceApprovalHint: (proposal) =>
+    `Con la voz activada, di «${explicitApprovalPhrase(proposal, "es")}» o «${explicitDeclinePhrase("es")}». También puedes usar los botones.`,
+  tapApprovalHint: "Usa los botones para aprobar o rechazar esta propuesta.",
   proposalPending: "Pendiente de aprobación",
   proposalSucceeded: "Aprobada y realizada",
   proposalDeclined: "Rechazada",
@@ -208,6 +218,8 @@ const en: Copy = {
     "Note: browsers restrict WebAuthn across domains. From localhost, passkeys work against http://localhost:3000; for https://poppylab.dev paste API session tokens or deploy under the same domain.",
   startContinuous: "Start continuous conversation",
   stopContinuous: "Pause voice",
+  cancelVoiceStartup: "Cancel voice startup",
+  checkCompanyOutcome: "Check with the company to find out what happened.",
   muteMic: "Mute mic",
   unmuteMic: "Unmute mic",
   interruptSpeech: "Interrupt",
@@ -242,7 +254,9 @@ const en: Copy = {
   retry: "Retry",
   markDone: "Confirm done",
   markNotDone: "Not done",
-  voiceApprovalHint: "You can also answer by voice: “Yes, approve it” or “No”.",
+  voiceApprovalHint: (proposal) =>
+    `When voice is on, say “${explicitApprovalPhrase(proposal, "en")}” or “${explicitDeclinePhrase("en")}”. You can also use the buttons.`,
+  tapApprovalHint: "Use the buttons to approve or decline this proposal.",
   proposalPending: "Awaiting approval",
   proposalSucceeded: "Approved & completed",
   proposalDeclined: "Declined",

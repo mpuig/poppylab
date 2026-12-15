@@ -57,6 +57,26 @@ const companiesOf = async (query = "") => {
 };
 
 describe("a catalog, checked where the channel sets it", () => {
+  it("keeps international names distinct and rejects empty or duplicate lookup keys", () => {
+    const list = (...names: string[]) =>
+      checkedCatalog(
+        names.map((name, i) => ({ url: `https://org${i}.example`, name })),
+        false,
+      );
+    expect(
+      list(
+        "Aster 東京",
+        "Aster 大阪",
+        "東京銀行",
+        "大阪銀行",
+        "Банк",
+        "شركة الشرق",
+      ),
+    ).toHaveLength(6);
+    expect(() => list("ばな", "は\u3099な")).toThrow(/repeats/);
+    expect(() => list("Aster’s", "Aster s")).toThrow(/repeats/);
+    expect(() => list("…")).toThrow(/name/);
+  });
   it("takes the lab's five at their local addresses on the developer's machine", () => {
     const lab = labCatalogFixture();
     expect(lab.map((c) => [c.key, c.url, c.oneAccountPerSession])).toEqual([

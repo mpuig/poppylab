@@ -1,8 +1,13 @@
 import process from "node:process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { allArms, runBenchmark, summarize } from "./benchmark.mjs";
-import { classifierInput, thresholds } from "./classifiers.mjs";
+import {
+  allArms,
+  benchmarkHashes,
+  runBenchmark,
+  summarize,
+} from "./benchmark.mjs";
+import { thresholds } from "./classifiers.mjs";
 import { fixtures } from "./fixtures.mjs";
 import { generativeBody, liveProvider } from "./providers.mjs";
 import {
@@ -61,22 +66,7 @@ async function main(args) {
     return;
   }
   const { mode, repeats, pricingPath } = options(args);
-  const fixtureSha256 = createHash("sha256")
-    .update(JSON.stringify(fixtures))
-    .digest("hex");
-  const classifierSha256 = createHash("sha256")
-    .update(
-      JSON.stringify(
-        allArms.map((arm) =>
-          fixtures.map((fixture) =>
-            ["readiness", "approval", "routing"].map((task) =>
-              classifierInput(arm, task, fixture),
-            ),
-          ),
-        ),
-      ),
-    )
-    .digest("hex");
+  const { fixtureSha256, classifierSha256 } = benchmarkHashes();
   const manifest = {
     schemaVersion: 1,
     mode,

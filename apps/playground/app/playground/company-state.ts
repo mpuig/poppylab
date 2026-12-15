@@ -38,6 +38,7 @@ export type ConnectionView = CompanyRef & {
   signedIn?: boolean;
   scopes?: string;
   authPending?: boolean;
+  signInExpiresAt?: number;
   consentVersion?: number;
   recovery?: { error?: string };
   fdx?: boolean;
@@ -75,8 +76,13 @@ export type CompanyState = CompanyRef & {
   skills: ShownSkill[];
   /** §8.10 with this Company. */
   direct: ReturnType<typeof directView>;
-  /** The page's own: a consent tab it opened, and the sign-ins before it. */
-  signingIn?: { baseline: number; since: number; access: "read" | "write" };
+  /** The consent attempt the page is tracking, not a grant. */
+  signingIn?: {
+    baseline: number;
+    since: number;
+    access?: "read" | "write";
+    expiresAt?: number;
+  };
   /** The grant's record as the Company last returned it. */
   grantRecord?: GrantRecord;
   /** The User revoked the grant, or found it had ended. */
@@ -104,19 +110,39 @@ export function originOf(url: string | undefined) {
 export function companyFromView(
   view: ConnectionView,
   before?: CompanyState,
+  restoreSignIn = false,
 ): CompanyState {
   const company = view.company ?? before?.company;
   const listed = company ? domainExtension(companyProfile(company)) : undefined;
   const grantId = view.espiAuthorization ?? view.fdxConsent;
   const signedIn = !!view.signedIn;
   const same = !!grantId && grantId === before?.grantId;
-  // A consent tab stays open until a sign-in completes there; the poll
-  // says when it was declined.
+  const wait = before?.signingIn;
+  const expiry = view.signInExpiresAt;
+  const baseline = view.consentVersion;
+  const now = Date.now();
+  const validBaseline =
+    typeof baseline === "number" &&
+    Number.isSafeInteger(baseline) &&
+    baseline >= 0;
+  const pending =
+    typeof expiry === "number" && Number.isFinite(expiry) && expiry > now;
+  // A newer server deadline takes over, even if an older attempt was
+  // already signed in. Only a poll or a whole view settles a missing wait.
   const signing =
-    before?.signingIn &&
-    !(signedIn && (view.consentVersion ?? 0) > before.signingIn.baseline)
-      ? before.signingIn
-      : undefined;
+    pending && wait
+      ? {
+          ...wait,
+          baseline: validBaseline
+            ? Math.max(wait.baseline, baseline)
+            : wait.baseline,
+          expiresAt: Math.max(wait.expiresAt ?? expiry, expiry),
+        }
+      : wait && !(signedIn && (baseline ?? 0) > wait.baseline)
+        ? wait
+        : restoreSignIn && pending && validBaseline
+          ? { baseline, since: now, expiresAt: expiry }
+          : undefined;
   return {
     origin: view.origin,
     name: view.name,
@@ -145,11 +171,13 @@ export function companyFromView(
 export function companiesFrom(
   views: ConnectionView[] | undefined,
   before: CompanyState[] = [],
+  restoreSignIn = false,
 ): CompanyState[] {
   return (views ?? []).map((view) =>
     companyFromView(
       view,
       before.find((c) => c.origin === view.origin),
+      restoreSignIn,
     ),
   );
 }

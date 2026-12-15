@@ -73,7 +73,9 @@ import {
 import { historyToMessages } from "@/app/playground/companies";
 import { RUN_LIMITS } from "@poppy-lab/pap-agent/run-size";
 import {
+  configureBackend,
   listConversations,
+  memoryBackend,
   readConversation,
   seedRun,
   visitorOf,
@@ -191,6 +193,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 beforeEach(() => {
+  // Seeding bypasses admission; never count another case's seeded runs.
+  configureBackend(memoryBackend({ seeds: true }));
   vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   transport
     .mockReset()

@@ -1,4 +1,9 @@
-import { BROWSER_SIGN_IN, type CompanyProfile } from "@poppy-lab/pap-core";
+import {
+  BROWSER_SIGN_IN,
+  companyProfile,
+  type CompanyProfile,
+} from "@poppy-lab/pap-core";
+import type { Connection } from "./run-types";
 import { agentName } from "./agent";
 import {
   asksFor,
@@ -115,6 +120,16 @@ export function grantedSubset(granted: unknown, requested: string) {
     new Set(values).size === values.length &&
     values.every((s) => requested.split(" ").includes(s))
   );
+}
+
+export function connectionNote(connection: Connection) {
+  const company = connection.company!;
+  return accountNote(company.document.organization.name, {
+    signedIn: !!connection.accountToken,
+    lost: !!connection.accountUnavailable,
+    granted: connection.scopes ?? "",
+    profile: companyProfile(company),
+  });
 }
 
 /**

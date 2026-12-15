@@ -28,12 +28,55 @@ export class PoppyVisitor extends DurableObject {
   async getEntry(key: string) {
     return this.ctx.storage.get<Versioned>(`e:${key}`);
   }
+  // Separate RPC so an older object cannot silently ignore the paired write.
+  async putCheckpoint(...args: Parameters<PoppyVisitor["putEntry"]>) {
+    return this.putEntry(...args);
+  }
   async putEntry(
     key: string,
     value: unknown,
     expected: number | null,
     expires?: number,
+    guard?: {
+      key: string;
+      version: number | null;
+      before?: number;
+      authority?: { key: string; version: number; replace?: unknown };
+    },
   ) {
+    if (guard) {
+      return this.ctx.storage.transaction(async (txn) => {
+        const current = await txn.get<Versioned>(`e:${key}`);
+        const fence = await txn.get<Versioned>(`e:${guard.key}`);
+        if (
+          (current?.version ?? null) !== expected ||
+          (fence?.version ?? null) !== guard.version ||
+          (guard.authority &&
+            (await txn.get<Versioned>(`e:${guard.authority.key}`))?.version !==
+              guard.authority.version)
+        )
+          return false;
+        const alarm = await txn.getAlarm();
+        const until = expires ?? Date.now() + this.idleMs;
+        if (alarm === null || alarm < until) await txn.setAlarm(until);
+        if (guard.before !== undefined && Date.now() >= guard.before)
+          return false;
+        const paired = guard.authority;
+        if (paired?.replace !== undefined) {
+          if (paired.key === key || expires !== undefined)
+            throw Error("Invalid paired checkpoint");
+          await txn.put(`e:${paired.key}`, {
+            value: paired.replace,
+            version: paired.version + 1,
+          });
+        }
+        await txn.put(`e:${key}`, {
+          value,
+          version: (current?.version ?? 0) + 1,
+        });
+        return true;
+      });
+    }
     const current = await this.ctx.storage.get<Versioned>(`e:${key}`);
     if ((current?.version ?? null) !== expected) return false;
     // The alarm first: a value is never kept without one, even when the

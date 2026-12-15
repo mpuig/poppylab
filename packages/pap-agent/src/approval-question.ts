@@ -802,11 +802,20 @@ export function approvalQuestion(
   ].filter(Boolean);
   const spokenLead = spokenProposal(lead.op, lead.company, language, now);
   const also = all.slice(1);
-  if (!also.length)
+  if (!also.length) {
+    const prompt = lead.op.tapOnly
+      ? {
+          en: "Review and decide on the proposal itself. A chat reply won't confirm it.",
+          es: "Revisa y decide sobre la propia propuesta. Una respuesta en el chat no la confirma.",
+          ca: "Revisa i decideix sobre la proposta mateixa. Una resposta al xat no la confirma.",
+          fr: "Vérifiez et validez la proposition elle-même. Une réponse dans la conversation ne la confirme pas.",
+        }[language]
+      : ask.one;
     return {
-      text: [...about, ask.one].join(" "),
-      spoken: `${spokenLead} ${ask.one}`,
+      text: [...about, prompt].join(" "),
+      spoken: `${spokenLead} ${prompt}`,
     };
+  }
   const names = all.map(({ op, company }) =>
     proposalName(op, company, language),
   );

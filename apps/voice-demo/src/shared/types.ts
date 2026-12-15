@@ -41,11 +41,12 @@ export type Account = {
   label?: string;
   passkeys: Array<{
     id: string;
-    device?: string;
-    addedAt: number;
-    lastUsedAt?: number;
+    name: string;
+    created: number;
+    lastUsed?: number;
+    synced: boolean;
   }>;
-  sessions?: number;
+  session?: string;
   unclaimed?: number;
 };
 
@@ -93,7 +94,13 @@ export type TurnEvent =
       spoken: string;
     }
   | { type: "turn"; result: TurnResult }
-  | { type: "error"; status: number; code?: string; error: string };
+  | {
+      type: "error";
+      status: number;
+      code?: string;
+      error: string;
+      operationState?: ProposalState;
+    };
 
 export type PendingItem = {
   conversation: string;
@@ -115,7 +122,9 @@ export type ActionReceipt = {
   result?: string;
   reference?: string;
   approver?: "user" | "agent";
+  userSaid?: Proposal["userSaid"];
   terms: Record<string, unknown>;
+  changedAt?: number;
   recordedAt: number;
 };
 

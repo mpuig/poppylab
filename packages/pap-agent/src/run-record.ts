@@ -1,4 +1,5 @@
 import { from } from "./connections";
+import { needsReconciliation } from "./operation-policy";
 import type { Connection, Run, Turn } from "./run-types";
 
 // Old outcome text predates account-continuity checks. Remove it before any
@@ -49,6 +50,7 @@ const ONE_COMPANY = [
   "operations",
   "conversation",
   "publicHistory",
+  "resume",
 ] as const satisfies ReadonlyArray<keyof Connection>;
 
 /**
@@ -95,3 +97,56 @@ export function readRun(stored: unknown): Run | undefined {
 /** A conversation still worth keeping: running, or ended and readable. */
 export const kept = (run: Run, now = Date.now()) =>
   run.archived ? (run.keepUntil ?? 0) > now : run.expires > now;
+
+export const RUN_MS = 1_800_000;
+/** An ended conversation stays readable this long, counted from its start. */
+const KEEP_MS = 7 * 86_400_000;
+export const startOf = (run: Run) => run.created ?? run.expires - RUN_MS;
+/**
+ * Nothing said or left to show, apart from ordinary proposals. A sign-in
+ * or sign-out can take back the words without resolving an approval.
+ */
+export const wordless = (run: Run) =>
+  !run.title &&
+  !run.history.length &&
+  !run.transcript?.length &&
+  !run.displacedApprovals?.length &&
+  ![...run.connections, ...(run.former ?? [])].some((company) =>
+    Object.values(company.operations ?? {}).some(needsReconciliation),
+  );
+/** What stays of a conversation once it ends: its words, never its keys. */
+export function ended(run: Run, now = Date.now()): Run {
+  return {
+    protocol: "1.0",
+    ...(run.visitor ? { visitor: run.visitor } : {}),
+    expires: Math.min(run.expires, now),
+    calls: run.calls,
+    busy: false,
+    // Each Company and how its proposals ended; no Session, key or token.
+    connections: run.connections.map((connection) => ({
+      url: connection.url,
+      user: "",
+      ...(connection.company ? { company: connection.company } : {}),
+      operations: Object.fromEntries(
+        Object.entries(connection.operations ?? {}).map(([id, op]) => {
+          // The stored request could be sent again; an ended one never is.
+          const rest = { ...op };
+          delete rest.request;
+          return [id, rest];
+        }),
+      ),
+    })),
+    // The Companies that had left it, and what they left unanswered.
+    ...(run.former ? { former: run.former } : {}),
+    ...(run.displacedApprovals?.length
+      ? { displacedApprovals: run.displacedApprovals }
+      : {}),
+    history: [],
+    transcript: run.transcript ?? run.history,
+    ...(run.log ? { log: run.log } : {}),
+    ...(run.title ? { title: run.title } : {}),
+    created: startOf(run),
+    archived: true,
+    keepUntil: startOf(run) + KEEP_MS,
+  };
+}

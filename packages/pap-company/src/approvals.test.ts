@@ -151,3 +151,133 @@ it("guards stale terms and ignores selected fields", () => {
   ).toBe(409);
   expect(x.performed()).toBe(0);
 });
+
+it("returns the first performed approval's identity even on a different approval of the operation (§7)", () => {
+  const x = setup();
+  const propose = (total_cents: number) =>
+    (
+      x.ops.gate(owner, undefined, x.action({ total_cents })).body as {
+        operation: { operation_id: string; revision: string };
+      }
+    ).operation;
+  const first = propose(1200);
+  const later = propose(1700);
+  expect(first.operation_id).toBe(later.operation_id);
+  expect(first.revision).not.toBe(later.revision);
+  const sent = x.header(first);
+  const done = x.ops.gate(owner, sent, x.action({ total_cents: 1200 }));
+  expect(done).toEqual({
+    status: 200,
+    body: {
+      operation_id: first.operation_id,
+      revision: first.revision,
+      approver: "user",
+      reference: "apr_test",
+      summary: "done 1",
+    },
+  });
+  for (const different of [
+    x.header(later),
+    sent.replace("apr_test", "apr_new"),
+    sent.replace('approver="user"', 'approver="agent"'),
+  ]) {
+    expect(x.ops.replay(owner, different)).toEqual(done.body);
+    expect(
+      x.ops.gate(owner, different, x.action({ total_cents: 1700 })),
+    ).toEqual({
+      ...done,
+      replayed: true,
+    });
+  }
+  expect(x.performed()).toBe(1);
+});
+
+it("still performs and replays when a legacy caller omits reference (§6)", () => {
+  const x = setup();
+  const action = x.action({ a: 1 });
+  const { operation } = x.ops.gate(owner, undefined, action).body as {
+    operation: { operation_id: string; revision: string };
+  };
+  const sent = x.header(operation).replace(', reference="apr_test"', "");
+  const done = x.ops.gate(owner, sent, action);
+  expect(done).toEqual({
+    status: 200,
+    body: {
+      operation_id: operation.operation_id,
+      revision: operation.revision,
+      approver: "user",
+      summary: "done 1",
+    },
+  });
+  expect(x.ops.replay(owner, x.header(operation))).toEqual(done.body);
+});
+
+it.each(["request", "proposal"])(
+  "keeps approved terms isolated from mutations to the %s",
+  (source) => {
+    const x = setup();
+    const terms = { basket: { total_cents: 1200 } };
+    const { operation } = x.ops.gate(owner, undefined, x.action(terms))
+      .body as {
+      operation: {
+        operation_id: string;
+        revision: string;
+        terms: typeof terms;
+      };
+    };
+    const changed = source === "request" ? terms : operation.terms;
+    changed.basket.total_cents = 1700;
+    const out = x.ops.gate(owner, x.header(operation), x.action(changed));
+    expect(out.status).toBe(403);
+    expect(out.body).not.toMatchObject({
+      operation: { revision: operation.revision },
+    });
+    expect(x.performed()).toBe(0);
+  },
+);
+
+it("isolates approved terms from each callback and snapshots the result for every replay", () => {
+  const x = setup();
+  const terms = { basket: { total_cents: 1200 } };
+  const { operation } = x.ops.gate(owner, undefined, x.action(terms)).body as {
+    operation: { operation_id: string; revision: string };
+  };
+  const result = { summary: "Ordered", data: { total_cents: 1200 } };
+  const sent = x.header(operation);
+  const done = x.ops.gate(owner, sent, {
+    ...x.action(terms),
+    stale: (snapshot) => {
+      (snapshot as typeof terms).basket.total_cents = 1700;
+      return false;
+    },
+    decline: (approval, snapshot) => {
+      expect(snapshot).toEqual(terms);
+      (snapshot as typeof terms).basket.total_cents = 1800;
+      approval.approver = "agent";
+      approval.reference = "apr_other";
+      return undefined;
+    },
+    perform: (snapshot) => {
+      expect(snapshot).toEqual(terms);
+      (snapshot as typeof terms).basket.total_cents = 1900;
+      return result;
+    },
+  });
+  expect(done).toMatchObject({
+    status: 200,
+    body: {
+      operation_id: operation.operation_id,
+      revision: operation.revision,
+      approver: "user",
+      reference: "apr_test",
+      ...result,
+    },
+  });
+  expect(x.records[operation.operation_id]!.revisions[0]!.terms).toEqual(terms);
+  const snapshot = structuredClone(done.body);
+  result.data.total_cents = 2100;
+  (done.body as typeof result).data.total_cents = 2200;
+  x.ops.replay(owner, sent)!.data = {};
+  (x.ops.replay(owner, sent)!.data as typeof result.data).total_cents = 2300;
+  expect(x.ops.replay(owner, sent)).toEqual(snapshot);
+});

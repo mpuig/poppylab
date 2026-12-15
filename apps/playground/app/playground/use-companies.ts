@@ -12,8 +12,13 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useCompanies(
   s: PlaygroundStore,
-  { conversationWork, restore, takeConversation }: ConversationLifecycle,
-  { accountRequest, adoptAccountResponse, showOperations }: AccountActions,
+  {
+    canMutate,
+    conversationChange,
+    restore,
+    takeConversation,
+  }: ConversationLifecycle,
+  { postAccount, adoptAccountResponse, showOperations }: AccountActions,
   options: { onConnected?: () => void },
 ) {
   const {
@@ -55,19 +60,19 @@ export function useCompanies(
    */
   async function removeCompany(origin: string) {
     if (busy || ended || missing) return;
-    const work = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setRemoveError(undefined);
     setBarNote("");
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, { action: "remove" }),
+      const { response, data } = await postAccount(
+        origin,
+        { action: "remove" },
+        work,
       );
-      if (!isCurrent()) return;
-      const data = await response.json();
       if (!isCurrent()) return;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
@@ -114,10 +119,12 @@ export function useCompanies(
    * connecting starts one.
    */
   async function connectTo(url: string) {
-    if (busy) return;
+    if (busy || !canMutate()) return;
     if (current.current && !ended) return addCompany(url);
     setCompanyUrl(url);
-    const { isCurrent, adopt } = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
+    const { isCurrent, adopt } = work;
     setDiscovering(true);
     setError("");
     setAddError("");
@@ -134,6 +141,7 @@ export function useCompanies(
       // Connecting starts a new conversation, whatever this page showed.
       const response = await fetch("/api/discover", {
         method: "POST",
+        signal: work.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: url.trim() }),
       });
@@ -144,7 +152,8 @@ export function useCompanies(
         setFailedTrace(data.trace ?? []);
         throw new Error(data.error ?? pageSay(language, "couldNotConnect"));
       }
-      if (adopt(response)) setDiscovering(true);
+      adopt(response, { fullRestore: true });
+      if (!isCurrent()) return;
       if (current.current) await restore(current.current);
       if (!isCurrent()) return;
       setAddressOpen(false);
@@ -184,11 +193,14 @@ export function useCompanies(
       return;
     }
     setCompanyUrl(url);
-    const { isCurrent, adopt } = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
+    const { isCurrent, adopt } = work;
     setDiscovering(true);
     try {
       const response = await fetch("/api/discover", {
         method: "POST",
+        signal: work.signal,
         headers: { "Content-Type": "application/json", ...named() },
         body: JSON.stringify({ url: url.trim() }),
       });
@@ -196,6 +208,7 @@ export function useCompanies(
       const data = await response.json();
       if (!isCurrent()) return;
       const moved = adopt(response);
+      if (!isCurrent()) return;
       if (moved) setDiscovering(true);
       if (!response.ok) {
         if (data.code === "conversation_ended") return;
@@ -204,7 +217,7 @@ export function useCompanies(
       }
       setFailedTrace([]);
       // The conversation's Companies as the server now holds them; its
-      // words stay as they are, unless the page was moved to another one.
+      // words stay as they are unless consent completed or the page moved.
       if (current.current) await restore(current.current, moved);
       if (!isCurrent()) return;
       setAddressOpen(false);

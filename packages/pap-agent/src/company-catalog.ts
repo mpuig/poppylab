@@ -14,7 +14,7 @@
  */
 import { isLocalHost } from "@poppy-lab/pap-client";
 import { z } from "zod";
-import { plain, type Nameable } from "./company-names";
+import { nameKey, type Nameable } from "./company-names";
 import { companyName, originOf } from "./connections";
 import { LANGUAGES, type Language } from "./language";
 import { activeAgentRuntime } from "./runtime-snapshot";
@@ -167,7 +167,8 @@ export function checkedCatalog(
     origins.add(entry.url);
     // Two Companies of one name could only be told apart by their
     // addresses: a question between them would show the same name twice.
-    const name = plain(entry.name);
+    const name = nameKey(entry.name);
+    if (!name) fail(`companies[${i}].name`, "must contain a letter or number");
     if (names.has(name))
       fail(`companies[${i}].name`, `repeats "${entry.name}"`);
     names.add(name);

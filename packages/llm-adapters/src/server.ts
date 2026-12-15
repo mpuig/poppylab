@@ -440,6 +440,16 @@ export function alternated(
   return out;
 }
 
+type ModelMetric =
+  | "tool.success"
+  | "tool.error"
+  | "recovery.continue"
+  | "recovery.answer"
+  | "recovery.recheck"
+  | "recovery.empty"
+  | "recovery.tool_timeout"
+  | "recovery.stream_fallback";
+
 export async function runModel(
   provider: string,
   messages: Array<{ role: "user" | "assistant"; content: string }>,
@@ -452,6 +462,8 @@ export async function runModel(
     }
   >,
   config?: ModelConfig & {
+    /** Operational signals only: no tool names, arguments, errors or model output. */
+    onMetric?: (metric: ModelMetric, started?: number) => void;
     /** The agent's name, as its channel configures it. */
     name?: string | undefined;
     /**
@@ -490,6 +502,14 @@ export async function runModel(
   },
 ) {
   const { options: selected } = selectedModel(provider, config);
+  const metric = (name: ModelMetric, started?: number) => {
+    try {
+      const result: unknown = config?.onMetric?.(name, started);
+      if (result) void Promise.resolve(result).catch(() => undefined);
+    } catch {
+      // An exporter failure must never cause another model or tool call.
+    }
+  };
   // Whether a tool has run: after one, the turn can't be asked again.
   let used = false;
   const tools = Object.fromEntries(
@@ -506,8 +526,16 @@ export async function runModel(
         ),
         execute: async (input) => {
           used = true;
-          const result = await definition.execute(input);
-          return (JSON.stringify(result) ?? "null").slice(0, 16000);
+          const start = performance.now();
+          try {
+            const result = await definition.execute(input);
+            const text = (JSON.stringify(result) ?? "null").slice(0, 16000);
+            metric("tool.success", start);
+            return text;
+          } catch (error) {
+            metric("tool.error", start);
+            throw error;
+          }
         },
       }),
     ]),
@@ -531,48 +559,41 @@ export async function runModel(
   /** What the User reads when the model wrote no answer at all. */
   const unanswered = () => config?.unanswered?.() ?? UNANSWERED;
   /**
-   * The turn's answer, from what its steps wrote (`steps`, in order, each
-   * with whether it called a tool) and the messages they made:
-   *
-   * - Steps that called tools and wrote nothing: the answer is asked for
-   *   once more, in the step the budget kept, from what the tools
-   *   returned, with no tool to call.
-   * - A last step that says what the model is about to do ("I'll check
-   *   your balance now.") and does nothing: it is asked to go on, with
-   *   its tools, in the steps the budget has left.
-   *
-   * With no answer even then, the caller's line says what was done.
-   * `more` hears what is added, for a stream.
+   * Prose never reopens tool work. A nonempty answer is final subject only
+   * to the caller's explicit recheck. Recover once, without tools, only
+   * when a tool ran and the model wrote nothing. `more` appends to a stream.
    */
   const finish = async (
-    steps: ReadonlyArray<{ text: string; called: boolean }>,
+    steps: ReadonlyArray<{ text: string }>,
     made: () => PromiseLike<ModelMessage[]>,
     more?: (text: string) => void,
   ): Promise<string> => {
     const text = said(steps.map((s) => s.text));
-    const last = steps.at(-1);
-    const stalled = !!text && !!last && !last.called && promises(last.text);
-    if (text && !stalled) return checked(text, made);
-    const left = budget - steps.length;
-    const added =
-      left > 0 && (used || stalled)
-        ? await generateText({
-            ...options,
-            system: `${system}\n\n${stalled ? GO_ON : ANSWER_NOW}`,
-            messages: [...options.messages, ...(await made())],
-            stopWhen: stepCountIs(left),
-            ...(stalled ? {} : { toolChoice: "none" as const }),
-            abortSignal: AbortSignal.timeout(30000),
-          })
-            .then((response) => said(response.steps.map((s) => s.text)))
-            .catch(() => "")
-        : "";
+    if (text) return checked(text, made);
+    const recovering = used && steps.length < budget;
+    if (recovering) metric("recovery.answer");
+    const recovery = recovering
+      ? await generateText({
+          ...options,
+          system: `${system}\n\n${ANSWER_NOW}`,
+          messages: [...options.messages, ...(await made())],
+          stopWhen: stepCountIs(1),
+          toolChoice: "none",
+          abortSignal: AbortSignal.timeout(30000),
+        }).catch(() => undefined)
+      : undefined;
+    const added = recovery && said(recovery.steps.map((s) => s.text));
+    if (recovering && !added) metric("recovery.empty");
     const late = added || unanswered();
     if (late) more?.(late);
-    const answer = said([text, late]);
+    const answer = late.trim();
     // Only the model's own words are checked: the caller's line is its own.
-    return added
-      ? checked(answer, made, [{ role: "assistant", content: added }])
+    return added && recovery
+      ? checked(
+          answer,
+          made,
+          recovery.steps.flatMap((step) => step.response.messages),
+        )
       : answer;
   };
   /**
@@ -592,6 +613,7 @@ export async function runModel(
     const ask = config?.recheck?.(answer);
     if (!ask) return answer;
     rechecked = true;
+    metric("recovery.recheck");
     const again = await generateText({
       ...options,
       messages: [
@@ -636,16 +658,13 @@ export async function runModel(
         failed.code === "provider_timeout" &&
         (used || completed.some((s) => s.called))
       ) {
+        metric("recovery.tool_timeout");
         return said([...completed.map((s) => s.text), unanswered()]);
       }
       throw failed;
     }
-    return finish(
-      response.steps.map((step) => ({
-        text: step.text,
-        called: step.toolCalls.length > 0,
-      })),
-      async () => response.steps.flatMap((step) => step.response.messages),
+    return finish(response.steps, async () =>
+      response.steps.flatMap((step) => step.response.messages),
     );
   };
   if (!config?.onText) return whole();
@@ -703,6 +722,7 @@ export async function runModel(
       failed.code === "provider_timeout" &&
       (used || called || written.some((s) => s.called))
     ) {
+      metric("recovery.tool_timeout");
       const late = unanswered();
       onText.step();
       onText.text(late);
@@ -722,11 +742,15 @@ export async function runModel(
       ].includes(failed.code)
     )
       throw failed;
+    metric("recovery.stream_fallback");
     return whole();
   }
   // A stream that ended with nothing in it, from a provider that answered
   // a stream with something else, is asked again the same way.
-  if (nothing()) return whole();
+  if (nothing()) {
+    metric("recovery.stream_fallback");
+    return whole();
+  }
   return finish(written, made!, (late) => {
     onText.step();
     onText.text(late);
@@ -771,31 +795,11 @@ function paragraphs(onText: (text: string) => void) {
 }
 
 /**
- * The last sentence of a step that says what the model is about to do,
- * in the languages Iris speaks: "I'll check your balance now.", "Voy a
- * revisarlo.", "Je vais vérifier.". Not "Let me know if …".
- */
-const PROMISE =
-  /^(?:(?:ok|okay|sure|alright|vale|claro|d'acord|d'accord|bien|perfecto|perfect)[,!.]?\s+)?(?:i'?ll\b|i will\b|let me (?!know)|i'?m going to\b|one moment|just a (?:moment|sec)|voy a\b|d[ée]jame\b|un momento|ahora (?:mismo )?(?:lo |la )?(?:compruebo|reviso|miro|consulto|busco)|vaig a\b|deixa'?m\b|un moment\b|ara (?:ho |el |la )?(?:comprovo|miro|consulto|busco)|je vais\b|laisse[sz]?-moi\b|un instant|je (?:regarde|v[ée]rifie|consulte|cherche)\b)/i;
-
-const promises = (text: string) => {
-  const sentences = text
-    .trim()
-    .split(/(?<=[.!?…:])\s+/)
-    .filter(Boolean);
-  return PROMISE.test(sentences.at(-1) ?? "");
-};
-
-/**
  * Asked of the model, once, when the turn's steps called tools and wrote
  * no answer: Iris's own words, never Company content.
  */
 const ANSWER_NOW =
   "Your steps so far called tools and wrote no answer. Answer the user now, in their language, from what the tools returned in this turn: what you found or did, and the next step if there is one. Don't call a tool.";
-
-/** Asked once, when the turn's last step said what it would do and stopped. */
-const GO_ON =
-  "Your last step said what you were about to do and stopped there. Do it now with the tools, then answer the user, in their language, with what they returned. Don't say again what you're about to do.";
 
 /**
  * The answer to a turn the model wrote nothing of, when the caller gives

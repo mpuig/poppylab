@@ -635,3 +635,35 @@ it("keeps the scopes an insufficient_scope answer names, from the challenge or t
     server.close();
   }
 });
+
+it("preserves only valid approval_declined identity fields and a bounded reason", async () => {
+  let decline: Record<string, unknown> = {
+    operation_id: "op_1",
+    revision: "r2",
+    reason: "a".repeat(600),
+    secret: "hidden",
+  };
+  const server = createServer((_req, res) => {
+    res.writeHead(403, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ...decline, error: "approval_declined" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const request = () =>
+    protocolRequest(origin + "/action", { method: "POST" }, [origin]);
+  try {
+    const err = await request().catch((e: ProtocolError) => e);
+    expect(err).toBeInstanceOf(ProtocolError);
+    expect((err as ProtocolError).declined).toEqual({
+      operation_id: "op_1",
+      revision: "r2",
+      reason: "a".repeat(500),
+    });
+    decline = { operation_id: "bad id", revision: 7 };
+    const malformed = await request().catch((e: ProtocolError) => e);
+    expect(malformed).toMatchObject({ status: 403, code: "approval_declined" });
+    expect((malformed as ProtocolError).declined).toEqual({});
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

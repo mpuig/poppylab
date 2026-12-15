@@ -5,6 +5,13 @@ const state = vi.hoisted(() => ({
   revokeRefreshToken: vi.fn(async () => undefined),
   papRequest: vi.fn(),
   probeSession: vi.fn(async () => "unknown"),
+  connect: vi.fn(async () => ({})),
+  askModel: vi.fn(async (_provider: string, question: { system: string }) =>
+    question.system.startsWith("You read one message a user typed to")
+      ? JSON.stringify({ language: "fr", kind: "request", follows_on: true })
+      : "unsure",
+  ),
+  runModel: vi.fn(async () => "Noted."),
 }));
 
 vi.mock("@poppy-lab/pap-client", async (original) => ({
@@ -23,6 +30,7 @@ vi.mock("./runtime", async (original) => ({
   accountConfiguration: () => ({
     issuer: "https://food.papsandbox.com",
     token_endpoint: "https://food.papsandbox.com/oauth/token",
+    authorization_endpoint: "https://food.papsandbox.com/oauth/authorize",
   }),
   usesDpop: () => false,
   newSession: (connection: { sessionId?: string }) => {
@@ -31,12 +39,26 @@ vi.mock("./runtime", async (original) => ({
   revokeRefreshToken: state.revokeRefreshToken,
   papRequest: state.papRequest,
   probeSession: state.probeSession,
+  connect: state.connect,
 }));
 
+vi.mock("@poppy-lab/llm-adapters/server", async (original) => ({
+  ...(await original<typeof import("@poppy-lab/llm-adapters/server")>()),
+  askModel: state.askModel,
+  runModel: state.runModel,
+}));
+
+import { answerChoice, getConversation, sendMessage, startSignIn } from "./api";
+import { keepRequest } from "./chat-questions";
+import { connected } from "./company-fixture";
+import { recordTurn } from "./transcript";
+import type { Caller } from "./web";
 import {
   configureBackend,
+  acquireRun,
   createRun,
   memoryBackend,
+  loadRun,
   releaseRun,
   visitorOf,
   type Backend,
@@ -101,6 +123,9 @@ describe("signInCallback persistence failure handling", () => {
     state.revokeRefreshToken.mockReset().mockResolvedValue(undefined);
     state.papRequest.mockReset();
     state.probeSession.mockReset().mockResolvedValue("unknown");
+    state.connect.mockClear();
+    state.askModel.mockClear();
+    state.runModel.mockClear();
   });
 
   afterEach(() => {
@@ -175,6 +200,299 @@ describe("signInCallback persistence failure handling", () => {
       expect.objectContaining({ url: COMPANY, accountToken: "new_refresh" }),
       "old_refresh",
     );
+  });
+
+  it.each(["first", "cancelled", "different-account"] as const)(
+    "discloses a login continuation only for the current task and grant (%s)",
+    async (mode) => {
+      configureBackend(copyingBackend());
+      const cookies = makeCookies("state_task_login");
+      const visitor = visitorOf(cookies)!;
+      const caller: Caller = {
+        authentic: true,
+        localDev: true,
+        origin: "http://localhost:3000",
+        ip: "127.0.0.1",
+        user: () => visitor,
+        signIns: { holds: () => false, bind: () => {}, release: () => {} },
+      };
+      const held = await createRun(visitor, COMPANY);
+      const at = held.run.connections[0]!;
+      if (mode === "different-account") {
+        at.accountToken = "old_refresh";
+        at.companyAccount = "earlier-account";
+      }
+      recordTurn(held.run, at, "Show my orders", "Sign in first");
+      keepRequest(
+        held.run,
+        at,
+        "Show my orders",
+        { access: "read", scopes: ["orders:read"] },
+        true,
+      );
+      const taskId = at.resume?.taskId;
+      expect(taskId).toBeDefined();
+      at.auth = {
+        state: "state_task_login",
+        verifier: "test-verifier",
+        issuer: COMPANY,
+        scopes: "orders:read",
+        expires: Date.now() + 60_000,
+      };
+      if (mode === "cancelled") {
+        for (let n = 0; n < 80; n++) {
+          recordTurn(held.run, at, "And today?", "OK");
+          held.run.history = held.run.history.slice(-12);
+        }
+      }
+      expect(await releaseRun(visitor, held)).toBe(true);
+      if (mode === "cancelled") {
+        expect(
+          await sendMessage(caller, held.id, { text: "Cancel this task" }),
+        ).toMatchObject({ ok: true });
+      }
+      const response = await signInCallback(
+        callbackRequest("state_task_login"),
+        cookies,
+      );
+      expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+      const stored = (await loadRun(visitor, held.id))!.run;
+      expect(stored.connections[0]).toMatchObject({
+        accountToken: "new_refresh",
+      });
+      const view = await getConversation(caller, held.id);
+      if (!view.ok) throw new Error("Expected a readable conversation");
+      if (mode === "first") {
+        expect(stored.connections[0]?.resume?.taskId).toBe(taskId);
+        expect(view.value.messages.at(-1)?.goOn).toEqual({
+          resume: COMPANY,
+          resumeId: expect.any(String),
+        });
+        expect(view.value.messages.at(-1)?.goOn).toEqual(
+          view.value.messages.at(-1)?.choices?.[0]?.answer,
+        );
+      } else {
+        expect(stored.connections[0]?.resume).toBeUndefined();
+        expect(view.value.messages.every((message) => !message.goOn)).toBe(
+          true,
+        );
+        expect(
+          await answerChoice(caller, held.id, { answer: { resume: COMPANY } }),
+        ).toMatchObject({ ok: true });
+        expect((await loadRun(visitor, held.id))?.run.calls).toBe(0);
+      }
+      expect(JSON.stringify(view.value)).not.toContain(taskId);
+    },
+  );
+
+  it.each(["same", "replaced", "none"] as const)(
+    "continues only the wait present at sign-in start (%s)",
+    async (mode) => {
+      configureBackend(copyingBackend());
+      const visitor = visitorOf(makeCookies(""))!;
+      const caller: Caller = {
+        authentic: true,
+        localDev: true,
+        origin: "http://localhost:3000",
+        ip: "127.0.0.1",
+        user: () => visitor,
+        signIns: { holds: () => false, bind: () => {}, release: () => {} },
+      };
+      const held = await createRun(visitor, COMPANY);
+      const at = connected(COMPANY, "Market");
+      held.run.connections = [at];
+      const requested = "Show my orders";
+      if (mode !== "none")
+        keepRequest(held.run, at, requested, { access: "read" }, true);
+      const original = at.resume?.resumeId;
+      expect(await releaseRun(visitor, held)).toBe(true);
+      const started = await startSignIn(caller, held.id, { company: COMPANY });
+      if (!started.ok) throw Error(started.error);
+      const key = new URL(started.value.url).searchParams.get("state")!;
+      const next = await acquireRun(visitor, held.id);
+      if (!next || next === "busy") throw Error("Expected a held conversation");
+      const c = next.run.connections[0]!;
+      if (mode !== "same") {
+        // Identical text and task are insufficient: this is a new wait.
+        keepRequest(next.run, c, requested, { access: "read" }, true);
+        expect(c.resume!.resumeId).not.toBe(original);
+      }
+      const id = c.resume!.resumeId;
+      next.run.asking = { signin: { company: COMPANY, access: "read" } };
+      expect(await releaseRun(visitor, next)).toBe(true);
+      state.protocolRequest.mockResolvedValueOnce({
+        access_token: "access",
+        refresh_token: "refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: "poppy:read",
+      });
+      const response = await signInCallback(
+        callbackRequest(key),
+        makeCookies(key),
+      );
+      expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+      const stored = (await loadRun(visitor, held.id))!.run;
+      expect(stored.connections[0]?.consentVersion).toBe(1);
+      expect(stored.connections[0]?.resume?.resumeId).toBe(id);
+      const view = await getConversation(caller, held.id);
+      if (!view.ok) throw Error("Expected conversation");
+      if (mode === "same")
+        expect(view.value.messages.at(-1)?.goOn).toEqual({
+          resume: COMPANY,
+          resumeId: id,
+        });
+      else {
+        expect(stored.asking).toEqual(next.run.asking);
+        expect(view.value.messages.some((m) => m.goOn)).toBe(false);
+      }
+      expect(state.protocolRequest).toHaveBeenCalledOnce();
+      expect(state.runModel).not.toHaveBeenCalled();
+    },
+  );
+
+  it("finishes login without displacing a newer Company question or offering the older read", async () => {
+    configureBackend(copyingBackend());
+    const key = "state_late_login";
+    const cookies = makeCookies(key);
+    const visitor = visitorOf(cookies)!;
+    const caller: Caller = {
+      authentic: true,
+      localDev: true,
+      origin: "http://localhost:3000",
+      ip: "127.0.0.1",
+      user: () => visitor,
+      signIns: { holds: () => false, bind: () => {}, release: () => {} },
+    };
+    const held = await createRun(visitor, COMPANY);
+    const at = connected(COMPANY, "Market");
+    held.run.connections = [
+      at,
+      connected("https://birch.example", "Birch"),
+      connected("https://cedar.example", "Cedar"),
+    ];
+    recordTurn(held.run, at, "Show my orders", "Sign in first");
+    keepRequest(
+      held.run,
+      at,
+      "Show my orders",
+      { access: "read", scopes: ["orders:read"] },
+      true,
+    );
+    const old = { resume: COMPANY, resumeId: at.resume!.resumeId! };
+    at.auth = {
+      state: key,
+      verifier: "test-verifier",
+      issuer: COMPANY,
+      scopes: "orders:read",
+      expires: Date.now() + 60_000,
+    };
+    expect(await releaseRun(visitor, held)).toBe(true);
+    const text = "Compare Birch and Cedar";
+    expect(
+      await sendMessage(caller, held.id, {
+        text,
+        model: { provider: "anthropic" },
+      }),
+    ).toMatchObject({ ok: true });
+    const pending = (await loadRun(visitor, held.id))!.run;
+    expect(pending.asking).toHaveProperty("which_company");
+    expect(pending.waiting).toBe(text);
+    const response = await signInCallback(callbackRequest(key), cookies);
+    expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+    const stored = (await loadRun(visitor, held.id))!.run;
+    expect(stored.connections[0]?.accountToken).toBe("new_refresh");
+    expect(stored.asking).toEqual(pending.asking);
+    expect(stored.connections[0]?.resume).toBeUndefined();
+    const view = await getConversation(caller, held.id);
+    if (!view.ok) throw Error("Expected conversation");
+    expect(view.value.messages.some((m) => m.goOn)).toBe(false);
+    expect(await answerChoice(caller, held.id, { answer: old })).toMatchObject({
+      ok: true,
+      value: { messages: [] },
+    });
+    expect((await loadRun(visitor, held.id))!.run).toMatchObject({
+      asking: pending.asking,
+      waiting: text,
+    });
+    expect(state.connect).not.toHaveBeenCalled();
+    expect(state.runModel).not.toHaveBeenCalled();
+    expect(state.papRequest).not.toHaveBeenCalled();
+  });
+
+  it("finishes secondary sign-in without replaying a multi-company request superseded through chat", async () => {
+    configureBackend(copyingBackend());
+    const signInState = "state_corrected_login";
+    const cookies = makeCookies(signInState);
+    const visitor = visitorOf(cookies)!;
+    const caller: Caller = {
+      authentic: true,
+      localDev: true,
+      origin: "http://localhost:3000",
+      ip: "127.0.0.1",
+      user: () => visitor,
+      signIns: { holds: () => false, bind: () => {}, release: () => {} },
+    };
+    const held = await createRun(visitor, COMPANY);
+    const at = connected(COMPANY, "Market");
+    const primary = connected("https://bank.example", "Bank");
+    held.run.connections = [at, primary];
+    const asked = "Compare my balances as of Tuesday";
+    recordTurn(held.run, primary, asked, "Sign in first", {
+      turn: held.run.connections,
+    });
+    keepRequest(
+      held.run,
+      at,
+      asked,
+      { access: "read", scopes: ["orders:read"] },
+      true,
+    );
+    const resumeId = at.resume!.resumeId!;
+    held.run.asking = { signin: { company: COMPANY, access: "read" } };
+    at.auth = {
+      state: signInState,
+      verifier: "test-verifier",
+      issuer: COMPANY,
+      scopes: "orders:read",
+      expires: Date.now() + 60_000,
+    };
+    expect(await releaseRun(visitor, held)).toBe(true);
+
+    const text = "En fait, mercredi";
+    expect(
+      await sendMessage(caller, held.id, {
+        text,
+        model: { provider: "anthropic" },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(state.connect).toHaveBeenCalledTimes(2);
+    expect(state.runModel).toHaveBeenCalledOnce();
+    const corrected = (await loadRun(visitor, held.id))!.run;
+    expect(corrected.history.at(-2)).toMatchObject({
+      content: text,
+      using: [COMPANY, primary.url],
+    });
+    expect(corrected.connections[0]?.auth?.state).toBe(signInState);
+    expect(corrected.connections[0]?.resume).toBeUndefined();
+
+    const response = await signInCallback(
+      callbackRequest(signInState),
+      cookies,
+    );
+    expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+    const stored = (await loadRun(visitor, held.id))!.run;
+    expect(stored.connections[0]?.accountToken).toBe("new_refresh");
+    const view = await getConversation(caller, held.id);
+    if (!view.ok) throw new Error("Expected a readable conversation");
+    expect(view.value.messages.some((message) => message.goOn)).toBe(false);
+    expect(
+      await answerChoice(caller, held.id, {
+        answer: { resume: COMPANY, resumeId },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(state.connect).toHaveBeenCalledTimes(2);
+    expect(state.runModel).toHaveBeenCalledOnce();
   });
 
   it("finishes revoking the replaced refresh token before it answers", async () => {

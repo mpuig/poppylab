@@ -1,4 +1,5 @@
-import type { Connection, Run } from "./runtime";
+import type { Held } from "./runs";
+import type { Connection, Operation, Run } from "./runtime";
 import type { Caller, Reply } from "./web";
 
 /** What the page asks of the account route. */
@@ -48,6 +49,15 @@ export type Action = {
   outcome?: unknown;
 };
 
+/** Only a live run holder can dispatch an approval. */
+export type ApprovalDispatch = {
+  visitor: string;
+  held: Held;
+  operationState?: Operation["state"];
+  /** Monotone for the entire turn, including multi-Company decisions. */
+  dispatchState?: "not_dispatched" | "attempted";
+};
+
 /**
  * One account action, let in by the route's guard (`account.ts`): its
  * conversation, held, and the connection to the Company it is for.
@@ -84,7 +94,8 @@ export type AccountRequest = {
    * An approval went to the Company: a failure with no answer may mean it
    * was performed.
    */
-  operationRequested: boolean;
+  operationRequested?: Operation;
+  approval?: ApprovalDispatch;
 };
 
 /** What one action does, once the route's guard let it in. */

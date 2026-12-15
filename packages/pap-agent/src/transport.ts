@@ -16,8 +16,10 @@ import {
 } from "@poppy-lab/pap-client";
 import type { JWK } from "jose";
 import { clientFor, identity } from "./agent-keys";
+import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { approveInConversation } from "./conversations";
 import { allowedLocalOrigins } from "./deployment";
+import { validateHttpApprovalResult } from "./operation-validation";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation } from "./run-types";
 import { accountConfiguration, newSession, sessionHeaders } from "./session";
@@ -267,6 +269,7 @@ export async function papRequest(
   options: {
     signedOut?: boolean;
     approval?: Approval;
+    beforeSend?: () => void;
     /** A success without a body (202 or 204) resolves to null. */
     acceptEmpty?: boolean;
     /**
@@ -342,9 +345,13 @@ export async function papRequest(
             },
           }
         : undefined,
-      options.acceptEmpty || options.errorBody || options.binary
+      options.acceptEmpty ||
+        options.errorBody ||
+        options.binary ||
+        options.beforeSend
         ? {
             ...(options.acceptEmpty ? { acceptEmpty: true } : {}),
+            ...(options.beforeSend ? { beforeSend: options.beforeSend } : {}),
             ...(options.errorBody ? { errorBody: true } : {}),
             ...(options.binary
               ? { binary: { maxBytes: options.binary.maxBytes } }
@@ -599,22 +606,59 @@ export async function sendApproval(
   op: Operation,
   approver: "user" | "agent" = "user",
   input: "tap" | "typed" = "tap",
+  deadline?: number,
 ) {
+  const beforeSend =
+    deadline === undefined
+      ? undefined
+      : () => {
+          if (!(Date.now() < deadline)) throw new ApprovalDeadlineExceeded();
+        };
   const approval = approvalFor(op, approver, input);
-  if (op.request?.conversation)
-    return approveInConversation(
+  if (op.request?.conversation) {
+    const receipt = await approveInConversation(
       connection,
       op,
       approval,
-      (c, url, method, body) => papRequest(c, url, method, body),
+      (c, url, method, body) =>
+        papRequest(
+          c,
+          url,
+          method,
+          body,
+          beforeSend && method === "POST" ? { beforeSend } : undefined,
+        ),
     );
+    // Only a drained, correlated receipt for this approval reaches here.
+    return { operation_id: approval.operation_id, ...receipt };
+  }
   if (!op.request) throw new Error("Operation request unavailable");
   // As for the request itself: a refusal's own body is kept on the error,
   // so the card can show a number from it (never its words).
-  return papRequest(connection, op.request.url, "POST", op.request.body, {
-    approval,
-    errorBody: true,
+  const result = await papRequest(
+    connection,
+    op.request.url,
+    "POST",
+    op.request.body,
+    {
+      approval,
+      ...(beforeSend ? { beforeSend } : {}),
+      errorBody: true,
+    },
+  ).catch((error: unknown) => {
+    if (
+      error instanceof ProtocolError &&
+      error.code === "approval_declined" &&
+      (error.status !== 403 ||
+        error.declined?.operation_id !== approval.operation_id ||
+        error.declined.revision !== approval.revision)
+    )
+      // Not a refusal of this approval, so the send's outcome is unknown.
+      throw new Error("Unconfirmed approval decline");
+    throw error;
   });
+  validateHttpApprovalResult(approval, result);
+  return result;
 }
 
 /** RFC 7009 revocation of one refresh token (§4.6). */

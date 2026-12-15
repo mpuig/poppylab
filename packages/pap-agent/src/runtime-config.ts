@@ -205,6 +205,7 @@ function buildSnapshot(
 
   return Object.freeze({
     agentName: resolvedAgentName,
+    ...(provided?.observe ? { observe: provided.observe } : {}),
     nodeEnv,
     publicOrigin,
     publicFlag,

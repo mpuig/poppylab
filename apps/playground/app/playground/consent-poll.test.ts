@@ -25,6 +25,7 @@ const conversation = (bankNow: Record<string, unknown>) => ({
 const pending = conversation({
   signedIn: false,
   authPending: true,
+  signInExpiresAt: started + SIGN_IN_WAIT,
   consentVersion: 1,
 });
 const signedIn = conversation({
@@ -47,6 +48,17 @@ describe("reading the server's answer to a check", () => {
     expect(await readConsentCheck(json({ missing: true }))).toEqual({
       kind: "missing",
     });
+  });
+
+  it("ignores a view or missing marker naming another conversation", async () => {
+    for (const data of [signedIn, { missing: true }]) {
+      expect(
+        await readConsentCheck(
+          json({ ...data, conversation: "other" }),
+          "current",
+        ),
+      ).toEqual({ kind: "unchecked", reason: "body" });
+    }
   });
 
   it.each([
@@ -75,12 +87,33 @@ describe("where a sign-in stands after a check", () => {
       afterCheck([wait], { kind: "answered", data }, at).get(bank);
     expect(phase(signedIn)).toBe("completed");
     expect(phase(declined)).toBe("declined");
+    expect(
+      phase(
+        conversation({ signedIn: true, authPending: true, consentVersion: 1 }),
+      ),
+    ).toBe("declined");
     expect(phase(pending)).toBe("waiting");
     // A Company the conversation no longer has can't finish signing in.
     expect(phase({ ...signedIn, connections: [] })).toBe("declined");
     expect(
       afterCheck([wait], { kind: "unchecked", reason: "status" }, at).get(bank),
     ).toBe("retrying");
+  });
+
+  it("waits for a replacement deadline even after the old deadline has passed", () => {
+    const first = { ...wait, expiresAt: started + 100 };
+    const replacement = conversation({
+      signedIn: true,
+      consentVersion: 1,
+      signInExpiresAt: started + 300,
+    });
+    expect(
+      afterCheck(
+        [first],
+        { kind: "answered", data: replacement },
+        started + 151,
+      ).get(bank),
+    ).toBe("waiting");
   });
 
   it("stops waiting after five minutes, answered or not, without calling it declined", () => {
@@ -107,7 +140,7 @@ describe("the poll", () => {
     const missing = vi.fn();
     const p = consentPoll({
       conversation: () => "run_consent_poll_01",
-      waits: () => [wait],
+      waits: () => [{ ...wait, expiresAt: started + SIGN_IN_WAIT }],
       onMissing: missing,
       onSettled: (s) => settled.push(s),
       fetcher: fetcher as unknown as typeof fetch,
@@ -140,7 +173,7 @@ describe("the poll", () => {
     await p.check();
     expect(p.phases().get(bank)).toBe("completed");
     expect(settled).toEqual([
-      { completed: true, declined: [], late: [], data: signedIn },
+      { completed: [bank], declined: [], late: [], data: signedIn },
     ]);
     expect(fetcher).toHaveBeenCalledTimes(5);
     expect(fetcher).toHaveBeenCalledWith(
@@ -168,7 +201,7 @@ describe("the poll", () => {
     // Five minutes on, a check that never answers still ends the wait.
     at = started + SIGN_IN_WAIT + 1;
     await p.check();
-    expect(settled).toEqual([{ completed: false, declined: [], late: [bank] }]);
+    expect(settled).toEqual([{ completed: [], declined: [], late: [bank] }]);
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
@@ -181,7 +214,7 @@ describe("the poll", () => {
     expect(settled).toEqual([]);
     await p.check();
     expect(settled).toEqual([
-      { completed: false, declined: [bank], late: [], data: declined },
+      { completed: [], declined: [bank], late: [], data: declined },
     ]);
   });
 
@@ -191,7 +224,7 @@ describe("the poll", () => {
       started + SIGN_IN_WAIT + 1,
     );
     await p.check();
-    expect(settled).toEqual([{ completed: false, declined: [], late: [bank] }]);
+    expect(settled).toEqual([{ completed: [], declined: [], late: [bank] }]);
   });
 
   it("says the conversation is gone when the server says so, and asks once at a time", async () => {

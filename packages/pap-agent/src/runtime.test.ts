@@ -19,6 +19,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 import {
   ProtocolError,
+  parseApprovalHeader,
   createIdentity,
   verifyEd25519,
   verifySessionHeader,
@@ -302,7 +303,13 @@ it("refuses cross-origin account endpoints", () => {
 it("resends the recorded request with an RFC 9651 Poppy-Approval header and the Session header", async () => {
   const r = example();
   r.dpop = dpop;
-  transport.mockResolvedValueOnce({ summary: "Done" });
+  const receipt = (_url: string, init: unknown) => {
+    const header = new Headers((init as RequestInit).headers).get(
+      "Poppy-Approval",
+    );
+    return Promise.resolve({ ...parseApprovalHeader(header), summary: "Done" });
+  };
+  transport.mockImplementationOnce(receipt);
   const op: Operation = {
     operation_id: "op_1",
     revision: "1791-abc",
@@ -316,7 +323,7 @@ it("resends the recorded request with an RFC 9651 Poppy-Approval header and the 
   };
   await sendApproval(r, op);
   // A retry after an unknown outcome sends the very same approval (§7).
-  transport.mockResolvedValueOnce({ summary: "Done" });
+  transport.mockImplementationOnce(receipt);
   await sendApproval(r, op);
   expect(
     (transport.mock.calls[1]![1] as { headers: Record<string, string> })
@@ -346,6 +353,90 @@ it("resends the recorded request with an RFC 9651 Poppy-Approval header and the 
     }),
   ).rejects.toThrow("request");
 });
+
+const approvalOperation = (state: "proposed" | "uncertain"): Operation => ({
+  operation_id: "op_1",
+  revision: "r2",
+  state,
+  expires_at: new Date(Date.now() + 60000).toISOString(),
+  request: {
+    url: "https://food.papsandbox.com/poppy/orders/1/changes",
+    body: { total_cents: 1700 },
+  },
+  approval: { approver: "agent", approved_at: 1000, reference: "apr_2" },
+});
+
+it.each([
+  {
+    revision: "r1",
+    approver: "user",
+    reference: "apr_1",
+    summary: "Ordered $12",
+  },
+  { revision: undefined },
+  { reference: undefined },
+  { reference: "apr_other" },
+  { approver: undefined },
+  { approver: "user" },
+])(
+  "does not confirm a successful HTTP response with incompatible approval evidence: %j",
+  async (change) => {
+    const connection = example();
+    connection.dpop = dpop;
+    transport.mockResolvedValueOnce({
+      operation_id: "op_1",
+      revision: "r2",
+      reference: "apr_2",
+      approver: "agent",
+      summary: "Ordered $17",
+      ...change,
+    });
+    await expect(
+      sendApproval(connection, approvalOperation("proposed"), "agent"),
+    ).rejects.toThrow("Unconfirmed approval result");
+  },
+);
+
+it.each(["proposed", "uncertain"] as const)(
+  "only lets a matching HTTP decline settle an approval in %s",
+  async (state) => {
+    const connection = example();
+    connection.dpop = dpop;
+    const approval = approvalOperation(state);
+    const declined = {
+      operation_id: approval.operation_id,
+      revision: approval.revision,
+      reason: "Only the User can approve",
+    };
+    const error = (body: ProtocolError["declined"]) =>
+      new ProtocolError(
+        403,
+        "approval_declined",
+        undefined,
+        undefined,
+        undefined,
+        body,
+      );
+    const matched = error(declined);
+    transport.mockRejectedValueOnce(matched);
+    await expect(sendApproval(connection, approval, "agent")).rejects.toBe(
+      matched,
+    );
+    for (const body of [
+      undefined,
+      {},
+      { ...declined, operation_id: "other" },
+      { ...declined, revision: "r1" },
+    ]) {
+      transport.mockRejectedValueOnce(error(body));
+      const failure = await sendApproval(connection, approval, "agent").catch(
+        (e: unknown) => e,
+      );
+      expect(failure).toEqual(new Error("Unconfirmed approval decline"));
+      expect(failure).not.toBeInstanceOf(ProtocolError);
+    }
+  },
+);
 
 it("derives a stable User ID per visitor and Company, unlinkable across both", async () => {
   const { userFor } = await import("./runtime");

@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Voice regression fixture</title>
+  <div id="root"></div>
+  <script>
+    const mode = new URL(location.href).searchParams.get("case");
+    const target = "https://poppy.example";
+    const tokenKey = "poppy_voice_tokens_v2";
+    const now = Date.now();
+    const tokens = {
+      session: "fixture-session",
+      accessToken: "fixture-access",
+      refreshToken: "fixture-refresh",
+      accessTokenExpiresAt: now + 600_000,
+      refreshTokenExpiresAt: now + 1_200_000,
+    };
+    localStorage.clear();
+    localStorage.setItem(tokenKey, JSON.stringify({ target, tokens }));
+    const company = {
+      name: "Sample",
+      origin: "https://sample.example",
+      url: "https://sample.example",
+      signedIn: false,
+      signingIn: false,
+      accessLost: false,
+      consentVersion: 0,
+      direct: { open: false, invitation: null },
+    };
+    const proposal = (revision, state, more = {}) => ({
+      id: "operation",
+      revision,
+      company,
+      state,
+      spoken: `Terms for ${revision}`,
+      terms: { amount: revision === "r2" ? 25 : 10 },
+      expiresAt: new Date(now + 100_000).toISOString(),
+      ...more,
+    });
+    const state = (id = "conv1", extra = {}) => ({
+      id,
+      active: true,
+      companies: mode.startsWith("replace") ? [] : [company],
+      removed: [],
+      messages: [],
+      proposals: [],
+      ...extra,
+    });
+    const streams = new Map();
+    let gone = false;
+    let foreignNext = false;
+    const outputs = [];
+    const messages = [];
+    const mutations = [];
+    const errors = [];
+    let sequence = 0;
+    let dc;
+    let stopped = 0;
+    let microphoneStarts = 0;
+    let streamOpens = 0;
+    let creating;
+    let pendingTurn;
+    let sdp;
+    let refreshes = 0;
+    let terminalCanceled = 0;
+    let expired = false;
+    let lockRelease;
+    const otherCompany = {
+      ...company,
+      name: "Other",
+      origin: "https://other.example",
+      url: "https://other.example",
+      signedIn: true,
+      consentVersion: 1,
+    };
+    const button = (text) =>
+      [...document.querySelectorAll("button")].find(
+        (b) => b.textContent.trim() === text,
+      );
+    const eventBytes = (event) =>
+      new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+    const emit = (type, data) =>
+      dc.onmessage?.({ data: JSON.stringify({ type, ...data }) });
+    const speech = (id) => {
+      for (const type of ["speech_started", "speech_stopped", "committed"])
+        emit(`input_audio_buffer.${type}`, { item_id: id });
+      emit("conversation.item.input_audio_transcription.completed", {
+        item_id: id,
+        transcript: "Read my information",
+      });
+    };
+    window.fixture = {
+      button,
+      speech,
+      tool(
+        id,
+        name = "ask_poppy_agent",
+        args = { request: "Read my information" },
+        count = 1,
+      ) {
+        speech(id);
+        emit("response.created", { response: { id } });
+        emit("response.done", {
+          response: {
+            id,
+            status: "completed",
+            output: Array.from({ length: count }, (_, i) => ({
+              type: "function_call",
+              name,
+              call_id: `${id}-${i}`,
+              arguments: JSON.stringify(args),
+            })),
+          },
+        });
+      },
+      seed(kind) {
+        const extra = {
+          declined: {
+            proposals: [proposal("r1", "declined")],
+            messages: [{ from: "agent", text: "Previous decision" }],
+          },
+          former: {
+            proposals: [
+              proposal("r1", "uncertain", {
+                informational: true,
+                summary: "What happened at Sample is unknown",
+                terms: {},
+              }),
+            ],
+            removed: [company],
+          },
+          ended: { active: false },
+        }[kind];
+        streams
+          .get("conv1")
+          .enqueue(eventBytes({ type: "state", state: state("conv1", extra) }));
+      },
+      malformedDelta() {
+        const controller = streams.get("conv1");
+        controller.enqueue(eventBytes({ type: "message" }));
+        controller.enqueue(
+          eventBytes({
+            type: "message",
+            message: { from: "agent", text: "Must not display" },
+          }),
+        );
+        controller.enqueue(eventBytes({ type: "conversation.ended" }));
+      },
+      reconnectWithoutProposal() {
+        streams.get("conv1").close();
+        streams.delete("conv1");
+      },
+      removeConversation() {
+        gone = true;
+        this.reconnectWithoutProposal();
+      },
+      reconnectWithForeignState() {
+        foreignNext = true;
+        this.reconnectWithoutProposal();
+      },
+      observeSignOut() {
+        streams.get("conv1").enqueue(
+          eventBytes({
+            type: "signout",
+            company: otherCompany,
+          }),
+        );
+        streams.get("conv1").enqueue(
+          eventBytes({
+            type: "company.updated",
+            company: { ...otherCompany, signedIn: false, consentVersion: 2 },
+          }),
+        );
+      },
+      observeReceipt(state, changedAt) {
+        const userSaid =
+          state === "succeeded"
+            ? { outcome: "done", at: changedAt }
+            : undefined;
+        streams.get("conv1").enqueue(
+          eventBytes({
+            type: "proposal.updated",
+            proposal: proposal("r1", state, { changedAt, userSaid, terms: {} }),
+          }),
+        );
+      },
+      finishCreate() {
+        creating.resolve(
+          mode === "replace-failure"
+            ? Response.json({ error: "Create failed" }, { status: 500 })
+            : Response.json(state(creating.id, { companies: [company] })),
+        );
+      },
+      expire() {
+        expired = true;
+        Date.now = () => now + 601_000;
+      },
+      async holdRefreshLock() {
+        await new Promise((acquired) => {
+          void navigator.locks.request(tokenKey, async () => {
+            acquired();
+            await new Promise((release) => {
+              lockRelease = release;
+            });
+          });
+        });
+      },
+      releaseLock() {
+        lockRelease?.();
+      },
+      snapshot() {
+        return {
+          creating: !!creating,
+          sequence,
+          oldAborted: pendingTurn?.aborted ?? false,
+          creationAborted: creating?.signal?.aborted ?? false,
+          sdpAborted: sdp?.aborted ?? false,
+          sdpStarted: !!sdp,
+          stopped,
+          microphoneStarts,
+          streamOpens,
+          expired,
+          saved: !!localStorage.getItem(tokenKey),
+          refreshes,
+          terminalCanceled,
+          buttons: [...document.querySelectorAll("button")].map((b) =>
+            b.textContent.trim(),
+          ),
+          actionButtons: document.querySelectorAll(".proposal-actions button")
+            .length,
+          body: document.body.innerText,
+          streams: [...streams.keys()],
+          messages,
+          mutations,
+          outputs,
+          errors,
+        };
+      },
+    };
+    window.addEventListener("error", (event) => errors.push(event.message));
+    window.addEventListener("unhandledrejection", (event) =>
+      errors.push(String(event.reason)),
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        async getUserMedia() {
+          microphoneStarts++;
+          const track = { enabled: true, stop: () => stopped++ };
+          return { getTracks: () => [track], getAudioTracks: () => [track] };
+        },
+      },
+    });
+    window.AudioContext = class {
+      createMediaStreamSource() {
+        return { connect() {} };
+      }
+      createAnalyser() {
+        return { getFloatTimeDomainData() {} };
+      }
+      async close() {}
+    };
+    window.RTCPeerConnection = class {
+      createDataChannel() {
+        dc = {
+          readyState: "open",
+          send(raw) {
+            const output = JSON.parse(raw).item?.output;
+            if (output) outputs.push(JSON.parse(output));
+          },
+          close() {},
+        };
+        return dc;
+      }
+      addTrack() {}
+      async createOffer() {
+        return { sdp: "offer" };
+      }
+      async setLocalDescription() {}
+      async setRemoteDescription() {}
+      close() {}
+    };
+    const stream = (start, cancel) =>
+      new Response(new ReadableStream({ start, cancel }), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    window.fetch = async (path, options = {}) => {
+      if (path === "/api/config")
+        return Response.json({
+          defaultTarget: target,
+          allowedTargets: [target],
+          hasServerOpenAiKey: true,
+        });
+      if (path.endsWith("/account"))
+        return Response.json({ id: "fixture", passkeys: [] });
+      if (path.includes("/companies?"))
+        return Response.json({ companies: [company] });
+      if (path.endsWith("/pending"))
+        return Response.json({
+          items:
+            mode === "archived"
+              ? [
+                  {
+                    kind: "question",
+                    text: "Previous thread",
+                    conversation: "archived",
+                    company,
+                  },
+                ]
+              : [],
+        });
+      if (mode === "archived" && path.endsWith("/conversations/archived")) {
+        return Response.json(
+          state("archived", {
+            active: false,
+            keptUntil: now + 1_000_000,
+            messages: [{ from: "agent", text: "Archived transcript" }],
+          }),
+        );
+      }
+      if (path.endsWith("/account/sign-out")) return new Promise(() => {});
+      if (path.endsWith("/sessions/refresh")) {
+        refreshes++;
+        return new Promise(() => {});
+      }
+      if (path.endsWith("/conversations")) {
+        const id = `conv${++sequence}`;
+        if (mode.startsWith("replace") && sequence === 2) {
+          return new Promise((resolve) => {
+            creating = { id, resolve, signal: options.signal };
+          });
+        }
+        if (mode === "malformed" && sequence === 2)
+          return new Response("{", { status: 200 });
+        return Response.json(state(id));
+      }
+      const match = path.match(
+        /\/conversations\/(conv\d+)\/(events|messages|sign-ins|proposals)/,
+      );
+      if (match) {
+        const [, id, route] = match;
+        if (route === "events") {
+          if (gone) return new Response(null, { status: 404 });
+          if (foreignNext) {
+            foreignNext = false;
+            return stream((controller) => {
+              controller.enqueue(
+                eventBytes({
+                  type: "state",
+                  state: state("foreign", { active: false }),
+                }),
+              );
+              controller.enqueue(
+                eventBytes({
+                  type: "message",
+                  message: { from: "agent", text: "Foreign transcript" },
+                }),
+              );
+              controller.close();
+            });
+          }
+          return stream((controller) => {
+            streamOpens++;
+            streams.set(id, controller);
+            if (mode === "withdrawn-overlay") {
+              const reconnecting = messages.includes(id);
+              controller.enqueue(
+                eventBytes({
+                  type: "state",
+                  state: state(id, {
+                    companies: [
+                      company,
+                      reconnecting
+                        ? {
+                            ...otherCompany,
+                            name: "Other (reconnected)",
+                            signedIn: false,
+                            consentVersion: 2,
+                          }
+                        : otherCompany,
+                    ],
+                    messages: [
+                      {
+                        from: "agent",
+                        text: reconnecting ? "Reconnected" : "Initial state",
+                      },
+                    ],
+                  }),
+                }),
+              );
+            } else {
+              const extra =
+                mode === "other"
+                  ? { messages: [{ from: "agent", text: "Local transcript" }] }
+                  : mode === "malformed-delta"
+                    ? {
+                        messages: [
+                          {
+                            from: "agent",
+                            text:
+                              streamOpens === 1
+                                ? "Original transcript"
+                                : "Recovered transcript",
+                          },
+                        ],
+                      }
+                    : {};
+              controller.enqueue(
+                eventBytes({ type: "state", state: state(id, extra) }),
+              );
+            }
+          });
+        }
+        if (route === "messages") {
+          messages.push(id);
+          const result = {
+            conversation: id,
+            replaced: false,
+            messages: [],
+            state: state(id, {
+              proposals: ["revision", "withdrawn-overlay"].includes(mode)
+                ? [proposal("r2", "proposed")]
+                : [],
+            }),
+          };
+          if (mode === "queue" && id === "conv1") {
+            pendingTurn = options.signal;
+            return stream(() => {});
+          }
+          if (mode === "queue")
+            return stream(
+              (controller) =>
+                controller.enqueue(eventBytes({ type: "turn", result })),
+              () => terminalCanceled++,
+            );
+          return Response.json(result);
+        }
+        mutations.push(route);
+        return Response.json({ error: "Unexpected mutation" }, { status: 500 });
+      }
+      if (path === "/api/realtime/session")
+        return Response.json({ token: "fixture", instructions: "fixture" });
+      if (path === "https://api.openai.com/v1/realtime/calls") {
+        if (mode === "sdp") {
+          sdp = options.signal;
+          return new Promise(() => {});
+        }
+        return new Response("answer");
+      }
+      errors.push(`Unmocked request: ${path}`);
+      throw new Error("Unmocked request");
+    };
+  </script>
+  <script src="/app.js" type="module"></script>
+</html>

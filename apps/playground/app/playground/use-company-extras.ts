@@ -20,8 +20,13 @@ import type { PlaygroundStore } from "./use-playground-store";
 
 export function useCompanyExtras(
   s: PlaygroundStore,
-  { conversationWork, takeConversation }: ConversationLifecycle,
-  { accountRequest, adoptAccountResponse, lostAt }: AccountActions,
+  { conversationChange, takeConversation }: ConversationLifecycle,
+  {
+    postAccount,
+    readAccountPost,
+    adoptAccountResponse,
+    lostAt,
+  }: AccountActions,
 ) {
   const {
     ended,
@@ -46,17 +51,17 @@ export function useCompanyExtras(
     const extension = company && extensionOf(company);
     if (busy || ended || missing || !extension) return;
     const { key, label } = extension;
-    const work = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, { action: key, enabled }),
+      const { response, data } = await postAccount(
+        origin,
+        { action: key, enabled },
+        work,
       );
-      if (!isCurrent()) return;
-      const data = await response.json();
       if (!isCurrent()) return;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
@@ -89,12 +94,7 @@ export function useCompanyExtras(
     work: ReturnType<ConversationLifecycle["conversationWork"]>,
   ) => {
     const { isCurrent } = work;
-    const response = await fetch(
-      "/api/account",
-      accountRequest(origin, { action }),
-    );
-    if (!isCurrent()) return;
-    const data = await response.json();
+    const { response, data } = await postAccount(origin, { action }, work);
     if (!isCurrent()) return;
     await adoptAccountResponse(response, work);
     return { response, data };
@@ -110,8 +110,9 @@ export function useCompanyExtras(
     if (!c || !extension) return;
     const grants = GRANTS[extension.key];
     const id = c.grantId!;
+    const work = conversationChange();
+    if (!work) return;
     grantRead.current.set(c.origin, id);
-    const work = conversationWork();
     const { isCurrent } = work;
     setAccountBusy(true);
     void grantCall(c.origin, grants.read, work)
@@ -167,7 +168,8 @@ export function useCompanyExtras(
     )
       return;
     const grants = GRANTS[extension.key];
-    const work = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
@@ -209,17 +211,17 @@ export function useCompanyExtras(
     const company = companies.find((c) => c.origin === origin);
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
-    const work = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, { action: "fdx_statements" }),
+      const { response, data } = await postAccount(
+        origin,
+        { action: "fdx_statements" },
+        work,
       );
-      if (!isCurrent()) return;
-      const data = await response.json();
       if (!isCurrent()) return;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
@@ -252,33 +254,30 @@ export function useCompanyExtras(
     const company = companies.find((c) => c.origin === origin);
     if (busy || ended || missing || !company || !statementsShown(company))
       return;
-    const work = conversationWork();
+    const work = conversationChange();
+    if (!work) return;
     const { isCurrent } = work;
     setAccountBusy(true);
     setError("");
     try {
-      const response = await fetch(
-        "/api/account",
-        accountRequest(origin, {
-          action: "fdx_statement",
-          accountId,
-          statementId,
-        }),
+      const { response, data } = await readAccountPost(
+        origin,
+        { action: "fdx_statement", accountId, statementId },
+        work,
+        async (response) =>
+          response.ok &&
+          response.headers.get("content-type") === "application/pdf"
+            ? { file: await response.blob() }
+            : { error: await response.json().catch(() => ({})) },
       );
       if (!isCurrent()) return;
-      if (
-        !response.ok ||
-        response.headers.get("content-type") !== "application/pdf"
-      ) {
-        const data = await response.json().catch(() => ({}));
-        if (!isCurrent()) return;
+      if (!data.file) {
         await adoptAccountResponse(response, work);
         if (!isCurrent()) return;
-        addTrace(data.trace, refOf(origin));
-        throw new Error(data.error);
+        addTrace(data.error.trace, refOf(origin));
+        throw new Error(data.error.error);
       }
-      const file = await response.blob();
-      if (!isCurrent()) return;
+      const file = data.file;
       await adoptAccountResponse(response, work);
       if (!isCurrent()) return;
       const name =

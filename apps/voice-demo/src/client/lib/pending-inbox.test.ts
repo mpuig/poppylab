@@ -6,7 +6,8 @@ import type {
   PendingItem,
   Proposal,
 } from "../../shared/types.ts";
-import { affectsPendingInbox, PendingInbox } from "./pending-inbox.ts";
+import { PendingReader } from "@poppy-lab/pap-channel";
+import { affectsPendingInbox } from "./pending-inbox.ts";
 
 const company: CompanyState = {
   origin: "https://example.com",
@@ -103,7 +104,7 @@ describe("Voice pending inbox", () => {
 
   it("coalesces related SSE invalidations into one read", async () => {
     vi.useFakeTimers();
-    const inbox = new PendingInbox();
+    const inbox = new PendingReader<PendingItem[]>(50);
     const read = pendingReader();
     inbox.invalidate(read);
     inbox.invalidate(read);
@@ -117,11 +118,12 @@ describe("Voice pending inbox", () => {
 
   it("shares the latest result across manual and voice reads without allowing an older reply to overwrite it", async () => {
     vi.useFakeTimers();
-    const inbox = new PendingInbox();
+    const inbox = new PendingReader<PendingItem[]>(50);
     const old = unresolvedRead();
     const read = pendingReader();
     read.load.mockReturnValueOnce(old.promise);
     const manual = inbox.refresh(read);
+    await Promise.resolve();
     inbox.invalidate(read);
     const voice = inbox.refresh(read);
     expect(voice).toBe(manual);
@@ -134,11 +136,12 @@ describe("Voice pending inbox", () => {
 
   it("does not publish an invalidated voice reply while the trailing refresh is queued", async () => {
     vi.useFakeTimers();
-    const inbox = new PendingInbox();
+    const inbox = new PendingReader<PendingItem[]>(50);
     const old = unresolvedRead();
     const read = pendingReader();
     read.load.mockReturnValueOnce(old.promise);
     const voice = inbox.refresh(read);
+    await Promise.resolve();
     inbox.invalidate(read);
     old.resolve(oldItems);
     await Promise.resolve();
@@ -150,11 +153,12 @@ describe("Voice pending inbox", () => {
 
   it("drops queued and in-flight work on session reset and releases old voice waiters", async () => {
     vi.useFakeTimers();
-    const inbox = new PendingInbox();
+    const inbox = new PendingReader<PendingItem[]>(50);
     const old = unresolvedRead();
     const previous = pendingReader();
     previous.load.mockReturnValueOnce(old.promise);
     const voice = inbox.refresh(previous);
+    await Promise.resolve();
     inbox.invalidate(previous);
     inbox.reset();
     const next = pendingReader();
@@ -169,7 +173,7 @@ describe("Voice pending inbox", () => {
   });
 
   it("reports a failed latest refresh without serving the previous cached result", async () => {
-    const inbox = new PendingInbox();
+    const inbox = new PendingReader<PendingItem[]>(50);
     const read = pendingReader();
     await inbox.refresh(read);
     const error = new Error("Offline");

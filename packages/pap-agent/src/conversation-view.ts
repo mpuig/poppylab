@@ -12,7 +12,11 @@ import { languageOf } from "./language";
 import { shownLog } from "./inspector-log";
 import { summaryView } from "./session-memory";
 import { espiAuthorizationTarget, type Connection, type Run } from "./runtime";
-import { shownOperations, type ShownOperation } from "./shown-operation";
+import {
+  shownFormerOperations,
+  shownOperations,
+  type ShownOperation,
+} from "./shown-operation";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { forgetLostAccount, shownTranscript } from "./transcript";
 
@@ -24,7 +28,17 @@ export function connectionState(
   run: Run | undefined,
   connection: Connection | undefined,
 ) {
+  const now = Date.now();
+  const signInExpiresAt = connection?.auth?.expires;
   return {
+    // A reload can track this consent without seeing credentials or opening a tab.
+    ...(run &&
+    !run.archived &&
+    run.expires > now &&
+    signInExpiresAt !== undefined &&
+    signInExpiresAt > now
+      ? { signInExpiresAt }
+      : {}),
     company: connection?.company,
     // §9.1: the tasks its current Session read, for "Tasks not offered".
     excludedTasks: connection ? shownTasks(connection) : [],
@@ -54,15 +68,15 @@ export function connectionState(
       !!run &&
       !!connection?.accountToken &&
       !connection.accountUnavailable &&
-      run.expires > Date.now(),
+      run.expires > now,
     authPending: !!connection?.auth || !!run?.busy,
     // §8.10: a reload must not send the User's words for the Company to
     // Iris. Under its own name: `conversation` is the conversation's ID.
     directConversation: connection ? directState(connection) : undefined,
     // An ended conversation shows how its proposals ended.
     operations:
-      run && connection && (run.archived || run.expires > Date.now())
-        ? shownOperations(connection.operations)
+      run && connection && (run.archived || run.expires > now)
+        ? shownOperations(connection, run)
         : [],
   };
 }
@@ -101,7 +115,7 @@ export function companiesView(run: Run): {
       origin: originOf(left),
       name: left.name,
       url: left.url,
-      operations: shownOperations(left.operations),
+      operations: shownFormerOperations(left.operations),
     })),
   };
 }

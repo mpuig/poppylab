@@ -1,3 +1,10 @@
+import {
+  clearTaskRecording,
+  recordTaskTurn,
+  resetCompanyTasks,
+  rememberedTasks,
+} from "./task-memory";
+import { currentResume, matchesResumeAnswer } from "./chat-resume";
 import { agentName } from "./agent";
 import { agentStep, type AgentStep } from "./agent-steps";
 import type { ProposalRef } from "./approval-question";
@@ -20,6 +27,11 @@ import { dropLines, keepSignedOutLines } from "./inspector-log";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { outcomeHistoryTurn } from "./operation-disclosure";
+import {
+  formerEvidence,
+  loseOperationContext,
+  needsReconciliation,
+} from "./operation-policy";
 import {
   keepUncertainOperations,
   operationAccounts,
@@ -325,6 +337,8 @@ export function earlierRequest(run: Pick<Run, "transcript" | "history">) {
  * (`clipped`, `withoutChoices`, `offerChoices`, `bounded`) preserve it.
  */
 export function beginTurn(run: Run): symbol {
+  clearTaskRecording(run);
+  rememberedTasks(run);
   const tag = Symbol("turn");
   activeTurns.set(run, tag);
   return tag;
@@ -344,6 +358,8 @@ function withoutTurnTag(entry: TranscriptEntry): TranscriptEntry {
  */
 export function endTurn(run: Run, tag: symbol, now = Date.now()) {
   if (activeTurns.get(run) === tag) {
+    clearTaskRecording(run);
+    rememberedTasks(run, now);
     activeTurns.delete(run);
     turnKinds.delete(run);
   }
@@ -360,8 +376,9 @@ export function endTurn(run: Run, tag: symbol, now = Date.now()) {
 
 const transcriptOf = (run: Pick<Run, "transcript" | "history">) =>
   run.transcript ??
-  run.history.map(({ continuingTopic, resumedTask, ...entry }) => {
+  run.history.map(({ continuingTopic, resumedTask, taskId, ...entry }) => {
     void continuingTopic;
+    void taskId;
     void resumedTask;
     return entry;
   });
@@ -432,18 +449,20 @@ export function offerChoices(run: Run, answer: string, choices: Choice[]) {
 const shownEntries = (
   run: Pick<
     Run,
-    "transcript" | "history" | "connections" | "former" | "language"
+    | "transcript"
+    | "history"
+    | "connections"
+    | "former"
+    | "language"
+    | "taskMemory"
+    | "asking"
   >,
   entries: readonly TranscriptEntry[],
   now = Date.now(),
 ) =>
   forPage<TranscriptEntry>(
     run,
-    entries.map((entry) =>
-      withoutTurnTag(
-        goesOn(run, entry, now) ? entry : noLongerAsked(run, entry),
-      ),
-    ),
+    entries.map((entry) => withoutTurnTag(shownContinuation(run, entry, now))),
   ).map(({ using, kind, again, ...entry }) => {
     void kind;
     void again;
@@ -459,26 +478,48 @@ const shownEntries = (
 export const shownTranscript = (
   run: Pick<
     Run,
-    "transcript" | "history" | "connections" | "former" | "language"
+    | "transcript"
+    | "history"
+    | "connections"
+    | "former"
+    | "language"
+    | "taskMemory"
+    | "asking"
   >,
   now = Date.now(),
 ) => shownEntries(run, transcriptOf(run), now);
 
-/**
- * Whether a question to go on can still be answered with its button: the
- * request still waits at its Company, and hasn't run out. One already
- * answered has no button, and stays as it was asked.
- */
-function goesOn(
-  run: Pick<Run, "connections">,
+/** Keep historical question text, but never expose an unanswerable Continue. */
+function shownContinuation(
+  run: Pick<
+    Run,
+    | "connections"
+    | "history"
+    | "transcript"
+    | "taskMemory"
+    | "asking"
+    | "language"
+  >,
   entry: TranscriptEntry,
   now: number,
 ) {
-  if (!entry.goOn || !entry.choices) return true;
-  const waiting = run.connections.find(
-    (c) => originOf(c) === entry.company,
-  )?.resume;
-  return !!waiting && entry.goOn.until >= now;
+  const answer = entry.choices?.find(
+    ({ answer }) => "resume" in answer,
+  )?.answer;
+  if (!answer || !("resume" in answer)) {
+    if (!entry.goOn) return entry;
+    const historical = { ...entry };
+    delete historical.goOn;
+    return historical;
+  }
+  const waiting = currentResume(run, run.asking, now);
+  if (
+    waiting &&
+    matchesResumeAnswer(run.asking, answer) &&
+    (!entry.goOn || waiting.until === entry.goOn.until)
+  )
+    return entry;
+  return entry.goOn ? noLongerAsked(run, entry) : withoutChoices(entry);
 }
 
 /** A question to go on that a newer one replaced: no words, no buttons. */
@@ -629,13 +670,15 @@ function withdrawProposals(run: Run, connection: Connection) {
     if (other === connection || !other.operationAccounts) continue;
     let waited = 0;
     let ended = 0;
+    let masked = false;
     for (const id of Object.keys(other.operationAccounts)) {
       if (!operationAccounts(other, id).includes(origin)) continue;
       const op = other.operations?.[id];
-      if (op?.state === "uncertain") {
+      if (needsReconciliation(op)) {
         // Keep the exact approval for reconciliation, not permission to
         // describe its terms or eventual Company result to a model.
-        op.accountWords = "withheld";
+        loseOperationContext(op);
+        masked = true;
         continue;
       }
       if (op) {
@@ -648,8 +691,8 @@ function withdrawProposals(run: Run, connection: Connection) {
     }
     if (!Object.keys(other.operationAccounts).length)
       delete other.operationAccounts;
+    withdrew ||= masked || !!waited || !!ended;
     if (!waited && !ended) continue;
-    withdrew = true;
     show(run, other, [], {
       role: "assistant",
       content: withdrawnNote(
@@ -673,7 +716,12 @@ function withdrawProposals(run: Run, connection: Connection) {
  * proposals that this account could be in go too (`withdrawProposals`):
  * returns whether any did.
  */
-export function backToPublic(run: Run, connection: Connection) {
+export function backToPublic(
+  run: Run,
+  connection: Connection,
+  reason?: "first-login" | "lost-access",
+) {
+  resetCompanyTasks(run, connection, reason);
   run.history = [
     ...structuredClone(connection.publicHistory ?? []),
     ...historyWithoutCompany(run, connection),
@@ -700,6 +748,7 @@ export function backToPublic(run: Run, connection: Connection) {
  * proposals at other Companies went.
  */
 export function keepEarlierSignIn(run: Run, connection: Connection) {
+  resetCompanyTasks(run, connection);
   run.history = [
     ...structuredClone(connection.publicHistory ?? []),
     ...historyWithoutCompany(run, connection),
@@ -752,6 +801,7 @@ function historyWithoutCompany(run: Run, connection: Connection) {
  * (`withdrawProposals`), and this returns whether any did.
  */
 export function forgetCompany(run: Run, connection: Connection) {
+  resetCompanyTasks(run, connection);
   run.history = historyWithoutCompany(run, connection);
   delete connection.publicHistory;
   // And a summary of any turn with it, or that its account could be in.
@@ -784,13 +834,10 @@ export function forgetCompany(run: Run, connection: Connection) {
 export function removeConnection(run: Run, connection: Connection) {
   const place = run.connections.indexOf(connection);
   if (place < 0) return;
-  const unknown = Object.entries(connection.operations ?? {})
-    .filter(([, op]) => op.state === "uncertain")
-    .map(([id, op]) => {
-      const rest = { ...op };
-      delete rest.request;
-      return [id, rest] as const;
-    });
+  const unknown = Object.entries(connection.operations ?? {}).flatMap(
+    ([id, op]) =>
+      needsReconciliation(op) ? [[id, formerEvidence(op)] as const] : [],
+  );
   backToPublic(run, connection);
   run.connections.splice(place, 1);
   noteFormer(run, {
@@ -827,10 +874,10 @@ export function forgetLostAccount(
 ) {
   if (knewBefore || !connection.accountToken || !connection.accountUnavailable)
     return;
-  const withdrew = backToPublic(run, connection);
+  const withdrew = backToPublic(run, connection, "lost-access");
   return {
     history: shownTranscript(run),
-    operations: shownOperations(connection.operations),
+    operations: shownOperations(connection, run),
     withdrew,
   };
 }
@@ -907,12 +954,20 @@ export function recordTurn(
     ...companyEntries(shown),
     answerEntry(answer, shown),
   );
+  const taskId = recordTaskTurn(
+    run,
+    (shown.turn?.length ? shown.turn : [connection]).map(originOf),
+    accounts,
+    said,
+    shown.continuingTopic,
+  );
   appendHistory(
     run,
     connection,
     accounts,
     {
       ...user,
+      ...(taskId ? { taskId } : {}),
       ...(shown.turn && shown.turn.length > 1
         ? { using: shown.turn.map(originOf) }
         : {}),

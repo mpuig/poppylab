@@ -89,6 +89,9 @@ export function buildPlaygroundRuntimeConfig(): AgentRuntimeConfig {
 
   return {
     agentName: AGENT_NAME,
+    ...(str(env, "POPPY_CONVERSATION_METRICS") === "true"
+      ? { observe: (sample) => console.info(JSON.stringify(sample)) }
+      : {}),
     publicMode: publicFlag,
     publicOrigin,
     companies: onThisMachine ? LAB_CATALOG.local : LAB_CATALOG.deployed,

@@ -1,3 +1,4 @@
+import type { Approval } from "@poppy-lab/pap-client";
 import type { Operation } from "./runtime";
 export const compareCodeUnits = (a: string, b: string) =>
   a < b ? -1 : a > b ? 1 : 0;
@@ -11,6 +12,50 @@ const canonical = (value: unknown): string =>
       : v,
   );
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** The Operations gate returns the performed operation's ID and summary.
+ * A successful HTTP exchange alone is not evidence of performance. */
+export function confirmedApprovalSummary(
+  op: Pick<Operation, "operation_id" | "revision">,
+  value: unknown,
+): string {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    "error" in value ||
+    "status" in value ||
+    "state" in value ||
+    "operation" in value ||
+    "declined" in value ||
+    !("operation_id" in value) ||
+    value.operation_id !== op.operation_id ||
+    ("revision" in value && value.revision !== op.revision) ||
+    !("summary" in value) ||
+    typeof value.summary !== "string" ||
+    !value.summary.slice(0, 2000).trim()
+  )
+    throw new Error("Unconfirmed approval result");
+  return value.summary.slice(0, 2000);
+}
+
+/** §7 may return an earlier receipt for the operation, not this attempt. */
+export function validateHttpApprovalResult(approval: Approval, value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("revision" in value) ||
+    value.revision !== approval.revision ||
+    !("approver" in value) ||
+    value.approver !== approval.approver ||
+    !approval.reference ||
+    !("reference" in value) ||
+    value.reference !== approval.reference
+  )
+    throw new Error("Unconfirmed approval result");
+  confirmedApprovalSummary(approval, value);
+}
+
 export type RemoteOperation = Pick<
   Operation,
   "operation_id" | "revision" | "summary" | "expires_at"
@@ -56,17 +101,17 @@ export function validateOperation(
   return clean;
 }
 
+export const immutableRevisionTerms = (
+  op: Pick<Operation, "terms" | "expires_at">,
+) => canonical({ terms: op.terms, expires_at: op.expires_at });
+
 export function validateRevision(clean: RemoteOperation, previous?: Operation) {
   if (!previous) return;
   if (clean.operation_id !== previous.operation_id)
     throw Error("Operation identity mismatch");
-  const fixed = (o: Pick<Operation, "terms" | "expires_at">) => ({
-    terms: o.terms,
-    expires_at: o.expires_at,
-  });
   if (
     clean.revision === previous.revision &&
-    canonical(fixed(clean)) !== canonical(fixed(previous))
+    immutableRevisionTerms(clean) !== immutableRevisionTerms(previous)
   )
     throw Error("Company changed immutable revision");
   if (previous.state === "succeeded" && clean.revision !== previous.revision)
