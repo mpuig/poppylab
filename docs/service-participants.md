@@ -33,6 +33,12 @@ Loop's `ProjectQuestionsPort` in `src/contracts/runtime.ts` lists and answers qu
 
 `captureNative()` snapshots local inputs and consumes one-use tickets before body parsing. Under lease it produces a frozen local, read, review, prepare or revise plan, or refuses. These are authority ceilings, not natural-language labels. Revalidate selection, terms and grants at use. The optional preparation experiment still permits unwanted disclosure if offered for an entire session; do not use it for inbound questions. A pending inbox item grants **none** of these capabilities. A generic “yes” in chat or speech must not consume an item.
 
+## Multiple service bindings
+
+`PrivateInbox` pulls from up to eight trusted service/workspace bindings for one account generation. Each returns up to twenty question ports. These are pilot limits, not PAP limits. Bindings are supplied by the host, never taken from an item. Identical IDs across bindings are valid; duplicates in a single projected batch make it unavailable. An empty successful batch is distinct from a failed, oversized or timed-out batch. The ten-second discovery deadline does not expire successful cards. A newer pull supersedes older responses and handles; it neither cancels a task at its source nor retracts an answer already sent. Do not refresh over an unresolved submission expecting its local readback handle to survive.
+
+The Loop probe discovers items from the authorized personal projection, without giving the channel a known ID or a task handle. The host retains the task identity from discovery and rechecks it on every read and inside the answer transaction. Two-service isolation is tested with synthetic ports, not two live hosts. This is an internal pull abstraction, not a wire protocol, a polling scheduler or a public export.
+
 ## Durable compatibility probe
 
 `packages/pap-channel/scripts/loop-inbox.mjs` is an optional integration probe, not part of the installed client. It runs against the **source and installed dependencies of a trusted local Loop checkout**. From the Poppy root with Loop alongside it (tested with Node 22.19 and Loop `9b324d2`):

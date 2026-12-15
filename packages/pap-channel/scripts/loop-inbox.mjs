@@ -8,7 +8,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { ChannelSession } from "../src/lifecycle.ts";
-import { privateQuestion } from "../src/private-question.ts";
+import { PrivateInbox } from "../src/private-inbox.ts";
 
 const loseAck = process.argv[2] === "--lose-ack";
 assert.equal(process.argv.length, loseAck ? 3 : 2);
@@ -107,23 +107,19 @@ async function open(path, first) {
 }
 
 const stale = new Error("Stale delivery");
-function inbox(host, user, id, beforeCommit = () => {}) {
+function inbox(host, user, id, task, beforeCommit = () => {}) {
   const authorization = auth(user);
   const view = (snapshot) =>
     projectQuestionView({ ...authorization, snapshot }).find(
       (item) => item.questionId === id,
     );
-  let task;
   return {
     current: () => grants.has(user),
     async read(signal) {
       signal.throwIfAborted();
       const snapshot = await host.snapshot(PendingQuestionsDoc, ctx);
       const item = view(snapshot);
-      if (item) {
-        task ??= snapshot.byId[id].taskId;
-        if (task !== snapshot.byId[id].taskId) return;
-      }
+      if (item && task !== snapshot.byId[id].taskId) return;
       return item;
     },
     async answer(expected, choice, signal) {
@@ -208,8 +204,33 @@ try {
   host = await open(db, false);
   host.resume();
   assert.equal((await parked(host)).taskId, row.taskId);
-  const show = (who = owner, hook) =>
-    privateQuestion(new ChannelSession().session, inbox(host, who, id, hook));
+  // Discover through the authorized view, never by passing the fixture's
+  // known question ID or task data into Poppy.
+  const show = async (who = owner, hook) => {
+    const client = new PrivateInbox(new ChannelSession().session);
+    const [batch] = await client.pull([
+      {
+        binding: "loop:fixture",
+        current: () => grants.has(who),
+        async pending() {
+          const snapshot = await host.snapshot(PendingQuestionsDoc, ctx);
+          return projectQuestionView({ ...auth(who), snapshot })
+            .filter((item) => item.status === "pending")
+            .map((item) =>
+              inbox(
+                host,
+                who,
+                item.questionId,
+                snapshot.byId[item.questionId].taskId,
+                hook,
+              ),
+            );
+        },
+      },
+    ]);
+    assert.equal(batch.available, true);
+    return batch.items[0];
+  };
   assert.equal(await show("bob"), undefined);
   const revoked = await show(owner, () => grants.delete(owner));
   // The client lost its binding while answering; it cannot claim a known

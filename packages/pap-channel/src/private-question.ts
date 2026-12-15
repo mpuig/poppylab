@@ -3,7 +3,7 @@ import type { ChannelWork } from "./lifecycle.ts";
 /** Internal pilot, not a PAP wire type. The authenticated host binds the port
  * to one service, project and recipient. Neither a model nor an inbox item
  * supplies the destination, actor or callback. */
-type QuestionPort = {
+export type QuestionPort = {
   current(): boolean;
   read(signal: AbortSignal): Promise<unknown>;
   /** Host must reauthorize and compare the exact pending question atomically. */
@@ -85,10 +85,11 @@ function pending(raw: unknown) {
 export async function privateQuestion(
   session: ChannelWork,
   port: QuestionPort,
+  initialRead = session.signal,
 ) {
   const current = () => session.isCurrent() && port.current();
   if (!current()) return;
-  const card = pending(await port.read(session.signal));
+  const card = pending(await port.read(initialRead));
   if (!card || !current()) return;
   let consumed = false;
   let uncertain: string | undefined;
