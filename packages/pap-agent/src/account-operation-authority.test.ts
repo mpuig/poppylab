@@ -895,6 +895,71 @@ it("revokes a replacement preparation already racing with a retry, even on lost 
 
 const destination = "signed_in_destination";
 
+it("does not automate a replacement learned by a busy sibling during handoff", async () => {
+  const first = await start();
+  const second = await start("r2", "replacement");
+  await first.setRule();
+  let moved: number | undefined;
+  sendApproval.mockImplementationOnce(async () => {
+    moved = (await moveConversations(visitor, destination)).moved;
+    throw replacementError("replacement");
+  });
+  await first.approve(true);
+  expect(moved).toBe(0);
+  await moveConversations(visitor, destination);
+  expect(await listConversations(destination)).toHaveLength(2);
+  await setStandingInstruction(destination, second.connection, rule);
+  expect(
+    (await second.approve(true, "approve", undefined, destination)).body.code,
+  ).toBe("not_covered");
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it.each(["done", "not_done"])(
+  "reconciles the exact settled claim across an unrelated merge: %s",
+  async (outcome) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = memoryBackend();
+    configureBackend(s);
+    const first = await start();
+    const second = await start("r2");
+    sendApproval
+      .mockRejectedValueOnce(Error("Lost"))
+      .mockResolvedValueOnce(receipt);
+    await first.approve();
+    const stale = await acquireRun(visitor, first.id);
+    if (!stale || stale === "busy") throw Error("Expected lease");
+    vi.setSystemTime(Date.now() + 125000);
+    recordOperation(stale.run.connections[0]!, offer("r1", "other"), {
+      url: company + "/api/order",
+      body: {},
+    });
+    const put = s.put;
+    let raced = false;
+    s.put = async (...args) => {
+      if (
+        args[1] === `run:${first.id}` &&
+        args[5]?.authority &&
+        !(args[2] as { busy: boolean }).busy
+      ) {
+        s.put = put;
+        raced = true;
+        await releaseRun(visitor, stale);
+      }
+      return put(...args);
+    };
+    expect((await first.approve(false, "settle", outcome)).status).toBe(200);
+    expect(raced).toBe(true);
+    expect(
+      (await inspectOperationRecovery(s, visitor, company)).counts.pending,
+    ).toBe(0);
+    expect((await second.approve()).status).toBe(
+      outcome === "done" ? 409 : 200,
+    );
+    expect(sendApproval).toHaveBeenCalledTimes(outcome === "done" ? 1 : 2);
+  },
+);
+
 it.each(["both", "partial", "interrupted"])(
   "stages linked authority before publishing a moved run: %s",
   async (kind) => {

@@ -7,12 +7,14 @@ import {
   MAX_ACCOUNT_OPERATION_AUTHORITY,
   OPERATION_AUTHORITY_PREFIX,
   OVERFLOW,
+  ownerClaim,
   preparing,
   type Authority,
   type Row,
 } from "./operation-authority-row";
 import type { Backend } from "./run-backend";
 import type { Run } from "./run-types";
+import { readRun } from "./run-record";
 
 /** Only restrictive facts can be inferred at upgrade. A legacy Retry did not
  * record the replacement ID. Never guess one from a neighbouring proposal. */
@@ -116,6 +118,7 @@ export async function handoffAuthority(
   from: string,
   to: string,
   run: Run,
+  locked: (run: Run) => boolean,
 ) {
   for (const c of run.connections) {
     const accounts = new Set([
@@ -129,7 +132,7 @@ export async function handoffAuthority(
         exit = exitKey(hash),
         target = fingerprint(to);
       const imported = `!import:${fingerprint(JSON.stringify([from, account]))}`;
-      const source = await change(b, from, key, (row) => {
+      let source = await change(b, from, key, (row) => {
         if (row === "saturated") return row;
         const owner = row[exit];
         if (owner && (!Array.isArray(owner) || owner[0] !== target))
@@ -141,12 +144,48 @@ export async function handoffAuthority(
           throw Error("Authority metadata full");
         return { ...row, [exit]: [target] };
       });
+      // The exit fence stops new checkpoints, but a busy sibling may still
+      // learn a replacement ID. Keep the incoming copy hidden until its
+      // response is settled, then import the latest restrictions, not the
+      // snapshot from before the scan. Never expire an approval by time.
+      if (source !== "saturated" && Object.values(source).some(ownerClaim)) {
+        let expired = false;
+        for (const [, entry] of await b.list(from, "run:")) {
+          const sibling = readRun(entry.value);
+          if (!sibling?.busy) continue;
+          const at = sibling.connections.find(
+            (other) => originOf(other) === originOf(c),
+          );
+          if (
+            !Object.values(at?.operations ?? {}).some(
+              (op) =>
+                op.account === account &&
+                op.state === "uncertain" &&
+                op.approval?.approver === "agent",
+            )
+          )
+            continue;
+          if (locked(sibling)) return false;
+          expired = true;
+        }
+        const latest = (await b.get(from, key))?.value as Row | undefined;
+        if (
+          !latest ||
+          (latest !== "saturated" && !isDeepStrictEqual(latest[exit], [target]))
+        )
+          throw Error("Authority exit lost");
+        source = expired
+          ? joinRestrictions(latest, { [`!legacy:${hash}`]: true })
+          : latest;
+      }
+      const restrictions = source;
       await change(b, to, key, (row) => {
         if (row === "saturated" || row[imported]) return row;
-        return joinRestrictions({ ...row, [imported]: true }, source);
+        return joinRestrictions({ ...row, [imported]: true }, restrictions);
       });
     }
   }
   for (const [key, facts] of legacyRestrictions(run, false))
     await change(b, to, key, (row) => joinRestrictions(row, facts));
+  return true;
 }

@@ -24,7 +24,7 @@ import {
   newConnection,
   originOf,
 } from "./connections";
-import { needsReconciliation } from "./operation-policy";
+import { approvalReference, needsReconciliation } from "./operation-policy";
 import { observe } from "./observe";
 import {
   resolveClaim,
@@ -584,13 +584,28 @@ export async function releaseRun(visitor: string, held: Held) {
                 winner.authorityClaim === resolution.claim
               )
                 return true;
-              return (
-                owns &&
-                resolution.outcome === "close" &&
-                prior?.state === "uncertain" &&
-                prior.authorityClaim === resolution.claim &&
-                prior.revision === winner.revision
-              );
+              if (
+                !owns ||
+                prior?.state !== "uncertain" ||
+                prior.authorityClaim !== resolution.claim ||
+                prior.revision !== winner.revision
+              )
+                return false;
+              // A local settlement is not a refund. Match both the immutable
+              // send reference and owner before retiring its claim on merge.
+              if (
+                winner.userSaid &&
+                winner.authorityClaim === resolution.claim &&
+                prior.approval?.reference &&
+                prior.approval.reference === approvalReference(winner)
+              ) {
+                return winner.userSaid.outcome === "not_done"
+                  ? winner.state === "expired" &&
+                      resolution.outcome !== "performed"
+                  : winner.state === "succeeded" &&
+                      resolution.outcome === "performed";
+              }
+              return resolution.outcome === "close";
             },
           )
         : refunds;
@@ -1251,7 +1266,8 @@ async function publishTransfer(
   ) {
     // The source is retired and the destination is still hidden. Publish
     // the account fences before making any transferred proposal actionable.
-    await handoffAuthority(b, from, to, copy.run);
+    if (!(await handoffAuthority(b, from, to, copy.run, locked)))
+      return "pending";
     const now = Date.now();
     const archive =
       !copy.run.archived &&
