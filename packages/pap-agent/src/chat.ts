@@ -25,13 +25,9 @@ import { outcomeTurn } from "./chat-outcomes";
 import { modelReply, type Read } from "./chat-company-model";
 import type { ProposalRef } from "./approval-question";
 import { nativeTurn } from "./native-turn";
-import {
-  currentSelection,
-  takePreparation,
-  type NativePreparation,
-  type NativeSelection,
-} from "./native-workspace";
-import { modelUseFor, supportsNativeRead } from "./chat-model-policy";
+import type { NativePreparation, NativeSelection } from "./native-workspace";
+import { captureNative } from "./native-admission";
+import { modelUseFor } from "./chat-model-policy";
 import { demoGuided, demoKey, demoReply } from "./chat-demo";
 import { demoExampleAt } from "./demo-examples";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
@@ -356,13 +352,7 @@ async function reply(
       }
     | undefined;
   try {
-    const ticket = input.nativePrepare;
-    const preparation = ticket && takePreparation(ticket);
-    const readMode = input.nativeRead;
-    const explicitReview =
-      input.nativeReview === undefined ? undefined : { ...input.nativeReview };
-    const review = preparation?.revision?.ref ?? explicitReview;
-    const window = input.nativeWindow;
+    const admitNative = captureNative(input);
     const request = checkChatBody(await input.read(), caller);
     if ("refused" in request) return request.refused;
     const { body, pressed } = request;
@@ -408,37 +398,13 @@ async function reply(
     };
     // The experiment never falls through to ordinary routing, consumes a
     // pending question, or gives a model a choice among private Companies.
-    const native =
-      ticket !== undefined ||
-      readMode !== undefined ||
-      window !== undefined ||
-      review !== undefined;
-    const selection =
-      ticket?.selection ?? (readMode === true ? undefined : readMode);
-    if (
-      native &&
-      (!caller.localDev ||
-        (ticket !== undefined
-          ? !preparation ||
-            !preparation.current() ||
-            preparation.message !== request.written ||
-            !selection ||
-            readMode !== undefined ||
-            explicitReview !== undefined ||
-            body.noDecisions === true
-          : readMode === undefined) ||
-        !named ||
-        fresh ||
-        !held ||
-        input.voice ||
-        input.stream ||
-        (selection !== undefined &&
-          (!currentSelection(selection, held) ||
-            (body.company !== undefined &&
-              body.company !== selection.company))) ||
-        (review && (!selection || review.company !== selection.company)) ||
-        !supportsNativeRead(request, held.run, review))
-    )
+    const native = admitNative?.(
+      request,
+      caller.localDev && named && !fresh && !input.voice && !input.stream
+        ? held
+        : undefined,
+    );
+    if (native === null)
       return refuse({
         code: "unsupported_native_turn",
         error: "Expected an ordinary local text turn without pending work.",
@@ -560,7 +526,8 @@ async function reply(
     // The agent's own question, open until this message, which may answer
     // it; and what the conversation held before, for the question after.
     const open = run.asking;
-    if (!review) delete run.asking;
+    if (native?.kind !== "review" && native?.kind !== "revise")
+      delete run.asking;
     scope.before = before(run);
     const modelUse = modelUseFor(request, run, open);
     let provider = request.provider;
@@ -621,7 +588,7 @@ async function reply(
       conversation: run,
       id: held.id,
       approval: { visitor, held },
-      noDecisions: native || body.noDecisions === true,
+      noDecisions: !!native || body.noDecisions === true,
       catalog,
       provider,
       modelConfig,
@@ -648,14 +615,7 @@ async function reply(
     noteKind(run, pressed ? "answer" : "request");
     // Keep lease, failure handling and save in this envelope. Native has
     // no ordinary reader, question handler, router or action workflow.
-    if (native)
-      return await nativeTurn(
-        turn,
-        selection ?? body.company,
-        window,
-        preparation,
-        review,
-      );
+    if (native) return await nativeTurn(turn, native);
     if (reading) {
       let taken: Promise<Reading | null> | undefined;
       turn.read = () =>

@@ -36,6 +36,7 @@ import {
   waitingReminder,
 } from "./operation-note";
 import { UserFacingError } from "./user-error";
+import type { NativePlan } from "./native-admission";
 import { prepareTerms, proposalDraft } from "./native-proposal";
 import { say } from "./lines";
 import { nativeTools } from "./native-tools";
@@ -232,22 +233,23 @@ async function reviewTerms(
   return recordAnswer(turn, connection, text, { review: card });
 }
 
-export async function nativeTurn(
-  turn: HeldTurn,
-  target?: string | NativeSelection,
-  window?: "extended",
-  preparation?: Preparation,
-  review?: ProposalRef,
-) {
+export async function nativeTurn(turn: HeldTurn, plan: NativePlan) {
   const { conversation: run } = turn;
+  const { window } = plan;
+  if (plan.kind === "review" || plan.kind === "revise")
+    return reviewTerms(
+      turn,
+      plan.target,
+      plan.review,
+      plan.kind === "revise" ? plan.preparation : undefined,
+      window,
+    );
+  const target = plan.kind === "local" ? undefined : plan.target;
+  const preparation = plan.kind === "prepare" ? plan.preparation : undefined;
   const selection = typeof target === "object" ? target : undefined;
   const origin = typeof target === "string" ? target : selection?.company;
   const at = origin === undefined ? undefined : connectionAt(run, origin);
   if (origin !== undefined && !at) throw Error("Missing admitted Company");
-  if (review) {
-    if (!selection) throw Error("Missing review selection");
-    return reviewTerms(turn, selection, review, preparation, window);
-  }
   const shown: CompanyEntry[] = [];
   if (preparation && !preparation.optionalSchema) {
     if (!at || !selection) throw Error("Missing preparation selection");
