@@ -33,4 +33,19 @@ Loop's `ProjectQuestionsPort` in `src/contracts/runtime.ts` lists and answers qu
 
 `captureNative()` snapshots local inputs and consumes one-use tickets before body parsing. Under lease it produces a frozen local, read, review, prepare or revise plan, or refuses. These are authority ceilings, not natural-language labels. Revalidate selection, terms and grants at use. The optional preparation experiment still permits unwanted disclosure if offered for an entire session; do not use it for inbound questions. A pending inbox item grants **none** of these capabilities. A generic “yes” in chat or speech must not consume an item.
 
-Next gate: two independent principals, identical text in two tasks, delivery while offline, revocation mid-read, simultaneous answers, expired questions, ambiguous acknowledgements and service restart using a real host contract in an isolated environment. Only then consider a public channel export or a protocol extension.
+## Durable compatibility probe
+
+`packages/pap-channel/scripts/loop-inbox.mjs` is an optional integration probe, not part of the installed client. It runs against the **source and installed dependencies of a trusted local Loop checkout**. From the Poppy root with Loop alongside it (tested with Node 22.19 and Loop `9b324d2`):
+
+```sh
+probe="$PWD/packages/pap-channel/scripts/loop-inbox.mjs"
+(cd ../loop-next && OPENAI_API_KEY='' TYPESAFE_API_KEY='' node --experimental-import-meta-resolve --import tsx "$probe")
+```
+
+The probe uses Loop's `createAskUserExtension`, `projectQuestionView` and `answerPendingQuestion`, a real Pi Durable harness and a fresh temporary SQLite database. The provider is scripted. User identities, project grants and the conversation binding are synthetic. No external HTTP service or existing project is opened. The test closes and reopens the harness while the task sleeps, then again after the reply. It verifies both the exact signal seen by the resumed task and the saved answer. Reacquiring the original submission uses the original request ID, not a new prompt.
+
+The delivery context must be **audience-bound personal**. A project inbox projection can omit `sharedSessionId` for project-wide items too. Absence of a room ID is not proof of a personal audience. The probe supplies a transaction guard around Loop's answer operation: it checks the authorized projection and original task binding inside the same commit that stages the signal. This guard is laboratory code, not a property claimed for the public HTTP route.
+
+Three offline runs each produced one accepted answer and one stale answer from two clients held at a barrier after their final reads. A second project member saw no item. Changes to the text, task or audience during the final gap blocked delivery. Revocation during submission produced `unknown` at the channel because it lost the binding, while an independent host check found the task still asleep. The channel must never regain access merely to resolve ambiguity.
+
+Next gate: real host-issued delivery tickets, immutable per-question revisions (including change-and-revert), ambiguous response readback, multiple concurrent tasks, and equivalent checks across backends. The script does not prove end-to-end authentication, push delivery, network failure handling, or multi-process concurrency. Do not publish a channel export or protocol extension on this evidence alone.
