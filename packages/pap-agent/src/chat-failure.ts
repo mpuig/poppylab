@@ -50,7 +50,7 @@ export function askAfterLostAccess(
     at,
     need,
     turn.catalog,
-    scope.retry.asked,
+    scope.retry === "fresh_only" ? undefined : scope.retry.asked,
     said,
   );
   if (!question) return undefined;

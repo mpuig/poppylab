@@ -1675,6 +1675,33 @@ it.each([
   });
 });
 
+it("offers missing permission without saving an ordinary proposal replay", async () => {
+  await transferBank(async (step, id, posts) => {
+    const held = await acquireRun(visitor, id);
+    if (!held || held === "busy") throw Error("No lease");
+    held.run.connections[1]!.scopes = "poppy:read";
+    expect(await releaseRun(visitor, held)).toBe(true);
+    const { workspace } = await warmedCedar(step, id);
+    const prepare = workspace.offer(
+      "propose_transfer",
+      transferSchema,
+      termsMessage,
+    );
+    io.model.mockImplementationOnce(
+      async (_p, _m, tools: Record<string, ApiTool>) => {
+        await tools.prepare_terms!.execute(termsArgs);
+        return "Approved.";
+      },
+    );
+    const saved = await step(termsMessage, undefined, { prepare });
+    expect(posts).toEqual([]);
+    expect(saved.asking).toHaveProperty("signin");
+    expect(saved.connections[1]!.resume).toBeUndefined();
+    expect(saved.connections[1]!.operations?.local).toBeUndefined();
+    expect(saved.history.at(-1)?.content).not.toContain("Approved.");
+  }, "terms");
+});
+
 // A session-wide opt-in is NOT a safe substitute for explicit preparation
 // intent. Use the exact same message in both states to isolate the capability.
 it("exposes the risk of an eager draft on a warm greeting, never an approval", async () => {
@@ -2747,9 +2774,19 @@ it("forgets definitions after a warm discovery error and never substitutes old r
     expect(failed.history).toEqual(saved.history);
     expect(reads).toEqual([]);
     expect(readHints(native)?.reads).toBeUndefined();
-    expect(failed.asking).toEqual({ retry: { asked: "Update", company: c } });
-    const refused = await step("Retry", undefined, { native, status: 400 });
-    expect(refused.asking).toEqual(failed.asking);
+    expect(failed.asking).toBeUndefined();
+    io.model.mockImplementationOnce(
+      async (_p, _m, tools: Record<string, ApiTool>) => {
+        expect(Object.keys(tools).sort()).toEqual([
+          "calculate",
+          "call_read",
+          "list_reads",
+          "suggest_company",
+        ]);
+        return "Please select a read.";
+      },
+    );
+    await step("Retry", undefined, { native });
     expect(io.discover).not.toHaveBeenCalled();
   });
 });
@@ -2905,6 +2942,7 @@ it("does not confer account access by selecting a Company", async () => {
       const run = await step("Read my balance", c);
       expect(reads).toEqual([]);
       expect(run.asking).toHaveProperty("signin");
+      expect(run.connections[1]!.resume).toBeUndefined();
       await step("Yes", c, { status: 400 });
       expect(io.discover).not.toHaveBeenCalled();
     },

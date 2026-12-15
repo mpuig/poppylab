@@ -78,7 +78,7 @@ async function capabilities(
   scope.connection = connection;
   if (selection) scope.fallback = true;
   const company = originOf(connection);
-  if (!optionalDraft) scope.retry = { asked: turn.asked, company };
+  if (!optionalDraft) scope.retry = "fresh_only";
   scope.knewLost = !!connection.accountUnavailable;
   forgetNeed(connection);
   beginRoutedTask(run, turn.asked, [company], { selection });
@@ -223,7 +223,7 @@ async function reviewTerms(
   check();
   const replaced = await draft?.submit(calculated);
   beginRoutedTask(run, turn.asked, [ref.company], { selection });
-  if (replaced)
+  if (replaced === true)
     return recordAnswer(turn, connection, say(languageOf(run), "termsReady"), {
       prepared: true,
     });
@@ -303,7 +303,10 @@ export async function nativeTurn(
         : workspace?.finish,
   });
   if (draft) {
-    if (await draft.submit(other.any))
+    const outcome = await draft.submit(other.any);
+    if (outcome === "permission")
+      return recordAnswer(turn, at, say(languageOf(run), "noTerms"), {});
+    if (outcome)
       return recordAnswer(turn, at, say(languageOf(run), "termsReady"), {
         prepared: true,
       });
@@ -356,7 +359,9 @@ function recordAnswer(
   const question = review
     ? askApproval(run, [], [review], turn.catalog)
     : ((prepared ? askAboutBrought(turn, scope.before!) : undefined) ??
-      (need && askNeed(run, at, need, turn.catalog, turn.asked)));
+      // Never persist a Native request as an ordinary OAuth continuation.
+      // Selection and disclosure tickets require fresh admission after login.
+      (need && askNeed(run, at, need, turn.catalog, undefined)));
   const from = companyRef(run, originOf(at));
   const lost = lostAccess(run, at, scope.knewLost);
   return json(

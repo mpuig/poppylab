@@ -100,7 +100,8 @@ export type TurnScope = {
    */
   before?: Before;
   /** The request "try again" asks again if the turn fails, and where. */
-  retry?: { asked: string; company?: string };
+  /** A scoped turn can offer sign-in but never re-enter ordinary routing. */
+  retry?: "fresh_only" | { asked: string; company?: string };
 };
 
 /**

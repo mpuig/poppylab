@@ -991,7 +991,7 @@ async function reply(
   } catch (error) {
     if (error instanceof RunNotSaved) started.unsaved = notSaved(error);
     // "Try again", typed next, asks the same request again.
-    if (scope.run && scope.retry) {
+    if (scope.run && scope.retry && scope.retry !== "fresh_only") {
       scope.run.asking = { retry: scope.retry };
       // A refusal the User can fix at the Company, such as a sign-in it
       // no longer takes, ends the turn: the request waits all the same,

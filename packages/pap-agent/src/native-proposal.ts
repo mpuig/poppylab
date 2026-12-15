@@ -1,6 +1,6 @@
 /** Local, one request for terms. Never expose approval, retry, login or a
  * generic Company executor. The caller renders only core-owned state. */
-import { forgetNeed } from "./account-needs";
+import { forgetNeed, hasNeed } from "./account-needs";
 import { notAddressed } from "./addressed";
 import { freshProposals } from "./chat-decisions";
 import { turnAddressed, turnInstructions, type HeldTurn } from "./chat-turn";
@@ -96,6 +96,7 @@ export function proposalDraft(
         );
       }
       const [op] = freshProposals(run, scope.before!);
+      if (!op && !ref && hasNeed(at)) return "permission" as const;
       if (!op) throw Error("No new proposal returned");
       rememberRevision(
         selection,
