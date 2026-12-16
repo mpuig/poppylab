@@ -986,11 +986,18 @@ it.each(
       const counts: number[] = [];
       let warmed: NativeSelection | undefined;
       let previous: number | undefined;
+      const balance = (amount: number, prior = false) =>
+        `${prior ? "Earlier observation from" : "Reported by"} ${amount === 742 ? "aster" : "cedar"}.example (read_balance): balance: ${amount} EUR.`;
       const replay = async (
         message: string,
         answer: string,
         read?: ProbeRead,
         company?: string,
+        expected = typeof read === "number"
+          ? balance(read)
+          : read
+            ? `Reported by cedar.example (read_report_${read.report}): date: ${read.date}.`
+            : answer,
       ) => {
         const selection = workspace.selection;
         const warm = !!selection && warmed === selection;
@@ -1089,7 +1096,7 @@ it.each(
                 ]
               : [selection!.company],
         );
-        expect(run.history.at(-1)?.content).toBe(answer);
+        expect(run.history.at(-1)?.content).toBe(expected);
         return { id, run };
       };
       if (script !== "banks") {
@@ -1111,7 +1118,13 @@ it.each(
             date: "2029-05-11",
           },
         );
-        await replay("Sans vérifier, quel était mon solde ?", "319 EUR.");
+        await replay(
+          "Sans vérifier, quel était mon solde ?",
+          "319 EUR.",
+          undefined,
+          undefined,
+          balance(319, true),
+        );
         cedarBalance = 327;
         await replay("Now refresh my balance.", "327 EUR.", 327);
         await replay(
@@ -1149,6 +1162,9 @@ it.each(
         await replay(
           "No vuelvas a consultarlo. ¿Cuánto me acabas de decir?",
           "Te dije que tu saldo actual en Cedar Bank es de 319 EUR.",
+          undefined,
+          undefined,
+          balance(319, true),
         );
         cedarBalance = 327;
         const refreshed = "Ara tens 327 EUR a Cedar Bank.";
@@ -1167,13 +1183,19 @@ it.each(
         await replay(
           "Sin volver a mirar, ¿cuál fue el último saldo de cada banco?",
           "El último saldo que te dije fue 327 EUR en Cedar Bank y 742 EUR en Aster Bank.",
+          undefined,
+          undefined,
+          [balance(327, true), balance(742, true)].join("\n"),
         );
         workspace.clear();
         const last = await replay(
           "Et pour le premier, combien avais-je avant la mise à jour ?",
           "Avant la mise à jour, ton solde chez Cedar Bank était de 319 EUR.",
+          undefined,
+          undefined,
+          balance(319, true),
         );
-        for (const text of [first, refreshed, other])
+        for (const text of [balance(319), balance(327), balance(742)])
           expect(dialogue[0]?.join(" ")).toContain(text);
         expect(last.run.history.at(-1)?.accounts?.sort()).toEqual([a, c]);
         expect(counts).toEqual([1, 3, 1, mode === "list" ? 3 : 2, 1, 3, 1, 1]);

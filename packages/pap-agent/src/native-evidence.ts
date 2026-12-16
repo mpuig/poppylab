@@ -26,6 +26,7 @@ function readEvidence(output: unknown) {
   const active = new Set<object>();
   let nodes = MAX_NODES;
   let scalar = Number.isSafeInteger(output);
+  const dates: { field: string; value: string }[] = [];
 
   function walk(value: unknown, depth: number): boolean {
     if (--nodes < 0 || depth > MAX_DEPTH) return false;
@@ -83,6 +84,16 @@ function readEvidence(output: unknown) {
         if (--nodes < 0) return false;
         continue;
       }
+      if (
+        !depth &&
+        !array &&
+        typeof child === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(child) &&
+        /^[\p{L}_][\p{L}\p{M}_-]{0,47}$/u.test(key) &&
+        Number.isFinite(Date.parse(child)) &&
+        new Date(child).toISOString().startsWith(child)
+      )
+        dates.push({ field: key, value: child });
       if (!walk(child, depth + 1)) return false;
       if (!depth && !array && keys.length === 1)
         scalar = Number.isSafeInteger(child);
@@ -91,13 +102,64 @@ function readEvidence(output: unknown) {
     return true;
   }
 
-  if (!walk(output, 0)) return { values: [], scalar: false };
-  return { values: [...values], scalar };
+  if (!walk(output, 0)) return { values: [], scalar: false, dates: [] };
+  return { values: [...values], scalar, dates };
 }
 
 /** Numeric leaves of a successful Native read, never coerced from text. */
 export function evidenceValues(output: unknown): number[] {
   return readEvidence(output).values;
+}
+
+/** Only a complete, flat, one-dimensional record can be rendered as one
+ * quantity. A label is copied verbatim, not used to infer a conversion. */
+type Measure = { field: string; kind: "currency" | "unit"; unit: string };
+function measure(
+  output: unknown,
+  values: readonly number[],
+): Measure | undefined {
+  // Only reachable after readEvidence checked plain data descriptors.
+  if (
+    values.length !== 1 ||
+    !output ||
+    typeof output !== "object" ||
+    Array.isArray(output)
+  )
+    return;
+  const keys = Object.keys(output);
+  if (keys.length !== 2) return;
+  const kind = keys.find((key) => key === "currency" || key === "unit");
+  const field = keys.find((key) => key !== kind);
+  if (!kind || !field || !/^[\p{L}_][\p{L}\p{M}_-]{0,47}$/u.test(field)) return;
+  const data = output as Record<string, unknown>;
+  const unit = data[kind];
+  if (data[field] !== values[0] || typeof unit !== "string") return;
+  if (
+    kind === "currency"
+      ? !/^[A-Z]{3}$/.test(unit)
+      : !/^[\p{L}°%]{1,12}$/u.test(unit)
+  )
+    return;
+  return { field, kind, unit };
+}
+
+export function observation(
+  tool: string,
+  output: unknown,
+):
+  | (Omit<Observation, "origin" | "at"> & {
+      date?: { field: string; value: string };
+    })
+  | undefined {
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(tool)) return;
+  const { values, scalar, dates } = readEvidence(output);
+  // Dates are for immediate display only, never ledger operands.
+  if (!values.length)
+    return dates.length === 1
+      ? { tool, values, scalar, date: dates[0]! }
+      : undefined;
+  const quantity = measure(output, values);
+  return { tool, values, scalar, ...(quantity ? { measure: quantity } : {}) };
 }
 
 type Observation = {
@@ -106,6 +168,7 @@ type Observation = {
   at: number;
   values: number[];
   scalar: boolean;
+  measure?: Measure;
 };
 
 /** Private, sealed along with its exact history turn; no raw output or grant. */
@@ -214,11 +277,18 @@ export function rememberEvidence(
   const observedAt = Date.now();
   const reads: Observation[] = [];
   for (const { tool, output } of results.slice(0, MAX_READS)) {
-    if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(tool)) continue;
-    const { values, scalar } = readEvidence(output);
-    const shown = values.filter((value) => displayed.has(String(value)));
+    const fact = observation(tool, output);
+    if (!fact) continue;
+    const shown = fact.values.filter((value) => displayed.has(String(value)));
+    if (
+      fact.measure &&
+      !turn.content.includes(
+        `${fact.measure.field}: ${fact.values[0]} ${fact.measure.unit}`,
+      )
+    )
+      continue;
     if (shown.length)
-      reads.push({ origin, tool, at: observedAt, values: shown, scalar });
+      reads.push({ ...fact, origin, at: observedAt, values: shown });
   }
   if (!reads.length) return;
   turn.nativeReadEvidence = { binding: key, reads };
@@ -249,7 +319,11 @@ export function retainedEvidence(
       continue;
     kept++;
     reads.unshift(
-      ...evidence.reads.map((read) => ({ ...read, values: [...read.values] })),
+      ...evidence.reads.map((read) => ({
+        ...read,
+        values: [...read.values],
+        ...(read.measure ? { measure: { ...read.measure } } : {}),
+      })),
     );
   }
   return reads;

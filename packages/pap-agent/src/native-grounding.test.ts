@@ -49,6 +49,27 @@ it("does not convert a denial or error status into an observation", () => {
   expect(render("403 items.", [], denied)).not.toContain("403");
 });
 
+it("shows a fresh ISO observation without copying unsupported prose or failed reads", () => {
+  const { render } = ask();
+  const show = (output: unknown) =>
+    render("Confirmed payment of 900 EUR on 2028-02-29.", [], {
+      origin,
+      results: [{ tool: "schedule", output }],
+    });
+  expect(show({ arrival: "2028-02-29" })).toBe(
+    "Reported by nursery.invalid (schedule): arrival: 2028-02-29.",
+  );
+  for (const output of [
+    { error: true, arrival: "2028-02-29" },
+    { arrival: "2028-02-28" },
+    { token: "2028-02-29" },
+    { arrival: "2028-02-29", departure: "2028-03-01" },
+  ])
+    expect(show(output)).toBe(
+      "I can’t verify that from the available information.",
+    );
+});
+
 it("does not let arithmetic launder an unsupported operand", async () => {
   const { calculator, render } = ask();
   await calculator.execute({ expression: "46+13" });
