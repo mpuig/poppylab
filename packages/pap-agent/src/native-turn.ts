@@ -288,7 +288,7 @@ async function reviewTerms(
 
 export async function nativeTurn(
   turn: HeldTurn,
-  plan: NativePlan,
+  plan: Exclude<NativePlan, { kind: "navigate" }>,
   stage: (payload: string) => void,
 ) {
   const { conversation: run } = turn;

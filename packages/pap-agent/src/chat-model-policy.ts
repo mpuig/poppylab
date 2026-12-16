@@ -82,6 +82,36 @@ export function supportsNativeRead(
   );
 }
 
+/** A navigation turn cannot even open, refresh, or consume a pending question. */
+export function taskNavigationIdle(run: Run) {
+  return (
+    !run.archived &&
+    !run.asking &&
+    !run.removing &&
+    run.waiting === undefined &&
+    !run.displacedApprovals?.length &&
+    !run.former?.length &&
+    !run.connections.some(
+      (c) =>
+        c.auth ||
+        c.resume ||
+        c.conversation ||
+        Object.keys(c.operations ?? {}).length,
+    )
+  );
+}
+
+export function supportsTaskNavigation(request: ChatRequest, run: Run) {
+  // Only text, model settings and a locale hint are meaningful here.
+  return (
+    supportsNativeRead(request, run) &&
+    taskNavigationIdle(run) &&
+    Object.keys(request.body).every((key) =>
+      ["message", "provider", "apiKey", "model", "language"].includes(key),
+    )
+  );
+}
+
 type ModelUse =
   | "action-only"
   | "scripted-example"

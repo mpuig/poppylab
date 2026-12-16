@@ -553,6 +553,24 @@ export function changeTask(
   prune(run, memory, new Set(run.connections.map(originOf)), now);
 }
 
+/** Only the validated navigation frame calls this; do not migrate or prune waits here. */
+export function applyTaskNavigation(
+  memory: TaskMemory,
+  task: Task,
+  action: "pause" | "resume",
+  now: number,
+) {
+  if (action === "pause") task.state = "suspended";
+  else {
+    const active = focus(memory);
+    if (active?.revision !== undefined) active.revision++;
+    task.transition = "resume";
+    activate(memory, task);
+  }
+  task.revision = (task.revision ?? 0) + 1;
+  task.touched = now;
+}
+
 /** Forget hints with their Company or account context. */
 export function resetCompanyTasks(
   run: TaskRun,

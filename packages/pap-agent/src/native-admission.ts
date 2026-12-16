@@ -1,7 +1,10 @@
 import type { ProposalRef } from "./approval-question";
 import type { ChatInput } from "./chat";
 import type { ChatRequest } from "./chat-body";
-import { supportsNativeRead } from "./chat-model-policy";
+import {
+  supportsNativeRead,
+  supportsTaskNavigation,
+} from "./chat-model-policy";
 import {
   currentSelection,
   currentDraft,
@@ -22,6 +25,7 @@ export type NativePlan = Readonly<
     window: "extended" | undefined;
   } & (
     | { kind: "local" }
+    | { kind: "navigate" }
     | { kind: "aside"; target: NativeSelection; aside: Aside }
     | { kind: "read"; target: string | NativeSelection }
     | { kind: "review"; target: NativeSelection; review: ProposalRef }
@@ -36,6 +40,9 @@ export type NativePlan = Readonly<
 >;
 
 export type NativeInput = ChatInput & {
+  /** Standalone local pause/resume/clarify via the answer model. This does not
+   * replace Current routing or change how existing Native tickets are admitted. */
+  nativeTaskNavigation?: true;
   nativeRead?: true | NativeSelection;
   nativeReview?: ProposalRef;
   nativePrepare?: NativePreparation;
@@ -52,6 +59,21 @@ export function captureNative(input: NativeInput) {
     nativeRead: read,
     nativeWindow: window,
   } = input;
+  if ("nativeTaskNavigation" in input) {
+    const navigation =
+      input.nativeTaskNavigation === true &&
+      ![
+        "nativeRead",
+        "nativeReview",
+        "nativePrepare",
+        "nativeAside",
+        "nativeWindow",
+      ].some((key) => key in input);
+    return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
+      navigation && held && supportsTaskNavigation(request, held.run)
+        ? Object.freeze({ kind: "navigate", window: undefined })
+        : null;
+  }
   const explicit =
     input.nativeReview === undefined
       ? undefined

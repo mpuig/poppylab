@@ -1,6 +1,7 @@
 /** Internal local experiments only. No public channel imports this module. */
 import { runChat } from "./chat-engine";
 import { captureNative, type NativeInput } from "./native-admission";
+import { navigateTasks } from "./task-navigation-turn";
 import { nativeTurn } from "./native-turn";
 import { bindDraft, publishDisclosure } from "./native-workspace";
 import { accountsIn } from "./history-provenance";
@@ -12,7 +13,12 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
     const admit = captureNative(input);
     return (request, held) => {
       const plan = admit?.(request, held);
-      if (!plan) return null;
+      if (!plan || !held) return null;
+      if (plan.kind === "navigate")
+        return {
+          preserveQuestion: true,
+          execute: (turn) => navigateTasks(turn, held),
+        };
       return {
         preserveQuestion:
           plan.kind === "review" ||
