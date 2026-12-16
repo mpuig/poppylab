@@ -90,6 +90,8 @@ mutation invalidates an already-started restore when dispatched; it need not
 invalidate unrelated work in that generation. Schedule any active refresh that
 must see the result after the mutation finishes, not midway through its write.
 
+For a finite answer stream, create one `deltaSequence()` per response. Validate an unknown payload with `isAnswerDelta` before passing it to that sequence. Reject explicit event names that contradict the payload. Each message starts at index zero and advances by one without changing its `own` flag. Reject invalid progress before publishing it. The final envelopes remain specific to the channel (`answer` in Playground and `turn` in Voice); progress alone is never a receipt.
+
 Capture a scope at request entry for first requests, streamed deltas,
 final results, consent checks and instruction changes. On an accepted response
 replacement update the address from `adopt`; rebind that request's guards to the

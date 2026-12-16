@@ -48,7 +48,13 @@ Explicit maintenance returns `recovered` with the number of preparations changed
 
 ## Upgrading an existing store
 
-Upgrade every writer together. Before enabling approvals, inspect affected buckets with the same storage adapter and keys. Preserve a restorable snapshot under the existing access and retention policy. Do not roll back to a writer that ignores handoff or Retry markers.
+A transfer fences the source account before planning publication. A recognized preparation for a matching action still present after the fence cannot win its checkpoint. The destination keeps any manual restriction without importing that unsent reservation. An ordinary claim has no such proof. A busy matching automatic approval or Retry can defer publication; repeat the transfer after the owner finishes, not the approval.
+
+Automatic first sends record a source-only `!flight:` marker with an account digest and attempt nonce. A lease expiry, retirement or new lease cannot establish that the provider has finished naming replacements. A surviving marker or an unresolved matching agent checkpoint can therefore force manual review across the destination account, even for unrelated actions. The planner does not automatically relax this quarantine when a late response arrives. An interrupted transfer can require operator investigation. These markers are not Retry counters.
+
+A merged settlement requires the exact prior owner, revision, approval reference and winning card under the settling lease. A compatibility store without paired writes reconciles that owner after the run save, without refunding quota. A crash between writes remains possible. Prefer paired storage; never treat compatibility mode as atomic.
+
+Upgrade every writer together. Before enabling approvals, inspect affected buckets with the same storage adapter and keys. Preserve a restorable snapshot under the existing access and retention policy. Do not roll back to a writer that ignores handoff, flight or Retry markers.
 
 Earlier writers could record an uncertain approval without retaining the identity of its replacement. An unresolved older claim without the replacement-aware `authorityV2` marker blocks new sends for that verified account, including different IDs. Resolve it in the original conversation where possible. Retiring or transferring an unresolved legacy record conservatively quarantines the account. The sweep and Node snapshot path preserve surviving terminal and human-only restrictions before deleting old history. This is lazy migration, not a production backfill job.
 

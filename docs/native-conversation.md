@@ -464,6 +464,8 @@ The operation name is provided by the caller, **not inferred by Poppy**. There i
 
 ### What can leave the process
 
+A deferred draft or revision closes in `finish`, even on provider failure. Its submission runs only in `onSuccess`, after successful tool cleanup and outside provider retries. Both stages run inside the compaction rollback boundary. Failure restores only an intact memory projection, not forgotten content, durable decisions or external effects. The deferred outcome distinguishes `abstained`, `permission` and `prepared`; a failed submission throws rather than returning model prose.
+
 Unlike a local draft, preparation can contact a Company. It discovers the service again, then can send a single unsigned-for-approval proposal POST with model-supplied arguments and the user's scoped account credentials. It carries **no `Poppy-Approval` header**. The experiment relies on an allowlisted, Operations v3-compliant Company refusing the unapproved request with `403 approval_required`. Rejecting an unexpected success locally cannot undo an effect at a noncompliant Company. Use only synthetic, intercepted services for evaluation.
 
 - The workspace binds the Company, account, connection and grant. A one-use in-memory ticket lasts at most two minutes, is superseded by a new ticket on that selection and is consumed before body parsing. A serialized copy does not work. Admission still rejects pending work, conflicting targets, mixed read/prepare modes, streaming, Voice and nonlocal callers.
