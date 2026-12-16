@@ -217,6 +217,8 @@ export type Connection = {
   tokenType?: "DPoP" | "Bearer";
   tokenExpires?: number;
   accountToken?: string;
+  /** Private exchange continuity digest, not authority. Absent on legacy grants. */
+  defaultGrantStamp?: string;
   /**
    * Iris's own opaque name for the Company account this sign-in is for: a
    * new one for each sign-in, kept across a sign-in the Company's answers
