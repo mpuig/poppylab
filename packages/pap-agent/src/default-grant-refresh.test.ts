@@ -235,6 +235,35 @@ describe("default grant continuity on account refresh", () => {
     expect(c.defaultGrantStamp).toBeUndefined();
   });
 
+  it("refuses a late service rotation after a default renewal won", async () => {
+    const c = grant();
+    c.tokenExpires = Date.now() + 3_600_000;
+    stamp(c);
+    c.apiBase = `${issuer}/api`;
+    c.services = {
+      [c.apiBase]: { resource: c.apiBase, until: c.tokenExpires },
+    };
+    const entered = deferred<void>();
+    const reply = deferred<typeof tokenResponse & { refresh_token: string }>();
+    request.mockImplementationOnce(() => {
+      entered.resolve();
+      return reply.promise;
+    });
+    const pending = papRequest(c, `${c.apiBase}/items`, "GET");
+    await entered.promise;
+    request.mockResolvedValueOnce({
+      ...tokenResponse,
+      refresh_token: "winner",
+    });
+    await renewAccount(c);
+    reply.resolve({ ...tokenResponse, refresh_token: "late" });
+    await expect(pending).rejects.toThrow("Account grant changed");
+    expect(c.accountToken).toBe("winner");
+    expect(c.defaultGrantStamp).toBeUndefined();
+    expect(c.resourceTokens?.[c.apiBase]).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it.each([undefined, "refresh", "service-refresh"])(
     "invalidates only on resource-specific rotation (refresh token: %s)",
     async (refresh_token) => {

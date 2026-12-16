@@ -54,6 +54,23 @@ The fixture is not an issuer, and discovery cannot substitute for issuance.
 lease expiry and replacement. It does not dispatch a GET: a successful local
 check is not a durable authorization point.
 
+**NSD3c (exchange continuity only):** Direct Sign-In can now record a private
+`defaultGrantStamp` on the existing Connection after validated HTTPS DPoP
+exchange and final account determination. The digest covers the local issuer,
+client, origin, connection incarnation, PAP user, account and consent version,
+scopes, expiry, token pair and key. It adds no stored credential copies. An
+ordinary default refresh can carry continuity through token rotation only if
+the predecessor still matches. Scope loss, sign-out and a service-specific
+refresh-token rotation invalidate continuity. A late service response cannot
+replace a newer refresh token. This does not recover a concurrent rotation at
+the issuer or serialize exchanges between processes.
+
+Legacy rows and first sign-ins without a bound PAP user stay unstamped;
+ordinary login still works and refresh cannot backfill the missing binding.
+The digest is not a signed attestation, OAuth subject or audience check, proof
+of a particular API base, or current dispatch authority. It does not replace
+the synthetic issuance fixture or enable a network path for Native discovery.
+
 **NSD3 gate:** do not replace the map with generic `connect`. Require a
 pre-inspected exact endpoint, an existing PAP session, verified token-specific
 issuer, resource, account, scopes and DPoP key, and cancellation through

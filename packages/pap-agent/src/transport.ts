@@ -176,7 +176,15 @@ async function resourceToken(connection: Connection, resource: string) {
     throw new Error("Sign in required");
   const dpop = usesDpop(connection) ? connection.dpop : undefined;
   if (usesDpop(connection) && !dpop) throw new Error("Sign in required");
-  const { companyAccount, consentVersion, accountToken } = connection;
+  const { companyAccount, consentVersion, accountToken, scopes } = connection;
+  const sameGrant = () =>
+    connection.companyAccount === companyAccount &&
+    connection.consentVersion === consentVersion;
+  const current = () =>
+    sameGrant() &&
+    connection.accountToken === accountToken &&
+    connection.scopes === scopes &&
+    connection.resourceTokens === tokens;
   try {
     const { response } = await tokenRequest(
       connection,
@@ -187,30 +195,30 @@ async function resourceToken(connection: Connection, resource: string) {
       },
       dpop,
     );
-    const result = tokenResponse(response, connection.scopes, !!dpop, false);
+    const result = tokenResponse(response, scopes, !!dpop, false);
     const run = scopeLossOwner(connection);
     if (run) scopeLossSignal(run).throwIfAborted();
+    // A service rotation cannot attest which refresh token is live. Even a
+    // late rotation invalidates continuity, but must not replace the winner.
     if (
-      connection.companyAccount !== companyAccount ||
-      connection.consentVersion !== consentVersion
+      sameGrant() &&
+      result.refreshToken &&
+      result.refreshToken !== accountToken
     )
-      throw new Error("Account grant changed during renewal");
-    if (result.refreshToken) {
-      // A service exchange can't attest continuity for the default resource.
-      if (
-        result.refreshToken !== accountToken ||
-        result.refreshToken !== connection.accountToken
-      )
-        delete connection.defaultGrantStamp;
-      connection.accountToken = result.refreshToken;
-    }
+      delete connection.defaultGrantStamp;
+    if (!current()) throw new Error("Account grant changed during renewal");
+    if (result.refreshToken) connection.accountToken = result.refreshToken;
     return (tokens[resource] = {
       value: result.accessToken,
       type: result.tokenType,
       expires: result.expires,
     });
   } catch (error) {
-    if (error instanceof ProtocolError && error.code === "invalid_target")
+    if (
+      current() &&
+      error instanceof ProtocolError &&
+      error.code === "invalid_target"
+    )
       return (tokens[resource] = {
         unavailable: true as const,
         until: Date.now() + 3600000,
