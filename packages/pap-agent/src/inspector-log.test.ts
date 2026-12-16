@@ -6,6 +6,8 @@ import {
   shownLines,
 } from "./inspector-log";
 import { logEntry } from "./protocol-log";
+import { eventLine } from "./protocol-event";
+
 import { onlyConnection as at } from "./connections";
 import type { Connection, Run } from "./runtime";
 import { keepSignedOutTranscript } from "./transcript";
@@ -183,4 +185,20 @@ it("keeps a line written signed out at a Company that another Company's account 
   expect(kept.log!.map((line) => line.text)).toEqual([
     "GET /api/menu · Poppy Session",
   ]);
+});
+
+it("keeps typed facts on reload under the same account provenance", () => {
+  const kept = run({ accountToken: "held" });
+  const event = {
+    kind: "http-error",
+    method: "GET",
+    url: "/orders",
+    status: 403,
+  } as const;
+  keepLines(kept, at(kept), [eventLine("Different wording", event)], 1000);
+  expect(shownLines(JSON.parse(JSON.stringify(kept.log)))).toMatchObject([
+    { text: "Different wording", at: 1000, outcome: "refused", event },
+  ]);
+  keepSignedOutLines(kept, at(kept));
+  expect(kept.log).toBeUndefined();
 });

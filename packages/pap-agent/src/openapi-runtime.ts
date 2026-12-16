@@ -28,6 +28,7 @@ import {
   unchangedResult,
 } from "./operation-model-result";
 import { refusedLine } from "./protocol-log";
+import { eventLine } from "./protocol-event";
 import { termLabelRoutes, termLabelsAt } from "./term-labels";
 import type { Connection } from "./run-types";
 import { knownRevision } from "./operation-evidence";
@@ -111,7 +112,8 @@ export async function openApiConnect(
       ...(espi ? [new URL(espi.resource_endpoint).pathname] : []),
     ],
     trace: (message) => trace.push(message),
-    request: async (target, method, body, scopes) => {
+    deferRequestTrace: true,
+    request: async (target, method, body, scopes, prepared) => {
       // Stopped here, before the Company is asked: `sent: false` tells the
       // model and the demo that this is no answer of the Company's.
       // A read only reads: once allowed, the agent goes on with it.
@@ -132,26 +134,39 @@ export async function openApiConnect(
           new URL(target).origin !== new URL(connection.url).origin)
       )
         throw Error("Not a scoped proposal");
+      const path = prepared?.path ?? new URL(target).pathname;
       const read = method === "GET" ? { read: true as const } : {};
       if (scopes.length && !connection.accountToken) {
-        notSent(trace, "sign-in needed");
+        notSent(trace, "signin", method, path);
         noteNeed(connection, { kind: "signin", ...read });
         return needResult({ kind: "signin" }, false);
       }
       const granted = (connection.scopes ?? "").split(" ");
       const missing = scopes.filter((s) => !granted.includes(s));
       if (missing.length) {
-        notSent(trace, "permission not granted");
+        notSent(trace, "permission", method, path);
         const need = { kind: "scopes" as const, scopes: missing };
         noteNeed(connection, { ...need, ...read });
         return needResult(need, false, missing);
       }
+      let attempted = false;
       try {
         // An error body of the Company's own is kept on the error, so the
         // chat can show a number from it (never its words).
         const response = await papRequest(connection, target, method, body, {
           errorBody: true,
-          ...(gate ? { beforeSend: gate.beforeSend } : {}),
+          beforeSend: () => {
+            gate?.beforeSend();
+            if (attempted) return;
+            attempted = true;
+            trace.push(
+              eventLine(prepared?.text ?? `${method} ${path} · Poppy Session`, {
+                kind: "request",
+                method,
+                url: path,
+              }),
+            );
+          },
         });
         if (gate)
           throw new UserFacingError(
@@ -168,15 +183,19 @@ export async function openApiConnect(
         ) {
           // Any other error answer is logged before it ends the turn: the
           // chat points at the Inspector, which lists it.
-          if (error instanceof ProtocolError)
+          if (attempted && error instanceof ProtocolError) {
+            const url = new URL(target).pathname;
+            const code = error.code ?? error.companyCode;
             trace.push(
-              refusedLine(
+              eventLine(refusedLine(method, url, error.status, code), {
+                kind: "http-error",
                 method,
-                new URL(target).pathname,
-                error.status,
-                error.code ?? error.companyCode,
-              ),
+                url,
+                status: error.status,
+                ...(code ? { code } : {}),
+              }),
             );
+          }
           // A refusal the User can fix at the Company (a permission the
           // grant lacks, as the Company names it): asked about after the
           // answer, as any need is. A lost sign-in still ends the turn.
@@ -238,7 +257,11 @@ export async function openApiConnect(
           trace.push("Operation not reopened · nothing new proposed");
           return inactiveReplay();
         }
-        trace.push("Approval required · nothing performed");
+        trace.push(
+          eventLine("Approval required · nothing performed", {
+            kind: "approval-required",
+          }),
+        );
         return approvalRequired(
           op,
           !op.direct &&
@@ -256,7 +279,14 @@ export async function openApiConnect(
       : new URL(new URL(api.url).origin)
   ).href.replace(/\/$/, "");
   trace.push(
-    `Loaded ${Object.keys(tools).length} API tools; confirmation is never a model tool`,
+    eventLine(
+      `Loaded ${Object.keys(tools).length} API tools; confirmation is never a model tool`,
+      {
+        kind: "tools-loaded",
+        count: Object.keys(tools).length,
+        readOnly: false,
+      },
+    ),
   );
   if (readContracts || gate) {
     // A matching name and schema can still target a different service,

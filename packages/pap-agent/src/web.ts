@@ -11,6 +11,7 @@ import { BROWSER_MS, sessionOfCookie } from "./api-sessions";
 import { secureCookies, visitorOf } from "./runs";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import { signInCookie, signInCookieOptions } from "./sign-in-cookie";
+import { traceReply } from "./protocol-event";
 import { UserFacingError } from "./user-error";
 
 /** An answer of the core's, before any channel puts it on the wire. */
@@ -25,7 +26,7 @@ export const json = <T>(
   init: { status?: number; headers?: Record<string, string> } = {},
 ): Reply<T> => ({
   status: init.status ?? 200,
-  body,
+  body: traceReply(body),
   headers: { ...init.headers },
 });
 /** A body of bytes (a statement's PDF) goes as it is; any other as JSON. */

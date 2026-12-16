@@ -7,6 +7,13 @@ import {
 import { needOfError, needResult, noteNeed } from "./account-needs";
 import type { DomainExtension } from "./domain-extension";
 import type { Connection } from "./run-types";
+import {
+  bareUrl,
+  eventLine,
+  unsentReason,
+  type RequestMethod,
+  type UnsentReason,
+} from "./protocol-event";
 import { papRequest } from "./transport";
 
 /**
@@ -19,17 +26,20 @@ export function signInRequired(connection: Connection) {
   return needResult({ kind: "signin" }, false);
 }
 
-/**
- * A request Iris stops before asking the Company: signed out, or without a
- * permission the request needs. The adapter wrote the request's line just
- * before calling; that line is replaced by one that says nothing was sent,
- * so the log never shows a request that wasn't made.
- */
-export function notSent(trace: string[], reason: string) {
-  const asked = /^(GET|POST) (\S+) · /.exec(trace.at(-1) ?? "");
-  if (asked) trace.pop();
+/** A local gate knows the route and reason before any request is made. */
+export function notSent(
+  trace: string[],
+  reason: UnsentReason,
+  method: RequestMethod,
+  url: string,
+) {
+  const target = bareUrl(url);
   trace.push(
-    `Not sent${asked ? ` · ${asked[1]} ${asked[2]}` : ""} · ${reason}`,
+    eventLine(`Not sent · ${method} ${target} · ${unsentReason[reason]}`, {
+      kind: "not-sent",
+      reason,
+      target,
+    }),
   );
 }
 
@@ -47,28 +57,40 @@ export function extensionRequest(
     url: string,
     scopes: string[],
     options?: FdxRequestOptions | EspiRequestOptions,
+    line?: string,
   ) => {
+    const path = new URL(url).pathname;
     // Every route of a domain extension is account data, the consent and
     // authorization ones included.
     if (!connection.accountToken) {
-      notSent(trace, "sign-in needed");
+      notSent(trace, "signin", "GET", path);
       return { outcome: signInRequired(connection) };
     }
     const granted = (connection.scopes ?? "").split(" ");
     const missing = scopes.filter((s) => !granted.includes(s));
     if (missing.length) {
       // The exact data clusters or scopes: the consent asks for these.
-      notSent(trace, "permission not granted");
+      notSent(trace, "permission", "GET", path);
       const need = { kind: "scopes" as const, scopes: missing };
       noteNeed(connection, { ...need, read: true });
       return { outcome: needResult(need, false, missing) };
     }
+    let attempted = false;
+    const beforeSend = () => {
+      if (attempted) return;
+      attempted = true;
+      if (line)
+        trace.push(
+          eventLine(line, { kind: "request", method: "GET", url: path }),
+        );
+    };
     try {
       // A document (a statement PDF, an Atom feed): its bytes, for the
       // adapter to check.
       if (options) {
         const document = (await papRequest(connection, url, "GET", undefined, {
           errorBody: true,
+          beforeSend,
           binary: options,
         })) as BinaryBody;
         return {
@@ -81,6 +103,7 @@ export function extensionRequest(
         status: 200,
         body: await papRequest(connection, url, "GET", undefined, {
           errorBody: true,
+          beforeSend,
         }),
       };
     } catch (error) {

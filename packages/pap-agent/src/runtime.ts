@@ -1,3 +1,4 @@
+import { bareUrl, eventLine, unsentReason } from "./protocol-event";
 import {
   extensionsHeader,
   POPPY_VERSION,
@@ -134,7 +135,10 @@ export async function connect(
   await ensureSession(connection);
   const declared = extensionsHeader(declaredExtensions(connection));
   trace.push(
-    `Poppy ${profile.version} Session ${connection.accountToken ? "signed in" : "signed out"} · delegated ES256 Session header · Poppy-Version ${POPPY_VERSION}${declared ? ` · Poppy-Extensions ${declared}` : ""}`,
+    eventLine(
+      `Poppy ${profile.version} Session ${connection.accountToken ? "signed in" : "signed out"} · delegated ES256 Session header · Poppy-Version ${POPPY_VERSION}${declared ? ` · Poppy-Extensions ${declared}` : ""}`,
+      { kind: "session", signedIn: !!connection.accountToken },
+    ),
   );
   await readTasks(connection, trace);
   // The generic adapter gets the Company's own API: the first OpenAPI
@@ -203,7 +207,13 @@ export async function connect(
         conversationOptions(connection, endpoint, trace, shown),
       )
     : {};
-  if (endpoint) trace.push(`Company Agent conversations at ${endpoint}`);
+  if (endpoint)
+    trace.push(
+      eventLine(`Company Agent conversations at ${bareUrl(endpoint)}`, {
+        kind: "company-agent",
+        url: endpoint,
+      }),
+    );
   const taskTools: Record<string, ApiTool> = {};
   if (connection.tasks?.value.excludedTasks.length)
     taskTools.excluded_tasks = excludedTasksTool(connection, trace);
@@ -276,7 +286,11 @@ function onlyAsked(
           const reason = notAddressed(connection, addressed);
           if (!reason) return tool.execute(input);
           trace.push(
-            `Not sent · ${name} · the user's request wasn't asked of this Company`,
+            eventLine(`Not sent · ${name} · ${unsentReason.notAsked}`, {
+              kind: "not-sent",
+              reason: "notAsked",
+              target: name,
+            }),
           );
           return { sent: false, not_addressed: true, reason };
         },

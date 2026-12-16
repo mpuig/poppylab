@@ -9,8 +9,10 @@ import {
   type ProposalRef,
 } from "@poppy-lab/pap-agent/ui";
 import {
-  logEntry,
+  logEntries,
+  loggedEvent,
   type ProtocolEntry,
+  type TraceEvent,
 } from "@poppy-lab/pap-agent/protocol-log";
 import {
   answerFirst,
@@ -27,9 +29,10 @@ export const linesFor = (
   lines: readonly string[] | undefined,
   from?: CompanyRef,
   at = Date.now(),
+  events?: unknown,
 ): PageLine[] =>
-  (lines ?? []).map((line) => ({
-    ...logEntry(line, at),
+  logEntries(lines ?? [], events, at).map((entry) => ({
+    ...entry,
     ...(from ? { from } : {}),
   }));
 
@@ -40,24 +43,36 @@ export const linesFor = (
 export const answerLines = (
   data: {
     trace?: string[];
-    traces?: Array<{ from: CompanyRef; trace: string[] }>;
+    traceEvents?: Array<TraceEvent | null>;
+    traces?: Array<{
+      from: CompanyRef;
+      trace: string[];
+      traceEvents?: Array<TraceEvent | null>;
+    }>;
   },
   from?: CompanyRef,
   at = Date.now(),
 ): PageLine[] =>
   data.traces
-    ? data.traces.flatMap((group) => linesFor(group.trace, group.from, at))
-    : linesFor(data.trace, from, at);
+    ? data.traces.flatMap((group) =>
+        linesFor(group.trace, group.from, at, group.traceEvents),
+      )
+    : linesFor(data.trace, from, at, data.traceEvents);
 
 /** The lines the conversation keeps, as a reload or an answer lists them. */
 export const keptLines = (kept: unknown): PageLine[] =>
   Array.isArray(kept)
-    ? (kept as Array<{ at: number; text: string; from?: CompanyRef }>).map(
-        (line) => ({
-          ...logEntry(line.text, line.at),
-          ...(line.from ? { from: line.from } : {}),
-        }),
-      )
+    ? (
+        kept as Array<{
+          at: number;
+          text: string;
+          event?: unknown;
+          from?: CompanyRef;
+        }>
+      ).map((line) => ({
+        ...loggedEvent(line.text, line.event, line.at),
+        ...(line.from ? { from: line.from } : {}),
+      }))
     : [];
 
 /** A chat answer, in the members the page reads to show it. */
@@ -77,12 +92,17 @@ export type ChatAnswer = {
   proposals?: ProposalRef[];
   data?: unknown;
   trace?: string[];
+  traceEvents?: Array<TraceEvent | null>;
   /**
    * A turn with several Companies: each Company's own lines, its steps as
    * the server made them (each with its Company and the call's
    * arguments), and the Companies it used, in that order.
    */
-  traces?: Array<{ from: CompanyRef; trace: string[] }>;
+  traces?: Array<{
+    from: CompanyRef;
+    trace: string[];
+    traceEvents?: Array<TraceEvent | null>;
+  }>;
   steps?: AgentStep[];
   using?: CompanyRef[];
   company?: Array<{
@@ -156,7 +176,7 @@ export function turnMessages(data: ChatAnswer): Message[] {
                 ...(typeof data.data === "string" ? { data: data.data } : {}),
                 steps:
                   data.steps ??
-                  (data.trace ?? []).map((line) => agentStep(logEntry(line))),
+                  logEntries(data.trace ?? [], data.traceEvents).map(agentStep),
                 ...from,
                 ...(data.using?.length ? { using: data.using } : {}),
                 // Its buttons: the examples demo mode offers next, or a

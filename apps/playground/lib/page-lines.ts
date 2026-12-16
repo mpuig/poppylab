@@ -17,6 +17,7 @@
  */
 import { agentName } from "@poppy-lab/pap-agent/agent";
 import type { AgentStep } from "@poppy-lab/pap-agent/agent-steps";
+import { httpStatus, protocolEvent } from "@poppy-lab/pap-agent/protocol-log";
 import { listIn, quoteIn, type Language } from "@poppy-lab/pap-agent/language";
 import { declinedReason } from "@poppy-lab/pap-agent/operation-presentation";
 
@@ -1712,14 +1713,58 @@ export const dayIn = (language: Language, at: number) =>
 export const dateTimeIn = (language: Language, at: number) =>
   new Date(at).toLocaleString(LOCALES[language]);
 
-/**
- * One step of what the agent did, in the language. The steps are made in
- * English by fixed rules (`agent-steps.ts`), kept with the conversation,
- * and read back here by the same rules; a step in any other words is a
- * line of the protocol's log, shown as it is.
- */
+/** Current steps use their facts; historical steps still carry only English. */
 export function stepIn(language: Language, step: AgentStep) {
-  const text = step.text;
+  const say = <K extends PageLineKey>(
+    key: K,
+    ...params: PageLineParams<K> extends Record<string, never>
+      ? []
+      : [PageLineParams<K>]
+  ) => pageSay(language, key, ...params);
+  const event = protocolEvent(step.event);
+  if (!event) return legacyStepIn(language, step.text);
+  switch (event.kind) {
+    case "not-sent":
+      return say("stepUnsent", {
+        url: event.target,
+        why: say("unsentWhy", { why: event.reason }),
+      });
+    case "http-error":
+      if (event.status < 500)
+        return say("stepRefused", {
+          url: event.url,
+          status: httpStatus(event),
+        });
+      // A server error still came from a request, not a local gate.
+      return say(
+        event.method === "GET" || event.method === "HEAD"
+          ? "stepRead"
+          : "stepSent",
+        { url: event.url },
+      );
+    case "request":
+      return say(
+        event.method === "GET" || event.method === "HEAD"
+          ? "stepRead"
+          : "stepSent",
+        { url: event.url },
+      );
+    case "mcp-read":
+      return say("stepUsed", { tool: event.tool });
+    case "approval-required":
+      return say("stepAskedApproval");
+    case "session":
+      return say("stepSession", { signedIn: event.signedIn });
+    case "tools-loaded":
+      return say("stepFound", { count: event.count, readOnly: event.readOnly });
+    case "company-agent":
+      return say("stepAgentAt", { url: event.url });
+    case "mcp-initialized":
+      return step.text;
+  }
+}
+
+function legacyStepIn(language: Language, text: string) {
   const say = <K extends PageLineKey>(
     key: K,
     ...params: PageLineParams<K> extends Record<string, never>

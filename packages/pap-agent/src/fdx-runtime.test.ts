@@ -1,3 +1,4 @@
+import { traceText, readTraceEvent } from "./protocol-event";
 /**
  * Use FDX (`poppylab.dev/fdx` v1) in the runtime, with a fake transport: the
  * declaration, which API the generic adapter gets, the native tools, and
@@ -12,7 +13,10 @@ const transport = vi.hoisted(() =>
 const rediscover = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
-  protocolRequest: transport,
+  protocolRequest: (url: string, ...args: unknown[]) => {
+    (args[3] as { beforeSend?: () => void } | undefined)?.beforeSend?.();
+    return transport(url, ...args);
+  },
   discoverCompany: rediscover,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -187,10 +191,10 @@ it("declares poppylab.dev/fdx v1 next to Operations v3 only with Use FDX on (§3
   }
   const trace: string[] = [];
   await connected(bank({ fdx: true }), trace);
-  expect(trace[0]).toContain(
+  expect(trace.map(traceText)[0]).toContain(
     'Poppy-Extensions "operations";v="3", "poppylab.dev/fdx";v="1"',
   );
-  expect(trace).toContain(
+  expect(trace.map(traceText)).toContain(
     "Extension poppylab.dev/fdx v1 · native FDX-shaped adapter · 7 read tools",
   );
 });
@@ -219,7 +223,7 @@ it("never gives the FDX-shaped description to the generic adapter, wherever it i
     expect(Object.keys(tools)).not.toContain("listAccounts");
     expect(Object.keys(tools)).not.toContain("getCustomer");
     expect(Object.keys(tools)).not.toContain("own_fdx_accounts");
-    expect(trace).toContain(
+    expect(trace.map(traceText)).toContain(
       "Not loading /openapi/fdx.json as API tools · FDX-shaped (poppylab.dev/fdx), native adapter only",
     );
     expect(run.apiBase).toBe(origin);
@@ -306,7 +310,7 @@ it("recognizes FDX-shaped OpenAPI specs with relative servers[].url while preser
   const tools = await connected(run, trace);
   expect(Object.keys(tools)).toContain("accounts");
   expect(Object.keys(tools)).not.toContain("listAccounts");
-  expect(trace).toContain(
+  expect(trace.map(traceText)).toContain(
     "Not loading /openapi/fdx.json as API tools · FDX-shaped (poppylab.dev/fdx), native adapter only",
   );
 });
@@ -337,7 +341,10 @@ it("sends the token and Session header from the FDX tools, and the consent id th
   // No data cluster, but the grant's own token (and the Session header).
   expect(headersOf(call).Authorization).toBe("Bearer access-1");
   expect(headersOf(call)["Poppy-Session"]).toBeTruthy();
-  expect(call[4]).toEqual({ errorBody: true });
+  expect(call[4]).toEqual({
+    errorBody: true,
+    beforeSend: expect.any(Function),
+  });
 });
 
 it("leads to sign-in signed out, and asks for a new sign-in without the data clusters, sending nothing", async () => {
@@ -350,7 +357,14 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
         name === "fdx_consent_status" ? "consent_unknown" : "sign_in_required",
     });
   // The log says the read was not sent, never that it was made.
-  expect(trace.at(-1)).toBe("Not sent · GET /fdx/v6/accounts · sign-in needed");
+  expect(trace.map(traceText).at(-1)).toBe(
+    "Not sent · GET /fdx/v6/accounts · sign-in needed",
+  );
+  expect(readTraceEvent(trace.at(-1)!)?.event).toEqual({
+    kind: "not-sent",
+    reason: "signin",
+    target: "/fdx/v6/accounts",
+  });
   const run = bank({ fdx: true });
   run.scopes = "accounts:read fdx:ACCOUNT_BASIC";
   trace.length = 0;
@@ -369,10 +383,12 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
     read: true,
   });
   expect(transport).not.toHaveBeenCalled();
-  expect(trace.at(-1)).toBe(
+  expect(trace.map(traceText).at(-1)).toBe(
     "Not sent · GET /fdx/v6/accounts · permission not granted",
   );
-  expect(trace.filter((line) => line.startsWith("GET "))).toEqual([]);
+  expect(
+    trace.map(traceText).filter((line) => line.startsWith("GET ")),
+  ).toEqual([]);
 });
 
 it("gives the model an FDX-shaped error body as fdx_error, bounded", async () => {
@@ -523,6 +539,7 @@ it("reads a statement as a PDF with Accept: application/pdf, and gives the model
   );
   expect(call[4]).toEqual({
     errorBody: true,
+    beforeSend: expect.any(Function),
     binary: { maxBytes: FDX_LIMITS.statementBytes },
   });
   // An HTML page where a PDF was expected: refused.
@@ -572,7 +589,7 @@ it("downloads a statement for the User from the entry and checked ids only", asy
       .map((call) => call[0])
       .filter((url) => url.startsWith(fdxEntry.base_url)),
   ).toEqual([`${origin}/fdx/v6/accounts/acc_1/statements/stmt_1`]);
-  expect(trace).toEqual([
+  expect(trace.map(traceText)).toEqual([
     "GET /fdx/v6/accounts/acc_1/statements/stmt_1 · FDX-shaped · fdx:STATEMENTS · application/pdf",
   ]);
   transport.mockClear();

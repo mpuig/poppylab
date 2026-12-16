@@ -249,3 +249,41 @@ describe("the Inspector's lines", () => {
     expect(shownCompanies([lantern], [harborline])).toBe(2);
   });
 });
+
+it("uses per-Company trace metadata for the Inspector and single-turn steps", () => {
+  const text = "The tool was held back";
+  const event = {
+    kind: "not-sent",
+    reason: "permission",
+    target: "/orders",
+  } as const;
+  const answer = {
+    text: "An answer",
+    trace: [text],
+    traceEvents: [{ index: 0, text, event }],
+  };
+  expect(turnMessages(answer)[0]?.steps?.[0]).toMatchObject({
+    text: "Did not send a request to /orders (permission not granted)",
+    event,
+  });
+  expect(
+    answerLines(
+      {
+        traces: [
+          { from: lantern, ...answer },
+          { from: harborline, trace: ["GET /legacy"] },
+        ],
+      },
+      undefined,
+      4,
+    ),
+  ).toMatchObject([
+    { at: 4, from: lantern, text, event },
+    { at: 4, from: harborline, method: "GET", url: "/legacy" },
+  ]);
+  expect(keptLines([{ at: 5, from: lantern, text, event }])[0]).toMatchObject({
+    at: 5,
+    event,
+    from: lantern,
+  });
+});

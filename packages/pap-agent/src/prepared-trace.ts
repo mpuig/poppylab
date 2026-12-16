@@ -1,6 +1,5 @@
 /** Speculative discovery stays private until routing adopts that connection.
- * Existing transports take arrays; permission refusal can also replace the
- * last request line via at(-1) and pop(). Forward all three operations. */
+ * Forward trace writes to the adopted turn, keeping each event with its line. */
 export class PreparedTrace extends Array<string> {
   private target?: string[];
 

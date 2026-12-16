@@ -440,11 +440,14 @@ export function openApiTools(
     allowOperationResponses?: boolean;
     blockedPaths: string[];
     trace: (s: string) => void;
+    /** Let the transport record the prepared line only when it attempts dispatch. */
+    deferRequestTrace?: boolean;
     request: (
       url: string,
       method: "GET" | "POST",
       body: unknown,
       scopes: string[],
+      trace?: { text: string; path: string },
     ) => Promise<unknown>;
   },
 ): Record<string, ApiTool> {
@@ -739,7 +742,8 @@ export function openApiTools(
             for (const p of params.filter((p) => p.in === "query"))
               if (Object.hasOwn(input, p.name))
                 target.searchParams.set(p.name, String(input[p.name]));
-            options.trace(`${method.toUpperCase()} ${route} · Poppy Session`);
+            const text = `${method.toUpperCase()} ${route} · Poppy Session`;
+            if (!options.deferRequestTrace) options.trace(text);
             return options.request(
               target.toString(),
               method === "get" ? "GET" : "POST",
@@ -751,6 +755,7 @@ export function openApiTools(
                   )
                 : undefined,
               scopes as string[],
+              ...(options.deferRequestTrace ? [{ text, path: route }] : []),
             );
           },
         };

@@ -22,6 +22,11 @@ export function mcpResourcePolicy(
     throw Error("Unsupported MCP DPoP algorithms");
   return algorithms === undefined ? ("Bearer" as const) : ("DPoP" as const);
 }
+type McpTraceEvent =
+  | { kind: "mcp-initialized" }
+  | { kind: "mcp-read"; tool: string; failed: boolean }
+  | { kind: "tools-loaded"; count: number; readOnly: true };
+
 /** Streamable HTTP subset. Local exact tool policy AND read-only annotations required. */
 export async function mcpTools(options: {
   request: (
@@ -30,7 +35,13 @@ export async function mcpTools(options: {
   ) => Promise<{ message: unknown; sessionId: string | null }>;
   readTools: readonly string[];
   trace: (message: string) => void;
+  /** Optional structured trace sink, in place of the legacy text sink. */
+  traceEvent?: (message: string, event: McpTraceEvent) => void;
 }): Promise<Record<string, ApiTool>> {
+  const trace = (message: string, event: McpTraceEvent) => {
+    if (options.traceEvent) options.traceEvent(message, event);
+    else options.trace(message);
+  };
   let nextId = 0,
     sessionId: string | undefined,
     initialized = false;
@@ -83,7 +94,9 @@ export async function mcpTools(options: {
     throw Error("Unsupported MCP version or capabilities");
   initialized = true;
   await send("notifications/initialized", {}, true);
-  options.trace("MCP initialized · Streamable HTTP · read-only local policy");
+  trace("MCP initialized · Streamable HTTP · read-only local policy", {
+    kind: "mcp-initialized",
+  });
   const tools: Record<string, ApiTool> = {},
     seen = new Set<string>(),
     cursors = new Set<string>();
@@ -156,15 +169,22 @@ export async function mcpTools(options: {
             typeof result.isError !== "boolean"
           )
             throw Error("Invalid MCP tool result");
-          options.trace(`MCP read tool completed: ${name}`);
+          trace(`MCP read tool completed: ${name}`, {
+            kind: "mcp-read",
+            tool: name,
+            failed: result.isError === true,
+          });
           return { content, isError: result.isError === true };
         },
       };
     }
     if (listing.nextCursor === undefined) {
-      options.trace(
-        `Loaded ${Object.keys(tools).length} locally approved MCP read tools`,
-      );
+      const count = Object.keys(tools).length;
+      trace(`Loaded ${count} locally approved MCP read tools`, {
+        kind: "tools-loaded",
+        count,
+        readOnly: true,
+      });
       return tools;
     }
     if (

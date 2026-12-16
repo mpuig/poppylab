@@ -30,6 +30,7 @@ function espiToolset(
 ): Record<string, ApiTool> {
   const tools = espiTools({
     entry,
+    deferRequestTrace: true,
     trace: (line) => trace.push(line),
     request: extensionRequest(connection, ESPI, trace),
     resourceUri: () => connection.espiResourceUri,

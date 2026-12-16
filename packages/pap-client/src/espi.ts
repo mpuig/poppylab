@@ -81,6 +81,7 @@ export type EspiRequest = (
   url: string,
   scopes: string[],
   options: EspiRequestOptions,
+  trace?: string,
 ) => Promise<EspiResponse | EspiDocument | EspiOutcome>;
 
 type Json = Record<string, unknown>;
@@ -506,6 +507,7 @@ type Options = {
   entry: EspiExtensionEntry;
   request: EspiRequest;
   trace: (line: string) => void;
+  deferRequestTrace?: boolean | undefined;
 };
 type Context = { left: number };
 type Got = { root: XmlElement; url: string } | { answer: unknown };
@@ -515,7 +517,7 @@ type Got = { root: XmlElement; url: string } | { answer: unknown };
  * validated ids only, percent-encoded, never leaving the prefix. Links in a
  * response are read back into segments only when they are under it too.
  */
-function espiClient({ entry, request, trace }: Options) {
+function espiClient({ entry, request, trace, deferRequestTrace }: Options) {
   const base = checkedBase(entry.resource_endpoint);
   const origin = new URL(base).origin;
   const prefix = new URL(base).pathname.replace(/\/+$/, "");
@@ -557,14 +559,18 @@ function espiClient({ entry, request, trace }: Options) {
     if (target.origin !== origin || !target.pathname.startsWith(`${prefix}/`))
       throw Error("Unsafe ESPI target");
     for (const [k, v] of Object.entries(query)) target.searchParams.set(k, v);
-    trace(
-      `GET ${target.pathname}${target.search} · ESPI-shaped · ${scopes.join(" ") || "no scope"} · ${ATOM_TYPE}`,
-    );
+    const line = `GET ${target.pathname}${deferRequestTrace ? "" : target.search} · ESPI-shaped · ${scopes.join(" ") || "no scope"} · ${ATOM_TYPE}`;
+    if (!deferRequestTrace) trace(line);
     const url = target.toString();
-    const r = await request(url, scopes, {
-      accept: ATOM_TYPE,
-      maxBytes: ESPI_LIMITS.feedBytes,
-    });
+    const r = await request(
+      url,
+      scopes,
+      {
+        accept: ATOM_TYPE,
+        maxBytes: ESPI_LIMITS.feedBytes,
+      },
+      ...(deferRequestTrace ? [line] : []),
+    );
     if (isOutcome(r)) return { answer: r.outcome };
     if (!ok(r))
       return { answer: failure(r.status, "body" in r ? r.body : undefined) };
@@ -630,6 +636,7 @@ export function espiTools({
   entry,
   request,
   trace,
+  deferRequestTrace,
   resourceUri,
   authorizationUri,
   now = () => Date.now(),
@@ -638,6 +645,7 @@ export function espiTools({
   entry: EspiExtensionEntry;
   request: EspiRequest;
   trace: (line: string) => void;
+  deferRequestTrace?: boolean | undefined;
   /**
    * The `resourceURI` the utility returned with the caller's token,
    * `{resource_endpoint}/Batch/Subscription/{id}`: the subscription every
@@ -652,7 +660,12 @@ export function espiTools({
   /** The clock, for espi_bills' default window. */
   now?: () => number;
 }): Record<string, ApiTool> {
-  const { segmentsOf, get, entries } = espiClient({ entry, request, trace });
+  const { segmentsOf, get, entries } = espiClient({
+    entry,
+    request,
+    trace,
+    deferRequestTrace,
+  });
   const subscription = () =>
     match(segmentsOf(resourceUri?.()), ["Batch", "Subscription", null])?.[0];
 

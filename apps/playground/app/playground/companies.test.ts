@@ -6,6 +6,7 @@ import {
   shownTranscript,
 } from "@poppy-lab/pap-agent/transcript";
 import { historyToMessages } from "./companies";
+import { stepIn } from "../../lib/page-lines";
 
 const company = "Lantern Noodle Bar";
 const agent = `${company} · automated agent`;
@@ -255,4 +256,34 @@ describe("a conversation restored from its transcript", () => {
       historyToMessages([{ role: "assistant", content: "", replaced: true }]),
     ).toEqual([{ role: "Agent", text: "", replaced: true }]);
   });
+});
+
+it("keeps a restored step's facts when its English wording changes", () => {
+  const event = {
+    kind: "not-sent",
+    reason: "permission",
+    target: "/orders",
+  } as const;
+  const [message] = historyToMessages([
+    {
+      role: "assistant",
+      content: "An answer",
+      steps: [
+        {
+          text: "New English wording",
+          how: "API",
+          access: null,
+          state: "done",
+          event,
+        },
+      ],
+    },
+  ]);
+  expect(message?.steps?.[0]).toMatchObject({
+    text: "New English wording",
+    event,
+  });
+  expect(stepIn("es", message!.steps![0]!)).toBe(
+    "No envió ninguna petición a /orders (permiso no concedido)",
+  );
 });

@@ -7,7 +7,10 @@ const transport = vi.hoisted(() =>
 const discover = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
-  protocolRequest: transport,
+  protocolRequest: (url: string, ...args: unknown[]) => {
+    (args[3] as { beforeSend?: () => void } | undefined)?.beforeSend?.();
+    return transport(url, ...args);
+  },
   discoverCompany: discover,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -37,7 +40,7 @@ vi.mock("@poppy-lab/pap-agent/deployment", async (importOriginal) => ({
 }));
 import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
 import { agentStep } from "@poppy-lab/pap-agent/agent-steps";
-import { logEntry } from "@poppy-lab/pap-agent/protocol-log";
+import { logEntries } from "@poppy-lab/pap-agent/protocol-log";
 import {
   configureBackend,
   listConversations,
@@ -173,13 +176,16 @@ async function say(run: Run, message: string) {
     choices?: Array<{ label: string; answer: unknown }>;
     data?: string;
     trace?: string[];
+    traceEvents?: unknown;
     excludedTasks?: Array<{ task: string; alternative?: string }>;
     skills?: Array<Record<string, string>>;
   };
   return {
     status: response.status,
     answer,
-    steps: (answer.trace ?? []).map((line) => agentStep(logEntry(line)).text),
+    steps: logEntries(answer.trace ?? [], answer.traceEvents).map(
+      (line) => agentStep(line).text,
+    ),
     asked: transport.mock.calls.map(([url]) => url),
   };
 }
@@ -207,6 +213,17 @@ it("says to sign in, and that the request wasn't sent, when a signed-out custome
   expect(turn.steps).toContain(
     "Did not send a request to /api/account/orders (sign-in needed)",
   );
+  expect(turn.answer.traceEvents).toContainEqual({
+    index: turn.answer.trace?.indexOf(
+      "Not sent · GET /api/account/orders · sign-in needed",
+    ),
+    text: "Not sent · GET /api/account/orders · sign-in needed",
+    event: {
+      kind: "not-sent",
+      reason: "signin",
+      target: "/api/account/orders",
+    },
+  });
   expect(turn.steps.join("\n")).not.toMatch(/^(Read|Sent a request to) /m);
 });
 
@@ -368,12 +385,23 @@ it("keeps a turn's lines with the conversation, as the Inspector listed them and
   expect(run.log!.at(-1)!.text).toBe(
     "POST /api/account/delivery-change · refused by the Company · HTTP 409 insufficient_funds",
   );
-  // A time, the line's words and the Company it was written for: no
+  // A time, the line's words and facts, and the Company it was written for: no
   // token, key, header, body or query.
   for (const line of run.log!) {
-    expect(Object.keys(line).sort()).toEqual(["at", "company", "text"]);
+    expect(Object.keys(line).sort()).toEqual(
+      line.event
+        ? ["at", "company", "event", "text"]
+        : ["at", "company", "text"],
+    );
     expect(line.company).toBe(origin);
   }
+  expect(run.log!.at(-1)?.event).toEqual({
+    kind: "http-error",
+    method: "POST",
+    url: "/api/account/delivery-change",
+    status: 409,
+    code: "insufficient_funds",
+  });
   const kept = JSON.stringify(run.log);
   for (const secret of [
     "access-1",

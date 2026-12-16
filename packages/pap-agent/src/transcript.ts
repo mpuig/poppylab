@@ -260,11 +260,14 @@ function clipped(entry: TranscriptEntry): TranscriptEntry {
     ...(spoken ? { spoken: cut(spoken, 600) } : {}),
     ...(steps?.length
       ? {
-          steps: steps.slice(0, TRANSCRIPT_LIMITS.steps).map((step) => ({
-            ...step,
-            text: cut(step.text, 300),
-            ...(step.args ? { args: cut(step.args, 400) } : {}),
-          })),
+          steps: steps
+            .slice(0, TRANSCRIPT_LIMITS.steps)
+            .map(({ event, ...step }) => ({
+              ...step,
+              text: cut(step.text, 300),
+              ...(event && step.text.length <= 300 ? { event } : {}),
+              ...(step.args ? { args: cut(step.args, 400) } : {}),
+            })),
         }
       : {}),
     ...(data && data.length <= TRANSCRIPT_LIMITS.data ? { data } : {}),

@@ -1,6 +1,7 @@
 import { mcpRequest, mcpResourcePolicy, mcpTools } from "@poppy-lab/pap-client";
 import { companyProfile } from "@poppy-lab/pap-core";
 import { allowedLocalOrigins } from "./deployment";
+import { eventLine } from "./protocol-event";
 import type { Connection } from "./run-types";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import { sessionHeaders } from "./session";
@@ -64,6 +65,7 @@ export async function mcpConnect(
   const tools = await mcpTools({
     readTools: approved as string[],
     trace: (message) => trace.push(message),
+    traceEvent: (message, event) => trace.push(eventLine(message, event)),
     request: async (body, headers) =>
       mcpRequest(
         url,

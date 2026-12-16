@@ -61,6 +61,7 @@ export type FdxRequest = (
   url: string,
   scopes: string[],
   options?: FdxRequestOptions,
+  trace?: string,
 ) => Promise<FdxResponse | FdxDocument | FdxOutcome>;
 
 type Json = Record<string, unknown>;
@@ -306,13 +307,14 @@ type FdxOptions = {
   entry: FdxExtensionEntry;
   request: FdxRequest;
   trace: (line: string) => void;
+  deferRequestTrace?: boolean | undefined;
 };
 
 /**
  * The entry's two URLs, checked, and one GET under either: fixed segments
  * and validated ids only, percent-encoded, never leaving the prefix.
  */
-function fdxClient({ entry, request, trace }: FdxOptions) {
+function fdxClient({ entry, request, trace, deferRequestTrace }: FdxOptions) {
   const base = checkedBase(entry.base_url, "base_url");
   const consents = checkedBase(entry.consent_endpoint, "consent_endpoint");
   if (new URL(base).origin !== new URL(consents).origin)
@@ -332,9 +334,10 @@ function fdxClient({ entry, request, trace }: FdxOptions) {
     )
       throw Error("Unsafe FDX target");
     for (const [k, v] of Object.entries(query)) target.searchParams.set(k, v);
-    trace(
-      `GET ${target.pathname}${target.search} · FDX-shaped · ${scopes.join(" ") || "no data cluster"}${options ? ` · ${options.accept}` : ""}`,
-    );
+    const line = `GET ${target.pathname}${deferRequestTrace ? "" : target.search} · FDX-shaped · ${scopes.join(" ") || "no data cluster"}${options ? ` · ${options.accept}` : ""}`;
+    if (deferRequestTrace)
+      return request(target.toString(), scopes, options, line);
+    trace(line);
     return options
       ? request(target.toString(), scopes, options)
       : request(target.toString(), scopes);
@@ -399,12 +402,14 @@ export function fdxTools({
   entry,
   request,
   trace,
+  deferRequestTrace,
   consentId,
 }: {
   /** From `fdxExtension` in pap-core, already checked against the domain. */
   entry: FdxExtensionEntry;
   request: FdxRequest;
   trace: (line: string) => void;
+  deferRequestTrace?: boolean | undefined;
   /**
    * The consent id the bank returned with the caller's token, when it keeps
    * one. Then `fdx_consent_status` takes no id from the model: it reads that
@@ -412,7 +417,12 @@ export function fdxTools({
    */
   consentId?: () => string | undefined;
 }): Record<string, ApiTool> {
-  const { base, consents, get } = fdxClient({ entry, request, trace });
+  const { base, consents, get } = fdxClient({
+    entry,
+    request,
+    trace,
+    deferRequestTrace,
+  });
 
   const tool = (
     description: string,
