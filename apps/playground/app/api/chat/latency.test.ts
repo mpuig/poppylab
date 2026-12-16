@@ -142,33 +142,44 @@ beforeEach(() => {
 });
 
 describe("a turn with one Company connected", () => {
-  it("overlaps routing and reading but sets up only the selected Company, after both", async () => {
-    await conversation();
-    const route = hold(routing);
-    const read = hold(reading);
-    const turn = say();
-    await Promise.all([read.asked, route.asked]);
-    read.release(requestReading);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    const beforeRoute = [discover, transport, model].map(
-      (mock) => mock.mock.calls.length,
-    );
-    route.release(routingAnswer([bank]));
-    const answer = await turn;
-    expect(beforeRoute).toEqual([0, 0, 0]);
-    expect(answer.text).toBe("The model's answer.");
-    expect(discover.mock.calls.map(([url]) => new URL(url).origin)).toEqual([
-      bank,
-    ]);
-    expect(carried()).toEqual([]);
-    expect(answer.traceEvents).toContainEqual(
-      expect.objectContaining({
-        index: expect.any(Number),
-        text: expect.stringMatching(/^Poppy 1.0 Session/),
+  it.each(["reading", "routing"] as const)(
+    "overlaps reading and routing and sets up only the selected Company when %s answers first",
+    async (first) => {
+      await conversation();
+      const route = hold(routing);
+      const read = hold(reading);
+      const release = {
+        reading: () => read.release(requestReading),
+        routing: () => route.release(routingAnswer([bank])),
+      };
+      const turn = say();
+      await Promise.all([read.asked, route.asked]);
+      release[first]();
+      // Drain continuations from the first answer while the other is held.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const whileHeld = [discover, transport, model].map(
+        (mock) => mock.mock.calls.length,
+      );
+      release[first === "reading" ? "routing" : "reading"]();
+      const answer = await turn;
+      expect(whileHeld).toEqual([0, 0, 0]);
+      expect(answer.text).toBe("The model's answer.");
+      expect(discover.mock.calls.map(([url]) => new URL(url).origin)).toEqual([
+        bank,
+      ]);
+      expect(carried()).toEqual([]);
+      const trace: string[] = answer.trace;
+      const index = trace.findIndex((line) =>
+        line.startsWith("Poppy 1.0 Session signed out"),
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(answer.traceEvents).toContainEqual({
+        index,
+        text: trace[index],
         event: { kind: "session", signedIn: false },
-      }),
-    );
-  });
+      });
+    },
+  );
 
   it("does not contact either Company when the route is an alternate offer", async () => {
     await conversation();
@@ -182,6 +193,7 @@ describe("a turn with one Company connected", () => {
     expect(discover).not.toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
     expect(answer.trace).toEqual([]);
+    expect(answer.traceEvents).toBeUndefined();
   });
 
   it.each([
