@@ -34,6 +34,84 @@ function fixture(t, send) {
     send,
   );
 }
+test("a second stage waits for confirmed usage, not just response headers", async (t) => {
+  const usage = Promise.withResolvers();
+  const parsing = Promise.withResolvers();
+  let calls = 0;
+  const run = fixture(t, async () => {
+    if (++calls === 1)
+      return {
+        ok: true,
+        clone: () => ({
+          json: () => {
+            parsing.resolve();
+            return usage.promise;
+          },
+        }),
+      };
+    assert.equal(run.summary().settled, 1);
+    return globalThis.Response.json(response);
+  });
+  const first = run.boundary(url, init, meta);
+  await parsing.promise;
+  const second = run.boundary(url, init, meta);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  assert.equal(run.summary().attempts, 1);
+  usage.resolve(response);
+  await Promise.all([first, second]);
+  assert.equal(calls, 2);
+  assert.equal(run.summary().settled, 2);
+  assert.equal(run.summary().heldPicoUsd, 0);
+});
+
+test("an expired reader with an uncooperative transport blocks the fallback and keeps the hold", async (t) => {
+  const started = Promise.withResolvers();
+  const late = Promise.withResolvers();
+  const controller = new globalThis.AbortController();
+  let calls = 0;
+  const run = fixture(t, async () => {
+    calls++;
+    started.resolve();
+    return late.promise;
+  });
+  const first = run.boundary(url, { ...init, signal: controller.signal }, meta);
+  await started.promise;
+  const fallback = run.boundary(url, init, meta);
+  controller.abort();
+  await Promise.all([
+    assert.rejects(first, /unconfirmed provider outcome/),
+    assert.rejects(fallback, /halted/),
+  ]);
+  const held = run.summary();
+  assert.equal(held.stopped, "unconfirmed provider outcome");
+  assert.equal(held.attempts, 1);
+  assert.ok(held.heldPicoUsd > 0);
+  late.resolve(globalThis.Response.json(response));
+  await assert.rejects(run.boundary(url, init, meta), /halted/);
+  assert.deepEqual(run.summary(), held);
+  assert.equal(calls, 1);
+});
+
+test("a queued request whose own deadline expired never reserves or sends", async (t) => {
+  const gate = Promise.withResolvers();
+  const controller = new globalThis.AbortController();
+  let calls = 0;
+  const run = fixture(t, async () => {
+    calls++;
+    return gate.promise;
+  });
+  const first = run.boundary(url, init, meta);
+  const next = run.boundary(url, { ...init, signal: controller.signal }, meta);
+  controller.abort();
+  gate.resolve(globalThis.Response.json(response));
+  await first;
+  await assert.rejects(next, { name: "AbortError" });
+  assert.equal(calls, 1);
+  assert.equal(run.summary().attempts, 1);
+  assert.equal(run.summary().heldPicoUsd, 0);
+});
+
 test("the exact body crosses once after a full-window hold, not the labels", async (t) => {
   const run = fixture(t, async (wire) => {
     assert.equal(wire, init.body);
@@ -47,6 +125,7 @@ test("the exact body crosses once after a full-window hold, not the labels", asy
 for (const change of [
   { max_output_tokens: 1800 },
   { store: true },
+  { service_tier: "priority" },
   { model: "alias" },
   { tools: [{ type: "web_search" }] },
 ])

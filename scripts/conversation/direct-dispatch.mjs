@@ -15,7 +15,26 @@ export function directDispatch(
     throw Error("Missing snapshot, prices or transport");
   const budget = createBudget({ directory, model, prices, contextWindow });
   let halted = false;
-  async function boundary(input, init, meta) {
+  let tail = Promise.resolve();
+  // Serialize admission as well as transport. The previous response may
+  // still be parsing usage when the host moves to its next model stage.
+  function boundary(input, init, meta) {
+    const previous = tail;
+    const deadline = globalThis.AbortSignal.timeout(30_000);
+    const signal = init?.signal
+      ? globalThis.AbortSignal.any([init.signal, deadline])
+      : deadline;
+    const request = { ...init, signal };
+    const turn = { ...meta };
+    const work = previous.then(() => dispatch(input, request, turn));
+    tail = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    return work;
+  }
+
+  async function dispatch(input, init, meta) {
     if (halted) throw Error("Campaign halted");
     try {
       if (
@@ -38,17 +57,33 @@ export function directDispatch(
         body.previous_response_id ||
         body.conversation ||
         body.prompt ||
-        body.service_tier ||
+        (body.service_tier !== undefined && body.service_tier !== "default") ||
         body.tools?.some((tool) => tool.type !== "function")
       )
         throw Error("Unapproved request");
       init.signal?.throwIfAborted();
       const ticket = budget.reserve(meta, Buffer.byteLength(wire));
       // Never pass metadata, SDK headers, credentials or eval labels to transport.
-      const response = await sendOnce(wire, init.signal);
-      if (!response.ok || response.redirected)
-        throw Error("Unconfirmed provider response");
-      const result = await response.clone().json();
+      const { signal } = init;
+      let abort;
+      const cancelled = new Promise((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+      });
+      // Never settle inside the losing branch: even a transport that ignores
+      // abort and returns late cannot reopen the campaign.
+      const receive = async () => {
+        signal.throwIfAborted();
+        const response = await sendOnce(wire, signal);
+        if (!response.ok || response.redirected)
+          throw Error("Unconfirmed provider response");
+        return { response, result: await response.clone().json() };
+      };
+      const { response, result } = await Promise.race([
+        receive(),
+        cancelled,
+      ]).finally(() => signal.removeEventListener("abort", abort));
+      signal.throwIfAborted();
       if (
         result.model !== model ||
         result.status !== "completed" ||
@@ -61,6 +96,7 @@ export function directDispatch(
       return response;
     } catch (error) {
       halted = true;
+      budget.unconfirmed();
       throw error;
     }
   }

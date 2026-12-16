@@ -253,5 +253,11 @@ export function createBudget({ directory, model, prices, contextWindow }) {
     };
   }
 
-  return { reserve, settle, summary };
+  // Cancellation is not proof of non-dispatch. Persist the stop without
+  // releasing the worst-case hold or accepting a late settlement.
+  function unconfirmed() {
+    if (!stopped && pending) stop("unconfirmed provider outcome");
+  }
+
+  return { reserve, settle, summary, unconfirmed };
 }
