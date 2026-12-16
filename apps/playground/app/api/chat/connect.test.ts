@@ -128,7 +128,7 @@ const api = (origin: string) => ({
 });
 /**
  * What each publishes in its discovery, in its own words, and what Iris
- * says it can help with there, in Iris's: kinds of task from those words.
+ * lists there, in Iris's: kinds of task from those words.
  */
 const publishes: Record<string, string> = {
   [shop]: "Products, delivery slots, your basket and orders",
@@ -137,7 +137,7 @@ const publishes: Record<string, string> = {
   [air]: "Flights, trips, seats and baggage",
   [power]: "Bills, usage, meter readings and outages",
 };
-const helps: Record<string, string> = {
+const listedTopics: Record<string, string> = {
   "Lantern Noodle Bar": "the menu, orders and deliveries",
   "Juniper Market": "orders, deliveries and your basket",
   "Harborline Bank": "balances, transactions and transfers",
@@ -332,7 +332,7 @@ describe("connect, as the reading finds it in the User's words", () => {
       about: ["Lantern"],
     });
     expect(turn.status).toBe(200);
-    const text = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`;
+    const text = `I've connected Lantern Noodle Bar. Listed for Lantern Noodle Bar: ${listedTopics["Lantern Noodle Bar"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`;
     expect(turn.answer).toMatchObject({
       text,
       mode: "own",
@@ -424,7 +424,7 @@ describe("connect, as the reading finds it in the User's words", () => {
       besides: "placeholder rest",
     });
     expect(turn.status).toBe(200);
-    const before = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}.`;
+    const before = `I've connected Lantern Noodle Bar. Listed for Lantern Noodle Bar: ${listedTopics["Lantern Noodle Bar"]}.`;
     expect(turn.answer).toMatchObject({
       before,
       from: lantern,
@@ -494,7 +494,7 @@ describe("connect, as the reading finds it in the User's words", () => {
       { about: ["Lantern", "Harborline", "Northwind", "Fernwick"] },
     );
     expect(turn.answer.text).toBe(
-      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `At ${name}, I can help you with ${helps[name]}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
+      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `Listed for ${name}: ${listedTopics[name]}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
     );
     expect(run.connections.map((c) => c.url)).toEqual([
       shop,
@@ -1410,7 +1410,7 @@ describe("making room for one more Company, at six", () => {
     picks("remove", "yes");
     const done = await say("yes", modelled);
     expect(done.answer).toMatchObject({
-      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. I can help you there with ${helps["Juniper Market"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
+      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. Listed for Juniper Market: ${listedTopics["Juniper Market"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
       mode: "own",
     });
     expect(run.connections.map((c) => c.url)).toEqual([
@@ -1912,7 +1912,7 @@ describe("which Company a message is for", () => {
       // that waited is asked there.
       const swapped = await press(turn.answer.choices[0]);
       expect(swapped.answer.before).toBe(
-        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. I can help you there with flights, trips and baggage.",
+        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. Listed for Northwind Air: flights, trips and baggage.",
       );
       expect(swapped.answer.from).toEqual(northwind);
       expect(run.connections.map((c) => c.url)).toEqual([
@@ -2105,7 +2105,7 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     expect(turn.answer).toMatchObject({ mode: "own" });
     expect(turn.answer).not.toHaveProperty("choices");
     expect(turn.answer.text).toBe(
-      `He conectado Fernwick Power & Light y Harborline Bank. En Fernwick Power & Light puedo ayudarte con las facturas, el consumo y los cortes de suministro. En Harborline Bank puedo ayudarte con los saldos, los movimientos y las transferencias. Ya puedes preguntarles algo. Si alguna petición necesita tu cuenta en alguna de ellas, te ofreceré iniciar sesión.`,
+      `He conectado Fernwick Power & Light y Harborline Bank. Funciones indicadas para Fernwick Power & Light: las facturas, el consumo y los cortes de suministro. Funciones indicadas para Harborline Bank: los saldos, los movimientos y las transferencias. Ya puedes preguntarles algo. Si alguna petición necesita tu cuenta en alguna de ellas, te ofreceré iniciar sesión.`,
     );
     expect(run.connections.map((c) => c.url)).toEqual([shop, power, bank]);
     // Nothing went to any model: the command ended the turn.

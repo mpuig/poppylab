@@ -179,13 +179,16 @@ let summary = plainSummary;
 let revision = "r1";
 /** The ID Lantern gives its terms: another one is another operation. */
 let operation = "op_1";
-/** Lantern's terms for one more matcha ice cream. */
+/** Lantern's terms for one more matcha ice cream and a later delivery slot. */
 const terms = () => ({
   operation_id: operation,
   revision,
   summary,
   terms: {
     order_id: "ord_1",
+    order_version: 1,
+    from_slot: "fri-1830",
+    to_slot: "sun-1300",
     before_total_cents: 4900,
     new_total_cents: 5500,
     currency: "USD",
@@ -1698,6 +1701,8 @@ describe("a proposal the User's words no longer match", () => {
     changed: Date.now() - 1000,
     expires_at: new Date(Date.now() + 600000).toISOString(),
     terms: {
+      source_account_id: "acct_checking",
+      destination_account_id: "acct_savings",
       amount_cents: 50000,
       source_name: "Checking",
       destination_name: "Savings",

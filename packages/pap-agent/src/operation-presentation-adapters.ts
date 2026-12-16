@@ -5,6 +5,8 @@ const hasOnly = (terms: Record<string, unknown>, keys: string) => {
 };
 const text = (x: unknown) => typeof x === "string" && !!x.trim();
 const number = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+const nonnegativeInteger = (x: unknown) =>
+  typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 const profile = (x: unknown) =>
   !!x &&
   typeof x === "object" &&
@@ -173,12 +175,60 @@ export function conversationalOperation(t: Record<string, unknown>) {
   }
   if (Object.hasOwn(t, "kind")) return undefined;
   if (
+    text(t.order_id) &&
+    monetary &&
+    nonnegativeInteger(t.refund_cents) &&
+    text(t.method) &&
+    t.lines &&
+    typeof t.lines === "object" &&
+    !Array.isArray(t.lines) &&
+    Object.values(t.lines).length > 0 &&
+    Object.values(t.lines).every(
+      (quantity) =>
+        typeof quantity === "number" &&
+        Number.isSafeInteger(quantity) &&
+        quantity > 0,
+    ) &&
+    hasOnly(t, "order_id lines refund_cents currency method")
+  )
+    return "refund";
+  if (
+    text(t.flight_id) &&
+    text(t.flight_number) &&
+    text(t.route) &&
+    text(t.departure) &&
+    text(t.arrival) &&
+    text(t.fare) &&
+    text(t.fare_code) &&
+    text(t.cabin) &&
+    (t.seat === null || text(t.seat)) &&
+    nonnegativeInteger(t.inventory_version) &&
+    nonnegativeInteger(t.checked_bags) &&
+    monetary &&
+    nonnegativeInteger(t.total_cents) &&
+    text(t.cancellation) &&
+    text(t.payment) &&
+    hasOnly(
+      t,
+      "flight_id flight_number route departure arrival fare fare_code cabin seat checked_bags total_cents currency inventory_version cancellation payment",
+    )
+  )
+    return "newBooking";
+  const flightChange =
+    text(t.old_flight_id) &&
+    text(t.new_flight_id) &&
+    nonnegativeInteger(t.old_inventory_version) &&
+    nonnegativeInteger(t.new_inventory_version);
+  if (
     text(t.booking_reference) &&
     (number(t.booking_version) || number(t.preference_version)) &&
     hasOnly(
       t,
-      "booking_reference booking_version preference_version passenger_id flight_id inventory_version from_seat to_seat fee_cents currency reversibility payment current_checked_bags additional_pieces new_checked_bags amount_due_cents refund_terms from to fare paid_cents fare_paid_cents baggage_paid_cents upgrade_paid_cents cancellation_fee_cents fare_refund_cents baggage_refund_cents upgrade_refund_cents refund_cents refund_method baggage_refund_terms offer_id from_cabin to_cabin old_flight_id new_flight_id old_inventory_version new_inventory_version change_fee_cents fare_difference_cents",
+      "booking_reference booking_version preference_version passenger_id flight_id inventory_version from_seat to_seat fee_cents currency reversibility payment current_checked_bags additional_pieces new_checked_bags amount_due_cents refund_terms from to fare paid_cents fare_paid_cents baggage_paid_cents upgrade_paid_cents cancellation_fee_cents fare_refund_cents baggage_refund_cents upgrade_refund_cents refund_cents refund_method baggage_refund_terms offer_id from_cabin to_cabin old_flight_id new_flight_id old_inventory_version new_inventory_version change_fee_cents fare_difference_cents" +
+        (flightChange ? " seat upgrade" : ""),
     ) &&
+    (!Object.hasOwn(t, "seat") || text(t.seat)) &&
+    (!Object.hasOwn(t, "upgrade") || text(t.upgrade)) &&
     [t.from, t.to].every(
       (side) =>
         side === undefined ||
@@ -218,6 +268,7 @@ export function conversationalOperation(t: Record<string, unknown>) {
     (text(t.card_id) &&
       text(t.card_last4) &&
       number(t.card_version) &&
+      (!Object.hasOwn(t, "notice") || text(t.notice)) &&
       hasOnly(
         t,
         "card_id card_last4 card_label from_status to_status card_version notice",

@@ -518,7 +518,23 @@ it("quotes the summary as the Company's and warns when its amount is not in the 
       op: {
         ...op,
         summary: "Order for $9.99.",
-        terms: { total_cents: 1450, currency: "USD" },
+        terms: {
+          kind: "checkout",
+          items: [
+            {
+              name: "Sampler",
+              quantity: 1,
+              unit: "box",
+              line_total_cents: 950,
+            },
+          ],
+          subtotal_cents: 950,
+          delivery_fee_cents: 500,
+          tax_cents: 0,
+          total_cents: 1450,
+          currency: "USD",
+          version: 1,
+        },
       },
       company: "Juniper Market",
       busy: false,
@@ -610,9 +626,17 @@ it("presents a bank's transfer: the amount moved, and each balance before and af
   expect(html).not.toContain("demo-transfer-1");
 });
 it("labels a fee by its field, not as a change fee", () => {
-  // Harborline's payment and Northwind's seat change both carry a zero fee.
+  // Harborline's payment carries a zero fee.
   const html = readableCard(
-    { amount_cents: 12500, fee_cents: 0, currency: "USD" },
+    {
+      source_account_id: "acct_checking",
+      source_name: "Operating checking",
+      recipient_id: "rcp_landlord",
+      recipient_name: "Maple Court Rentals",
+      amount_cents: 12500,
+      fee_cents: 0,
+      currency: "USD",
+    },
     "Harborline Bank",
   );
   expect(html).toContain("<dt>Fee</dt><dd>$0.00</dd>");

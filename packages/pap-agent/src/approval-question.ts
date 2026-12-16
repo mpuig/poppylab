@@ -203,7 +203,6 @@ type Subject =
 /** What the order or booking is, when the terms say. */
 function subjectOf(op: ReviewOperation): Subject | undefined {
   const adapter = conversationalOperation(op.terms ?? {});
-  if (adapter === "refund") return "order";
   switch (adapter) {
     case "deliveryDay":
     case "delivery":
@@ -413,7 +412,8 @@ function proposed(
   voice = false,
 ) {
   const t = op.terms ?? {};
-  if (!conversationalOperation(t))
+  const adapter = conversationalOperation(t);
+  if (!adapter)
     return {
       en: `${company} sent a proposal. Review its exact terms on the proposal before deciding`,
       es: `${company} ha enviado una propuesta. Revisa sus condiciones exactas en la propuesta antes de decidir`,
@@ -455,6 +455,26 @@ function proposed(
       fr: `${company} veut payer ${say(amount!)} à ${recipient}`,
     }[language];
   }
+  if (adapter === "refund") {
+    const refund = cents(t.refund_cents);
+    const spokenRefund =
+      voice && currency && refund !== undefined && refund >= 0
+        ? say(refund)
+        : undefined;
+    return {
+      en: `${company} wants to issue a refund${spokenRefund ? ` of ${spokenRefund}` : ""} for your order`,
+      es: `${company} quiere hacer un reembolso${spokenRefund ? ` de ${spokenRefund}` : ""} por tu pedido`,
+      ca: `${company} vol fer un reemborsament${spokenRefund ? ` de ${spokenRefund}` : ""} per la teva comanda`,
+      fr: `${company} veut effectuer un remboursement${spokenRefund ? ` de ${spokenRefund}` : ""} pour votre commande`,
+    }[language];
+  }
+  if (adapter === "newBooking")
+    return {
+      en: `${company} wants to book flight ${t.flight_number}`,
+      es: `${company} quiere reservar el vuelo ${t.flight_number}`,
+      ca: `${company} vol reservar el vol ${t.flight_number}`,
+      fr: `${company} veut réserver le vol ${t.flight_number}`,
+    }[language];
   const subject = subjectOf(op);
   const rows = changed(op);
   const when = starting(language, op, now);
@@ -701,7 +721,8 @@ function expiry(op: ReviewOperation, now: number, language: Language) {
 function spokenOwed(op: ReviewOperation, language: Language) {
   const t = op.terms ?? {};
   const currency = currencyOf(t);
-  if (!currency || !conversationalOperation(t)) return "";
+  const adapter = conversationalOperation(t);
+  if (!currency || !adapter || adapter === "refund") return "";
   const noun = proposalNoun(op);
   if (noun !== "change") return "";
   const total = cents(t.new_total_cents);

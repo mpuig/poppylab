@@ -237,6 +237,23 @@ import {
 // The Companies' terms, as their own code writes them.
 const usd = { currency: "USD" };
 const northwind = {
+  booking: {
+    flight_id: "flt_na118_20270518",
+    flight_number: "NA 118",
+    route: "Boston (BOS) -> New York (JFK)",
+    departure: "2027-05-18T08:20:00-04:00",
+    arrival: "2027-05-18T09:30:00-04:00",
+    fare: "Flex",
+    fare_code: "FLEX",
+    cabin: "Economy",
+    seat: null,
+    checked_bags: 1,
+    total_cents: 31200,
+    ...usd,
+    inventory_version: 1,
+    cancellation: "Fictional fare terms",
+    payment: "Simulated charge; fictional booking only",
+  },
   upgrade: {
     booking_reference: "NW7K2P",
     booking_version: 1,
@@ -303,6 +320,7 @@ const northwind = {
     amount_due_cents,
     refund_cents,
     ...usd,
+    seat: "The current seat does not carry over; standard seat 9C is assigned on NA 120.",
     payment: "Simulated card on file — no real charge or refund",
   }),
   cancel: {
@@ -423,6 +441,70 @@ it("leads with what the customer pays or moves, labelled by its field", () => {
   expect(headline(lantern.order)).toBe("Total $43.00");
   expect(headline(lantern.refund)).toBe("Refund $8.00");
   expect(headline(juniperCheckout)).toBe("Total $14.00");
+});
+
+it("presents Northwind's new booking as a flight to book with a total", () => {
+  const op = pending(northwind.booking);
+  const question = approvalQuestion(
+    [{ op, company: "Northwind Air" }],
+    [],
+    Date.now(),
+  )!;
+  expect(question.text).toContain("Northwind Air wants to book flight NA 118");
+  expect(question.text).toContain("Total: $312.00.");
+  expect(question.spoken).toContain("book flight NA 118, for 312 dollars");
+  expect(amountToApprove(op)?.label).toBe("$312.00");
+  expect(termRows(op).rows).toContainEqual({
+    key: "flight_number",
+    label: "Flight number",
+    value: "NA 118",
+  });
+});
+
+it("preserves Northwind's optional upgrade notice on a flight change", () => {
+  const upgrade =
+    "The upgrade offer for NA 118 does not carry over and is withdrawn.";
+  const op = pending({ ...northwind.flightChange(11300, 0), upgrade });
+  expect(amountToApprove(op)?.label).toBe("$113.00");
+  expect(termRows(op).rows).toContainEqual({
+    key: "upgrade",
+    label: "Upgrade",
+    value: upgrade,
+  });
+});
+
+it("reads the refund amount for Lantern's whole order as well as a single dish", () => {
+  const terms = {
+    order_id: "ord_LNB0907",
+    lines: { gyoza: 1, ramen: 2 },
+    refund_cents: 4300,
+    ...usd,
+    method: lantern.refund.method,
+  };
+  const op = pending(terms);
+  expect(operationTitle(op)).toBe("Review refund");
+  expect(amountToApprove(op)?.label).toBe("$43.00");
+  const question = approvalQuestion(
+    [{ op, company: "Lantern Noodle Bar" }],
+    [],
+    Date.now(),
+  )!;
+  expect(question.text).toContain("Refund: $43.00.");
+  expect(question.spoken).toContain("a refund of 43 dollars for your order");
+  const unfamiliar = pending({ ...terms, lines: { gyoza: { quantity: 1 } } });
+  const genericQuestion = approvalQuestion(
+    [{ op: unfamiliar, company: "Lantern Noodle Bar" }],
+    [],
+    Date.now(),
+  )!;
+  expect(genericQuestion.text).toContain("Review its exact terms");
+  expect(genericQuestion.text).not.toContain("$43.00");
+  expect(amountToApprove(unfamiliar)).toBeNull();
+  expect(termRows(unfamiliar).rows).toContainEqual({
+    key: "lines",
+    label: "lines",
+    value: '{"gyoza":{"quantity":1}}',
+  });
 });
 
 it("names an order's new total on the card only when it is more than before", () => {
@@ -563,6 +645,7 @@ it("reads an airline's terms as rows without knowing the airline", () => {
     "Fare difference: $38.00",
     "Amount due: $113.00",
     "Refund: $0.00",
+    `Seat: ${northwind.flightChange(11300, 0).seat}`,
     "Payment: Simulated card on file — no real charge or refund",
   ]);
 });
@@ -635,13 +718,20 @@ it("omits known bookkeeping in adapted rows but keeps unknown identifiers", () =
     pending({
       card_id: "card_1",
       card_last4: "1842",
+      card_label: "Debit card",
       from_status: "active",
       to_status: "frozen",
       card_version: 3,
+      notice: harborline.transfer.notice,
     }),
   );
+  expect(card.changes).toEqual([
+    { label: "Status", before: "active", after: "frozen" },
+  ]);
   expect(card.rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
     "Card last 4: 1842",
+    "Card label: Debit card",
+    `Notice: ${harborline.transfer.notice}`,
   ]);
   // A code is no way of saying which flight to a person, even when the
   // terms have nothing else: the summary and the exact terms say it.
@@ -884,6 +974,10 @@ it("does not choose a custom layout from a kind, slot or ID collision", () => {
     { kind: "basket", quantity: 20, sensor_id: "CO₂-7" },
     { order_id: "编号-2", from_slot: "A01", to_slot: "C04" },
     { booking_id: "図書-7", refund_cents: 3500, currency: "JPY" },
+    { ...northwind.booking, seat_conditions: { refundable: false } },
+    { ...northwind.booking, total_cents: -31200 },
+    { ...northwind.flightChange(11300, 0), upgrade: { fee_cents: 2100 } },
+    { ...northwind.seat, upgrade: "Not a flight change" },
     {
       ...juniperCheckout,
       items: [{ ...juniperCheckout.items[0], allergy: "arachides" }],
