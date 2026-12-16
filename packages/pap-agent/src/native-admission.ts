@@ -1,3 +1,4 @@
+import { hasNeed } from "./account-needs";
 import type { ProposalRef } from "./approval-question";
 import type { ChatInput } from "./chat-engine";
 import type { ChatRequest } from "./chat-body";
@@ -5,6 +6,7 @@ import {
   supportsNativeRead,
   supportsTaskNavigation,
 } from "./chat-model-policy";
+import { connectionAt, MAX_CONNECTIONS } from "./connections";
 import {
   currentSelection,
   currentDraft,
@@ -16,7 +18,11 @@ import {
   type NativePreparation,
   type Preparation,
 } from "./native-workspace";
+import type { Run } from "./run-types";
 import type { Held } from "./runs";
+import { scopeLossSignal } from "./scope-loss";
+
+type ServiceReadChoice = Readonly<{ selection: NativeSelection; aside: Aside }>;
 
 /** A turn-local ceiling, never a serialized grant. Only the last two variants
  * can carry a single-use outbound proposal capability. No variant can approve. */
@@ -26,6 +32,11 @@ export type NativePlan = Readonly<
   } & (
     | { kind: "local"; navigation?: "optional" | "restricted" }
     | { kind: "discovery"; window: undefined }
+    | {
+        kind: "serviceRead";
+        window: undefined;
+        choices: ReadonlyMap<string, ServiceReadChoice>;
+      }
     | { kind: "aside"; target: NativeSelection; aside: Aside }
     | { kind: "read"; target: string | NativeSelection }
     | { kind: "review"; target: NativeSelection; review: ProposalRef }
@@ -41,6 +52,8 @@ export type NativePlan = Readonly<
 
 export type NativeInput = ChatInput & {
   nativeDiscovery?: true;
+  /** Host authorizes at most one of these per-message lookups, in no order. */
+  nativeServiceRead?: readonly AsideTicket[];
   /** Legacy restricted control: bounded option excerpts, never ordinary dialogue. */
   nativeTaskNavigation?: true;
   nativeRead?: true | NativeSelection;
@@ -49,6 +62,80 @@ export type NativeInput = ChatInput & {
   nativeAside?: AsideTicket;
   nativeWindow?: "extended";
 };
+
+function supportsUntargeted(request: ChatRequest, held: Held) {
+  const { run, lockId } = held;
+  return (
+    !("company" in request.body) &&
+    !!request.written.trim() &&
+    run.busy &&
+    !!lockId &&
+    run.lockId === lockId &&
+    Number.isFinite(run.busyUntil) &&
+    (run.busyUntil ?? 0) > Date.now() &&
+    run.connections.length > 0 &&
+    supportsTaskNavigation(request, run)
+  );
+}
+
+export function currentServiceReadChoice(
+  { selection, aside }: ServiceReadChoice,
+  held: { id: string; run: Run },
+  message: string,
+) {
+  const { run } = held;
+  const { company } = selection;
+  if (!URL.canParse(company) || new URL(company).origin !== company)
+    return false;
+  const connection = connectionAt(run, company);
+  return (
+    aside.review === null &&
+    aside.message === message &&
+    aside.current() &&
+    !scopeLossSignal(run).aborted &&
+    currentSelection(selection, held) &&
+    !!connection &&
+    !!connection.scopes?.trim() &&
+    Number.isSafeInteger(connection.consentVersion) &&
+    (connection.consentVersion ?? 0) > 0 &&
+    !hasNeed(connection)
+  );
+}
+
+function takeServiceReadChoices(input: NativeInput) {
+  let tickets: unknown[];
+  try {
+    const submitted = input.nativeServiceRead;
+    if (!Array.isArray(submitted)) return;
+    const length = Object.getOwnPropertyDescriptor(submitted, "length")?.value;
+    if (!Number.isInteger(length) || length < 2 || length > MAX_CONNECTIONS)
+      return;
+    // Neither invoke accessors nor allow inherited values to fill sparse slots.
+    tickets = Array.from(
+      { length },
+      (_, index) => Object.getOwnPropertyDescriptor(submitted, index)?.value,
+    );
+  } catch {
+    return;
+  }
+  const choices = new Map<string, ServiceReadChoice>();
+  for (const value of tickets) {
+    if (typeof value !== "object" || value === null) continue;
+    const ticket = value as AsideTicket;
+    const aside = takeAside(ticket);
+    if (aside)
+      choices.set(
+        ticket.selection.company,
+        Object.freeze({ selection: ticket.selection, aside }),
+      );
+  }
+  // Consume every supplied ticket before deciding whether the whole set works.
+  // Canonical order discards any ordering supplied by the host.
+  if (choices.size === tickets.length)
+    return new Map(
+      [...choices.keys()].sort().map((key) => [key, choices.get(key)!]),
+    );
+}
 
 /** Snapshot internal inputs before reading the body. Native never falls through
  * to Current, including when a legacy control is present but invalid. */
@@ -60,29 +147,29 @@ export function captureNative(input: NativeInput) {
     "nativeAside",
     "nativeWindow",
   ].some((key) => key in input);
-  if ("nativeDiscovery" in input) {
-    const discovery =
-      !restricted &&
-      !("nativeTaskNavigation" in input) &&
-      input.nativeDiscovery === true;
-    return (
-      request: ChatRequest,
-      held: Held | undefined,
-    ): NativePlan | null => {
-      if (!discovery || !held) return null;
-      const { run, lockId } = held;
-      return !("company" in request.body) &&
-        request.written.trim() &&
-        run.busy &&
-        lockId &&
-        run.lockId === lockId &&
-        Number.isFinite(run.busyUntil) &&
-        (run.busyUntil ?? 0) > Date.now() &&
-        run.connections.length > 0 &&
-        supportsTaskNavigation(request, run)
-        ? Object.freeze({ kind: "discovery", window: undefined })
+  if ("nativeDiscovery" in input || "nativeServiceRead" in input) {
+    if (restricted || "nativeTaskNavigation" in input) return () => null;
+    if ("nativeDiscovery" in input) {
+      const discovery =
+        !("nativeServiceRead" in input) && input.nativeDiscovery === true;
+      return (
+        request: ChatRequest,
+        held: Held | undefined,
+      ): NativePlan | null =>
+        discovery && held && supportsUntargeted(request, held)
+          ? Object.freeze({ kind: "discovery", window: undefined })
+          : null;
+    }
+    const choices = takeServiceReadChoices(input);
+    return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
+      choices &&
+      held &&
+      supportsUntargeted(request, held) &&
+      [...choices.values()].every((choice) =>
+        currentServiceReadChoice(choice, held, request.written),
+      )
+        ? Object.freeze({ kind: "serviceRead", window: undefined, choices })
         : null;
-    };
   }
   const {
     nativePrepare: ticket,
