@@ -220,6 +220,34 @@ it.each(["matching", "different", "unresolved"])(
   },
 );
 
+it("keeps the whole recovery batch when the account changes during a sibling read", async () => {
+  const f = fixture(),
+    store: Attempt[] = [];
+  f.state.loseAck = true;
+  const c = client(f.connect(), journal(store));
+  const batch = await c.pull();
+  await Promise.all(batch.items.map((item) => item.choose(0)));
+  expect(store).toHaveLength(2);
+  const host = f.connect(),
+    read = host.read;
+  const next = client(host, journal(store));
+  host.read = async (ref, signal) => {
+    if (ref.id === "second") {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      next.session.resetSession();
+    }
+    return read(ref, signal);
+  };
+  expect(await next.source.recover()).toEqual([]);
+  expect(store).toHaveLength(2);
+  expect(
+    (await client(f.connect(), journal(store)).source.recover()).map(
+      (r) => r.evidence,
+    ),
+  ).toEqual(["matching", "matching"]);
+  expect(store).toHaveLength(0);
+});
+
 it.each(["cursor", "snapshot", "duplicate", "oversized"])(
   "rejects a partial index on %s",
   async (kind) => {

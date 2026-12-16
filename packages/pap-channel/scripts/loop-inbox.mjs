@@ -1,6 +1,9 @@
 /** Optional offline compatibility probe. Run from a trusted Loop checkout as
  * documented in docs/service-participants.md. Never loads a project or CLI. */
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { openJournal } from "./reply-journal.mjs";
+import { serviceInbox } from "../src/service-inbox.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +38,7 @@ const { projectQuestionView } = await load("./src/runtime/question-view.ts");
 const projectId = "fixture";
 const owner = "alice";
 const grants = new Set([owner, "bob"]);
+let grantVersion = 1;
 const permissions = {
   project: (project, user) => project === projectId && grants.has(user),
   room: () => false,
@@ -43,7 +47,12 @@ const binding = defineDoc({
   kind: "fixture.personal-origin",
   scope: "session",
   version: 1,
-  initial: () => ({ conversationId: "" }),
+  initial: () => ({
+    conversationId: "",
+    revision: 1,
+    expiresAt: Date.now() + 600000,
+    receipt: null,
+  }),
   checkpointWhen: () => true,
 });
 const personal = (ownerUserId) => ({ kind: "personal", ownerUserId });
@@ -107,7 +116,7 @@ async function open(path, first) {
 }
 
 const stale = new Error("Stale delivery");
-function inbox(host, user, id, task, beforeCommit = () => {}) {
+function inbox(host, user, id, task, beforeCommit) {
   const authorization = auth(user);
   const view = (snapshot) =>
     projectQuestionView({ ...authorization, snapshot }).find(
@@ -122,7 +131,8 @@ function inbox(host, user, id, task, beforeCommit = () => {}) {
       if (item && task !== snapshot.byId[id].taskId) return;
       return item;
     },
-    async answer(expected, choice, signal) {
+    async answer(expected, choice, signal, reply) {
+      const replay = Error("Already accepted");
       await beforeCommit();
       // Validate inside the same mutation as Loop's status check and signal.
       // A read followed by the normal answer HTTP route would not suffice.
@@ -132,6 +142,28 @@ function inbox(host, user, id, task, beforeCommit = () => {}) {
             signal.throwIfAborted();
             const doc = await tx.doc(PendingQuestionsDoc);
             const item = view(doc);
+            const meta = await tx.doc(binding);
+            if (
+              !item ||
+              !grants.has(user) ||
+              meta.task !== doc.byId[id].taskId ||
+              String(meta.revision) !== reply.revision ||
+              meta.expiresAt <= Date.now()
+            )
+              throw stale;
+            const receipt = JSON.stringify([
+              user,
+              id,
+              reply.revision,
+              reply.option,
+              reply.attempt,
+            ]);
+            if (
+              meta.receipt === receipt &&
+              item.status === "answered" &&
+              item.answer === choice
+            )
+              throw replay;
             if (
               !item ||
               doc.byId[id].taskId !== task ||
@@ -148,6 +180,7 @@ function inbox(host, user, id, task, beforeCommit = () => {}) {
             )
               throw stale;
             const result = await apply(tx);
+            meta.receipt = receipt;
             signal.throwIfAborted();
             return result;
           }, context),
@@ -164,9 +197,66 @@ function inbox(host, user, id, task, beforeCommit = () => {}) {
         if (loseAck) throw Error("Simulated lost acknowledgement after commit");
         return "accepted";
       } catch (error) {
+        if (error === replay) return "accepted";
         if (error === stale) return "stale";
         throw error;
       }
+    },
+  };
+}
+
+// Fixture-only sidecar. Every controlled task edit advances the revision in
+// the same transaction. This is not a guarantee of Loop's HTTP route.
+function service(host, user, beforeCommit = () => {}) {
+  const incarnation = grantVersion;
+  const metadata = () => host.snapshot(binding, ctx);
+  return {
+    binding: "loop:fixture",
+    generation: `${user}:fixture-${incarnation}`,
+    current: () => incarnation === grantVersion && grants.has(user),
+    async list(_, signal) {
+      const revision = String((await metadata()).revision);
+      const snapshot = await host.snapshot(PendingQuestionsDoc, ctx);
+      signal.throwIfAborted();
+      const items = projectQuestionView({ ...auth(user), snapshot });
+      return {
+        snapshot: revision,
+        refs: items
+          .filter((item) => item.status === "pending")
+          .map((item) => ({ id: item.questionId, revision })),
+      };
+    },
+    async read(ref, signal) {
+      const meta = await metadata();
+      if (String(meta.revision) !== ref.revision) return;
+      const item = await inbox(
+        host,
+        user,
+        ref.id,
+        meta.task,
+        beforeCommit,
+      ).read(signal);
+      if (!item || (await metadata()).revision !== meta.revision) return;
+      return {
+        kind: "clarification",
+        revision: ref.revision,
+        expiresAt: meta.expiresAt,
+        optionIds: item.options.map((_, i) => `choice-${i}`),
+        view: item,
+      };
+    },
+    async commit(reply, signal) {
+      const item = await this.read(reply, signal);
+      if (!item) return "stale";
+      const choice = item.view.options[item.optionIds.indexOf(reply.option)];
+      if (!choice) return "stale";
+      return inbox(
+        host,
+        user,
+        reply.id,
+        (await metadata()).task,
+        beforeCommit,
+      ).answer(item.view, choice, signal, reply);
     },
   };
 }
@@ -187,6 +277,11 @@ async function parked(host) {
 
 const dir = await mkdtemp(join(tmpdir(), "poppy-loop-"));
 const db = join(dir, "fixture.sqlite");
+const key = randomBytes(32);
+const store = join(dir, "replies.sqlite");
+const secondPath = join(dir, "other.sqlite");
+let journal = openJournal(store, key);
+let other;
 let host;
 try {
   host = await open(db, true);
@@ -199,6 +294,9 @@ try {
   await root.submit(input, ctx);
   const row = await parked(host);
   const id = row.questionId;
+  await host.commit(async (tx) => {
+    (await tx.doc(binding)).task = row.taskId;
+  }, ctx);
   await host.close(ctx);
   host = undefined;
   host = await open(db, false);
@@ -206,27 +304,11 @@ try {
   assert.equal((await parked(host)).taskId, row.taskId);
   // Discover through the authorized view, never by passing the fixture's
   // known question ID or task data into Poppy.
-  const show = async (who = owner, hook) => {
-    const client = new PrivateInbox(new ChannelSession().session);
+  const show = async (who = owner, hook, local = journal) => {
+    const session = new ChannelSession().session;
+    const client = new PrivateInbox(session);
     const [batch] = await client.pull([
-      {
-        binding: "loop:fixture",
-        current: () => grants.has(who),
-        async pending() {
-          const snapshot = await host.snapshot(PendingQuestionsDoc, ctx);
-          return projectQuestionView({ ...auth(who), snapshot })
-            .filter((item) => item.status === "pending")
-            .map((item) =>
-              inbox(
-                host,
-                who,
-                item.questionId,
-                snapshot.byId[item.questionId].taskId,
-                hook,
-              ),
-            );
-        },
-      },
+      serviceInbox(session, service(host, who, hook), local),
     ]);
     assert.equal(batch.available, true);
     return batch.items[0];
@@ -241,8 +323,12 @@ try {
   grants.add(owner);
   const change = (patch) =>
     host.commit(async (tx) => {
+      (await tx.doc(binding)).revision++;
       Object.assign((await tx.doc(PendingQuestionsDoc)).byId[id], patch);
     }, ctx);
+  // Simulate a new grant; never inherit the old device's unresolved attempt.
+  await change({});
+  grantVersion++;
   // Each change lands AFTER the last channel read. Only the transaction
   // can catch an identical-looking card pointing at a different task.
   for (const patch of [
@@ -260,6 +346,25 @@ try {
     });
     assert.equal((await parked(host)).taskId, row.taskId);
   }
+  const aba = await show(owner, async () => {
+    await change({ question: "Temporary" });
+    await change({ question: row.question });
+  });
+  assert.equal(await aba.choose(0), "stale");
+  // Advance the host expiry after the last read, without relying on a
+  // client clock or the timer used to bound the network wait.
+  const expiring = await show(owner, () =>
+    host.commit(async (tx) => {
+      (await tx.doc(binding)).expiresAt = 0;
+    }, ctx),
+  );
+  assert.equal(await expiring.choose(0), "stale");
+  await host.commit(async (tx) => {
+    const meta = await tx.doc(binding);
+    meta.expiresAt = Date.now() + 600000;
+    meta.revision++;
+  }, ctx);
+  assert.equal(commits, 0);
   // Both channels must pass their final read before either commits.
   let arrivals = 0;
   const barrier = Promise.withResolvers();
@@ -267,7 +372,11 @@ try {
     if (++arrivals === 2) barrier.resolve();
     return barrier.promise;
   };
-  const [a, b] = await Promise.all([show(owner, meet), show(owner, meet)]);
+  other = openJournal(secondPath, key);
+  const [a, b] = await Promise.all([
+    show(owner, meet),
+    show(owner, meet, other),
+  ]);
   assert.deepEqual(a.card.options, prompt.options);
   const results = await Promise.all([a.choose(0), b.choose(1)]);
   assert.equal(arrivals, 2);
@@ -299,11 +408,33 @@ try {
   assert.equal(saved.status, "answered");
   assert.equal(saved.answer, choice);
   assert.equal(saved.answeredBy, owner);
+  journal.close();
+  other.close();
+  other = undefined;
+  journal = openJournal(winner === 0 ? store : secondPath, key);
+  const recover = (who) =>
+    serviceInbox(
+      new ChannelSession().session,
+      service(host, who),
+      journal,
+    ).recover();
+  assert.deepEqual(await recover("bob"), []);
+  const recovered = await recover(owner);
+  assert.deepEqual(
+    recovered.map((r) => r.evidence),
+    loseAck ? ["matching"] : [],
+  );
+  assert.deepEqual(await recover(owner), []);
+  assert.equal(commits, 1);
   assert.equal(await show(), undefined);
   process.stdout.write(
     JSON.stringify({
       provider: "faux",
       restarts: 2,
+      journalReopened: true,
+      restartReadback: recovered[0]?.evidence ?? null,
+      aba: "stale",
+      expired: "stale",
       otherRecipientVisible: false,
       revoked: revokedResult,
       changed: "stale",
@@ -316,6 +447,8 @@ try {
     }) + "\n",
   );
 } finally {
+  journal.close();
+  other?.close();
   await host?.close(ctx);
   await rm(dir, { recursive: true, force: true });
 }

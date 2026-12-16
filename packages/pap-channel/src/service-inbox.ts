@@ -188,8 +188,9 @@ export function serviceInbox(
         session.signal,
         AbortSignal.timeout(10_000),
       ]);
-      return Promise.all(
-        attempts().map(async (record) => {
+      const pending = attempts();
+      const results = await Promise.all(
+        pending.map(async (record) => {
           const ref = Object.freeze({
             id: record.id,
             revision: record.revision,
@@ -205,7 +206,6 @@ export function serviceInbox(
               const match =
                 item.ids[item.card.options.indexOf(item.answer)] ===
                 record.option;
-              journal.removeExact(record);
               return {
                 ...ref,
                 evidence: match
@@ -218,7 +218,14 @@ export function serviceInbox(
           }
           return { ...ref, evidence: "unresolved" as const };
         }),
-      ).then((results) => (current() ? results : []));
+      );
+      // A slow sibling read can outlive the account. Keep all attempts if
+      // this generation can no longer receive the evidence it collected.
+      if (!current()) return [];
+      results.forEach(({ evidence }, i) => {
+        if (evidence !== "unresolved") journal.removeExact(pending[i]!);
+      });
+      return results;
     },
   };
 }
