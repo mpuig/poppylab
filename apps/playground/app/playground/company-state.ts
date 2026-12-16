@@ -10,13 +10,16 @@
 import { companyProfile } from "@poppy-lab/pap-core";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
 import { canChange } from "@poppy-lab/pap-agent/account-permissions";
-import { directView } from "@poppy-lab/pap-agent/direct-state";
+import {
+  directView,
+  type Language,
+  type ReviewOperation,
+  type ShownSkill,
+  type ShownTask,
+} from "@poppy-lab/pap-agent/ui";
 import { domainExtension } from "@poppy-lab/pap-agent/domain-extension";
 import type { GuideOperation } from "@/lib/guide";
 import { pageSay } from "@/lib/page-lines";
-import type { Language } from "@poppy-lab/pap-agent/language";
-import type { ReviewOperation } from "@poppy-lab/pap-agent/operation-presentation";
-import type { ShownSkill, ShownTask } from "@poppy-lab/pap-agent/shown-tasks";
 import type { FdxConsentRecord } from "./fdx-consent";
 import type { EspiAuthorizationRecord } from "./espi-authorization";
 import type { FdxStatementAccount } from "./fdx-statements";

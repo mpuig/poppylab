@@ -1,4 +1,4 @@
-import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
+import { isOperationState } from "@poppy-lab/pap-agent/ui";
 import type {
   Account,
   AgentEvent,

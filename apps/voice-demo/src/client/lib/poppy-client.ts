@@ -9,7 +9,7 @@ import {
   readTerminalEvent,
   type DecisionRecovery,
 } from "@poppy-lab/pap-channel";
-import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
+import { isOperationState } from "@poppy-lab/pap-agent/ui";
 import { applyEvent } from "@poppy-lab/pap-agent/conversation-events";
 import {
   startAuthentication,

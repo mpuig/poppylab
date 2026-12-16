@@ -1,9 +1,11 @@
 import { isLocalCompany, LOCAL_ORIGINS } from "@poppy-lab/pap-core";
-import type { AgentStep } from "@poppy-lab/pap-agent/agent-steps";
+import type {
+  AgentStep,
+  ProposalRef,
+  TranscriptEntry,
+} from "@poppy-lab/pap-agent/ui";
 import { isSandbox } from "@poppy-lab/pap-agent/company-policy";
 import { DEMO_SUGGESTIONS } from "@poppy-lab/pap-agent/demo-examples";
-import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
-import type { TranscriptEntry } from "@poppy-lab/pap-agent/transcript";
 
 // Inlined at build time: local Companies in development, poppylab.dev when deployed.
 export const exampleUrl =

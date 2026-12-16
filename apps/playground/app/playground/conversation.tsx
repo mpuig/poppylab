@@ -2,10 +2,9 @@
 import { inlineText } from "./inline-text";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUp, LoaderCircle } from "lucide-react";
-import { waitsAgain } from "@poppy-lab/pap-agent/operation-presentation";
+import { waitsAgain, hideLinkSecrets } from "@poppy-lab/pap-agent/ui";
 import { askOfChoices, pendingItems } from "@poppy-lab/pap-agent/pending";
 import { demoChangeReplyNow } from "@poppy-lab/pap-agent/demo-changes";
-import { hideLinkSecrets } from "@poppy-lab/pap-agent/link-display";
 import { say } from "@poppy-lab/pap-agent/lines";
 import { agentName } from "@poppy-lab/pap-agent/agent";
 import { pageSay, stepDetailIn, stepIn } from "@/lib/page-lines";

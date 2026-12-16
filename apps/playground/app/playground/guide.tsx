@@ -9,7 +9,7 @@ import {
   nextExpiry,
   type GuideOperation,
 } from "@/lib/guide";
-import { needsYou } from "@poppy-lab/pap-agent/operation-presentation";
+import { needsYou } from "@poppy-lab/pap-agent/ui";
 import { pageSay } from "@/lib/page-lines";
 import { labCompany } from "./companies";
 import {

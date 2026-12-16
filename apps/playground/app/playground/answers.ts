@@ -3,12 +3,15 @@
  * with the Company it came from. Plain data, so a turn with several
  * Companies can be checked without a page.
  */
-import { agentStep, type AgentStep } from "@poppy-lab/pap-agent/agent-steps";
+import {
+  agentStep,
+  type AgentStep,
+  type ProposalRef,
+} from "@poppy-lab/pap-agent/ui";
 import {
   logEntry,
   type ProtocolEntry,
 } from "@poppy-lab/pap-agent/protocol-log";
-import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
 import {
   answerFirst,
   type Choice,

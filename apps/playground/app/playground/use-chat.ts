@@ -4,7 +4,7 @@
  * streams in sentence by sentence; and the Error row's "Try again".
  */
 import type { FormEvent } from "react";
-import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
+import { isOperationState } from "@poppy-lab/pap-agent/ui";
 import { pageSay } from "@/lib/page-lines";
 import { turnstileToken } from "../turnstile";
 import type { Choice, Message } from "./companies";

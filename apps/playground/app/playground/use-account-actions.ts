@@ -9,13 +9,13 @@ import { useRef } from "react";
 import { retryNeedsReview } from "@poppy-lab/pap-channel";
 import {
   isOperationState,
+  isLanguage,
   type OperationState,
-} from "@poppy-lab/pap-agent/operation-presentation";
+  type ProposalRef,
+  type ApprovalAnswer,
+  type Instruction,
+} from "@poppy-lab/pap-agent/ui";
 import { say as sayLine } from "@poppy-lab/pap-agent/lines";
-import { isLanguage } from "@poppy-lab/pap-agent/language";
-import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
-import type { ApprovalAnswer } from "@poppy-lab/pap-agent/auto-approval";
-import type { Instruction } from "@poppy-lab/pap-agent/standing-instructions";
 import { withOperations } from "@/lib/operation-list";
 import { pageSay } from "@/lib/page-lines";
 import { historyToMessages } from "./companies";
