@@ -27,7 +27,10 @@ import {
   loadRun,
   memoryBackend,
   releaseRun,
+  storage,
 } from "./runs";
+import { RunNotSaved } from "./run-size";
+import { forgetReducedScope } from "./transcript";
 import {
   NativeWorkspace,
   readHints,
@@ -431,7 +434,6 @@ it.each(["first", "second", "abstain", "timeout", "loss", "conflict"])(
         const before = (await loadRun(visitor, id))!.run;
         const scopes = await import("./scope-loss");
         const runs = await import("./runs");
-        const { RunNotSaved } = await import("./run-size");
         const signal = vi.spyOn(scopes, "scopeLossSignal");
         const save = vi.spyOn(runs, "saveRun");
         for (const mock of Object.values(io)) mock.mockClear();
@@ -570,10 +572,14 @@ it.each([
   "oversize",
   "after load",
   "after read",
+  "scope loss after staging",
+  "scope loss after read",
+  "save conflict",
+  "late attempt",
   "unavailable",
 ])("stages a single isolated service read: %s", async (mode) => {
   await banksRun(
-    async (_, id) => {
+    async (step, id) => {
       const before = (await loadRun(visitor, id))!.run;
       const message =
         mode === "wrong name"
@@ -625,14 +631,35 @@ it.each([
         return workspace.aside(null, "reading", message, contract);
       });
       const requests: string[] = [];
+      const scopes = await import("./scope-loss");
+      const loss = mode.startsWith("scope loss");
+      const saveFailure = mode === "save conflict";
+      const signal = loss ? vi.spyOn(scopes, "scopeLossSignal") : undefined;
+      const loseScope = () => {
+        const live = signal!.mock.calls.at(-1)![0];
+        scopes.signalScopeLoss(
+          live,
+          live.connections.find((at) => at.url === selected)!,
+        );
+      };
+      const put = saveFailure ? vi.spyOn(storage(), "put") : undefined;
+      let lateRead: (() => Promise<unknown>) | undefined;
+      let lateResult: Promise<unknown> | undefined;
       const get = fixtures.get.bind(fixtures);
-      vi.spyOn(fixtures, "get").mockImplementation((url) => {
+      const lookup = vi.spyOn(fixtures, "get").mockImplementation((url) => {
         requests.push(url);
         if (
           (mode === "after load" && requests.length === 1) ||
           (mode === "after read" && requests.length === 2)
         )
           vi.setSystemTime((clock += 121000));
+        // Fixture access starts only after model cleanup closes the frame.
+        if (mode === "late attempt" && requests.length === 1)
+          lateResult = lateRead!();
+        if (requests.length === 2) {
+          if (mode === "scope loss after read") loseScope();
+          put?.mockRejectedValueOnce(new RunNotSaved("conflict"));
+        }
         return get(url);
       });
       for (const mock of Object.values(io)) mock.mockClear();
@@ -664,7 +691,13 @@ it.each([
                 await tools.read_service!.execute({
                   ref: list.services[0]!.ref,
                 });
-              await first;
+              expect(await first).toEqual({ staged: mode !== "arguments" });
+              if (mode === "late attempt")
+                lateRead = () => tools.read_service!.execute({ ref });
+              if (mode === "scope loss after staging") {
+                loseScope();
+                expect(config.signal.aborted).toBe(true);
+              }
             }
             if (mode === "timeout") config.unanswered();
             if (mode === "expired") vi.setSystemTime((clock += 121000));
@@ -686,7 +719,11 @@ it.each([
         },
         caller,
         mode === "unavailable" ? undefined : fixtures,
-      );
+      ).finally(() => {
+        lookup.mockRestore();
+        put?.mockRestore();
+        signal?.mockRestore();
+      });
       if (mode === "unavailable") {
         expect(response.body).toMatchObject({
           code: "unsupported_native_turn",
@@ -694,7 +731,9 @@ it.each([
         expect(io.model).not.toHaveBeenCalled();
         return;
       }
-      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      expect(response.status, JSON.stringify(response.body)).toBe(
+        loss || saveFailure ? 409 : 200,
+      );
       expect(io.model).toHaveBeenCalledTimes(1);
       for (const mock of [
         io.ask,
@@ -707,9 +746,18 @@ it.each([
       expect(JSON.stringify(response)).not.toMatch(
         /FORGED|private-marker|807|fixture-|access-|marees|poppy:read/,
       );
-      const success = mode === "first" || mode === "second";
+      if (mode === "late attempt")
+        expect(await lateResult).toEqual({ staged: false });
+      const success = ["first", "second", "late attempt"].includes(mode);
       const read =
-        success || ["other account", "after read", "oversize"].includes(mode);
+        success ||
+        saveFailure ||
+        [
+          "other account",
+          "after read",
+          "oversize",
+          "scope loss after read",
+        ].includes(mode);
       const load =
         read ||
         ["drift", "scopes", "cross-origin", "post", "after load"].includes(
@@ -724,25 +772,130 @@ it.each([
         before.taskMemory?.tasks ?? [],
       );
       expect(after.asking).toBeUndefined();
-      expect(after.connections).toEqual(before.connections);
+      expect(after.busy).toBeFalsy();
+      expect(after.summary).toEqual(before.summary);
+      if (!loss) expect(after.connections).toEqual(before.connections);
+      const height = selected === a ? 12 : 36;
+      const source = `${new URL(selected).host} (reading): height: ${height} m.`;
       if (success) {
-        expect(response.body).toMatchObject({
-          text: `Reported by ${new URL(selected).host} (reading): height: ${selected === a ? 12 : 36} m.`,
-        });
-        expect(after.history.at(-1)).toMatchObject({
+        const text = `Reported by ${source}`;
+        expect(response.body).toMatchObject({ text });
+        expect(after.history.slice(0, -2)).toEqual(before.history);
+        const lines = [
+          { role: "user", content: message },
+          { role: "assistant", content: text },
+        ];
+        expect(response.entries).toMatchObject(
+          lines.map((line) => ({
+            ...line,
+            from: { origin: selected, name: banks.get(selected) },
+          })),
+        );
+        const attributed = lines.map((line) => ({
+          ...line,
           company: selected,
           accounts: [selected],
-          nativeReadEvidence: expect.anything(),
+        }));
+        expect(after.history.slice(-2)).toMatchObject(attributed);
+        expect(after.transcript?.slice(-2)).toMatchObject(attributed);
+        expect(
+          JSON.stringify([response.entries, after.transcript]),
+        ).not.toContain("nativeReadEvidence");
+        expect(after.history.at(-1)?.nativeReadEvidence).toEqual({
+          binding: expect.any(String),
+          reads: [
+            {
+              origin: selected,
+              tool: "reading",
+              at: expect.any(Number),
+              values: [height],
+              scalar: false,
+              measure: { field: "height", kind: "unit", unit: "m" },
+            },
+          ],
         });
+        if (mode === "late attempt") return;
+
+        const recall = "What tide height did you report earlier?";
+        io.model.mockImplementationOnce(async (_p, messages, tools) => {
+          expect(JSON.stringify(messages)).toContain(text);
+          expect(JSON.stringify(messages)).not.toContain("nativeReadEvidence");
+          expect(Object.keys(tools)).toEqual(["calculate"]);
+          return String(height);
+        });
+        const recalled = await step(recall);
+        const recalledText = `Earlier observation from ${source}`;
+        expect(visible).toMatchObject({ text: recalledText });
+        expect(recalled.history.at(-1)).toMatchObject({
+          content: recalledText,
+          accounts: [selected],
+        });
+        expect(reads).toEqual([]);
+        expect(io.discover).not.toHaveBeenCalled();
+        expect(io.transport).not.toHaveBeenCalled();
+
+        if (mode === "first") {
+          expect(await forgetConversationMemory(caller, id)).toBe("forgotten");
+        } else {
+          const held = await acquireRun(visitor, id);
+          if (!held || held === "busy") throw Error("Expected lease");
+          const at = held.run.connections.find((at) => at.url === selected)!;
+          at.scopes = "poppy:write";
+          forgetReducedScope(held.run, at);
+          expect(await releaseRun(visitor, held)).toBe(true);
+        }
+        const cleared = (await loadRun(visitor, id))!.run;
+        expect(JSON.stringify(cleared.history)).not.toMatch(
+          /height:|nativeReadEvidence/,
+        );
+        if (mode === "first")
+          expect(cleared.transcript).toEqual(recalled.transcript);
+        else
+          expect(JSON.stringify(cleared.transcript)).not.toContain("height:");
+        io.model.mockImplementationOnce(async (_p, messages, tools) => {
+          expect(JSON.stringify(messages)).not.toMatch(
+            /height:|nativeReadEvidence/,
+          );
+          expect(Object.keys(tools)).toEqual(["calculate"]);
+          return "I don’t have that observation in memory.";
+        });
+        await step(recall);
+        expect(visible).toMatchObject({
+          text: "I don’t have that observation in memory.",
+        });
+        expect(reads).toEqual([]);
+        expect(io.discover).not.toHaveBeenCalled();
+        expect(io.transport).not.toHaveBeenCalled();
       } else {
         expect(after.history).toEqual(before.history);
-        expect(response.body).toMatchObject({
-          text: "I can’t verify that from the available information.",
-        });
+        expect(after.transcript).toEqual(before.transcript);
+        expect(response.entries ?? []).toEqual([]);
+        expect(JSON.stringify(response)).not.toContain(source);
+        expect(response.body).toMatchObject(
+          loss
+            ? { code: "account_scope_reduced" }
+            : saveFailure
+              ? { code: "conversation_save_conflict", stage: "save" }
+              : { text: "I can’t verify that from the available information." },
+        );
       }
     },
     (run) => {
-      run.history = [{ role: "user", content: "private-marker" }];
+      run.history = [{ role: "user", content: "private-marker", accounts: [] }];
+      run.taskMemory = {
+        tasks: [
+          {
+            id: "existing-topic",
+            revision: 1,
+            companies: [a],
+            accounts: [a],
+            topic: "other",
+            touched: Date.now(),
+            transition: "new",
+            state: "active",
+          },
+        ],
+      };
       run.connections.forEach((at, i) => {
         at.company!.document.apis![0]!.description =
           i === (mode === "first" ? 0 : 1)
