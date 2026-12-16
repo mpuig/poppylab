@@ -179,6 +179,29 @@ test("only the exact in-flight ticket can be settled, and it cannot be reused", 
   });
 });
 
+const noWrites = {
+  cached_tokens: 0,
+  cache_write_tokens: 0,
+  cache_write_tokens_details: { ttl_12h_tokens: 0, ttl_30m_tokens: 0 },
+};
+
+test("settles Responses usage with an explicit zero-write breakdown", (t) => {
+  const budget = fixture(t, {
+    input: 400000,
+    cached: 100000,
+    output: 1600000,
+  }).create();
+  for (const cached_tokens of [0, 512]) {
+    budget.settle(budget.reserve(meta, 4861), {
+      ...usage(1049, cached_tokens, 85, 0),
+      input_tokens_details: { ...noWrites, cached_tokens },
+    });
+    if (!cached_tokens) assert.equal(budget.summary().spentPicoUsd, 555600000);
+  }
+  assert.equal(budget.summary().spentPicoUsd, 957600000);
+  assert.equal(budget.summary().heldPicoUsd, 0);
+});
+
 test("ambiguous or out-of-bounds usage halts and leaves the attempt charged against the ceiling", async (t) => {
   const cases = {
     missing: undefined,
@@ -188,6 +211,31 @@ test("ambiguous or out-of-bounds usage halts and leaves the attempt charged agai
     "reasoning overflow": usage(6, 2, 4, 5),
     "mismatched total": { ...usage(), total_tokens: 11 },
     "missing cached count": { ...usage(), input_tokens_details: {} },
+    ...Object.fromEntries(
+      Object.entries({
+        "unpriced cache writes": { ...noWrites, cache_write_tokens: 1 },
+        "partial breakdown": {
+          ...noWrites,
+          cache_write_tokens_details: { ttl_12h_tokens: 0 },
+        },
+        "nonzero TTL": {
+          ...noWrites,
+          cache_write_tokens_details: { ttl_12h_tokens: 0, ttl_30m_tokens: 1 },
+        },
+        "unexpected TTL": {
+          ...noWrites,
+          cache_write_tokens_details: {
+            ...noWrites.cache_write_tokens_details,
+            ttl_1d_tokens: 0,
+          },
+        },
+        "non-numeric writes": { ...noWrites, cache_write_tokens: "0" },
+        "null breakdown": { ...noWrites, cache_write_tokens_details: null },
+      }).map(([name, input_tokens_details]) => [
+        name,
+        { ...usage(), input_tokens_details },
+      ]),
+    ),
     "missing reasoning details": {
       ...usage(),
       output_tokens_details: undefined,

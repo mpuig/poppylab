@@ -65,6 +65,25 @@ function writeRecord(path, flags, record) {
   }
 }
 
+// Responses may include an explicit cache-write breakdown even when no
+// writes were billed. The three-rate budget cannot price nonzero writes.
+function cachedTokens(raw) {
+  const legacy = dataRecord(raw, ["cached_tokens"]);
+  if (legacy) return legacy.cached_tokens;
+  const details = dataRecord(raw, [
+    "cached_tokens",
+    "cache_write_tokens",
+    "cache_write_tokens_details",
+  ]);
+  if (details?.cache_write_tokens !== 0) return null;
+  const writes = dataRecord(details.cache_write_tokens_details, [
+    "ttl_12h_tokens",
+    "ttl_30m_tokens",
+  ]);
+  if (writes?.ttl_12h_tokens !== 0 || writes.ttl_30m_tokens !== 0) return null;
+  return details.cached_tokens;
+}
+
 function readUsage(raw, maxInputTokens) {
   const usage = dataRecord(raw, [
     "input_tokens",
@@ -75,9 +94,7 @@ function readUsage(raw, maxInputTokens) {
   ]);
   if (!usage) return null;
   const input = usage.input_tokens;
-  const cached = dataRecord(usage.input_tokens_details, [
-    "cached_tokens",
-  ])?.cached_tokens;
+  const cached = cachedTokens(usage.input_tokens_details);
   const output = usage.output_tokens;
   const reasoning = dataRecord(usage.output_tokens_details, [
     "reasoning_tokens",
