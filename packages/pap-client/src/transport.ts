@@ -100,19 +100,10 @@ async function assertPublicHttps(
     throw new Error("URLs with credentials are not allowed");
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   const { lookup } = await import("node:dns/promises");
-  const addresses = await new Promise<
-    Array<{ address: string; family: number }>
-  >((resolve, reject) => {
-    const abort = () => reject(new Error("Discovery timed out"));
-    if (signal.aborted) {
-      abort();
-      return;
-    }
-    signal.addEventListener("abort", abort, { once: true });
-    lookup(hostname, { all: true, verbatim: true })
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
-  });
+  // A system lookup may outlive the request; its result cannot start a send.
+  const addresses = await waitForTransportOperation(signal, () =>
+    lookup(hostname, { all: true, verbatim: true }),
+  );
   if (!Array.isArray(addresses)) throw new Error("DNS resolution failed");
   if (
     !addresses.length ||
@@ -126,14 +117,39 @@ async function assertPublicHttps(
   return addresses;
 }
 
+async function sendWithSignal(
+  signal: AbortSignal,
+  beforeSend: (() => void) | undefined,
+  send: () => Promise<Response>,
+): Promise<Response> {
+  let received: Response | undefined;
+  const discard = () => {
+    void received?.body?.cancel().catch(() => {});
+    received = undefined;
+  };
+  try {
+    return await waitForTransportOperation(signal, async () => {
+      beforeSend?.();
+      signal.throwIfAborted();
+      const response = (received = await send());
+      if (signal.aborted) discard();
+      return response;
+    });
+  } catch (error) {
+    discard();
+    throw error;
+  }
+}
+
 /** Node: pin the checked DNS answers to the connection (no DNS rebinding). */
 async function pinnedRequest(
   url: URL,
-  init: RequestInit,
+  init: RequestInit & { signal: AbortSignal },
   addresses: Array<{ address: string; family: number }>,
   beforeSend?: () => void,
 ) {
   const { Agent, fetch: pinnedFetch } = await import("undici");
+  init.signal.throwIfAborted();
   const agent = new Agent({
     connect: {
       lookup: (_hostname, lookupOptions, callback) => {
@@ -144,11 +160,15 @@ async function pinnedRequest(
     },
   });
   try {
-    beforeSend?.();
-    const response = (await pinnedFetch(url, {
-      ...init,
-      dispatcher: agent,
-    } as Parameters<typeof pinnedFetch>[1])) as unknown as Response;
+    const response = await sendWithSignal(
+      init.signal,
+      beforeSend,
+      async () =>
+        (await pinnedFetch(url, {
+          ...init,
+          dispatcher: agent,
+        } as Parameters<typeof pinnedFetch>[1])) as unknown as Response,
+    );
     return { response, close: () => agent.destroy() };
   } catch (error) {
     await agent.destroy().catch(() => {});
@@ -308,15 +328,20 @@ async function fetchJsonSafely(
       reader: ReadableStreamDefaultReader<Uint8Array>,
     ) => Promise<unknown>;
     beforeSend?: () => void;
-    /** Reuse one deadline across attempts of a conversation stream. */
+    /** A conversation stream already combines its caller signal and deadline. */
     signal?: AbortSignal;
   },
 ): Promise<{ value: unknown; finalUrl: URL; durationMs: number }> {
   let currentUrl = initialUrl;
   const started = performance.now();
-  const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs);
+  const deadline = options.signal ?? AbortSignal.timeout(options.timeoutMs);
+  const signal =
+    !options.signal && options.request?.signal
+      ? AbortSignal.any([options.request.signal, deadline])
+      : deadline;
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
+    signal.throwIfAborted();
     checkCooldown(currentUrl.origin);
     // Cloudflare Workers have no DNS API or socket pinning, and their `fetch`
     // can't reach private networks. There, only public HTTPS hostnames and
@@ -330,7 +355,7 @@ async function fetchJsonSafely(
         options.allowedPrivateOrigins,
         signal,
       );
-    let response: Response;
+    let response: Response | undefined;
     let close = async () => {};
     try {
       const init = {
@@ -348,8 +373,9 @@ async function fetchJsonSafely(
         },
       };
       if (options.fetchImpl !== fetch || workers) {
-        options.beforeSend?.();
-        response = await options.fetchImpl(currentUrl, init);
+        response = await sendWithSignal(signal, options.beforeSend, () =>
+          options.fetchImpl(currentUrl, init),
+        );
       } else {
         const pinned = await pinnedRequest(
           currentUrl,
@@ -361,11 +387,14 @@ async function fetchJsonSafely(
         response = pinned.response;
       }
 
+      signal.throwIfAborted();
+      const cancelBody = () =>
+        waitForTransportOperation(signal, () => response?.body?.cancel());
       const retryAt = !response.ok
         ? recordCooldown(currentUrl.origin, response.headers.get("retry-after"))
         : undefined;
       if (response.status >= 300 && response.status < 400) {
-        await response.body?.cancel();
+        await cancelBody();
       } else {
         // An Operations HTTP approval requires a terminal response, not
         // e.g. a 202 acknowledgement. Conversation POSTs have their own read.
@@ -374,11 +403,11 @@ async function fetchJsonSafely(
           response.status !== 200 &&
           Object.hasOwn(init.headers, "poppy-approval")
         ) {
-          await response.body?.cancel();
+          await cancelBody();
           throw new Error("Unconfirmed HTTP approval status");
         }
         if (options.mcp && response.ok && response.status === 202) {
-          await response.body?.cancel();
+          await cancelBody();
           return {
             value: {
               message: null,
@@ -392,7 +421,7 @@ async function fetchJsonSafely(
           options.acceptEmpty &&
           (response.status === 204 || response.status === 202)
         ) {
-          await response.body?.cancel();
+          await cancelBody();
           return {
             value: null,
             finalUrl: currentUrl,
@@ -470,7 +499,10 @@ async function fetchJsonSafely(
         const chunks: Uint8Array[] = [];
         try {
           while (true) {
-            const { done, value } = await reader.read();
+            const { done, value } = await waitForTransportOperation(
+              signal,
+              () => reader.read(),
+            );
             if (done) break;
             size += value.byteLength;
             // Error bodies are small, except an approval_required operation.
@@ -495,8 +527,13 @@ async function fetchJsonSafely(
             }
           }
         } finally {
-          await reader.cancel().catch(() => {});
+          // Start cleanup even on abort, without waiting on an aborted source.
+          const cancelled = reader.cancel().catch(() => {});
+          reader.releaseLock();
+          if (!signal.aborted)
+            await waitForTransportOperation(signal, () => cancelled);
         }
+        signal.throwIfAborted();
         if (!response.ok) {
           let code: unknown,
             operation: unknown,
@@ -587,7 +624,11 @@ async function fetchJsonSafely(
         };
       }
     } finally {
+      if (signal.aborted && response?.body && !response.body.locked)
+        void response.body.cancel().catch(() => {});
       await close();
+      // The conversation stream's reader interprets its own timeout.
+      if (!options.stream) signal.throwIfAborted();
     }
 
     if (response.status >= 300 && response.status < 400) {
@@ -1040,6 +1081,9 @@ export async function protocolRequest(
     binary?: { maxBytes: number };
   },
 ): Promise<unknown> {
+  const signal = request.signal;
+  const prepareRetry = <T>(run: () => Promise<T>) =>
+    signal ? waitForTransportOperation(signal, run) : run();
   const send = (init: RequestInit) =>
     fetchJsonSafely(new URL(url), {
       request: init,
@@ -1055,6 +1099,7 @@ export async function protocolRequest(
   try {
     return (await send(request)).value;
   } catch (e) {
+    signal?.throwIfAborted();
     // Only a protocol nonce rejection guarantees that the action was not run.
     // No retry on timeout, 5xx, malformed response, or any second challenge.
     if (
@@ -1067,11 +1112,15 @@ export async function protocolRequest(
     )
       throw e;
     const headers = new Headers(request.headers);
-    for (const [name, value] of Object.entries((await dpop.resign?.()) ?? {}))
+    const signed = await prepareRetry(async () => dpop.resign?.());
+    for (const [name, value] of Object.entries(signed ?? {}))
       headers.set(name, value);
+    const nonce = e.nonce;
     headers.set(
       "DPoP",
-      await proof(dpop.key, url, request.method ?? "GET", dpop.token, e.nonce),
+      await prepareRetry(() =>
+        proof(dpop.key, url, request.method ?? "GET", dpop.token, nonce),
+      ),
     );
     let body = request.body;
     if (dpop.assertions) {
@@ -1080,12 +1129,15 @@ export async function protocolRequest(
       const params = new URLSearchParams(body);
       params.set(
         "client_assertion",
-        await assertion(a.key, a.client, a.client, a.issuer),
+        await prepareRetry(() =>
+          assertion(a.key, a.client, a.client, a.issuer),
+        ),
       );
-      if (a.user)
+      const user = a.user;
+      if (user)
         params.set(
           "assertion",
-          await assertion(a.key, a.client, a.user, a.issuer),
+          await prepareRetry(() => assertion(a.key, a.client, user, a.issuer)),
         );
       body = params.toString();
     }
@@ -1129,7 +1181,7 @@ export type ConversationStreamResult =
 
 const STREAM_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
-async function waitForStreamOperation<T>(
+async function waitForTransportOperation<T>(
   signal: AbortSignal,
   run: () => T,
 ): Promise<Awaited<T>> {
@@ -1151,6 +1203,9 @@ async function waitForStreamOperation<T>(
     ]);
     signal.throwIfAborted();
     return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
   } finally {
     signal.removeEventListener("abort", abort);
   }
@@ -1215,7 +1270,7 @@ export async function streamConversationEvents(
       for (const sse of events) {
         const item = streamItem(sse.event, sse.data, sse.id);
         if (!item) continue;
-        const handled = await waitForStreamOperation(signal, () =>
+        const handled = await waitForTransportOperation(signal, () =>
           onItem(item, signal),
         );
         signal.throwIfAborted();
@@ -1225,7 +1280,9 @@ export async function streamConversationEvents(
       return true;
     };
     for (;;) {
-      const chunk = await waitForStreamOperation(signal, () => reader.read());
+      const chunk = await waitForTransportOperation(signal, () =>
+        reader.read(),
+      );
       if (chunk.done) {
         const tail = decoder.decode();
         if (tail && !(await deliver(parser.push(tail))))
@@ -1285,13 +1342,15 @@ export async function streamConversationEvents(
     )
       throw e;
     const headers = new Headers(request.headers);
-    const signed = await waitForStreamOperation(signal, () => dpop.resign?.());
+    const signed = await waitForTransportOperation(signal, () =>
+      dpop.resign?.(),
+    );
     for (const [name, value] of Object.entries(signed ?? {}))
       headers.set(name, value);
     const nonce = e.nonce;
     headers.set(
       "DPoP",
-      await waitForStreamOperation(signal, () =>
+      await waitForTransportOperation(signal, () =>
         proof(dpop.key, url, request.method ?? "GET", dpop.token, nonce),
       ),
     );
