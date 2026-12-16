@@ -88,6 +88,30 @@ const call = (name: string) => ({
   ],
 });
 
+async function toolRoundTrip(result: unknown) {
+  const execute = vi.fn(async () => result);
+  const binding = {
+    run: vi.fn(async (_model: string, input: Record<string, unknown>) =>
+      (input as Input).messages.some((m) => m.role === "tool")
+        ? completion({ content: "Done." })
+        : completion(call("read")),
+    ),
+  };
+  const answer = await runModel(
+    "workers-ai",
+    [{ role: "user", content: "Read this." }],
+    { read: { description: "Read", execute } },
+    { workersAi: { binding } },
+  );
+  const input = binding.run.mock.calls[1]![1] as Input;
+  return {
+    content: input.messages.find((m) => m.role === "tool")?.content,
+    answer,
+    execute,
+    binding,
+  };
+}
+
 describe("Workers AI through its binding", () => {
   it("runs a tool loop, sends the assistant's empty content as text, and reports each call's Neurons", async () => {
     const inputs: Input[] = [];
@@ -122,6 +146,94 @@ describe("Workers AI through its binding", () => {
     // Thinking stays on for a turn.
     expect(inputs[0]!.chat_template_kwargs).toBeUndefined();
     expect(onUsage.mock.calls).toEqual([[16.5], [21]]);
+  });
+
+  it.each([
+    ["oversized ASCII", { detail: "a".repeat(16_000), requested: "tail" }],
+    ["oversized UTF-8", { detail: "界".repeat(6_000), requested: "tail" }],
+    ["split surrogate", { detail: "😀".repeat(8_000), requested: "tail" }],
+    [
+      "nested status",
+      {
+        nested: { status: "approval_required" },
+        detail: "a".repeat(16_000),
+        requested: "tail",
+      },
+    ],
+  ])(
+    "sends a bounded JSON omission rather than partial data: %s",
+    async (_case, result) => {
+      const { content, answer, execute, binding } = await toolRoundTrip(result);
+      expect(typeof content).toBe("string");
+      const notice = JSON.parse(content as string);
+      expect(notice).toBe(
+        "Tool result omitted: it exceeded the size limit. Its contents are not available.",
+      );
+      expect(
+        new TextEncoder().encode(content as string).byteLength,
+      ).toBeLessThanOrEqual(16_000);
+      expect(answer).toBe("Done.");
+      expect(execute).toHaveBeenCalledOnce();
+      expect(binding.run).toHaveBeenCalledTimes(2);
+      expect(result.requested).toBe("tail");
+    },
+  );
+
+  it.each([
+    ["exact UTF-8 limit", { detail: "界".repeat(5_329) }],
+    [
+      "ordinary approval",
+      { status: "approval_required", terms: { detail: "牛乳 🥛" } },
+    ],
+    ["ordinary cancellation", { declined: true }],
+    ["undefined", undefined],
+  ])("leaves the JSON serialization unchanged: %s", async (_case, result) => {
+    const { content } = await toolRoundTrip(result);
+    expect(content).toBe(JSON.stringify(result) ?? "null");
+  });
+
+  it.each([
+    [
+      "approval_required",
+      "Nothing was done; the exact terms are waiting for approval in chat.",
+    ],
+    [
+      "outcome_unknown",
+      "The previous approval's outcome is unknown; nothing new was proposed.",
+    ],
+  ])(
+    "preserves %s without sending oversized terms",
+    async (status, meaning) => {
+      const result = { status, terms: { detail: "界".repeat(6_000) } };
+      const { content, execute, binding } = await toolRoundTrip(result);
+      expect(JSON.parse(content as string)).toBe(
+        `Tool result omitted: it exceeded the size limit. Returned status: ${status}. ${meaning}`,
+      );
+      expect(execute).toHaveBeenCalledOnce();
+      expect(binding.run).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("does not serialize a tool result after caller scope loss", async () => {
+    const controller = new AbortController();
+    const reason = new Error("Caller scope reduced");
+    const toJSON = vi.fn(() => ({ detail: "界".repeat(6_000) }));
+    const execute = vi.fn(async () => {
+      controller.abort(reason);
+      return { toJSON };
+    });
+    const binding = { run: vi.fn(async () => completion(call("read"))) };
+    await expect(
+      runModel(
+        "workers-ai",
+        [{ role: "user", content: "Read this." }],
+        { read: { description: "Read", execute } },
+        { workersAi: { binding }, signal: controller.signal },
+      ),
+    ).rejects.toBe(reason);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(binding.run).toHaveBeenCalledOnce();
   });
 
   it("takes two steps more than another model, and no more", async () => {

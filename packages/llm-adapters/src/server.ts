@@ -12,6 +12,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { modelError, ModelRequestError } from "./errors";
 import { systemPrompt } from "./prompt";
+import { modelToolResult } from "./tool-result";
 export { ModelRequestError } from "./errors";
 export { systemPrompt } from "./prompt";
 
@@ -537,7 +538,7 @@ export async function runModel(
           try {
             const result = await definition.execute(input);
             signal?.throwIfAborted();
-            const text = (JSON.stringify(result) ?? "null").slice(0, 16000);
+            const text = modelToolResult(result);
             metric("tool.success", start);
             return text;
           } catch (error) {
