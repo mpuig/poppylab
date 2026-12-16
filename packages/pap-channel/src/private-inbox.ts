@@ -42,8 +42,8 @@ export class PrivateInbox {
     const batches = await Promise.all(
       sources.map(async (source, i) => {
         const binding = bindings[i]!;
-        const live = () =>
-          current() && source.binding === binding && source.current();
+        const authorized = () => source.binding === binding && source.current();
+        const live = () => current() && authorized();
         const unavailable = { binding, available: false as const, items: [] };
         try {
           if (!live()) return () => unavailable;
@@ -56,12 +56,13 @@ export class PrivateInbox {
                 const item = await privateQuestion(
                   this.session,
                   {
-                    current: valid,
+                    current: () => authorized() && port.current(),
                     read: (signal) => port.read(signal),
                     answer: (expected, choice, signal) =>
                       port.answer(expected, choice, signal),
                   },
                   signal,
+                  generation.signal,
                 );
                 return item && { item, valid };
               }),
@@ -87,6 +88,13 @@ export class PrivateInbox {
       }),
     );
     if (!current()) return;
-    return batches.map((publish) => publish());
+    const result = batches.map((publish, i) => {
+      try {
+        return publish();
+      } catch {
+        return { binding: bindings[i]!, available: false as const, items: [] };
+      }
+    });
+    return current() ? result : undefined;
   }
 }

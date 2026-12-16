@@ -1,3 +1,4 @@
+import { abortable } from "./cancellation.ts";
 import type { ChannelWork } from "./lifecycle.ts";
 
 /** Internal pilot, not a PAP wire type. The authenticated host binds the port
@@ -47,7 +48,11 @@ function projection(raw: unknown) {
     !Array.from(options).every(
       (v) => typeof v === "string" && v.trim() && v.length <= 256,
     ) ||
-    new Set(options).size !== options.length
+    new Set(
+      options.map((label: string) =>
+        label.normalize().trim().replace(/\s+/gu, " "),
+      ),
+    ).size !== options.length
   )
     return;
   const card: PrivateQuestion = Object.freeze({
@@ -86,8 +91,30 @@ export async function privateQuestion(
   session: ChannelWork,
   port: QuestionPort,
   initialRead = session.signal,
+  generation = session.signal,
 ) {
-  const current = () => session.isCurrent() && port.current();
+  const current = () => {
+    try {
+      return session.isCurrent() && port.current();
+    } catch {
+      return false;
+    }
+  };
+  // Refresh cancels preflight, not an already dispatched reply or its evidence.
+  const io = <T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    lifecycle = session.signal,
+  ) => {
+    const signal = AbortSignal.any([
+      session.signal,
+      lifecycle,
+      AbortSignal.timeout(10_000),
+    ]);
+    return abortable(signal, () => {
+      if (!current()) throw Error("Binding lost");
+      return task(signal);
+    });
+  };
   if (!current()) return;
   const card = pending(await port.read(initialRead));
   if (!card || !current()) return;
@@ -100,7 +127,7 @@ export async function privateQuestion(
     async readback(): Promise<"matching" | "different" | "unresolved"> {
       if (!uncertain || !current()) return "unresolved";
       try {
-        const view = projection(await port.read(session.signal));
+        const view = projection(await io((signal) => port.read(signal)));
         if (
           !current() ||
           !view?.answer ||
@@ -112,9 +139,12 @@ export async function privateQuestion(
         return "unresolved";
       }
     },
-    async choose(index: number): Promise<"accepted" | "stale" | "unknown"> {
+    async choose(
+      index: number,
+    ): Promise<"accepted" | "stale" | "unavailable" | "unknown"> {
       if (
         consumed ||
+        generation.aborted ||
         !current() ||
         !Number.isInteger(index) ||
         index < 0 ||
@@ -124,26 +154,33 @@ export async function privateQuestion(
       consumed = true;
       let latest;
       try {
-        latest = pending(await port.read(session.signal));
+        latest = pending(await io((signal) => port.read(signal), generation));
       } catch {
         // The port was never asked to send anything. Require a fresh card.
-        return "stale";
+        return generation.aborted || !current() ? "stale" : "unavailable";
       }
       if (
+        generation.aborted ||
         !current() ||
         !latest ||
         JSON.stringify(card) !== JSON.stringify(latest)
       )
         return "stale";
       const choice = card.options[index]!;
+      let dispatched = false;
       try {
-        const result = await port.answer(card, choice, session.signal);
+        const result = await io((signal) => {
+          generation.throwIfAborted();
+          dispatched = true;
+          return port.answer(card, choice, signal);
+        });
         if (!current()) return "unknown";
         if (result === "accepted" || result === "stale") return result;
       } catch {
         // Failure after dispatch does not establish non-delivery.
       }
-      if (current()) uncertain = choice;
+      if (!dispatched) return "stale";
+      uncertain = choice;
       return "unknown";
     },
   };

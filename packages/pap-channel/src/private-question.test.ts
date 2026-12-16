@@ -20,7 +20,9 @@ function fixture() {
   const port = {
     current: vi.fn(() => true),
     read: vi.fn(async (): Promise<unknown> => row),
-    answer: vi.fn(async (): Promise<"accepted" | "stale"> => "accepted"),
+    answer: vi.fn<import("./private-question.ts").QuestionPort["answer"]>(
+      async () => "accepted",
+    ),
   };
   return {
     channel,
@@ -43,8 +45,11 @@ it("does not speak for the owner; only the selected option crosses the bound por
   expect(port.answer).toHaveBeenCalledExactlyOnceWith(
     item.card,
     "Keep it here",
-    channel.session.signal,
+    expect.any(AbortSignal),
   );
+  const signal = port.answer.mock.calls[0]![2];
+  channel.resetSession();
+  expect(signal.aborted).toBe(true);
 });
 
 it.each([
@@ -144,7 +149,7 @@ it("does not turn a failed preflight into an uncertain submission", async () => 
   const { port, open } = fixture();
   const item = (await open())!;
   port.read.mockRejectedValueOnce(Error("offline"));
-  expect(await item.choose(0)).toBe("stale");
+  expect(await item.choose(0)).toBe("unavailable");
   expect(await item.readback()).toBe("unresolved");
   expect(port.answer).not.toHaveBeenCalled();
 });
