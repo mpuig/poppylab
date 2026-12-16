@@ -147,12 +147,12 @@ it("redacts request details before exposing plain text and typed facts", () => {
   );
 });
 
-it("decodes older framed traces without publishing their framing or query", () => {
-  const event = { kind: "request", method: "GET", url: "/orders" };
-  const text = "GET /orders · Poppy Session";
+it("decodes older framed traces without publishing their framing or Unicode path query", () => {
+  const event = { kind: "request", method: "GET", url: "/café" };
+  const text = "GET /café · Poppy Session";
   const legacy = `\u001ePoppy trace 1 ${JSON.stringify({
-    text: "GET /orders?token=signed-value · Poppy Session",
-    event: { ...event, url: "/orders?token=signed-value" },
+    text: "GET /café?marker=fictional · Poppy Session",
+    event: { ...event, url: "/café?marker=fictional" },
   })}`;
   expect(logEntry(legacy)).toMatchObject({ text, event });
   expect(json({ trace: [legacy] }).body).toEqual({

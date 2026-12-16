@@ -25,9 +25,12 @@ export type ProtocolEvent =
   | { kind: "mcp-read"; tool: string; failed: boolean }
   | { kind: "company-agent"; url: string };
 
-export const bareUrl = (value: string) => value.replace(/[?#].*$/, "");
-export const redactTrace = (text: string) =>
-  text.replace(/([/\w.-])[?#]\S*/g, "$1");
+export const bareUrl = (value: string) => value.split(/[?#]/, 1)[0]!;
+export function redactTrace(text: string) {
+  // On older endpoint lines the URL runs to the end, even with raw spaces.
+  if (text.startsWith("Company Agent conversations at ")) return bareUrl(text);
+  return text.replace(/([^\s?#])[?#]\S*/gu, "$1");
+}
 
 const method = (value: unknown): value is RequestMethod =>
   typeof value === "string" && /^(GET|POST|PUT|PATCH|DELETE|HEAD)$/.test(value);
@@ -106,7 +109,9 @@ export function protocolEvent(value: unknown): ProtocolEvent | undefined {
 type TraceFact = { text: string; event: ProtocolEvent };
 export type TraceEvent = TraceFact & { index: number };
 
-// Evidence belongs to an array slot, not to its wording or its serialized value.
+// Live trace arrays are append-only. Evidence belongs to a slot; rewriting
+// or reusing it with identical text is indistinguishable from the original.
+// Start a new array instead. attachTrace clears facts when it drains a source.
 const facts = new WeakMap<readonly string[], Map<number, TraceFact>>();
 const destinations = new WeakMap<string[], string[]>();
 

@@ -164,9 +164,14 @@ export const statementLine = (statementId: string, bytes: number) =>
 export const notAppliedLine = (reason: string) =>
   `Standing instruction not applied · ${reason}; waiting for you`;
 
-/** The kept lines as the page gets them, each with the Company it was for. */
+/** The kept lines as the page gets them, redacting older stored text too. */
 export const shownLog = (run: Pick<Run, "log" | "connections" | "former">) =>
-  forPage<KeptLine>(run, run.log ?? []);
+  forPage<KeptLine>(run, run.log ?? []).map(
+    ({ event: storedEvent, ...line }) => {
+      const { text, event } = loggedEvent(line.text, storedEvent, line.at);
+      return { ...line, text, ...(event ? { event } : {}) };
+    },
+  );
 
 /** The kept lines as the Inspector lists them. */
 export const shownLines = (kept: KeptLine[] | undefined): ProtocolEntry[] =>

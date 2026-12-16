@@ -365,8 +365,8 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
   });
   const run = bank({ fdx: true });
   run.scopes = "accounts:read fdx:ACCOUNT_BASIC";
-  trace.length = 0;
-  const tools = await connected(run, trace);
+  const readTrace: string[] = [];
+  const tools = await connected(run, readTrace);
   transport.mockClear();
   expect(await tools.fdx_list_accounts!.execute({ balances: true })).toEqual({
     error: "insufficient_scope",
@@ -381,10 +381,10 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
     read: true,
   });
   expect(transport).not.toHaveBeenCalled();
-  expect(trace.at(-1)).toBe(
+  expect(readTrace.at(-1)).toBe(
     "Not sent · GET /fdx/v6/accounts · permission not granted",
   );
-  expect(trace.filter((line) => line.startsWith("GET "))).toEqual([]);
+  expect(readTrace.filter((line) => line.startsWith("GET "))).toEqual([]);
 });
 
 it("gives the model an FDX-shaped error body as fdx_error, bounded", async () => {

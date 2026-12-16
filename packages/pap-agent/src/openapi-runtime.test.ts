@@ -1,3 +1,5 @@
+import { agentStep } from "./agent-steps";
+import { logEntries } from "./protocol-log";
 import { traceEventAt } from "./protocol-event";
 import { it, expect, vi, beforeEach } from "vitest";
 const transport = vi.hoisted(() =>
@@ -338,8 +340,8 @@ it("writes no request line for a request Iris stops before asking, signed out or
     const out = example("shop", false);
     rediscover.mockResolvedValueOnce(out.company!);
     transport.mockResolvedValueOnce(spec);
-    const trace: string[] = [];
-    let tools = await connect(out, trace);
+    const signedOutTrace: string[] = [];
+    let tools = await connect(out, signedOutTrace);
     transport.mockClear();
     expect(await tools.my_orders!.execute({})).toEqual({
       error: "sign_in_required",
@@ -348,10 +350,12 @@ it("writes no request line for a request Iris stops before asking, signed out or
     });
     expect(takeNeed(out)).toEqual({ kind: "signin", read: true });
     expect(transport).not.toHaveBeenCalled();
-    expect(trace.at(-1)).toBe(
+    expect(signedOutTrace.at(-1)).toBe(
       "Not sent · GET /account/orders · sign-in needed",
     );
-    expect(trace.filter((line) => /^(GET|POST) /.test(line))).toEqual([]);
+    expect(signedOutTrace.filter((line) => /^(GET|POST) /.test(line))).toEqual(
+      [],
+    );
 
     // Signed in to read only: the read is sent, the change is not.
     const reader = example("shop");
@@ -359,7 +363,7 @@ it("writes no request line for a request Iris stops before asking, signed out or
     reader.dpop = dpop;
     rediscover.mockResolvedValueOnce(reader.company!);
     transport.mockResolvedValueOnce(spec);
-    trace.length = 0;
+    const trace: string[] = [];
     tools = await connect(reader, trace);
     transport.mockClear();
     expect(await tools.propose_delivery_change!.execute({})).toEqual({
@@ -417,6 +421,54 @@ it("resolves relative OpenAPI servers[].url in apiBase and tool requests", async
   });
   await expect(connect(bad, [])).rejects.toThrow("Unsafe OpenAPI server");
   expect(bad.apiBase).toBe("https://shop.papsandbox.com/existing");
+});
+
+it("traces dispatch and failure at the actual OpenAPI path without the query", async () => {
+  const r = example("shop", false);
+  rediscover.mockResolvedValueOnce(r.company!);
+  transport.mockResolvedValueOnce({
+    servers: [{ url: "/api" }],
+    paths: {
+      "/statements": {
+        get: {
+          operationId: "list_statements",
+          parameters: [
+            { name: "cursor", in: "query", schema: { type: "string" } },
+          ],
+        },
+      },
+    },
+  });
+  const trace: string[] = [];
+  const tools = await connect(r, trace);
+  transport.mockRejectedValueOnce(new ProtocolError(503, undefined));
+  await expect(
+    tools.list_statements!.execute({ cursor: "fictional" }),
+  ).rejects.toThrow();
+  expect(transport.mock.calls.at(-1)?.[0]).toBe(
+    `${r.url}/api/statements?cursor=fictional`,
+  );
+  expect(trace.slice(-2)).toEqual([
+    "GET /api/statements · Poppy Session",
+    "GET /api/statements · request failed · HTTP 503",
+  ]);
+  const steps = logEntries(trace).slice(-2).map(agentStep);
+  expect(steps).toMatchObject([
+    {
+      text: "Sent a read request to /api/statements",
+      event: { kind: "request", method: "GET", url: "/api/statements" },
+    },
+    {
+      text: "Request to /api/statements failed (HTTP 503)",
+      state: "failed",
+      event: {
+        kind: "http-error",
+        method: "GET",
+        url: "/api/statements",
+        status: 503,
+      },
+    },
+  ]);
 });
 
 it("logs a request the Company refused with its status and error code, never its words", async () => {

@@ -22,6 +22,8 @@ export type AgentStep = {
 };
 
 const UNSENT = "Did not send a request to ";
+const sentRequest = (url: string, read: boolean) =>
+  `${read ? "Sent a read request to" : "Sent a request to"} ${url}`;
 
 /**
  * What a step Iris stopped before asking waits for: a sign-in or a
@@ -89,8 +91,20 @@ function legacyStep(entry: ProtocolEntry, state: StepState): AgentStep {
         access: read ? "view" : "view and change",
         state: "failed",
       };
+    if (state === "failed") {
+      const status = / · (HTTP \d{3}(?: \S+)?)$/.exec(text)?.[1];
+      return {
+        text: `Request to ${entry.url} failed${status ? ` (${status})` : ""}`,
+        how: "API",
+        access: read ? "view" : "view and change",
+        state,
+      };
+    }
     return {
-      text: `${read ? "Read" : "Sent a request to"} ${entry.url}`,
+      text:
+        read && entry.outcome === "ok"
+          ? `Read ${entry.url}`
+          : sentRequest(entry.url, read),
       how: "API",
       access: read ? "view" : "view and change",
       state,
@@ -163,18 +177,16 @@ function structuredStep(
     case "http-error": {
       const read = event.method === "GET" || event.method === "HEAD";
       const access = read ? "view" : "view and change";
-      if (event.kind === "http-error" && event.status < 500)
+      if (event.kind === "http-error")
         return step(
-          `The Company refused the request to ${event.url} (${httpStatus(event)})`,
+          event.status < 500
+            ? `The Company refused the request to ${event.url} (${httpStatus(event)})`
+            : `Request to ${event.url} failed (${httpStatus(event)})`,
           "API",
           access,
           "failed",
         );
-      return step(
-        `${read ? "Read" : "Sent a request to"} ${event.url}`,
-        "API",
-        access,
-      );
+      return step(sentRequest(event.url, read), "API", access);
     }
     case "mcp-read":
       return step(`Used ${event.tool}`, "API", "view");

@@ -275,6 +275,21 @@ export const PAGE_LINES = {
     ca: (p) => `Ha llegit ${p.url}`,
     fr: (p) => `A lu ${p.url}`,
   }),
+  stepReadSent: line<{ url: string }>({
+    en: (p) => `Sent a read request to ${p.url}`,
+    es: (p) => `Envió una petición de lectura a ${p.url}`,
+    ca: (p) => `Ha enviat una petició de lectura a ${p.url}`,
+    fr: (p) => `A envoyé une requête de lecture à ${p.url}`,
+  }),
+  stepRequestFailed: line<{ url: string; status?: string }>({
+    en: (p) => `Request to ${p.url} failed${p.status ? ` (${p.status})` : ""}`,
+    es: (p) =>
+      `La petición a ${p.url} falló${p.status ? ` (${p.status})` : ""}`,
+    ca: (p) =>
+      `La petició a ${p.url} ha fallat${p.status ? ` (${p.status})` : ""}`,
+    fr: (p) =>
+      `La requête à ${p.url} a échoué${p.status ? ` (${p.status})` : ""}`,
+  }),
   stepSent: line<{ url: string }>({
     en: (p) => `Sent a request to ${p.url}`,
     es: (p) => `Envió una petición a ${p.url}`,
@@ -1722,7 +1737,7 @@ export function stepIn(language: Language, step: AgentStep) {
       : [PageLineParams<K>]
   ) => pageSay(language, key, ...params);
   const event = protocolEvent(step.event);
-  if (!event) return legacyStepIn(language, step.text);
+  if (!event) return legacyStepIn(language, step);
   switch (event.kind) {
     case "not-sent":
       return say("stepUnsent", {
@@ -1735,17 +1750,14 @@ export function stepIn(language: Language, step: AgentStep) {
           url: event.url,
           status: httpStatus(event),
         });
-      // A server error still came from a request, not a local gate.
-      return say(
-        event.method === "GET" || event.method === "HEAD"
-          ? "stepRead"
-          : "stepSent",
-        { url: event.url },
-      );
+      return say("stepRequestFailed", {
+        url: event.url,
+        status: httpStatus(event),
+      });
     case "request":
       return say(
         event.method === "GET" || event.method === "HEAD"
-          ? "stepRead"
+          ? "stepReadSent"
           : "stepSent",
         { url: event.url },
       );
@@ -1764,7 +1776,7 @@ export function stepIn(language: Language, step: AgentStep) {
   }
 }
 
-function legacyStepIn(language: Language, text: string) {
+function legacyStepIn(language: Language, { text, state }: AgentStep) {
   const say = <K extends PageLineKey>(
     key: K,
     ...params: PageLineParams<K> extends Record<string, never>
@@ -1792,7 +1804,17 @@ function legacyStepIn(language: Language, text: string) {
   }
   if ((m = /^The Company refused the request to (\S+) \((.+)\)$/.exec(text)))
     return say("stepRefused", { url: m[1]!, status: m[2]! });
-  if ((m = /^Read (\S+)$/.exec(text))) return say("stepRead", { url: m[1]! });
+  if ((m = /^Request to (\S+) failed(?: \((.+)\))?$/.exec(text)))
+    return say("stepRequestFailed", {
+      url: m[1]!,
+      ...(m[2] ? { status: m[2] } : {}),
+    });
+  if ((m = /^Read (\S+)$/.exec(text)))
+    return say(state === "failed" ? "stepRequestFailed" : "stepRead", {
+      url: m[1]!,
+    });
+  if ((m = /^Sent a read request to (\S+)$/.exec(text)))
+    return say("stepReadSent", { url: m[1]! });
   if ((m = /^Sent a request to (\S+)$/.exec(text)))
     return say("stepSent", { url: m[1]! });
   if ((m = /^Used (.+)$/.exec(text))) return say("stepUsed", { tool: m[1]! });

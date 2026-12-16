@@ -408,10 +408,12 @@ describe("a model turn with two Companies", () => {
     }>;
     expect(
       steps
-        .filter((s) => /^(Read|Sent a request to) /.test(s.text))
+        .filter((s) =>
+          /^(Sent a read request to|Sent a request to) /.test(s.text),
+        )
         .map((s) => [s.company, s.text, s.args]),
     ).toEqual([
-      [power, "Read /api/bills", undefined],
+      [power, "Sent a read request to /api/bills", undefined],
       [
         bank,
         "Sent a request to /api/pay",

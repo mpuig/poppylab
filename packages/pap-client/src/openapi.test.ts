@@ -62,6 +62,42 @@ it("generates path/query tools with encoded arguments and runtime validation", a
   ])
     await expect(tools.order!.execute(input)).rejects.toThrow();
 });
+it.each([false, true])(
+  "traces the OpenAPI target pathname, with deferred dispatch: %s",
+  async (deferRequestTrace) => {
+    const o = options();
+    const tools = openApiTools(
+      {
+        servers: [{ url: "/api" }],
+        paths: {
+          "/statements/{id}": {
+            get: {
+              operationId: "statement",
+              parameters: [
+                { name: "id", in: "path", schema: { type: "string" } },
+                { name: "cursor", in: "query", schema: { type: "string" } },
+              ],
+            },
+          },
+        },
+      },
+      base + "/openapi.json",
+      { ...o, deferRequestTrace },
+    );
+    await tools.statement!.execute({ id: "café", cursor: "fictional" });
+    const path = "/api/statements/caf%C3%A9";
+    const text = `GET ${path} · Poppy Session`;
+    expect(o.request).toHaveBeenCalledWith(
+      `${base}${path}?cursor=fictional`,
+      "GET",
+      undefined,
+      [],
+      ...(deferRequestTrace ? [{ text, path }] : []),
+    );
+    expect(o.trace.mock.calls).toEqual(deferRequestTrace ? [] : [[text]]);
+  },
+);
+
 it("never grants POST authority merely because metadata says proposal", () => {
   const o = options();
   expect(

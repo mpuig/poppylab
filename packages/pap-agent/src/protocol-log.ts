@@ -88,9 +88,10 @@ function outcomeOf(text: string): ProtocolOutcome {
   // Iris stopped before asking: nothing happened, whatever the address
   // it names says.
   if (/^Not sent\b/.test(text)) return "info";
-  // A refusal (`refusedLine`), whatever words its error code is made of:
-  // `payment_failed` is still the Company saying no.
+  // A refusal or failure (`refusedLine`) takes precedence over words in
+  // the error code: `payment_failed` can be a refusal, not a server error.
   if (/^ · refused by the Company\b/.test(text)) return "refused";
+  if (/^ · request failed\b/.test(text)) return "error";
   if (/approval required/i.test(text)) return "waiting";
   // The User's own revocation went through: done, not declined.
   if (/consent revoked/i.test(text)) return "ok";

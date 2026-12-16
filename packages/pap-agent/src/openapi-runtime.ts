@@ -186,15 +186,14 @@ export async function openApiConnect(
           // Any other error answer is logged before it ends the turn: the
           // chat points at the Inspector, which lists it.
           if (attempted && error instanceof ProtocolError) {
-            const url = new URL(target).pathname;
             const code = error.code ?? error.companyCode;
             pushTraceEvent(
               trace,
-              refusedLine(method, url, error.status, code),
+              refusedLine(method, path, error.status, code),
               {
                 kind: "http-error",
                 method,
-                url,
+                url: path,
                 status: error.status,
                 ...(code ? { code } : {}),
               },

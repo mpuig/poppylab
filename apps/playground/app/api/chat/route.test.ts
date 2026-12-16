@@ -224,7 +224,9 @@ it("says to sign in, and that the request wasn't sent, when a signed-out custome
       target: "/api/account/orders",
     },
   });
-  expect(turn.steps.join("\n")).not.toMatch(/^(Read|Sent a request to) /m);
+  expect(turn.steps.join("\n")).not.toMatch(
+    /^(Sent a read request to|Sent a request to) /m,
+  );
 });
 
 it("names the change permission, and says the request wasn't sent, when a read-only customer asks for a change", async () => {
@@ -241,7 +243,9 @@ it("names the change permission, and says the request wasn't sent, when a read-o
   expect(turn.answer.trace).toContain(
     "Not sent · POST /api/account/delivery-change · permission not granted",
   );
-  expect(turn.steps.join("\n")).not.toMatch(/^(Read|Sent a request to) /m);
+  expect(turn.steps.join("\n")).not.toMatch(
+    /^(Sent a read request to|Sent a request to) /m,
+  );
 });
 
 /** The Company's error answer, as `protocolRequest` throws it. */
@@ -362,7 +366,7 @@ it("still shows the Company's answer, and the request, for a read that was sent"
   expect(turn.answer.text).toContain("Cara cara oranges");
   expect(turn.answer.data).toContain("Cara cara oranges");
   expect(turn.asked).toContain(origin + "/api/products");
-  expect(turn.steps).toContain("Read /api/products");
+  expect(turn.steps).toContain("Sent a read request to /api/products");
 });
 
 it("keeps a turn's lines with the conversation, as the Inspector listed them and nothing more, even when the turn failed", async () => {

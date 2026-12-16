@@ -1,4 +1,4 @@
-import { pushTraceEvent, unsentReason } from "./protocol-event";
+import { bareUrl, pushTraceEvent, unsentReason } from "./protocol-event";
 import {
   extensionsHeader,
   POPPY_VERSION,
@@ -206,11 +206,13 @@ export async function connect(
         conversationOptions(connection, endpoint, trace, shown),
       )
     : {};
-  if (endpoint)
-    pushTraceEvent(trace, `Company Agent conversations at ${endpoint}`, {
+  if (endpoint) {
+    const url = bareUrl(endpoint);
+    pushTraceEvent(trace, `Company Agent conversations at ${url}`, {
       kind: "company-agent",
-      url: endpoint,
+      url,
     });
+  }
   const taskTools: Record<string, ApiTool> = {};
   if (connection.tasks?.value.excludedTasks.length)
     taskTools.excluded_tasks = excludedTasksTool(connection, trace);

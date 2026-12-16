@@ -742,7 +742,8 @@ export function openApiTools(
             for (const p of params.filter((p) => p.in === "query"))
               if (Object.hasOwn(input, p.name))
                 target.searchParams.set(p.name, String(input[p.name]));
-            const text = `${method.toUpperCase()} ${route} · Poppy Session`;
+            const pathname = target.pathname;
+            const text = `${method.toUpperCase()} ${pathname} · Poppy Session`;
             if (!options.deferRequestTrace) options.trace(text);
             return options.request(
               target.toString(),
@@ -755,7 +756,7 @@ export function openApiTools(
                   )
                 : undefined,
               scopes as string[],
-              ...(options.deferRequestTrace ? [{ text, path: route }] : []),
+              ...(options.deferRequestTrace ? [{ text, path: pathname }] : []),
             );
           },
         };

@@ -27,6 +27,7 @@ import {
 } from "@poppy-lab/pap-client";
 import {
   accountConfiguration,
+  connect,
   sendApproval,
   approvalFor,
   identity,
@@ -36,9 +37,13 @@ import {
   tokenResponse,
   type Operation,
   type Connection,
+  type Run,
 } from "./runtime";
 import { accountRecovery, accountUnavailableNotice } from "./account-recovery";
 
+import { keepLines, shownLog } from "./inspector-log";
+import { logEntries } from "./protocol-log";
+import { traceReply } from "./protocol-event";
 import { example, headersOf } from "./runtime-fixture";
 
 let dpop: JWK;
@@ -60,6 +65,43 @@ const verify = async (
     ...(accessToken ? { accessToken } : {}),
     keysFor: async () => [(await identity()).publicKey],
   });
+
+it("keeps a Unicode Company Agent endpoint query out of public and retained traces", async () => {
+  const company = example("archives", false);
+  const url = `${company.url}/café`;
+  const endpoint = `${url}?marker=fictional`;
+  delete company.company!.document.apis;
+  company.company!.document.agent = {
+    protocols: [{ type: "poppy", endpoint, description: "Archives Agent" }],
+  };
+  rediscover.mockResolvedValueOnce(company.company!);
+  const trace: string[] = [];
+  const tools = await connect(company, trace);
+  expect(tools).toHaveProperty("company_agent_send");
+
+  const text = `Company Agent conversations at ${url}`;
+  const event = { kind: "company-agent", url };
+  const index = trace.indexOf(text);
+  const wire = JSON.parse(JSON.stringify(traceReply({ trace })));
+  expect(wire.trace[index]).toBe(text);
+  expect(wire.traceEvents[index]).toEqual({ text, event, index });
+  expect(logEntries(wire.trace, wire.traceEvents)[index]).toMatchObject({
+    text,
+    event,
+  });
+  expect(JSON.stringify(wire)).not.toContain("marker=fictional");
+
+  const run: Run = {
+    connections: [company],
+    expires: 0,
+    calls: 0,
+    busy: false,
+    history: [],
+  };
+  keepLines(run, company, trace, 1000);
+  expect(shownLog(run)[index]).toMatchObject({ text, event });
+  expect(JSON.stringify(run.log)).not.toContain("marker=fictional");
+});
 
 it("sends a verifiable Session header and the DPoP access token on signed-in requests", async () => {
   const r = example();

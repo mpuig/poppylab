@@ -6,7 +6,7 @@ const step = (line: string) => agentStep(logEntry(line, 0));
 
 it("describes a read and a change in plain words with their access", () => {
   expect(step("GET /api/orders?token=x · Poppy Session")).toEqual({
-    text: "Read /api/orders",
+    text: "Sent a read request to /api/orders",
     how: "API",
     access: "view",
     state: "done",
@@ -51,9 +51,11 @@ it("says the Company refused a request, with its status and code", () => {
     access: "view",
     state: "failed",
   });
-  // The Company didn't answer the request: failed, not refused.
-  expect(step("GET /api/orders · request failed · HTTP 503")).toMatchObject({
-    text: "Read /api/orders",
+  // An HTTP 5xx is a failure even if the error code mentions approval.
+  expect(
+    step("GET /api/orders · request failed · HTTP 503 approval_required"),
+  ).toMatchObject({
+    text: "Request to /api/orders failed (HTTP 503 approval_required)",
     state: "failed",
   });
 });
@@ -75,6 +77,6 @@ it("names Company conversations and setup, and keeps unknown events as written",
 
 it("names the address a request went to, without its query", () => {
   expect(step("GET /poppy/tasks?cursor=abc · Poppy Session").text).toBe(
-    "Read /poppy/tasks",
+    "Sent a read request to /poppy/tasks",
   );
 });
