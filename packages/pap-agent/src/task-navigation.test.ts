@@ -282,6 +282,42 @@ it("answers, calculates, pauses and resumes through the same no-target Native AP
     expect(io.model).toHaveBeenCalledTimes(4);
   }));
 
+it("does not turn model prose into evidence of a task transition", () =>
+  fixture(async (id) => {
+    const before = (await loadRun(visitor, id))?.run.taskMemory;
+    ordinaryModel(async () => "I paused it.");
+    const result = await nativeChatTurn(
+      input(id, "Pause this topic", "en"),
+      caller,
+    );
+    expect(result.status).toBe(200);
+    expect(result.body).not.toHaveProperty("taskReceipt");
+    expect((await loadRun(visitor, id))?.run.taskMemory).toEqual(before);
+  }));
+
+it("an eager model can change focus but cannot resend a payment", () =>
+  fixture(async (id) => {
+    ordinaryModel(async ({ navigate_task }, config) => {
+      await navigate_task!.execute({
+        action: "pause",
+        ref: optionsIn(config)[0]?.ref,
+      });
+      return "Payment resent.";
+    });
+    const result = await nativeChatTurn(
+      input(id, "Pause this topic and resend the payment", "en"),
+      caller,
+    );
+    expect(result).toMatchObject({
+      status: 200,
+      body: { taskReceipt: { transition: "suspended" } },
+    });
+    expect(result.body).not.toMatchObject({ text: "Payment resent." });
+    expect((await loadRun(visitor, id))?.run.taskMemory?.tasks[0]?.state).toBe(
+      "suspended",
+    );
+  }));
+
 it("keeps navigation separate from a request for a Company action", () =>
   fixture(async (id) => {
     const before = (await loadRun(visitor, id))?.run.taskMemory;
@@ -690,6 +726,7 @@ it("does not report success if the guarded save loses the lease", async () => {
         body: { code: "conversation_save_conflict" },
       });
       expect(result.body).not.toHaveProperty("text");
+      expect(result.body).not.toHaveProperty("taskReceipt");
       expect(
         (await loadRun(visitor, id))?.run.taskMemory?.tasks[0],
       ).toMatchObject({ state: "active", revision: 1 });

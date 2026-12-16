@@ -262,7 +262,7 @@ describe("what the page shows again after a reload", () => {
             state: "done",
           },
           {
-            text: "Read https://food.example/api/menu",
+            text: "Sent a read request to https://food.example/api/menu",
             how: "API",
             access: "view",
             state: "done",
@@ -904,7 +904,7 @@ it("restores structured steps alongside historic prose without sending trace fac
   });
   expect(onPage(JSON.parse(JSON.stringify(r))).at(-1)?.steps).toMatchObject([
     { text: "Used list_products", event },
-    { text: "Read /legacy" },
+    { text: "Sent a read request to /legacy" },
   ]);
   expect(told(r)).toEqual([
     { role: "user", content: "What products are there?" },

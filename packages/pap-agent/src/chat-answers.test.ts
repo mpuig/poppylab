@@ -1424,6 +1424,25 @@ describe("Iris's other questions, answered by their options", () => {
     expect(c.resume).toBe(kept);
   });
 
+  it("lets a current retry survive an unrelated dropped task without reviving it", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank")],
+      taskMemory: {
+        tasks: [],
+        ended: { id: "dropped", state: "cancelled", at: Date.now() },
+      },
+    };
+    const words = "try again";
+    const open = { retry: { asked: "new failed lookup", company: bank } };
+    const { turn } = await answer(run, words, picks("retry", words), open);
+    expect(turn.asked).toBe(open.retry.asked);
+    expect(run.taskMemory?.ended?.id).toBe("dropped");
+    const ignored = await answer(run, words, () => readingAnswer(), open);
+    expect(ignored.turn.asked).toBe(words);
+    expect(ignored.answered).toBeDefined();
+  });
+
   it("asks a request that failed again on the retry option", async () => {
     const run: Run = {
       ...conversation(),

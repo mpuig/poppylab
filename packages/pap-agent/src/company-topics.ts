@@ -2,7 +2,7 @@
 import { demoTopics } from "./company-capability-demo";
 import type { CatalogCompany } from "./company-catalog";
 import { listIn, quoteIn, type Language } from "./language";
-import type { Connection } from "./runtime";
+type Declaration = Pick<CatalogCompany, "key" | "topics">;
 
 const TOPIC_LIMIT = 3;
 const SCAN_LIMIT = 24;
@@ -16,23 +16,12 @@ function labelOf(value: string) {
     : undefined;
 }
 
-export function topicsOf(
-  connection: Connection,
-  language: Language,
-  catalog?: Pick<CatalogCompany, "key" | "topics">,
-): string[] {
+export function topicsOf(language: Language, catalog?: Declaration): string[] {
   const declared = catalog?.topics ?? [];
   const demo = catalog?.key ? demoTopics(catalog.key, declared, language) : [];
   if (demo.length) return demo;
-  const skills =
-    connection.sessionId && connection.tasks?.sid === connection.sessionId
-      ? connection.tasks.value.skills
-      : [];
-  const labels = [
-    ...declared.slice(0, SCAN_LIMIT),
-    ...skills.slice(0, SCAN_LIMIT).map(({ name }) => name),
-    ...(connection.offered ?? []).slice(0, SCAN_LIMIT).map(({ name }) => name),
-  ];
+  // Connection notices precede session tools. Never fetch or infer labels.
+  const labels = declared.slice(0, SCAN_LIMIT);
   const seen = new Set<string>();
   return labels
     .flatMap((value) => {
@@ -48,12 +37,11 @@ export function topicsOf(
 
 /** Announce declarations, not access. Without names, the connect reply invites a request. */
 export function capabilityNotice(
-  connection: Connection,
   name: string,
   language: Language,
-  catalog?: CatalogCompany,
+  catalog?: Declaration,
 ) {
-  const topics = topicsOf(connection, language, catalog);
+  const topics = topicsOf(language, catalog);
   if (!topics.length) return undefined;
   const list = listIn(language, topics);
   return {

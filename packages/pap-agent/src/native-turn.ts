@@ -329,8 +329,12 @@ async function localAnswer(
   // Model prose is not a receipt. The guarded save can still replace this
   // reply with an error, and Native does not stream a success notice.
   const reply = taskControlReply(languageOf(run), control ?? "clarify");
-  if (control === "suspended" || control === "resumed")
+  if (control === "suspended" || control === "resumed") {
     recordOwn(run, undefined, "", reply, false, false);
+    // Only the local host receives this fact. A failed save replaces the
+    // entire reply; model-authored prose never supplies a task receipt.
+    return ownAnswer(turn, reply, [], { taskReceipt: { transition: control } });
+  }
   return ownAnswer(turn, reply);
 }
 

@@ -937,12 +937,7 @@ async function connect(
         "topics" in entry && originOf(entry) === originOf(connection),
     );
     return (
-      capabilityNotice(
-        connection,
-        companyName(connection),
-        language,
-        configured,
-      ) ?? []
+      capabilityNotice(companyName(connection), language, configured) ?? []
     );
   });
   if (full) {

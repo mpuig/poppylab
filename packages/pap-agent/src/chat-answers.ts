@@ -324,10 +324,24 @@ export async function answerQuestion(
     turn.correctedLogin = true;
     if (open && ("resume" in open || "signin" in open)) return undefined;
   }
-  // These words control conversation focus, not any pending question.
+  const asked = openQuestion(run, open);
+  const reads = !!turn.read || turn.reading !== undefined;
+  // Explicit controls outrank inferred consent. A bare continuation blocked
+  // by an older ended task can still answer the current Retry question.
   if (!request.example && turn.asked === message) {
     const task = localTaskRoute(run, written);
     if (task) {
+      if (
+        task.taskControl === "needRequest" &&
+        reads &&
+        asked &&
+        "asking" in asked &&
+        "retry" in asked.asking
+      ) {
+        await readingOf(turn);
+        const retry = await answerOpen(turn, request, asked, caller, said);
+        if (retry) return retry.answered;
+      }
       dropRequest(run);
       delete run.removing;
       return { reply: await replyToTaskControl(turn, task) };
@@ -335,9 +349,6 @@ export async function answerQuestion(
   }
   // Other words typed while a question of Iris's is open are its answer
   // first, as the reading finds it: it is waited for here.
-  const asked = openQuestion(run, open);
-  // Whether a model reads the words: never in demo mode.
-  const reads = !!turn.read || turn.reading !== undefined;
   if (asked && reads) {
     await readingOf(turn);
     const answered = await answerOpen(turn, request, asked, caller, said);
