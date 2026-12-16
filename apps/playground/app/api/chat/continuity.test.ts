@@ -1684,16 +1684,30 @@ describe("how many calls of the model a turn makes, and when", () => {
     },
   );
 
-  it("reads an explicitly targeted Company's discovery while reading runs", async () => {
-    await conversation(food);
-    const { seen, meanwhile } = overlapping();
-    discover.mockImplementation(async (url: string) => {
-      meanwhile();
-      return discovered(new URL(url).origin, names[new URL(url).origin]!);
+  it("honors an explicit target without routing and sets it up after the reading", async () => {
+    await conversation(food, bank);
+    let start!: () => void;
+    let release!: (value: string) => void;
+    const started = new Promise<void>((resolve) => (start = resolve));
+    const reading = new Promise<string>((resolve) => (release = resolve));
+    read.mockImplementationOnce(() => {
+      start();
+      return reading;
     });
     model.mockResolvedValue("The model's answer.");
-    expect((await say("placeholder question", food)).status).toBe(200);
-    expect(seen.overlapped).toBe(true);
+    const turn = say("placeholder question", food);
+    await started;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const beforeReading = discover.mock.calls.length;
+    release(readingAnswer({ language: "es", kind: "request" }));
+    const { status, answer } = await turn;
+    expect(beforeReading).toBe(0);
+    expect(status).toBe(200);
+    expect(answer.text).toBe("The model's answer.");
+    expect(choose).not.toHaveBeenCalled();
+    expect(discover.mock.calls.map(([url]) => new URL(url).origin)).toEqual([
+      food,
+    ]);
   });
 
   it("waits for the reading before the Company's discovery when a change is listed: the record may answer", async () => {

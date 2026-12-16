@@ -30,7 +30,6 @@ import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
 import { modelReply, type Read } from "./chat-company-model";
 import { ChatCapacity } from "./chat-capacity";
-import { PreparedTrace } from "./prepared-trace";
 import { modelUseFor } from "./chat-model-policy";
 import { demoGuided, demoKey, demoReply } from "./chat-demo";
 import { demoExampleAt } from "./demo-examples";
@@ -385,17 +384,6 @@ async function executeTurn(
   let free: FreeTurn | undefined;
   let turnTag: symbol | undefined;
   let heldTurn: HeldTurn | undefined;
-  /**
-   * The only Company's discovery and Session, started while the routing
-   * question was asked (`HeldTurn.prepare`), with the lines it wrote.
-   */
-  let prepared:
-    | {
-        connection: Connection;
-        lines: PreparedTrace;
-        early: ReturnType<typeof settled<Record<string, ApiTool>>>;
-      }
-    | undefined;
   try {
     const request = checkChatBody(await input.read(), caller);
     if ("refused" in request) return request.refused;
@@ -718,26 +706,6 @@ async function executeTurn(
       direct = answered.direct;
       scope.connection = answered.connection;
     } else {
-      // The conversation's only Company: its discovery and Session start
-      // before the routing question is settled, unless the reading might
-      // keep the turn local. Nothing of the User's request goes with
-      // them, and their lines are the turn's only if the turn stays there.
-      turn.prepare = (at) => {
-        if (prepared || !turn.read || turn.outcomesListed) return;
-        const lines = new PreparedTrace();
-        prepared = {
-          connection: at,
-          lines,
-          early: settled(
-            connect(
-              at,
-              lines,
-              shown,
-              turnAddressed(turn, [at], () => use.used),
-            ),
-          ),
-        };
-      };
       const chosen = await chooseCompany(turn, request);
       if (chosen) return chosen;
     }
@@ -764,59 +732,16 @@ async function executeTurn(
       scope.proposals = new Set(Object.values(at.operations ?? {}));
     };
     begin(connection);
-    // Each tool is this Company's only while the request was asked of it.
-    const connecting = () => {
-      scope.stage = "pap";
-      const at = connection!;
-      return connect(
-        at,
-        trace,
-        shown,
-        turnAddressed(turn, [at], () => use.used),
-      );
-    };
-    // The Company's discovery and Session while the reading comes, when
-    // the reading can't answer the turn from the record: no change is
-    // listed. Nothing of the User's request goes with them, and they
-    // touch nothing a forget clears (the summary, the model's turns, what
-    // waited); a turn the reading ends leaves the connection as it is.
-    // Started already, with the routing question, when the turn stayed at
-    // the Company it was started for: its lines are the turn's from now on.
-    const adopted =
-      prepared?.connection === connection && !turn.also.length
-        ? prepared
-        : undefined;
-    if (adopted) {
-      scope.stage = "pap";
-      adopted.lines.attach(trace);
-    }
-    let early = adopted
-      ? adopted.early
-      : turn.read && !turn.outcomesListed && !turn.also.length
-        ? settled(connecting())
-        : undefined;
-    // What the reading decides first: Iris forgets at once, or answers a
-    // thanks, and the turn asks nothing of the Company.
+    // Local answers and commands can finish the turn or change its target.
     const first = await readFirst(turn);
-    if (first) {
-      await early?.done;
-      return first;
-    }
-    // One of the agent's own commands the reading found, read while the
-    // Company's discovery ran (`typedCommands`): Iris answers it, or its
-    // rest goes on, at the Company it connected when that is another.
+    if (first) return first;
     if (turn.commands) {
       const commanded = await typedCommands(turn);
-      if (commanded) {
-        await early?.done;
-        return commanded;
-      }
+      if (commanded) return commanded;
       if (scope.connection && scope.connection !== connection) {
-        await early?.done;
         connection = scope.connection;
         delete scope.fallback;
         turn.also = [];
-        early = undefined;
         begin(connection);
       }
     }
@@ -826,10 +751,18 @@ async function executeTurn(
       const told = await outcomeTurn(turn);
       if (told) return told;
     }
+    grant.throwIfAborted();
     if (turn.also.length && !direct)
       return await severalTurn(turn, [...turn.also, connection], connection);
     if (!direct) beginRoutedTask(run, turn.asked, [originOf(connection)]);
-    const tools = early ? await early.value() : await connecting();
+    // Each tool is this Company's only while the request was asked of it.
+    scope.stage = "pap";
+    const tools = await connect(
+      connection,
+      trace,
+      shown,
+      turnAddressed(turn, [connection], () => use.used),
+    );
     grant.throwIfAborted();
     connection.offered = offeredTools(tools);
     run.calls++;
@@ -1061,9 +994,6 @@ async function executeTurn(
     // The reading has come before the conversation is kept: its language
     // is the conversation's from this turn on. It never fails.
     if (heldTurn?.read) await heldTurn.read();
-    // A discovery started for a Company the turn went past has ended
-    // before the conversation is kept.
-    await prepared?.early.done;
     const { run, connection, parts, context, proposals, did, knewLost } = scope;
     // Whose accounts what the turn did could hold: in a turn with several
     // Companies, what it read at any of them.
@@ -1194,18 +1124,6 @@ function readTyped(
     companies,
   );
   return { answer: reading, language, listed: ids.size > 0 };
-}
-
-/**
- * Work started now and waited for later: `done` once it has ended, in
- * any way, and `value` for its result, or its error, where it is used.
- */
-function settled<T>(promise: Promise<T>) {
-  const done = promise.then(
-    () => undefined,
-    () => undefined,
-  );
-  return { done, value: () => promise };
 }
 
 /**

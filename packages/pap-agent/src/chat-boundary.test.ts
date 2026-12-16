@@ -1,8 +1,5 @@
 import { expect, it, vi } from "vitest";
 import { ChatCapacity } from "./chat-capacity";
-import { PreparedTrace } from "./prepared-trace";
-import { notSent } from "./extension-request";
-import { pushTraceEvent, traceEventAt } from "./protocol-event";
 import { chatTurn } from "./chat";
 
 it("does not silently upgrade legacy restricted requests to ordinary chat", async () => {
@@ -18,30 +15,6 @@ it("does not silently upgrade legacy restricted requests to ordinary chat", asyn
   });
   expect(result.status).toBe(400);
   expect(read).not.toHaveBeenCalled();
-});
-
-it("keeps speculative traces isolated and forwards later corrections to the adopted log", () => {
-  const trace = new PreparedTrace();
-  const turn = ["routing"];
-  pushTraceEvent(trace, "A session", { kind: "session", signedIn: false });
-  expect(turn).toEqual(["routing"]);
-  trace.attach(turn);
-  notSent(trace, "permission", "GET", "/account");
-  expect(turn).toEqual([
-    "routing",
-    "A session",
-    "Not sent · GET /account · permission not granted",
-  ]);
-  expect(traceEventAt(turn, 1)).toEqual({
-    kind: "session",
-    signedIn: false,
-  });
-  expect(traceEventAt(turn, 2)).toEqual({
-    kind: "not-sent",
-    reason: "permission",
-    target: "/account",
-  });
-  expect(() => trace.attach([])).toThrow();
 });
 
 it.each([false, true])(

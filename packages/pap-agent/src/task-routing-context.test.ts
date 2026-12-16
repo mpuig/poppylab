@@ -109,7 +109,6 @@ async function routeMessage(
       ? { read: async () => (turn.reading = options.reading ?? null) }
       : {}),
     open,
-    prepare: vi.fn(),
   };
   const request: ChatRequest = {
     body: { companies: true, company: options.hint },
@@ -132,7 +131,6 @@ async function routeMessage(
 async function typed(...args: Parameters<typeof routeMessage>) {
   const { reply, turn } = await routeMessage(...args);
   expect(turn.scope.connection).toBeUndefined();
-  expect(turn.prepare).not.toHaveBeenCalled();
   return reply;
 }
 
@@ -989,7 +987,6 @@ describe("login continuation routing", () => {
       expect(turn.asked).toBe(asked);
       expect(turn.scope.connection).toBe(restored.connections[1]);
       expect(turn.also).toEqual([utility]);
-      expect(turn.prepare).not.toHaveBeenCalled();
       expect(utility.resume).toBeUndefined();
     },
   );
@@ -1089,7 +1086,6 @@ describe("login continuation routing", () => {
     });
     expect(reply).toBeDefined();
     expect(turn.scope.connection).toBeUndefined();
-    expect(turn.prepare).not.toHaveBeenCalled();
   });
 
   it("invalidates the pending wait before a narrowed correction has an answer or a new consent", async () => {

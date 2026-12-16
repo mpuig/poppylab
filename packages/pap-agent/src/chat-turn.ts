@@ -161,18 +161,8 @@ export type HeldTurn = {
    * no reading was asked.
    */
   read?: () => Promise<Reading | null | undefined>;
-  /**
-   * The turn has its Company, and reads the agent's own commands in the
-   * User's words once that Company's discovery has started
-   * (`typedCommands`), so the two overlap.
-   */
+  /** Check typed commands before setting up the routed Company's tools. */
   commands?: true;
-  /**
-   * Starts the discovery and Session of the conversation's only Company
-   * while the routing question is asked (`chat.ts`): nothing of the
-   * User's request goes with them.
-   */
-  prepare?: (at: Connection) => void;
   /** Whether the reading lists a change whose outcome it could name. */
   outcomesListed?: boolean;
   /** The question of Iris's that was open when the message came. */
@@ -284,8 +274,7 @@ export function turnInstructions(
 
 /** Switch the effective request and its transcript provenance together.
  * Only the original input can have `typed === undefined`: reusing the
- * reading of a choice for the request it unlocks would change task identity.
- * Keep the turn object live for tools prepared before the choice settled. */
+ * reading of a choice for the request it unlocks would change task identity. */
 export function replaceRequest(
   turn: Mutable<Pick<HeldTurn, "asked" | "typed">>,
   asked: string,
@@ -411,9 +400,6 @@ export function turnAddressed(
   aboutCompanies?: () => boolean,
 ): Addressed {
   const { conversation: run, catalog, scope } = turn;
-  // Read when a tool is called, not when the Company's tools are made: a
-  // discovery started before the routing question answered is asked of
-  // the request and the choice the turn settles on.
   return {
     get asked() {
       return turn.asked;

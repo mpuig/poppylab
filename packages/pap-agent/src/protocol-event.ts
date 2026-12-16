@@ -111,19 +111,13 @@ export type TraceEvent = TraceFact & { index: number };
 
 // Live trace arrays are append-only. Evidence belongs to a slot; rewriting
 // or reusing it with identical text is indistinguishable from the original.
-// Start a new array instead. attachTrace clears facts when it drains a source.
+// Start a new array instead.
 const facts = new WeakMap<readonly string[], Map<number, TraceFact>>();
-const destinations = new WeakMap<string[], string[]>();
 
 export function traceEventAt(lines: readonly string[], index: number) {
   const slot = index < 0 ? lines.length + index : index;
   const fact = facts.get(lines)?.get(slot);
   return fact && fact.text === lines[slot] ? fact.event : undefined;
-}
-
-export function traceDestination(lines: string[]): string[] {
-  const target = destinations.get(lines);
-  return target ? traceDestination(target) : lines;
 }
 
 function publicText(text: string, event: ProtocolEvent | undefined) {
@@ -148,13 +142,12 @@ export function pushTraceEvent(
   text: string,
   event: ProtocolEvent,
 ) {
-  const target = traceDestination(lines);
   const safe = protocolEvent(event);
   const line = publicText(text, safe);
-  const index = target.push(line) - 1;
+  const index = lines.push(line) - 1;
   if (!safe) return;
-  let sidecar = facts.get(target);
-  if (!sidecar) facts.set(target, (sidecar = new Map()));
+  let sidecar = facts.get(lines);
+  if (!sidecar) facts.set(lines, (sidecar = new Map()));
   sidecar.set(index, { text: line, event: safe });
 }
 
@@ -175,15 +168,6 @@ export function joinTrace(...groups: ReadonlyArray<readonly string[]>) {
   const lines: string[] = [];
   for (const group of groups) appendTrace(lines, group);
   return lines;
-}
-
-export function attachTrace(source: string[], target: string[]) {
-  if (destinations.has(source) || traceDestination(target) === source)
-    throw Error("Trace already attached");
-  appendTrace(target, source);
-  source.length = 0;
-  facts.delete(source);
-  destinations.set(source, target);
 }
 
 // Read older diagnostic lines, but never write framed strings.

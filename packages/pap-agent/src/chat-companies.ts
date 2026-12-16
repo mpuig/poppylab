@@ -422,13 +422,7 @@ export async function chooseCompany(
     !turn.correctedLogin &&
     asked === turn.written &&
     turn.read !== undefined;
-  const prepareOnlyCompany = () => {
-    if (run.connections.length === 1 && (chose === undefined || hinted))
-      turn.prepare?.(run.connections[0]!);
-  };
-  if (!canReadStatus) prepareOnlyCompany();
-  // Keep routing and the existing reading concurrent. For an eligible turn,
-  // defer only speculative discovery until the reading rules out local status.
+  // Routing and reading can overlap; neither starts Company discovery.
   const routed = routeCompany(run, asked, chose, {
     ...(body.companies === true ? { catalog } : {}),
     ask: (question) =>
@@ -442,13 +436,10 @@ export async function chooseCompany(
   });
   const localStatus =
     canReadStatus && (await readingOf(turn))?.kind === "connection_status";
-  if (canReadStatus && !localStatus) prepareOnlyCompany();
   const route = await routed;
   if (localStatus) return await ownTurn(turn);
-  // One of the agent's own commands, as the reading found it in the
-  // User's typed words (`typedCommands`). For a Company chosen, the turn
-  // reads it once the Company's discovery has started (`chat.ts`), so the
-  // two overlap; for anything else, here, before Iris answers or asks.
+  // For a routed Company, check typed commands in the turn before setup.
+  // Otherwise check them here, before Iris answers or asks.
   if (body.companies === true && turn.read) {
     if ("connection" in route) turn.commands = true;
     else {
@@ -458,7 +449,7 @@ export async function chooseCompany(
   }
   // What the reading decides, which ran while the routing question did:
   // a forget or a thanks, before Iris answers or asks anything here. A
-  // Company chosen goes on, and the turn decides it there (`chat.ts`).
+  // Company chosen goes on, and the turn decides it before setup (`chat-engine.ts`).
   const first = "connection" in route ? undefined : await readFirst(turn);
   if (first) return first;
   // About no Company (a greeting, a note to keep, a request to forget):
