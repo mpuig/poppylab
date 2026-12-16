@@ -138,6 +138,47 @@ const hypotheticalLabel = {
   fr: "Calcul hypothétique",
 };
 
+const compactReviewExpression = (expression: string) =>
+  expression.replace(/\s+/g, "").replace(/[−–]/g, "-");
+
+function reviewCalculation(
+  asked: string,
+  expression: string,
+  currency: string | undefined,
+  cardCurrency: unknown,
+) {
+  // A tool result proves the math, not that the model chose the right
+  // operands or operation. Review has no balance lookup; only echo an
+  // explicit sum or difference the user wrote in this turn.
+  const formulas = asked.matchAll(
+    /\d+(?:\.\d+)?(?:\s*[+*/×÷−–-]\s*\d+(?:\.\d+)?)+/gu,
+  );
+  for (const { 0: literal, index } of formulas) {
+    if (
+      !/^\d+(?:\.\d+)?(?:\s*\+\s*|\s+[-−–]\s+)\d+(?:\.\d+)?$/.test(literal) ||
+      compactReviewExpression(literal) !== compactReviewExpression(expression)
+    )
+      continue;
+    const before = asked.slice(0, index);
+    const after = asked.slice(index + literal.length);
+    if (
+      /[\p{L}\p{N}_.,:/]$|[\d(+*/×÷−–\-$€£¥₹]\s*$/u.test(before) ||
+      /^[\p{L}\p{N}_:/]|^[.,]\d|^\s*[)+*/×÷−–\-$€£¥₹\d]/u.test(after)
+    )
+      continue;
+    const prefix = /\b([A-Z]{3})\s+$/.exec(before)?.[1];
+    const suffix = /^\s+([A-Z]{3})\b/.exec(after)?.[1];
+    const unit = prefix ?? suffix;
+    if (
+      (!prefix || !suffix || prefix === suffix) &&
+      unit === currency &&
+      (!unit || (isCurrencyCode(unit) && unit === cardCurrency))
+    )
+      return true;
+  }
+  return false;
+}
+
 async function reviewTerms(
   turn: HeldTurn,
   selection: NativeSelection,
@@ -199,7 +240,11 @@ async function reviewTerms(
   const calculator = calculateTool();
   let payload: string | undefined;
   let replaced: DraftOutcome | undefined;
-  const calculations: { expression: string; value: Calculated }[] = [];
+  const calculations: {
+    expression: string;
+    value: Calculated;
+    inspected: boolean;
+  }[] = [];
   // The model can use the tools, but no draft prose may reach the user,
   // including through streaming before the pending card is revalidated.
   const modelTurn = { ...turn, stream: undefined };
@@ -213,8 +258,9 @@ async function reviewTerms(
         instructions: turnInstructions(
           turn,
           draft
-            ? "Inspect operation_terms first. For an explicit correction only, stage exactly one complete replacement with revise_terms. For hypothetical amounts use calculate instead; never combine calculation and revision. Ask for clarification if ambiguous. No approvals, withdrawals or execution. A draft is not a confirmed change."
-            : "Local review only. Use operation_terms for pending terms and calculate for hypothetical amounts. No Company contact or decision is possible. Do not claim a change was made.",
+            ? "Inspect operation_terms first. For an explicit correction only, stage exactly one complete replacement with revise_terms. Never combine calculation and revision. Ask for clarification if ambiguous. No approvals, withdrawals or execution. A draft is not a confirmed change."
+            : "Local review only. Inspect operation_terms for pending terms. No Company contact or decision is possible. Do not claim a change was made.",
+          "After inspecting terms, use calculate only for a sum or difference explicitly written in the current user message. Do not infer a balance, operands or a currency from earlier dialogue.",
           operationsNote([connection], Date.now(), true),
         ),
         waiting: waitingReminder([connection]),
@@ -226,10 +272,15 @@ async function reviewTerms(
               if (closed) throw Error("Review ended");
               check();
               calculated = true;
+              const inspected = consulted;
               const value = (await calculator.execute(input)) as Calculated;
               check();
-              if (typeof input?.expression === "string")
-                calculations.push({ expression: input.expression, value });
+              calculations.push({
+                expression:
+                  typeof input?.expression === "string" ? input.expression : "",
+                value,
+                inspected,
+              });
               return value;
             },
           },
@@ -295,11 +346,20 @@ async function reviewTerms(
     : undefined;
   const calculation = calculations.length === 1 ? calculations[0] : undefined;
   let hypothetical: string | undefined;
-  if (calculation && "result" in calculation.value) {
-    const { result, exact, currency } = calculation.value;
+  if (
+    calculation?.inspected &&
+    "result" in calculation.value &&
+    calculation.value.exact &&
+    reviewCalculation(
+      turn.asked,
+      calculation.expression,
+      calculation.value.currency,
+      current.op.terms?.currency,
+    )
+  ) {
+    const { result, currency } = calculation.value;
     const expression = calculation.expression.replace(/\s+/g, " ").trim();
-    const unit = currency && isCurrencyCode(currency) ? ` ${currency}` : "";
-    hypothetical = `${hypotheticalLabel[language]}: ${expression} ${exact ? "=" : "≈"} ${result}${unit}.`;
+    hypothetical = `${hypotheticalLabel[language]}: ${expression} = ${result}${currency ? ` ${currency}` : ""}.`;
   }
   const text = [draftStatus, pending, hypothetical]
     .filter(Boolean)

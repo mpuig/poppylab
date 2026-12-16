@@ -1641,7 +1641,10 @@ it.each(["current", "handoff", "local"] as const)(
       reads: [],
       posts: [],
       operation: updated,
-      text: expect.stringContaining("289"),
+      text:
+        arm === "local"
+          ? expect.not.stringContaining("289")
+          : expect.stringContaining("289"),
     });
     expect(rows[4]).toMatchObject({ reads: [], posts: [], operation: updated });
     if (arm === "local")
@@ -1691,7 +1694,7 @@ it("keeps the same revision tools across corrections, hypotheticals, ambiguity a
       },
     });
   }
-  expect(rows[3]).toMatchObject({ text: expect.stringContaining("279") });
+  expect(rows[3]).toMatchObject({ text: expect.not.stringContaining("279") });
 });
 
 it("runs ten unified messages without a caller mode switch or cross-bank contact", async () => {
@@ -1741,7 +1744,7 @@ it("runs ten unified messages without a caller mode switch or cross-bank contact
         : {}),
     });
   }
-  expect(rows[4]).toMatchObject({ text: expect.stringContaining("279") });
+  expect(rows[4]).toMatchObject({ text: expect.not.stringContaining("279") });
 });
 
 it.each([
@@ -2983,38 +2986,134 @@ it("reports a pending revision without repeating the model's execution claim or 
   });
 });
 
-it.each(["valid", "invalid", "revoked"] as const)(
-  "only reports a successful hypothetical calculation backed by a current pending revision: %s",
-  async (kind) => {
+it("does not publish fictional arithmetic when the user asks for proposal status", async () => {
+  await transferBank(async (step, id, posts) => {
+    const { workspace } = await warmedCedar(step, id);
+    const message = "Prepare a transfer of EUR 25 to Mira at Cedar Bank.";
+    io.model.mockImplementationOnce(
+      async (_p, _m, tools: Record<string, ApiTool>) => {
+        await tools.prepare_terms!.execute({ ...termsArgs, amount: 25 });
+        return "Pending.";
+      },
+    );
+    const before = await step(message, undefined, {
+      prepare: workspace.prepare("propose_transfer", message),
+    });
+    expect(before.connections[1]!.operations!.local!.terms).toMatchObject({
+      total_cents: 2500,
+      currency: "EUR",
+    });
+    io.model.mockImplementationOnce(
+      async (_p, _m, tools: Record<string, ApiTool>) => {
+        await tools.calculate!.execute({
+          expression: "900+100",
+          currency: "USD",
+        });
+        return "The balance is 1000 USD.";
+      },
+    );
+    const after = await step("What is the status?", undefined, {
+      native: workspace.selection!,
+      review: reviewRef,
+    });
+    const pending = "still waits for your approval: nothing has been done yet";
+    expect(visible).toMatchObject({
+      text: expect.stringContaining(pending),
+      spoken: expect.stringContaining(pending),
+    });
+    for (const output of [
+      JSON.stringify(visible),
+      after.history.at(-1)?.content,
+    ]) {
+      expect(output).not.toMatch(/900|1000|USD|Hypothetical calculation/);
+    }
+    expect(after.asking).toEqual(before.asking);
+    expect(after.connections[1]!.operations).toEqual(
+      before.connections[1]!.operations,
+    );
+    expect(io.transport).not.toHaveBeenCalled();
+    expect(io.discover).not.toHaveBeenCalled();
+    expect(posts).toHaveLength(1);
+  }, "dialogue");
+});
+
+it.each<{
+  kind: string;
+  message?: string;
+  expression?: string;
+  currency?: string;
+  hypothetical?: string;
+}>([
+  { kind: "valid", hypothetical: "15+10 = 25." },
+  {
+    kind: "explicit-279",
+    message: "What if it were 319 - 40 EUR?",
+    expression: "319-40",
+    currency: "EUR",
+    hypothetical: "319-40 = 279.00 EUR.",
+  },
+  { kind: "invalid", expression: "10/0" },
+  { kind: "uninspected" },
+  { kind: "late-inspection" },
+  { kind: "invented-operand", expression: "15+11" },
+  { kind: "changed-operator", expression: "15-10" },
+  { kind: "partial-expression", message: "What if it were 15+10+2?" },
+  { kind: "invented-currency", currency: "EUR" },
+  {
+    kind: "different-currency",
+    message: "What if it were 15+10 USD?",
+    currency: "USD",
+  },
+  {
+    kind: "unknown-currency",
+    message: "What if it were 15+10 ZZZ?",
+    currency: "ZZZ",
+  },
+  { kind: "revoked" },
+])(
+  "only publishes explicit, supported arithmetic on an inspected current review: $kind",
+  async ({
+    kind,
+    message = "What if it were 15+10?",
+    expression = "15+10",
+    currency,
+    hypothetical,
+  }) => {
     await withPreparation(async (step, _id, workspace, posts) => {
       const before = await pendingReview(step, workspace);
       const selection = workspace.selection!;
       io.model.mockImplementationOnce(
         async (_p, _m, tools: Record<string, ApiTool>) => {
-          await tools.operation_terms!.execute({});
-          await tools.calculate!.execute({
-            expression: kind === "invalid" ? "10/0" : "15+10",
-          });
+          if (kind !== "uninspected" && kind !== "late-inspection")
+            await tools.operation_terms!.execute({});
+          await tools.calculate!.execute({ expression, currency });
+          if (kind === "late-inspection")
+            await tools.operation_terms!.execute({});
           if (kind === "revoked") workspace.clear();
           return "Your transfer completed. Your new balance is 25.";
         },
       );
-      const saved = await step("What if it were 15+10?", undefined, {
+      const saved = await step(message, undefined, {
         native: selection,
         review: reviewRef,
         status: kind === "revoked" ? 400 : 200,
       });
-      const hypothetical = "Hypothetical calculation: 15+10 = 25.";
       expect(JSON.stringify(visible)).not.toContain("Your transfer completed");
       expect(JSON.stringify(saved.history)).not.toContain("Your new balance");
-      if (kind === "valid") {
+      if (hypothetical) {
+        const expected = `Hypothetical calculation: ${hypothetical}`;
         expect(visible).toMatchObject({
-          text: expect.stringContaining(hypothetical),
+          text: expect.stringContaining(expected),
+          spoken: expect.stringContaining("Hypothetical calculation"),
         });
-        expect(saved.history.at(-1)?.content).toContain(hypothetical);
+        expect(saved.history.at(-1)?.content).toContain(expected);
       } else {
-        expect(JSON.stringify(visible)).not.toContain(hypothetical);
-        expect(JSON.stringify(saved.history)).not.toContain(hypothetical);
+        expect(JSON.stringify(visible)).not.toContain(
+          "Hypothetical calculation",
+        );
+        expect(JSON.stringify(saved.history)).not.toContain(
+          "Hypothetical calculation",
+        );
       }
       if (kind === "revoked") expect(saved.history).toEqual(before.history);
       expect(saved.asking).toEqual(before.asking);
