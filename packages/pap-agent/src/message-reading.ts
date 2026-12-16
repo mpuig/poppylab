@@ -873,12 +873,17 @@ function outcomeOf(
   return null;
 }
 
+type AskReading = (
+  question: Parameters<AskModel>[0],
+  signal: AbortSignal,
+) => ReturnType<AskModel>;
+
 /**
  * The reading of the User's message, or `null`: the model gave no answer
  * in time, couldn't be asked, or answered something else than an object.
  */
 export function readMessage(
-  ask: AskModel,
+  ask: AskReading,
   message: string,
   input: ReadingInput,
   ids: ReadonlyMap<string, Candidate>,
@@ -905,7 +910,7 @@ export function readMessage(
  * fails, or answers something else than an object, gives neither, at once.
  */
 export function startReading(
-  ask: AskModel,
+  ask: AskReading,
   message: string,
   input: ReadingInput,
   ids: ReadonlyMap<string, Candidate>,
@@ -916,18 +921,28 @@ export function startReading(
   reading: Promise<Reading | null>;
   language: Promise<Reading["language"]>;
 } {
-  // Asked once, and each bound counted from now.
+  // The final deadline signals the transport before exposing fallback,
+  // without waiting for the transport to settle. The earlier bound only
+  // stops using the answer for that result.
   const question = readingQuestion(input, message);
-  const answer = Promise.resolve()
-    .then(() => ask(question))
-    .then(
-      (text) => (typeof text === "string" ? text : undefined),
-      () => undefined,
-    );
+  const controller = new AbortController();
+  const finalWait = Math.max(bounds.timeout, bounds.languageWait);
+  const answer = within(
+    Promise.resolve()
+      .then(() => ask(question, controller.signal))
+      .then(
+        (text) => (typeof text === "string" ? text : undefined),
+        () => undefined,
+      ),
+    finalWait,
+    () =>
+      controller.abort(new DOMException("Reading timed out.", "TimeoutError")),
+  );
+  const until = (ms: number) => (ms < finalWait ? within(answer, ms) : answer);
   const read = (text: string | undefined) =>
     parseReading(text, message, input, ids, options, companies);
-  const reading = within(answer, bounds.timeout).then(read);
-  const late = within(answer, bounds.languageWait).then(
+  const reading = until(bounds.timeout).then(read);
+  const late = until(bounds.languageWait).then(
     (text) => read(text)?.language ?? null,
   );
   return {
@@ -937,12 +952,19 @@ export function startReading(
 }
 
 /** What a promise gives within `ms`, or nothing once they have passed. */
-function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+function within<T>(
+  promise: Promise<T>,
+  ms: number,
+  onTimeout?: () => void,
+): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
     new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), ms);
+      timer = setTimeout(() => {
+        onTimeout?.();
+        resolve(undefined);
+      }, ms);
     }),
   ]).finally(() => clearTimeout(timer));
 }

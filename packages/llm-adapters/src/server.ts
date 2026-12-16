@@ -818,11 +818,20 @@ const said = (steps: string[]) =>
     .filter(Boolean)
     .join("\n\n");
 
+type QuestionLimits = {
+  maxOutputTokens: number;
+  reasoning?: number;
+} & (
+  | { timeout: number; abortSignal?: never }
+  | { abortSignal: AbortSignal; timeout?: never }
+);
+
 /**
  * One short answer from the selected model, with no tools and no turns
  * before it: for a choice Iris makes before a turn, such as which Company
  * the turn is for. The caller writes the instructions and reads the
- * answer; it is bounded in time and length.
+ * answer; it is bounded in time and length. A caller that owns the deadline
+ * passes its signal instead of starting a separate timeout here.
  *
  * Its answer is a line, so it is asked for with no reasoning and a few
  * tokens: a reasoning model's tokens for its reasoning count against the
@@ -835,7 +844,7 @@ export async function askModel(
   provider: string,
   question: { system: string; prompt: string },
   config?: ModelConfig,
-  limits: { timeout: number; maxOutputTokens: number; reasoning?: number } = {
+  limits: QuestionLimits = {
     timeout: 10000,
     maxOutputTokens: 64,
     reasoning: 1024,
@@ -867,9 +876,10 @@ async function asked(
   provider: string,
   question: { system: string; prompt: string },
   config: ModelConfig | undefined,
-  limits: { timeout: number; maxOutputTokens: number; reasoning?: number },
+  limits: QuestionLimits,
 ): Promise<{ text: string; whole: boolean }> {
-  const deadline = AbortSignal.timeout(limits.timeout);
+  const deadline = limits.abortSignal ?? AbortSignal.timeout(limits.timeout);
+  if (deadline.aborted) throw modelError(abortError(deadline), provider);
   const ask = (lowest: boolean) => {
     const { options, lowered } = selectedModel(
       provider,
@@ -905,6 +915,7 @@ async function asked(
     return answered(await first.answer);
   } catch (error) {
     if (
+      deadline.aborted ||
       !first.lowered ||
       !(error instanceof ModelRequestError) ||
       error.code !== "provider_request"

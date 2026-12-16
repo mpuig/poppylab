@@ -3,7 +3,7 @@
  * sent, and how strictly its answer is read. The model is scripted; the
  * messages are placeholders, never a User's own sentences.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { reportedIn } from "./chat-outcomes";
 import type { Asking } from "./chat-questions";
 import { holdRequest, typedBy } from "./chat-turn";
@@ -1068,7 +1068,7 @@ describe("asking for the reading", () => {
           setTimeout(
             () =>
               resolve(
-                JSON.stringify({ language, command: "forget", because: "x" }),
+                JSON.stringify({ language, command: "forget", because: "x y" }),
               ),
             40,
           ),
@@ -1118,6 +1118,50 @@ describe("asking for the reading", () => {
     );
     expect(await failing.reading).toBeNull();
     expect(await failing.language).toBeNull();
+  });
+
+  it("startReading signals only the final deadline and clears settled timers", async () => {
+    vi.useFakeTimers();
+    try {
+      let fetchSignal: AbortSignal | undefined;
+      const bounds = { timeout: 3000, languageWait: 8000 };
+      const never = startReading(
+        (_question, signal) => {
+          fetchSignal = signal;
+          return new Promise<string>(() => {});
+        },
+        "placeholder",
+        input,
+        ids,
+        new Map(),
+        bounds,
+      );
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await never.reading).toBeNull();
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await never.language).toBeNull();
+      expect(fetchSignal?.reason).toMatchObject({ name: "TimeoutError" });
+      expect(vi.getTimerCount()).toBe(0);
+
+      const quick = startReading(
+        async (_question, signal) => {
+          fetchSignal = signal;
+          return '{"language":"ca"}';
+        },
+        "placeholder",
+        input,
+        ids,
+        new Map(),
+        bounds,
+      );
+      expect(await quick.language).toBe("ca");
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is told, in English, to name no language for words that don't show one", () => {

@@ -22,11 +22,12 @@ const model = vi.hoisted(() => vi.fn());
  * default it keeps the conversation's language and reads nothing else.
  */
 const read = vi.hoisted(() =>
-  vi.fn(async (_provider: string, question: { prompt: string }) =>
-    JSON.stringify({
-      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
-        .language_so_far,
-    }),
+  vi.fn(
+    async (_provider: string, question: { system: string; prompt: string }) =>
+      JSON.stringify({
+        language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+          .language_so_far,
+      }),
   ),
 );
 // The routing question, before the turn.
@@ -2214,37 +2215,54 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
       },
     );
 
-    it("waits for a slow reading's language only while the conversation has none: later, the model is asked once the reading's own time is up", async () => {
-      READING_ASK.languageWait = 400;
-      /** When the turn's model is asked, from the start of the message. */
-      const modelAsked = async (message: string) => {
-        let at = Number.NaN;
+    it.each([
+      { language: undefined, deadline: 400 },
+      { language: "es" as const, deadline: 20 },
+    ])(
+      "signals the reading fetch to abort before the answer at the $deadline ms deadline",
+      async ({ language, deadline }) => {
+        READING_ASK.languageWait = 400;
+        const run = await conversation([shop]);
+        if (language) run.language = language;
+        const { askModel } = await vi.importActual<
+          typeof import("@poppy-lab/llm-adapters/server")
+        >("@poppy-lab/llm-adapters/server");
+        read.mockImplementationOnce(askModel);
+        const events: string[] = [];
+        // Exercise the real adapter but never use the network. Even after
+        // receiving abort, this transport never settles.
+        const fetchReading = vi.fn((_url: unknown, init?: RequestInit) => {
+          events.push("reading fetch");
+          init?.signal?.addEventListener("abort", () =>
+            events.push("reading abort"),
+          );
+          return new Promise<Response>(() => {});
+        });
+        vi.stubGlobal("fetch", fetchReading);
+        let elapsed = Number.NaN;
+        const from = performance.now();
         model.mockImplementationOnce(async () => {
-          at = performance.now();
+          elapsed = performance.now() - from;
+          events.push("answer model");
           return "The model's answer.";
         });
-        // A reading that never answers.
-        read.mockImplementationOnce(() => new Promise<string>(() => {}));
-        const from = performance.now();
-        await say(message, modelled);
-        return at - from;
-      };
-      /** The bounds the last reading's call was given. */
-      const limits = () => (read.mock.calls.at(-1) as unknown[])[3];
-      const run = await conversation([shop]);
-      // The conversation's first language: waited for, up to its bound,
-      // and the reading's call is given that long.
-      expect(await modelAsked("placeholder words")).toBeGreaterThanOrEqual(380);
-      expect(limits()).toMatchObject({ timeout: 400 });
-      expect(run.language).toBeUndefined();
-      // Once the conversation has a language: no longer than the reading's
-      // own time, and its call is bounded by that time too, a retry's
-      // included.
-      run.language = "es";
-      expect(await modelAsked("placeholder words")).toBeLessThan(300);
-      expect(limits()).toMatchObject({ timeout: 20 });
-      expect(run.language).toBe("es");
-    });
+        try {
+          const turn = await say("placeholder words", modelled);
+          expect(turn.answer.text).toBe("The model's answer.");
+          expect(events).toEqual([
+            "reading fetch",
+            "reading abort",
+            "answer model",
+          ]);
+          expect(fetchReading).toHaveBeenCalledTimes(1);
+          expect(run.language).toBe(language);
+          if (deadline === 400) expect(elapsed).toBeGreaterThanOrEqual(380);
+          else expect(elapsed).toBeLessThan(300);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      },
+    );
   });
 
   it("keeps Iris's lines in the language the reading finds, a command's too", async () => {

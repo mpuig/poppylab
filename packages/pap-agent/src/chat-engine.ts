@@ -1153,12 +1153,11 @@ function readTyped(
     ? READING_ASK.timeout
     : READING_ASK.languageWait;
   const { reading, language } = startReading(
-    (question) =>
+    (question, abortSignal) =>
       askModel(modelProvider(model.provider), question, model.modelConfig, {
-        ...READING_ASK,
-        // The call, a retry of it included, lasts as long as it is
-        // waited for.
-        timeout: languageWait,
+        maxOutputTokens: READING_ASK.maxOutputTokens,
+        reasoning: READING_ASK.reasoning,
+        abortSignal,
       }),
     written,
     input,
