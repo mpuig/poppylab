@@ -49,6 +49,7 @@ type OfflineDispatch = (
     headers: Readonly<Record<string, string>>;
     signal: AbortSignal;
   }>,
+  beforeSend: () => void,
 ) => Promise<unknown>;
 
 const denied = () => new Error("Native read not authorized");
@@ -78,8 +79,9 @@ function httpsUrl(value: string) {
 /** A turn-local guard, not an issuer or transport. The host has already
  * inspected a parameterless GET at a default-resource API. Only the host may
  * supply synthetic issuance, the existing operator key, and offline dispatch.
- * Dispatch must start the single attempt synchronously (no later scheduling,
- * redirect or retry); no live adapter is provided here. `current` must check
+ * The trusted dispatcher must call beforeSend synchronously at the final
+ * send boundary after any async preparation. No live adapter, redirect or
+ * retry is provided here. `current` must check
  * the live connection/turn, including lease, scope loss and inspected contract.
  * This cannot order remote dispatch against revocation in another process. */
 export function nativeReadGrant({
@@ -248,9 +250,26 @@ export function nativeReadGrant({
         DPoP: await proof(dpop, url, method, token),
       };
       check();
-      const result = await dispatch(url, { method, headers, signal });
-      check();
-      return result;
+      let open = true;
+      let authorized = false;
+      const beforeSend = () => {
+        if (!open) throw denied();
+        open = false;
+        check();
+        authorized = true;
+      };
+      try {
+        const result = await dispatch(
+          url,
+          { method, headers, signal },
+          beforeSend,
+        );
+        if (!authorized) throw denied();
+        check();
+        return result;
+      } finally {
+        open = false;
+      }
     } catch {
       // Do not surface callback, signing, or transport errors carrying secrets.
       throw denied();

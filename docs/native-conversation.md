@@ -43,6 +43,17 @@ and response consumption. Aborting stops waiting; it cannot recall a sent
 request or stop an OS lookup already in progress. This test does not connect
 Native turns to the transport or establish real grant provenance.
 
+**NSD3b (offline only):** `native-read-grant-fixture.ts` requires separate
+synthetic issuance evidence for a default-origin, DPoP-bound OpenAPI GET.
+It checks the exact endpoint, scopes, token, client, account, consent version,
+PAP session and keys. The trusted fake dispatcher must invoke a one-use
+`beforeSend` after asynchronous preparation; changed authority vetoes sending
+or returning the result. This limits the request, not the OAuth token's scopes.
+The fixture is not an issuer, and discovery cannot substitute for issuance.
+`native-read-fence.test.ts` separately demonstrates storage vetoes on reset,
+lease expiry and replacement. It does not dispatch a GET: a successful local
+check is not a durable authorization point.
+
 **NSD3 gate:** do not replace the map with generic `connect`. Require a
 pre-inspected exact endpoint, an existing PAP session, verified token-specific
 issuer, resource, account, scopes and DPoP key, and cancellation through

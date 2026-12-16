@@ -13,7 +13,7 @@ import { discovered } from "./company-fixture";
 import {
   nativeReadGrant,
   type SyntheticReadIssuance,
-} from "./native-read-grant";
+} from "./native-read-grant-fixture";
 import type { Connection } from "./run-types";
 
 const companyOrigin = "https://tides.example";
@@ -89,7 +89,10 @@ async function fixture() {
   const controller = new AbortController();
   const current = vi.fn<() => boolean>(() => true);
   const dispatch = vi.fn<Parameters<typeof nativeReadGrant>[0]["dispatch"]>(
-    async () => reading,
+    async (_url, _init, beforeSend) => {
+      beforeSend();
+      return reading;
+    },
   );
   return {
     options: {
@@ -135,21 +138,26 @@ it("dispatches the exact scoped OpenAPI GET once with existing PAP and DPoP cred
   await expect(send(...request)).rejects.toThrow(denial);
   await expect(result).resolves.toEqual(reading);
   await expect(send(...request)).rejects.toThrow(denial);
-  expect(current).toHaveBeenCalledTimes(3);
-  expect(dispatch).toHaveBeenCalledExactlyOnceWith(url, {
-    method: "GET",
-    signal: options.signal,
-    headers: {
-      "Poppy-Version": "1.0",
-      "Poppy-Extensions": expect.any(String),
-      "Poppy-Session": expect.any(String),
-      Authorization: "DPoP synthetic-access",
-      Signature: expect.any(String),
-      "Signature-Input": expect.any(String),
-      "Signature-Agent": expect.any(String),
-      DPoP: expect.any(String),
+  expect(current).toHaveBeenCalledTimes(4);
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+    url,
+    {
+      method: "GET",
+      signal: options.signal,
+      headers: {
+        "Poppy-Version": "1.0",
+        "Poppy-Extensions": expect.any(String),
+        "Poppy-Session": expect.any(String),
+        Authorization: "DPoP synthetic-access",
+        Signature: expect.any(String),
+        "Signature-Input": expect.any(String),
+        "Signature-Agent": expect.any(String),
+        DPoP: expect.any(String),
+      },
     },
-  });
+    expect.any(Function),
+  );
+  expect(dispatch.mock.calls[0]![2]).toThrow(denial);
   const { headers } = dispatch.mock.calls[0]![1];
   await expect(
     verifySessionHeader(headers["Poppy-Session"]!, {
@@ -360,13 +368,14 @@ it("checks live authority at dispatch and refuses without sending if stale", asy
 
 it("withholds the result when live authority disappears during dispatch", async () => {
   const { options, dispatch, current } = await fixture();
-  dispatch.mockImplementationOnce(async () => {
+  dispatch.mockImplementationOnce(async (_url, _init, beforeSend) => {
+    beforeSend();
     current.mockReturnValue(false);
     return reading;
   });
   await expect(nativeReadGrant(options)(...request)).rejects.toThrow(denial);
   expect(dispatch).toHaveBeenCalledOnce();
-  expect(current).toHaveBeenCalledTimes(3);
+  expect(current).toHaveBeenCalledTimes(4);
 });
 
 it("refuses dispatch if cancelled during asynchronous signing work", async () => {
@@ -381,12 +390,34 @@ it("refuses dispatch if cancelled during asynchronous signing work", async () =>
 
 it("withholds an in-flight result if a token rotates despite a live turn", async () => {
   const { options, dispatch, connection } = await fixture();
-  dispatch.mockImplementationOnce(async () => {
+  dispatch.mockImplementationOnce(async (_url, _init, beforeSend) => {
+    beforeSend();
     connection.token = "rotated-access";
     return reading;
   });
   await expect(nativeReadGrant(options)(...request)).rejects.toThrow(denial);
   expect(dispatch).toHaveBeenCalledOnce();
+});
+
+it("vetoes token replacement between signing and the final send hook", async () => {
+  const { options, dispatch, connection } = await fixture();
+  const wire = vi.fn();
+  dispatch.mockImplementationOnce(async (_url, _init, beforeSend) => {
+    await Promise.resolve();
+    connection.token = "replaced-during-dns";
+    beforeSend();
+    wire();
+    return reading;
+  });
+  await expect(nativeReadGrant(options)(...request)).rejects.toThrow(denial);
+  expect(wire).not.toHaveBeenCalled();
+});
+
+it("rejects an unchecked result and retires its unused send hook", async () => {
+  const { options, dispatch } = await fixture();
+  dispatch.mockResolvedValueOnce(reading);
+  await expect(nativeReadGrant(options)(...request)).rejects.toThrow(denial);
+  expect(dispatch.mock.calls[0]![2]).toThrow(denial);
 });
 
 it("does not leak dispatch errors or retry on refusal", async () => {
