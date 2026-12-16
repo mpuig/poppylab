@@ -400,10 +400,7 @@ function titleOf(op: ReviewOperation): CardTitle {
   const t = op.terms ?? {};
   const layout = customOperationLayout(t);
   if (layout) return layout;
-  const adapter = conversationalOperation(t);
-  return adapter && approvalTotal(op)?.key === "refund_cents"
-    ? "refund"
-    : "other";
+  return reviewAmount(op)?.role === "refund" ? "refund" : "other";
 }
 /** What a proposal's card is about, in a few words, in the language. */
 export const operationTitle = (
@@ -480,23 +477,71 @@ export function approvalTotal(op: ReviewOperation) {
     text: key === "new_total_cents" ? "Total" : fieldLabel(key),
   };
 }
-/**
- * The amount the card leads with and puts on its Approve button: what
- * approving pays, moves or refunds. That is `approvalTotal`, except for an
- * order's new total that is no more than the total before. A change that
- * lowers the total returns money and one that keeps it costs nothing, so
- * "Approve $37.00" would name a payment nobody makes. The card then names
- * no amount; its rows still give both totals and the difference.
- */
-export function amountToApprove(op: ReviewOperation) {
-  if (!conversationalOperation(op.terms ?? {})) return null;
-  const total = approvalTotal(op);
+/** A decision whose terms must be reviewed on the exact proposal card. */
+export function approvalRequiresCard(op: ReviewOperation) {
+  return !!op.tapOnly || !conversationalOperation(op.terms ?? {});
+}
+
+export const postedTransactionLabel = (language: Language) =>
+  ({
+    en: "Posted transaction amount",
+    es: "Importe de la transacción contabilizada",
+    ca: "Import de la transacció comptabilitzada",
+    fr: "Montant de l’opération comptabilisée",
+  })[language];
+
+/** The amount to display and what it means, independently of approval policy. */
+export function reviewAmount(op: ReviewOperation) {
   const t = op.terms ?? {};
-  return total?.key === "new_total_cents" &&
-    typeof t.before_total_cents === "number" &&
-    Number(t.new_total_cents) <= t.before_total_cents
-    ? null
-    : total;
+  const adapter = conversationalOperation(t);
+  if (!adapter) return null;
+  if (adapter === "transactionCategory") {
+    if (typeof t.amount_cents !== "number" || !Number.isFinite(t.amount_cents))
+      return null;
+    return {
+      key: "amount_cents",
+      cents: t.amount_cents,
+      label: money(t.amount_cents, t.currency),
+      text: postedTransactionLabel("en"),
+      role: "informational" as const,
+    };
+  }
+  const total = approvalTotal(op);
+  // A total that didn't rise is not what the approval charges.
+  if (
+    !total ||
+    (total.key === "new_total_cents" &&
+      typeof t.before_total_cents === "number" &&
+      Number(t.new_total_cents) <= t.before_total_cents)
+  )
+    return null;
+  return {
+    ...total,
+    cents: t[total.key] as number,
+    role:
+      total.key === "refund_cents"
+        ? ("refund" as const)
+        : adapter === "transfer"
+          ? ("transfer" as const)
+          : ("charge" as const),
+  };
+}
+
+export function amountToApprove(op: ReviewOperation) {
+  const amount = reviewAmount(op);
+  return amount?.role === "informational" ? null : amount;
+}
+
+/** What an Approve button names, never a posted transaction amount. */
+export function approvalAmountLabel(op: ReviewOperation, language: Language) {
+  const amount = amountToApprove(op);
+  if (amount?.role !== "refund") return amount?.label;
+  return {
+    en: `refund of ${amount.label}`,
+    es: `el reembolso de ${amount.label}`,
+    ca: `el reemborsament de ${amount.label}`,
+    fr: `le remboursement de ${amount.label}`,
+  }[language];
 }
 /** Historical kinds used by proposal admission to detect a no-op. */
 const NO_OP_KINDS = new Set([

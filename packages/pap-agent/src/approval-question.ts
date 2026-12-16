@@ -15,12 +15,14 @@
  */
 import { capital, listIn, type Language } from "./language";
 import {
-  amountToApprove,
+  approvalRequiresCard,
   approvalTotal,
   changes,
   itemChanges,
   money,
   ownLayout,
+  postedTransactionLabel,
+  reviewAmount,
   termRows,
   type ReviewOperation,
 } from "./operation-presentation";
@@ -37,7 +39,7 @@ export type ProposalRef = {
 };
 
 type Noun = "transfer" | "payment" | "change";
-type ProposalName = Noun | "proposal";
+type ProposalName = Noun | "proposal" | "refund";
 
 const text = (value: unknown) =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -57,14 +59,21 @@ export function proposalNoun(op: ReviewOperation): Noun {
 
 /** The amount the question names, if the terms hold one to name. */
 export function questionCents(op: ReviewOperation) {
-  const shown = amountToApprove(op) ?? approvalTotal(op);
-  return shown ? cents(op.terms?.[shown.key]) : undefined;
+  const shown = reviewAmount(op);
+  if (
+    shown?.role === "informational" ||
+    !conversationalOperation(op.terms ?? {})
+  )
+    return undefined;
+  const total = shown ?? approvalTotal(op);
+  return total ? cents(op.terms?.[total.key]) : undefined;
 }
 
 /** Each kind of change, with its article, and the word for "at". */
 const NOUNS: Record<Language, Record<ProposalName, string> & { at: string }> = {
   en: {
     transfer: "transfer",
+    refund: "refund",
     payment: "payment",
     change: "change",
     proposal: "proposal",
@@ -72,6 +81,7 @@ const NOUNS: Record<Language, Record<ProposalName, string> & { at: string }> = {
   },
   es: {
     transfer: "la transferencia",
+    refund: "el reembolso",
     payment: "el pago",
     change: "el cambio",
     proposal: "la propuesta",
@@ -79,6 +89,7 @@ const NOUNS: Record<Language, Record<ProposalName, string> & { at: string }> = {
   },
   ca: {
     transfer: "la transferència",
+    refund: "el reemborsament",
     payment: "el pagament",
     change: "el canvi",
     proposal: "la proposta",
@@ -86,6 +97,7 @@ const NOUNS: Record<Language, Record<ProposalName, string> & { at: string }> = {
   },
   fr: {
     transfer: "le virement",
+    refund: "le remboursement",
     payment: "le paiement",
     change: "la modification",
     proposal: "la proposition",
@@ -100,6 +112,9 @@ export function proposalAmount(op: ReviewOperation) {
   return amount !== undefined && currency ? money(amount, currency) : undefined;
 }
 
+const namedNoun = (op: ReviewOperation) =>
+  reviewAmount(op)?.role === "refund" ? "refund" : proposalNoun(op);
+
 /** "the $88.00 change at Lantern Noodle Bar": one proposal, told apart. */
 export function proposalName(
   op: ReviewOperation,
@@ -107,7 +122,7 @@ export function proposalName(
   language: Language = "en",
 ) {
   return conversationalOperation(op.terms ?? {})
-    ? nameIn(language, proposalNoun(op), company, proposalAmount(op))
+    ? nameIn(language, namedNoun(op), company, proposalAmount(op))
     : nameIn(language, "proposal", company, undefined);
 }
 
@@ -122,8 +137,8 @@ function spokenName(op: ReviewOperation, company: string, language: Language) {
       ? spokenAmount(amount, currency, language)
       : undefined;
   if (language === "en")
-    return `the ${proposalNoun(op)}${said ? ` of ${said}` : ""} at ${company}`;
-  return nameIn(language, proposalNoun(op), company, said);
+    return `the ${namedNoun(op)}${said ? ` of ${said}` : ""} at ${company}`;
+  return nameIn(language, namedNoun(op), company, said);
 }
 
 function nameIn(
@@ -652,7 +667,9 @@ function amountSentence(
       fr: `Le nouveau total est de ${now}, soit ${by} de ${more ? "plus" : "moins"} qu'avant.`,
     }[language];
   }
-  const shown = amountToApprove(op);
+  const shown = reviewAmount(op);
+  if (shown?.role === "informational")
+    return `${postedTransactionLabel(language)}: ${shown.label}. ${noMoneyMoves(language)}`;
   if (shown) {
     const label =
       language === "en"
@@ -717,7 +734,15 @@ function expiry(op: ReviewOperation, now: number, language: Language) {
   }[language];
 }
 
-/** The part of a spoken proposal that says what it costs. */
+const noMoneyMoves = (language: Language) =>
+  ({
+    en: "Changing the category does not move money.",
+    es: "Cambiar la categoría no mueve dinero.",
+    ca: "Canviar la categoria no mou diners.",
+    fr: "Changer la catégorie ne déplace pas d’argent.",
+  })[language];
+
+/** The part of a spoken proposal that explains its amount. */
 function spokenOwed(op: ReviewOperation, language: Language) {
   const t = op.terms ?? {};
   const currency = currencyOf(t);
@@ -753,9 +778,19 @@ function spokenOwed(op: ReviewOperation, language: Language) {
       fr: `, pour un nouveau total de ${of}${diff}`,
     }[language];
   }
-  const shown = questionCents(op);
-  if (shown !== undefined && shown > 0) {
-    const of = spokenAmount(shown, currency, language);
+  const shown = reviewAmount(op);
+  if (shown) {
+    const of = spokenAmount(shown.cents, currency, language);
+    if (shown.role === "informational")
+      return `. ${postedTransactionLabel(language)}: ${of}. ${noMoneyMoves(language).slice(0, -1)}`;
+    if (shown.role === "refund")
+      return {
+        en: `, with a refund of ${of}`,
+        es: `, con un reembolso de ${of}`,
+        ca: `, amb un reemborsament de ${of}`,
+        fr: `, avec un remboursement de ${of}`,
+      }[language];
+    if (shown.cents <= 0) return "";
     return {
       en: `, for ${of}`,
       es: `, por ${of}`,
@@ -824,6 +859,21 @@ const ASK: Record<
   },
 };
 
+const cardPrompt = (language: Language, several: boolean) =>
+  several
+    ? {
+        en: "Several proposals are waiting. Review the exact terms and decide on each proposal card, not in chat.",
+        es: "Hay varias propuestas pendientes. Revisa las condiciones exactas y decide en cada tarjeta, no en el chat.",
+        ca: "Hi ha diverses propostes pendents. Revisa les condicions exactes i decideix a cada targeta, no al xat.",
+        fr: "Plusieurs propositions sont en attente. Vérifiez les conditions exactes et décidez sur chaque carte, pas dans la conversation.",
+      }[language]
+    : {
+        en: "Review and decide on the proposal itself. A chat reply won't confirm it.",
+        es: "Revisa y decide sobre la propia propuesta. Una respuesta en el chat no la confirma.",
+        ca: "Revisa i decideix sobre la proposta mateixa. Una resposta al xat no la confirma.",
+        fr: "Vérifiez et validez la proposition elle-même. Une réponse dans la conversation ne la confirme pas.",
+      }[language];
+
 /**
  * The question about proposals that wait: `fresh` came in the turn just
  * answered, `others` already waited. With one, "Shall I approve it?";
@@ -846,32 +896,28 @@ export function approvalQuestion(
   ].filter(Boolean);
   const spokenLead = spokenProposal(lead.op, lead.company, language, now);
   const also = all.slice(1);
-  if (!also.length) {
-    const prompt = lead.op.tapOnly
-      ? {
-          en: "Review and decide on the proposal itself. A chat reply won't confirm it.",
-          es: "Revisa y decide sobre la propia propuesta. Una respuesta en el chat no la confirma.",
-          ca: "Revisa i decideix sobre la proposta mateixa. Una resposta al xat no la confirma.",
-          fr: "Vérifiez et validez la proposition elle-même. Une réponse dans la conversation ne la confirme pas.",
-        }[language]
-      : ask.one;
-    return {
-      text: [...about, prompt].join(" "),
-      spoken: `${spokenLead} ${prompt}`,
-    };
-  }
   const names = all.map(({ op, company }) =>
     proposalName(op, company, language),
   );
-  const waiting = also.map(({ op, company }) =>
-    proposalName(op, company, language),
-  );
+  const cardOnly =
+    all.some(({ op }) => approvalRequiresCard(op)) ||
+    new Set(names).size !== all.length;
+  if (cardOnly || !also.length) {
+    const prompt = cardOnly ? cardPrompt(language, !!also.length) : ask.one;
+    return {
+      text: [...about, prompt].join(" "),
+      spoken: `${spokenLead} ${prompt}`,
+      cardOnly,
+    };
+  }
+  const waiting = names.slice(1);
   return {
     text: [
       ...about,
       ask.alsoWait(listIn(language, waiting), waiting.length > 1),
       ask.which(listIn(language, names, "or")),
     ].join(" "),
+    cardOnly,
     spoken: `${spokenLead} ${ask.which(
       listIn(
         language,

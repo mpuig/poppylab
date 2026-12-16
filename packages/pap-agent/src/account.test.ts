@@ -104,6 +104,17 @@ function proposal(id = "op_1"): Operation {
     revision: "r1",
     state: "proposed",
     expires_at: "2030-01-01T00:00:00Z",
+    terms: {
+      order_id: "ord_1",
+      order_version: 1,
+      from_slot: "fri-1830",
+      to_slot: "fri-1830",
+      from_items: [{ name: "Ramen", quantity: 1 }],
+      to_items: [{ name: "Ramen", quantity: 2 }],
+      before_total_cents: 600,
+      new_total_cents: 1200,
+      currency: "USD",
+    },
     request: { url: `${COMPANY}/api/order`, body: { item: "ramen" } },
   };
 }
@@ -126,7 +137,7 @@ async function approvalRun() {
     accountToken: "private_refresh_token",
     scopes: "poppy:read poppy:write",
     operations: {
-      op_1: { ...proposal(), terms: { total_cents: 1200, currency: "USD" } },
+      op_1: proposal(),
     },
   });
   await releaseRun(visitor, { id, run, ...lock });

@@ -254,6 +254,77 @@ beforeEach(() => {
 });
 
 describe("a typed answer to Iris's question about a proposal", () => {
+  it.each([
+    ["yes", "approve"],
+    ["no", "decline"],
+  ] as const)(
+    "does not dispatch a typed %s for an unfamiliar revision",
+    async (words, means) => {
+      const op = transfer();
+      op.terms!.effective_after = "2030-01-01";
+      const run = conversation([bank, "Harborline Bank", op]);
+      const question = asked(run);
+      expect(question.choices).toEqual([]);
+      expect(question.proposals).toEqual([ref(bank, op)]);
+      expect(question.text).toContain("Review its exact terms");
+      expect(question.spoken).not.toContain("Shall I approve it?");
+      const { answered } = await answer(run, words, picks(means, words));
+      expect(acted).not.toHaveBeenCalled();
+      expect(op.state).toBe("proposed");
+      expect(bodyOf(answered).choices).toBeUndefined();
+      expect(bodyOf(answered)).toMatchObject({
+        text: expect.stringContaining("A chat reply won't confirm it"),
+        proposals: [ref(bank, op)],
+      });
+    },
+  );
+
+  it.each(["unfamiliar", "mixed", "tap-only"])(
+    "uses exact cards for a %s proposal set",
+    async (kind) => {
+      const first = transfer();
+      const second = transfer();
+      second.operation_id = "op_second";
+      second.terms!.amount_cents = 80000;
+      if (kind === "unfamiliar") first.terms!.effective_after = "2030-01-01";
+      if (kind === "tap-only") second.tapOnly = true;
+      else second.terms!.effective_after = "2030-02-01";
+      const run = conversation(
+        [bank, "Archives", first],
+        [bank, "Archives", second],
+      );
+      const question = asked(run);
+      expect(question.choices).toEqual([]);
+      expect(question.proposals).toEqual([ref(bank, first), ref(bank, second)]);
+      for (const copy of [question.text, question.spoken]) {
+        expect(copy).toContain("decide on each proposal card, not in chat");
+        expect(copy).not.toContain("Which one should I approve");
+      }
+      const { answered } = await answer(run, "yes", () =>
+        readingAnswer({ answer: { unclear: true } }),
+      );
+      expect(acted).not.toHaveBeenCalled();
+      expect(textOf(answered)).toContain(
+        "decide on each proposal card, not in chat",
+      );
+    },
+  );
+
+  it("omits duplicate quick replies even for familiar proposals at one Company", () => {
+    const first = transfer();
+    const second = { ...transfer(), operation_id: "op_second" };
+    second.terms!.amount_cents = 80000;
+    const run = conversation(
+      [bank, "Archives", first],
+      [bank, "Archives", second],
+    );
+    const question = asked(run);
+    expect(question.text).toContain(
+      "Which one should I approve: the $500.00 transfer at Archives or the $800.00 transfer at Archives?",
+    );
+    expect(question.choices).toEqual([]);
+  });
+
   it("approves the revision the question named, through the account route's handler", async () => {
     const op = order();
     const run = conversation([food, "Lantern Noodle Bar", op]);

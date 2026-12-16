@@ -461,6 +461,45 @@ it("presents Northwind's new booking as a flight to book with a total", () => {
   });
 });
 
+it("speaks a booking refund as money coming back, not a charge", () => {
+  const op = pending(northwind.flightChange(0, 31200));
+  const question = approvalQuestion(
+    [{ op, company: "Northwind Air" }],
+    [],
+    Date.now(),
+  )!;
+  expect(operationTitle(op)).toBe("Review refund");
+  expect(question.text).toContain("Refund: $312.00.");
+  expect(question.spoken).toContain("with a refund of 312 dollars");
+  expect(question.spoken).not.toContain("for 312 dollars");
+});
+
+it("presents a positive posted credit as information, not an approval amount", () => {
+  const op = pending({
+    transaction_id: "txn_1",
+    transaction_version: 1,
+    description: "Credit from cafe",
+    amount_cents: 5420,
+    currency: "USD",
+    from_category: "Other",
+    to_category: "Dining",
+  });
+  const question = approvalQuestion(
+    [{ op, company: "Harborline Bank" }],
+    [],
+    Date.now(),
+  )!;
+  expect(amountToApprove(op)).toBeNull();
+  expect(question.text).toContain("Posted transaction amount: $54.20.");
+  expect(question.spoken).toContain(
+    "Posted transaction amount: 54 dollars 20.",
+  );
+  expect(question.spoken).toContain(
+    "Changing the category does not move money.",
+  );
+  expect(question.spoken).not.toContain("for 54 dollars");
+});
+
 it("preserves Northwind's optional upgrade notice on a flight change", () => {
   const upgrade =
     "The upgrade offer for NA 118 does not carry over and is withdrawn.";

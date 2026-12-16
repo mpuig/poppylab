@@ -32,6 +32,7 @@ import {
   operationActionable,
   operationDisclosure,
 } from "./operation-policy";
+import { approvalRequiresCard } from "./operation-presentation";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { PROPOSED_THEN, stillWaitingRead } from "./operation-note";
 import type { Connection, Operation, Run } from "./runtime";
@@ -142,12 +143,16 @@ function decisionChoices(
   waiting: ReadonlyArray<{ connection: Connection; op: Operation }>,
   catalog: readonly Nameable[],
 ) {
-  return waiting
+  if (waiting.some(({ op }) => approvalRequiresCard(op))) return [];
+  const choices = waiting
     .flatMap(({ connection, op }) => [
       choice(run, { approve: refOf(connection, op) }, catalog),
       choice(run, { decline: refOf(connection, op) }, catalog),
     ])
     .slice(0, 8);
+  return new Set(choices.map(({ label }) => label)).size === choices.length
+    ? choices
+    : [];
 }
 
 /**
@@ -178,7 +183,7 @@ export function askApproval(
   const question = {
     text: lead ? `${lead} ${asked.text}` : asked.text,
     spoken: lead ? `${lead} ${asked.spoken}` : asked.spoken,
-    choices: decisionChoices(run, all, catalog),
+    choices: asked.cardOnly ? [] : decisionChoices(run, all, catalog),
     // The new ones arrived here; the others' cards are where they came.
     proposals: fresh.map(({ connection, op }) => refOf(connection, op)),
   };
@@ -211,6 +216,8 @@ export function askWithdrawal(
   { connection, op }: { connection: Connection; op: Operation },
   catalog: readonly Nameable[],
 ): Question {
+  if (approvalRequiresCard(op))
+    return askApproval(run, [{ connection, op }], [], catalog)!;
   const language = languageOf(run);
   const text = say(language, "withdrawAsk", {
     what: proposalName(op, companyName(connection), language),
@@ -298,7 +305,11 @@ export const endedAsking = (run: Run) => lastAsked(run);
 function waitingAtRef(run: Run, ref: ProposalRef) {
   const connection = connectionAt(run, ref.company);
   const op = connection?.operations?.[ref.proposal];
-  return connection && op && live(op) && op.revision === ref.revision
+  return connection &&
+    op &&
+    live(op) &&
+    op.revision === ref.revision &&
+    operationActionable(run, connection, op)
     ? { connection, op }
     : undefined;
 }
@@ -348,6 +359,15 @@ function declineQuestion(
 ): Question {
   const connection = connectionAt(run, ref.company);
   const op = connection?.operations?.[ref.proposal];
+  if (
+    connection &&
+    op &&
+    op.revision === ref.revision &&
+    live(op) &&
+    operationActionable(run, connection, op) &&
+    approvalRequiresCard(op)
+  )
+    return askApproval(run, [{ connection, op }], [], catalog, said)!;
   const name = connection
     ? companyName(connection)
     : nameFor(run, originOf({ url: ref.company }));
@@ -381,7 +401,7 @@ export function askDecline(
   said: string,
 ): Answered {
   const question = declineQuestion(turn.conversation, ref, turn.catalog, said);
-  return { reply: ownAnswer(turn, question.text, question.choices) };
+  return askedReply(turn, question);
 }
 
 /**
@@ -507,7 +527,8 @@ export async function decide(
   }
   if (op.state !== "proposed" || (decision === "decline" && !live(op)))
     return record(settled(op, what, name, done.approve, language));
-  if (op.tapOnly && typed) {
+  const manual = typed && approvalRequiresCard(op);
+  if (manual) {
     const review = askApproval(
       run,
       [{ connection, op }],
@@ -518,7 +539,7 @@ export async function decide(
     );
     if (review) return askedReply(turn, review);
   }
-  if (turn.noDecisions || (op.tapOnly && typed)) {
+  if (turn.noDecisions || manual) {
     const text = say(language, "notSent", { name, ...done });
     recordAsked(run, connection, accounts, { said, text });
     return { reply: ownAnswer(turn, text, []) };
@@ -629,14 +650,33 @@ function remaining(
   const names = left.map(({ connection: c, op }) =>
     proposalName(op, companyName(c), language),
   );
-  const follow =
-    left.length === 1
+  const choices =
+    new Set(names).size !== names.length
+      ? []
+      : decisionChoices(run, left, turn.catalog);
+  // With no safe quick replies, use the same full prompt as a fresh question.
+  const follow = choices.length
+    ? undefined
+    : approvalQuestion(
+        [],
+        left.map(({ connection: c, op }) => ({
+          op,
+          company: companyName(c),
+        })),
+        Date.now(),
+        language,
+      );
+  const later =
+    follow?.text ??
+    (left.length === 1
       ? say(language, "stillWaitsOne", { what: names[0]! })
-      : say(language, "stillWaitMany", { names });
+      : say(language, "stillWaitMany", { names }));
   const question = {
-    text: `${text} ${follow}`,
-    spoken: spokenText(`${text} ${follow}`, language),
-    choices: decisionChoices(run, left, turn.catalog),
+    text: `${text} ${later}`,
+    spoken: follow
+      ? `${spokenText(text, language)} ${follow.spoken}`
+      : spokenText(`${text} ${later}`, language),
+    choices,
   };
   run.asking = {
     approve: left.map(({ connection: c, op }) => refOf(c, op)),
@@ -656,6 +696,7 @@ function remaining(
   return {
     reply: ownAnswer(turn, question.text, question.choices, {
       ...extra,
+      ...(follow && { spoken: question.spoken }),
     }),
   };
 }

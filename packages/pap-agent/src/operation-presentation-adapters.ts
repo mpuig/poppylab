@@ -253,17 +253,20 @@ export function conversationalOperation(t: Record<string, unknown>) {
   )
     return "plan";
   if (
+    text(t.transaction_id) &&
+    number(t.transaction_version) &&
+    hasOnly(
+      t,
+      "transaction_id description amount_cents currency from_category to_category transaction_version notice",
+    )
+  )
+    return "transactionCategory";
+  if (
     (text(t.budget_id) &&
       number(t.budget_version) &&
       hasOnly(
         t,
         "budget_id month category budget_version from_name to_name from_limit_cents to_limit_cents spent_cents currency notice",
-      )) ||
-    (text(t.transaction_id) &&
-      number(t.transaction_version) &&
-      hasOnly(
-        t,
-        "transaction_id description amount_cents currency from_category to_category transaction_version notice",
       )) ||
     (text(t.card_id) &&
       text(t.card_last4) &&

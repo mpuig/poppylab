@@ -684,7 +684,14 @@ async function answerOpen(
           ? question
           : undefined,
     );
-    return again ? { answered: again } : undefined;
+    if (again) return { answered: again };
+    if (open && "approve" in open) {
+      // A card-only question (or a set with indistinguishable buttons)
+      // has no quick replies to repeat. Refer back to the live revisions.
+      const question = approvalAgain(turn, open.approve, said);
+      if (question) return { answered: askedReply(turn, question) };
+    }
+    return undefined;
   }
   const option = answer.option;
   const besides = reading.besides ?? undefined;

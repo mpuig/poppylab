@@ -193,6 +193,43 @@ it("blocks automation across a second conversation and retains manual approval f
   expect(sendApproval).toHaveBeenCalledTimes(1);
 });
 
+it("rejects typed decisions on unfamiliar terms but approves the exact card manually", async () => {
+  const first = await start();
+  for (const action of ["approve", "decline"]) {
+    expect(
+      await accountAction(
+        {
+          conversation: first.id,
+          shown: company,
+          read: async () => ({
+            action,
+            id: operationId,
+            revision: "r1",
+            input: "typed",
+          }),
+        },
+        caller,
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { code: "manual_review_required" },
+    });
+  }
+  expect(sendApproval).not.toHaveBeenCalled();
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect(await first.approve()).toMatchObject({
+    status: 200,
+    body: {
+      operation: {
+        revision: "r1",
+        state: "succeeded",
+        terms: offer("r1").terms,
+      },
+    },
+  });
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
 it("keeps both IDs manual when the Company's replacement of an agent approval changes IDs", async () => {
   const first = await start();
   const other = await start("r2", "replacement-id");

@@ -27,7 +27,7 @@ import {
 } from "./operation-policy";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
-import { statedReason } from "./operation-presentation";
+import { approvalRequiresCard, statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import {
   approvalFor,
@@ -372,7 +372,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     !canDecideOperation(op)
   )
     return ranOut(op) ? noLongerWaits(op) : outcomeKnown(op, body.action);
-  if (op.tapOnly && body.input === "typed") {
+  if (body.input === "typed" && approvalRequiresCard(op)) {
     if (request.approval) request.approval.dispatchState ??= "not_dispatched";
     return json(
       {

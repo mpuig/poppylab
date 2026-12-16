@@ -2,7 +2,9 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import {
-  amountToApprove,
+  approvalAmountLabel,
+  postedTransactionLabel,
+  reviewAmount,
   changes,
   money,
   summaryDisagreements,
@@ -185,7 +187,7 @@ export function OperationReview({
     })),
     t = op.terms ?? {};
   const active = pending || state === "uncertain";
-  const total = amountToApprove(op);
+  const total = reviewAmount(op);
   // The amounts a summary names that the terms don't hold.
   const disagreements = summaryDisagreements(op).map((line) => {
     const amount = /^The summary mentions (.+), which is not/.exec(line)?.[1];
@@ -255,7 +257,11 @@ export function OperationReview({
       <div className="operation-content">
         {total && pending && (
           <p className="operation-headline" data-total>
-            <span>{headline(language, total)}</span>
+            <span>
+              {total.role === "informational"
+                ? postedTransactionLabel(language)
+                : headline(language, total)}
+            </span>
             <strong>{total.label}</strong>
           </p>
         )}
@@ -423,7 +429,9 @@ export function OperationReview({
                     onClick={act("approve")}
                   >
                     {say(language, "approveButton", {
-                      what: total ? total.label : say(language, "thisChange"),
+                      what:
+                        approvalAmountLabel(op, language) ??
+                        say(language, "thisChange"),
                     })}
                   </button>
                   <button

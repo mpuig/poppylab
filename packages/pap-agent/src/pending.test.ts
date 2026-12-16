@@ -20,7 +20,15 @@ const op = (
   state: "proposed",
   expires_at: new Date(now + 600000).toISOString(),
   summary: "Reply YES to approve.",
-  terms: { order_id: "ord_1", new_total_cents: 8800, currency: "USD" },
+  terms: {
+    order_id: "ord_1",
+    order_version: 1,
+    from_slot: "fri-1830",
+    to_slot: "sat-1830",
+    before_total_cents: 7300,
+    new_total_cents: 8800,
+    currency: "USD",
+  },
   ...more,
 });
 

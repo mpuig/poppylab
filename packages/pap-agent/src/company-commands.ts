@@ -24,7 +24,7 @@ import { languageOf, type Language } from "./language";
 import { say } from "./lines";
 import { proposalName, type ProposalRef } from "./approval-question";
 import { RESUME_ID_PATTERN, type ResumeAnswer } from "./resume-answer";
-import { amountToApprove } from "./operation-presentation";
+import { approvalAmountLabel } from "./operation-presentation";
 import { consentKind, type CompanyRef } from "./pending";
 import type { Nameable } from "./company-names";
 import type { CatalogCompany } from "./company-catalog";
@@ -355,9 +355,10 @@ export function answerLabel(
           ? proposalName(op, name, language)
           : say(language, "proposalAt", { name }),
       });
-    const amount = "approve" in answer ? amountToApprove(op) : null;
+    const amount =
+      "approve" in answer ? approvalAmountLabel(op, language) : undefined;
     return say(language, verb, {
-      what: amount?.label ?? say(language, "thisChange"),
+      what: amount ?? say(language, "thisChange"),
     });
   }
   if ("wait" in answer) return say(language, "waitButton");
