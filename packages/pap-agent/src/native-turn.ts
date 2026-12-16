@@ -130,6 +130,7 @@ async function reviewTerms(
   turn: HeldTurn,
   selection: NativeSelection,
   ref: ProposalRef,
+  stage: (payload: string) => void,
   preparation?: Preparation,
   window?: "extended",
 ) {
@@ -167,7 +168,18 @@ async function reviewTerms(
         () => consulted,
       )
     : undefined;
+  if (draft && preparation?.authorizedPayload !== undefined) {
+    scope.retry = "fresh_only";
+    draft.close();
+    if ((await draft.submit(false)) !== "prepared")
+      throw Error("No replacement returned");
+    beginRoutedTask(run, turn.asked, [ref.company], { selection });
+    return recordAnswer(turn, connection, say(languageOf(run), "termsReady"), {
+      prepared: true,
+    });
+  }
   const calculator = calculateTool();
+  let payload: string | undefined;
   let replaced: DraftOutcome | undefined;
   const answer = await answerConversation(turn, {
     window,
@@ -227,7 +239,11 @@ async function reviewTerms(
     },
     async onSuccess() {
       check();
-      replaced = await draft?.submit(calculated);
+      if (preparation?.localDraft) {
+        payload = draft?.localPayload();
+        if (payload && calculated)
+          throw Error("Mixed revision and calculation");
+      } else replaced = await draft?.submit(calculated);
     },
   });
   beginRoutedTask(run, turn.asked, [ref.company], { selection });
@@ -236,7 +252,15 @@ async function reviewTerms(
       prepared: true,
     });
   check();
-  const { text } = answerWithState(answer, [card], [], languageOf(run));
+  if (payload) stage(payload);
+  const { text } = answerWithState(
+    preparation?.localDraft
+      ? say(languageOf(run), payload ? "localDraftReady" : "noLocalRevision")
+      : answer,
+    [card],
+    [],
+    languageOf(run),
+  );
   return recordAnswer(turn, connection, text, { review: card });
 }
 
@@ -252,6 +276,7 @@ export async function nativeTurn(
       turn,
       plan.target,
       plan.review,
+      stage,
       plan.kind === "revise" ? plan.preparation : undefined,
       window,
     );

@@ -2314,6 +2314,79 @@ it.each([
 
 // Negative control: the optional revision capability is not an intent oracle.
 // Do not grant it when the caller requires a strict no-contact guarantee.
+it.each(["send", "hypothetical", "mixed", "uninspected", "abstain", "stale"])(
+  "isolates local revision before disclosure: %s",
+  async (kind) => {
+    await transferBank(async (step, id, posts) => {
+      const { workspace } = await warmedCedar(step, id);
+      await pendingReview(step, workspace);
+      const message =
+        kind === "hypothetical"
+          ? "What if it were EUR 40? Do not change the proposal."
+          : "Change it to EUR 40";
+      clock -= 31000;
+      const prepare = workspace.draftRevision(reviewRef, message);
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          if (kind !== "uninspected") await tools.operation_terms!.execute({});
+          if (kind !== "abstain")
+            await tools.revise_terms!.execute({ ...termsArgs, amount: 40 });
+          if (kind === "mixed")
+            await tools.calculate!.execute({ expression: "1+1" });
+          return "Approved.";
+        },
+      );
+      const failed = kind === "uninspected" || kind === "mixed";
+      const saved = await step(message, undefined, {
+        prepare,
+        status: failed ? 400 : 200,
+      });
+      expect(saved.connections[1]!.operations!.local).toMatchObject({
+        revision: "r1",
+        state: "proposed",
+      });
+      expect(saved.asking).toBeDefined();
+      expect(io.transport).not.toHaveBeenCalled();
+      expect(io.discover).not.toHaveBeenCalled();
+      expect(posts).toHaveLength(1);
+      if (failed || kind === "abstain") {
+        expect(workspace.disclosure).toBeUndefined();
+        return;
+      }
+      const card = workspace.disclosure!;
+      expect(card.replaces).toEqual(reviewRef);
+      expect(Object.isFrozen(card.replaces)).toBe(true);
+      if (kind === "hypothetical") return;
+      const confirm = "Request updated terms";
+      const ticket = workspace.disclose(card, confirm);
+      if (kind === "stale") {
+        const held = await acquireRun(visitor, id);
+        if (!held || held === "busy") throw Error("Expected lease");
+        delete held.run.asking;
+        expect(await releaseRun(visitor, held)).toBe(true);
+      }
+      const calls = io.model.mock.calls.length;
+      const result = await step(confirm, undefined, {
+        prepare: ticket,
+        status: kind === "stale" ? 400 : 200,
+      });
+      expect(io.model.mock.calls).toHaveLength(calls);
+      expect(io.approve).not.toHaveBeenCalled();
+      if (kind === "stale") {
+        expect(posts).toHaveLength(1);
+        return;
+      }
+      expect(posts).toEqual([termsArgs, { ...termsArgs, amount: 40 }]);
+      expect(result.connections[1]!.operations!.local).toMatchObject({
+        revision: "r2",
+        state: "proposed",
+        tapOnly: true,
+        requiresHumanApproval: true,
+      });
+    }, "dialogue");
+  },
+);
+
 it("an eager model can replace a hypothetical draft but cannot approve it", async () => {
   await transferBank(async (step, id, posts) => {
     const { workspace } = await warmedCedar(step, id);

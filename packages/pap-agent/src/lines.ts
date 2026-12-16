@@ -831,6 +831,16 @@ export const LINES = {
     fr: (p) =>
       `C'est fait. Vous avez approuvé ${p.what}, et c'est chose faite.`,
   }),
+  noLocalRevision: line({
+    en: () =>
+      "No replacement was drafted. The original proposal is still pending.",
+    es: () =>
+      "No he preparado ningún cambio. La propuesta original sigue pendiente.",
+    ca: () =>
+      "No he preparat cap canvi. La proposta original continua pendent.",
+    fr: () =>
+      "Aucune modification préparée. La proposition initiale reste en attente.",
+  }),
   localDraftReady: line({
     en: () => "The draft is ready. I haven’t sent anything to the service.",
     es: () => "El borrador está listo. No he enviado nada al servicio.",

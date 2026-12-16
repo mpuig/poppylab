@@ -16,7 +16,10 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
         preserveQuestion: plan.kind === "review" || plan.kind === "revise",
         execute: (turn) =>
           nativeTurn(turn, plan, (payload) => {
-            if (plan.kind !== "prepare" || !plan.preparation.localDraft)
+            if (
+              (plan.kind !== "prepare" && plan.kind !== "revise") ||
+              !plan.preparation.localDraft
+            )
               throw Error("Unexpected local draft");
             publish = () =>
               publishDisclosure(plan.target, plan.preparation, payload);

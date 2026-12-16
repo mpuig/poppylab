@@ -650,6 +650,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Cette conversation n'est encore connectée à aucune entreprise. Connectez-en une d'abord.",
     },
   ],
+  "noLocalRevision": [
+    {
+      "ca": "No he preparat cap canvi. La proposta original continua pendent.",
+      "en": "No replacement was drafted. The original proposal is still pending.",
+      "es": "No he preparado ningún cambio. La propuesta original sigue pendiente.",
+      "fr": "Aucune modification préparée. La proposition initiale reste en attente.",
+    },
+  ],
   "noLongerWaits": [
     {
       "ca": "The $88.00 change at Lantern Noodle Bar ja no espera resposta, així que no s'ha rebutjat res.",

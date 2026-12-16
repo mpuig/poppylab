@@ -64,6 +64,7 @@ export type Disclosure = Readonly<{
   company: string;
   operation: string;
   payload: string;
+  replaces?: Readonly<ProposalRef>;
 }>;
 const previews = new WeakMap<
   NativeSelection,
@@ -122,6 +123,9 @@ export function publishDisclosure(
   const card = Object.freeze({
     company: selection.company,
     operation: request.operation,
+    ...(request.revision
+      ? { replaces: Object.freeze({ ...request.revision.ref }) }
+      : {}),
     payload,
   });
   previews.set(selection, { card, request });
@@ -231,16 +235,23 @@ export class NativeWorkspace {
       throw Error("Disclosure unavailable");
     previews.delete(selection);
     const ticket = Object.freeze({ selection });
-    const { operation, contract, optionalSchema, current } = preview.request;
-    if (!optionalSchema) throw Error("Missing disclosure schema");
+    const { operation, contract, optionalSchema, revision, current } =
+      preview.request;
+    if (!optionalSchema && !revision) throw Error("Missing disclosure schema");
     preparations.set(ticket, {
       operation,
       contract,
       message,
-      optionalSchema,
+      ...(revision ? { revision } : { optionalSchema: optionalSchema! }),
       current,
       authorizedPayload: card.payload,
     });
+    return ticket;
+  }
+
+  draftRevision(ref: ProposalRef, message: string) {
+    const ticket = this.revise(ref, message);
+    preparations.get(ticket)!.localDraft = true;
     return ticket;
   }
 
