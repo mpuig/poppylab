@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connected } from "./company-fixture";
-import { nativeDiscovery } from "./native-discovery";
+import { nativeDiscovery, nativeReadDiscovery } from "./native-discovery";
 import type { Held } from "./runs";
 
 const origin = "https://private-origin.example";
@@ -364,6 +364,204 @@ describe("nativeDiscovery", () => {
       expect(service.descriptions.every((value) => value.length <= 240)).toBe(
         true,
       );
+    }
+  });
+});
+
+describe("nativeReadDiscovery", () => {
+  const operations = new Map([
+    [other, "readForecast"],
+    [origin, "readCompass"],
+    ["https://not-connected.example", "readNothing"],
+  ]);
+  async function listReads(frame: ReturnType<typeof nativeReadDiscovery>) {
+    return (await frame.list.execute({})) as {
+      services: Array<{
+        ref: string;
+        name: string;
+        descriptions: string[];
+        operation: string;
+      }>;
+    };
+  }
+
+  it("projects only authorized connected services in run order without I/O", async () => {
+    const fetch = vi.fn(() => {
+      throw Error("Unexpected I/O");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const held = fixture();
+    const unlisted = connected("https://unlisted.example", "Unlisted");
+    unlisted.incarnation = "unlisted-incarnation";
+    held.run.connections.splice(1, 0, unlisted);
+    const before = structuredClone(held);
+    const frame = nativeReadDiscovery(held, operations);
+    expect(Object.keys(frame)).toEqual(["list", "claim", "current", "close"]);
+    expect(frame.list.schema).toEqual({
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    });
+    expect(await listReads(frame)).toEqual({
+      services: [
+        {
+          ref: expect.any(String),
+          name: "North Star",
+          descriptions: [apiDescription, conversationDescription],
+          operation: "readCompass",
+        },
+        {
+          ref: expect.any(String),
+          name: "South Star",
+          descriptions: ["What South Star offers to agents."],
+          operation: "readForecast",
+        },
+      ],
+    });
+    expect(held).toEqual(before);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("claims once across parallel attempts and keeps freshness independent of claim and close", async () => {
+    const held = fixture();
+    const frame = nativeReadDiscovery(held, operations);
+    const {
+      services: [first, second],
+    } = await listReads(frame);
+    expect(
+      await Promise.all(
+        [first!, first!, second!].map(async ({ ref }) => frame.claim({ ref })),
+      ),
+    ).toEqual([origin, undefined, undefined]);
+    expect(await listReads(frame)).toEqual({ services: [] });
+    expect(frame.current()).toBe(true);
+    frame.close();
+    expect(frame.current()).toBe(true);
+    held.run.connections[1]!.company!.document.organization.name += " changed";
+    expect(frame.current()).toBe(false);
+  });
+
+  it.each(["before listing", "after close"])(
+    "rejects claims %s",
+    async (when) => {
+      const frame = nativeReadDiscovery(fixture(), operations);
+      const ref =
+        when === "after close"
+          ? (await listReads(frame)).services[0]!.ref
+          : origin;
+      if (when === "after close") frame.close();
+      expect(frame.claim({ ref })).toBeUndefined();
+      expect(await listReads(frame)).toEqual({ services: [] });
+      expect(frame.current()).toBe(true);
+    },
+  );
+
+  it("rejects extra list arguments and malformed, foreign, or accessor claims without invoking traps", async () => {
+    const held = fixture();
+    const badList = nativeReadDiscovery(held, operations);
+    expect(await badList.list.execute({ operation: "readCompass" })).toEqual({
+      services: [],
+    });
+    expect(await listReads(badList)).toEqual({ services: [] });
+    const foreignRef = (await listReads(nativeReadDiscovery(held, operations)))
+      .services[0]!.ref;
+    const trap = vi.fn(() => {
+      throw Error("Input inspected");
+    });
+    for (const invalid of [
+      () => null,
+      () => ({ ref: foreignRef }),
+      () => ({ ref: origin }),
+      () => ({ ref: 1 }),
+      () => Object.defineProperty({}, "ref", { get: trap }),
+      (ref: string) => Object.create({ ref }),
+      (ref: string) => ({ ref, operation: "readForecast" }),
+      (ref: string) => ({ ref, [Symbol()]: true }),
+      (ref: string) => new Proxy({ ref }, { getPrototypeOf: trap }),
+    ]) {
+      const frame = nativeReadDiscovery(held, operations);
+      const { ref } = (await listReads(frame)).services[0]!;
+      expect(frame.claim(invalid(ref))).toBeUndefined();
+      expect(frame.claim({ ref })).toBeUndefined();
+      expect(await listReads(frame)).toEqual({ services: [] });
+      expect(frame.current()).toBe(true);
+    }
+    expect(trap).not.toHaveBeenCalled();
+  });
+
+  it.each(["catalog", "binding", "order", "lease", "expiry"])(
+    "rejects stale %s before list and claim",
+    async (kind) => {
+      vi.useFakeTimers();
+      const held = fixture();
+      if (kind === "expiry") held.run.expires = Date.now() + 1_000;
+      const beforeList = nativeReadDiscovery(held, operations);
+      const beforeClaim = nativeReadDiscovery(held, operations);
+      const { ref } = (await listReads(beforeClaim)).services[0]!;
+      switch (kind) {
+        case "catalog":
+          held.run.connections[0]!.company!.document.apis![0]!.description +=
+            " changed";
+          break;
+        case "binding":
+          held.run.connections[0]!.scopes = "changed";
+          break;
+        case "order":
+          held.run.connections.reverse();
+          break;
+        case "lease":
+          held.run.busyUntil! += 10_000;
+          vi.advanceTimersByTime(30_000);
+          break;
+        case "expiry":
+          held.run.expires += 10_000;
+          vi.advanceTimersByTime(1_000);
+          break;
+      }
+      expect(beforeList.current()).toBe(false);
+      expect(await listReads(beforeList)).toEqual({ services: [] });
+      expect(beforeClaim.claim({ ref })).toBeUndefined();
+      expect(await listReads(beforeClaim)).toEqual({ services: [] });
+    },
+  );
+
+  it("omits duplicate, unbound, and oversized entries and budgets exact operation names", async () => {
+    const held = fixture();
+    held.run.connections.push(structuredClone(held.run.connections[0]!));
+    delete held.run.connections[1]!.incarnation;
+    const allowed = new Map(operations);
+    for (let i = 0; i < 8; i++) {
+      const url = `https://budget-${i}.example`;
+      const c = connected(url, "界".repeat(119) + "😀".repeat(130));
+      c.incarnation = `budget-${i}`;
+      const doc = c.company!.document;
+      doc.apis = Array.from({ length: 6 }, () => ({
+        ...doc.apis![0]!,
+        description: "\x01".repeat(500),
+      }));
+      doc.agent = {
+        protocols: Array.from({ length: 6 }, () => ({
+          type: "pap",
+          endpoint: url,
+          description: "😀界".repeat(250),
+        })),
+      };
+      held.run.connections.push(c);
+      allowed.set(url, `read${"X".repeat(i === 0 ? 12_001 : 59)}${i}`);
+    }
+    const result = await listReads(nativeReadDiscovery(held, allowed));
+    expect(result.services.map(({ operation }) => operation)).toEqual(
+      Array.from({ length: 6 }, (_, i) => `read${"X".repeat(59)}${i + 1}`),
+    );
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
+      12_000,
+    );
+    for (const { name, descriptions } of result.services) {
+      expect(name).toBe("界".repeat(119));
+      expect(descriptions.length).toBeGreaterThan(0);
+      expect(descriptions.length).toBeLessThanOrEqual(6);
+      expect(descriptions.every((value) => value.length <= 240)).toBe(true);
     }
   });
 });

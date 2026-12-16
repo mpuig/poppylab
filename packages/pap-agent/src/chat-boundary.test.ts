@@ -7,6 +7,8 @@ it.each([
   { nativeDiscovery: true },
   { nativeDiscovery: false },
   { nativeDiscovery: undefined },
+  { nativeServiceRead: [{ selection: { company: "https://one.example" } }] },
+  { nativeServiceRead: undefined },
 ])(
   "rejects internal chatTurn controls before reading the body: %o",
   async (control) => {

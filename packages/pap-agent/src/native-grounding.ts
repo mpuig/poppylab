@@ -8,6 +8,8 @@ import { observation, retainedEvidence } from "./native-evidence";
 import { numericClaims } from "./native-numbers";
 import type { Run, Turn } from "./run-types";
 
+export const unverifiable = (run: Run) => copy[languageOf(run)].missing;
+
 const copy = {
   en: {
     missing: "I can’t verify that from the available information.",

@@ -194,6 +194,7 @@ export async function chatTurn(
   // Fail closed rather than silently widening an internal Native turn.
   if (
     "nativeDiscovery" in input ||
+    "nativeServiceRead" in input ||
     "nativeTaskNavigation" in input ||
     "nativeRead" in input ||
     "nativeReview" in input ||

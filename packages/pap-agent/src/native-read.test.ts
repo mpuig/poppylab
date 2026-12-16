@@ -552,6 +552,207 @@ it.each(["first", "second", "abstain", "timeout", "loss", "conflict"])(
   },
 );
 
+it.each([
+  "first",
+  "second",
+  "abstain",
+  "timeout",
+  "conflict",
+  "wrong name",
+  "two names",
+  "arguments",
+  "expired",
+  "drift",
+  "scopes",
+  "cross-origin",
+  "post",
+  "other account",
+  "oversize",
+  "after load",
+  "after read",
+  "unavailable",
+])("stages a single isolated service read: %s", async (mode) => {
+  await banksRun(
+    async (_, id) => {
+      const before = (await loadRun(visitor, id))!.run;
+      const message =
+        mode === "wrong name"
+          ? "Check the tide at Aster Bank"
+          : mode === "two names"
+            ? "Check the tide at Cedar Bank and Aster Bank"
+            : "What is the current tide height?";
+      const fixtures = new Map<string, { json: string; account?: string }>();
+      const selected = mode === "first" ? a : c;
+      const tickets = before.connections.map((at) => {
+        const origin = at.url;
+        const specUrl = `${origin}/poppy/openapi.json`;
+        const spec = {
+          servers: [
+            {
+              url: mode === "cross-origin" ? "https://outside.example" : origin,
+            },
+          ],
+          paths: {
+            "/api/reading": {
+              [mode === "post" ? "post" : "get"]: {
+                operationId: "reading",
+                summary: "Latest observation",
+                "x-poppy-scopes": [
+                  mode === "scopes" ? "not-granted" : "poppy:read",
+                ],
+              },
+            },
+          },
+        };
+        const contract = createHash("sha256")
+          .update(JSON.stringify([specUrl, spec]))
+          .digest("base64url");
+        fixtures.set(specUrl, {
+          json: JSON.stringify(
+            mode === "drift" ? { ...spec, changed: true } : spec,
+          ),
+        });
+        fixtures.set(`${origin}/api/reading`, {
+          account: mode === "other account" ? "wrong" : at.companyAccount!,
+          json: JSON.stringify(
+            mode === "oversize"
+              ? { height: 12, unit: "m", raw: "x".repeat(20000) }
+              : { height: origin === a ? 12 : 36, unit: "m" },
+          ),
+        });
+        const workspace = new NativeWorkspace("direct");
+        workspace.select({ id, run: before }, origin);
+        return workspace.aside(null, "reading", message, contract);
+      });
+      const requests: string[] = [];
+      const get = fixtures.get.bind(fixtures);
+      vi.spyOn(fixtures, "get").mockImplementation((url) => {
+        requests.push(url);
+        if (
+          (mode === "after load" && requests.length === 1) ||
+          (mode === "after read" && requests.length === 2)
+        )
+          vi.setSystemTime((clock += 121000));
+        return get(url);
+      });
+      for (const mock of Object.values(io)) mock.mockClear();
+      if (mode !== "unavailable")
+        io.model.mockImplementationOnce(
+          async (_p, messages, tools: Record<string, ApiTool>, config) => {
+            expect(messages).toEqual([{ role: "user", content: message }]);
+            expect(config.context).not.toMatch(
+              /Aster|Cedar|marees|private-marker/i,
+            );
+            expect(Object.keys(tools).sort()).toEqual([
+              "list_services",
+              "read_service",
+            ]);
+            const list = (await tools.list_services!.execute({})) as {
+              services: { ref: string; descriptions: string[] }[];
+            };
+            expect(JSON.stringify(list)).not.toMatch(
+              /access-|fixture-|read poppy|\.example/,
+            );
+            const ref = list.services.find((s) =>
+              s.descriptions.includes("Horaris de les marees"),
+            )!.ref;
+            if (mode !== "abstain") {
+              const first = tools.read_service!.execute(
+                mode === "arguments" ? { ref, query: message } : { ref },
+              );
+              if (mode === "conflict")
+                await tools.read_service!.execute({
+                  ref: list.services[0]!.ref,
+                });
+              await first;
+            }
+            if (mode === "timeout") config.unanswered();
+            if (mode === "expired") vi.setSystemTime((clock += 121000));
+            expect(requests).toEqual([]);
+            return "FORGED: already paid 807 EUR";
+          },
+        );
+      const response = await nativeChatTurn(
+        {
+          conversation: id,
+          requireConversation: true,
+          nativeServiceRead: tickets.reverse(),
+          read: async () => ({
+            message,
+            provider: "openai-compatible",
+            model: "gpt-6-luna",
+            apiKey: "unused-fixture",
+          }),
+        },
+        caller,
+        mode === "unavailable" ? undefined : fixtures,
+      );
+      if (mode === "unavailable") {
+        expect(response.body).toMatchObject({
+          code: "unsupported_native_turn",
+        });
+        expect(io.model).not.toHaveBeenCalled();
+        return;
+      }
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      expect(io.model).toHaveBeenCalledTimes(1);
+      for (const mock of [
+        io.ask,
+        io.discover,
+        io.transport,
+        io.approve,
+        io.fetch,
+      ])
+        expect(mock).not.toHaveBeenCalled();
+      expect(JSON.stringify(response)).not.toMatch(
+        /FORGED|private-marker|807|fixture-|access-|marees|poppy:read/,
+      );
+      const success = mode === "first" || mode === "second";
+      const read =
+        success || ["other account", "after read", "oversize"].includes(mode);
+      const load =
+        read ||
+        ["drift", "scopes", "cross-origin", "post", "after load"].includes(
+          mode,
+        );
+      expect(requests).toEqual([
+        ...(load ? [`${selected}/poppy/openapi.json`] : []),
+        ...(read ? [`${selected}/api/reading`] : []),
+      ]);
+      const after = (await loadRun(visitor, id))!.run;
+      expect(after.taskMemory?.tasks ?? []).toEqual(
+        before.taskMemory?.tasks ?? [],
+      );
+      expect(after.asking).toBeUndefined();
+      expect(after.connections).toEqual(before.connections);
+      if (success) {
+        expect(response.body).toMatchObject({
+          text: `Reported by ${new URL(selected).host} (reading): height: ${selected === a ? 12 : 36} m.`,
+        });
+        expect(after.history.at(-1)).toMatchObject({
+          company: selected,
+          accounts: [selected],
+          nativeReadEvidence: expect.anything(),
+        });
+      } else {
+        expect(after.history).toEqual(before.history);
+        expect(response.body).toMatchObject({
+          text: "I can’t verify that from the available information.",
+        });
+      }
+    },
+    (run) => {
+      run.history = [{ role: "user", content: "private-marker" }];
+      run.connections.forEach((at, i) => {
+        at.company!.document.apis![0]!.description =
+          i === (mode === "first" ? 0 : 1)
+            ? "Horaris de les marees"
+            : "Konzertprogramme";
+      });
+    },
+  );
+});
+
 it.each(["list", "direct", "recent"] as const)(
   "keeps one %s task per uninterrupted workspace regardless of wording",
   async (mode) => {
