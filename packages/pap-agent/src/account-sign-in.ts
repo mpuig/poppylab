@@ -13,6 +13,7 @@ import {
   connect,
   pushAuthorizationRequest,
   revokeRefreshToken,
+  userFor,
   usesDpop,
   type Connection,
   type Run,
@@ -82,6 +83,39 @@ export function signedOutLocally(run: Run, connection: Connection) {
   return withdrew;
 }
 
+// Only the fields from newConnection and optional public discovery belong to
+// a cold connection. In particular, a prior grant, sign-in or Session is not
+// a reason to fill a missing user, and legacy rows lack an incarnation.
+const coldConnectionFields = new Set([
+  "url",
+  "user",
+  "visitor",
+  "epoch",
+  "incarnation",
+  "company",
+]);
+
+function isCold(connection: Connection) {
+  return (
+    connection.user === "" &&
+    !!connection.incarnation &&
+    Object.keys(connection).every((key) => coldConnectionFields.has(key))
+  );
+}
+
+function companyAtOrigin(
+  company: NonNullable<Connection["company"]>,
+  origin: string,
+) {
+  return (
+    company.profile?.identifier === origin &&
+    company.profile.issuer === origin &&
+    company.metadata?.issuer === origin &&
+    URL.parse(company.requestedUrl)?.origin === origin &&
+    URL.parse(company.discoveryUrl)?.origin === origin
+  );
+}
+
 /**
  * §4.2: plain OAuth Direct Sign-In. It doesn't know the Session; the
  * callback starts a new Session for the signed-in account.
@@ -92,7 +126,8 @@ export async function signIn({
   caller,
   body,
 }: AccountRequest) {
-  const candidate = { ...connection };
+  const before = { ...connection };
+  const candidate = { ...before };
   await connect(candidate, []);
   const profile = companyProfile(candidate.company!);
   // §3.2 auth.disabled, or no Direct Sign-In grant: never start one.
@@ -132,8 +167,37 @@ export async function signIn({
       { status: 400 },
     );
   }
-  connection.company = candidate.company!;
+  const origin = originOf(before);
+  const company = candidate.company!;
+  const user = candidate.user;
+  const { visitor, epoch, incarnation } = before;
+  const verifiedColdUser =
+    isCold(before) &&
+    !!visitor &&
+    !!user &&
+    candidate.visitor === visitor &&
+    candidate.epoch === epoch &&
+    candidate.incarnation === incarnation &&
+    candidate.url === before.url &&
+    companyAtOrigin(company, origin) &&
+    (!before.company || companyAtOrigin(before.company, origin)) &&
+    user === (await userFor(visitor, profile.identifier, epoch));
+  const bindColdUser =
+    verifiedColdUser &&
+    isCold(connection) &&
+    run.connections.includes(connection) &&
+    run.visitor === visitor &&
+    run.epoch === epoch &&
+    connection.visitor === visitor &&
+    connection.epoch === epoch &&
+    connection.incarnation === incarnation &&
+    connection.url === before.url &&
+    connection.company === before.company;
+  connection.company = company;
   const config = accountConfiguration(connection);
+  // Reuse the PAP user only, not the discovery Session or any other state
+  // connect populated on the copy. The callback still starts its own Session.
+  if (bindColdUser) connection.user = user;
   const clientId = clientFor(connection),
     agentOrigin = agentFor(connection);
   const state = randomId();
