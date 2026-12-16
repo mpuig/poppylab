@@ -53,8 +53,12 @@ function setup() {
     getAccount,
     send,
     listPending,
-    list: (args: Record<string, unknown> = {}) =>
-      handle("list_offered_services", args, {
+    coordinator,
+    list: (
+      args: Record<string, unknown> = {},
+      name = "list_offered_services",
+    ) =>
+      handle(name, args, {
         current: () => !abort.signal.aborted,
         signal: abort.signal,
         takeTranscript: () => undefined,
@@ -65,6 +69,67 @@ function setup() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("reads current sign-ins separately from offers and earlier tool results", async () => {
+  const { coordinator, channel, fetch, list, abort } = setup();
+  const status = () =>
+    list({ conversation: "other" }, "list_connected_companies");
+  expect(await status()).toMatchObject({ ok: false });
+  const company = (name: string) => ({
+    name,
+    origin: `https://${name}.example`,
+    url: `https://${name}.example/private`,
+    signedIn: true,
+    signingIn: false,
+    accessLost: false,
+    consentVersion: 1,
+    direct: { open: false, invitation: null },
+  });
+  const first = company("Juniper");
+  const second = company("Fernwick");
+  const state = {
+    id: "conversation",
+    active: true,
+    companies: [first],
+    removed: [],
+    proposals: [],
+    messages: [],
+  };
+  coordinator.setConversation(state);
+  expect(await status()).toEqual({
+    ok: true,
+    companies: [
+      { name: first.name, origin: first.origin, status: "signed_in" },
+    ],
+  });
+  coordinator.setConversation({ ...state, companies: [first, second] });
+  expect(await status()).toEqual({
+    ok: true,
+    companies: [first, second].map(({ name, origin }) => ({
+      name,
+      origin,
+      status: "signed_in",
+    })),
+  });
+  coordinator.setConversation({
+    ...state,
+    companies: [{ ...second, accessLost: true }],
+  });
+  expect(await status()).toEqual({
+    ok: true,
+    companies: [
+      { name: second.name, origin: second.origin, status: "access_lost" },
+    ],
+  });
+  channel.switchConversation("other");
+  expect(await status()).toMatchObject({ ok: false });
+  abort.abort();
+  expect(await status()).toMatchObject({
+    ok: false,
+    error: "Voice turn was interrupted.",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it("loads an unfamiliar Company and its advertised capability from the current target's public catalog", async () => {
   const { fetch, getAccount, listPending, send, list, catalog } = setup();

@@ -281,6 +281,19 @@ describe("voice-demo server", () => {
       expect(session.audio.input.transcription).toEqual({
         model: "gpt-4o-mini-transcribe",
       });
+      expect(session.instructions).toContain(
+        "Call list_connected_companies in the current turn",
+      );
+      expect(session.tools).toContainEqual(
+        expect.objectContaining({
+          name: "list_connected_companies",
+          parameters: {
+            type: "object",
+            properties: {},
+            additionalProperties: false,
+          },
+        }),
+      );
       expect(session.tools).toContainEqual(
         expect.objectContaining({
           name: "list_offered_services",

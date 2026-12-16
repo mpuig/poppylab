@@ -248,7 +248,7 @@ export async function runCompanyTool(
           pendingProposals: waiting,
           companies: result.state.companies.map((c) => ({
             name: c.name,
-            signedIn: c.signedIn,
+            signedIn: c.signedIn && !c.accessLost,
           })),
         },
         { nestedSteps },
