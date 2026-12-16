@@ -23,7 +23,7 @@ type PrivateQuestion = Readonly<{
   options: readonly string[];
 }>;
 
-function projection(raw: unknown) {
+export function privateProjection(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   const row = raw as Record<string, unknown>;
   const { questionId, conversationId, createdAtIso, question, options } = row;
@@ -67,7 +67,7 @@ function projection(raw: unknown) {
     row.answer === null &&
     row.answeredAtIso === null
   )
-    return { card, answer: null };
+    return { card, answer: null, answeredAtIso: null };
   if (
     row.status === "answered" &&
     typeof row.answer === "string" &&
@@ -76,11 +76,11 @@ function projection(raw: unknown) {
     row.answeredAtIso.length <= 64 &&
     Number.isFinite(Date.parse(row.answeredAtIso))
   )
-    return { card, answer: row.answer };
+    return { card, answer: row.answer, answeredAtIso: row.answeredAtIso };
 }
 
 function pending(raw: unknown) {
-  const view = projection(raw);
+  const view = privateProjection(raw);
   return view?.answer === null ? view.card : undefined;
 }
 
@@ -127,7 +127,7 @@ export async function privateQuestion(
     async readback(): Promise<"matching" | "different" | "unresolved"> {
       if (!uncertain || !current()) return "unresolved";
       try {
-        const view = projection(await io((signal) => port.read(signal)));
+        const view = privateProjection(await io((signal) => port.read(signal)));
         if (
           !current() ||
           !view?.answer ||
