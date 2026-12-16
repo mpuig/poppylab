@@ -6,7 +6,7 @@ export class PreparedTrace extends Array<string> {
     attachTrace(this, target);
   }
 
-  override push(...lines: string[]) {
+  override push(...lines: string[]): number {
     const target = traceDestination(this);
     return target === this ? super.push(...lines) : target.push(...lines);
   }
