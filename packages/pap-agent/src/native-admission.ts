@@ -1,5 +1,5 @@
 import type { ProposalRef } from "./approval-question";
-import type { ChatInput } from "./chat";
+import type { ChatInput } from "./chat-engine";
 import type { ChatRequest } from "./chat-body";
 import {
   supportsNativeRead,
@@ -24,8 +24,7 @@ export type NativePlan = Readonly<
   {
     window: "extended" | undefined;
   } & (
-    | { kind: "local" }
-    | { kind: "navigate" }
+    | { kind: "local"; navigation?: "optional" | "restricted" }
     | { kind: "aside"; target: NativeSelection; aside: Aside }
     | { kind: "read"; target: string | NativeSelection }
     | { kind: "review"; target: NativeSelection; review: ProposalRef }
@@ -40,8 +39,7 @@ export type NativePlan = Readonly<
 >;
 
 export type NativeInput = ChatInput & {
-  /** Standalone local pause/resume/clarify via the answer model. This does not
-   * replace Current routing or change how existing Native tickets are admitted. */
+  /** Legacy restricted control: bounded option excerpts, never ordinary dialogue. */
   nativeTaskNavigation?: true;
   nativeRead?: true | NativeSelection;
   nativeReview?: ProposalRef;
@@ -50,8 +48,8 @@ export type NativeInput = ChatInput & {
   nativeWindow?: "extended";
 };
 
-/** Snapshot internal inputs before reading the body. An absent request uses
- * ordinary chat; a refused request must never silently fall through to it. */
+/** Snapshot internal inputs before reading the body. Native never falls through
+ * to Current, including when a legacy control is present but invalid. */
 export function captureNative(input: NativeInput) {
   const {
     nativePrepare: ticket,
@@ -59,33 +57,41 @@ export function captureNative(input: NativeInput) {
     nativeRead: read,
     nativeWindow: window,
   } = input;
+  const restricted = [
+    "nativeRead",
+    "nativeReview",
+    "nativePrepare",
+    "nativeAside",
+    "nativeWindow",
+  ].some((key) => key in input);
   if ("nativeTaskNavigation" in input) {
-    const navigation =
-      input.nativeTaskNavigation === true &&
-      ![
-        "nativeRead",
-        "nativeReview",
-        "nativePrepare",
-        "nativeAside",
-        "nativeWindow",
-      ].some((key) => key in input);
+    const navigation = input.nativeTaskNavigation === true && !restricted;
     return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
       navigation && held && supportsTaskNavigation(request, held.run)
-        ? Object.freeze({ kind: "navigate", window: undefined })
+        ? Object.freeze({
+            kind: "local",
+            navigation: "restricted",
+            window: undefined,
+          })
         : null;
   }
+  if (!restricted)
+    return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
+      held &&
+      request.body.company === undefined &&
+      supportsNativeRead(request, held.run)
+        ? Object.freeze({
+            kind: "local",
+            window: undefined,
+            ...(supportsTaskNavigation(request, held.run)
+              ? { navigation: "optional" as const }
+              : {}),
+          })
+        : null;
   const explicit =
     input.nativeReview === undefined
       ? undefined
       : Object.freeze({ ...input.nativeReview });
-  if (
-    lookup === undefined &&
-    ticket === undefined &&
-    read === undefined &&
-    window === undefined &&
-    !explicit
-  )
-    return;
   const preparation = ticket && takePreparation(ticket);
   const aside = lookup && takeAside(lookup);
   const selection =

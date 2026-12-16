@@ -1,7 +1,6 @@
 /** Internal local experiments only. No public channel imports this module. */
 import { runChat } from "./chat-engine";
 import { captureNative, type NativeInput } from "./native-admission";
-import { navigateTasks } from "./task-navigation-turn";
 import { nativeTurn } from "./native-turn";
 import { bindDraft, publishDisclosure } from "./native-workspace";
 import { accountsIn } from "./history-provenance";
@@ -12,18 +11,14 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
   const result = await runChat(input, caller, () => {
     const admit = captureNative(input);
     return (request, held) => {
-      const plan = admit?.(request, held);
+      const plan = admit(request, held);
       if (!plan || !held) return null;
-      if (plan.kind === "navigate")
-        return {
-          preserveQuestion: true,
-          execute: (turn) => navigateTasks(turn, held),
-        };
       return {
         preserveQuestion:
           plan.kind === "review" ||
           plan.kind === "revise" ||
-          plan.kind === "aside",
+          plan.kind === "aside" ||
+          (plan.kind === "local" && plan.navigation !== undefined),
         execute: (turn) =>
           nativeTurn(turn, plan, (payload) => {
             if (
@@ -31,8 +26,7 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
               !plan.preparation.localDraft
             )
               throw Error("Unexpected local draft");
-            if (!held || !turn.scope.connection)
-              throw Error("Missing draft context");
+            if (!turn.scope.connection) throw Error("Missing draft context");
             bindDraft(
               plan.preparation,
               held,

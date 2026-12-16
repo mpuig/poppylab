@@ -145,6 +145,7 @@ export function taskNavigation(held: Held) {
   return {
     options,
     tool,
+    attempted: () => calls > 0,
     close: () => {
       closed = true;
     },

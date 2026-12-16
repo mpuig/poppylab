@@ -429,7 +429,12 @@ async function executeTurn(
     // pending question, or gives a model a choice among private Companies.
     const strategy = admitLocal?.(
       request,
-      caller.localDev && named && !fresh && !input.voice && !input.stream
+      caller.localDev &&
+        !publicMode() &&
+        named &&
+        !fresh &&
+        !input.voice &&
+        !input.stream
         ? held
         : undefined,
     );

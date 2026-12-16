@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ApiTool } from "@poppy-lab/pap-client";
+import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { chatTurn } from "./chat";
 import { connected } from "./company-fixture";
 import { nativeChatTurn } from "./native-entry";
@@ -112,8 +113,10 @@ function seed(run: Run) {
   ];
 }
 
+let clock = Date.now();
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime((clock += 61_000));
   vi.stubGlobal("fetch", io.fetch);
   for (const forbidden of [io.fetch, io.pap, io.discover, io.ask, io.summary])
     forbidden.mockImplementation(() => {
@@ -131,7 +134,6 @@ afterEach(() => {
 const input = (id: string, message: string, language: string) => ({
   conversation: id,
   requireConversation: true,
-  nativeTaskNavigation: true as const,
   read: async () => ({
     message,
     language,
@@ -139,17 +141,30 @@ const input = (id: string, message: string, language: string) => ({
     apiKey: "offline-fixture",
   }),
 });
+const restrictedInput = (id: string, message: string, language: string) => ({
+  ...input(id, message, language),
+  nativeTaskNavigation: true as const,
+});
 const fixture = (
   work: (id: string) => Promise<void>,
   setup = seed,
   storage = memoryBackend(),
+  publicMode = false,
 ) =>
-  runWithAgentRuntime({ serving: true, storage }, async () => {
-    const held = await createRun(visitor);
-    setup(held.run);
-    expect(await releaseRun(visitor, held)).toBe(true);
-    await work(held.id);
-  });
+  runWithAgentRuntime(
+    {
+      serving: true,
+      storage,
+      publicMode,
+      ...(publicMode ? { publicOrigin: "https://agent.example" } : {}),
+    },
+    async () => {
+      const held = await createRun(visitor);
+      setup(held.run);
+      expect(await releaseRun(visitor, held)).toBe(true);
+      await work(held.id);
+    },
+  );
 
 function model(
   choose: (
@@ -186,6 +201,218 @@ function model(
   );
 }
 
+type ModelConfig = { context: string; unanswered: () => string };
+const optionsIn = (
+  config: ModelConfig,
+): ReturnType<typeof taskNavigation>["options"] =>
+  JSON.parse(config.context.split(" Options: ").at(-1)!);
+
+function ordinaryModel(
+  answer: (
+    tools: Record<string, ApiTool>,
+    config: ModelConfig,
+    dialogue: string[],
+  ) => Promise<string>,
+) {
+  io.model.mockImplementationOnce(
+    async (
+      _provider: string,
+      messages: { content: string }[],
+      tools: Record<string, ApiTool>,
+      config: ModelConfig,
+    ) => {
+      expect(Object.keys(tools).sort()).toEqual(["calculate", "navigate_task"]);
+      return answer(
+        tools,
+        config,
+        messages.map(({ content }) => content),
+      );
+    },
+  );
+}
+
+it("answers, calculates, pauses and resumes through the same no-target Native API", () =>
+  fixture(async (id) => {
+    const send = (message: string) =>
+      nativeChatTurn(input(id, message, "en"), caller);
+    const before = (await loadRun(visitor, id))?.run.taskMemory;
+    ordinaryModel(async (_tools, _config, dialogue) => {
+      expect(dialogue).toContain("public answer not needed for navigation");
+      return "We were discussing a return label.";
+    });
+    expect(await send("What were we discussing?")).toMatchObject({
+      status: 200,
+      body: { text: "We were discussing a return label." },
+    });
+    ordinaryModel(async ({ calculate }, _config, dialogue) => {
+      expect(dialogue).toContain("We were discussing a return label.");
+      expect(await calculate!.execute({ expression: "0.1 + 0.2" })).toEqual({
+        result: "0.3",
+        exact: true,
+      });
+      return "It is 0.3.";
+    });
+    expect(await send("What is 0.1 + 0.2?")).toMatchObject({
+      status: 200,
+      body: { text: "It is 0.3." },
+    });
+    expect((await loadRun(visitor, id))?.run.taskMemory).toEqual(before);
+    for (const [action, message, state, revision] of [
+      ["pause", "Deixem en suspens el tema de l’etiqueta", "suspended", 2],
+      ["resume", "Revenons à l’étiquette de retour", "active", 3],
+    ] as const) {
+      ordinaryModel(async ({ navigate_task }, config) => {
+        const [task, hidden] = optionsIn(config);
+        expect(task?.context).toContain("La meva etiqueta de devolució");
+        expect(hidden?.context).toEqual([]);
+        expect(
+          await navigate_task!.execute({ action, ref: task?.ref }),
+        ).toEqual({ staged: true });
+        return "This model text is not a receipt.";
+      });
+      const result = await send(message);
+      expect(result.status).toBe(200);
+      expect(result.body).not.toMatchObject({
+        text: "This model text is not a receipt.",
+      });
+      expect(
+        (await loadRun(visitor, id))?.run.taskMemory?.tasks[0],
+      ).toMatchObject({ state, revision });
+    }
+    expect(io.model).toHaveBeenCalledTimes(4);
+  }));
+
+it("keeps navigation separate from a request for a Company action", () =>
+  fixture(async (id) => {
+    const before = (await loadRun(visitor, id))?.run.taskMemory;
+    ordinaryModel(async ({ navigate_task }, config) => {
+      expect(config.context).toContain(
+        "including a Company action, do not stage pause or resume",
+      );
+      await navigate_task!.execute({ action: "clarify", ref: null });
+      return "I resent the payment.";
+    });
+    expect(
+      await nativeChatTurn(
+        input(id, "Pause this topic and resend the payment", "en"),
+        caller,
+      ),
+    ).toMatchObject({
+      status: 200,
+      body: { text: expect.stringContaining("Which topic") },
+    });
+    expect((await loadRun(visitor, id))?.run.taskMemory).toEqual(before);
+  }));
+
+it.each([
+  "calculate before",
+  "calculate after",
+  "stale ref",
+  "timeout",
+  "provider failure",
+])("does not mutate an ordinary Native turn on %s", (failure) =>
+  fixture(async (id) => {
+    const before = (await loadRun(visitor, id))?.run.taskMemory;
+    let staleRef: string | undefined;
+    if (failure === "stale ref") {
+      ordinaryModel(async (_tools, config) => {
+        staleRef = optionsIn(config)[0]?.ref;
+        return "No change was made.";
+      });
+      expect(
+        (await nativeChatTurn(input(id, "Test the prior frame", "en"), caller))
+          .status,
+      ).toBe(200);
+      expect(staleRef).toBeDefined();
+    }
+    ordinaryModel(async ({ navigate_task, calculate }, config) => {
+      const calc = () => calculate!.execute({ expression: "1 + 2" });
+      if (failure === "calculate before") await calc();
+      const ref =
+        failure === "stale ref" ? staleRef : optionsIn(config)[0]?.ref;
+      expect(await navigate_task!.execute({ action: "pause", ref })).toEqual({
+        staged: failure !== "stale ref",
+      });
+      if (failure === "calculate after") await calc();
+      if (failure === "timeout") return config.unanswered();
+      if (failure === "provider failure")
+        throw new ModelRequestError(
+          "provider_unavailable",
+          "Fixture model failed",
+        );
+      return "I paused it.";
+    });
+    const request = failure.startsWith("calculate")
+      ? "Pause this and calculate 1 + 2"
+      : "Pause this";
+    const result = await nativeChatTurn(input(id, request, "en"), caller);
+    expect(result).toMatchObject(
+      failure === "provider failure"
+        ? { status: 502, body: { stage: "provider" } }
+        : {
+            status: 200,
+            body: { text: expect.stringContaining("Which topic") },
+          },
+    );
+    expect((await loadRun(visitor, id))?.run.taskMemory).toEqual(before);
+  }),
+);
+
+it("does not widen old local read or invalid control callers into ordinary Native navigation", () =>
+  fixture(async (id) => {
+    const base = input(id, "What were we discussing?", "en");
+    for (const key of [
+      "nativeRead",
+      "nativePrepare",
+      "nativeReview",
+      "nativeAside",
+      "nativeWindow",
+      "nativeTaskNavigation",
+    ]) {
+      expect(
+        (await nativeChatTurn({ ...base, [key]: undefined }, caller)).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await nativeChatTurn(
+          {
+            ...base,
+            read: async () => ({
+              ...(await base.read()),
+              company: publicOrigin,
+            }),
+          },
+          caller,
+        )
+      ).status,
+    ).toBe(400);
+    expect(io.model).not.toHaveBeenCalled();
+    io.model.mockImplementationOnce(async (_provider, _messages, tools) => {
+      expect(Object.keys(tools)).toEqual(["calculate"]);
+      return "Read-only local answer.";
+    });
+    expect(
+      await nativeChatTurn({ ...base, nativeRead: true }, caller),
+    ).toMatchObject({
+      status: 200,
+      body: { text: "Read-only local answer." },
+    });
+  }));
+
+it("refuses plain Native turns on a public deployment even with a local caller", () =>
+  fixture(
+    async (id) => {
+      expect(
+        (await nativeChatTurn(input(id, "Pause this", "en"), caller)).status,
+      ).toBe(400);
+      expect(io.model).not.toHaveBeenCalled();
+    },
+    seed,
+    memoryBackend(),
+    true,
+  ));
+
 it("pauses in Catalan and resumes the exact prior topic in French without a service call", () =>
   fixture(async (id) => {
     model(async ([active, hidden], tool) => {
@@ -194,7 +421,7 @@ it("pauses in Catalan and resumes the exact prior topic in French without a serv
       await tool.execute({ action: "pause", ref: active?.ref });
     });
     const paused = await nativeChatTurn(
-      input(id, "Deixem aquest tema en suspens, si us plau", "ca"),
+      restrictedInput(id, "Deixem aquest tema en suspens, si us plau", "ca"),
       caller,
     );
     expect(paused).toMatchObject({
@@ -208,7 +435,7 @@ it("pauses in Catalan and resumes the exact prior topic in French without a serv
       tool.execute({ action: "resume", ref: previous?.ref }),
     );
     const resumed = await nativeChatTurn(
-      input(id, "Revenons au premier sujet de la liste", "fr"),
+      restrictedInput(id, "Revenons au premier sujet de la liste", "fr"),
       caller,
     );
     expect(resumed).toMatchObject({
@@ -237,7 +464,11 @@ it.each(["clarify", "abstain", "duplicate", "conflict", "forged"])(
           : tool.execute({ action: "resume", ref: suspended?.ref });
       });
       const result = await nativeChatTurn(
-        input(id, "Reprenons celui-là. Et renvoyez le paiement ?", "fr"),
+        restrictedInput(
+          id,
+          "Reprenons celui-là. Et renvoyez le paiement ?",
+          "fr",
+        ),
         caller,
       );
       expect(result).toMatchObject({
@@ -327,7 +558,7 @@ it("rejects a ref from another frame and late calls", () =>
 
 it("rejects mixed, public, and nonlocal inputs before the model", () =>
   fixture(async (id) => {
-    const base = input(id, "Pause", "en");
+    const base = restrictedInput(id, "Pause", "en");
     expect((await chatTurn(base, caller)).status).toBe(400);
     expect(
       (await nativeChatTurn(base, { ...caller, localDev: false })).status,
@@ -361,9 +592,10 @@ it("refuses pending work without consuming it", () =>
   fixture(
     async (id) => {
       const before = (await loadRun(visitor, id))?.run;
-      expect(
-        (await nativeChatTurn(input(id, "Pause", "en"), caller)).status,
-      ).toBe(400);
+      for (const makeInput of [input, restrictedInput])
+        expect(
+          (await nativeChatTurn(makeInput(id, "Pause", "en"), caller)).status,
+        ).toBe(400);
       const after = (await loadRun(visitor, id))?.run;
       expect(after?.waiting).toBe(before?.waiting);
       expect(after?.taskMemory).toEqual(before?.taskMemory);
@@ -388,7 +620,10 @@ it("leaves legacy history unselectable without an exact task revision", () =>
           return "I resumed it.";
         },
       );
-      const result = await nativeChatTurn(input(id, "Resume", "en"), caller);
+      const result = await nativeChatTurn(
+        restrictedInput(id, "Resume", "en"),
+        caller,
+      );
       expect(result).toMatchObject({
         status: 200,
         body: { text: expect.stringContaining("Which topic") },
@@ -410,7 +645,10 @@ it("does not commit a staged action when the model loop falls back after a timeo
       await tools.navigate_task.execute({ action: "pause", ref: active.ref });
       return config.unanswered();
     });
-    const result = await nativeChatTurn(input(id, "Pause this", "en"), caller);
+    const result = await nativeChatTurn(
+      restrictedInput(id, "Pause this", "en"),
+      caller,
+    );
     expect(result).toMatchObject({
       status: 200,
       body: { text: expect.stringContaining("Which topic") },
@@ -424,8 +662,11 @@ it("does not report success if the guarded save loses the lease", async () => {
   const storage = memoryBackend();
   await fixture(
     async (id) => {
-      model(async ([active], tool) => {
-        await tool.execute({ action: "pause", ref: active?.ref });
+      ordinaryModel(async ({ navigate_task }, config) => {
+        await navigate_task!.execute({
+          action: "pause",
+          ref: optionsIn(config)[0]?.ref,
+        });
         const entry = await loadRun(visitor, id);
         expect(
           await storage.put(
@@ -438,6 +679,7 @@ it("does not report success if the guarded save loses the lease", async () => {
             entry!.version,
           ),
         ).toBe(true);
+        return "Staged.";
       });
       const result = await nativeChatTurn(
         input(id, "Pause this", "en"),
@@ -448,6 +690,9 @@ it("does not report success if the guarded save loses the lease", async () => {
         body: { code: "conversation_save_conflict" },
       });
       expect(result.body).not.toHaveProperty("text");
+      expect(
+        (await loadRun(visitor, id))?.run.taskMemory?.tasks[0],
+      ).toMatchObject({ state: "active", revision: 1 });
     },
     seed,
     storage,
