@@ -41,6 +41,17 @@ import {
 } from "./runtime";
 import { accountRecovery, accountUnavailableNotice } from "./account-recovery";
 
+import { answerConversation } from "./model-conversation";
+import {
+  acquireRun,
+  configureBackend,
+  createRun,
+  loadRun,
+  memoryBackend,
+  saveRun,
+} from "./runs";
+import { modelTurns } from "./session-memory";
+import { recordTurn } from "./transcript";
 import { keepLines, shownLog } from "./inspector-log";
 import { logEntries } from "./protocol-log";
 import { traceReply } from "./protocol-event";
@@ -275,6 +286,174 @@ it("refreshes within current scopes, keeps the refresh token when none is return
   expect(r.token).toBe("access-2");
   expect(r.accountToken).toBe("refresh-1");
   expect(r.scopes).toBe("orders:read orders:write");
+});
+
+async function refreshRun() {
+  configureBackend(memoryBackend());
+  const visitor = "visitor-fixture";
+  const held = await createRun(visitor, "https://food.papsandbox.com");
+  const fixture = { ...example(), dpop, companyAccount: "balance-owner" };
+  const c = Object.assign(held.run.connections[0]!, fixture);
+  const marker = "Synthetic private balance marker 319";
+  recordTurn(held.run, c, "Show my balance", marker);
+  held.run.summary = {
+    text: marker,
+    at: Date.now(),
+    through: 1,
+    companies: [c.url],
+    accounts: [c.url],
+    held: { [c.url]: fixture.companyAccount },
+  };
+  c.resourceTokens = {
+    "https://api.example": {
+      value: "cached",
+      type: "DPoP",
+      expires: Date.now() + 3600000,
+    },
+  };
+  await saveRun(visitor, held);
+  const locked = await acquireRun(visitor, held.id);
+  if (!locked || locked === "busy") throw Error("Fixture run not acquired");
+  return { visitor, locked, c: locked.run.connections[0]!, marker };
+}
+
+it.each([false, true])(
+  "stops a real adapter turn when a tool refresh loses scopes (streamed: %s)",
+  async (streamed) => {
+    const { visitor, locked, c, marker } = await refreshRun();
+    c.tokenExpires = 0;
+    transport.mockResolvedValueOnce({
+      access_token: "narrow",
+      token_type: "DPoP",
+      scope: "orders:read",
+    });
+    const call = {
+      id: "call_balance",
+      type: "function",
+      function: { name: "read_balance", arguments: "{}" },
+    };
+    const binding = {
+      run: vi.fn(async () => {
+        if (!streamed)
+          return {
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: "", tool_calls: [call] },
+                finish_reason: "tool_calls",
+              },
+            ],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          };
+        const chunk = (delta: unknown, finish_reason: string | null) => ({
+          id: "fixture",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "fixture",
+          choices: [{ index: 0, delta, finish_reason }],
+        });
+        const bytes = new TextEncoder().encode(
+          [
+            chunk(
+              { role: "assistant", tool_calls: [{ ...call, index: 0 }] },
+              null,
+            ),
+            chunk({}, "tool_calls"),
+          ]
+            .map((part) => `data: ${JSON.stringify(part)}\n\n`)
+            .join("") + "data: [DONE]\n\n",
+        );
+        return new ReadableStream({
+          start(out) {
+            out.enqueue(bytes);
+            out.close();
+          },
+        });
+      }),
+    };
+    const read = vi.fn(() => papRequest(c, c.url + "/poppy/balance", "GET"));
+    const text = vi.fn();
+    const onSuccess = vi.fn();
+    await expect(
+      answerConversation(
+        {
+          conversation: locked.run,
+          scope: { stage: "pap", trace: [], did: { kept: 0, changed: false } },
+          provider: "free",
+          modelConfig: {
+            apiKey: undefined,
+            model: undefined,
+            workersAi: { binding, onUsage: vi.fn() },
+          },
+          asked: "Check again",
+          message: "Check again",
+          typed: undefined,
+          stream: streamed ? { text, line: vi.fn() } : undefined,
+        },
+        {
+          prepare: () => ({
+            instructions: "Test reply",
+            tools: {
+              read_balance: {
+                description: "Read balance",
+                schema: { type: "object" },
+                execute: read,
+              },
+            },
+          }),
+          unanswered: () => marker,
+          onSuccess,
+        },
+      ),
+    ).rejects.toMatchObject({ name: "AccountScopeReduced" });
+    expect(binding.run).toHaveBeenCalledOnce();
+    expect(JSON.stringify(binding.run.mock.calls)).toContain(marker);
+    expect(read).toHaveBeenCalledOnce();
+    expect(text).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(1); // refresh only, no stale PAP request
+    await saveRun(visitor, locked);
+    const saved = (await loadRun(visitor, locked.id))!.run;
+    expect(modelTurns(saved)).toEqual([]);
+    expect(saved.summary).toBeUndefined();
+    expect(saved.connections[0]).toMatchObject({
+      scopes: "orders:read",
+      token: "narrow",
+      companyAccount: c.companyAccount,
+    });
+    expect(saved.connections[0]?.resourceTokens).toBeUndefined();
+  },
+);
+
+it("does not purge memory or per-resource tokens when refresh just reorders scopes", async () => {
+  const { visitor, locked, c, marker } = await refreshRun();
+  transport.mockResolvedValueOnce({
+    access_token: "same",
+    token_type: "DPoP",
+    scope: "orders:write orders:read",
+  });
+  await Promise.all([renewAccount(c), renewAccount(c)]);
+  expect(transport).toHaveBeenCalledTimes(1);
+  await saveRun(visitor, locked);
+  const next = (await loadRun(visitor, locked.id))!.run;
+  expect(next.connections[0]?.resourceTokens).toBeDefined();
+  expect(
+    modelTurns(next).filter((turn) => turn.content.includes(marker)),
+  ).toHaveLength(2);
+});
+
+it("fails closed on a narrower refresh without a live run to purge", async () => {
+  const c = { ...example(), dpop };
+  transport.mockResolvedValueOnce({
+    access_token: "narrow",
+    token_type: "DPoP",
+    scope: "orders:read",
+  });
+  await expect(renewAccount(c)).rejects.toMatchObject({
+    name: "AccountScopeReduced",
+  });
+  expect(c.token).toBeUndefined();
+  expect(c.accountToken).toBeUndefined();
 });
 
 it("rejects a refresh that widens scopes or changes the token type, keeping prior authority", async () => {

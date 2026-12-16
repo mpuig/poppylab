@@ -462,6 +462,8 @@ export async function runModel(
     }
   >,
   config?: ModelConfig & {
+    /** Cancels all steps and recovery when the caller invalidates the context. */
+    signal?: AbortSignal | undefined;
     /** Operational signals only: no tool names, arguments, errors or model output. */
     onMetric?: (metric: ModelMetric, started?: number) => void;
     /** The agent's name, as its channel configures it. */
@@ -501,6 +503,10 @@ export async function runModel(
       | undefined;
   },
 ) {
+  const signal = config?.signal;
+  signal?.throwIfAborted();
+  const withDeadline = (deadline: AbortSignal) =>
+    signal ? AbortSignal.any([signal, deadline]) : deadline;
   const { options: selected } = selectedModel(provider, config);
   const metric = (name: ModelMetric, started?: number) => {
     try {
@@ -525,10 +531,12 @@ export async function runModel(
           },
         ),
         execute: async (input) => {
+          signal?.throwIfAborted();
           used = true;
           const start = performance.now();
           try {
             const result = await definition.execute(input);
+            signal?.throwIfAborted();
             const text = (JSON.stringify(result) ?? "null").slice(0, 16000);
             metric("tool.success", start);
             return text;
@@ -568,20 +576,24 @@ export async function runModel(
     made: () => PromiseLike<ModelMessage[]>,
     more?: (text: string) => void,
   ): Promise<string> => {
+    signal?.throwIfAborted();
     const text = said(steps.map((s) => s.text));
     if (text) return checked(text, made);
     const recovering = used && steps.length < budget;
     if (recovering) metric("recovery.answer");
+    const prior = recovering ? await made() : [];
+    signal?.throwIfAborted();
     const recovery = recovering
       ? await generateText({
           ...options,
           system: `${system}\n\n${ANSWER_NOW}`,
-          messages: [...options.messages, ...(await made())],
+          messages: [...options.messages, ...prior],
           stopWhen: stepCountIs(1),
           toolChoice: "none",
-          abortSignal: AbortSignal.timeout(30000),
+          abortSignal: withDeadline(AbortSignal.timeout(30000)),
         }).catch(() => undefined)
       : undefined;
+    signal?.throwIfAborted();
     const added = recovery && said(recovery.steps.map((s) => s.text));
     if (recovering && !added) metric("recovery.empty");
     const late = added || unanswered();
@@ -609,35 +621,40 @@ export async function runModel(
     made: () => PromiseLike<ModelMessage[]>,
     after: ModelMessage[] = [],
   ): Promise<string> => {
+    signal?.throwIfAborted();
     if (rechecked) return answer;
     const ask = config?.recheck?.(answer);
     if (!ask) return answer;
     rechecked = true;
     metric("recovery.recheck");
+    const prior = await made();
+    signal?.throwIfAborted();
     const again = await generateText({
       ...options,
       messages: [
         ...options.messages,
-        ...(await made()),
+        ...prior,
         ...after,
         { role: "user", content: ask.instruction },
       ],
       activeTools: ask.tools ?? [],
       stopWhen: stepCountIs(RECHECK_STEPS),
-      abortSignal: AbortSignal.timeout(30000),
+      abortSignal: withDeadline(AbortSignal.timeout(30000)),
     })
       .then((response) => said(response.steps.map((s) => s.text)))
       .catch(() => "");
+    signal?.throwIfAborted();
     return again || answer;
   };
   const whole = async () => {
+    signal?.throwIfAborted();
     const timeoutSignal = AbortSignal.timeout(60000);
     const completed: Array<{ text: string; called: boolean }> = [];
     let response;
     try {
       response = await generateText({
         ...options,
-        abortSignal: timeoutSignal,
+        abortSignal: withDeadline(timeoutSignal),
         onStepEnd: (step) => {
           completed.push({
             text: step.text,
@@ -646,6 +663,7 @@ export async function runModel(
         },
       });
     } catch (error: unknown) {
+      signal?.throwIfAborted();
       const failed = modelError(
         timeoutSignal.aborted ? abortError(timeoutSignal) : error,
         provider,
@@ -682,11 +700,12 @@ export async function runModel(
   try {
     const result = streamText({
       ...options,
-      abortSignal: timeoutSignal,
+      abortSignal: withDeadline(timeoutSignal),
     });
     made = async () =>
       (await result.steps).flatMap((step) => step.response.messages);
     for await (const part of result.fullStream) {
+      signal?.throwIfAborted();
       if (part.type === "error") throw part.error;
       if (part.type === "abort") {
         throw timeoutSignal.aborted
@@ -710,6 +729,7 @@ export async function runModel(
       throw abortError(timeoutSignal);
     }
   } catch (error) {
+    signal?.throwIfAborted();
     const failed = modelError(
       timeoutSignal.aborted ? abortError(timeoutSignal) : error,
       provider,
@@ -745,6 +765,7 @@ export async function runModel(
     metric("recovery.stream_fallback");
     return whole();
   }
+  signal?.throwIfAborted();
   // A stream that ended with nothing in it, from a provider that answered
   // a stream with something else, is asked again the same way.
   if (nothing()) {

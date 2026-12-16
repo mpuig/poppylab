@@ -770,6 +770,17 @@ export function backToPublic(
   return withdrawProposals(run, connection);
 }
 
+/** A narrower grant also invalidates unbound replay text that may have
+ * been constructed using the wider grant. */
+export function forgetReducedScope(run: Run, connection: Connection) {
+  backToPublic(run, connection);
+  delete run.waiting;
+  delete run.waitingTyped;
+  const open = run.asking;
+  if (open && ("retry" in open || "connect" in open || "correction" in open))
+    delete run.asking;
+}
+
 /**
  * A later sign-in at a Company that its answers don't show to be for the
  * same account (`signInCallback`). The model's context and the proposals

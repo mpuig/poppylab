@@ -36,6 +36,7 @@ import {
   outcomeHistoryAllowed,
   summaryTurnAllowed,
 } from "./operation-disclosure";
+import { scopeLossSignal } from "./scope-loss";
 import type { Connection, Run, SessionSummary, Turn } from "./runtime";
 
 /**
@@ -354,6 +355,8 @@ async function compact(
   cutAnyway: boolean,
 ): Promise<(() => void) | undefined> {
   const run = turn.conversation;
+  const signal = scopeLossSignal(run);
+  signal.throwIfAborted();
   const cut = cutAt(run.history, keep);
   if (cut === 0) return undefined;
   const older = run.history.slice(0, cut);
@@ -372,6 +375,7 @@ async function compact(
       summaryQuestion(read, previous?.text),
       turn.modelConfig,
     );
+    signal.throwIfAborted();
     const text = written.whole ? bounded(written.text) : "";
     if (!text) throw new Error("No summary");
     const accounts = [
@@ -402,6 +406,7 @@ async function compact(
       `Session memory: summarized ${requests === 1 ? "1 earlier request" : `${requests} earlier requests`} into the conversation's summary · the model gets it and the newest turns`,
     );
   } catch (error) {
+    signal.throwIfAborted();
     // Operator log: the kind of failure only, never the words.
     console.error(
       "session_summary_failed",

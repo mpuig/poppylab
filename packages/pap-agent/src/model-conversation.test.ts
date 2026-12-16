@@ -1,5 +1,8 @@
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { beforeEach, expect, it, vi } from "vitest";
+import { connected } from "./company-fixture";
+import { signalScopeLoss } from "./scope-loss";
+import { forgetReducedScope } from "./transcript";
 import { answerConversation } from "./model-conversation";
 import {
   forgetEarlier,
@@ -204,3 +207,28 @@ it.each(["list", "read"])(
     expect(sent.join("").includes("765.43")).toBe(action === "read");
   },
 );
+
+it("does not install a summary completed after its grant lost scopes", async () => {
+  const { turn, options } = fixture();
+  const run = turn.conversation;
+  const c = connected("https://bank.example", "Bank", "balance profile");
+  run.connections = [c];
+  run.history = Array.from({ length: 24 }, (_, i) => ({
+    content: figure + "x".repeat(1700),
+    role: i % 2 === 0 ? "user" : "assistant",
+    company: c.url,
+    accounts: [c.url],
+  }));
+  io.summarize.mockImplementationOnce(async () => {
+    forgetReducedScope(run, c);
+    signalScopeLoss(run, c);
+    return { whole: true, text: figure };
+  });
+  await expect(answerConversation(turn, options)).rejects.toMatchObject({
+    name: "AccountScopeReduced",
+  });
+  expect(io.summarize).toHaveBeenCalledOnce();
+  expect(io.runModel).not.toHaveBeenCalled();
+  expect(run.summary).toBeUndefined();
+  expect(run.history).toEqual([]);
+});

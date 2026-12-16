@@ -29,6 +29,7 @@ import type { Run } from "./run-types";
 import { browserCaller, type CookieStore } from "./web";
 import {
   backToPublic,
+  forgetReducedScope,
   keepEarlierSignIn,
   keepPublicHistory,
   recordAsked,
@@ -406,7 +407,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
       if (replaced) keepEarlierSignIn(run, connection);
       else backToPublic(run, connection, "first-login");
     } else if (scopeReduced(previousScopes, connection.scopes)) {
-      backToPublic(run, connection);
+      forgetReducedScope(run, connection);
     }
     // Whose this sign-in is, in Iris's own name for it: the same account's
     // name only when the Company's answers show it is the same account.

@@ -7,6 +7,7 @@ import type { HeldTurn } from "./chat-turn";
 import { modelProvider } from "./free-model";
 import { languageOf } from "./language";
 import { runModel } from "./observed-model";
+import { scopeLossSignal } from "./scope-loss";
 import type { Turn } from "./runtime";
 import { watched, withMemory, type MemoryWindow } from "./session-memory";
 
@@ -48,12 +49,15 @@ export async function answerConversation(
   },
 ): Promise<string> {
   const { conversation: run, scope, stream } = turn;
+  const signal = scopeLossSignal(run);
   scope.stage = "provider";
-  if (scope.did.before) stream?.line(scope.did.before);
+  if (!signal.aborted && scope.did.before) stream?.line(scope.did.before);
   const ran = { any: false };
   let wrote = false;
+  const executing = new Set<Promise<unknown>>();
 
   async function attempt(history: Turn[]) {
+    signal.throwIfAborted();
     // Compaction can remove the only source of an amount or quotation.
     // Rebuild both validators from the context of this attempt alone.
     scope.context = history;
@@ -68,6 +72,7 @@ export async function answerConversation(
       : undefined;
     const onText = checked
       ? (piece: string) => {
+          signal.throwIfAborted();
           wrote = true;
           checked.push(piece);
         }
@@ -80,6 +85,24 @@ export async function answerConversation(
       waiting ?? "",
       ...history.map((t) => t.content),
     );
+    const available = Object.fromEntries(
+      Object.entries({ ...metadata, ...check.tools(tools) }).map(
+        ([name, tool]) => [
+          name,
+          {
+            ...tool,
+            execute: (input?: Record<string, unknown>) => {
+              signal.throwIfAborted();
+              const pending = tool
+                .execute(input)
+                .finally(() => executing.delete(pending));
+              executing.add(pending);
+              return pending;
+            },
+          },
+        ],
+      ),
+    );
     // Account tags stay local; only role and content go out.
     const answer = await runModel(
       modelProvider(turn.provider),
@@ -88,9 +111,10 @@ export async function answerConversation(
         ...(waiting ? [{ role: "user" as const, content: waiting }] : []),
         { role: "user", content: turn.asked },
       ],
-      watched({ ...metadata, ...check.tools(tools) }, ran),
+      watched(available, ran),
       {
         ...turn.modelConfig,
+        signal,
         ...(options.steps !== undefined ? { steps: options.steps } : {}),
         name: agentName(),
         context: instructions,
@@ -99,17 +123,27 @@ export async function answerConversation(
         recheck: (text) => check.recheck(text),
       },
     );
+    signal.throwIfAborted();
     return { answer, checked, check };
   }
   const { answer, checked, check } = await withMemory(
     turn,
     scope.trace,
     attempt,
-    () => !ran.any && !wrote,
+    () => !signal.aborted && !ran.any && !wrote,
     options.window,
-    options.finish,
-    options.onSuccess,
+    async () => {
+      // Provider cancellation must not race the cleanup of calls already made.
+      if (signal.aborted) await Promise.allSettled(executing);
+      await options.finish?.();
+    },
+    async () => {
+      signal.throwIfAborted();
+      await options.onSuccess?.();
+      signal.throwIfAborted();
+    },
   );
+  signal.throwIfAborted();
   checked?.end();
   return check.final(answer, languageOf(run));
 }

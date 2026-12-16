@@ -60,6 +60,7 @@ import {
   type RunPlace,
   type RunTransfer,
 } from "./run-transfer-record";
+import { bindScopeLoss } from "./scope-loss";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation, Run } from "./runtime";
 
@@ -476,6 +477,7 @@ async function lockRun(
       runEpoch(visitor, run) !== (await demoEpoch(b, visitor))
     )
       return undefined;
+    bindScopeLoss(run);
     return {
       id: held.id,
       run,
@@ -825,6 +827,7 @@ async function storeNewRun(
   const stored = readRun(entry?.value);
   if (!entry || stored?.lockId !== lockId || !locked(stored))
     throw new RunNotSaved("conflict");
+  bindScopeLoss(stored);
   return {
     id,
     run: stored,

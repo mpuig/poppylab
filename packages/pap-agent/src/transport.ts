@@ -23,7 +23,14 @@ import { validateHttpApprovalResult } from "./operation-validation";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation } from "./run-types";
 import { accountConfiguration, newSession, sessionHeaders } from "./session";
-import { keepTokenFields, tokenResponse } from "./token-response";
+import {
+  AccountScopeReduced,
+  scopeLossOwner,
+  scopeLossSignal,
+  signalScopeLoss,
+} from "./scope-loss";
+import { keepTokenFields, scopeReduced, tokenResponse } from "./token-response";
+import { forgetReducedScope } from "./transcript";
 import { UserFacingError } from "./user-error";
 
 const globalState = globalThis as typeof globalThis & {
@@ -183,6 +190,8 @@ async function resourceToken(connection: Connection, resource: string) {
       !!dpop,
       false,
     );
+    const run = scopeLossOwner(connection);
+    if (run) scopeLossSignal(run).throwIfAborted();
     if (result.refreshToken) connection.accountToken = result.refreshToken;
     return (tokens[resource] = {
       value: result.accessToken,
@@ -285,8 +294,12 @@ export async function papRequest(
     binary?: FdxRequestOptions | EspiRequestOptions;
   } = {},
 ) {
+  const run = scopeLossOwner(connection);
+  const signal = run && scopeLossSignal(run);
+  signal?.throwIfAborted();
   if (connection.accountToken && !options.signedOut)
     await renewIfNeeded(connection);
+  signal?.throwIfAborted();
   let token =
     connection.token && !options.signedOut && !connection.accountUnavailable
       ? {
@@ -311,6 +324,12 @@ export async function papRequest(
         ? undefined
         : { value: own.value, type: own.type, key: connection.dpop };
   }
+  const beforeSend = signal
+    ? () => {
+        signal.throwIfAborted();
+        options.beforeSend?.();
+      }
+    : options.beforeSend;
   const send = async () => {
     const headers = {
       ...(await sessionHeaders(connection, url, method, token)),
@@ -320,6 +339,7 @@ export async function papRequest(
         ? { "Poppy-Approval": approvalHeader(options.approval) }
         : {}),
     };
+    signal?.throwIfAborted();
     return protocolRequest(
       url,
       {
@@ -345,13 +365,10 @@ export async function papRequest(
             },
           }
         : undefined,
-      options.acceptEmpty ||
-        options.errorBody ||
-        options.binary ||
-        options.beforeSend
+      options.acceptEmpty || options.errorBody || options.binary || beforeSend
         ? {
             ...(options.acceptEmpty ? { acceptEmpty: true } : {}),
-            ...(options.beforeSend ? { beforeSend: options.beforeSend } : {}),
+            ...(beforeSend ? { beforeSend } : {}),
             ...(options.errorBody ? { errorBody: true } : {}),
             ...(options.binary
               ? { binary: { maxBytes: options.binary.maxBytes } }
@@ -517,15 +534,32 @@ async function renewIfNeeded(connection: Connection) {
  * refresh_token grant (§4.4) within the current scopes. A refresh that
  * omits refresh_token keeps the existing one. No Session is involved.
  */
-export async function renewAccount(connection: Connection) {
+export function renewAccount(connection: Connection): Promise<void> {
+  const existing = renewing.get(connection);
+  if (existing) return existing;
+  const pending = refreshAccount(connection).finally(() =>
+    renewing.delete(connection),
+  );
+  renewing.set(connection, pending);
+  return pending;
+}
+
+// Tools from the same inference step can reach an expired token in parallel.
+const renewing = new WeakMap<Connection, Promise<void>>();
+
+async function refreshAccount(connection: Connection) {
   if (!connection.accountToken || !connection.scopes)
     throw new Error("Sign in required");
+  const run = scopeLossOwner(connection);
+  const signal = run && scopeLossSignal(run);
+  signal?.throwIfAborted();
   // §4.4: refresh with the DPoP key the refresh token was issued with.
   if (usesDpop(connection) && !connection.dpop)
     throw new Error("Sign in required");
   const dpop = usesDpop(connection) ? connection.dpop : undefined;
   const scopes = connection.scopes;
   const refreshToken = connection.accountToken;
+  const { companyAccount, consentVersion } = connection;
   let result;
   try {
     result = tokenResponse(
@@ -543,10 +577,50 @@ export async function renewAccount(connection: Connection) {
       false,
     );
   } catch (error) {
+    signal?.throwIfAborted();
     markAccountFailure(connection, error);
     throw error instanceof ProtocolError
       ? error
       : new Error("Invalid account renewal");
+  }
+  const reduced = scopeReduced(scopes, result.scope);
+  if (
+    connection.accountToken !== refreshToken ||
+    connection.scopes !== scopes
+  ) {
+    // A resource-specific token exchange can have rotated the refresh token.
+    // Do not overwrite it, but still honor an observed reduction of this grant.
+    if (
+      run &&
+      reduced &&
+      connection.accountToken &&
+      connection.companyAccount === companyAccount &&
+      connection.consentVersion === consentVersion
+    ) {
+      delete connection.token;
+      delete connection.tokenExpires;
+      delete connection.resourceTokens;
+      forgetReducedScope(run, connection);
+      // The next request uses the rotated token, within the remaining scopes.
+      connection.scopes = result.scope;
+      throw signalScopeLoss(run, connection);
+    }
+    throw new Error("Account grant changed during renewal");
+  }
+  if (!reduced) signal?.throwIfAborted();
+  if (reduced) {
+    delete connection.resourceTokens;
+    if (!run) {
+      // No live conversation to purge: never use the old access token or
+      // proceed under the new grant without invalidating its context.
+      connection.accountUnavailable = true;
+      delete connection.token;
+      delete connection.tokenExpires;
+      delete connection.accountToken;
+      delete connection.scopes;
+      throw new AccountScopeReduced();
+    }
+    forgetReducedScope(run, connection);
   }
   delete connection.accountUnavailable;
   connection.token = result.accessToken;
@@ -557,6 +631,9 @@ export async function renewAccount(connection: Connection) {
   // poppylab.dev/fdx v1: the grant's consent id comes again on refresh, and
   // poppylab.dev/espi v1: its subscription and authorization URIs.
   keepTokenFields(connection, result, false);
+  if (reduced && run) {
+    throw signalScopeLoss(run, connection);
+  }
 }
 
 /**

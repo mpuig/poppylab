@@ -148,7 +148,11 @@ describe("signInCallback persistence failure handling", () => {
     const at = connected(COMPANY, "Market", "balance profile");
     held.run.connections = [at];
     at.companyAccount = "same-company-account";
-    at.conversation = { endpoint: `${COMPANY}/conversations`, id: "thread" };
+    at.conversation = {
+      endpoint: `${COMPANY}/conversations`,
+      id: "thread",
+      seen: [],
+    };
     at.auth = {
       state: signInState,
       verifier: "verifier",
@@ -167,7 +171,7 @@ describe("signInCallback persistence failure handling", () => {
     };
     expect(await releaseRun(visitor, held)).toBe(true);
     state.papRequest
-      .mockRejectedValueOnce(new ProtocolError(401))
+      .mockRejectedValueOnce(new ProtocolError(401, undefined))
       .mockResolvedValue({});
     state.protocolRequest.mockResolvedValue({
       access_token: "new_access",
@@ -176,7 +180,10 @@ describe("signInCallback persistence failure handling", () => {
       scope,
     });
 
-    const response = await signInCallback(callbackRequest(signInState), cookies);
+    const response = await signInCallback(
+      callbackRequest(signInState),
+      cookies,
+    );
     expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
     const saved = (await loadRun(visitor, held.id))!.run;
     expect(saved.connections[0]).toMatchObject({
@@ -184,7 +191,9 @@ describe("signInCallback persistence failure handling", () => {
       scopes: scope,
     });
     expect(!!currentSummary(saved)).toBe(!lost);
-    expect(modelTurns(saved).some((t) => t.content.includes("319"))).toBe(!lost);
+    expect(modelTurns(saved).some((t) => t.content.includes("319"))).toBe(
+      !lost,
+    );
   });
 
   it("redirects to failed when releaseRun fails with RunNotSaved", async () => {
