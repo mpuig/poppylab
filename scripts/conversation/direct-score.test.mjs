@@ -99,8 +99,14 @@ test("pairs dialogs and separates missing observations from mismatches", () => {
     dialog("__proto__"),
     dialog("current-only", [[[0, 1], "read"]]),
     dialog("native-only", [[[], "recall"]]),
-    dialog("neither", [[[0], "read"], [[], "hypothetical"]]),
-    dialog("partial", [[[0], "read"], [[1], "read"]]),
+    dialog("neither", [
+      [[0], "read"],
+      [[], "hypothetical"],
+    ]),
+    dialog("partial", [
+      [[0], "read"],
+      [[1], "read"],
+    ]),
   ];
   const rows = [
     ...pair("__proto__"),

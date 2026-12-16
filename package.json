@@ -26,6 +26,7 @@
     "bench:intent": "node scripts/conversation/read-intent.mjs",
     "bench:task-context": "node scripts/conversation/task-context.mjs",
     "bench:generalization": "node scripts/conversation/generalization.mjs",
+    "bench:direct": "node scripts/conversation/direct-evaluation.mjs",
     "bench:architecture": "node scripts/conversation/architecture.mjs",
     "bench:native": "pnpm --filter @poppy-lab/voice-demo exec tsx ../../packages/pap-agent/scripts/native-conversation.mts",
     "lint": "eslint apps packages scripts eslint.config.mjs",

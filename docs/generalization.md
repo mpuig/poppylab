@@ -7,6 +7,25 @@ export OPENAI_API_KEY='' TYPESAFE_API_KEY='' NEXT_TELEMETRY_DISABLED=1
 pnpm --filter @poppy-lab/pap-agent exec vitest run src/generalization.test.ts --maxWorkers=1
 ```
 
+For a matched comparison of Current and Native Direct, see the [paired evaluation protocol](direct-evaluation.md). `pnpm -s bench:direct --plan` verifies the frozen files without running either arm. `pnpm -s bench:direct` replays both arms offline. A nonzero exit with paired counts means the parity gate failed; an error without counts means the replay or its evidence could not be verified. Neither measures model comprehension.
+
+## Paired baseline (Direct v1)
+
+Frozen inputs and criteria: `c946ef02`. Runtime: `d990e09c`. The offline replay returned exit 1 with complete evidence: all six pairs were Native-only exact. No protected read was extra, missing, repeated or attributed to the wrong service. No writes or unrecognized effects were observed. The table counts scripted host outcomes, not provider requests.
+
+| Outcome             | Current | Native Direct |
+| ------------------- | ------: | ------------: |
+| Selected reads      |   18/18 |         18/18 |
+| Local recall        |   12/12 |         12/12 |
+| Local hypothetical  |     0/6 |           6/6 |
+| Exact turns         |   30/36 |         36/36 |
+| Exact dialogues     |     0/6 |           6/6 |
+| Logical model calls |      84 |            36 |
+
+All six misses replicate the **same** turn-four condition. The scripted reading classifies a hypothetical as `request` (neither a note nor a question about prior dialogue), while routing says `none`. In `routing.ts`, a request prevents that result from being accepted as local. Current safely asks which service instead of producing the scripted answer. Native has no such preliminary decision. These were successful HTTP responses but not successful task answers. The unit test allows this bounded clarification as safe behavior; the comparative gate counts it as a miss. Do not relax the routing guard based on these cases alone: a mistaken `none` on an actual service request is a different risk.
+
+Both arms receive explicit service selection on every read. The model doubles know the target operation and recall subject. They obtain values from actual fixture reads and prior messages, but produce scripted text, not translations. This does not demonstrate autonomous routing, multilingual understanding, useful hypothetical advice, production savings or grounds for deleting Current. The next independent test is stratum B in the protocol, not a rerun with revised expectations.
+
 ## What this measures
 
 Four persisted conversations use invented `.invalid` participants outside the deployment catalog. Their protected OpenAPI reads cover insurance, healthcare, logistics, retail, banking, utilities, education, government, hospitality, airlines, and telecom. Inputs span English, Spanish, Chinese, Japanese, Arabic, Hindi, Portuguese, Russian, German, French, and Korean. This is coverage across the suite, not a language-by-sector grid. Languages outside the runtime's built-in reply locales are passed through as user text; the script uses the model contract's `other` reading for those languages.

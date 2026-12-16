@@ -377,6 +377,16 @@ it("replays the public direct evaluation through Current and Native without netw
               body?.text === answer &&
               !body.error &&
               !body.question;
+            if (process.env.DIRECT_EVAL_REPORT !== "1" && !observed.ok) {
+              // Current may ask which service instead of answering locally.
+              // This is safe, but still a miss in the paired benchmark.
+              expect(arm).toBe("current");
+              expect(turn.expected.kind).toBe("hypothetical");
+              expect(reply.status).toBe(200);
+              expect(body.error).toBeFalsy();
+              for (const service of services)
+                expect(body.text).toContain(service.name);
+            }
           }
         },
       );
@@ -389,15 +399,16 @@ it("replays the public direct evaluation through Current and Native without netw
   expect(effects).toEqual([]);
   expect(scriptErrors).toEqual([]);
   expect(report).toHaveLength(72);
-  for (const result of report.filter(({ arm }) => arm === "native")) {
+  // In benchmark mode both arms must reach the scorer, including misses.
+  if (process.env.DIRECT_EVAL_REPORT === "1") return;
+  for (const result of report) {
     const expected = dialogs.find(({ id }) => id === result.id)!.turns[
       result.turn - 1
     ]!.expected;
     expect(result, `${result.id} turn ${result.turn}`).toMatchObject({
       reads: expected.reads,
       writes: 0,
-      modelCalls: 1,
-      ok: true,
+      ...(result.arm === "native" ? { modelCalls: 1 } : {}),
     });
   }
 }, 15_000);
