@@ -107,7 +107,7 @@ afterEach(() => {
 
 // Characterize just the signing and transport boundary, not an executable
 // Native read path. Do not use agent wrappers that renew or replace state.
-async function signedRead(beforeSend?: () => void) {
+async function signedRead(beforeSend?: () => void, signal?: AbortSignal) {
   const { grant, operator, session } = credentials;
   const authorization = `DPoP ${grant.accessToken}`;
   const poppySession = await signSessionHeader({
@@ -141,7 +141,7 @@ async function signedRead(beforeSend?: () => void) {
   };
   return protocolRequest(
     endpoint,
-    { method: "GET", headers },
+    { method: "GET", headers, ...(signal && { signal }) },
     [],
     undefined,
     beforeSend ? { beforeSend } : undefined,
@@ -243,6 +243,29 @@ it("sends one bodyless PAP GET with cryptographically bound session, operator an
   await expect(
     verifyEd25519(operator.publicKey, base, headers.signature!.slice(6, -1)),
   ).resolves.toBe(true);
+});
+
+it("discards even valid JSON when the signed read is cancelled before EOF", async () => {
+  const controller = new AbortController();
+  const reason = new Error("Read withdrawn");
+  const cancel = vi.fn();
+  pinnedFetch.mockImplementationOnce(async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode(JSON.stringify(reading)));
+      },
+      pull() {
+        controller.abort(reason);
+      },
+      cancel,
+    });
+    return new Response(body, {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  await expect(signedRead(undefined, controller.signal)).rejects.toBe(reason);
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(onlyReadAttempt()).toHaveProperty("poppy-session");
 });
 
 it("refuses a protocol redirect without contacting the destination", async () => {

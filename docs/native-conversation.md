@@ -35,10 +35,18 @@ The regression swaps a tidal service between two accounts and reverses ticket
 order. Its scripted model demonstrates isolation and binding, not semantic
 accuracy. This pilot does not change the frozen Direct evaluation.
 
-**NSD3 gate:** do not replace the map with generic `connect`. A first offline
-transport test needs a pre-inspected exact endpoint, an existing PAP session,
-verified token-specific issuer, resource, account, scopes and DPoP key, and
-cancellation through signing, DNS, dispatch and body consumption. No implicit
+**NSD3a (offline only):** `native-signed-read.test.ts` signs a single GET
+with synthetic credentials and checks the PAP session, operator and DPoP
+signatures at a mocked transport boundary. It supplies no nonce retry handler.
+`protocolRequest` now honors the caller's abort signal through DNS, dispatch
+and response consumption. Aborting stops waiting; it cannot recall a sent
+request or stop an OS lookup already in progress. This test does not connect
+Native turns to the transport or establish real grant provenance.
+
+**NSD3 gate:** do not replace the map with generic `connect`. Require a
+pre-inspected exact endpoint, an existing PAP session, verified token-specific
+issuer, resource, account, scopes and DPoP key, and cancellation through
+signing as well as transport. No implicit
 session setup, refresh, exchange, redirect, retry, anonymous fallback or
 other-service contact. A local lease check and guarded save alone cannot order
 remote dispatch against cross-process revocation. Live reads stay disabled.
