@@ -43,7 +43,8 @@ import { answering, readingAnswer } from "./reading-fixture";
 import type { Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
-import { beginTurn, noteKind, recordAsked } from "./transcript";
+import { rememberedTasks } from "./task-memory";
+import { beginTurn, noteKind, recordAsked, recordTurn } from "./transcript";
 import type { Caller } from "./web";
 
 const food = "https://food.example";
@@ -341,6 +342,24 @@ describe("a typed answer to Iris's question about a proposal", () => {
       company: bank,
       id: "op_bank",
     });
+  });
+
+  it("handles local cancellation before an apparent approval can advance", async () => {
+    const pending = order();
+    const run = conversation([food, "Lantern", pending]);
+    const connection = run.connections[0]!;
+    recordTurn(run, connection, "Show my bill", "Here it is");
+    asked(run);
+    const words = "Cancel this task";
+    const { answered } = await answer(run, words, picks("approve", words));
+    expect(answered).toHaveProperty("reply");
+    expect(rememberedTasks(run)).toMatchObject({
+      active: undefined,
+      cancelled: true,
+    });
+    expect(connection.operations?.[pending.operation_id]).toEqual(pending);
+    expect(acted).not.toHaveBeenCalled();
+    expect(run.calls).toBe(0);
   });
 
   it("never takes Company text, a button's label or words to a Company as the User's answer", async () => {

@@ -37,6 +37,7 @@ export type TaskControl =
 const BILL = /\b(?:bills?|invoices?|facturas?|recibos?)\b/;
 const BALANCE = /\b(?:balances?|saldos?)\b/;
 
+/** Coarse labels for ordinary task memory and legacy history only. */
 export function topicOf(content: string): Topic {
   const words = content.slice(0, 512).toLowerCase();
   const bill = BILL.test(words);
@@ -75,13 +76,11 @@ export function taskControlOf(content: string): TaskControl | undefined {
   )
     return { suspend: true };
   const resume =
-    /^(?:resume|continue|(?:let['’]s )?(?:go )?back to|retomemos|retoma|reanuda|volvamos a)(?: (.+))?$/u.exec(
+    /^(?:(?:resume|retomemos|retoma|reanuda)(?: (.+))?|(?:continue|(?:let['’]s )?(?:go )?back to|volvamos a) (.+))$/u.exec(
       words,
     );
   if (!resume) return undefined;
-  const target = resume[1];
-  if (!target && !/^(?:resume|retomemos|retoma|reanuda)$/u.test(words))
-    return undefined;
+  const target = resume[1] ?? resume[2];
   if (!target || /^(?:it|(?:the |this )?task|la tarea|eso)$/u.test(target))
     return { resume: "any" };
   if (
@@ -110,7 +109,11 @@ const normalized = (message: string) =>
 
 /** Bare continuations whose object or action needs an earlier request. */
 export function isBareTaskFollowUp(message: string): boolean {
-  const request = normalized(message)
+  return bareFollowUp(normalized(message));
+}
+
+function bareFollowUp(words: string): boolean {
+  const request = words
     .replace(
       /^(?:(?:yes|ok(?:ay)?|sure|please|then|so|si|vale|pues|entonces|por favor)[, ]+)+/u,
       "",
@@ -161,13 +164,16 @@ const temporalFragments = new Set([
 export function implicitFollowUp(message: string): boolean {
   if (message.length > 120) return false;
   const words = normalized(message);
-  const detail = words.replace(
-    /^(?:and |what about |how about |que tal |y el de |y la de |y )/u,
-    "",
-  );
   return (
-    isBareTaskFollowUp(message) ||
-    temporalFragments.has(detail.replace(/^(?:on |el )/u, ""))
+    bareFollowUp(words) ||
+    temporalFragments.has(
+      words
+        .replace(
+          /^(?:and |what about |how about |que tal |y el de |y la de |y )/u,
+          "",
+        )
+        .replace(/^(?:on |el )/u, ""),
+    )
   );
 }
 
@@ -194,11 +200,14 @@ export function ordinaryTaskHints(
   return { topic, correction, continues };
 }
 
-const primary = (task: RoutingTask) => task.companies.at(-1)!;
+export const sameTaskGroup = (
+  a: Pick<RoutingTask, "companies">,
+  companies: readonly string[],
+) =>
+  a.companies.length === companies.length &&
+  a.companies.every((origin, index) => origin === companies[index]);
 const sameTask = (a: RoutingTask, b: RoutingTask) =>
-  a.topic === b.topic &&
-  a.companies.length === b.companies.length &&
-  a.companies.every((origin, index) => origin === b.companies[index]);
+  a.topic === b.topic && sameTaskGroup(a, b.companies);
 
 /** Preserve the reading only when routing kept the same ordered task group. */
 export function readContinuingTopic(
@@ -208,6 +217,8 @@ export function readContinuingTopic(
   reading: Reading | null | undefined,
 ): Topic | undefined {
   if (
+    !active ||
+    !sameTaskGroup(active, companies) ||
     reading?.follows_on !== true ||
     reading.kind !== "request" ||
     reading.answer ||
@@ -217,11 +228,7 @@ export function readContinuingTopic(
   )
     return undefined;
   const topic = topicOf(message);
-  return active &&
-    (topic === "other" || topic === active.topic) &&
-    sameTask(active, { companies, topic: active.topic })
-    ? active.topic
-    : undefined;
+  if (topic === "other" || topic === active.topic) return active.topic;
 }
 
 export function resumeTask<T extends RoutingTask>(
@@ -231,11 +238,7 @@ export function resumeTask<T extends RoutingTask>(
   const { active, suspended } = context;
   if (resume === "previous") return suspended[0];
   if (resume === "any")
-    return suspended.length === 1
-      ? suspended[0]
-      : suspended.length
-        ? undefined
-        : active;
+    return suspended.length > 1 ? undefined : (suspended[0] ?? active);
   const matching = [...suspended, ...(active ? [active] : [])].filter(
     (task) => task.topic === resume,
   );
@@ -311,28 +314,18 @@ export function legacyRequestGroup(
     if (taskRequestKey(entry.content) === asked) break;
     if (isTaskCorrection(entry.content)) return null;
   }
-  const matches = run.history.flatMap((turn, index) =>
-    eligible(turn) &&
-    turn.role === "user" &&
-    turn.company &&
-    taskRequestKey(turn.content) === asked
-      ? [{ turn, index }]
-      : [],
-  );
-  if (!matches.length) return undefined;
-  if (matches.length !== 1) return null;
-  const { turn, index } = matches[0]!;
-  if (
-    run.history
-      .slice(index + 1)
-      .some(
-        (later) =>
-          eligible(later) &&
-          later.role === "user" &&
-          isTaskCorrection(later.content),
-      )
-  )
-    return null;
+  let anchor: { turn: Turn; index: number } | undefined;
+  let corrected = false;
+  for (let index = run.history.length - 1; index >= 0; index--) {
+    const turn = run.history[index];
+    if (!eligible(turn) || turn.role !== "user") continue;
+    if (turn.company && taskRequestKey(turn.content) === asked) {
+      if (anchor || corrected) return null;
+      anchor = { turn, index };
+    } else if (!anchor) corrected ||= isTaskCorrection(turn.content);
+  }
+  if (!anchor) return undefined;
+  const { turn, index } = anchor;
   const companies =
     turn.using ?? legacyUsing(turn, run.history[index + 1], shown, true);
   if (companies === null || (companies && companies.at(-1) !== turn.company))
@@ -398,22 +391,18 @@ export function scanTasks(
     if (!eligible(turn) || turn.role !== "user") continue;
     const answer = turns[index + 1];
     if (!turn.company) {
-      if (eligible(answer) && answer.role === "assistant" && !answer.company) {
-        const control = taskControlOf(turn.content);
-        if (
-          control &&
-          "cancel" in control &&
-          answer.content === TASK_CANCELLED
-        ) {
-          context.active = undefined;
-          context.cancelled = true;
-        } else if (control && "resume" in control) {
-          const task = confirmedResume(answer, control.resume, connected);
-          if (task) {
-            const suspended = context.suspended.find((t) => sameTask(t, task));
-            if (suspended || !context.cancelled) activate(suspended ?? task);
-          }
-        }
+      if (!eligible(answer) || answer.role !== "assistant" || answer.company)
+        continue;
+      if (answer.content !== TASK_CANCELLED && !answer.resumedTask) continue;
+      const control = taskControlOf(turn.content);
+      if (control && "cancel" in control && answer.content === TASK_CANCELLED) {
+        context.active = undefined;
+        context.cancelled = true;
+      } else if (control && "resume" in control) {
+        const task = confirmedResume(answer, control.resume, connected);
+        if (!task) continue;
+        const suspended = context.suspended.find((t) => sameTask(t, task));
+        if (suspended || !context.cancelled) activate(suspended ?? task);
       }
       continue;
     }
@@ -434,7 +423,7 @@ export function scanTasks(
       if (isTopic(turn.continuingTopic)) topic = turn.continuingTopic;
       else if (
         previous &&
-        sameTask({ companies, topic: previous.topic }, previous) &&
+        sameTaskGroup(previous, companies) &&
         (isTaskCorrection(turn.content) || implicitFollowUp(turn.content))
       )
         topic = previous.topic;
@@ -449,6 +438,6 @@ export function scanTasks(
 
 /** The compatible single-origin projection consumed by the Jev classifier. */
 export const taskHint = (task: RoutingTask) => ({
-  company: primary(task),
+  company: task.companies.at(-1)!,
   topic: task.topic,
 });

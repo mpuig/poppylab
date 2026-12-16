@@ -1,4 +1,3 @@
-import { dropWaitingRequest, invalidateLoginContinuation } from "./task-memory";
 /**
  * The agent asks, and the User can answer in words. Everything that waits
  * for the person (a proposal to approve, a sign-in, a request to go on
@@ -42,6 +41,7 @@ import type { ProposalRef } from "./approval-question";
 import type { ChatRequest } from "./chat-body";
 import {
   askedKind,
+  dropRequest,
   holdRequest,
   ownAnswer,
   readingOf,
@@ -64,7 +64,16 @@ import {
   type OpenQuestion,
   type Option,
 } from "./message-reading";
+import { appendHistory } from "./history-provenance";
 import { localTaskRoute } from "./routing";
+import { boundHistory } from "./session-memory";
+import { taskControlReply } from "./task-control-reply";
+import {
+  changeTask,
+  dropWaitingRequest,
+  invalidateLoginContinuation,
+} from "./task-memory";
+import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
 import type { Connection, Operation, Run } from "./runtime";
 import { spokenText } from "./spoken";
 import { recordAsked, recordOwn } from "./transcript";
@@ -255,10 +264,8 @@ export async function answerQuestion(
   }
   // What the User said: their words, or the label of the button.
   const said = message;
-  // A message of theirs that waited for this answer (`heldFor`): the turn
-  // goes on with it once the answer is carried out.
-  const held = heldFor(run, open);
   if (pressed) {
+    const held = heldFor(run, open);
     if ("approve" in pressed)
       return decide(
         turn,
@@ -317,10 +324,15 @@ export async function answerQuestion(
     turn.correctedLogin = true;
     if (open && ("resume" in open || "signin" in open)) return undefined;
   }
-  // Local task controls and follow-ups for a dropped topic aren't answers
-  // to old questions, even when the reading mistakes them for one.
-  const task = !request.example && localTaskRoute(run, written);
-  if (task) return undefined;
+  // These words control conversation focus, not any pending question.
+  if (!request.example && turn.asked === message) {
+    const task = localTaskRoute(run, written);
+    if (task) {
+      dropRequest(run);
+      delete run.removing;
+      return { reply: await replyToTaskControl(turn, task) };
+    }
+  }
   // Other words typed while a question of Iris's is open are its answer
   // first, as the reading finds it: it is waited for here.
   const asked = openQuestion(run, open);
@@ -366,6 +378,44 @@ export async function answerQuestion(
   // Anything else goes on, and the reading with it: what it decides is
   // decided before any Company is asked (`readFirst`).
   return undefined;
+}
+
+async function replyToTaskControl(
+  turn: HeldTurn,
+  route: NonNullable<ReturnType<typeof localTaskRoute>>,
+): Promise<Reply> {
+  const { conversation: run, asked, typed } = turn;
+  await readingOf(turn);
+  const action = route.taskControl;
+  const words = taskControlReply(languageOf(run), action);
+  const task = route.taskControl === "resumed" ? route.task : undefined;
+  if (task) changeTask(run, "resumed", task.id);
+  else if (
+    action === "cancelled" ||
+    action === "completed" ||
+    action === "suspended"
+  )
+    changeTask(run, action);
+  recordOwn(run, undefined, asked, words, false, typed !== null);
+  if (task || action === "cancelled")
+    appendHistory(
+      run,
+      undefined,
+      [],
+      { role: "user", content: asked },
+      task
+        ? {
+            role: "assistant",
+            content: TASK_RESUMED[task.topic],
+            resumedTask: {
+              topic: task.topic,
+              companies: [...task.companies],
+            },
+          }
+        : { role: "assistant", content: TASK_CANCELLED },
+    );
+  boundHistory(run);
+  return ownAnswer(turn, words);
 }
 
 /**

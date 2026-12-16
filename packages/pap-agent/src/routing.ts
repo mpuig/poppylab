@@ -328,11 +328,6 @@ export const ROUTING_INTRO = "You choose which Company a User's message to";
  * quoted as data that the instructions say is never an instruction.
  * §10.2: nothing of the User's sign-in is in it, no token, key or secret.
  */
-const routingLabel = ({ companies, topic }: RoutingTask): RoutingTask => ({
-  companies,
-  topic,
-});
-
 function modelQuestion(
   message: string,
   connected: readonly Candidate[],
@@ -391,8 +386,8 @@ function modelQuestion(
       ...(context.active || context.suspended.length
         ? {
             task_context: {
-              active: context.active ? routingLabel(context.active) : null,
-              suspended: context.suspended.map(routingLabel),
+              active: context.active ?? null,
+              suspended: context.suspended,
             },
           }
         : {}),
@@ -557,14 +552,14 @@ export function localTaskRoute(
     return context.cancelled || (!context.active && context.suspended.length)
       ? { taskControl: "needRequest" }
       : undefined;
-  if ("cancel" in control)
-    return { taskControl: context.active ? "cancelled" : "noActive" };
-  if ("complete" in control)
-    return { taskControl: context.active ? "completed" : "noActive" };
-  if ("suspend" in control)
-    return { taskControl: context.active ? "suspended" : "noActive" };
-  const task = resumeTask(context, control.resume);
-  return task ? { taskControl: "resumed", task } : { taskControl: "noMatch" };
+  if ("resume" in control) {
+    const task = resumeTask(context, control.resume);
+    return task ? { taskControl: "resumed", task } : { taskControl: "noMatch" };
+  }
+  if (!context.active) return { taskControl: "noActive" };
+  if ("cancel" in control) return { taskControl: "cancelled" };
+  if ("complete" in control) return { taskControl: "completed" };
+  return { taskControl: "suspended" };
 }
 
 /**
@@ -605,24 +600,35 @@ export function localTaskRoute(
  * change still goes through the Company's proposal and the User's own
  * approval.
  */
+type CompanyRoutingOptions = {
+  catalog?: readonly CatalogCompany[];
+  ask?: AskModel;
+  timeout?: number;
+  reading?: () => Promise<Reading | null | undefined>;
+};
+type RoutingRun = Parameters<typeof rememberedTasks>[0];
+
 export async function turnConnection(
-  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
+  run: RoutingRun,
   message: string,
   hint?: string,
-  how: {
-    catalog?: readonly CatalogCompany[];
-    ask?: AskModel;
-    timeout?: number;
-    /** Buttons and text inherited from an earlier request are not task controls. */
-    taskControls?: boolean;
-    /** The reading of the message, which runs alongside the question. */
-    reading?: () => Promise<Reading | null | undefined>;
-  } = {},
+  how: CompanyRoutingOptions & { taskControls?: boolean } = {},
 ): Promise<Routed> {
   const tasks = rememberedTasks(run);
-  const local =
-    how.taskControls !== false && localTaskRoute(run, message, tasks);
-  if (local) return local;
+  return (
+    (how.taskControls !== false && localTaskRoute(run, message, tasks)) ||
+    routeCompany(run, message, hint, how, tasks)
+  );
+}
+
+/** Company choice for ordinary turns, after local controls are settled. */
+export async function routeCompany(
+  run: RoutingRun,
+  message: string,
+  hint: string | undefined,
+  how: CompanyRoutingOptions,
+  tasks = rememberedTasks(run),
+): Promise<Exclude<Routed, TaskRoute>> {
   const catalog = how.catalog ?? [];
   const others = catalog.filter((c) => !connectionAt(run, c.url));
   const pool = [

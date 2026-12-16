@@ -10,6 +10,7 @@ import { forgetEarlier } from "./session-memory";
 import {
   beginRoutedTask,
   changeTask,
+  recordTaskTurn,
   rememberedTasks,
   RESUME_MS,
   TASK_IDLE_MS,
@@ -95,6 +96,24 @@ describe("persisted task memory", () => {
       expect(account.resume?.resumeId).toBe(at.resume?.resumeId);
     },
   );
+
+  it("uses workspace identity rather than bill, balance or control words", () => {
+    const run = conversation();
+    const selection = {};
+    const record = (asked: string) => {
+      beginRoutedTask(run, asked, [bank], { selection });
+      return recordTaskTurn(run, [bank], [], asked);
+    };
+    const id = record("Show my balance");
+    expect(id).toBeDefined();
+    expect(record("Mejor, la factura")).toBe(id);
+    expect(record("Olvídalo")).toBe(id);
+    expect(rememberedTasks(run)).toMatchObject({
+      active: { id, topic: "other", transition: "continuation", revision: 3 },
+      suspended: [],
+      cancelled: false,
+    });
+  });
 
   it("does not offer the signed-in continuation of a suspended task", () => {
     const run = conversation();

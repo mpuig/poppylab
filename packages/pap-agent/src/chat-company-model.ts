@@ -2,12 +2,7 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import { needTool, signsIn } from "./account-needs";
 import { connectionNote } from "./account-permissions";
 import { calculateTool } from "./calculate-tool";
-import {
-  companyTools,
-  readingOf,
-  turnInstructions,
-  type HeldTurn,
-} from "./chat-turn";
+import { companyTools, turnInstructions, type HeldTurn } from "./chat-turn";
 import {
   accountTool,
   companiesTool,
@@ -50,7 +45,6 @@ export async function modelReply(
 ) {
   const run = turn.conversation;
   const companyName = connection.company!.document.organization.name;
-  await readingOf(turn);
   const called = new Set<string>();
   const answered: ToolResult[] = [];
   const read: Read = [];

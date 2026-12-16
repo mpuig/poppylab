@@ -45,24 +45,15 @@ import { modelProvider } from "./free-model";
 import { catalogKeys, nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import {
-  directConnection,
-  localTaskRoute,
-  ROUTING_ASK,
-  turnConnection,
-} from "./routing";
+import { directConnection, routeCompany, ROUTING_ASK } from "./routing";
 import { boundHistory } from "./session-memory";
-import { taskControlReply } from "./task-control-reply";
-import { changeTask } from "./task-memory";
-import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
-import { appendHistory } from "./history-provenance";
 import { recordOwn } from "./transcript";
 import { json, type Reply } from "./web";
 
 /**
  * Which Company the turn is for, before anything is asked of one: the
  * Direct Conversation the User acts on, the Company a button or their
- * answer to Iris's question names, or the one `turnConnection` works out.
+ * answer to Iris's question names, or the one `routeCompany` works out.
  * The User's own words can connect a Company or remove one first. Sets
  * the turn's connection, what it asks there and the other Companies its
  * task needs; or answers in Iris's own words, sending nothing to any
@@ -96,10 +87,6 @@ export async function chooseCompany(
       });
     scope.connection = target;
     return undefined;
-  }
-  if (!pressed && !request.example && turn.asked === message) {
-    const local = localTaskRoute(run, message);
-    if (local) return replyToTaskControl(turn, local);
   }
   // The button for one of the Companies Iris asked about, or the User's
   // words that picked it (`which_company`): the request that waited is
@@ -431,7 +418,7 @@ export async function chooseCompany(
     turn.prepare?.(run.connections[0]!);
   // The routing question, asked now: the reading of the User's words runs
   // alongside it, and is waited for only where it decides something.
-  const routing = turnConnection(run, asked, chose, {
+  const route = await routeCompany(run, asked, chose, {
     // Only a page that shows several Companies can show another.
     ...(body.companies === true ? { catalog } : {}),
     ask: (question) =>
@@ -442,10 +429,7 @@ export async function chooseCompany(
         ROUTING_ASK,
       ),
     reading: () => readingOf(turn),
-    taskControls: false,
   });
-  const route = await routing;
-  if ("taskControl" in route) return replyToTaskControl(turn, route);
   // One of the agent's own commands, as the reading found it in the
   // User's typed words (`typedCommands`). For a Company chosen, the turn
   // reads it once the Company's discovery has started (`chat.ts`), so the
@@ -553,49 +537,6 @@ export async function chooseCompany(
   if (route.fallback) scope.fallback = true;
   turn.also = route.also ?? [];
   return undefined;
-}
-
-async function replyToTaskControl(
-  turn: HeldTurn,
-  route: NonNullable<ReturnType<typeof localTaskRoute>>,
-): Promise<Reply> {
-  const { conversation: run, asked, typed } = turn;
-  await readingOf(turn);
-  const words = taskControlReply(languageOf(run), route.taskControl);
-  if (route.taskControl === "resumed")
-    changeTask(run, "resumed", route.task.id);
-  else if (
-    route.taskControl === "cancelled" ||
-    route.taskControl === "completed" ||
-    route.taskControl === "suspended"
-  )
-    changeTask(run, route.taskControl);
-  recordOwn(run, undefined, asked, words, false, typed !== null);
-  if (route.taskControl === "resumed")
-    appendHistory(
-      run,
-      undefined,
-      [],
-      { role: "user", content: asked },
-      {
-        role: "assistant",
-        content: TASK_RESUMED[route.task.topic],
-        resumedTask: {
-          topic: route.task.topic,
-          companies: [...route.task.companies],
-        },
-      },
-    );
-  else if (route.taskControl === "cancelled")
-    appendHistory(
-      run,
-      undefined,
-      [],
-      { role: "user", content: asked },
-      { role: "assistant", content: TASK_CANCELLED },
-    );
-  boundHistory(run);
-  return ownAnswer(turn, words);
 }
 
 /**
