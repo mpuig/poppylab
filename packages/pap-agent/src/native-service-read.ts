@@ -5,18 +5,31 @@ import { routingNames } from "./company-names";
 import { connectionAt, originOf } from "./connections";
 import { currentServiceReadChoice, type NativePlan } from "./native-admission";
 import { nativeReadDiscovery } from "./native-discovery";
+import { nativeDefaultResource } from "./native-default-resource";
+import {
+  nativeReadGrant,
+  type SyntheticReadIssuance,
+} from "./native-read-grant-fixture";
+import { scopeLossSignal } from "./scope-loss";
 import { observation, rememberEvidence } from "./native-evidence";
 import { grounding } from "./native-grounding";
 import type { Held } from "./runs";
 import { boundHistory } from "./session-memory";
 import { recordOwnTold } from "./transcript";
 
-// Local fixtures only. There is deliberately no transport, credential or URL
-// fallback. The spec is public; the single response is bound to a test account.
+// Local fixtures only. No default dispatcher, network fallback or public flag.
+// The signed rehearsal replaces the response map, never the inspected spec.
+type Grant = Parameters<typeof nativeReadGrant>[0];
+export type SignedRehearsal = {
+  issuance: ReadonlyMap<string, SyntheticReadIssuance>;
+  operator: Grant["operator"];
+  dispatch: Grant["dispatch"];
+  signal: AbortSignal;
+};
 export type SyntheticReads = ReadonlyMap<
   string,
   { json: string; account?: string }
->;
+> & { readonly signed?: SignedRehearsal };
 type Plan = Extract<NativePlan, { kind: "serviceRead" }>;
 
 export function serviceReadFrame(
@@ -26,6 +39,9 @@ export function serviceReadFrame(
   fixtures: SyntheticReads,
 ) {
   const { run } = held;
+  const signed = fixtures.signed;
+  const signal =
+    signed && AbortSignal.any([signed.signal, scopeLossSignal(run)]);
   const frame = nativeReadDiscovery(
     held,
     new Map(
@@ -35,6 +51,7 @@ export function serviceReadFrame(
   const names = routingNames(turn.asked, turnAddressed(turn, []).companies());
   const choices = [...plan.choices.values()];
   const current = () =>
+    !signal?.aborted &&
     frame.current() &&
     choices.every((choice) =>
       currentServiceReadChoice(choice, held, turn.asked),
@@ -94,6 +111,15 @@ export function serviceReadFrame(
       return;
     const spec: unknown = JSON.parse(source.json);
     if (!current() || apiContract(api.url, spec) !== contract) return;
+    if (signed) {
+      const servers = (spec as { servers?: unknown }).servers;
+      if (
+        !Array.isArray(servers) ||
+        servers.length !== 1 ||
+        servers[0]?.url !== origin
+      )
+        return;
+    }
     const tools = openApiTools(spec, api.url, {
       allowProposals: false,
       blockedPaths: blockedApiPaths(at.company),
@@ -114,6 +140,28 @@ export function serviceReadFrame(
           !current()
         )
           return;
+        if (signed && signal) {
+          const eligible = () =>
+            current() && nativeDefaultResource(at, origin, url);
+          if (!eligible()) return;
+          const send = nativeReadGrant({
+            connection: at,
+            target: { apiBase: origin, url, scopes },
+            issuance: signed.issuance.get(origin),
+            operator: signed.operator,
+            signal,
+            current: eligible,
+            dispatch: async (endpoint, init, beforeSend) => {
+              if (!eligible() || !(await frame.checkpoint()) || !eligible())
+                return;
+              return signed.dispatch(endpoint, init, beforeSend);
+            },
+          });
+          const result = await send(url, method, body, scopes);
+          if (!eligible() || Buffer.byteLength(JSON.stringify(result)) > 16000)
+            return;
+          return result;
+        }
         const response = fixtures.get(url);
         if (
           !response ||
