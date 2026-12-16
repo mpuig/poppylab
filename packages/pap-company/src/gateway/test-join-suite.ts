@@ -9,8 +9,10 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_BROWSER_LOGIN, agentBrowserNotice } from "../site-viewer.ts";
 import {
+  authorize,
   browser,
   BROWSER_SCOPE,
+  page as browserPage,
   join,
   PAGE,
   websiteLogin,
@@ -38,6 +40,8 @@ export type JoinSuite<State extends InitializableState<State> = CompanyState> =
     scopes: string;
     /** What its consent form posts besides the gateway's fields. */
     consent?: Record<string, string>;
+    /** Required resource selections for the default read scope alone. */
+    readConsent?: Record<string, string>;
     /**
      * The parts of the account page an agent's browser sees with a scope:
      * its name on the page's notice, the scope, the ids of its elements, and
@@ -141,22 +145,52 @@ export function browserJoinSuite<
       );
     });
 
+    const consentPage = async (x: Lab, scope: string) => {
+      const response = await x.app.request(
+        `/oauth/authorize?${new URLSearchParams({
+          client_id: client,
+          redirect_uri: redirect,
+          response_type: "code",
+          scope,
+          state: "s".repeat(32),
+          code_challenge: "c".repeat(43),
+          code_challenge_method: "S256",
+        })}`,
+      );
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+
+    it.each([false, true])(
+      "grants read alone and refuses signed-in browser join (browser requested: %s, unchecked)",
+      async (requested) => {
+        const x = await lab();
+        const read = company.readScope;
+        const scope = requested ? `${read} ${BROWSER_SCOPE}` : read;
+        const text = await consentPage(x, scope);
+        expect(text.includes('name="allow_browser"')).toBe(requested);
+        const tokens = await x.signIn(scope, {
+          account,
+          write: "no",
+          ...suite.readConsent,
+        });
+        if ("refused" in tokens) throw new Error("Read-only sign-in refused");
+        expect(tokens.scope).toBe(read);
+        const { code } = await browserPage(x);
+        const denied = await authorize(x, code, {
+          access: tokens.access_token,
+        });
+        expect(denied.status).toBe(403);
+        expect(denied.headers.get("www-authenticate")).toBe(
+          `DPoP error="insufficient_scope", scope="${BROWSER_SCOPE}"`,
+        );
+        expect(x.store.value.joins ?? {}).toEqual({});
+      },
+    );
+
     it("gives the scope its own line on the consent page, ticked, and grants it only with that line", async () => {
       const x = await lab();
-      const consent = async (scope: string) =>
-        (
-          await x.app.request(
-            `/oauth/authorize?${new URLSearchParams({
-              client_id: client,
-              redirect_uri: redirect,
-              response_type: "code",
-              scope,
-              state: "s".repeat(32),
-              code_challenge: "c".repeat(43),
-              code_challenge_method: "S256",
-            })}`,
-          )
-        ).text();
+      const consent = (scope: string) => consentPage(x, scope);
       const line =
         '<h3>On this website</h3><label class="sheet-option"><input type="checkbox" name="allow_browser" value="yes" checked><span><strong>Browse signed in, read only</strong><span>The agent&#39;s own browser may open this website signed in to your account. It sees what the read permissions above cover, and can&#39;t change anything here.</span></span></label>';
       expect(await consent(`${suite.scopes} ${BROWSER_SCOPE}`)).toContain(line);
