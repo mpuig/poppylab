@@ -24,17 +24,19 @@ A TypeScript full-duplex continuous-voice web app built as an **external client*
    pnpm dev
    ```
 
-2. Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY` (and optionally `TYPESAFE_API_KEY` for Jev):
-
-   ```sh
-   cp apps/voice-demo/.env.example apps/voice-demo/.env.local
-   ```
+2. Use your own provider keys in Settings. Leave **Remember keys** off on shared devices. Setting provider keys in `.env.local` alone no longer makes them available to browsers.
 
 3. Start the voice demo on `http://localhost:4600`:
 
    ```sh
    pnpm dev:voice
    ```
+
+## Server-funded access
+
+Server keys are disabled unless `VOICE_ACCESS_SECRET` (at least 32 random ASCII characters) matches `X-Voice-Access` on that request. Only a trusted authenticating reverse proxy should inject this header. Strip any incoming value first, preserve the public HTTPS origin, restrict direct origin access and keep the secret out of the browser, logs and URLs. Never use the Poppy bearer token as proof of Voice access. Without a proxy use BYOK. Deploying this change without configuring that boundary switches existing installations to BYOK. Verify this before rollout.
+
+Voice requires a matching `Origin` on API writes and checks browser fetch metadata. API bodies are limited to 256 KiB. Each server instance accepts up to 180 writes and ten Realtime session requests per minute. These are local overload guards, not distributed quotas. Enforce per-user limits and a spending cap at the proxy/provider. Only the configured default Poppy target may receive the server key. Public web reads use the PAP public transport (500,000 bytes, eight seconds); Workers must retain `global_fetch_strictly_public`.
 
 ## Client lifecycle
 
@@ -72,7 +74,7 @@ pnpm --filter @poppy-lab/voice-demo build
 - **Optional Jev approval guardrail:** In Settings, enable the Jev approval guardrail to add a veto before an otherwise eligible spoken approval. Jev does not authorize the operation. A negative verdict requires explicit reconfirmation or the card. Missing credentials, timeout, unavailable or invalid verdicts require the card; they never approve. The card works without Jev.
 - **Experimental Jev turn end (serial):** Select in Settings and restart voice. OpenAI `semantic_vad` still detects and commits speech, but automatic response creation is disabled in this mode. A complete finalized transcript (Jev score ≥ 0.80) unlocks the Realtime response; an incomplete transcript waits for resumed speech or the 1.5-second budget after VAD commit. Missing transcription or unavailable Jev falls back to the VAD boundary no later than that budget (provided the Realtime connection can accept a response). New speech aborts stale checks, cancels output and invalidates previous voice evidence. In Semantic VAD mode, OpenAI owns automatic response creation and interruption as before.
 - **Experimental Parallel Jev:** Select instead of serial Jev and restart voice. Realtime starts its response at the VAD boundary while Jev checks the finalized transcript. The score does not delay or cancel speech. Tool dispatch waits for the check and is suppressed for incomplete turns or when the check is unavailable or times out. This is separate from the optional Jev approval guardrail.
-- **Keys and data:** The Jev approval and turn-end checks accept the Settings TypeSafe key (BYOK) or fall back to the server's `TYPESAFE_API_KEY`. The enabled checks send finalized text, and for approval the spoken proposal summary, to TypeSafe AI through the existing Voice Demo endpoints. Keys are only stored in the browser when **Remember keys** is chosen.
+- **Keys and data:** The Jev approval and turn-end checks accept the Settings TypeSafe key (BYOK) or, with authenticated server access, fall back to the server's `TYPESAFE_API_KEY`. The enabled checks send finalized text, and for approval the spoken proposal summary, to TypeSafe AI through the existing Voice Demo endpoints. Keys are only stored in the browser when **Remember keys** is chosen.
 
 **Limitations:** This is a Voice Demo client policy, not a new PAP authorization layer; it does not change policies of other clients or server-side standing instructions. Client-side pending checks and revision checks do not lock another client out of the conversation. Interrupting prevents stale local dispatch but cannot undo a request already accepted by Poppy. Turn end does not predict speech boundaries before OpenAI VAD; serial Jev can add a pause, and spontaneous voice notices may be skipped while a turn is active. Pronunciation, ASR punctuation, or different wording may require a tap. Event flows are tested with mocked Realtime and Jev, not live services.
 

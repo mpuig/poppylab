@@ -310,6 +310,9 @@ importers:
       '@poppy-lab/pap-channel':
         specifier: workspace:*
         version: link:../../packages/pap-channel
+      '@poppy-lab/pap-client':
+        specifier: workspace:*
+        version: link:../../packages/pap-client
       '@simplewebauthn/browser':
         specifier: 14.0.0
         version: 14.0.0

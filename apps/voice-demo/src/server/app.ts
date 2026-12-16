@@ -1,5 +1,7 @@
 import { ACTION_APPROVAL, COMPLETE } from "@poppy-lab/pap-agent/system-one";
 import { Hono } from "hono";
+import { isLocalHost, publicFetch } from "@poppy-lab/pap-client";
+import { protectApi, serverAccess } from "./api-policy.ts";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -22,18 +24,13 @@ const DEFAULT_DIRECTORY_URL = "http://localhost:4700";
 function isPublicHttpsUrl(raw: string): URL | null {
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol !== "https:") return null;
-    const host = parsed.hostname.toLowerCase();
     if (
-      host === "localhost" ||
-      host.endsWith(".localhost") ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host === "0.0.0.0" ||
-      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host)
-    ) {
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      isLocalHost(parsed.hostname)
+    )
       return null;
-    }
     return parsed;
   } catch {
     return null;
@@ -82,6 +79,7 @@ export type AppOptions = {
   directoryUrl?: string;
   openAiApiKey?: string;
   typeSafeApiKey?: string;
+  accessSecret?: string;
   serveStaticAssets?: boolean;
   fetchImpl?: typeof fetch;
 };
@@ -215,6 +213,10 @@ function indexHtml(): string {
 
 export function createApp(options: AppOptions = {}): Hono {
   const app = new Hono();
+  protectApi(app);
+  const authorized = serverAccess(
+    options.accessSecret ?? process.env.VOICE_ACCESS_SECRET,
+  );
   const clientDir =
     options.clientDir ??
     (typeof import.meta.url === "string" && import.meta.url.startsWith("file:")
@@ -249,9 +251,13 @@ export function createApp(options: AppOptions = {}): Hono {
       ? configuredDefault
       : (allowedTargets[0] ?? "http://localhost:3000");
 
-  const getOpenAiKey = (headerKey: string | undefined): string | null => {
+  const getOpenAiKey = (
+    request: Request,
+    headerKey?: string,
+  ): string | null => {
     const fromHeader = headerKey?.trim();
     if (fromHeader) return fromHeader;
+    if (!authorized(request)) return null;
     const fromEnv = (
       options.openAiApiKey ??
       process.env.OPENAI_API_KEY ??
@@ -260,9 +266,13 @@ export function createApp(options: AppOptions = {}): Hono {
     return fromEnv || null;
   };
 
-  const getTypeSafeKey = (headerOverride?: string | null): string | null => {
+  const getTypeSafeKey = (
+    request: Request,
+    headerOverride?: string,
+  ): string | null => {
     const fromHeader = headerOverride?.trim();
     if (fromHeader) return fromHeader;
+    if (!authorized(request)) return null;
     const fromEnv = (
       options.typeSafeApiKey ??
       process.env.TYPESAFE_API_KEY ??
@@ -272,16 +282,13 @@ export function createApp(options: AppOptions = {}): Hono {
   };
 
   app.get("/api/config", (c) => {
-    const oaiKey = (
-      options.openAiApiKey ??
-      process.env.OPENAI_API_KEY ??
-      ""
-    ).trim();
-    const jevKey = getTypeSafeKey();
+    c.header("Cache-Control", "private, no-store");
+    const oaiKey = getOpenAiKey(c.req.raw);
+    const jevKey = getTypeSafeKey(c.req.raw);
     return c.json({
       defaultTarget,
       allowedTargets,
-      hasServerOpenAiKey: oaiKey.length > 0,
+      hasServerOpenAiKey: !!oaiKey,
       hasServerJevKey: jevKey !== null,
     });
   });
@@ -332,7 +339,11 @@ export function createApp(options: AppOptions = {}): Hono {
       (subPath.endsWith("/messages") || subPath.endsWith("/answers")) &&
       (forwardHeaders["content-type"] ?? "").includes("application/json")
     ) {
-      const serverOpenAiKey = getOpenAiKey(undefined);
+      const serverOpenAiKey =
+        targetOrigin === defaultTarget &&
+        (targetOrigin.startsWith("https://") || isLocalTarget(targetOrigin))
+          ? getOpenAiKey(c.req.raw)
+          : null;
       if (serverOpenAiKey) {
         try {
           const parsed = JSON.parse(bodyBuffer.toString("utf8")) as {
@@ -373,6 +384,7 @@ export function createApp(options: AppOptions = {}): Hono {
       }
 
       const upstreamInit: RequestInit = {
+        redirect: "error",
         method,
         headers: forwardHeaders,
         signal: c.req.raw.signal,
@@ -421,7 +433,7 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // OpenAI Realtime WebRTC ephemeral session token (full-duplex native voice)
   app.post("/api/realtime/session", async (c) => {
-    const apiKey = getOpenAiKey(c.req.header("x-openai-api-key"));
+    const apiKey = getOpenAiKey(c.req.raw, c.req.header("x-openai-api-key"));
     if (!apiKey) {
       return c.json(
         {
@@ -703,7 +715,10 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // TypeSafe AI Jev: semantic end-of-turn detector (~100ms) for voice input
   app.post("/api/jev/turn-end", async (c) => {
-    const apiKey = getTypeSafeKey(c.req.header("x-typesafe-api-key"));
+    const apiKey = getTypeSafeKey(
+      c.req.raw,
+      c.req.header("x-typesafe-api-key"),
+    );
     if (!apiKey) {
       return c.json({ enabled: false });
     }
@@ -763,7 +778,10 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // TypeSafe AI Jev: calibrated voice approval guardrail before Operations v3 approval
   app.post("/api/jev/verify-approval", async (c) => {
-    const apiKey = getTypeSafeKey(c.req.header("x-typesafe-api-key"));
+    const apiKey = getTypeSafeKey(
+      c.req.raw,
+      c.req.header("x-typesafe-api-key"),
+    );
     if (!apiKey) {
       return c.json({ enabled: false, approved: false });
     }
@@ -839,7 +857,7 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // Live web search via OpenAI Responses API (`web_search_preview`)
   app.post("/api/web-search", async (c) => {
-    const apiKey = getOpenAiKey(c.req.header("x-openai-api-key"));
+    const apiKey = getOpenAiKey(c.req.raw, c.req.header("x-openai-api-key"));
     if (!apiKey) {
       return c.json(
         {
@@ -958,14 +976,19 @@ export function createApp(options: AppOptions = {}): Hono {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const upstream = await fetchFn(parsed.toString(), {
-        method: "GET",
-        headers: {
-          accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
-          "user-agent": "PoppyVoiceReader/0.1",
+      const upstream = await publicFetch(
+        parsed,
+        {
+          method: "GET",
+          headers: {
+            accept:
+              "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
+            "user-agent": "PoppyVoiceReader/0.1",
+          },
+          signal: controller.signal,
         },
-        signal: controller.signal,
-      });
+        { maxBytes: 500_000 },
+      );
 
       if (!upstream.ok) {
         return c.json(
@@ -977,7 +1000,7 @@ export function createApp(options: AppOptions = {}): Hono {
         );
       }
 
-      const rawText = (await upstream.text()).slice(0, 500_000);
+      const rawText = await upstream.text();
       const contentType = upstream.headers.get("content-type") ?? "";
       const extracted = contentType.includes("text/plain")
         ? { title: parsed.hostname, text: rawText.slice(0, 6000) }
@@ -988,10 +1011,11 @@ export function createApp(options: AppOptions = {}): Hono {
         title: extracted.title || parsed.hostname,
         excerpt: extracted.text,
       });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Could not fetch webpage.";
-      return c.json({ code: "web_read_unreachable", error: message }, 502);
+    } catch {
+      return c.json(
+        { code: "web_read_unreachable", error: "Could not fetch webpage." },
+        502,
+      );
     } finally {
       clearTimeout(timer);
     }

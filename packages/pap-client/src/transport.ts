@@ -206,8 +206,8 @@ export async function publicFetch(
     const workers = onWorkers();
     let addresses: Array<{ address: string; family: number }> = [];
     try {
-      if (workers) assertPublicHttpsHost(currentUrl);
-      else addresses = await assertPublicHttps(currentUrl, [], signal);
+      assertPublicHttpsHost(currentUrl);
+      if (!workers) addresses = await assertPublicHttps(currentUrl, [], signal);
     } catch (error) {
       throw named(error);
     }

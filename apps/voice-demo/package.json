@@ -15,6 +15,7 @@
   "dependencies": {
     "@poppy-lab/pap-agent": "workspace:*",
     "@poppy-lab/pap-channel": "workspace:*",
+    "@poppy-lab/pap-client": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@simplewebauthn/browser": "14.0.0",
     "hono": "^4.13.22",
