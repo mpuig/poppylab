@@ -35,16 +35,18 @@ export function languageOf(
 }
 
 /**
- * Keeps the language a request's hint gave (`Run.hinted`), apart from the
- * one the User's words were read as: only ever the lines' fallback, never
- * told to the reading as the language of the User's words. A request with
- * no hint it can use keeps the one before.
+ * Keep the formatting preference apart from the lines' fallback and the
+ * language read from the User's words. An unusable hint keeps the previous
+ * preference for that field.
  */
 export function hintFor(
-  run: { hinted?: Language },
-  hint: Language | undefined,
+  run: { hinted?: Language; locale?: string },
+  value: unknown,
 ) {
+  const hint = languageHint(value);
   if (hint) run.hinted = hint;
+  const locale = localeHint(value);
+  if (locale) run.locale = locale;
 }
 
 /** Each language by its English name, for text the model reads. */

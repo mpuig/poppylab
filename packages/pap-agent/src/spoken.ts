@@ -247,14 +247,15 @@ function opening(text: string, locale?: string) {
  * that hold nothing to say. Amounts are said in `language`, the language
  * the text is known to be written in, only for the four deterministic
  * readings. Without one, preserve the written values rather than guessing
- * what separators and signs mean in a new locale.
+ * what separators and signs mean in a new locale. `locale` controls text
+ * boundaries, not currency parsing or the language of the spoken words.
  */
-export function spokenText(text: string, language?: string) {
+export function spokenText(text: string, language?: string, locale = language) {
   const plainText = unformatted(
     text.replace(/^Protocol demo \(no LLM\)\.\s*/, ""),
   );
   const said = isLanguage(language)
     ? sayAmounts(plainText, language)
     : plainText;
-  return opening(tidied(said.replace(ID, " ")), language);
+  return opening(tidied(said.replace(ID, " ")), locale);
 }

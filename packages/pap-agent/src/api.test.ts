@@ -40,6 +40,33 @@ afterEach(() => {
   configureBackend(memoryBackend());
 });
 
+it("keeps canonical formatting preferences through conversation turns without changing the UI language", async () => {
+  const session = await createRun(visitor);
+  session.run.language = "fr";
+  expect(await releaseRun(visitor, session)).toBe(true);
+  const language = vi.fn();
+  const stream = { text: vi.fn(), line: vi.fn(), language };
+  for (const [hint, locale] of [
+    ["FR_ca", "fr-CA"],
+    ["ar-eg-u-nu-arab", "ar-EG-u-nu-arab"],
+    [undefined, "ar-EG-u-nu-arab"],
+    ["fr--CA", "ar-EG-u-nu-arab"],
+  ] as const) {
+    const turn = await sendMessage(
+      caller,
+      session.id,
+      { text: "Hi", ...(hint === undefined ? {} : { language: hint }) },
+      { stream },
+    );
+    expect(turn).toMatchObject({ ok: true });
+    expect(language).toHaveBeenLastCalledWith("fr", "fr", locale);
+    expect((await loadRun(visitor, session.id))?.run).toMatchObject({
+      language: "fr",
+      locale,
+    });
+  }
+});
+
 it("keeps the first conversation available for its first message after starting a second", async () => {
   const first = await startConversation(caller);
   const second = await startConversation(caller);

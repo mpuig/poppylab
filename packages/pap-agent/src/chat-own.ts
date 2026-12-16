@@ -9,7 +9,7 @@ import {
   type HeldTurn,
 } from "./chat-turn";
 import { forgetTool, keepForgotten, type Forgot } from "./forget-tool";
-import { languageOf } from "./language";
+import { languageOf, localeOf } from "./language";
 import { answerConversation } from "./model-conversation";
 import { noAnswer } from "./no-answer";
 import { boundHistory } from "./session-memory";
@@ -48,5 +48,7 @@ export async function ownTurn(turn: HeldTurn): Promise<Reply> {
   });
   boundHistory(run);
   keepForgotten(turn, forgot);
-  return ownAnswer(turn, text, [], { spoken: spokenText(text, spokenIn) });
+  return ownAnswer(turn, text, [], {
+    spoken: spokenText(text, spokenIn, localeOf(run)),
+  });
 }

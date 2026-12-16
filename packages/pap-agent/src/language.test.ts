@@ -5,6 +5,7 @@ import {
   languageHint,
   languageNote,
   languageOf,
+  localeOf,
   LANGUAGES,
   listIn,
   quoteIn,
@@ -48,17 +49,25 @@ describe("a request's language hint, read leniently", () => {
     type Kept = {
       language?: "en" | "es" | "ca" | "fr";
       hinted?: "en" | "es" | "ca" | "fr";
+      locale?: string;
     };
     const run: Kept = {};
-    hintFor(run, "fr");
+    hintFor(run, "FR_ca");
     expect(languageOf(run)).toBe("fr");
-    expect(run).toEqual({ hinted: "fr" });
+    expect(run).toEqual({ hinted: "fr", locale: "fr-CA" });
     // A request with no hint it can use keeps the one before.
     hintFor(run, undefined);
     expect(languageOf(run)).toBe("fr");
     // A language a reading found comes first.
     run.language = "ca";
     expect(languageOf(run)).toBe("ca");
+    expect(localeOf(run)).toBe("fr-CA");
+    hintFor(run, "ar-eg-u-nu-arab");
+    expect(languageOf(run)).toBe("ca");
+    expect(localeOf(run)).toBe("ar-EG-u-nu-arab");
+    hintFor(run, "en_US.UTF-8");
+    expect(run.hinted).toBe("en");
+    expect(localeOf(run)).toBe("ar-EG-u-nu-arab");
     expect(languageOf({})).toBe("en");
   });
 });

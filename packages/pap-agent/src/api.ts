@@ -23,7 +23,7 @@ import { conversationNotFound, overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
 import { spokenText } from "./spoken";
-import { isLanguage, languageOf, type Language } from "./language";
+import { isLanguage, languageOf, localeOf, type Language } from "./language";
 import { notSaved, RunNotSaved } from "./run-size";
 import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
@@ -289,17 +289,22 @@ const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
  * means is the agent's own message, its question and `companies`, never
  * an empty message of the Company's.
  */
-const messagesOf = (entries: PageEntry[], language: Language) =>
+const messagesOf = (
+  entries: PageEntry[],
+  language: Language,
+  locale?: string,
+) =>
   entries
     .filter(
       (entry) =>
         entry.role !== "company" || !!entry.content.trim() || !!entry.data,
     )
-    .map((entry) => messageOf(entry, language));
+    .map((entry) => messageOf(entry, language, locale));
 /** A kept entry of the page's, as a message any channel can show. */
 export function messageOf(
   entry: PageEntry,
   language: Language = "en",
+  locale?: string,
 ): AgentMessage {
   const links = [...entry.content.matchAll(LINK)].map((m) =>
     hideLinkSecrets(m[0]),
@@ -327,6 +332,7 @@ export function messageOf(
                 : isLanguage(entry.spokenIn)
                   ? entry.spokenIn
                   : language,
+              locale,
             ),
         }
       : {}),
@@ -428,7 +434,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
     ...(view.keptUntil ? { keptUntil: view.keptUntil } : {}),
     companies: view.connections.map((c) => companyOf(c, run)),
     removed: view.former.map(({ origin, name }) => ({ origin, name })),
-    messages: messagesOf(view.history, language),
+    messages: messagesOf(view.history, language, localeOf(run)),
     proposals: [
       ...view.connections.flatMap((c) =>
         c.operations.map((op) =>
@@ -623,7 +629,7 @@ async function turn(
   const language = done.language ?? "en";
   const messages =
     done.entries !== undefined
-      ? messagesOf(done.entries, language)
+      ? messagesOf(done.entries, language, done.locale)
       : state.value.messages;
   return {
     ok: true,

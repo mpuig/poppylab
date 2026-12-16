@@ -13,9 +13,17 @@ export function localeHint(value: unknown): string | undefined {
   }
 }
 
-/** The conversation locale, then the request hint; no invented locale. */
-export function localeOf(run?: { language?: unknown; hinted?: unknown }) {
-  return localeHint(run?.language) ?? localeHint(run?.hinted);
+/** Prefer the formatting tag; older runs only kept a copy language and hint. */
+export function localeOf(run?: {
+  locale?: unknown;
+  language?: unknown;
+  hinted?: unknown;
+}) {
+  return (
+    localeHint(run?.locale) ??
+    localeHint(run?.language) ??
+    localeHint(run?.hinted)
+  );
 }
 
 /** Do not let an unsupported tag silently resolve to the machine's locale. */

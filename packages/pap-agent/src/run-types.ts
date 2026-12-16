@@ -478,6 +478,8 @@ export type Run = {
    * kept apart so it is never told to a reading as the User's.
    */
   hinted?: Language;
+  /** Canonical BCP 47 preference for presentation only, never a model hint. */
+  locale?: string;
   /** When the conversation started, and its first request, for the list. */
   created?: number;
   title?: string;

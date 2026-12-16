@@ -63,8 +63,8 @@ import { companyCatalog, type CatalogCompany } from "./company-catalog";
 import {
   hintFor,
   isLanguage,
-  languageHint,
   languageOf,
+  localeOf,
   type Language,
 } from "./language";
 import {
@@ -136,6 +136,7 @@ type Outcome = {
   entries?: ReturnType<typeof shownTranscript>;
   /** The conversation's language at the end of the turn. */
   language?: Language;
+  locale?: string | undefined;
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
   unsaved?: ReturnType<typeof notSaved>;
   operationState?: Operation["state"];
@@ -173,6 +174,7 @@ export type ChatTurn = Reply & {
   entries?: ReturnType<typeof shownTranscript>;
   /** The conversation's language at the end of the turn. */
   language?: Language;
+  locale?: string | undefined;
 };
 /**
  * A turn of the chat, for any channel. A turn whose conversation couldn't
@@ -255,7 +257,11 @@ export async function runChat(
       : remembered),
     ...(started.id ? { conversation: started.id } : {}),
     ...(!failed && started.entries !== undefined
-      ? { entries: started.entries, language: started.language }
+      ? {
+          entries: started.entries,
+          language: started.language,
+          locale: started.locale,
+        }
       : {}),
   };
 }
@@ -512,7 +518,8 @@ async function executeTurn(
       ) {
         if (held) started.id = held.id;
         started.entries = [];
-        started.language = run ? languageOf(run) : "en";
+        started.language = languageOf(run);
+        started.locale = localeOf(run);
         const connection = run && connectionAt(run, pressed.resume);
         const text = say(started.language, "nothingToResume", {
           name: connection ? companyName(connection) : undefined,
@@ -520,7 +527,7 @@ async function executeTurn(
         return json(
           {
             text,
-            spoken: spokenText(text, started.language),
+            spoken: spokenText(text, started.language, started.locale),
             mode: "own",
             language: started.language,
             trace: [],
@@ -549,7 +556,7 @@ async function executeTurn(
     // Iris's lines while the conversation has no language of its own: kept
     // as its own field, so a reload says them as this turn did, and never
     // told to the reading as the language of the User's words.
-    hintFor(run, languageHint(body.language));
+    hintFor(run, body.language);
     // What the User said: their words, or the label of the button they
     // pressed, which the page showed as their line. The label is worked
     // out again here: nothing a button sends is ever taken as words.
@@ -646,13 +653,20 @@ async function executeTurn(
     // conversation's language, the answer in its own. With a reading, once
     // it has come, which is before any of them.
     const languages = () =>
-      input.stream?.language?.(languageOf(run), answerLanguage(turn));
+      input.stream?.language?.(
+        languageOf(run),
+        answerLanguage(turn),
+        localeOf(run),
+      );
     // What the User's message is, for each line of theirs the turn keeps:
     // a button's answer, or typed words, a request until the reading says.
     noteKind(run, pressed ? "answer" : "request");
     // Keep lease, failure handling and save in this envelope. Native has
     // no ordinary reader, question handler, router or action workflow.
-    if (strategy) return await strategy.execute(turn);
+    if (strategy) {
+      input.stream?.language?.(languageOf(run), undefined, localeOf(run));
+      return await strategy.execute(turn);
+    }
     if (reading) {
       let taken: Promise<Reading | null> | undefined;
       turn.read = () =>
@@ -905,7 +919,7 @@ async function executeTurn(
       (!!use.used || !!forgot?.done) && raw === undefined && !shown.length;
     // Said in the language the answer is in, and kept with it.
     const spokenIn = answerLanguage(turn);
-    const spoken = spokenText(text, spokenIn);
+    const spoken = spokenText(text, spokenIn, localeOf(run));
     // The model's context gets the two turns. The page's transcript also
     // keeps what this turn shows, to show it again after a reload.
     if (own)
@@ -1090,6 +1104,7 @@ async function executeTurn(
     if (run && turnTag) {
       started.entries = endTurn(run, turnTag);
       started.language = languageOf(run);
+      started.locale = localeOf(run);
       const summary = summaryView(run);
       if (summary) started.summary = summary;
       else if (started.summarized) started.summary = null;
@@ -1220,7 +1235,7 @@ async function directReply(
   return json(
     {
       text,
-      ...(text ? { spoken: spokenText(text, language) } : {}),
+      ...(text ? { spoken: spokenText(text, language, localeOf(run)) } : {}),
       trace,
       sessionId: connection.sessionId,
       mode: "direct",

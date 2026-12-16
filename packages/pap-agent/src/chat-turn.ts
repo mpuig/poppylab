@@ -12,7 +12,7 @@ import { companiesView } from "./conversation-view";
 import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
-import { languageNote, languageOf, type Language } from "./language";
+import { languageNote, languageOf, localeOf, type Language } from "./language";
 import { asksNothing, readLanguage, type Reading } from "./message-reading";
 import type { Connection, Operation, Run, Turn } from "./runtime";
 import type { Part } from "./several";
@@ -500,7 +500,11 @@ export function ownAnswer(
     {
       text,
       // For a voice: made from the same words, by fixed rules.
-      spoken: spokenText(text, languageOf(conversation)),
+      spoken: spokenText(
+        text,
+        languageOf(conversation),
+        localeOf(conversation),
+      ),
       ...(scope.did.before ? { before: scope.did.before } : {}),
       trace: scope.trace,
       // The agent's own words, under no name of its own: the page reads

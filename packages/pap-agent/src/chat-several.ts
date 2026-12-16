@@ -34,7 +34,7 @@ import {
   turnInstructions,
   type HeldTurn,
 } from "./chat-turn";
-import { languageOf } from "./language";
+import { languageOf, localeOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import {
@@ -225,7 +225,7 @@ function severalAnswer(
   );
   // Said in the language the answer is in, and kept with it.
   const spokenIn = answerLanguage(turn);
-  const spoken = spokenText(text, spokenIn);
+  const spoken = spokenText(text, spokenIn, localeOf(conversation));
   recordCompanyTurn(turn, at, text, {
     spokenIn: spokenIn ?? null,
     company: content,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   answerStream,
   turnEvents,
@@ -23,6 +23,39 @@ async function eventsOf(response: Response) {
 }
 
 describe("a turn's answer as it is written", () => {
+  it("uses the formatting locale for streamed, finished, and whole-message boundaries", async () => {
+    const segmenter = vi.spyOn(Intl, "Segmenter");
+    try {
+      const tag = "ar-EG-u-nu-arab";
+      const sentence = `${"東京都で配達を確認します".repeat(50)}。`;
+      const response = await turnEvents(async (send) => {
+        const said = answerStream(send);
+        said.stream.language("fr", undefined, tag);
+        said.stream.line(sentence);
+        expect(segmenter).toHaveBeenCalledWith(tag, { granularity: "word" });
+        segmenter.mockClear();
+        said.stream.text(sentence);
+        expect(segmenter).toHaveBeenCalledWith(tag, { granularity: "word" });
+        segmenter.mockClear();
+        const messages = said.finish([
+          { from: "agent", text: sentence },
+          { from: "agent", text: `${sentence} ١٬٢٣٤٫٥٠ USD؟` },
+          { from: "agent", text: `再確認：${sentence}` },
+        ]);
+        expect(segmenter).toHaveBeenCalledWith(tag, { granularity: "word" });
+        expect(messages.every(({ id }) => id !== undefined)).toBe(true);
+        return { last: { type: "turn", messages } };
+      });
+      expect(await eventsOf(response)).toContainEqual(
+        expect.objectContaining({
+          type: "message.delta",
+          spoken: "١٬٢٣٤٫٥٠ USD؟",
+        }),
+      );
+    } finally {
+      segmenter.mockRestore();
+    }
+  });
   it("sends the model's sentences as they end, each with its spoken form", () => {
     const sent: MessageDelta[] = [];
     const said = answerStream((delta) => sent.push(delta));

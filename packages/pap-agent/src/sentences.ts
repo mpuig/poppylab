@@ -73,11 +73,26 @@ function lastWordBoundary(text: string, upTo: number, locale?: string) {
 export function speechCut(text: string, upTo: number, locale?: string) {
   const word = lastWordBoundary(text, upTo, locale);
   if (word > 0) return word;
-  if (/\p{Nd}/u.test(text)) return 0;
   const graphemes = segmenter(locale, "grapheme")?.segment(text);
-  if (graphemes) return graphemes.containing(upTo)?.index ?? text.length;
-  // At least keep surrogate pairs together when Intl.Segmenter is absent.
-  return /[\uDC00-\uDFFF]/.test(text[upTo] ?? "") ? upTo - 1 : upTo;
+  const at = graphemes
+    ? (graphemes.containing(upTo)?.index ?? text.length)
+    : // At least keep surrogate pairs together when Intl.Segmenter is absent.
+      /[\uDC00-\uDFFF]/.test(text[upTo] ?? "")
+      ? upTo - 1
+      : upTo;
+  // Recognize a numeric span for boundaries only, without interpreting its value.
+  for (const { index, 0: number } of text.matchAll(
+    /[-−+]?\p{Nd}+(?:[.,:/’'٫٬\p{Zs}−-]\p{Nd}+)*/gu,
+  )) {
+    if (index >= at) break;
+    if (at < index + number.length) return 0;
+  }
+  return withinAmount(
+    text.slice(0, at).trimEnd(),
+    text.slice(at).trimStart(),
+  ) || writtenAmounts(text).some(({ index, end }) => index < at && at < end)
+    ? 0
+    : at;
 }
 
 /** `at`, past the spaces and line ends after it. */

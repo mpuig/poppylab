@@ -16,7 +16,7 @@ import {
 import { companyName, companyRef, connectionAt, originOf } from "./connections";
 import { lostAccess } from "./conversation-view";
 import type { CompanyEntry } from "./conversations";
-import { languageOf } from "./language";
+import { languageOf, localeOf } from "./language";
 import {
   answerConversation,
   recordedTools,
@@ -589,7 +589,7 @@ function recordAnswer(
   return json(
     {
       text,
-      spoken: spokenText(text, spokenIn),
+      spoken: spokenText(text, spokenIn, localeOf(run)),
       language: languageOf(run),
       trace: scope.trace,
       ...(question
