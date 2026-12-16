@@ -100,6 +100,7 @@ describe("what waits for the User", () => {
   it("says what a change with no amount changes, in the terms' words", () => {
     const plan = op("op_plan", {
       terms: {
+        usage_point_id: "up_fpl_1001",
         from_plan: "time_of_use",
         to_plan: "flat",
         from_plan_name: "Time of use",
@@ -289,6 +290,8 @@ describe("what waits for the User", () => {
         op("op_t", {
           state: "uncertain",
           terms: {
+            source_account_id: "acc_checking",
+            destination_account_id: "acc_savings",
             source_name: "Checking",
             destination_name: "Savings",
             amount_cents: 50000,

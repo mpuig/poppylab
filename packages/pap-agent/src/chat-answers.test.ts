@@ -57,6 +57,9 @@ const order = (revision = "r1"): Operation => ({
   summary: "Reply YES to approve this change.",
   terms: {
     order_id: "ord_1",
+    order_version: 1,
+    from_slot: "fri-1830",
+    to_slot: "fri-1830",
     before_total_cents: 7300,
     new_total_cents: 8800,
     currency: "USD",
@@ -70,6 +73,8 @@ const transfer = (): Operation => ({
   expires_at: later(),
   terms: {
     amount_cents: 50000,
+    source_account_id: "acc_checking",
+    destination_account_id: "acc_savings",
     source_name: "Checking",
     destination_name: "Savings",
     currency: "USD",
