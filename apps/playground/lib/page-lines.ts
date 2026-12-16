@@ -1170,13 +1170,13 @@ export const PAGE_LINES = {
   }),
   uncertainNote: line({
     en: () =>
-      "Your approval was sent but the result is unknown. Retrying sends the same approval; the Company performs it at most once. If you've checked with the Company, say whether it was done.",
+      "Your approval was sent but the result is unknown. Retrying sends the same approval; the Company performs it at most once. After checking with the Company, confirm the outcome on this card.",
     es: () =>
-      "Tu aprobación se envió, pero el resultado es desconocido. Reintentar envía la misma aprobación; la empresa la ejecuta como mucho una vez. Si lo has comprobado con la empresa, di si se hizo.",
+      "Tu aprobación se envió, pero el resultado es desconocido. Reintentar envía la misma aprobación; la empresa la ejecuta como mucho una vez. Después de comprobarlo con la empresa, confirma el resultado en esta tarjeta.",
     ca: () =>
-      "La teva aprovació s'ha enviat, però el resultat és desconegut. Tornar-ho a provar envia la mateixa aprovació; l'empresa l'executa com a molt una vegada. Si ho has comprovat amb l'empresa, digues si es va fer.",
+      "La teva aprovació s'ha enviat, però el resultat és desconegut. Tornar-ho a provar envia la mateixa aprovació; l'empresa l'executa com a molt una vegada. Després de comprovar-ho amb l'empresa, confirma el resultat en aquesta targeta.",
     fr: () =>
-      "Votre approbation a été envoyée, mais le résultat est inconnu. Réessayer envoie la même approbation ; l'entreprise l'exécute une fois au plus. Si vous avez vérifié auprès de l'entreprise, dites si c'est fait.",
+      "Votre approbation a été envoyée, mais le résultat est inconnu. Réessayer envoie la même approbation ; l'entreprise l'exécute une fois au plus. Après avoir vérifié auprès de l'entreprise, confirmez le résultat sur cette carte.",
   }),
   /** The User's word on an approval with an unknown outcome (`settle`). */
   saidDone: line({

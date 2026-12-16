@@ -315,6 +315,12 @@ request.userVerificationPreference = .required`)}
             </p>
             {example("sendMessageStreamed")}
             <p>
+              Set <code>noDecisions: true</code> on a message that must not
+              approve or decline a proposal, such as text forwarded by a voice
+              model. Omit the field otherwise; <code>false</code> is not
+              accepted. This restriction never grants decision authority.
+            </p>
+            <p>
               A voice client says each sentence&apos;s <code>spoken</code> as it
               arrives, in order, and skips one that is empty (a table row, a
               bare address). The sentences are the whole answer, so it does not
@@ -488,7 +494,9 @@ session.start()`)}
               that same approval, which the Company performs at most once;{" "}
               <code>settle</code>, with <code>outcome</code> <code>done</code>{" "}
               or <code>not_done</code>, records what they found when they
-              checked with the Company, and sends nothing. A settled proposal
+              checked with the Company, and sends nothing. Submit a settlement
+              only after the person explicitly confirms the outcome for that
+              revision. A chat message cannot settle it. A settled proposal
               carries <code>userSaid</code>: <code>done</code> leaves it{" "}
               <code>succeeded</code>, <code>not_done</code> <code>expired</code>
               , and on the events either is <code>proposal.updated</code>, never{" "}
@@ -658,10 +666,9 @@ session.start()`)}
               what came before, trying a failed request again, an outcome the
               person asks or reports, a plain thanks. A message that asks to
               forget is no longer recognised by its words with no model: with no
-              model, nothing is forgotten. An outcome typed in words is recorded
-              through the model, and only when the person&apos;s own message
-              reports it; the card&apos;s buttons and{" "}
-              {ref("decideProposal", "decideProposal")} are unchanged. A model
+              model, nothing is forgotten. Typed outcome reports no longer
+              settle approvals: use the card&apos;s buttons or an explicit{" "}
+              {ref("decideProposal", "decideProposal")} settlement. A model
               answer&apos;s <code>spoken</code> keeps amounts as written when
               the message is in a language other than English, Spanish, Catalan
               or French. The shapes are otherwise unchanged.

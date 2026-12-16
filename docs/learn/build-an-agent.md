@@ -378,8 +378,9 @@ show approvals. Then:
 7. **Keep an unknown outcome until you know it.** While a sent approval's
    result is unknown, neither approve nor ask about a new operation for the same
    action. Never drop that approval to make room for other proposals. Iris
-   offers Retry, and lets the user say what they found at the Company ("It was
-   done", "It wasn't done"), recorded as the user's word.
+   offers Retry or lets the user explicitly confirm what they found at the
+   Company on the approval card ("It was done", "It wasn't done"). Iris records
+   the confirmation as the user's word; chat messages cannot settle an approval.
 
 **The line:** neither the model nor Company content can approve. In Iris a
 typed "yes" counts only as the user's next message after the agent's own

@@ -184,8 +184,8 @@ gets the original response and the store holds one order.
 Until the agent knows whether a sent approval was performed, it neither
 approves nor asks for a new operation for the same action; it finds out
 another way. Iris keeps each such approval with its outcome unknown and never
-drops one to make room for new proposals. The user can retry it, or say what
-they found at the Company ("It was done", "It wasn't done"). Iris records that
+drops one to make room for new proposals. The user can retry it or confirm what
+they found at the Company on the approval card ("It was done", "It wasn't done"). Iris records that
 as the user's word, and a change that wasn't done is asked for again with new
 terms.
 

@@ -603,7 +603,7 @@ export const ERROR_CODES = [
   [
     "proposals_full",
     "409",
-    'All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can\'t be kept for approval. Nothing was done. Retry one of them, or once the person has checked with the Company settle it with their word (the decision `settle`, or a message: "it was done", "it wasn\'t done"); for something new, start a new conversation.',
+    "All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry one of them, or once the person has checked with the Company settle it with their word (an explicit `settle` decision); for something new, start a new conversation.",
   ],
   [
     "conversation_read_conflict",

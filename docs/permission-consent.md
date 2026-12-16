@@ -58,15 +58,15 @@ For example, cancelling a balance request while the consent tab is open removes 
 
 ## Visible recovery
 
-| Situation                     | Behaviour                                                                                                                                                       |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Insufficient permission       | Iris asks for the missing permission itself; approval blocked locally before anything is sent if write access is missing.                                       |
-| Access no longer accepted     | Explains that it may have expired or been revoked, without inventing an exact cause, and offers Sign in. What the page showed with the account goes, see below. |
-| Expired proposal              | A local HTTP 410 when approving; nothing is sent. Ask for another proposal if needed.                                                                           |
-| Changed terms                 | The new terms wait on a card of their own in the transcript, and it says the Company returned them instead. Approve them separately, or decline.                |
-| Refused request               | HTTP 409. The proposal keeps waiting and its card says the Company refused it, with the Company's status and error code. Approve again once it is sorted out.   |
-| Uncertain response            | HTTP 502. Retry the same approval, or say what you found out at the Company ("It was done", "It wasn't done"); nothing new is performed.                        |
-| Refused or incomplete consent | The previous access isn't taken as a new consent, and its context isn't cleared.                                                                                |
+| Situation                     | Behaviour                                                                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Insufficient permission       | Iris asks for the missing permission itself; approval blocked locally before anything is sent if write access is missing.                                                             |
+| Access no longer accepted     | Explains that it may have expired or been revoked, without inventing an exact cause, and offers Sign in. What the page showed with the account goes, see below.                       |
+| Expired proposal              | A local HTTP 410 when approving; nothing is sent. Ask for another proposal if needed.                                                                                                 |
+| Changed terms                 | The new terms wait on a card of their own in the transcript, and it says the Company returned them instead. Approve them separately, or decline.                                      |
+| Refused request               | HTTP 409. The proposal keeps waiting and its card says the Company refused it, with the Company's status and error code. Approve again once it is sorted out.                         |
+| Uncertain response            | HTTP 502. Retry the same approval, or check with the Company and confirm the outcome on the approval card ("It was done", "It wasn't done"). Settlement sends nothing to the Company. |
+| Refused or incomplete consent | The previous access isn't taken as a new consent, and its context isn't cleared.                                                                                                      |
 
 When Iris learns that the Company no longer takes the sign-in, for example after the customer disconnects the agent on the Company's website, the conversation goes back to its public part, as at a sign-in that may be for another account: the answers Iris read with the account, their data and the proposals leave the page and the model's history, and what was shown signed out stays, with the message about the lost access. This happens once, in the request that got the Company's refusal (`forgetLostAccount` in `packages/pap-agent/src/transcript.ts`). An approval with an unknown outcome stays as evidence. A new sign-in alone does not permit a retry. Iris needs the original request and approval, valid change access and a matching account. If the account context is lost, the card can show status without private terms. The Company's connection keeps the sign-in itself, to revoke or replace it at the next one, so what is said afterwards is not marked as shown signed out and goes at the next sign-in.
 
