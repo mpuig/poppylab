@@ -372,8 +372,16 @@ describe("nativeReadDiscovery", () => {
   const operations = new Map([
     [other, "readForecast"],
     [origin, "readCompass"],
-    ["https://not-connected.example", "readNothing"],
   ]);
+  function readFixture() {
+    const held = fixture();
+    Object.assign(held.run.connections[1]!, {
+      ...connected(other, "South Star", "private-scope"),
+      companyAccount: "other-account",
+      consentVersion: 1,
+    });
+    return held;
+  }
   async function listReads(frame: ReturnType<typeof nativeReadDiscovery>) {
     return (await frame.list.execute({})) as {
       services: Array<{
@@ -390,7 +398,7 @@ describe("nativeReadDiscovery", () => {
       throw Error("Unexpected I/O");
     });
     vi.stubGlobal("fetch", fetch);
-    const held = fixture();
+    const held = readFixture();
     const unlisted = connected("https://unlisted.example", "Unlisted");
     unlisted.incarnation = "unlisted-incarnation";
     held.run.connections.splice(1, 0, unlisted);
@@ -424,7 +432,7 @@ describe("nativeReadDiscovery", () => {
   });
 
   it("claims once across parallel attempts and keeps freshness independent of claim and close", async () => {
-    const held = fixture();
+    const held = readFixture();
     const frame = nativeReadDiscovery(held, operations);
     const {
       services: [first, second],
@@ -445,7 +453,7 @@ describe("nativeReadDiscovery", () => {
   it.each(["before listing", "after close"])(
     "rejects claims %s",
     async (when) => {
-      const frame = nativeReadDiscovery(fixture(), operations);
+      const frame = nativeReadDiscovery(readFixture(), operations);
       const ref =
         when === "after close"
           ? (await listReads(frame)).services[0]!.ref
@@ -458,7 +466,7 @@ describe("nativeReadDiscovery", () => {
   );
 
   it("rejects extra list arguments and malformed, foreign, or accessor claims without invoking traps", async () => {
-    const held = fixture();
+    const held = readFixture();
     const badList = nativeReadDiscovery(held, operations);
     expect(await badList.list.execute({ operation: "readCompass" })).toEqual({
       services: [],
@@ -490,51 +498,90 @@ describe("nativeReadDiscovery", () => {
     expect(trap).not.toHaveBeenCalled();
   });
 
-  it.each(["catalog", "binding", "order", "lease", "expiry"])(
-    "rejects stale %s before list and claim",
-    async (kind) => {
-      vi.useFakeTimers();
-      const held = fixture();
-      if (kind === "expiry") held.run.expires = Date.now() + 1_000;
-      const beforeList = nativeReadDiscovery(held, operations);
-      const beforeClaim = nativeReadDiscovery(held, operations);
-      const { ref } = (await listReads(beforeClaim)).services[0]!;
-      switch (kind) {
-        case "catalog":
-          held.run.connections[0]!.company!.document.apis![0]!.description +=
-            " changed";
-          break;
-        case "binding":
-          held.run.connections[0]!.scopes = "changed";
-          break;
-        case "order":
-          held.run.connections.reverse();
-          break;
-        case "lease":
-          held.run.busyUntil! += 10_000;
-          vi.advanceTimersByTime(30_000);
-          break;
-        case "expiry":
-          held.run.expires += 10_000;
-          vi.advanceTimersByTime(1_000);
-          break;
-      }
-      expect(beforeList.current()).toBe(false);
-      expect(await listReads(beforeList)).toEqual({ services: [] });
-      expect(beforeClaim.claim({ ref })).toBeUndefined();
-      expect(await listReads(beforeClaim)).toEqual({ services: [] });
-    },
-  );
+  it.each([
+    "catalog",
+    "binding",
+    "order",
+    "lease",
+    "expiry",
+    "access token",
+    "access expiry",
+  ])("rejects stale %s before list and claim", async (kind) => {
+    vi.useFakeTimers();
+    const held = readFixture();
+    if (kind === "expiry") held.run.expires = Date.now() + 1_000;
+    if (kind === "access expiry")
+      held.run.connections[1]!.tokenExpires = Date.now() + 1_000;
+    const beforeList = nativeReadDiscovery(held, operations);
+    const beforeClaim = nativeReadDiscovery(held, operations);
+    const { ref } = (await listReads(beforeClaim)).services[0]!;
+    switch (kind) {
+      case "catalog":
+        held.run.connections[0]!.company!.document.apis![0]!.description +=
+          " changed";
+        break;
+      case "binding":
+        held.run.connections[0]!.scopes = "changed";
+        break;
+      case "access token":
+        delete held.run.connections[1]!.token;
+        break;
+      case "access expiry":
+        vi.advanceTimersByTime(1_000);
+        break;
+      case "order":
+        held.run.connections.reverse();
+        break;
+      case "lease":
+        held.run.busyUntil! += 10_000;
+        vi.advanceTimersByTime(30_000);
+        break;
+      case "expiry":
+        held.run.expires += 10_000;
+        vi.advanceTimersByTime(1_000);
+        break;
+    }
+    expect(beforeList.current()).toBe(false);
+    expect(await listReads(beforeList)).toEqual({ services: [] });
+    expect(beforeClaim.claim({ ref })).toBeUndefined();
+    expect(await listReads(beforeClaim)).toEqual({ services: [] });
+  });
 
-  it("omits duplicate, unbound, and oversized entries and budgets exact operation names", async () => {
-    const held = fixture();
-    held.run.connections.push(structuredClone(held.run.connections[0]!));
-    delete held.run.connections[1]!.incarnation;
+  it.each([
+    "duplicate",
+    "unbound",
+    "oversized",
+    "missing catalog",
+    "unconnected",
+  ])("does not list a partial authorized set for a %s entry", async (kind) => {
+    const held = readFixture();
+    const second = held.run.connections[1]!;
     const allowed = new Map(operations);
-    for (let i = 0; i < 8; i++) {
+    if (kind === "duplicate")
+      held.run.connections.push(structuredClone(second));
+    if (kind === "unbound") delete second.incarnation;
+    if (kind === "oversized") allowed.set(other, "X".repeat(12_001));
+    if (kind === "missing catalog") delete second.company;
+    if (kind === "unconnected") held.run.connections.pop();
+    const frame = nativeReadDiscovery(held, allowed);
+    expect(await listReads(frame)).toEqual({ services: [] });
+    expect(frame.current()).toBe(false);
+  });
+
+  it("budgets an exact operation name for every authorized entry", async () => {
+    const held = readFixture();
+    held.run.connections = [];
+    const allowed = new Map<string, string>();
+    for (let i = 0; i < 6; i++) {
       const url = `https://budget-${i}.example`;
-      const c = connected(url, "界".repeat(119) + "😀".repeat(130));
+      const c = connected(
+        url,
+        "界".repeat(119) + "😀".repeat(130),
+        "private-scope",
+      );
       c.incarnation = `budget-${i}`;
+      c.companyAccount = `account-${i}`;
+      c.consentVersion = 1;
       const doc = c.company!.document;
       doc.apis = Array.from({ length: 6 }, () => ({
         ...doc.apis![0]!,
@@ -548,11 +595,11 @@ describe("nativeReadDiscovery", () => {
         })),
       };
       held.run.connections.push(c);
-      allowed.set(url, `read${"X".repeat(i === 0 ? 12_001 : 59)}${i}`);
+      allowed.set(url, `read${"X".repeat(59)}${i}`);
     }
     const result = await listReads(nativeReadDiscovery(held, allowed));
     expect(result.services.map(({ operation }) => operation)).toEqual(
-      Array.from({ length: 6 }, (_, i) => `read${"X".repeat(59)}${i + 1}`),
+      Array.from({ length: 6 }, (_, i) => `read${"X".repeat(59)}${i}`),
     );
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
       12_000,

@@ -18,7 +18,7 @@ import {
   type NativePreparation,
   type Preparation,
 } from "./native-workspace";
-import type { Run } from "./run-types";
+import type { Connection, Run } from "./run-types";
 import type { Held } from "./runs";
 import { scopeLossSignal } from "./scope-loss";
 
@@ -78,6 +78,14 @@ function supportsUntargeted(request: ChatRequest, held: Held) {
   );
 }
 
+/** Synthetic reads cannot refresh a grant. Token rotation itself is not drift. */
+export function hasLiveServiceReadAccess(connection: Connection, now: number) {
+  const expires = connection.tokenExpires ?? 0;
+  return (
+    !!connection.token?.trim() && Number.isFinite(expires) && expires > now
+  );
+}
+
 export function currentServiceReadChoice(
   { selection, aside }: ServiceReadChoice,
   held: { id: string; run: Run },
@@ -95,6 +103,7 @@ export function currentServiceReadChoice(
     !scopeLossSignal(run).aborted &&
     currentSelection(selection, held) &&
     !!connection &&
+    hasLiveServiceReadAccess(connection, Date.now()) &&
     !!connection.scopes?.trim() &&
     Number.isSafeInteger(connection.consentVersion) &&
     (connection.consentVersion ?? 0) > 0 &&
@@ -160,16 +169,28 @@ export function captureNative(input: NativeInput) {
           ? Object.freeze({ kind: "discovery", window: undefined })
           : null;
     }
-    const choices = takeServiceReadChoices(input);
-    return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
-      choices &&
-      held &&
-      supportsUntargeted(request, held) &&
-      [...choices.values()].every((choice) =>
-        currentServiceReadChoice(choice, held, request.written),
+    let choices = takeServiceReadChoices(input);
+    return (
+      request: ChatRequest,
+      held: Held | undefined,
+    ): NativePlan | null => {
+      if (
+        !choices ||
+        !held ||
+        !supportsUntargeted(request, held) ||
+        ![...choices.values()].every((choice) =>
+          currentServiceReadChoice(choice, held, request.written),
+        )
       )
-        ? Object.freeze({ kind: "serviceRead", window: undefined, choices })
-        : null;
+        return null;
+      const plan = Object.freeze({
+        kind: "serviceRead",
+        window: undefined,
+        choices,
+      });
+      choices = undefined;
+      return plan;
+    };
   }
   const {
     nativePrepare: ticket,

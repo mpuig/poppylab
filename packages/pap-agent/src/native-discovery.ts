@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual, types } from "node:util";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { MAX_CONNECTIONS, originOf } from "./connections";
+import { hasLiveServiceReadAccess } from "./native-admission";
 import type { Connection } from "./run-types";
 import type { Held } from "./runs";
 
@@ -92,9 +93,16 @@ function discoveryFrame(held: Held, operations?: ReadonlyMap<string, string>) {
   const deadline = Math.min(run.expires, run.busyUntil ?? 0);
   const connections = [...run.connections];
   const snapshot = connections.map(connectionBinding);
+  const readConnections = connections.filter((_, i) =>
+    operations?.has(snapshot[i]!.origin),
+  );
   const current = () => {
     const now = Date.now();
     return (
+      complete &&
+      readConnections.every((connection) =>
+        hasLiveServiceReadAccess(connection, now),
+      ) &&
       held.id === id &&
       held.run === run &&
       held.version === version &&
@@ -133,7 +141,13 @@ function discoveryFrame(held: Held, operations?: ReadonlyMap<string, string>) {
       continue;
     const bound = !!incarnation && signedIn === !!account;
     const operation = operations?.get(origin);
-    if (operations && (!bound || typeof operation !== "string" || !operation))
+    if (
+      operations &&
+      (!bound ||
+        !signedIn ||
+        typeof operation !== "string" ||
+        !operation.trim())
+    )
       continue;
     const ref = randomUUID();
     const service: Service = {
@@ -157,6 +171,14 @@ function discoveryFrame(held: Held, operations?: ReadonlyMap<string, string>) {
     if (bound) choices.set(ref, origin);
     if (services.length === MAX_CONNECTIONS) break;
   }
+
+  // A missing option must not make a one-of read appear unambiguous.
+  const complete =
+    !operations ||
+    (choices.size === operations.size &&
+      readConnections.every((connection) =>
+        hasLiveServiceReadAccess(connection, created),
+      ));
 
   let closed = false;
   let listed = false;

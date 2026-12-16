@@ -157,6 +157,8 @@ function serviceReadFixture(count = 2) {
       company: discovered(origin, "Service"),
       accountToken: "fixture-refresh-token",
       companyAccount: "fixture-account",
+      token: "fixture-access-token",
+      tokenExpires: Date.now() + 120_000,
       scopes: "poppy:read",
       consentVersion: 1,
     })),
@@ -210,6 +212,7 @@ it.each([2, MAX_CONNECTIONS])(
     });
     if (plan?.kind !== "serviceRead") throw Error("Expected service read plan");
     expect([...plan.choices.keys()]).toEqual(origins);
+    expect(authorize(request, held)).toBeNull();
   },
 );
 
@@ -313,6 +316,10 @@ it("requires every ticket to be current, timely, review-free and for the exact m
 it.each<Partial<Connection>>([
   { accountToken: "" },
   { companyAccount: "" },
+  { companyAccount: "changed-account" },
+  { token: "" },
+  { tokenExpires: 1 },
+  { tokenExpires: Infinity },
   { scopes: "" },
   { scopes: "poppy:write" },
   { accountUnavailable: true },
@@ -323,6 +330,23 @@ it.each<Partial<Connection>>([
   const authorize = admit([ticket(0), ticket(1)]);
   Object.assign(held.run.connections[1]!, state);
   expect(authorize(request, held)).toBeNull();
+});
+
+it.each(["token", "tokenExpires"] as const)(
+  "refuses admission when an authorized connection loses its %s",
+  (key) => {
+    const { held, ticket, admit } = serviceReadFixture();
+    const authorize = admit([ticket(0), ticket(1)]);
+    delete held.run.connections[1]![key];
+    expect(authorize(request, held)).toBeNull();
+  },
+);
+
+it("allows rotation of a live access token for the same account and consent", () => {
+  const { held, ticket, admit } = serviceReadFixture();
+  const authorize = admit([ticket(0), ticket(1)]);
+  held.run.connections[1]!.token = "rotated-access-token";
+  expect(authorize(request, held)?.kind).toBe("serviceRead");
 });
 
 it.each(["scopes", "consentVersion"] as const)(
