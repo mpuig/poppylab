@@ -1,63 +1,25 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
 import {
-  chatModels,
-  freeModel,
-  needsKey,
-  initialModel,
-  MODEL_STORAGE_KEY,
-  restoreModel,
-  savedModel,
-  withoutKey,
-  type ModelConfig,
-} from "@/lib/model-options";
+  useEffect,
+  useId,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
+import { chatModels, needsKey, type ModelConfig } from "@/lib/model-options";
+import { createModelSettingsStore } from "@/lib/model-settings-store";
 import { TurnstileCheck } from "./turnstile";
-const storageKey = MODEL_STORAGE_KEY;
-/**
- * "Try the protocol demo" lasts for this tab. It is kept apart from the saved
- * settings so it never replaces a saved key, and it survives a change of view,
- * which mounts this component again.
- */
-const demoKey = "poppy.model.demo.v1";
-function demoChosen() {
-  try {
-    return sessionStorage.getItem(demoKey) === "1";
-  } catch {
-    return false;
-  }
-}
-function rememberDemo(chosen: boolean) {
-  try {
-    if (chosen) sessionStorage.setItem(demoKey, "1");
-    else sessionStorage.removeItem(demoKey);
-  } catch {
-    // Without session storage the choice lasts until the view changes.
-  }
-}
-/**
- * A key the person didn't ask to remember: in this page's memory only, so
- * a change of view, which mounts this component again, keeps it, and a
- * reload or a closed tab forgets it.
- */
-let keyInMemory: { provider: string; apiKey: string } | undefined;
-/** The saved choice, with the key in memory when none was saved. */
-function withMemory(saved: ModelConfig): ModelConfig {
-  return !saved.apiKey && keyInMemory?.provider === saved.provider
-    ? { ...saved, apiKey: keyInMemory.apiKey }
-    : saved;
-}
-/** Whether this browser keeps a key in its local storage now. */
-function keyRemembered() {
-  try {
-    return !!restoreModel(
-      JSON.parse(localStorage.getItem(storageKey) ?? "null"),
-    )?.apiKey;
-  } catch {
-    return false;
-  }
-}
-/** Whether the deployment offers the free model (`/api/model`), or why not. */
-type FreeStatus = { available: boolean; siteKey?: string; reason?: string };
+
+// Committed settings are shared by every mount; input drafts belong to each form.
+const modelSettings = createModelSettingsStore({
+  local: () => localStorage,
+  session: () => sessionStorage,
+  availability: async () => {
+    const response = await fetch("/api/model");
+    return response.ok ? await response.json() : {};
+  },
+});
+
 const FREE_LINE =
   "A small free model with a daily limit: what you type is sent to Cloudflare Workers AI, and nothing here is real.";
 export function ModelSettings({
@@ -67,85 +29,64 @@ export function ModelSettings({
   onChange: (config: ModelConfig) => void;
   disabled: boolean;
 }) {
-  const [config, setConfig] = useState(initialModel),
-    // The choice the chat uses, which the form changes only when saved.
-    [applied, setApplied] = useState(initialModel),
-    [open, setOpen] = useState(needsKey(initialModel.provider)),
-    [notice, setNotice] = useState(""),
-    [free, setFree] = useState<FreeStatus>({ available: false }),
-    // The key is in this browser's local storage, by the person's choice.
-    [remembered, setRemembered] = useState(false),
-    // "Remember on this device", as the form shows it.
-    [remember, setRemember] = useState(false);
-  const [defaults, setDefaults] = useState<
-    Record<string, { configured: boolean }>
-  >({});
+  const settings = useSyncExternalStore(
+    modelSettings.subscribe,
+    modelSettings.getSnapshot,
+    modelSettings.getServerSnapshot,
+  );
   useEffect(() => {
-    let cancelled = false;
-    const choose = (next: ModelConfig) => {
-      setConfig(next);
-      setApplied(next);
-      onChange(next);
-    };
-    void fetch("/api/model")
-      .then((r) => r.json())
-      .catch(() => ({ providers: {} }))
-      .then((data) => {
-        if (cancelled) return;
-        setDefaults(data.providers ?? {});
-        setFree(data.free ?? { available: false });
-        if (demoChosen()) {
-          choose(initialModel);
-          setOpen(false);
-          return;
-        }
-        try {
-          const saved = restoreModel(
-            JSON.parse(localStorage.getItem(storageKey) ?? "null"),
-          );
-          if (saved) {
-            // A key saved before keys were kept only by choice is one the
-            // person remembered: it goes on working, and says so.
-            setRemembered(!!saved.apiKey);
-            setRemember(!!saved.apiKey);
-            const next = withMemory(saved);
-            choose(next);
-            setOpen(
-              needsKey(next.provider) &&
-                !next.apiKey &&
-                !data.providers?.[next.provider]?.configured,
-            );
-            return;
-          }
-        } catch {
-          setNotice(
-            "Browser storage is unavailable. Settings will last for this tab only.",
-          );
-        }
-        const entry = chatModels.find(
-          (p) => data.providers?.[p.id]?.configured,
-        );
-        // A visitor with no key starts with the free model, where it runs.
-        if (entry || data.free?.available) {
-          choose(
-            entry
-              ? { provider: entry.id, apiKey: "", model: entry.model }
-              : freeModel,
-          );
-          setOpen(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onChange]);
-  const choose = (next: ModelConfig) => {
-    setConfig(next);
-    setApplied(next);
-    onChange(next);
-  };
-  const definition = chatModels.find((p) => p.id === config.provider)!;
-  const server = defaults[config.provider]?.configured;
+    if (settings.ready) onChange(settings.active);
+  }, [onChange, settings.active, settings.ready]);
+  return (
+    <section className="model-settings" aria-label="Model settings">
+      <ModelSettingsForm
+        key={settings.revision}
+        settings={settings}
+        disabled={disabled}
+      />
+      {settings.active.provider === "free" &&
+        settings.free.available &&
+        settings.free.siteKey && (
+          <TurnstileCheck siteKey={settings.free.siteKey} />
+        )}
+    </section>
+  );
+}
+
+function ModelSettingsForm({
+  settings,
+  disabled,
+}: {
+  settings: ReturnType<typeof modelSettings.getSnapshot>;
+  disabled: boolean;
+}) {
+  const {
+    active: applied,
+    defaults,
+    free,
+    remembered,
+    notice,
+    ready,
+  } = settings;
+  const [draft, setDraft] = useState<ModelConfig>();
+  const [optIn, setOptIn] = useState<boolean>();
+  const [expanded, setExpanded] = useState<boolean>();
+  const providerId = useId(),
+    apiKeyId = useId();
+  const config = draft ?? applied;
+  const open =
+    expanded ??
+    (needsKey(applied.provider) &&
+      !applied.apiKey &&
+      !defaults[applied.provider]?.configured);
+  const remember =
+    optIn ??
+    (needsKey(config.provider) &&
+      !!config.apiKey &&
+      remembered[config.provider] === config.apiKey);
+  const definition = chatModels.find((p) => p.id === applied.provider)!;
+  const server =
+    needsKey(config.provider) && defaults[config.provider]?.configured;
   const freeNote = (
     <p className="settings-note free-note">
       {FREE_LINE}
@@ -154,57 +95,26 @@ export function ModelSettings({
   );
   function save(event: FormEvent) {
     event.preventDefault();
-    const keep = remember && needsKey(config.provider) && !!config.apiKey;
-    keyInMemory =
-      needsKey(config.provider) && config.apiKey
-        ? { provider: config.provider, apiKey: config.apiKey }
-        : undefined;
-    try {
-      localStorage.setItem(storageKey, savedModel(config, keep));
-      setRemembered(keep);
-      setNotice("");
-    } catch {
-      setRemembered(false);
-      setNotice(
-        "Not saved: browser storage is unavailable. Settings work for this tab.",
-      );
-    }
-    rememberDemo(false);
-    choose(config);
-    setOpen(false);
-  }
-  /** The key goes from this device's storage; it stays for this page. */
-  function forgetKey() {
-    try {
-      // The saved choice, which may not be the one in use (the protocol
-      // demo, chosen for this tab, leaves it as it was), without its key.
-      const saved = restoreModel(
-        JSON.parse(localStorage.getItem(storageKey) ?? "null"),
-      );
-      if (saved) localStorage.setItem(storageKey, withoutKey(saved));
-      else localStorage.removeItem(storageKey);
-    } catch {
-      setNotice(
-        "Could not forget the key. Clear this site’s browser storage to remove it.",
-      );
+    if (
+      disabled ||
+      !ready ||
+      (needsKey(config.provider) && !server && !config.apiKey.trim())
+    )
       return;
-    }
-    if (needsKey(applied.provider) && applied.apiKey)
-      keyInMemory = { provider: applied.provider, apiKey: applied.apiKey };
-    setRemembered(keyRemembered());
-    setRemember(false);
-    setNotice(
-      "Key forgotten on this device. It stays in this page until you reload or close it.",
-    );
+    modelSettings.save(config, optIn);
   }
   return (
-    <section className="model-settings" aria-label="Model settings">
+    <>
       <button
         className="model-toggle"
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        disabled={disabled}
+        onClick={() => {
+          setExpanded(!open);
+          setDraft(undefined);
+          setOptIn(undefined);
+        }}
+        disabled={disabled || !ready}
       >
         <span>
           {definition.id === "demo"
@@ -222,37 +132,43 @@ export function ModelSettings({
         </span>
       </button>
       {!open && applied.provider === "free" && freeNote}
-      {applied.provider === "free" && free.available && free.siteKey && (
-        <TurnstileCheck siteKey={free.siteKey} />
-      )}
-      {remembered && (
-        <p className="settings-note">
-          Your key is remembered on this device, in this browser&apos;s storage.{" "}
-          <button
-            type="button"
-            className="text-button"
-            disabled={disabled}
-            onClick={forgetKey}
-          >
-            Forget key
-          </button>
-        </p>
-      )}
+      {chatModels.map(({ id, label }) => {
+        if (!needsKey(id)) return null;
+        const stored = remembered[id];
+        const pageKey = modelSettings.configFor(id).apiKey;
+        if (!stored && !pageKey) return null;
+        return (
+          <p className="settings-note" key={id}>
+            {stored
+              ? `A ${label} key is remembered in this browser’s storage.`
+              : `${label} key is kept in this page only.`}{" "}
+            {stored &&
+              pageKey &&
+              stored !== pageKey &&
+              "A different key is also kept in this page’s memory. "}
+            <button
+              type="button"
+              className="text-button"
+              disabled={disabled}
+              onClick={() => modelSettings.forgetKey(id)}
+            >
+              Forget {label} key
+            </button>
+          </p>
+        );
+      })}
       {open && (
         <form onSubmit={save} className="model-config">
           <div>
-            <label htmlFor="provider">Provider</label>
+            <label htmlFor={providerId}>Provider</label>
             <select
-              id="provider"
+              id={providerId}
               value={config.provider}
               disabled={disabled}
               onChange={(e) => {
                 const option = chatModels.find((p) => p.id === e.target.value)!;
-                setConfig({
-                  provider: option.id,
-                  apiKey: "",
-                  model: option.model,
-                });
+                setDraft(modelSettings.configFor(option.id));
+                setOptIn(undefined);
               }}
             >
               {chatModels.map((p) => (
@@ -268,22 +184,24 @@ export function ModelSettings({
           </div>
           {needsKey(config.provider) ? (
             <div>
-              <label htmlFor="api-key">API key</label>
+              <label htmlFor={apiKeyId}>API key</label>
               <input
-                id="api-key"
+                key={config.provider}
+                id={apiKeyId}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={2048}
+                disabled={disabled}
                 required={!server}
                 value={config.apiKey}
                 placeholder={
                   server
-                    ? "Using local environment key · enter to override"
+                    ? "Leave blank to use the local environment key"
                     : "Paste your API key"
                 }
                 onChange={(e) =>
-                  setConfig({ ...config, apiKey: e.target.value })
+                  setDraft({ ...config, apiKey: e.target.value })
                 }
               />
             </div>
@@ -303,14 +221,14 @@ export function ModelSettings({
                   type="checkbox"
                   checked={remember}
                   disabled={disabled}
-                  onChange={(e) => setRemember(e.target.checked)}
+                  onChange={(e) => setOptIn(e.target.checked)}
                 />{" "}
-                Remember the key on this device
+                Remember this provider’s key on this device
               </label>
               <p className="settings-note">
                 {remember
-                  ? "Remembered, the key is saved in this browser's local storage, not encrypted, until you forget it: anyone who uses this browser on this device can read it. Use this only on a device you trust."
-                  : "The key stays in this page's memory only: it is gone when you reload or close the page, and you paste it again next time."}{" "}
+                  ? "If you save with this checked, the key is stored unencrypted in this browser until you forget it. Scripts on this site and anyone with access to this browser profile can read it. Use this only on a device you trust."
+                  : "If you save with this unchecked, the key stays in this page only. Any key remembered for this provider is removed from browser storage."}{" "}
                 It passes through this server to your provider for each message,
                 never to the Company or the model context. Local environment
                 keys stay on the server.
@@ -329,40 +247,16 @@ export function ModelSettings({
               type="button"
               className="text-button"
               disabled={disabled}
-              onClick={() => {
-                try {
-                  localStorage.removeItem(storageKey);
-                } catch {
-                  setNotice(
-                    "Could not remove saved settings. Clear this site’s browser storage to forget the saved key.",
-                  );
-                  return;
-                }
-                keyInMemory = undefined;
-                setRemembered(false);
-                setRemember(false);
-                rememberDemo(false);
-                choose(free.available ? freeModel : initialModel);
-                setOpen(false);
-                setNotice(
-                  free.available
-                    ? "Saved settings removed. Back to the free model."
-                    : "Saved settings removed. Back to demo mode.",
-                );
-              }}
+              onClick={modelSettings.forgetAll}
             >
-              Forget saved settings
+              Forget all keys and saved model settings
             </button>
             {needsKey(config.provider) && (
               <button
                 type="button"
                 className="text-button"
                 disabled={disabled}
-                onClick={() => {
-                  rememberDemo(true);
-                  choose(initialModel);
-                  setOpen(false);
-                }}
+                onClick={modelSettings.tryDemo}
               >
                 No key? Try the protocol demo
               </button>
@@ -375,6 +269,6 @@ export function ModelSettings({
           {notice}
         </p>
       )}
-    </section>
+    </>
   );
 }
