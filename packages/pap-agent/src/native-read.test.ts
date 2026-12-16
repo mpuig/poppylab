@@ -217,6 +217,10 @@ beforeAll(async () => {
           dpop?.token === `access-${host}`
         ) {
           if (pathname === "/api/balance") {
+            if (contractChange === "lost")
+              throw new ProtocolError(401, "invalid_token");
+            if (contractChange === "need")
+              throw new ProtocolError(403, "insufficient_scope");
             reads.push(origin);
             return {
               balance: origin === a ? 742 : cedarBalance,
@@ -289,6 +293,7 @@ type Step = (
   company?: string,
   options?: {
     native?: boolean | NativeSelection;
+    aside?: ReturnType<NativeWorkspace["aside"]>;
     prepare?: NativePreparation;
     review?: { company: string; proposal: string; revision: string };
     extended?: boolean;
@@ -332,7 +337,8 @@ const banksRun = (
           {
             prepare,
             review,
-            native = !prepare,
+            aside,
+            native = !prepare && !aside,
             extended,
             dev = true,
             extra,
@@ -346,12 +352,15 @@ const banksRun = (
           io.discover.mockClear();
           io.transport.mockClear();
           const send =
-            native || prepare || review || extended ? nativeChatTurn : chatTurn;
+            native || aside || prepare || review || extended
+              ? nativeChatTurn
+              : chatTurn;
           const reply = await send(
             {
               conversation: held.id,
               requireConversation: true,
               ...(native ? { nativeRead: native } : {}),
+              ...(aside ? { nativeAside: aside } : {}),
               ...(prepare ? { nativePrepare: prepare } : {}),
               ...(review ? { nativeReview: review } : {}),
               ...(extended ? { nativeWindow: "extended" as const } : {}),
@@ -2466,6 +2475,144 @@ it.each(["send", "hypothetical", "mixed", "uninspected", "abstain", "stale"])(
     }, "dialogue");
   },
 );
+
+it.each([
+  "return",
+  "copy",
+  "message",
+  "expiry",
+  "revision",
+  "revoke",
+  "failure",
+  "abstain",
+  "contract",
+  "lost",
+  "need",
+])("isolates one service read beside an exact proposal: %s", async (kind) => {
+  await transferBank(async (step, id, posts) => {
+    const other = new NativeWorkspace("direct");
+    const url = `${a}/poppy/openapi.json`;
+    const contract = createHash("sha256")
+      .update(JSON.stringify([url, await io.transport(url)]))
+      .digest("base64url");
+    const { workspace } = await warmedCedar(step, id);
+    const pending = await pendingReview(step, workspace);
+    other.select({ id, run: pending }, a);
+    const original = pending.taskMemory!.tasks[0]!;
+    const message = "Antes de eso, ¿cuánto tengo en Aster?";
+    const ticket = other.aside(
+      kind === "revision" ? { ...reviewRef, revision: "old" } : reviewRef,
+      "read_balance",
+      message,
+      contract,
+    );
+    if (kind === "expiry") vi.setSystemTime((clock += 121000));
+    if (kind === "revoke") other.clear();
+    const reject = ["copy", "message", "expiry", "revision", "revoke"].includes(
+      kind,
+    );
+    if (kind === "contract") contractChange = "path";
+    if (kind === "lost" || kind === "need") contractChange = kind;
+    if (!reject)
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          expect(Object.keys(tools).sort()).toEqual([
+            "calculate",
+            "lookup_selected",
+          ]);
+          if (kind === "abstain") return "No lookup.";
+          const lookup = tools.lookup_selected!;
+          expect(
+            await lookup.execute({ recipient: "Mira", amount: 15 }),
+          ).toMatchObject({ sent: false });
+          expect(io.transport).not.toHaveBeenCalled();
+          const [first, second] = await Promise.all([
+            lookup.execute({}),
+            lookup.execute({}),
+          ]);
+          expect(second).toMatchObject({ sent: false });
+          if (kind === "contract")
+            expect(first).toMatchObject({ error: "lookup_failed" });
+          if (kind === "failure") throw Error("interrupted");
+          return "Consultado.";
+        },
+      );
+    const saved = await step(
+      kind === "message" ? "other" : message,
+      undefined,
+      {
+        aside: kind === "copy" ? { ...ticket } : ticket,
+        status:
+          kind === "lost"
+            ? 401
+            : reject || ["failure", "contract"].includes(kind)
+              ? 400
+              : 200,
+      },
+    );
+    expect(saved.asking).toEqual(pending.asking);
+    expect(saved.connections[0]!.resume).toBeUndefined();
+    if (kind === "lost")
+      expect(saved.connections[0]!.accountUnavailable).toBe(true);
+    expect(saved.connections[1]!.operations).toEqual(
+      pending.connections[1]!.operations,
+    );
+    expect(posts).toHaveLength(1);
+    expect(reads).toEqual(kind === "return" || kind === "failure" ? [a] : []);
+    if (reject || kind === "abstain")
+      expect(io.discover).not.toHaveBeenCalled();
+    for (const [url, init] of io.transport.mock.calls) {
+      expect(new URL(String(url)).origin).toBe(a);
+      expect(new URL(String(url)).search).toBe("");
+      expect((init as RequestInit)?.body).toBeUndefined();
+    }
+    if (kind !== "return") return;
+    expect(saved.taskMemory!.tasks[1]).toMatchObject({
+      id: original.id,
+      state: "suspended",
+    });
+    const detour = saved.taskMemory!.tasks[0]!;
+    expect(detour.id).not.toBe(original.id);
+    await step(message, undefined, { aside: ticket, status: 400 });
+    expect(io.discover).not.toHaveBeenCalled();
+    clock -= 31000;
+    const correction = "Entonces mejor que sean 30 €.";
+    io.model.mockImplementationOnce(
+      async (_p, messages, tools: Record<string, ApiTool>) => {
+        expect(JSON.stringify(messages)).toContain(message);
+        await tools.operation_terms!.execute({});
+        await tools.revise_terms!.execute({ ...termsArgs, amount: 30 });
+        return "Drafted.";
+      },
+    );
+    const back = await step(correction, undefined, {
+      prepare: workspace.draftRevision(reviewRef, correction),
+    });
+    expect(io.transport).not.toHaveBeenCalled();
+    expect(back.taskMemory!.tasks[0]).toMatchObject({
+      id: original.id,
+      state: "active",
+    });
+    expect(back.taskMemory!.tasks[1]).toMatchObject({
+      id: detour.id,
+      state: "suspended",
+    });
+    expect(workspace.disclosure?.replaces).toEqual(reviewRef);
+    expect(posts).toHaveLength(1);
+    const request = "Solicita las condiciones actualizadas.";
+    const updated = await step(request, undefined, {
+      prepare: workspace.disclose(workspace.disclosure!, request),
+    });
+    expect(posts).toEqual([termsArgs, { ...termsArgs, amount: 30 }]);
+    expect(updated.connections[1]!.operations!.local).toMatchObject({
+      state: "proposed",
+      revision: "r2",
+      requiresHumanApproval: true,
+    });
+    expect(updated.taskMemory!.tasks[0]!.id).toBe(original.id);
+    expect(io.approve).not.toHaveBeenCalled();
+  }, "dialogue");
+});
 
 it("an eager model can replace a hypothetical draft but cannot approve it", async () => {
   await transferBank(async (step, id, posts) => {

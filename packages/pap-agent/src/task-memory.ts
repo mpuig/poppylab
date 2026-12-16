@@ -42,7 +42,7 @@ const recording = new WeakMap<
 >();
 // Only correlate a workspace task while the same selection and revision
 // survive. This marker grants no access and is never stored on the run.
-type NativeRoute = { selection: object | undefined };
+type NativeRoute = { selection: object | undefined; returnToCard?: true };
 const workspaceTasks = new WeakMap<object, { id: string; revision: number }>();
 
 // The routed group is known even if a Company stops the turn before an answer.
@@ -308,14 +308,31 @@ export function recordTaskTurn(
   const route = routedGroup.get(run);
   if (route?.native && !sameGroup(route, companies)) return undefined;
   const native = route?.native;
-  const focused = active && sameGroup(active, companies) ? active : undefined;
+  // Only a separately admitted exact card can return to a suspended task.
+  // Never infer a return from text, a matching origin, or a prior wait.
+  const prior =
+    native?.returnToCard &&
+    native.selection &&
+    workspaceTasks.get(native.selection);
+  const returning =
+    prior &&
+    memory.tasks.find(
+      (t) =>
+        t.state === "suspended" &&
+        t.id === prior.id &&
+        t.revision === prior.revision &&
+        t.transition !== "resume" &&
+        sameGroup(t, companies),
+    );
+  const focused =
+    returning ?? (active && sameGroup(active, companies) ? active : undefined);
   const hints = native
     ? workspaceHints(native, focused)
     : ordinaryTaskHints(asked, focused, continuingTopic);
   const { topic, correction } = hints;
   const sameWait =
     current?.waiting && current.id === focused?.id && current.asked === key;
-  if (active && !sameWait && (correction || focused))
+  if (active && !sameWait && (correction || focused === active))
     invalidateTaskWaits(run, active);
   const continues = focused && (sameWait || hints.continues);
   const task = continues ? focused : makeTask({ companies, topic }, [], now);

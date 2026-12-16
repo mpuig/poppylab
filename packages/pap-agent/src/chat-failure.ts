@@ -42,6 +42,9 @@ export function askAfterLostAccess(
   const need = needOfError(at, error);
   if (need?.kind !== "again") return undefined;
   at.accountUnavailable = true;
+  // A failed side lookup must not replace the outstanding decision with OAuth.
+  if (scope.retry === "fresh_only" && run.asking && "approve" in run.asking)
+    return undefined;
   if (!consentFor(at, need)) return undefined;
   const lost = lostAccess(run, at, knew);
   const said = turn.typed === null ? undefined : (turn.typed ?? turn.asked);

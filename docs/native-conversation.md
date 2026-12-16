@@ -449,6 +449,16 @@ The shared recorder still enforces membership, account provenance, expiry, super
 
 `native-read.test.ts` exercises List, Direct and Recent across English, Japanese, Catalan and Arabic requests with scripted reads and a reload between turns. `task-state.test.ts` covers alternate revisions, explicit resume, cancel, expiry, account reset and login waits recorded on either side of the answer. The Native 6 and 8 comparison digests remain unchanged; those digests do not measure task identity, which is asserted separately. No live inference was used.
 
+## PCC-5: one side lookup beside a pending decision
+
+An internal local host can now retain one exact manual question while looking up a different service. Keep the original workspace. On a second Direct workspace the host explicitly selects the other account and calls `other.aside(ref, operation, message, inspectedContract)`. Submit that ticket as `nativeAside` alone. The digest pins the inspected OpenAPI URL and document; a warm workspace uses its own matching definition instead. No automatic service selection, public HTTP flag or language classifier is involved.
+
+The ticket lasts 120 seconds and is consumed before reading the request. Admission rechecks both the selected account and the original reviewable revision. The only tools are arithmetic and a single optional `lookup_selected`. Model arguments are rejected, not forwarded. Live discovery must still resolve the pinned read-only OpenAPI operation. An abstention causes no discovery. Missing access must not queue a replay or replace the decision with an OAuth question. The host should keep the existing card visible without asking again.
+
+An exact card review on the original workspace may resume its suspended task only when the in-memory selection still identifies the same task ID and revision. A fresh selection, evicted task or forgotten memory cannot establish that link. The other service's data can enter authorized model history; this is not provider isolation. Do not relax account provenance to recover withheld terms. A replacement remains local until the separate disclosure action.
+
+Offline checks use two synthetic banks, intercepted transport and scripted model choices. They cover one read, return to the original task, local correction and explicitly requested replacement terms, plus rejection, expiry, provider failure, changed contract and lost access. They do not measure language understanding. This pilot covers an **official pending proposal**, not arbitrary local drafts, multiple pending decisions or general cross-service routing.
+
 ## Local controls: forgetting and first disclosure
 
 `forgetConversationMemory(caller, id)` lets an authenticated local host clear model and task context under the conversation lease without invoking a reader, provider or Company. Success requires a saved generation read back from storage. Busy, unavailable and unconfirmed are not success. The visible transcript, proposals and instructions remain. Both this control and ordinary forgetting rotate the generation checked at Native admission. A host must also clear its workspace and dismiss previews; changing storage does not erase copies already held by a caller.

@@ -42,6 +42,7 @@ import { say } from "./lines";
 import { nativeTools } from "./native-tools";
 import {
   currentSelection,
+  type Aside,
   type NativeSelection,
   type Preparation,
 } from "./native-workspace";
@@ -61,6 +62,7 @@ async function capabilities(
   selection: NativeSelection | undefined,
   shown: CompanyEntry[],
   optionalDraft = false,
+  aside?: Aside,
 ) {
   const { scope, conversation: run } = turn;
   const results: ToolResult[] = [];
@@ -98,7 +100,18 @@ async function capabilities(
   };
   // The original one-turn control loads immediately. A workspace defers
   // every contact until a tool invocation, including on warm turns.
-  const workspace = selection ? nativeTools(turn, selection, load) : undefined;
+  const workspace = selection
+    ? nativeTools(
+        turn,
+        selection,
+        load,
+        aside && {
+          operation: aside.operation,
+          contract: aside.contract,
+          current: () => aside.current() && !!reviewCard(run, aside.review),
+        },
+      )
+    : undefined;
   const lookups =
     workspace?.lookups ?? recordedTools(readOnlyTools(await load()), results);
   const instructions = turnInstructions(
@@ -173,7 +186,10 @@ async function reviewTerms(
     draft.close();
     if ((await draft.submit(false)) !== "prepared")
       throw Error("No replacement returned");
-    beginRoutedTask(run, turn.asked, [ref.company], { selection });
+    beginRoutedTask(run, turn.asked, [ref.company], {
+      selection,
+      returnToCard: true,
+    });
     return recordAnswer(turn, connection, say(languageOf(run), "termsReady"), {
       prepared: true,
     });
@@ -246,7 +262,10 @@ async function reviewTerms(
       } else replaced = await draft?.submit(calculated);
     },
   });
-  beginRoutedTask(run, turn.asked, [ref.company], { selection });
+  beginRoutedTask(run, turn.asked, [ref.company], {
+    selection,
+    returnToCard: true,
+  });
   if (replaced === "prepared")
     return recordAnswer(turn, connection, say(languageOf(run), "termsReady"), {
       prepared: true,
@@ -352,6 +371,7 @@ export async function nativeTurn(
     }
     draft.close();
     const prepared = await draft.submit(false);
+    beginRoutedTask(run, turn.asked, [selection.company], { selection });
     return recordAnswer(
       turn,
       at,
@@ -359,12 +379,14 @@ export async function nativeTurn(
       prepared === "prepared" ? { prepared: true } : {},
     );
   }
+  const aside = plan.kind === "aside" ? plan.aside : undefined;
   const { instructions, tools, results, workspace } = await capabilities(
     turn,
     at,
     selection,
     shown,
     !!preparation,
+    aside,
   );
   let outcome: DraftOutcome | undefined;
   const text = await answerConversation(turn, {
@@ -392,6 +414,15 @@ export async function nativeTurn(
           }
         : workspace?.finish,
     async onSuccess() {
+      if (
+        aside &&
+        (!aside.current() ||
+          !reviewCard(run, aside.review) ||
+          !turn.id ||
+          !selection ||
+          !currentSelection(selection, { id: turn.id, run }))
+      )
+        throw Error("Side lookup expired");
       outcome = await draft?.submit(other.any);
     },
   });
@@ -407,6 +438,7 @@ export async function nativeTurn(
     results,
     shown,
     suggestion: workspace?.suggestion(),
+    preserve: !!aside,
   });
 }
 
@@ -419,12 +451,14 @@ function recordAnswer(
     shown = [],
     suggestion,
     prepared,
+    preserve,
     review,
   }: {
     results?: ToolResult[];
     shown?: CompanyEntry[];
     suggestion?: string | undefined;
     prepared?: true;
+    preserve?: boolean;
     review?: ReturnType<typeof reviewCard>;
   },
 ) {
@@ -448,12 +482,14 @@ function recordAnswer(
   boundHistory(run);
   if (!at) return ownAnswer(turn, text);
   const need = !review && takeNeed(at);
-  const question = review
-    ? askApproval(run, [], [review], turn.catalog)
-    : ((prepared ? askAboutBrought(turn, scope.before!) : undefined) ??
-      // Never persist a Native request as an ordinary OAuth continuation.
-      // Selection and disclosure tickets require fresh admission after login.
-      (need && askNeed(run, at, need, turn.catalog, undefined)));
+  const question = preserve
+    ? undefined
+    : review
+      ? askApproval(run, [], [review], turn.catalog)
+      : ((prepared ? askAboutBrought(turn, scope.before!) : undefined) ??
+        // Never persist a Native request as an ordinary OAuth continuation.
+        // Selection and disclosure tickets require fresh admission after login.
+        (need && askNeed(run, at, need, turn.catalog, undefined)));
   const from = companyRef(run, originOf(at));
   const lost = lostAccess(run, at, scope.knewLost);
   return json(

@@ -5,6 +5,9 @@ import { supportsNativeRead } from "./chat-model-policy";
 import {
   currentSelection,
   takePreparation,
+  takeAside,
+  type Aside,
+  type AsideTicket,
   type NativeSelection,
   type NativePreparation,
   type Preparation,
@@ -18,6 +21,7 @@ export type NativePlan = Readonly<
     window: "extended" | undefined;
   } & (
     | { kind: "local" }
+    | { kind: "aside"; target: NativeSelection; aside: Aside }
     | { kind: "read"; target: string | NativeSelection }
     | { kind: "review"; target: NativeSelection; review: ProposalRef }
     | { kind: "prepare"; target: NativeSelection; preparation: Preparation }
@@ -34,6 +38,7 @@ export type NativeInput = ChatInput & {
   nativeRead?: true | NativeSelection;
   nativeReview?: ProposalRef;
   nativePrepare?: NativePreparation;
+  nativeAside?: AsideTicket;
   nativeWindow?: "extended";
 };
 
@@ -42,6 +47,7 @@ export type NativeInput = ChatInput & {
 export function captureNative(input: NativeInput) {
   const {
     nativePrepare: ticket,
+    nativeAside: lookup,
     nativeRead: read,
     nativeWindow: window,
   } = input;
@@ -50,6 +56,7 @@ export function captureNative(input: NativeInput) {
       ? undefined
       : Object.freeze({ ...input.nativeReview });
   if (
+    lookup === undefined &&
     ticket === undefined &&
     read === undefined &&
     window === undefined &&
@@ -57,8 +64,12 @@ export function captureNative(input: NativeInput) {
   )
     return;
   const preparation = ticket && takePreparation(ticket);
-  const selection = ticket?.selection ?? (read === true ? undefined : read);
-  const review = preparation?.revision?.ref ?? explicit;
+  const aside = lookup && takeAside(lookup);
+  const selection =
+    lookup?.selection ??
+    ticket?.selection ??
+    (read === true ? undefined : read);
+  const review = aside?.review ?? preparation?.revision?.ref ?? explicit;
   return (request: ChatRequest, held: Held | undefined): NativePlan | null => {
     const { body } = request;
     if (
@@ -68,9 +79,23 @@ export function captureNative(input: NativeInput) {
         (!currentSelection(selection, held) ||
           (body.company !== undefined &&
             body.company !== selection.company))) ||
-      (review && (!selection || review.company !== selection.company))
+      (!aside && review && (!selection || review.company !== selection.company))
     )
       return null;
+    if (lookup !== undefined) {
+      if (
+        !aside ||
+        !selection ||
+        ticket !== undefined ||
+        read !== undefined ||
+        explicit ||
+        aside.review.company === selection.company ||
+        aside.message !== request.written ||
+        !aside.current()
+      )
+        return null;
+      return Object.freeze({ kind: "aside", target: selection, aside, window });
+    }
     if (ticket !== undefined) {
       if (
         !preparation ||

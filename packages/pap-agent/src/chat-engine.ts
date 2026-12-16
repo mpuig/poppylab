@@ -187,6 +187,7 @@ export async function chatTurn(
     "nativeRead" in input ||
     "nativeReview" in input ||
     "nativeWindow" in input ||
+    "nativeAside" in input ||
     "nativePrepare" in input
   )
     return json(

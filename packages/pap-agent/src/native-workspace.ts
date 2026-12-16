@@ -88,6 +88,22 @@ export type Disclosure = Readonly<{
   payload: string;
   replaces?: Readonly<ProposalRef>;
 }>;
+export type AsideTicket = Readonly<{ selection: NativeSelection }>;
+export type Aside = {
+  review: ProposalRef;
+  message: string;
+  operation: string;
+  contract: string;
+  current: () => boolean;
+};
+const asides = new WeakMap<AsideTicket, Aside>();
+const lastAside = new WeakMap<NativeSelection, AsideTicket>();
+export function takeAside(ticket: AsideTicket) {
+  const aside = asides.get(ticket);
+  asides.delete(ticket);
+  return aside;
+}
+
 const previews = new WeakMap<
   NativeSelection,
   { card: Disclosure; request: Preparation }
@@ -155,6 +171,7 @@ export function publishDisclosure(
 
 function revoke(selection: NativeSelection) {
   previews.delete(selection);
+  lastAside.delete(selection);
   revisions.delete(selection);
   latest.delete(selection);
   bindings.delete(selection);
@@ -267,6 +284,44 @@ export class NativeWorkspace {
       ...(revision ? { revision } : { optionalSchema: optionalSchema! }),
       current,
       authorizedPayload: card.payload,
+    });
+    return ticket;
+  }
+
+  /** Host-selected, single argument-free Direct lookup beside a manual card. */
+  aside(
+    ref: ProposalRef,
+    operation: string,
+    message: string,
+    inspectedContract?: string,
+  ): AsideTicket {
+    const selection = this.selection;
+    const hint = selection && hints.get(selection);
+    const reads = hint?.reads;
+    const contract = reads
+      ? reads.find((r) => r.name === operation)?.contract
+      : inspectedContract;
+    if (
+      !selection ||
+      selection.company === ref.company ||
+      hint?.mode !== "direct" ||
+      !contract ||
+      !operation ||
+      !message.trim()
+    )
+      throw Error("Select and inspect another service first");
+    const ticket = Object.freeze({ selection });
+    const expires = Date.now() + 120000;
+    lastAside.set(selection, ticket);
+    asides.set(ticket, {
+      review: Object.freeze({ ...ref }),
+      message,
+      operation,
+      contract,
+      current: () =>
+        lastAside.get(selection) === ticket &&
+        Date.now() < expires &&
+        hints.get(selection)?.reads === reads,
     });
     return ticket;
   }

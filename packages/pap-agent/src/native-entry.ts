@@ -13,7 +13,10 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
       const plan = admit?.(request, held);
       if (!plan) return null;
       return {
-        preserveQuestion: plan.kind === "review" || plan.kind === "revise",
+        preserveQuestion:
+          plan.kind === "review" ||
+          plan.kind === "revise" ||
+          plan.kind === "aside",
         execute: (turn) =>
           nativeTurn(turn, plan, (payload) => {
             if (
