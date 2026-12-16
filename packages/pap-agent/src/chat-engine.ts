@@ -191,8 +191,9 @@ export async function chatTurn(
   input: ChatInput,
   caller: Caller,
 ): Promise<ChatTurn> {
-  // Fail closed for old JS callers rather than silently widening a restricted turn.
+  // Fail closed rather than silently widening an internal Native turn.
   if (
+    "nativeDiscovery" in input ||
     "nativeTaskNavigation" in input ||
     "nativeRead" in input ||
     "nativeReview" in input ||

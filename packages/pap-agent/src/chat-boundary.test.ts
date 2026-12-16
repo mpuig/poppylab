@@ -2,20 +2,29 @@ import { expect, it, vi } from "vitest";
 import { ChatCapacity } from "./chat-capacity";
 import { chatTurn } from "./chat";
 
-it("does not silently upgrade legacy restricted requests to ordinary chat", async () => {
-  const read = vi.fn();
-  const input = { read, nativeRead: true };
-  const result = await chatTurn(input, {
-    authentic: true,
-    localDev: true,
-    ip: "local",
-    origin: "https://local.example",
-    signIns: { bind: vi.fn(), holds: () => false, release: vi.fn() },
-    user: () => "fixture",
-  });
-  expect(result.status).toBe(400);
-  expect(read).not.toHaveBeenCalled();
-});
+it.each([
+  { nativeRead: true },
+  { nativeDiscovery: true },
+  { nativeDiscovery: false },
+  { nativeDiscovery: undefined },
+])(
+  "rejects internal chatTurn controls before reading the body: %o",
+  async (control) => {
+    const read = vi.fn();
+    const input = { read, ...control };
+    const result = await chatTurn(input, {
+      authentic: true,
+      localDev: true,
+      ip: "local",
+      origin: "https://local.example",
+      signIns: { bind: vi.fn(), holds: () => false, release: vi.fn() },
+      user: () => "fixture",
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ code: "unsupported_native_turn" });
+    expect(read).not.toHaveBeenCalled();
+  },
+);
 
 it.each([false, true])(
   "bounds concurrent turns and starts independently (public: %s)",

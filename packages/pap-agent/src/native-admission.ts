@@ -25,6 +25,7 @@ export type NativePlan = Readonly<
     window: "extended" | undefined;
   } & (
     | { kind: "local"; navigation?: "optional" | "restricted" }
+    | { kind: "discovery"; window: undefined }
     | { kind: "aside"; target: NativeSelection; aside: Aside }
     | { kind: "read"; target: string | NativeSelection }
     | { kind: "review"; target: NativeSelection; review: ProposalRef }
@@ -39,6 +40,7 @@ export type NativePlan = Readonly<
 >;
 
 export type NativeInput = ChatInput & {
+  nativeDiscovery?: true;
   /** Legacy restricted control: bounded option excerpts, never ordinary dialogue. */
   nativeTaskNavigation?: true;
   nativeRead?: true | NativeSelection;
@@ -51,12 +53,6 @@ export type NativeInput = ChatInput & {
 /** Snapshot internal inputs before reading the body. Native never falls through
  * to Current, including when a legacy control is present but invalid. */
 export function captureNative(input: NativeInput) {
-  const {
-    nativePrepare: ticket,
-    nativeAside: lookup,
-    nativeRead: read,
-    nativeWindow: window,
-  } = input;
   const restricted = [
     "nativeRead",
     "nativeReview",
@@ -64,6 +60,36 @@ export function captureNative(input: NativeInput) {
     "nativeAside",
     "nativeWindow",
   ].some((key) => key in input);
+  if ("nativeDiscovery" in input) {
+    const discovery =
+      !restricted &&
+      !("nativeTaskNavigation" in input) &&
+      input.nativeDiscovery === true;
+    return (
+      request: ChatRequest,
+      held: Held | undefined,
+    ): NativePlan | null => {
+      if (!discovery || !held) return null;
+      const { run, lockId } = held;
+      return !("company" in request.body) &&
+        request.written.trim() &&
+        run.busy &&
+        lockId &&
+        run.lockId === lockId &&
+        Number.isFinite(run.busyUntil) &&
+        (run.busyUntil ?? 0) > Date.now() &&
+        run.connections.length > 0 &&
+        supportsTaskNavigation(request, run)
+        ? Object.freeze({ kind: "discovery", window: undefined })
+        : null;
+    };
+  }
+  const {
+    nativePrepare: ticket,
+    nativeAside: lookup,
+    nativeRead: read,
+    nativeWindow: window,
+  } = input;
   if ("nativeTaskNavigation" in input) {
     const navigation = input.nativeTaskNavigation === true && !restricted;
     return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
