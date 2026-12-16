@@ -4,7 +4,7 @@ import {
   RealtimeWebRtcController,
   type ProposalNotice,
 } from "../lib/realtime-voice.ts";
-import { checkJev } from "../lib/jev.ts";
+import { checkJevTurnEnd } from "../lib/jev.ts";
 import { VoiceLabCapture } from "../lib/voice-lab.ts";
 import { proposalKey } from "../lib/voice-approval.ts";
 import type {
@@ -91,24 +91,8 @@ export function useVoiceRealtime({
         getVoice: () => settingsRef.current.realtimeVoice || "marin",
         jevTurnEnd: settingsRef.current.jevTurnEnd,
         jevParallel: settingsRef.current.jevParallel,
-        checkTurnEnd: async (text, signal) => {
-          const result = await checkJev(
-            "turn-end",
-            settingsRef.current.jevApiKey,
-            {
-              text,
-              language: languageRef.current,
-            },
-            signal,
-          );
-          return result?.enabled === true &&
-            typeof result.complete === "number" &&
-            Number.isFinite(result.complete) &&
-            result.complete >= 0 &&
-            result.complete <= 1
-            ? result.complete
-            : undefined;
-        },
+        checkTurnEnd: (text, signal) =>
+          checkJevTurnEnd(settingsRef.current.jevApiKey, text, signal),
         getProposalKey: () => proposalKey(getConversation()),
         onLevel: (rms) => {
           if (voiceCurrent()) setMicLevel(rms);

@@ -286,6 +286,11 @@ describe("voice-demo server", () => {
           name: "list_offered_services",
           parameters: expect.objectContaining({
             properties: {
+              page: expect.objectContaining({
+                type: "integer",
+                minimum: 1,
+                maximum: 3,
+              }),
               language: expect.objectContaining({
                 enum: ["en", "es", "ca", "fr"],
               }),
@@ -319,25 +324,31 @@ describe("voice-demo server", () => {
     },
   );
 
-  it("uses COMPLETE and BYOK for the Jev turn-end endpoint", async () => {
-    const app = createApp({
-      typeSafeApiKey: "server",
-      fetchImpl: async (_url, init) => {
-        const body = JSON.parse(String(init?.body));
-        expect(body.questions.complete.instructions).toBe(COMPLETE);
-        expect(new Headers(init?.headers).get("authorization")).toBe(
-          "Bearer byo",
-        );
-        return Response.json({ answers: { complete: { noul: 0.9 } } });
-      },
-    });
-    const response = await app.request("/api/jev/turn-end", {
-      method: "POST",
-      headers: { "x-typesafe-api-key": "byo" },
-      body: JSON.stringify({ text: "Where are my groceries?" }),
-    });
-    expect(await response.json()).toEqual({ enabled: true, complete: 0.9 });
-  });
+  it.each([undefined, "en"])(
+    "uses COMPLETE and BYOK without forwarding an unverified language (%s)",
+    async (language) => {
+      const app = createApp({
+        typeSafeApiKey: "server",
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body));
+          expect(body.questions.complete.instructions).toBe(COMPLETE);
+          expect(body.state).toEqual({
+            transcript: "Quand arrive ma commande ?",
+          });
+          expect(new Headers(init?.headers).get("authorization")).toBe(
+            "Bearer byo",
+          );
+          return Response.json({ answers: { complete: { noul: 0.9 } } });
+        },
+      });
+      const response = await app.request("/api/jev/turn-end", {
+        method: "POST",
+        headers: { "x-typesafe-api-key": "byo" },
+        body: JSON.stringify({ text: "Quand arrive ma commande ?", language }),
+      });
+      expect(await response.json()).toEqual({ enabled: true, complete: 0.9 });
+    },
+  );
 
   it("sends the transcript tail for turn-end detection without splitting a surrogate pair", async () => {
     const tail = "I actually need to add one more thing, which is";

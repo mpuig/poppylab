@@ -3,6 +3,7 @@ import {
   RealtimeWebRtcController,
   type RealtimeCallbacks,
 } from "./realtime-voice.ts";
+import { checkJevTurnEnd } from "./jev.ts";
 import { VoiceLabCapture } from "./voice-lab.ts";
 
 function controllerHarness(
@@ -705,6 +706,53 @@ describe("Parallel Jev tool boundary", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.onToolCall).toHaveBeenCalledOnce();
     expect(h.creates()).toBe(1);
+  });
+  it("checks switched-language speech without the starting preference and still blocks an incomplete turn", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () =>
+        Response.json({ enabled: true, complete: 0.9 }),
+      )
+      .mockImplementationOnce(async () =>
+        Response.json({ enabled: true, complete: 0.2 }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const h = harness(
+      (text, signal) => checkJevTurnEnd("", text, signal),
+      false,
+      undefined,
+      true,
+    );
+    h.speech("english");
+    h.created("first", true);
+    h.transcript("english", "Tell me about my delivery.");
+    await vi.advanceTimersByTimeAsync(0);
+    h.event("response.done", {
+      response: { id: "first", status: "completed", output: [] },
+    });
+
+    h.speech("french");
+    h.created("second", true);
+    h.transcript("french", "Pour ma prochaine livraison, je voudrais…");
+    h.tool("second");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(
+      fetch.mock.calls.map(([url, init]) => [
+        url,
+        JSON.parse(String(init?.body)),
+      ]),
+    ).toEqual([
+      ["/api/jev/turn-end", { text: "Tell me about my delivery." }],
+      [
+        "/api/jev/turn-end",
+        { text: "Pour ma prochaine livraison, je voudrais…" },
+      ],
+    ]);
+    expect(h.onToolCall).not.toHaveBeenCalled();
+    expect(h.onError).toHaveBeenCalledOnce();
+    expect(h.creates()).toBe(0);
   });
   it.each(["incomplete", "timeout", "error", "interrupted", "missing"])(
     "does not run tools on %s",

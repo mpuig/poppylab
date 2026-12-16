@@ -1,8 +1,11 @@
 import type { OfferedCompany } from "../../shared/types.ts";
 import type { ConversationLanguage } from "../../shared/conversation-language.ts";
 import type { PoppyExternalClient } from "./poppy-client.ts";
-
-const MAX_SERVICES = 20;
+import {
+  MAX_OFFERED_SERVICES,
+  MAX_OFFERED_SERVICES_PAGE,
+  OFFERED_SERVICES_PAGE_SIZE,
+} from "../../shared/offered-services.ts";
 
 function publicText(value: string, max: number): string {
   // Bound before normalization; never treat the retained prose as instructions.
@@ -13,7 +16,7 @@ function publicText(value: string, max: number): string {
 }
 
 function catalogPreview(companies: OfferedCompany[]) {
-  return companies.slice(0, MAX_SERVICES).flatMap(({ name, url, area }) => {
+  return companies.flatMap(({ name, url, area }) => {
     const parsed = url.length <= 300 ? URL.parse(url) : null;
     if (
       !parsed ||
@@ -38,19 +41,44 @@ function catalogPreview(companies: OfferedCompany[]) {
 export async function readOfferedServices(
   client: Pick<PoppyExternalClient, "listCompanies">,
   language: ConversationLanguage,
+  requestedPage: unknown,
   signal: AbortSignal,
   current: () => boolean,
   catalogRef: { current: OfferedCompany[] },
 ) {
+  const page = requestedPage === undefined ? 1 : requestedPage;
+  if (
+    typeof page !== "number" ||
+    !Number.isInteger(page) ||
+    page < 1 ||
+    page > MAX_OFFERED_SERVICES_PAGE
+  ) {
+    return {
+      ok: false as const,
+      error: `Page must be an integer from 1 to ${MAX_OFFERED_SERVICES_PAGE}.`,
+    };
+  }
+
   try {
     const catalog = await client.listCompanies(language, signal);
     if (!current() || signal.aborted) return undefined;
-    const services = catalogPreview(catalog);
+    const start = (page - 1) * OFFERED_SERVICES_PAGE_SIZE;
+    const end = Math.min(
+      start + OFFERED_SERVICES_PAGE_SIZE,
+      MAX_OFFERED_SERVICES,
+    );
+    const entries = catalog.slice(start, end);
+    const services = catalogPreview(entries);
     catalogRef.current = catalog;
     return {
       ok: true as const,
       services,
-      incomplete: services.length < catalog.length,
+      page,
+      nextPage:
+        end < Math.min(catalog.length, MAX_OFFERED_SERVICES) ? page + 1 : null,
+      incomplete:
+        services.length < entries.length ||
+        catalog.length > MAX_OFFERED_SERVICES,
     };
   } catch {
     if (!current() || signal.aborted) return undefined;

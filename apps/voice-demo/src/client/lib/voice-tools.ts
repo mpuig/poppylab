@@ -127,6 +127,7 @@ export function createVoiceToolHandler(
         const result = await readOfferedServices(
           client,
           conversationLanguage(args.language, ports.languageRef.current),
+          args.page,
           context.signal,
           current,
           ports.companiesCatalogRef,

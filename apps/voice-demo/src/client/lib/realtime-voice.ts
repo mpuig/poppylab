@@ -59,12 +59,9 @@ function rememberMeasurement<T>(pending: Map<string, T>, id: string, value: T) {
 }
 const TURN_END_BUDGET_MS = 1500;
 const TRANSCRIPT_MAX_AGE_MS = 12_000;
-const TURN_END_FAILURE: Record<ConversationLanguage, string> = {
-  en: "I couldn't confirm you were finished. No tool was run. Please repeat your request.",
-  es: "No se pudo confirmar el fin del turno. No se ejecutó ninguna acción. Repite la petición.",
-  ca: "No s'ha pogut confirmar el final del torn. No s'ha executat cap acció. Repeteix la petició.",
-  fr: "Je n’ai pas pu confirmer la fin de votre tour. Aucune action n’a été exécutée. Répétez votre demande.",
-};
+// This is UI copy, not a claim about the unreported turn language.
+const TURN_END_FAILURE =
+  "I couldn't confirm you were finished. No tool was run. Please repeat your request.";
 
 export type RealtimeToolHandler = (
   name: string,
@@ -994,16 +991,14 @@ export class RealtimeWebRtcController {
                 if (!context.current()) return;
                 if (!complete || !transcriptFresh()) {
                   if (turn.lab) turn.lab.toolsBlocked = true;
-                  const reason =
-                    TURN_END_FAILURE[this.callbacks.getConversationLanguage()];
                   for (const call of calls) {
                     if (call.call_id)
                       this.sendToolOutput(call.call_id, {
                         ok: false,
-                        error: reason,
+                        error: TURN_END_FAILURE,
                       });
                   }
-                  this.callbacks.onError(reason);
+                  this.callbacks.onError(TURN_END_FAILURE);
                   return;
                 }
               }
