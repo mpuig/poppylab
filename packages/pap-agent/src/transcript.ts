@@ -377,14 +377,22 @@ export function endTurn(run: Run, tag: symbol, now = Date.now()) {
   return shownEntries(run, added, now);
 }
 
+function transcriptTurn({
+  continuingTopic,
+  resumedTask,
+  taskId,
+  nativeReadEvidence,
+  ...entry
+}: Turn): TranscriptEntry {
+  void continuingTopic;
+  void taskId;
+  void resumedTask;
+  void nativeReadEvidence;
+  return entry;
+}
+
 const transcriptOf = (run: Pick<Run, "transcript" | "history">) =>
-  run.transcript ??
-  run.history.map(({ continuingTopic, resumedTask, taskId, ...entry }) => {
-    void continuingTopic;
-    void taskId;
-    void resumedTask;
-    return entry;
-  });
+  run.transcript ?? run.history.map(transcriptTurn);
 
 /**
  * Adds entries to the transcript the page shows, and not to the model's.
@@ -922,8 +930,12 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
  */
 export function record(run: Run, connection: Connection, ...turns: Turn[]) {
   const accounts = accountsIn(run, connection);
-  show(run, connection, accounts, ...turns);
-  appendHistory(run, connection, accounts, ...turns);
+  const recorded = turns.map(({ nativeReadEvidence, ...turn }) => {
+    void nativeReadEvidence;
+    return turn;
+  });
+  show(run, connection, accounts, ...recorded);
+  appendHistory(run, connection, accounts, ...recorded);
 }
 
 /**

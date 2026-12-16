@@ -6,6 +6,7 @@ import type { Removing } from "./company-commands";
 import type { ConversationState } from "./conversations";
 import type { KeptLine } from "./inspector-log";
 import type { Language } from "./language";
+import type { NativeReadEvidence } from "./native-evidence";
 import type { OfferedTool } from "./routing";
 import type { TaskMemory } from "./task-memory";
 import type { RoutingTask } from "./task-routing-context";
@@ -323,6 +324,8 @@ export type Turn = {
   taskId?: string;
   /** Routing-only snapshot written on a successful local resume reply. */
   resumedTask?: RoutingTask;
+  /** Internal Native read observations, never written to the transcript or model. */
+  nativeReadEvidence?: NativeReadEvidence;
   accounts?: string[];
   /**
    * How an approval ended, in the Company's words (`recordOutcome`): the
