@@ -20,13 +20,9 @@ export function modelToolResult(result: unknown): string {
     text.includes('"status":"outcome_unknown"')
   ) {
     const { status } = JSON.parse(text) as { status?: unknown };
-    if (status === "approval_required")
+    if (status === "approval_required" || status === "outcome_unknown")
       return JSON.stringify(
-        `${OMITTED} Returned status: approval_required. Nothing was done; the exact terms are waiting for approval in chat.`,
-      );
-    if (status === "outcome_unknown")
-      return JSON.stringify(
-        `${OMITTED} Returned status: outcome_unknown. The previous approval's outcome is unknown; nothing new was proposed.`,
+        `${OMITTED} Returned status: ${status}. No other details are available.`,
       );
   }
   return JSON.stringify(`${OMITTED} Its contents are not available.`);

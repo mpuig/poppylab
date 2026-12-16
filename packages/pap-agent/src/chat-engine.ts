@@ -1,6 +1,5 @@
 import { appendTrace } from "./protocol-event";
 import { beginRoutedTask, dropWaitingRequest } from "./task-memory";
-import type { ApiTool } from "@poppy-lab/pap-client";
 import { askModel } from "./observed-model";
 import { observe, hasAnswerText } from "./observe";
 import { consentFor, forgetNeed, needOfError } from "./account-needs";

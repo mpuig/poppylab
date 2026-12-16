@@ -26,7 +26,11 @@ This is a narrow defense, not general fact checking. It cannot validate a servic
 
 ## Current connections and authority
 
-Ordinary local chat and Voice expose the same `list_connected_companies` projection of the active conversation: company name, origin and status. Catalog entries and old replies are not evidence of sign-in. The existing ordinary reader can identify a status-only turn before speculative discovery. An eligible unscoped single-company turn therefore waits for the reader before starting discovery. This is a latency tradeoff, not a guarantee that the model will classify every request correctly. Explicit targets and restricted Native capabilities retain their own paths.
+Ordinary local chat and Voice expose the same `list_connected_companies` projection of the active conversation: company name, origin and status. Catalog entries and old replies are not evidence of sign-in. The existing ordinary reader can identify a status-only turn before discovery. Ordinary Company tool setup now follows routing, local decisions and commands, including when there is just one Company. Explicit targets skip routing, not the reading. This avoids unused discovery but can increase latency for turns that need a Company. It does not guarantee correct classification. Native capability limits are unchanged.
+
+A correction prefix alone cannot carry over a task ID or topic. Structured follow-on evidence can still establish continuity. Correction detection still protects login invalidation; other legacy routing heuristics remain.
+
+The adapter sends at most 16,000 UTF-8 bytes of serialized JSON per tool result. An oversized result becomes an omission notice, preserving only a reported top-level `approval_required` or `outcome_unknown` status when present. The notice does not prove a card exists or a side effect occurred. This bound does not limit the entire provider request, token usage or local serialization cost.
 
 Voice marks generated Company messages `noDecisions: true`. The receiving agent must support that restriction; deploy the agent API before relying on a new Voice client. Ordinary text cannot settle an uncertain operation. Use the revision-bound settlement control after checking the outcome. A narrower grant invalidates affected history and continuations; when detected during a model step it cancels further work and suppresses stale replies and retries. Already delivered output cannot be retracted.
 

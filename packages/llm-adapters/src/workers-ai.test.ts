@@ -192,22 +192,13 @@ describe("Workers AI through its binding", () => {
     expect(content).toBe(JSON.stringify(result) ?? "null");
   });
 
-  it.each([
-    [
-      "approval_required",
-      "Nothing was done; the exact terms are waiting for approval in chat.",
-    ],
-    [
-      "outcome_unknown",
-      "The previous approval's outcome is unknown; nothing new was proposed.",
-    ],
-  ])(
-    "preserves %s without sending oversized terms",
-    async (status, meaning) => {
+  it.each(["approval_required", "outcome_unknown"])(
+    "preserves %s without sending oversized terms or inferring side effects",
+    async (status) => {
       const result = { status, terms: { detail: "界".repeat(6_000) } };
       const { content, execute, binding } = await toolRoundTrip(result);
       expect(JSON.parse(content as string)).toBe(
-        `Tool result omitted: it exceeded the size limit. Returned status: ${status}. ${meaning}`,
+        `Tool result omitted: it exceeded the size limit. Returned status: ${status}. No other details are available.`,
       );
       expect(execute).toHaveBeenCalledOnce();
       expect(binding.run).toHaveBeenCalledTimes(2);
