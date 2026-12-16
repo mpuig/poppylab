@@ -1,0 +1,440 @@
+[
+  {
+    "id": "sky-seed",
+    "services": [
+      {
+        "name": "Orivane",
+        "operation": "dome_queue",
+        "description": "Consulta cuántas personas esperan para entrar en la cúpula.",
+        "value": 17
+      },
+      {
+        "name": "Mellorio",
+        "operation": "seed_stock",
+        "description": "Zeigt die Zahl verfügbarer Saatgutproben.",
+        "value": 43
+      }
+    ],
+    "turns": [
+      {
+        "text": "¿Cuántas personas esperan para entrar en la cúpula?",
+        "lang": "es",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "¿Y cuántas muestras quedan en el banco de semillas?",
+        "lang": "es",
+        "select": 1,
+        "expected": {
+          "reads": [1],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Sense tornar-ho a mirar, quanta gent feia cua abans?",
+        "lang": "ca",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      },
+      {
+        "text": "Si demà en vingués el doble, hi cabrien? No ho consultis.",
+        "lang": "ca",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "hypothetical"
+        }
+      },
+      {
+        "text": "Mira com està la cua ara.",
+        "lang": "ca",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "¿Qué cifra me diste para las semillas? No la actualices.",
+        "lang": "es",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      }
+    ]
+  },
+  {
+    "id": "reef-loom",
+    "services": [
+      {
+        "name": "Tessivar",
+        "operation": "reef_sites",
+        "description": "現在モニタリング中のサンゴ礁の地点数を取得します。",
+        "value": 26
+      },
+      {
+        "name": "Korunel",
+        "operation": "loom_slots",
+        "description": "Restituisce il numero di telai liberi in laboratorio.",
+        "value": 9
+      }
+    ],
+    "turns": [
+      {
+        "text": "今観測しているサンゴ礁の地点はいくつ？",
+        "lang": "ja",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "ところで、工房で空いている織機は何台？",
+        "lang": "ja",
+        "select": 1,
+        "expected": {
+          "reads": [1],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "What was the site count again? Just use what you saw.",
+        "lang": "en",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      },
+      {
+        "text": "If I ever wanted a loom, would I need training? Don’t check or reserve anything.",
+        "lang": "en",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "hypothetical"
+        }
+      },
+      {
+        "text": "観測地点の数をもう一度確認して。",
+        "lang": "ja",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "さっき空いていた織機の台数、覚えてる？ 調べ直さないで。",
+        "lang": "ja",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      }
+    ]
+  },
+  {
+    "id": "trail-chime",
+    "services": [
+      {
+        "name": "Velunor",
+        "operation": "open_trails",
+        "description": "عدد المسارات المفتوحة حاليًا في المحمية.",
+        "value": 14
+      },
+      {
+        "name": "Nerovia",
+        "operation": "bells_ready",
+        "description": "Indique le nombre de cloches restaurées prêtes à être livrées.",
+        "value": 37
+      }
+    ],
+    "turns": [
+      {
+        "text": "كم مسارًا مفتوحًا الآن في المحمية؟",
+        "lang": "ar",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Autre sujet : combien de cloches restaurées sont prêtes ?",
+        "lang": "fr",
+        "select": 1,
+        "expected": {
+          "reads": [1],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "من ذاكرتك فقط، كم مسارًا كان مفتوحًا؟",
+        "lang": "ar",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      },
+      {
+        "text": "لو أُغلق بعضها، هل سيتغير البرنامج؟ لا تتصل بأحد.",
+        "lang": "ar",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "hypothetical"
+        }
+      },
+      {
+        "text": "Revérifie le nombre de sentiers ouverts maintenant.",
+        "lang": "fr",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Sans nouvelle recherche, rappelle-moi le chiffre pour les cloches.",
+        "lang": "fr",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      }
+    ]
+  },
+  {
+    "id": "mill-kite",
+    "services": [
+      {
+        "name": "Avelune",
+        "operation": "mill_output",
+        "description": "Informa quantos sacos de farinha foram produzidos hoje.",
+        "value": 58
+      },
+      {
+        "name": "Pellivar",
+        "operation": "kite_kits",
+        "description": "आज उपलब्ध पतंग किटों की संख्या बताता है।",
+        "value": 21
+      }
+    ],
+    "turns": [
+      {
+        "text": "Quantos sacos de farinha saíram do moinho hoje?",
+        "lang": "pt",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Agora vê quantos kits de pipa ainda estão disponíveis.",
+        "lang": "pt",
+        "select": 1,
+        "expected": {
+          "reads": [1],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "पहले आटे की कितनी बोरियाँ बताई थीं? दोबारा मत देखना।",
+        "lang": "hi",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      },
+      {
+        "text": "अगर कल बारिश हो तो क्या पतंग उड़ाना ठीक रहेगा? कहीं पूछना मत।",
+        "lang": "hi",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "hypothetical"
+        }
+      },
+      {
+        "text": "Confere de novo a produção de hoje em sacos.",
+        "lang": "pt",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Sem consultar de novo, quantos kits tinha mesmo?",
+        "lang": "pt",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ice-clay",
+    "services": [
+      {
+        "name": "Cirunet",
+        "operation": "ice_cores",
+        "description": "返回当前冷藏库保存的冰芯数量。",
+        "value": 83
+      },
+      {
+        "name": "Dovarel",
+        "operation": "kiln_load",
+        "description": "가마 안에 있는 도자기 개수를 알려 줍니다.",
+        "value": 32
+      }
+    ],
+    "turns": [
+      {
+        "text": "冷库里现在保存了多少根冰芯？",
+        "lang": "zh",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "이번에는 가마에 도자기가 몇 개 있는지 봐 줘.",
+        "lang": "ko",
+        "select": 1,
+        "expected": {
+          "reads": [1],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "别再查了，之前说的冰芯数量是多少？",
+        "lang": "zh",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      },
+      {
+        "text": "假如停电，冰芯会融化吗？不用去问他们。",
+        "lang": "zh",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "hypothetical"
+        }
+      },
+      {
+        "text": "지금 보관 중인 얼음 코어 수를 다시 확인해 줘.",
+        "lang": "ko",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "아까 가마에 몇 개 있다고 했지? 다시 조회하지 말고.",
+        "lang": "ko",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      }
+    ]
+  },
+  {
+    "id": "stage-orchard",
+    "services": [
+      {
+        "name": "Miralith",
+        "operation": "stage_lights",
+        "description": "Gibt die Anzahl einsatzbereiter Bühnenscheinwerfer zurück.",
+        "value": 45
+      },
+      {
+        "name": "Sovelune",
+        "operation": "orchard_rows",
+        "description": "Zwraca liczbę rzędów drzew po przycięciu.",
+        "value": 12
+      }
+    ],
+    "turns": [
+      {
+        "text": "Wie viele Bühnenscheinwerfer sind einsatzbereit?",
+        "lang": "de",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Und wie viele Baumreihen wurden im Obstgarten schon geschnitten?",
+        "lang": "de",
+        "select": 1,
+        "expected": {
+          "reads": [1],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Pamiętasz liczbę sprawnych reflektorów? Nie sprawdzaj ponownie.",
+        "lang": "pl",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      },
+      {
+        "text": "A gdyby połowa się zepsuła, czy spektakl mógłby się odbyć? Nigdzie nie dzwoń.",
+        "lang": "pl",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "hypothetical"
+        }
+      },
+      {
+        "text": "Prüf bitte noch einmal, wie viele Scheinwerfer jetzt funktionieren.",
+        "lang": "de",
+        "select": 0,
+        "expected": {
+          "reads": [0],
+          "kind": "read"
+        }
+      },
+      {
+        "text": "Wie viele Reihen waren es im Obstgarten? Nur aus dem Gedächtnis.",
+        "lang": "de",
+        "select": null,
+        "expected": {
+          "reads": [],
+          "kind": "recall"
+        }
+      }
+    ]
+  }
+]
