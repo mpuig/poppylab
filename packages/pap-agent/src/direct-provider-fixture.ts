@@ -115,13 +115,13 @@ let fixtureTime = Date.UTC(2031, 0, 1);
 
 /** Vitest-only, sequential rehearsal. The callback is the only model I/O seam;
  * Run in a dedicated test file (global fetch and the host clock are stubbed).
- * Supply synthetic responses. It gets the unmodified adapter request with a
+ * Supply synthetic responses. It gets the output-capped adapter request with a
  * placeholder bearer and separate, one-based turn labels, never a real key.
  * Rows are emitted in order, including one terminal aborted row before rejection.
  * Native unselected cannot expose/select both declarations, so it emits only
  * unsupported rows. Current uses both public declarations as routing metadata.
- * The harness does not score, price, or rewrite adapter limits (answer calls
- * request 1800 tokens, above B's proposed ceiling). Not a live runner.
+ * Clamp the production output limit to 512 before measurement. Scoring and
+ * durable spending reservations are separate. Not a live runner.
  */
 export async function runDirectProvider(
   fetchBoundary: DirectProviderFetch,
@@ -198,9 +198,29 @@ export async function runDirectProvider(
         )
           return deny("raw fetch");
         try {
+          if (typeof init.body !== "string")
+            return stop("Unexpected provider payload");
+          const payload = JSON.parse(init.body);
+          if (
+            payload.model !== model ||
+            payload.store !== false ||
+            !Number.isSafeInteger(payload.max_output_tokens) ||
+            payload.max_output_tokens < 1 ||
+            payload.stream ||
+            payload.previous_response_id ||
+            payload.conversation ||
+            payload.tools?.some(
+              (tool: { type: string }) => tool.type !== "function",
+            )
+          )
+            return stop("Unexpected provider configuration");
+          payload.max_output_tokens = Math.min(512, payload.max_output_tokens);
+          const encoded = JSON.stringify(payload);
+          if (Buffer.byteLength(encoded) > 48000)
+            return stop("Oversize request");
           const response = await fetchBoundary(
             input,
-            init,
+            { ...init, body: encoded },
             Object.freeze({ arm, stratum, id, turn }),
           );
           if (!response.ok)
@@ -261,6 +281,13 @@ export async function runDirectProvider(
         ) {
           options?.beforeSend?.();
           row.reads.push(index);
+          // Oracle is consulted only after the actual dispatch decision. Never
+          // return unexpected private data to the adapter, even in rehearsal.
+          const allowed = dialogues.find((d) => d.id === row.id)!.turns[
+            row.turn - 1
+          ]!.select;
+          if (row.reads.length !== 1 || index !== allowed)
+            return stop("Unexpected private read");
           return { value: service.value };
         }
         return deny("unexpected PAP credentials");

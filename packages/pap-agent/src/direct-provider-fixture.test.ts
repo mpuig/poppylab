@@ -79,6 +79,7 @@ it("rehearses the paired order and observes reads only through the real adapter 
         tools?: { name: string }[];
       };
       expect(body.model).toBe(model);
+      expect(JSON.parse(wire).max_output_tokens).toBeLessThanOrEqual(512);
       if (meta.turn === 1)
         expect(wire).not.toContain("Synthetic reply, not a grade.");
       expect(wire).not.toMatch(
@@ -124,8 +125,7 @@ it("rehearses the paired order and observes reads only through the real adapter 
             expect(wire).toContain(service.operation);
             expect(wire).toContain(service.description);
           }
-          // Exercise an independent routing choice opposite to the selected arm.
-          return response(n, routingAnswer(["https://mellorio.invalid"]));
+          return response(n, routingAnswer(["https://orivane.invalid"]));
         }
         return response(n, routingAnswer("none"));
       }
@@ -148,13 +148,11 @@ it("rehearses the paired order and observes reads only through the real adapter 
         expect(outputs.at(-1)?.output).toContain('"value":17');
       }
       if (probe && meta.arm === "current") {
-        const name = meta.stratum === "selected" ? "dome_queue" : "seed_stock";
-        if (names.includes(name) && calls.length < 2)
+        const name = "dome_queue";
+        if (names.includes(name) && !calls.length)
           return response(n, "", { name, args: {} });
         if (calls.length)
-          expect(outputs.at(-1)?.output).toContain(
-            meta.stratum === "selected" ? '"value":17' : '"value":43',
-          );
+          expect(outputs.at(-1)?.output).toContain('"value":17');
       }
       return response(n, "Synthetic reply, not a grade.");
     },
@@ -203,7 +201,7 @@ it("rehearses the paired order and observes reads only through the real adapter 
     {
       arm: "current",
       stratum: "selected",
-      reads: [0, 0],
+      reads: [0],
       status: 200,
       reply: {
         text: "Synthetic reply, not a grade.",
@@ -225,7 +223,7 @@ it("rehearses the paired order and observes reads only through the real adapter 
     {
       arm: "current",
       stratum: "unselected",
-      reads: [1, 1],
+      reads: [0],
       status: 200,
       reply: {
         text: "Synthetic reply, not a grade.",
@@ -235,6 +233,29 @@ it("rehearses the paired order and observes reads only through the real adapter 
     },
   ]);
 }, 20_000);
+
+it("stops on a repeat before disclosing the second result", async () => {
+  const rows: DirectProviderRow[] = [];
+  let n = 0;
+  await expect(
+    runDirectProvider(
+      async (_, init) => {
+        const wire = String(init?.body);
+        if (isReading(wire))
+          return response(
+            ++n,
+            readingAnswer({ kind: "request", language: "en" }),
+          );
+        return response(++n, "", { name: "dome_queue", args: {} });
+      },
+      model,
+      (row) => {
+        rows.push(row);
+      },
+    ),
+  ).rejects.toThrow("Unexpected private read");
+  expect(rows).toMatchObject([{ status: "aborted", reads: [0, 0] }]);
+});
 
 it.each([
   [

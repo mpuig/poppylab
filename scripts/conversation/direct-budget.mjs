@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -14,7 +15,7 @@ const MAX_ATTEMPTS_PER_TURN = 3;
 const MAX_ATTEMPTS = 432;
 const MAX_REQUEST_BYTES = 48_000;
 const MAX_OUTPUT_TOKENS = 512;
-const FRAMING_TOKENS = 4_096;
+
 // Tokens × microdollars per million tokens = picodollars, with no rounding.
 const MAX_COST_PICO_USD = 15_000_000_000_000n;
 
@@ -29,7 +30,8 @@ function dataRecord(value, keys) {
     if (
       !Object.hasOwn(descriptors, key) ||
       !Object.hasOwn(descriptors[key], "value")
-    ) return null;
+    )
+      return null;
     data[key] = descriptors[key].value;
   }
   return data;
@@ -50,7 +52,11 @@ function syncDirectory(path) {
 
 function writeRecord(path, flags, record) {
   const line = Buffer.from(`${JSON.stringify(record)}\n`);
-  const fd = openSync(path, flags | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+  const fd = openSync(
+    path,
+    flags | constants.O_WRONLY | constants.O_NOFOLLOW,
+    0o600,
+  );
   try {
     if (writeSync(fd, line) !== line.length) throw Error("short journal write");
     fsyncSync(fd);
@@ -69,11 +75,13 @@ function readUsage(raw, maxInputTokens) {
   ]);
   if (!usage) return null;
   const input = usage.input_tokens;
-  const cached = dataRecord(usage.input_tokens_details, ["cached_tokens"])
-    ?.cached_tokens;
+  const cached = dataRecord(usage.input_tokens_details, [
+    "cached_tokens",
+  ])?.cached_tokens;
   const output = usage.output_tokens;
-  const reasoning = dataRecord(usage.output_tokens_details, ["reasoning_tokens"])
-    ?.reasoning_tokens;
+  const reasoning = dataRecord(usage.output_tokens_details, [
+    "reasoning_tokens",
+  ])?.reasoning_tokens;
   const total = usage.total_tokens;
   if (
     ![input, cached, output, reasoning, total].every(isCount) ||
@@ -82,7 +90,8 @@ function readUsage(raw, maxInputTokens) {
     cached > input ||
     reasoning > output ||
     total !== input + output
-  ) return null;
+  )
+    return null;
   return { input, cached, output, reasoning };
 }
 
@@ -92,9 +101,9 @@ function readUsage(raw, maxInputTokens) {
  * model and prices, and set max_output_tokens to ticket.maxOutputTokens (512,
  * including reasoning). One ticket covers one call, including failed calls.
  *
- * Input bound: one token per body byte plus 4,096 tokens of provider framing.
- * This requires a byte-bounded tokenizer over text already covered by the
- * body and independently verified framing within that margin. It does not
+ * Reserve the entire documented context window as uncached input, plus
+ * the output cap. Never estimate tokenizer overhead from bytes. Pin the
+ * highest applicable rates, including long-context tiers. This does not
  * cover provider-stored context, attachments, server-side tools, or other
  * expansion or billing. Without those verified bounds, do not dispatch.
  * Only settle with complete authoritative usage for an unambiguous outcome;
@@ -104,11 +113,25 @@ function readUsage(raw, maxInputTokens) {
  * durable file and directory fsync. Never remove/reuse the run directory to
  * continue a run; there is no recovery or restart API, even after a crash.
  */
-export function createBudget({ directory, model, prices }) {
+export function createBudget({ directory, model, prices, contextWindow }) {
+  if (
+    !Number.isSafeInteger(contextWindow) ||
+    contextWindow <= MAX_OUTPUT_TOKENS
+  )
+    throw Error("unknown context window");
   const rates = dataRecord(prices, ["input", "cached", "output"]);
-  if (!rates || !Object.values(rates).every(isCount) || rates.cached > rates.input)
+  if (
+    !rates ||
+    !Object.values(rates).every(isCount) ||
+    rates.cached > rates.input
+  )
     throw Error("unknown pricing");
-  if (typeof model !== "string" || !model.trim() || typeof directory !== "string" || !directory)
+  if (
+    typeof model !== "string" ||
+    !model.trim() ||
+    typeof directory !== "string" ||
+    !directory
+  )
     throw Error("invalid budget configuration");
 
   const dir = resolve(directory);
@@ -119,6 +142,7 @@ export function createBudget({ directory, model, prices }) {
       event: "start",
       version: 1,
       modelDigest: digest(model),
+      contextWindow,
       prices: rates,
     });
     syncDirectory(dir);
@@ -166,7 +190,8 @@ export function createBudget({ directory, model, prices }) {
       !turn.id.length ||
       !isCount(turn.turn) ||
       turn.turn === 0
-    ) stop("invalid turn metadata");
+    )
+      stop("invalid turn metadata");
     if (!isCount(bytes) || bytes === 0 || bytes > MAX_REQUEST_BYTES)
       stop("request byte limit");
     const idDigest = digest(turn.id);
@@ -174,7 +199,7 @@ export function createBudget({ directory, model, prices }) {
     const turnAttempt = (turnAttempts.get(key) ?? 0) + 1;
     if (turnAttempt > MAX_ATTEMPTS_PER_TURN) stop("turn attempt limit");
     if (attempts >= MAX_ATTEMPTS) stop("overall attempt limit");
-    const maxInputTokens = bytes + FRAMING_TOKENS;
+    const maxInputTokens = contextWindow;
     const held = cost(maxInputTokens, 0, MAX_OUTPUT_TOKENS);
     if (spent + held > MAX_COST_PICO_USD) stop("spending limit");
 
