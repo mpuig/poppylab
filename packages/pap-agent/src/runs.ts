@@ -751,6 +751,83 @@ export async function checkpointApproval(
   }
 }
 
+/** Internal storage fence only; it cannot order a network send against revocation. */
+export async function checkpointNativeRead(
+  visitor: string,
+  held: Held,
+): Promise<boolean> {
+  try {
+    const b = backend();
+    const { id, version, lockId, run } = held;
+    const key = `run:${id}`;
+    const current = await b.get(visitor, key);
+    if (
+      !current ||
+      current.version !== version ||
+      readRunTransfer(current.value)
+    )
+      return false;
+    // Don't call readRun: its migrations would change the checkpoint payload.
+    const stored = current.value as Run | undefined;
+    if (
+      !stored ||
+      !Array.isArray(stored.connections) ||
+      stored.protocol !== "1.0" ||
+      stored.archived ||
+      stored.busy !== true ||
+      !visitor ||
+      !lockId ||
+      stored.lockId !== lockId ||
+      stored.visitor !== visitor ||
+      stored.storageEpoch !== undefined
+    )
+      return false;
+    const demo = await b.get(visitor, DEMO_KEY);
+    const epoch = (demo?.value as { epoch?: string } | undefined)?.epoch;
+    const leaseUntil = stored.busyUntil;
+    if (
+      leaseUntil === undefined ||
+      !Number.isFinite(leaseUntil) ||
+      !Number.isFinite(stored.expires) ||
+      !Number.isFinite(run.expires)
+    )
+      return false;
+    const before = Math.min(leaseUntil, stored.expires, run.expires);
+    if (
+      (demo && (typeof epoch !== "string" || !epoch)) ||
+      stored.epoch !== epoch ||
+      run.epoch !== epoch ||
+      run.visitor !== visitor ||
+      run.storageEpoch !== undefined ||
+      run.archived ||
+      run.busy !== true ||
+      run.lockId !== lockId ||
+      run.busyUntil !== leaseUntil ||
+      Date.now() >= before ||
+      held.version !== version ||
+      held.id !== id ||
+      held.lockId !== lockId ||
+      held.run !== run
+    )
+      return false;
+    // Versions can repeat after remove/recreate. This relies on the shipped
+    // one-way transfers (a run never returns to its source key) and reset
+    // replacing, not deleting, the demo row. Moved rows aren't eligible.
+    if (
+      !(await b.put(visitor, key, stored, version, undefined, {
+        key: DEMO_KEY,
+        version: demo?.version ?? null,
+        before,
+      }))
+    )
+      return false;
+    held.version = version + 1;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Saves a run before reporting success; operation reconciliation alone isn't a save. */
 export async function saveRun(visitor: string, held: Held) {
   if (!(await releaseRun(visitor, held))) throw new RunNotSaved("conflict");
