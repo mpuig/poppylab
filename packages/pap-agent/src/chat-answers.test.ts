@@ -43,7 +43,7 @@ import { answering, readingAnswer } from "./reading-fixture";
 import { answerLabel, type Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
-import { forgetEarlier } from "./session-memory";
+import { forgetEarlier, MEMORY_LIMITS } from "./session-memory";
 import { rememberedTasks } from "./task-memory";
 import { beginTurn, noteKind, recordAsked, recordTurn } from "./transcript";
 import type { Caller } from "./web";
@@ -1769,6 +1769,23 @@ describe("the request that waits for a sign-in", () => {
     expect(signInQuestion(run, c, "read", []).choices).toHaveLength(1);
   });
 
+  it("finds the request after the current answer is recorded in model history", () => {
+    const run = conversation();
+    const c = connected(bank, "Harborline Bank");
+    run.connections = [c];
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, "Check my balance", "Shall I ask you to sign in?");
+    beginTurn(run);
+    noteKind(run, "answer");
+    recordTurn(run, c, "yes", "One moment.");
+
+    expect(
+      keepRequest(run, c, "yes", { access: "read" }, false, "answer"),
+    ).toBe("Check my balance");
+    expect(c.resume?.asked).toBe("Check my balance");
+  });
+
   it.each(["answer", "command"] as const)("does not recover a forgotten request for a consent %s", (kind) => {
     const run = conversation();
     const c = connected(bank, "Harborline Bank");
@@ -1783,6 +1800,92 @@ describe("the request that waits for a sign-in", () => {
     expect(question?.text).not.toContain("319");
     expect(c.resume).toBeUndefined();
     expect(run.transcript).toContainEqual(expect.objectContaining({ content: "Synthetic forgotten marker 319" }));
+  });
+
+  it("does not mistake identical words recorded this turn for a forgotten request", () => {
+    const run = conversation();
+    const c = connected(bank, "Harborline Bank");
+    run.connections = [c];
+    const words = "Synthetic repeated request";
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, words, "Earlier answer");
+    beginTurn(run);
+    forgetEarlier(run);
+    noteKind(run, "answer");
+    recordTurn(run, c, words, "Later answer");
+
+    const question = askNeed(
+      run,
+      c,
+      { kind: "signin" },
+      [],
+      words,
+      undefined,
+      undefined,
+      "answer",
+    );
+    expect(question?.text).not.toContain(words);
+    expect(c.resume).toBeUndefined();
+  });
+
+  it.each([
+    "outside model window",
+    "compacted",
+    "direct",
+    "earlier sign-in",
+    "account unavailable",
+  ] as const)("does not quote a preceding line that is %s", (state) => {
+    const run = conversation();
+    const c = connected(
+      bank,
+      "Harborline Bank",
+      state === "account unavailable" ? "poppy:read" : "",
+    );
+    run.connections = [c];
+    const words = "Synthetic unavailable request";
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, words, "Earlier answer");
+    const [entry] = run.transcript!;
+    const [previous] = run.history;
+    switch (state) {
+      case "outside model window":
+        run.history.push({
+          role: "user",
+          content: "x".repeat(MEMORY_LIMITS.trigger * 4),
+          direct: true,
+        });
+        break;
+      case "compacted":
+        run.history = [];
+        run.summary = {
+          text: words,
+          through: 1,
+          at: Date.now(),
+          companies: [bank],
+          accounts: [],
+          held: {},
+        };
+        break;
+      case "direct":
+        entry!.direct = previous!.direct = true;
+        break;
+      case "earlier sign-in":
+        entry!.earlier = true;
+        break;
+      case "account unavailable":
+        c.accountUnavailable = true;
+        break;
+    }
+    beginTurn(run);
+    noteKind(run, "answer");
+    recordTurn(run, c, "yes", "Later answer");
+
+    expect(
+      keepRequest(run, c, "yes", { access: "read" }, false, "answer"),
+    ).toBeUndefined();
+    expect(c.resume).toBeUndefined();
   });
 
   it("finds the request in a conversation stored before its lines said what they were read as", () => {

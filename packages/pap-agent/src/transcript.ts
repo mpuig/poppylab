@@ -14,6 +14,7 @@ import {
   cameFrom,
   companyName,
   companyRef,
+  connectionAt,
   forPage,
   from,
   holdsAccount,
@@ -22,7 +23,12 @@ import {
   signedOutAt,
   type FromCompany,
 } from "./connections";
-import { accountsIn, appendHistory, turnAccounts } from "./history-provenance";
+import {
+  accountsIn,
+  accountsOfTurn,
+  appendHistory,
+  turnAccounts,
+} from "./history-provenance";
 import { dropLines, keepSignedOutLines } from "./inspector-log";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
@@ -299,7 +305,10 @@ export function bounded(entries: TranscriptEntry[]): TranscriptEntry[] {
 
 const TURN_TAG = Symbol("turnTag");
 type TaggedTranscriptEntry = TranscriptEntry & { [TURN_TAG]?: symbol };
-const activeTurns = new WeakMap<Run, symbol>();
+const activeTurns = new WeakMap<
+  Run,
+  { tag: symbol; previousUser: Turn | undefined }
+>();
 /** What the User's message of the turn running in a conversation is. */
 const turnKinds = new WeakMap<Run, ReadKind>();
 
@@ -312,20 +321,34 @@ export function noteKind(run: Run, kind: ReadKind) {
   turnKinds.set(run, kind);
 }
 
-/** The preceding request, only if its words are still in model context. The
- * transcript classifies the line but cannot supply forgotten request text. */
+const lastUserTurn = (history: readonly Turn[]) =>
+  history
+    .filter((turn) => turn.role === "user" && !turn.direct && !turn.summary)
+    .at(-1);
+
+/** The preceding request, only if its original turn is still in model context.
+ * The transcript classifies the line but cannot supply forgotten request text. */
 export function earlierRequest(run: Run) {
-  const retained = modelTurns(run).findLast(
-    (turn) => turn.role === "user" && !turn.direct && !turn.summary,
-  );
-  if (!retained || !run.transcript) return retained?.content;
-  const tag = activeTurns.get(run);
-  const last = run.transcript.findLast(
-    (entry) =>
-      entry.role === "user" &&
-      !entry.direct &&
-      (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
-  );
+  const active = activeTurns.get(run);
+  const retained = active ? active.previousUser : lastUserTurn(run.history);
+  if (!retained || !modelTurns(run).includes(retained)) return undefined;
+  if (
+    accountsOfTurn(run, retained).some((origin) => {
+      const c = connectionAt(run, origin);
+      return !c?.accountToken || c.accountUnavailable;
+    })
+  )
+    return undefined;
+  if (!run.transcript) return retained.content;
+  const tag = active?.tag;
+  const last = run.transcript
+    .filter(
+      (entry) =>
+        entry.role === "user" &&
+        !entry.direct &&
+        (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
+    )
+    .at(-1);
   return last &&
     !last.earlier &&
     (last.kind ?? "request") === "request" &&
@@ -345,7 +368,8 @@ export function beginTurn(run: Run): symbol {
   clearTaskRecording(run);
   rememberedTasks(run);
   const tag = Symbol("turn");
-  activeTurns.set(run, tag);
+  // Consent can be asked after recording this turn's own answer in history.
+  activeTurns.set(run, { tag, previousUser: lastUserTurn(run.history) });
   return tag;
 }
 
@@ -362,7 +386,7 @@ function withoutTurnTag(entry: TranscriptEntry): TranscriptEntry {
  * shaped exactly as `shownTranscript` shapes them.
  */
 export function endTurn(run: Run, tag: symbol, now = Date.now()) {
-  if (activeTurns.get(run) === tag) {
+  if (activeTurns.get(run)?.tag === tag) {
     clearTaskRecording(run);
     rememberedTasks(run, now);
     activeTurns.delete(run);
@@ -409,7 +433,7 @@ function show(
   ...entries: TranscriptEntry[]
 ) {
   const signedOut = accounts.length ? {} : { signedOut: true as const };
-  const tag = activeTurns.get(run);
+  const tag = activeTurns.get(run)?.tag;
   const kind = turnKinds.get(run);
   run.transcript = bounded([
     // A question is answered, or passed by, once anything follows it.
