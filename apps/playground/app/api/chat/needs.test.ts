@@ -235,9 +235,15 @@ const operation = {
   revision: "r1",
   summary: "Add a bag of oranges to the basket",
   terms: {
-    item: "Cara cara oranges, 1 bag",
-    total_cents: 450,
+    kind: "basket",
+    product_id: "oranges",
+    product_name: "Cara cara oranges",
+    from_quantity: 0,
+    quantity: 1,
+    unit: "bag",
+    unit_price_cents: 450,
     currency: "USD",
+    basket_version: 1,
   },
   expires_at: new Date(Date.now() + 600000).toISOString(),
 };

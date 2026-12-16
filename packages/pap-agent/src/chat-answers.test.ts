@@ -40,7 +40,7 @@ import {
   type Reading,
 } from "./message-reading";
 import { answering, readingAnswer } from "./reading-fixture";
-import type { Answer } from "./company-commands";
+import { answerLabel, type Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
 import { rememberedTasks } from "./task-memory";
@@ -310,7 +310,7 @@ describe("a typed answer to Iris's question about a proposal", () => {
     },
   );
 
-  it("omits duplicate quick replies even for familiar proposals at one Company", () => {
+  it("offers distinct approval and decline choices for different transfers at one Company", () => {
     const first = transfer();
     const second = { ...transfer(), operation_id: "op_second" };
     second.terms!.amount_cents = 80000;
@@ -322,8 +322,58 @@ describe("a typed answer to Iris's question about a proposal", () => {
     expect(question.text).toContain(
       "Which one should I approve: the $500.00 transfer at Archives or the $800.00 transfer at Archives?",
     );
-    expect(question.choices).toEqual([]);
+    expect(question.choices).toEqual([
+      {
+        label: "Approve the $500.00 transfer at Archives",
+        answer: { approve: ref(bank, first) },
+      },
+      {
+        label: "Decline the $500.00 transfer at Archives",
+        answer: { decline: ref(bank, first) },
+      },
+      {
+        label: "Approve the $800.00 transfer at Archives",
+        answer: { approve: ref(bank, second) },
+      },
+      {
+        label: "Decline the $800.00 transfer at Archives",
+        answer: { decline: ref(bank, second) },
+      },
+    ]);
+    for (const button of question.choices)
+      expect(answerLabel(run, button.answer, [])).toBe(button.label);
   });
+
+  it.each([
+    ["same Company", bank, "Archives", "Archives"],
+    ["normalized names", food, "Archives Bank", "Ａrchives  Bank"],
+    [
+      "clipped names",
+      food,
+      `${"A".repeat(200)} Bank`,
+      `${"A".repeat(200)} Savings`,
+    ],
+  ])(
+    "uses exact cards for equal transfers with %s",
+    (_, other, firstName, secondName) => {
+      const first = transfer();
+      const second = { ...transfer(), operation_id: "op_second" };
+      const run = conversation(
+        [bank, firstName, first],
+        [other, secondName, second],
+      );
+      const question = asked(run);
+      expect(question.proposals).toEqual([
+        ref(bank, first),
+        ref(other, second),
+      ]);
+      expect(question.choices).toEqual([]);
+      for (const copy of [question.text, question.spoken]) {
+        expect(copy).toContain("decide on each proposal card, not in chat");
+        expect(copy).not.toContain("Which one should I approve");
+      }
+    },
+  );
 
   it("approves the revision the question named, through the account route's handler", async () => {
     const op = order();

@@ -332,9 +332,10 @@ function buttonName(run: Pick<Run, "connections" | "former">, origin: string) {
  * request.
  */
 export function answerLabel(
-  run: Pick<Run, "connections" | "former" | "language">,
+  run: Pick<Run, "connections" | "former" | "language" | "asking">,
   answer: Answer,
   catalog: readonly Nameable[],
+  distinguish?: boolean,
 ) {
   if ("message" in answer) return answer.message;
   if ("company" in answer) return buttonName(run, answer.company);
@@ -346,7 +347,27 @@ export function answerLabel(
   if ("approve" in answer || "decline" in answer) {
     const ref = "approve" in answer ? answer.approve : answer.decline;
     const verb = "approve" in answer ? "approveButton" : "declineButton";
-    const op = connectionAt(run, ref.company)?.operations?.[ref.proposal];
+    const connection = connectionAt(run, ref.company);
+    const op = connection?.operations?.[ref.proposal];
+    const asked = run.asking;
+    const multiple =
+      distinguish ??
+      (asked &&
+        "approve" in asked &&
+        asked.which &&
+        asked.approve.some(
+          (item) =>
+            item.company === ref.company &&
+            item.proposal === ref.proposal &&
+            item.revision === ref.revision,
+        ));
+    if (multiple && connection && op?.revision === ref.revision) {
+      const label = say(language, verb, {
+        what: proposalName(op, companyName(connection), language, true),
+      });
+      // Compare and show the same label before and after transcript clipping.
+      return label.length > 200 ? `${label.slice(0, 199)}…` : label;
+    }
     const name = buttonName(run, ref.company);
     // With several Companies, which one's; with one, as its card says it.
     if (run.connections.length > 1 || !op)
@@ -424,7 +445,11 @@ export const choice = (
   run: Pick<Run, "connections" | "former" | "language">,
   answer: Answer,
   catalog: readonly Nameable[],
-): Choice => ({ label: answerLabel(run, answer, catalog), answer });
+  distinguish = false,
+): Choice => ({
+  label: answerLabel(run, answer, catalog, distinguish),
+  answer,
+});
 
 /** The button under a question about connecting one Company and going on. */
 export function connectOfferChoice(

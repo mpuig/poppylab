@@ -184,10 +184,14 @@ describe("what the reading is sent", () => {
         op("op_1", "proposed", {
           terms: {
             order_id: "ord_1",
+            order_version: 1,
+            from_slot: "thursday-12",
+            to_slot: "saturday-12",
             before_total_cents: 7300,
             new_total_cents: 8800,
             currency: "USD",
-            note: HOSTILE.item,
+            from_items: [{ name: HOSTILE.item, quantity: 1 }],
+            to_items: [{ name: HOSTILE.item, quantity: 2 }],
           },
         }),
       ]),
