@@ -14,6 +14,7 @@ import {
 } from "@poppy-lab/pap-client";
 import { chatTurn } from "./chat";
 import { nativeChatTurn } from "./native-entry";
+import { forgetConversationMemory } from "./local-memory";
 import { accountAction } from "./account";
 import { setStandingInstruction } from "./standing-instruction-store";
 import { answering } from "./reading-fixture";
@@ -2953,6 +2954,42 @@ it("does not confer account access by selecting a Company", async () => {
       run.connections[1]!.scopes = "fixture:unrelated";
     },
   );
+});
+
+it("forgets locally without a reader, model or service and retires old selections and tickets", async () => {
+  await withPreparation(async (step, id, workspace, posts) => {
+    const native = workspace.selection!;
+    const ticket = workspace.prepare("propose_transfer", termsMessage);
+    const previous = (await loadRun(visitor, id))!.run;
+    expect(previous.history.length).toBeGreaterThan(0);
+    const calls = [io.model, io.ask, io.transport, io.discover].map(
+      (mock) => mock.mock.calls.length,
+    );
+    expect(
+      await forgetConversationMemory({ ...caller, localDev: false }, id),
+    ).toBe("unavailable");
+    expect(
+      await forgetConversationMemory({ ...caller, authentic: false }, id),
+    ).toBe("unavailable");
+    const lock = await acquireRun(visitor, id);
+    if (!lock || lock === "busy") throw Error("Expected lease");
+    expect(await forgetConversationMemory(caller, id)).toBe("busy");
+    expect(await releaseRun(visitor, lock)).toBe(true);
+    expect(await forgetConversationMemory(caller, id)).toBe("forgotten");
+    const saved = (await loadRun(visitor, id))!.run;
+    expect(saved.history).toEqual([]);
+    expect(saved.summary).toBeUndefined();
+    expect(saved.taskMemory?.tasks).toEqual([]);
+    expect(saved.transcript).toEqual(previous.transcript);
+    expect(
+      [io.model, io.ask, io.transport, io.discover].map(
+        (mock) => mock.mock.calls.length,
+      ),
+    ).toEqual(calls);
+    await step(termsMessage, c, { prepare: ticket, status: 400 });
+    await step("Check Cedar", c, { native, status: 400 });
+    expect(posts).toHaveLength(0);
+  });
 });
 
 it("keeps a wider Native dialogue under the same lease and forgets it on the user's ordinary command", async () => {

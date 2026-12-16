@@ -183,6 +183,7 @@ export function forgetSummaryWith(
  * and standing instructions stay: those are the User's, not its memory.
  */
 export function forgetEarlier(run: Run) {
+  run.memoryGeneration = crypto.randomUUID();
   run.taskMemory = { tasks: [] };
   clearTaskRecording(run);
   delete run.summary;

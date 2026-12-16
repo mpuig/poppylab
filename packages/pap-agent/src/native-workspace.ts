@@ -29,6 +29,7 @@ function binding({ id, run }: Conversation, company: string) {
     id,
     run.visitor,
     run.epoch,
+    run.memoryGeneration,
     c.incarnation,
     c.companyAccount,
     c.consentVersion,

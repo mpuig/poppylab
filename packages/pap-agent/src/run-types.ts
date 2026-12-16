@@ -419,6 +419,8 @@ export type Run = {
    * tokens, with the earlier ones in `summary` (`session-memory.ts`).
    */
   history: Turn[];
+  /** Rotated on explicit forgetting; invalidates local pre-forget capabilities. */
+  memoryGeneration?: string;
   taskMemory?: TaskMemory;
   /** What the model remembers of the turns before `history`. */
   summary?: SessionSummary;
