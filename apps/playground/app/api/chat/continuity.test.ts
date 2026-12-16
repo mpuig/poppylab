@@ -88,6 +88,7 @@ import {
 import {
   configureBackend,
   memoryBackend,
+  readConversation,
   seedRun,
 } from "@poppy-lab/pap-agent/runs";
 import type { Operation, Run } from "@poppy-lab/pap-agent/runtime";
@@ -577,6 +578,8 @@ describe("a change that waits for the User", () => {
       await proposedAfterWords(c);
       about("change_1");
       const calls = model.mock.calls.length;
+      discover.mockClear();
+      transport.mockClear();
       const { answer } = await toldAsDone(c.later);
       // The agent's list said what waits did nothing yet.
       expect(readingSent(lastReading()!).outcomes).toEqual([
@@ -588,6 +591,8 @@ describe("a change that waits for the User", () => {
         },
       ]);
       expect(model.mock.calls.length).toBe(calls);
+      expect(discover).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
       expect(answer.mode).toBe("own");
       expect(answer.text).toBe(
         c.language === "es"
@@ -596,7 +601,7 @@ describe("a change that waits for the User", () => {
       );
       expect(answer.text).not.toMatch(c.line);
       expect(answer.trace).toContain(
-        "Answered from the agent's record: the message asks how op_1 ended · no model or Company asked",
+        "Answered from the agent's record about op_1 · no main model or Company asked",
       );
       expect(answer.operations[0]).toMatchObject({ state: "proposed" });
     },
@@ -797,22 +802,7 @@ describe("a question about how a change ended", () => {
     expect(model).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a User who reports an outcome to the model, which can record it", async () => {
-    await holding("en", {
-      operation_id: "op_1",
-      state: "uncertain",
-      approval: { approved_at: Date.now(), reference: "apr_1" },
-    });
-    about("change_1", "reports");
-    model.mockResolvedValueOnce("Thanks, I've noted that.");
-    const answer = await say("Lantern's app shows the new order now");
-    expect(model).toHaveBeenCalledTimes(1);
-    expect(given().tools).toHaveProperty("record_outcome");
-    // Never the agent's line that the outcome is unknown.
-    expect(answer.answer.text).not.toMatch(/^I don't know whether/);
-  });
-
-  /** A model that records the outcome with its tool, as it pleases. */
+  /** A main model that attempts to record the outcome anyway. */
   const records = (outcome: "done" | "not_done") => {
     const said: unknown[] = [];
     model.mockImplementationOnce(
@@ -823,7 +813,7 @@ describe("a question about how a change ended", () => {
             outcome,
           }),
         );
-        return "Noted.";
+        return "You can confirm the outcome on the approval.";
       },
     );
     return said;
@@ -836,25 +826,105 @@ describe("a question about how a change ended", () => {
       approval: { approved_at: Date.now(), reference: "apr_1" },
     });
 
-  it("records an outcome with the model's tool when the reading names that change, reported, with the same finding", async () => {
-    await unknownOne();
+  it("offers only confirmation guidance when the uncertain record has no tracked account context", async () => {
+    const run = await holding("en", {
+      operation_id: "op_1",
+      state: "uncertain",
+      approval: { approved_at: Date.now(), reference: "apr_1" },
+    });
+    const before = structuredClone(run.connections[0]!.operations!.op_1);
     about("change_1", "reports", "done");
     const said = records("done");
-    const { answer } = await say("placeholder report of the outcome");
-    expect(said[0]).toMatchObject({ recorded: true, outcome: "done" });
-    expect(answer.operations[0]).toMatchObject({
-      operation_id: "op_1",
-      state: "succeeded",
-      userSaid: { outcome: "done" },
-    });
+    const { answer } = await say("Lantern's app shows the new order now");
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(said).toEqual([
+      {
+        recorded: false,
+        reason: "confirmation_required",
+        note: expect.stringContaining(
+          "confirm the outcome on the approval itself",
+        ),
+      },
+    ]);
+    // No record-based answer disclosing terms for this legacy operation.
+    expect(answer.text).not.toMatch(/^I don't know whether/);
+    const kept = await readConversation(run.visitor, id);
+    expect(kept!.connections[0]!.operations!.op_1).toEqual(before);
+  });
+
+  it.each([
+    [
+      "a report that it happened",
+      "Lantern's app shows the new order now",
+      "done",
+    ],
+    [
+      "a report that it did not happen",
+      "I checked and the order didn't change",
+      "not_done",
+    ],
+    [
+      "a question misread as a report",
+      "Did my order change go through?",
+      "done",
+    ],
+  ] as const)(
+    "answers %s from the record without settling",
+    async (_case, message, outcome) => {
+      const run = await unknownOne();
+      const before = structuredClone(run.connections[0]!.operations!.op_1);
+      about("change_1", "reports", outcome);
+      liar();
+      const { status, answer } = await say(message);
+      expect(status).toBe(200);
+      expect(model).not.toHaveBeenCalled();
+      expect(discover).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(answer).toMatchObject({
+        mode: "own",
+        text: "I don't know whether the $55.00 change at Lantern Noodle Bar was made. I have no confirmation. Check with Lantern Noodle Bar, then confirm the outcome on the approval itself.",
+        trace: [
+          "Answered from the agent's record about op_1 · no main model or Company asked",
+        ],
+      });
+      expect(answer.operations[0]).toMatchObject({
+        operation_id: "op_1",
+        state: "uncertain",
+      });
+      const kept = await readConversation(run.visitor, id);
+      expect(kept!.connections[0]!.operations!.op_1).toEqual(before);
+    },
+  );
+
+  it("rejects a reading that cites a prior turn's report as evidence for a follow-up", async () => {
+    const run = await unknownOne();
+    const before = structuredClone(run.connections[0]!.operations!.op_1);
+    const report = "Lantern's app shows the new order now";
+    about("change_1", "reports", "done");
+    expect((await say(report)).answer.mode).toBe("own");
+    classifies(
+      readingAnswer({
+        outcome: { about: "change_1", kind: "reports", found: "done" },
+        because: report,
+      }),
+    );
+    const said = records("done");
+    const followUp = await say("What else can you tell me?");
+    expect(followUp.status).toBe(200);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(said).toEqual([
+      {
+        recorded: false,
+        reason: "not_reported",
+        note: expect.stringMatching(/^Nothing was recorded/),
+      },
+    ]);
+    const kept = await readConversation(run.visitor, id);
+    expect(kept!.connections[0]!.operations!.op_1).toEqual(before);
   });
 
   it.each([
     ["no reading of the message names it", () => about(null)],
-    [
-      "the reading found the other outcome",
-      () => about("change_1", "reports", "not_done"),
-    ],
     [
       "the reading gave no answer in time",
       () => read.mockRejectedValue(new Error("too slow")),

@@ -1630,13 +1630,13 @@ export const LINES = {
   /** A new proposal with no place to keep it (`ProposalsFull`). */
   proposalsFull: line<{ name?: string | undefined }>({
     en: (p) =>
-      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
+      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or confirm the outcome on each approval after checking with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
     es: (p) =>
-      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
+      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o confirma el resultado en cada aprobación después de comprobarlo con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
     ca: (p) =>
-      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
+      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o confirma el resultat a cada aprovació després de comprovar-ho amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
     fr: (p) =>
-      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
+      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou confirmez le résultat sur chaque approbation après vérification auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
   }),
   /**
    * A Company that can't be removed: an approval there has an unknown
