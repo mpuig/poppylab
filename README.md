@@ -52,7 +52,7 @@ cp apps/voice-demo/.env.example apps/voice-demo/.env.local
 pnpm dev:voice
 ```
 
-Open [localhost:4600](http://localhost:4600).
+Open [localhost:4600](http://localhost:4600). In the playground, `/conversation-lab` also lets you record or replay a speech clip, compare turn-taking policies, and inspect timing captures imported from Voice Lab.
 
 ## Demo Companies
 

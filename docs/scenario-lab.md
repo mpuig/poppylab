@@ -53,24 +53,29 @@ Poppy accepts `use_dpop_nonce` with HTTP 400 or 401 and a bounded DPoP-Nonce hea
 
 ## Operations
 
-`terms` is optional. When it's missing, Poppy keeps and shows the Company's summary, says there are no structured terms, and doesn't make up prices or differences. Approval is still a human button.
+Under Operations v3 (`packages/pap-agent/src/operation-validation.ts`), `terms` is required and `summary` is optional. When rendering older saved records or proposals without prior values, the UI shows what is present without making up prices or differences. Approval is still a human button (or an explicit typed answer to the open question).
 
-A new revision needs a new approval. The client rejects changes to the summary or terms under the same revision and changes after completion. The route test checks that an approval of one revision can't confirm another.
+A new revision needs a new approval. The client rejects changes to the terms or expiry under the same revision and changes after completion. The route test checks that an approval of one revision can't confirm another.
 
 ## Validation
 
-The full suite and every scenario group pass on each change; see the [coverage matrix](coverage.md) for the current count. The UI for summary-only proposals is checked by server rendering and the absence of invented facts. The review was done in-thread, with no independent reviewer.
+The full suite and every scenario group pass on each change; see the [coverage matrix](coverage.md) for the current count. The UI for proposal terms is checked by server rendering and the absence of invented facts. The review was done in-thread, with no independent reviewer.
 
-## The browser scenario
+## The browser scenarios
 
 ```sh
 pnpm --filter @poppy-lab/playground exec playwright install chromium   # once
 pnpm e2e
 ```
 
-`pnpm e2e` runs one test, not a suite: a long conversation in the real playground page, in Chromium (Playwright), against Fernwick Power & Light and Lantern Noodle Bar running locally and a scripted model. It is not part of `pnpm test`. It takes about 20 seconds locally once the playground has been compiled, and under a minute on a first run.
+`pnpm e2e` runs the Playwright browser specs in `apps/playground/e2e/` (`*.e2e.ts`) in Chromium. It is not part of `pnpm test`:
 
-What it does, in one conversation in Spanish (`apps/playground/e2e/scenario.e2e.ts`):
+- `scenario.e2e.ts`: one long conversation in Spanish against Fernwick Power & Light and Lantern Noodle Bar running locally and a scripted model (takes about 20 seconds once compiled, under a minute on a first run).
+- `reconciliation.e2e.ts`: playground-only reconciliation checks (pending inbox ordering when focus overtakes an initial read, stale reads and recovery).
+- `restored-consent.e2e.ts`: restored Company login continuation via poll and via adding another Company, bound by `resumeId`.
+- `conversation-lab.e2e.ts`: `/conversation-lab` microphone-permission cancellation and cleanup without leaking late media or errors.
+
+What the main conversation scenario does (`apps/playground/e2e/scenario.e2e.ts`):
 
 1. "¿Qué tarifas tiene Fernwick?" connects Fernwick; sign in as Elena on Fernwick's consent page, read only, then give change permission from the guide's suggestion; "Cambia el cargador del coche a la tarifa plana." brings the proposal's card; "sí" approves it.
 2. "¿Qué hay en el menú de Lantern?" connects Lantern and is asked there; sign in read only; "Añade un helado de matcha a mi pedido de Lantern." stops for change permission, given from Iris's question on Lantern's consent page; "sí" goes on; the card is approved from the keyboard.

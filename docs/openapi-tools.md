@@ -120,6 +120,14 @@ The generic adapter can't serve this API, for two reasons:
 
 `xml.test.ts` covers what the parser reads and, at greater length, what it refuses: billion laughs and external entity attempts, unknown entities, processing instructions, declarations in the wrong place, CDATA, mismatched and stray tags, unbalanced, duplicate or huge attributes, undeclared and reserved prefixes, namespace rebinding, BOMs, invalid UTF-8 and characters, malformed comments, and every bound, including nesting 100,000 deep.
 
+## UCP-compatible stores: a native adapter
+
+`packages/pap-client/src/ucp.ts` and `packages/pap-agent/src/ucp-runtime.ts` implement a native adapter for the `ucp` v1 extension (Universal Commerce Protocol, such as Shopify or Tiendanube stores publishing `/.well-known/ucp` with an HTTPS MCP transport).
+
+- `discoverUcpProfileUrl` reads the UCP profile URL advertised in a Company's `poppy.json` (`extensions.ucp` or a `ucp` agent protocol entry) and `discoverUcpService` fetches the profile through `publicFetch` (HTTPS only, public hosts only, bounded response).
+- `ucpTools` exposes bounded, read-first commerce tools (`ucp_search_catalog`, `ucp_get_product`, `ucp_ask_business`, `ucp_create_cart`, `ucp_get_cart`) over the store's MCP endpoint (`sseRpc`), with 12 s timeout, 2 MB raw response bound and 8,000-character output cap.
+- Payment never completes inside the agent: checkout stays on the merchant's own checkout URL. Operator failures log only the store's origin, tool, status and error class/code (`UcpFailure`), never paths, queries, bodies or raw error messages.
+
 ## Authority boundary
 
 The Poppy Lab Companies use these **local experimental OpenAPI annotations**, not standardized Poppy fields. None of them is in `spec/1.0/` or an extension:
@@ -144,7 +152,7 @@ Poppy owns tokens/proofs and enforces declared account scopes before calling the
 
 `operation-review.tsx` expands active proposals and collapses completed/declined/failed/expired records, each of which says on its closed entry how it ended (the Company's result as its own words and who approved, or why nothing was done). It shows Company identity, the exact Company summary, known before→after day/quantity changes, readable line items and formatted currency amounts. New basket/recurring proposals include Company-owned product names and prior quantities. Old saved records without a prior value say “Not provided” rather than inventing it. Terms it has no layout for are shown as rows read from their shape: field names as labels, `*_cents` as money, and paired fields (`from_x`/`to_x`, `x_before`/`x_after`) as one before→after change.
 
-Complete structured terms remain available under **All exact terms**, without replacing Company truth with model-generated copy. Confirmation still covers the server-owned operation ID and exact revision. Expiry locally disables approval and preserves status recovery; Company expiry enforcement remains authoritative. No UI rendering confirms a proposal, and no model or Company text does: besides the button, only the User's own typed words approve, read by fixed rules and only for terms they were shown ([Iris asks, and you can answer in words](chat-workspace.md#iris-asks-and-you-can-answer-in-words)).
+Complete structured terms remain available under **All exact terms**, without replacing Company truth with model-generated copy. Confirmation still covers the server-owned operation ID and exact revision. Expiry locally disables approval and preserves status recovery; Company expiry enforcement remains authoritative. No UI rendering confirms a proposal, and no model or Company text does: besides the button, only the User's own typed words approve, interpreted by the conversation's model (`message-reading.ts`) and acted on by Iris's deterministic code only for the open question and exact revision they were shown ([Iris asks, and you can answer in words](chat-workspace.md#iris-asks-and-you-can-answer-in-words)).
 
 ## Verification
 

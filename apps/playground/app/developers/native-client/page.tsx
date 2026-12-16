@@ -358,12 +358,18 @@ for try await line in bytes.lines where line.hasPrefix("data: ") {
   }
 }`)}
             <p>
-              A request refused before anything was said, because another
-              request holds the conversation say, is answered as it would be
-              without the header: its status and an <code>Error</code>. The
-              conversation&apos;s event stream carries the agent&apos;s message
-              whole, as <code>message</code>, for the account&apos;s other
-              devices; the sentences go only to the request that sent it.
+              Validate each streamed <code>message.delta</code> before showing
+              or speaking it: each message&apos;s <code>index</code> starts at
+              zero and advances by one without changing its <code>own</code>{" "}
+              flag. Streamed progress alone is never a receipt; if the stream
+              ends before <code>turn</code>, reload the conversation rather than
+              replaying the request. A request refused before anything was said,
+              because another request holds the conversation say, is answered as
+              it would be without the header: its status and an{" "}
+              <code>Error</code>. The conversation&apos;s event stream carries
+              the agent&apos;s message whole, as <code>message</code>, for the
+              account&apos;s other devices; the sentences go only to the request
+              that sent it.
             </p>
 
             <h2 id="company">Connect a Company</h2>
@@ -417,8 +423,11 @@ session.start()`)}
               Take <code>result=done</code> or <code>result=failed</code> in the
               callback as a hint, and the outcome from the conversation:{" "}
               <code>signin.completed</code> or <code>signin.failed</code> on the
-              events, or the Company&apos;s <code>signedIn</code> in{" "}
-              {ref("getConversation", "GET /conversations/{id}")}. A sheet
+              events, or a fresh{" "}
+              {ref("getConversation", "GET /conversations/{id}")}. The Company
+              may already have been signed in before a request for wider access:
+              check the granted scopes, <code>consentVersion</code> and current
+              offer rather than relying on <code>signedIn</code> alone. A sheet
               closed early leaves the sign-in waiting until it ends with{" "}
               <code>signin.failed</code> after five minutes; asking for a new
               link replaces it.
@@ -430,8 +439,13 @@ session.start()`)}
               send to {ref("answerChoice", "answers")} at once. A change waits
               for the person: the message asks, with a <code>resume</code>{" "}
               choice, and the agent sends nothing until they press it or say
-              &quot;yes&quot; within 30 minutes. The proposal the request brings
-              then waits for the person&apos;s approval, as any other does.
+              &quot;yes&quot; within 30 minutes of when the request paused. Send{" "}
+              <code>Choice.answer</code> (or <code>AgentMessage.goOn</code>)
+              back unchanged, including its opaque <code>resumeId</code>; do not
+              reconstruct the answer from the Company origin alone. An obsolete
+              or mismatched button adds no messages and leaves the current
+              question open. The proposal the request brings then waits for the
+              person&apos;s approval, as any other does.
             </p>
 
             <h2 id="proposals">Proposals and decisions</h2>
@@ -479,17 +493,34 @@ session.start()`)}
               <code>succeeded</code>, <code>not_done</code> <code>expired</code>
               , and on the events either is <code>proposal.updated</code>, never{" "}
               <code>proposal.expired</code>. Either decision on an outcome that
-              is already known is refused with 409 <code>outcome_known</code>,
-              and a <code>retry</code> with no approval out with 409{" "}
-              <code>nothing_to_retry</code>. The person can also say it in a
-              message, &quot;it was done&quot; or &quot;it wasn&apos;t
-              done&quot;, while no question of the agent&apos;s is open. When
-              more than one outcome is unknown, the agent names them and asks
-              which change they checked; with a model, their answer in their own
-              words records it. The agent keeps 20 proposals for each Company
-              and never drops one whose outcome is unknown, so when all 20 are,
-              a turn that brings another is refused with 409{" "}
-              <code>proposals_full</code>.
+              is already known is refused with 409 <code>outcome_known</code>, a{" "}
+              <code>retry</code> with no approval out with 409{" "}
+              <code>nothing_to_retry</code>, and a <code>retry</code> the
+              Company refused on the same terms with 409{" "}
+              <code>approval_not_accepted</code> (reread the conversation for an
+              active <code>proposed</code> revision before allowing manual
+              review again). On a save failure, an <code>Error</code> may carry{" "}
+              <code>dispatchState</code> (<code>not_dispatched</code> means this
+              request stopped before approval transport, never a license to
+              replay without rereading the exact <code>proposed</code> revision)
+              and <code>operationState</code> (what the handler observed, not a
+              receipt). Reload on 409 <code>conversation_save_conflict</code> or{" "}
+              <code>conversation_read_conflict</code> rather than replaying a
+              write or treating an unread list as empty. A proposal with{" "}
+              <code>informational: true</code> is read-only evidence (for
+              example from a removed connection): show status only, never offer
+              approve, decline, retry or settle, and never treat it as a
+              receipt, even if that Company is connected again. Use{" "}
+              <code>changedAt</code> (Unix milliseconds) when present to order
+              receipts; it is a stored change time, not proof of execution. The
+              person can also say what they found in a message, &quot;it was
+              done&quot; or &quot;it wasn&apos;t done&quot;, while no question
+              of the agent&apos;s is open. When more than one outcome is
+              unknown, the agent names them and asks which change they checked;
+              with a model, their answer in their own words records it. The
+              agent keeps 20 proposals for each Company and never drops one
+              whose outcome is unknown, so when all 20 are, a turn that brings
+              another is refused with 409 <code>proposals_full</code>.
             </p>
             <p>
               A person can set a standing instruction for a Company: a limit up
@@ -560,6 +591,23 @@ session.start()`)}
             {example("signOut")}
 
             <h2 id="changes">Changes</h2>
+            <p>
+              December 2026: <code>resume</code> answers and <code>goOn</code>{" "}
+              continuations now carry an opaque <code>resumeId</code> bound to
+              the waiting request; preserve it unchanged when sending{" "}
+              {ref("answerChoice", "answerChoice")}. <code>Proposal</code> gains{" "}
+              <code>changedAt</code> (stored change time in Unix milliseconds)
+              and <code>informational</code> (non-actionable evidence, never a
+              decision target or receipt). <code>Error</code> may carry{" "}
+              <code>dispatchState</code> and <code>operationState</code>;
+              storage and retry conflicts report 409{" "}
+              <code>approval_not_accepted</code>,{" "}
+              <code>conversation_read_conflict</code> and{" "}
+              <code>conversation_save_conflict</code>. A mismatched{" "}
+              <code>company</code> or <code>together</code> choice against a
+              pending question is refused with 400 <code>invalid_answer</code>{" "}
+              without consuming the question.
+            </p>
             <p>
               1 December 2026, later: an answer typed to the agent&apos;s
               question is read by the conversation&apos;s model, in the one

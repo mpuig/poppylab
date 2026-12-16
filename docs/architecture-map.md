@@ -114,7 +114,7 @@ A group is a strongly connected component: each file reaches every other by foll
 | Agent, 10 files   |             18 | `api → chat → chat-answers → chat-sign-in → sign-in-links → api` is one path. Others include `chat-companies`, `chat-company-model`, `chat-model-policy`, `chat-several` and `companies-tool`. | `api-http.ts` already imports `startSignIn`. Supply it to the ticket opener rather than importing the whole API back into the link module.                                             |
 | Client, 3 files   |              4 | `index.ts` re-exports `device-sign-in.ts` and `ucp.ts`. They import `protocolRequest` and `isLocalHost`/`publicFetch` respectively from that same entry point.                                 | No single pair breaks both loops. If touched, move shared transport primitives behind internal imports, preserving public exports and transport checks. Defer until separately tested. |
 
-**Consolidation update.** The table above is the historical baseline. The Agent now injects the sign-in starter. Client device sign-in and UCP now depend on `transport.ts`, not the public entry point. The post-extraction scan reports zero value cycles across the selected roots. All 107 public Client export names matched the pre-extraction TypeScript surface. This checks names, not behavioral equivalence; transport and consumer tests remain necessary.
+**Consolidation update.** The table above is the historical baseline. The Agent now injects the sign-in starter. Client device sign-in and UCP now depend on `transport.ts`, not the public entry point. Re-running `node scripts/architecture-map.mjs` after the B2–B4 and private-inbox work reports **405 files** (Agent 172, Playground 118, Voice 45, Company 27, Client 20, Channel 12, Core 7, adapters 4), **1,424** value pairs, **400** type-only pairs, **zero value cycles**, 5 type-inclusive cyclic groups, and **327** write sites across the six tracked types. All 107 public Client export names matched the pre-extraction TypeScript surface. This checks names, not behavioral equivalence; transport and consumer tests remain necessary.
 
 Including types in the original scan yields six groups of sizes 87, 12, 7, 3, 3 and 2. The 87-file group is not evidence that 87 modules have a runtime initialization cycle. Do not rewrite the type hierarchy just to lower that number.
 
@@ -183,11 +183,11 @@ JS
 
 ## Proposed order and proof obligations
 
-1. **B1.1, completed:** the Agent value group disappeared without adding a new one. Keep API shapes, browser binding, single-use redemption, expiry and budgets unchanged.
-2. **B2, question and effective request first:** enumerate `Asking`, removal, retained input and per-turn overrides. Specify transitions for answer, stale button, correction, pause, replacement, failure, forget and cancellation. Test the next stored question, effective request, provenance and absence of unintended dispatch after save and reload. Then cover task/login, approval/retry and channel cancellation as separate interacting machines.
-3. **B3, task projection:** separate maintenance from the immutable context supplied to the interpreter. Use bounded turn-local references, ordered participants and revision checks. Compare identity, continuation and access prompts in shadow mode, without writes or replaying tools. Keep legacy decoding.
-4. **B4, semantics:** compare Jev and model proposals for routing, task intent and read intent independently. Validate candidates and scope at execution. Preserve the ability to ask rather than guess. No new language or sector lists. Do not serialize all model calls merely to simplify a diagram.
-5. **B5, events:** replace prose-derived internal signals with typed events and retain legacy readers. Neither translated text nor a channel hint constitutes a receipt.
+1. **B1.1, completed:** the Agent value group disappeared without adding a new one (and the Client value cycles were subsequently removed behind `transport.ts`). Keep API shapes, browser binding, single-use redemption, expiry and budgets unchanged.
+2. **B2, completed:** see [question and task transitions](conversation-state.md) (B2.1–B2.2) and [consent and operation transitions](consent-and-operation-state.md) (B2.3–B2.4) for the executable transition matrices covering `Asking`, `replaceRequest()`, task memory, sign-in continuation bindings, local operation transitions and durable decision outcomes.
+3. **B3, completed:** see [task context](task-context.md) for the immutable routing snapshot (`routingSnapshot()`), bounded turn-local references and matched permutation ceiling study.
+4. **B4, completed:** see [Native conversation](native-conversation.md) and [Native architecture comparison](native-architecture.md) for the shared response loop (`model-conversation.ts`), local Native workspace/review/prepare/revise experiments and paired comparisons.
+5. **B5, remaining (events):** replace prose-derived internal signals with typed events and retain legacy readers. Neither translated text nor a channel hint constitutes a receipt.
 
 ## Reproduce the map
 

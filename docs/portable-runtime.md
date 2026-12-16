@@ -60,9 +60,9 @@ The gateway (`packages/pap-company/src/gateway.ts`) is a short composition of mo
 - `src/juniper.ts` is its `CompanyDefinition`. The business modules (shopping, customer services, profiles, shopping edits, website/portal, Operations v3) register their routes on Hono directly, like the other Companies. `src/request.ts` reads a request's JSON or form body by its content type.
 - `src/node.ts` (vault `juniper`, `protocolRequest`) and `src/worker.ts` (Durable Object `JuniperCompany`) are the entry points. `wrangler.toml` targets `grocery-demo.poppylab.dev`.
 - The gateway gained what Juniper needed: optional RFC 9449 DPoP nonces (`deploy.dpopNonces`; the token endpoint challenges before the client assertion or grant is consumed, the API answers 401 `use_dpop_nonce`), grant listing/revocation for the website, and a 16 KiB body limit.
-- The browser portal (`/site/*`, `/account`) only runs on the local origin. On Workers it answers 403 `local_demo_only`: all visitors would share the same fictional personas, so it waits for per-visitor isolation.
-- **Tests:** `src/test-app.ts` gives tests a Fastify-like `inject`/`listen` over the Hono apps. The account tests were rewritten as HTTP tests against the gateway (consent subsets, Origin and cookie binding, PKCE, one-time codes, password, refresh without widening, revocation). The socket-loss test drops the response after the commit at the network layer. Total: 357 tests.
-- **Verified live on Node with GPT-6 Luna:** read-only consent as Elena, read of orders and recurring delivery, **Request change permission**, then Thursday→Saturday proposed, approved and completed, and back to Thursday. Also on workerd (Wrangler dev): discovery, OpenAPI and health return 200, the API without a Session returns 400, and the portal returns 403.
+- The browser portal (`/site/*`, `/account`) runs on both Node and Workers (`juniperCompany({ portal: true, workers: true })` in `apps/juniper/src/worker.ts`), with per-visitor isolation keeping each visitor's copy of the fictional personas separate.
+- **Tests:** `src/test-app.ts` gives tests a Fastify-like `inject`/`listen` over the Hono apps. The account tests were rewritten as HTTP tests against the gateway (consent subsets, Origin and cookie binding, PKCE, one-time codes, password, refresh without widening, revocation). The socket-loss test drops the response after the commit at the network layer.
+- **Verified live on Node with GPT-6 Luna:** read-only consent as Elena, read of orders and recurring delivery, **Request change permission**, then Thursday→Saturday proposed, approved and completed, and back to Thursday. Also verified on workerd (Wrangler dev): discovery, OpenAPI and health return 200, and the API without a Session returns 400.
 
 ## Harborline Bank
 
@@ -87,6 +87,14 @@ Harborline has deployment configuration but is not claimed as deployed by this d
 
 Northwind has deployment configuration but is not claimed as deployed by this document.
 
+## Fernwick Power & Light
+
+**Fernwick Power & Light** is the fifth portable Company (`apps/fernwick`) using the shared `CompanyDefinition` and gateway.
+
+- `pnpm dev:fernwick` runs it at `http://fernwick.localhost:4500`; the matching fictional customer portal is `/account`.
+- `pnpm --filter @poppy-lab/fernwick dev:worker` runs it under Wrangler. `wrangler.toml` targets `energy-demo.poppylab.dev`, binds the SQLite-backed `FernwickCompany` Durable Object, and enables visitor isolation.
+- Serves both its own OpenAPI/MCP API (bills, meters, rate-plan switches under Operations v3) and the experimental `poppylab.dev/espi` v1 Atom XML API with meter-scoped consent and revocation (`DELETE`). Run `pnpm scenarios energy`.
+
 ## Per-visitor isolation
 
 With `isolation: "visitor"` (the isolated Company Workers), the gateway gives every agent user its own copy of the Company's business data:
@@ -105,7 +113,7 @@ With `isolation: "visitor"` (the isolated Company Workers), the gateway gives ev
 
 Verified by tests (Lantern: separate copies, stolen token, eviction and split persistence; Juniper: support-case text from one visitor is invisible to another) and on workerd: a second visitor saw the untouched order ($37.00) while the first visitor's change ($42.00) survived a restart.
 
-Deployed: `https://noodles.poppylab.dev` (`334aa256`) and `https://juniper.poppylab.dev` (`7a5a276d`). Both serve discovery, metadata, excluded tasks and OpenAPI. The API without a Session header and plain-HTTP clients at authorize return 400; Juniper's portal returns 403.
+Historical initial deployment record (before the `*-demo.poppylab.dev` rename and portal enablement): `https://noodles.poppylab.dev` (`334aa256`) and `https://juniper.poppylab.dev` (`7a5a276d`). Current hostnames are listed under [Hostnames](#hostnames) and verified hourly by [Checking production](#checking-production).
 
 **Still open for the public Companies:** the caps (2,000 Sessions, 2,000 tokens, 1,000 grants and the others in [Scaling boundary](#scaling-boundary)) are for all clients together, and each client may hold a fifth of each, or the larger share a deployment gives it in `clientShares`. A client can publish many client metadata documents, so many `client_id`s together can still fill a cap; an edge rate-limit rule should go in front before Poppy is public.
 
