@@ -23,17 +23,30 @@ function setup() {
   const local = storage();
   const session = storage();
   const availability = vi.fn(async () => ({}));
-  const load = () => {
-    const store = createModelSettingsStore({
+  type StorageChange = Pick<StorageEvent, "key" | "storageArea">;
+  const listeners = new Set<(event: StorageChange) => void>();
+  const storageChanged = (key: StorageChange["key"], storageArea = local) => {
+    for (const listener of listeners) listener({ key, storageArea });
+  };
+  const create = (tabSession = session) =>
+    createModelSettingsStore({
       local: () => local,
-      session: () => session,
+      session: () => tabSession,
       availability,
+      subscribeToStorage(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
     });
+  const load = () => {
+    const store = create();
     store.subscribe(() => {});
     return store;
   };
   const saved = () => JSON.parse(local.getItem(MODEL_STORAGE_KEY) ?? "null");
-  return { local, session, load, saved, availability };
+  return { local, session, create, load, saved, availability, storageChanged };
 }
 
 it("keeps keys separate and remembers only those explicitly saved, across reloads", () => {
@@ -152,6 +165,104 @@ it("shares one initialization across mounts and does not let a delayed default o
   expect(saved().keys).toEqual({});
   expect(availability).toHaveBeenCalledOnce();
   expect(remount).toHaveBeenCalledOnce();
+});
+
+it("re-reads remembered keys on remount after another tab forgets one", () => {
+  const { create, load, storageChanged } = setup();
+  const otherTab = load();
+  otherTab.save(
+    { ...otherTab.configFor("anthropic"), apiKey: "fixture-a" },
+    true,
+  );
+  const store = create(storage());
+  const unmount = store.subscribe(() => {});
+  expect(store.getSnapshot().active.apiKey).toBe("fixture-a");
+  unmount();
+
+  otherTab.forgetKey("anthropic");
+  storageChanged(MODEL_STORAGE_KEY);
+  expect(store.getSnapshot().active.apiKey).toBe("fixture-a");
+  store.subscribe(() => {});
+
+  expect(store.getSnapshot().active).toMatchObject({
+    provider: "anthropic",
+    apiKey: "",
+  });
+  expect(store.getSnapshot().remembered).toEqual({});
+  expect(store.configFor("anthropic").apiKey).toBe("");
+});
+
+it("refreshes a mounted tab's keys without adopting another tab's choice or resetting drafts", () => {
+  const { create, load, local, session, storageChanged } = setup();
+  const otherTab = load();
+  otherTab.save(
+    { ...otherTab.configFor("anthropic"), apiKey: "fixture-a" },
+    true,
+  );
+  const store = create(storage());
+  const notify = vi.fn();
+  store.subscribe(notify);
+  const previous = store.getSnapshot();
+  notify.mockClear();
+
+  otherTab.save(
+    { ...otherTab.configFor("anthropic"), apiKey: "fixture-new" },
+    true,
+  );
+  otherTab.save(otherTab.configFor("free"));
+  const write = vi.spyOn(local, "setItem");
+  storageChanged("unrelated");
+  storageChanged(MODEL_STORAGE_KEY, session);
+  expect(store.getSnapshot()).toBe(previous);
+
+  storageChanged(MODEL_STORAGE_KEY);
+  expect(store.getSnapshot()).toMatchObject({
+    active: { provider: "anthropic", apiKey: "fixture-new" },
+    remembered: { anthropic: "fixture-new" },
+    revision: previous.revision,
+  });
+  storageChanged(MODEL_STORAGE_KEY);
+  expect(notify).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  write.mockRestore();
+
+  otherTab.forgetKey("anthropic");
+  storageChanged(MODEL_STORAGE_KEY);
+  expect(store.getSnapshot().active.apiKey).toBe("");
+  expect(store.getSnapshot().remembered).toEqual({});
+});
+
+it("clears remembered keys on a storage clear event without touching page-only keys", () => {
+  const { create, load, local, saved, storageChanged } = setup();
+  const otherTab = load();
+  otherTab.save(
+    { ...otherTab.configFor("anthropic"), apiKey: "fixture-a" },
+    true,
+  );
+  const store = create(storage());
+  const unmount = store.subscribe(() => {});
+  store.save(
+    { ...store.configFor("openai-compatible"), apiKey: "fixture-page" },
+    false,
+  );
+  otherTab.save(
+    { ...otherTab.configFor("openai-compatible"), apiKey: "fixture-o" },
+    true,
+  );
+  const active = store.getSnapshot().active;
+  storageChanged(MODEL_STORAGE_KEY);
+  expect(store.getSnapshot().remembered["openai-compatible"]).toBe("fixture-o");
+  expect(store.getSnapshot().active).toBe(active);
+
+  local.clear();
+  storageChanged(null);
+  expect(store.getSnapshot().remembered).toEqual({});
+  expect(store.configFor("anthropic").apiKey).toBe("");
+  expect(store.getSnapshot().active).toBe(active);
+  unmount();
+  store.subscribe(() => {});
+  expect(store.getSnapshot().active.apiKey).toBe("fixture-page");
+  expect(saved()).toBeNull();
 });
 
 it("does not claim a failed write or forget succeeded", () => {

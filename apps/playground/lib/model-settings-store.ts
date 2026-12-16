@@ -22,10 +22,14 @@ export function createModelSettingsStore({
   local,
   session,
   availability,
+  subscribeToStorage,
 }: {
   local: () => Storage;
   session: () => Storage;
   availability: () => Promise<ModelAvailability>;
+  subscribeToStorage: (
+    listener: (event: Pick<StorageEvent, "key" | "storageArea">) => void,
+  ) => () => void;
 }) {
   const initial = {
     ready: false,
@@ -40,12 +44,13 @@ export function createModelSettingsStore({
   let hasChoice = false;
   const sessionKeys: ProviderKeys = {};
   const listeners = new Set<() => void>();
+  let unsubscribeFromStorage: (() => void) | undefined;
   function update(next: Partial<typeof initial>) {
     state = { ...state, ...next };
     for (const notify of listeners) notify();
   }
-  function read(): SavedModelSettings {
-    const raw = local().getItem(MODEL_STORAGE_KEY);
+  function read(storage = local()): SavedModelSettings {
+    const raw = storage.getItem(MODEL_STORAGE_KEY);
     try {
       return restoreModelSettings(JSON.parse(raw ?? "null"));
     } catch {
@@ -63,8 +68,33 @@ export function createModelSettingsStore({
       apiKey: needsKey(id) ? (sessionKeys[id] ?? remembered[id] ?? "") : "",
     };
   }
+  function refreshRemembered(
+    event?: Pick<StorageEvent, "key" | "storageArea">,
+  ) {
+    // A clear() event has a null key. Re-read current storage, not the queued event value.
+    if (event && event.key !== null && event.key !== MODEL_STORAGE_KEY) return;
+    let remembered: ProviderKeys;
+    try {
+      const storage = local();
+      if (event && event.storageArea !== storage) return;
+      ({ remembered } = read(storage));
+    } catch {
+      return;
+    }
+    if (
+      !chatModels.some(
+        ({ id }) => needsKey(id) && remembered[id] !== state.remembered[id],
+      )
+    )
+      return;
+    const active = configFor(state.active.provider, remembered);
+    // This is not a local save: keep the choice, page-only keys and form drafts.
+    update({
+      remembered,
+      active: active.apiKey === state.active.apiKey ? state.active : active,
+    });
+  }
   function start() {
-    if (state.ready) return;
     let saved = restoreModelSettings(null);
     let notice = "";
     try {
@@ -129,9 +159,15 @@ export function createModelSettingsStore({
   return {
     subscribe(notify: () => void) {
       listeners.add(notify);
-      start();
+      unsubscribeFromStorage ??= subscribeToStorage(refreshRemembered);
+      if (state.ready) refreshRemembered();
+      else start();
       return () => {
         listeners.delete(notify);
+        if (listeners.size === 0) {
+          unsubscribeFromStorage?.();
+          unsubscribeFromStorage = undefined;
+        }
       };
     },
     getSnapshot: () => state,

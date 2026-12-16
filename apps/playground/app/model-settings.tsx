@@ -14,6 +14,10 @@ import { TurnstileCheck } from "./turnstile";
 const modelSettings = createModelSettingsStore({
   local: () => localStorage,
   session: () => sessionStorage,
+  subscribeToStorage(listener) {
+    window.addEventListener("storage", listener);
+    return () => window.removeEventListener("storage", listener);
+  },
   availability: async () => {
     const response = await fetch("/api/model");
     return response.ok ? await response.json() : {};
@@ -35,7 +39,12 @@ export function ModelSettings({
     modelSettings.getServerSnapshot,
   );
   useEffect(() => {
-    if (settings.ready) onChange(settings.active);
+    // The subscription can refresh a stale snapshot before this mount's effect.
+    if (
+      settings.ready &&
+      settings.active === modelSettings.getSnapshot().active
+    )
+      onChange(settings.active);
   }, [onChange, settings.active, settings.ready]);
   return (
     <section className="model-settings" aria-label="Model settings">
@@ -68,17 +77,29 @@ function ModelSettingsForm({
     notice,
     ready,
   } = settings;
-  const [draft, setDraft] = useState<ModelConfig>();
+  const [draft, setDraft] = useState<{
+    provider: ModelConfig["provider"];
+    apiKey?: string;
+  }>();
   const [optIn, setOptIn] = useState<boolean>();
   const [expanded, setExpanded] = useState<boolean>();
   const providerId = useId(),
     apiKeyId = useId();
-  const config = draft ?? applied;
+  // Selecting a provider does not copy its remembered key into the draft.
+  const selected = draft
+    ? modelSettings.configFor(draft.provider, remembered)
+    : applied;
+  const config =
+    draft?.apiKey === undefined
+      ? selected
+      : { ...selected, apiKey: draft.apiKey };
   const open =
     expanded ??
-    (needsKey(applied.provider) &&
-      !applied.apiKey &&
-      !defaults[applied.provider]?.configured);
+    (!!draft ||
+      optIn !== undefined ||
+      (needsKey(applied.provider) &&
+        !applied.apiKey &&
+        !defaults[applied.provider]?.configured));
   const remember =
     optIn ??
     (needsKey(config.provider) &&
@@ -167,7 +188,7 @@ function ModelSettingsForm({
               disabled={disabled}
               onChange={(e) => {
                 const option = chatModels.find((p) => p.id === e.target.value)!;
-                setDraft(modelSettings.configFor(option.id));
+                setDraft({ provider: option.id });
                 setOptIn(undefined);
               }}
             >
@@ -201,7 +222,10 @@ function ModelSettingsForm({
                     : "Paste your API key"
                 }
                 onChange={(e) =>
-                  setDraft({ ...config, apiKey: e.target.value })
+                  setDraft({
+                    provider: config.provider,
+                    apiKey: e.target.value,
+                  })
                 }
               />
             </div>
