@@ -1,7 +1,7 @@
 name = "poppy-voice-demo"
 main = "src/server/worker.ts"
 compatibility_date = "2026-10-01"
-compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"]
 routes = [{ pattern = "voice.poppylab.dev", custom_domain = true }]
 workers_dev = false
 
