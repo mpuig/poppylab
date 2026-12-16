@@ -848,7 +848,7 @@ describe("a question about how a change ended", () => {
     ]);
     // No record-based answer disclosing terms for this legacy operation.
     expect(answer.text).not.toMatch(/^I don't know whether/);
-    const kept = await readConversation(run.visitor, id);
+    const kept = await readConversation(run.visitor!, id);
     expect(kept!.connections[0]!.operations!.op_1).toEqual(before);
   });
 
@@ -891,7 +891,7 @@ describe("a question about how a change ended", () => {
         operation_id: "op_1",
         state: "uncertain",
       });
-      const kept = await readConversation(run.visitor, id);
+      const kept = await readConversation(run.visitor!, id);
       expect(kept!.connections[0]!.operations!.op_1).toEqual(before);
     },
   );
@@ -919,7 +919,7 @@ describe("a question about how a change ended", () => {
         note: expect.stringMatching(/^Nothing was recorded/),
       },
     ]);
-    const kept = await readConversation(run.visitor, id);
+    const kept = await readConversation(run.visitor!, id);
     expect(kept!.connections[0]!.operations!.op_1).toEqual(before);
   });
 

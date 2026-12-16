@@ -1786,21 +1786,35 @@ describe("the request that waits for a sign-in", () => {
     expect(c.resume?.asked).toBe("Check my balance");
   });
 
-  it.each(["answer", "command"] as const)("does not recover a forgotten request for a consent %s", (kind) => {
-    const run = conversation();
-    const c = connected(bank, "Harborline Bank");
-    run.connections = [c];
-    beginTurn(run);
-    noteKind(run, "request");
-    recordTurn(run, c, "Synthetic forgotten marker 319", "Earlier answer");
-    forgetEarlier(run);
-    beginTurn(run);
+  it.each(["answer", "command"] as const)(
+    "does not recover a forgotten request for a consent %s",
+    (kind) => {
+      const run = conversation();
+      const c = connected(bank, "Harborline Bank");
+      run.connections = [c];
+      beginTurn(run);
+      noteKind(run, "request");
+      recordTurn(run, c, "Synthetic forgotten marker 319", "Earlier answer");
+      forgetEarlier(run);
+      beginTurn(run);
 
-    const question = askNeed(run, c, { kind: "signin" }, [], "yes", undefined, undefined, kind);
-    expect(question?.text).not.toContain("319");
-    expect(c.resume).toBeUndefined();
-    expect(run.transcript).toContainEqual(expect.objectContaining({ content: "Synthetic forgotten marker 319" }));
-  });
+      const question = askNeed(
+        run,
+        c,
+        { kind: "signin" },
+        [],
+        "yes",
+        undefined,
+        undefined,
+        kind,
+      );
+      expect(question?.text).not.toContain("319");
+      expect(c.resume).toBeUndefined();
+      expect(run.transcript).toContainEqual(
+        expect.objectContaining({ content: "Synthetic forgotten marker 319" }),
+      );
+    },
+  );
 
   it("does not mistake identical words recorded this turn for a forgotten request", () => {
     const run = conversation();

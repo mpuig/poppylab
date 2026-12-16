@@ -20,7 +20,15 @@ A successful read may attach bounded numeric evidence to its own retained assist
 
 For a single integer observation, a numeric answer can select the value but cannot supply its own attribution or conclusion. The host distinguishes an earlier observation from a fresh result. If a model reports a different quantity, the host says it cannot verify it instead of silently performing another lookup. For supported arithmetic the host can show the exact expression and result, not infer a real-world constraint. For example, adding two observed quantities does not prove they fit into a vehicle.
 
-This is a narrow defense, not general fact checking. Digit matching cannot validate units, dates, attribution within complex records, quantities spelled out in words or arbitrary qualitative assertions. Rich records retain separate amount checks. A conservative refusal can reject genuine quantities in ambiguous notation. The runtime does not infer an intent or force a refresh from a word list. Protocol-specific fields, authorization and capability discovery remain separate from the answer boundary.
+For a flat measurement with one numeric field and one explicit `unit` or `currency`, the host renders the field, value, unit, service and operation together. Ambiguous matches fail closed. Selected-service arithmetic cannot borrow another service's remembered scalar or silently strip units. A single matching ISO date from a fresh read can be displayed with its field, but is not a retained numeric operand. Pending reviews use the exact revalidated card for status, never generated completion claims. A review calculation requires inspecting the terms and matching an explicit sum or difference in the current message; it cannot establish a new account balance.
+
+This is a narrow defense, not general fact checking. It cannot validate a service's claims, infer conversions, recover attribution within arbitrary complex records or verify quantities spelled out in words and qualitative assertions. Conservative refusals can reject genuine quantities in ambiguous notation. Protocol-specific fields, authorization and capability discovery remain separate from the answer boundary.
+
+## Current connections and authority
+
+Ordinary local chat and Voice expose the same `list_connected_companies` projection of the active conversation: company name, origin and status. Catalog entries and old replies are not evidence of sign-in. The existing ordinary reader can identify a status-only turn before speculative discovery. An eligible unscoped single-company turn therefore waits for the reader before starting discovery. This is a latency tradeoff, not a guarantee that the model will classify every request correctly. Explicit targets and restricted Native capabilities retain their own paths.
+
+Voice marks generated Company messages `noDecisions: true`. The receiving agent must support that restriction; deploy the agent API before relying on a new Voice client. Ordinary text cannot settle an uncertain operation. Use the revision-bound settlement control after checking the outcome. A narrower grant invalidates affected history and continuations; when detected during a model step it cancels further work and suppresses stale replies and retries. Already delivered output cannot be retracted.
 
 ## Protocol events and compatibility
 

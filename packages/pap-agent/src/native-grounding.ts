@@ -108,7 +108,9 @@ export function grounding(run: Run, asked: string) {
       // bare operand. Repeating it in the prompt does not erase its unit.
       const operands = [
         ...sources
-          .filter((s) => s.scalar && (!selected || s.origin === selected.origin))
+          .filter(
+            (s) => s.scalar && (!selected || s.origin === selected.origin),
+          )
           .flatMap((s) => s.values),
         ...(numericClaims(asked) ?? []),
       ];

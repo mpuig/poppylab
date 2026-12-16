@@ -23,7 +23,9 @@ const uri = (value: unknown) =>
 /** True if the new grant lost any scope, regardless of order or additions. */
 export function scopeReduced(before: string | undefined, after: string) {
   const granted = new Set(after.split(" "));
-  return before?.split(" ").some((scope) => !!scope && !granted.has(scope)) ?? false;
+  return (
+    before?.split(" ").some((scope) => !!scope && !granted.has(scope)) ?? false
+  );
 }
 
 /** Validates an OAuth token response (RFC 6749 §5.1, §4.7). */

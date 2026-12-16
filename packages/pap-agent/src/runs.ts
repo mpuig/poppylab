@@ -1245,7 +1245,8 @@ async function publishTransfer(
     delete run.selectedService;
     for (const turn of run.history) delete turn.nativeReadEvidence;
     for (const connection of run.connections)
-      for (const turn of connection.publicHistory ?? []) delete turn.nativeReadEvidence;
+      for (const turn of connection.publicHistory ?? [])
+        delete turn.nativeReadEvidence;
     if (
       !(await b.put(
         to,

@@ -138,12 +138,17 @@ it("invalidates the Native selection and read evidence without losing dialogue o
   expect(dest.run.selectionGeneration).not.toBe("source-selection");
   expect(selectionFingerprint(dest, url)).not.toBe(fingerprint);
   expect(retainedEvidence(dest.run, dest.run.history)).toEqual([]);
-  expect(dest.run.history.at(-1)).toMatchObject({ content: "The balance is 319." });
+  expect(dest.run.history.at(-1)).toMatchObject({
+    content: "The balance is 319.",
+  });
   expect(dest.run.history.at(-1)).not.toHaveProperty("nativeReadEvidence");
   expect(dest.run.transcript).toEqual(transcript);
   expect(dest.run.visitor).toBe(run.visitor);
   expect(dest.run.epoch).toBe(run.epoch);
-  expect(dest.run.connections[0]).toMatchObject({ visitor: from, companyAccount: "company-account" });
+  expect(dest.run.connections[0]).toMatchObject({
+    visitor: from,
+    companyAccount: "company-account",
+  });
 });
 
 it.each([
