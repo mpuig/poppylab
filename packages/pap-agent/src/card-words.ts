@@ -68,7 +68,7 @@ type Words = {
 export const CARD_WORDS: Record<Language, Words> = {
   en: {
     titles: {
-      profile: "Update fictional profile",
+      profile: "Update profile",
       supportCase: "Open support request",
       supportClose: "Close support case",
       refund: "Review refund",
@@ -84,8 +84,8 @@ export const CARD_WORDS: Record<Language, Words> = {
       slot: "Delivery slot",
       caseStatus: "Case status",
       name: "Name",
-      email: "Test email",
-      address: "Future delivery address",
+      email: "Email",
+      address: "Address",
       deliveryDay: "Recurring delivery day",
       basket: "Basket",
       delivery: "Recurring delivery",
@@ -121,7 +121,7 @@ export const CARD_WORDS: Record<Language, Words> = {
   },
   es: {
     titles: {
-      profile: "Actualizar el perfil ficticio",
+      profile: "Actualizar el perfil",
       supportCase: "Abrir una solicitud de soporte",
       supportClose: "Cerrar el caso de soporte",
       refund: "Revisar el reembolso",
@@ -137,8 +137,8 @@ export const CARD_WORDS: Record<Language, Words> = {
       slot: "Franja de entrega",
       caseStatus: "Estado del caso",
       name: "Nombre",
-      email: "Correo de prueba",
-      address: "Dirección de entrega futura",
+      email: "Correo electrónico",
+      address: "Dirección",
       deliveryDay: "Día de la entrega periódica",
       basket: "Cesta",
       delivery: "Entrega periódica",
@@ -175,7 +175,7 @@ export const CARD_WORDS: Record<Language, Words> = {
   },
   ca: {
     titles: {
-      profile: "Actualitzar el perfil fictici",
+      profile: "Actualitzar el perfil",
       supportCase: "Obrir una sol·licitud de suport",
       supportClose: "Tancar el cas de suport",
       refund: "Revisar el reemborsament",
@@ -191,8 +191,8 @@ export const CARD_WORDS: Record<Language, Words> = {
       slot: "Franja d'entrega",
       caseStatus: "Estat del cas",
       name: "Nom",
-      email: "Correu de prova",
-      address: "Adreça de lliurament futura",
+      email: "Correu electrònic",
+      address: "Adreça",
       deliveryDay: "Dia de l'entrega periòdica",
       basket: "Cistella",
       delivery: "Entrega periòdica",
@@ -229,7 +229,7 @@ export const CARD_WORDS: Record<Language, Words> = {
   },
   fr: {
     titles: {
-      profile: "Mettre à jour le profil fictif",
+      profile: "Mettre à jour le profil",
       supportCase: "Ouvrir une demande d'assistance",
       supportClose: "Clore le dossier d'assistance",
       refund: "Vérifier le remboursement",
@@ -245,8 +245,8 @@ export const CARD_WORDS: Record<Language, Words> = {
       slot: "Créneau de livraison",
       caseStatus: "Statut du dossier",
       name: "Nom",
-      email: "E-mail de test",
-      address: "Future adresse de livraison",
+      email: "E-mail",
+      address: "Adresse",
       deliveryDay: "Jour de livraison récurrente",
       basket: "Panier",
       delivery: "Livraison récurrente",

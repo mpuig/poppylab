@@ -24,6 +24,7 @@ import {
   termRows,
   type ReviewOperation,
 } from "./operation-presentation";
+import { conversationalOperation } from "./operation-presentation-adapters";
 import { spokenAmount, spokenText } from "./spoken";
 import { dateIn, monthIn, valueIn } from "./words";
 
@@ -36,6 +37,7 @@ export type ProposalRef = {
 };
 
 type Noun = "transfer" | "payment" | "change";
+type ProposalName = Noun | "proposal";
 
 const text = (value: unknown) =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -48,10 +50,8 @@ const currencyOf = (terms: Record<string, unknown>) =>
 
 /** What kind of change the terms are, in one word a person would say. */
 export function proposalNoun(op: ReviewOperation): Noun {
-  const t = op.terms ?? {};
-  if (text(t.source_name) && text(t.destination_name)) return "transfer";
-  if (text(t.recipient_name) && cents(t.amount_cents) !== undefined)
-    return "payment";
+  const adapter = conversationalOperation(op.terms ?? {});
+  if (adapter === "transfer" || adapter === "payment") return adapter;
   return "change";
 }
 
@@ -62,29 +62,38 @@ export function questionCents(op: ReviewOperation) {
 }
 
 /** Each kind of change, with its article, and the word for "at". */
-const NOUNS: Record<Language, Record<Noun, string> & { at: string }> = {
-  en: { transfer: "transfer", payment: "payment", change: "change", at: "at" },
+const NOUNS: Record<Language, Record<ProposalName, string> & { at: string }> = {
+  en: {
+    transfer: "transfer",
+    payment: "payment",
+    change: "change",
+    proposal: "proposal",
+    at: "at",
+  },
   es: {
     transfer: "la transferencia",
     payment: "el pago",
     change: "el cambio",
+    proposal: "la propuesta",
     at: "en",
   },
   ca: {
     transfer: "la transferència",
     payment: "el pagament",
     change: "el canvi",
+    proposal: "la proposta",
     at: "a",
   },
   fr: {
     transfer: "le virement",
     payment: "le paiement",
     change: "la modification",
+    proposal: "la proposition",
     at: "chez",
   },
 };
 
-/** The amount the question names, as the agent writes it: "$88.00". */
+/** The numeric proposal selector, formatted without inferring what the amount does. */
 export function proposalAmount(op: ReviewOperation) {
   const amount = questionCents(op);
   const currency = currencyOf(op.terms ?? {});
@@ -97,11 +106,15 @@ export function proposalName(
   company: string,
   language: Language = "en",
 ) {
-  return nameIn(language, proposalNoun(op), company, proposalAmount(op));
+  return conversationalOperation(op.terms ?? {})
+    ? nameIn(language, proposalNoun(op), company, proposalAmount(op))
+    : nameIn(language, "proposal", company, undefined);
 }
 
 /** "the transfer of 500 dollars at Harborline Bank", to say aloud. */
 function spokenName(op: ReviewOperation, company: string, language: Language) {
+  if (!conversationalOperation(op.terms ?? {}))
+    return nameIn(language, "proposal", company, undefined);
   const amount = questionCents(op);
   const currency = currencyOf(op.terms ?? {});
   const said =
@@ -115,7 +128,7 @@ function spokenName(op: ReviewOperation, company: string, language: Language) {
 
 function nameIn(
   language: Language,
-  noun: Noun,
+  noun: ProposalName,
   company: string,
   amount: string | undefined,
 ) {
@@ -189,15 +202,20 @@ type Subject =
 
 /** What the order or booking is, when the terms say. */
 function subjectOf(op: ReviewOperation): Subject | undefined {
-  const t = op.terms ?? {};
-  if (t.kind === "delivery") return "deliveryDay";
-  if (t.kind === "delivery_items") return "delivery";
-  if (t.kind === "basket") return "basket";
-  if (t.kind === "checkout") return "checkout";
-  if (t.kind === "profile_change") return "profile";
-  if (t.order_id) return "order";
-  if (t.booking_reference || t.booking_id) return "booking";
-  return undefined;
+  const adapter = conversationalOperation(op.terms ?? {});
+  if (adapter === "refund") return "order";
+  switch (adapter) {
+    case "deliveryDay":
+    case "delivery":
+    case "basket":
+    case "checkout":
+    case "profile":
+    case "order":
+    case "booking":
+      return adapter;
+    default:
+      return undefined;
+  }
 }
 
 /** Each subject, as "your …", and the row label that is the subject itself. */
@@ -279,18 +297,15 @@ const LABELS: Record<
     ca: ["el nom", "el teu nom"],
     fr: ["le nom", "votre nom"],
   },
-  "test email": {
-    es: ["el correo de prueba", "tu correo de prueba"],
-    ca: ["el correu de prova", "el teu correu de prova"],
-    fr: ["l'e-mail de test", "votre e-mail de test"],
+  email: {
+    es: ["el correo electrónico", "tu correo electrónico"],
+    ca: ["el correu electrònic", "el teu correu electrònic"],
+    fr: ["l'e-mail", "votre e-mail"],
   },
-  "future delivery address": {
-    es: ["la dirección de entrega futura", "tu dirección de entrega futura"],
-    ca: [
-      "l'adreça de lliurament futura",
-      "la teva adreça de lliurament futura",
-    ],
-    fr: ["la future adresse de livraison", "votre future adresse de livraison"],
+  address: {
+    es: ["la dirección", "tu dirección"],
+    ca: ["l'adreça", "la teva adreça"],
+    fr: ["l'adresse", "votre adresse"],
   },
 };
 
@@ -398,6 +413,13 @@ function proposed(
   voice = false,
 ) {
   const t = op.terms ?? {};
+  if (!conversationalOperation(t))
+    return {
+      en: `${company} sent a proposal. Review its exact terms on the proposal before deciding`,
+      es: `${company} ha enviado una propuesta. Revisa sus condiciones exactas en la propuesta antes de decidir`,
+      ca: `${company} ha enviat una proposta. Revisa'n les condicions exactes a la proposta abans de decidir`,
+      fr: `${company} a envoyé une proposition. Vérifiez ses conditions exactes sur la proposition avant de décider`,
+    }[language];
   const currency = currencyOf(t);
   const amount = cents(t.amount_cents);
   const v = VERBS[language];
@@ -588,7 +610,7 @@ function amountSentence(
 ) {
   const t = op.terms ?? {};
   const currency = currencyOf(t);
-  if (proposalNoun(op) !== "change") return "";
+  if (!conversationalOperation(t) || proposalNoun(op) !== "change") return "";
   const total = cents(t.new_total_cents);
   const before = cents(t.before_total_cents);
   if (total !== undefined && before !== undefined) {
@@ -678,7 +700,8 @@ function expiry(op: ReviewOperation, now: number, language: Language) {
 /** The part of a spoken proposal that says what it costs. */
 function spokenOwed(op: ReviewOperation, language: Language) {
   const t = op.terms ?? {};
-  const currency = currencyOf(t) ?? "USD";
+  const currency = currencyOf(t);
+  if (!currency || !conversationalOperation(t)) return "";
   const noun = proposalNoun(op);
   if (noun !== "change") return "";
   const total = cents(t.new_total_cents);

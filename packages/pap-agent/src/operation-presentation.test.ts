@@ -11,19 +11,41 @@ import {
 } from "./operation-presentation";
 const op = (terms: Record<string, unknown>) => ({ terms }) as ReviewOperation;
 it("labels support proposals without inventing historical case state", () => {
-  expect(operationTitle(op({ kind: "support_case" }))).toBe(
-    "Open support request",
-  );
   expect(
-    operationTitle(op({ order_id: "ord_LNB0907", refund_cents: 800 })),
+    operationTitle(
+      op({
+        kind: "support_case",
+        case_id: "case_1",
+        subject: "Question",
+        message: "Details",
+      }),
+    ),
+  ).toBe("Open support request");
+  expect(
+    operationTitle(
+      op({
+        order_id: "ord_LNB0907",
+        dish_id: "gyoza",
+        quantity: 1,
+        refund_cents: 800,
+      }),
+    ),
   ).toBe("Review refund");
-  expect(operationTitle(op({ kind: "support_resolution" }))).toBe(
-    "Close support case",
-  );
+  expect(
+    operationTitle(
+      op({
+        kind: "support_resolution",
+        case_id: "case_1",
+        from_status: "open",
+        to_status: "resolved",
+      }),
+    ),
+  ).toBe("Close support case");
   expect(
     changes(
       op({
         kind: "support_resolution",
+        case_id: "case_1",
         from_status: "open",
         to_status: "resolved",
       }),
@@ -45,15 +67,19 @@ it("shows exact profile fields and labels missing before values", () => {
       address: "New demo address",
     },
   });
-  expect(operationTitle(proposal)).toBe("Update fictional profile");
+  expect(operationTitle(proposal)).toBe("Update profile");
   expect(changes(proposal)[2]).toEqual({
-    label: "Future delivery address",
+    label: "Address",
     before: "Old demo address",
     after: "New demo address",
   });
   expect(
     changes(
-      op({ kind: "profile_change", after_profile: { name: "Elena" } }),
+      op({
+        kind: "profile_change",
+        before_profile: {},
+        after_profile: { name: "Elena" },
+      }),
     )[0]!.before,
   ).toBe("Not provided");
 });
@@ -74,9 +100,10 @@ it("shows exact before/after quantities and removal, not guessed old values", ()
       }),
     ),
   ).toEqual([{ label: "Basket · Oranges", before: "2 bag", after: "Removed" }]);
-  expect(changes(op({ kind: "basket", quantity: 1 }))[0]!.before).toBe(
-    "Not provided",
-  );
+  expect(
+    changes(op({ kind: "basket", quantity: 1, product_name: "Oranges" }))[0]!
+      .before,
+  ).toBe("Not provided");
 });
 it("shows days as changes and items as readable prices, never raw JSON", () => {
   expect(
@@ -434,13 +461,16 @@ it("names an order's new total on the card only when it is more than before", ()
     harborline.payment,
     lantern.refund,
     juniperCheckout,
-    // A total with nothing said about the one before.
-    { new_total_cents: 3700, ...usd },
   ]) {
     expect(card(terms)).not.toBeNull();
     expect(card(terms)).toBe(headline(terms));
   }
-  for (const terms of [northwind.seat, harborline.category, harborline.budget])
+  for (const terms of [
+    northwind.seat,
+    harborline.category,
+    harborline.budget,
+    { new_total_cents: 3700, ...usd },
+  ])
     expect(card(terms)).toBeNull();
 });
 
@@ -578,7 +608,7 @@ it("labels each term as the Company names it, on the card only", () => {
     { ...pending({ memo: "x" }), labels: { memo: "Line one\nLine two" } },
     { titles: true },
   );
-  expect(odd.rows[0]!.label).toBe("Memo");
+  expect(odd.rows[0]!.label).toBe("memo");
 });
 
 it("never says a Company's label in the agent's own sentences", () => {
@@ -598,7 +628,7 @@ it("never says a Company's label in the agent's own sentences", () => {
   expect(firstChange(op)).toBe("name from Dining to Eating out");
 });
 
-it("never shows a Company's internal ID as a row: it says which thing in words", () => {
+it("omits known bookkeeping in adapted rows but keeps unknown identifiers", () => {
   // The card says which it is in words, its last four digits, and its ID
   // stays in the exact terms.
   const card = termRows(
@@ -635,11 +665,17 @@ it("never shows a Company's internal ID as a row: it says which thing in words",
     },
     { titles: true },
   );
-  expect(plan.rows.map((r) => r.key)).toEqual(["meter", "effective_date"]);
-  // An ID that changes is never a change, and never a row: the question
-  // names no ID.
+  expect(plan.rows.map((r) => r.key)).toEqual([
+    "usage_point_id",
+    "meter",
+    "effective_date",
+  ]);
+  // The generic card does not assume an ID is bookkeeping.
   const moved = pending({ from_meter_id: "m1", to_meter_id: "m2" });
-  expect(termRows(moved)).toEqual({ changes: [], rows: [] });
+  expect(termRows(moved).rows.map((r) => r.key)).toEqual([
+    "from_meter_id",
+    "to_meter_id",
+  ]);
   expect(firstChange(moved)).toBeUndefined();
 });
 
@@ -677,7 +713,7 @@ it("reads a bank's terms as rows: balances before and after, and the accounts by
   ]);
 });
 
-it("puts a list or nested fields into lines, and leaves an unknown currency unnamed", () => {
+it("keeps unknown nested fields and amounts as supplied", () => {
   const { changes: none, rows } = termRows(
     pending({
       from: "Thursday",
@@ -689,13 +725,15 @@ it("puts a list or nested fields into lines, and leaves an unknown currency unna
   );
   // `from` and `to` that are not fields of the same thing stay two rows.
   expect(none).toEqual([]);
-  expect(rows.map((r) => `${r.label}: ${r.value}`)).toEqual([
-    "From: Thursday",
-    "To: Saturday",
-    "Lines: shoyu-ramen 2 · edamame 1",
-    "Passengers: - Elena Maren\n  Seat: 12A\n  Fare: 312.00",
-    "Price: 500 cents (currency not provided)",
-  ]);
+  expect(
+    Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.value)])),
+  ).toEqual({
+    from: "Thursday",
+    to: "Saturday",
+    lines: { "shoyu-ramen": 2, edamame: 1 },
+    passengers: [{ name: "Elena Maren", seat: "12A", fare_cents: 31200 }],
+    price_cents: 500,
+  });
 });
 
 it("says a card's own words in the conversation's language, and the Company's values as they are", () => {
@@ -713,9 +751,12 @@ it("says a card's own words in the conversation's language, and the Company's va
     },
   } satisfies ReviewOperation;
   expect(operationTitle(slot, "es")).toBe("Revisar el cambio de pedido");
-  expect(operationTitle(op({ kind: "basket" }), "fr")).toBe(
-    "Mettre à jour le panier",
-  );
+  expect(
+    operationTitle(
+      op({ kind: "basket", quantity: 1, product_name: "Oranges" }),
+      "fr",
+    ),
+  ).toBe("Mettre à jour le panier");
   expect(changes(slot, "ca")).toEqual([
     { label: "Shoyu ramen", before: "1", after: "Tret", item: true },
     {
@@ -836,4 +877,64 @@ it("works out what a change changed, item by item, so no model subtracts", () =>
   ).toEqual([
     { item: "Oat milk", named: true, before: 2, after: 0, difference: -2 },
   ]);
+});
+
+it("does not choose a custom layout from a kind, slot or ID collision", () => {
+  for (const terms of [
+    { kind: "basket", quantity: 20, sensor_id: "CO₂-7" },
+    { order_id: "编号-2", from_slot: "A01", to_slot: "C04" },
+    { booking_id: "図書-7", refund_cents: 3500, currency: "JPY" },
+    {
+      ...juniperCheckout,
+      items: [{ ...juniperCheckout.items[0], allergy: "arachides" }],
+    },
+    {
+      ...lantern.order,
+      cancellation_fee_cents: 4260,
+      note: "Las plazas no son reembolsables",
+    },
+    {
+      ...northwind.seat,
+      from: { specimen_id: "m1" },
+      to: { specimen_id: "m2" },
+    },
+  ]) {
+    const proposal = pending(terms);
+    expect(ownLayout(proposal)).toBe(false);
+    expect(operationTitle(proposal, "es")).toBe(
+      "Revisar la propuesta de la empresa",
+    );
+    expect(amountToApprove(proposal)).toBeNull();
+    expect(termRows(proposal).rows.map((row) => row.key)).toEqual(
+      Object.keys(terms),
+    );
+  }
+});
+
+it("exposes every unfamiliar term including IDs, links and nested constraints", () => {
+  const terms = {
+    specimen_id: "標本-2",
+    重量: {
+      before: 450,
+      after: 420,
+      unit: "µg",
+      constraints: ["asegurar la humedad", false, null],
+    },
+    note: "保管条件は未確認\u202e",
+    handling_key: "cryo-3",
+    safety_url: "https://archive.example/handling",
+    empty_field: "",
+    max_fee_cents: 7300,
+    currency: "MXN",
+  };
+  const rows = termRows(
+    pending(terms, { labels: { 重量: "Masse de l’échantillon" } }),
+    { titles: true },
+  ).rows;
+  expect(rows.find((r) => r.key === "重量")?.label).toBe(
+    'Masse de l’échantillon ("重量")',
+  );
+  expect(
+    Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.value)])),
+  ).toEqual(terms);
 });

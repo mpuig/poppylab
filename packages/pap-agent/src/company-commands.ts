@@ -21,19 +21,16 @@
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
-import {
-  proposalName,
-  questionCents,
-  type ProposalRef,
-} from "./approval-question";
+import { proposalName, type ProposalRef } from "./approval-question";
 import { RESUME_ID_PATTERN, type ResumeAnswer } from "./resume-answer";
-import { money } from "./operation-presentation";
+import { amountToApprove } from "./operation-presentation";
 import { consentKind, type CompanyRef } from "./pending";
 import type { Nameable } from "./company-names";
+import type { CatalogCompany } from "./company-catalog";
 
 /** A permission's name, as a Company names it: visible ASCII, no spaces. */
 const SCOPE = /^[!-~]{1,128}$/;
-import { topicsOf } from "./company-topics";
+import { capabilityNotice } from "./company-topics";
 import type { ConnectCommand } from "./connect-command";
 import { connectCompany } from "./connecting";
 import {
@@ -357,13 +354,9 @@ export function answerLabel(
           ? proposalName(op, name, language)
           : say(language, "proposalAt", { name }),
       });
-    const amount = questionCents(op);
-    const currency = op.terms?.currency;
+    const amount = "approve" in answer ? amountToApprove(op) : null;
     return say(language, verb, {
-      what:
-        "approve" in answer && amount && typeof currency === "string"
-          ? money(amount, currency)
-          : say(language, "thisChange"),
+      what: amount?.label ?? say(language, "thisChange"),
     });
   }
   if ("wait" in answer) return say(language, "waitButton");
@@ -936,18 +929,19 @@ async function connect(
   const names = added.map(companyName);
   const many = added.length > 1;
   const lead = added.length ? [say(language, "connected", { names })] : [];
-  // What Iris can do there, in its own words and the conversation's
-  // language, from what each publishes: never the Company's sentences.
   const offers = added.flatMap((connection) => {
-    const topics = topicsOf(connection, language);
-    return topics.length
-      ? [
-          say(language, "canHelpWith", {
-            name: many ? companyName(connection) : undefined,
-            topics,
-          }),
-        ]
-      : [];
+    const configured = catalog.find(
+      (entry): entry is CatalogCompany =>
+        "topics" in entry && originOf(entry) === originOf(connection),
+    );
+    return (
+      capabilityNotice(
+        connection,
+        companyName(connection),
+        language,
+        configured,
+      ) ?? []
+    );
   });
   if (full) {
     // No room for it: Iris asks whether to make room, and the rest of the

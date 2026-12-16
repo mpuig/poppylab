@@ -1,5 +1,9 @@
 import { agentName } from "./agent";
 import { CARD_WORDS, type CardTitle } from "./card-words";
+import {
+  conversationalOperation,
+  customOperationLayout,
+} from "./operation-presentation-adapters";
 import { readable } from "./demo-text";
 import type { Language } from "./language";
 import type { OperationState } from "./run-types";
@@ -313,6 +317,10 @@ export function differenceParts(d: TermDifference) {
  * values stay as they are.
  */
 export function changes(op: ReviewOperation, language: Language = "en") {
+  return customOperationLayout(op.terms ?? {}) ? demoChanges(op, language) : [];
+}
+
+function demoChanges(op: ReviewOperation, language: Language = "en") {
   const t = op.terms ?? {};
   const w = CARD_WORDS[language];
   if (typeof t.from_slot === "string" && typeof t.to_slot === "string")
@@ -390,29 +398,12 @@ export function changes(op: ReviewOperation, language: Language = "en") {
 /** Which title a card has, by what its terms are. */
 function titleOf(op: ReviewOperation): CardTitle {
   const t = op.terms ?? {};
-  return t.kind === "profile_change"
-    ? "profile"
-    : t.kind === "support_case"
-      ? "supportCase"
-      : t.kind === "support_resolution"
-        ? "supportClose"
-        : // Only where the refund is the amount the card leads with: a flight
-          // change that charges also carries a refund of zero.
-          approvalTotal(op)?.key === "refund_cents"
-          ? "refund"
-          : t.booking_id
-            ? "booking"
-            : t.order_id
-              ? "order"
-              : t.kind === "checkout"
-                ? "checkout"
-                : t.kind === "delivery"
-                  ? "deliveryDay"
-                  : t.kind === "basket"
-                    ? "basket"
-                    : t.kind === "delivery_items"
-                      ? "delivery"
-                      : "other";
+  const layout = customOperationLayout(t);
+  if (layout) return layout;
+  const adapter = conversationalOperation(t);
+  return adapter && approvalTotal(op)?.key === "refund_cents"
+    ? "refund"
+    : "other";
 }
 /** What a proposal's card is about, in a few words, in the language. */
 export const operationTitle = (
@@ -498,6 +489,7 @@ export function approvalTotal(op: ReviewOperation) {
  * no amount; its rows still give both totals and the difference.
  */
 export function amountToApprove(op: ReviewOperation) {
+  if (!conversationalOperation(op.terms ?? {})) return null;
   const total = approvalTotal(op);
   const t = op.terms ?? {};
   return total?.key === "new_total_cents" &&
@@ -506,8 +498,8 @@ export function amountToApprove(op: ReviewOperation) {
     ? null
     : total;
 }
-/** Juniper's kinds of change, each with its own layout on the card. */
-const KINDS = new Set([
+/** Historical kinds used by proposal admission to detect a no-op. */
+const NO_OP_KINDS = new Set([
   "profile_change",
   "support_case",
   "support_resolution",
@@ -522,9 +514,14 @@ const KINDS = new Set([
  * shape, by `termRows`.
  */
 export function ownLayout(op: ReviewOperation) {
+  return customOperationLayout(op.terms ?? {}) !== undefined;
+}
+
+// Historical no-op detection is used by proposal admission, not presentation.
+function noOpUsesDemoChanges(op: ReviewOperation) {
   const t = op.terms ?? {};
   return (
-    (typeof t.kind === "string" && KINDS.has(t.kind)) ||
+    (typeof t.kind === "string" && NO_OP_KINDS.has(t.kind)) ||
     (typeof t.from_slot === "string" && typeof t.to_slot === "string") ||
     (typeof t.order_id === "string" && typeof t.refund_cents === "number")
   );
@@ -571,7 +568,7 @@ export function sides(key: string) {
   return undefined;
 }
 /**
- * Any Company's terms as rows, read from their shape alone. A field's name
+ * A known schema's terms as rows, read from their shape. A field's name
  * is its label and `*_cents` is money. Two fields named as a pair (`from_x`
  * and `to_x`, `x_before` and `x_after`, or `from` and `to` holding the same
  * fields) are one change, before and after. An ID is never a change and
@@ -587,6 +584,41 @@ export function sides(key: string) {
  * they are labelled from their names, never in a Company's words.
  */
 export function termRows(op: ReviewOperation, { titles = false } = {}) {
+  return conversationalOperation(op.terms ?? {})
+    ? describedTermRows(op, titles)
+    : exactTermRows(op, titles);
+}
+
+/** Unknown schemas get every field, without a domain interpretation. */
+function exactTermRows(op: ReviewOperation, titles: boolean) {
+  const terms = op.terms ?? {};
+  return {
+    changes: [],
+    rows: Object.entries(terms).map(([key, value]) => ({
+      key,
+      label:
+        titles && termLabel(op, key) !== fieldLabel(key)
+          ? `${termLabel(op, key)} (${exactText(key)})`
+          : /^[\p{L}\p{N}_-]+$/u.test(key)
+            ? key
+            : exactText(key),
+      value: exactText(value),
+    })),
+  };
+}
+
+function exactText(value: unknown) {
+  return (JSON.stringify(value) ?? "undefined").replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (char) =>
+      char
+        .split("")
+        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .join(""),
+  );
+}
+
+function describedTermRows(op: ReviewOperation, titles = false) {
   const t = op.terms ?? {};
   const named: Pick<ReviewOperation, "labels"> = titles ? op : {};
   const changes: { label: string; before: string; after: string }[] = [];
@@ -659,7 +691,9 @@ export function termRows(op: ReviewOperation, { titles = false } = {}) {
  */
 export function changesNothing(op: ReviewOperation) {
   const t = op.terms ?? {};
-  const rows = ownLayout(op) ? changes(op) : termRows(op).changes;
+  const rows = noOpUsesDemoChanges(op)
+    ? demoChanges(op)
+    : describedTermRows(op).changes;
   // An order's change lists only what differs (`changes`): none is nothing.
   if (typeof t.from_slot === "string" && typeof t.to_slot === "string")
     return rows.length === 0;
