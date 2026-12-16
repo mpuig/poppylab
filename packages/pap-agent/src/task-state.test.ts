@@ -78,12 +78,19 @@ it.each(["ordinary revision", "resume", "cancel", "idle", "forget"] as const)(
     const run = structuredClone(first);
     expect(id).toBeTruthy();
     switch (boundary) {
-      case "ordinary revision":
-        beginRoutedTask(run, "Actually, tomorrow", [origin]);
-        expect(recordTaskTurn(run, [origin], [], "Actually, tomorrow")).toBe(
+      case "ordinary revision": {
+        const asked = "Actually, tomorrow";
+        beginRoutedTask(run, asked, [origin]);
+        // A workspace's coarse topic is "other". Supply the same-group
+        // follow-on evidence an ordinary turn would have to record.
+        expect(recordTaskTurn(run, [origin], [], asked, "other")).toBe(id);
+        expect(rememberedTasks(run).active).toMatchObject({
           id,
-        );
+          revision: 2,
+          transition: "correction",
+        });
         break;
+      }
       case "resume":
         changeTask(run, "suspended");
         changeTask(run, "resumed", id);
@@ -163,7 +170,7 @@ function advance(run: Snapshot, event: Event) {
     case "follow":
       return recordTaskTurn(run, [origin], [], "More detail", "balance");
     case "correct":
-      return recordTaskTurn(run, [origin], [], "Actually, Tuesday");
+      return recordTaskTurn(run, [origin], [], "Actually, Tuesday", "balance");
     case "login": {
       const asked = "And yesterday?";
       beginRoutedTask(run, asked, [origin]);
@@ -226,6 +233,7 @@ function check(run: Snapshot, state: State, before: Snapshot, event: Event) {
       const nextInput =
         event === "follow" || event === "correct" || event === "login";
       expect(current.revision).toBe(previous!.revision! + Number(nextInput));
+      if (event === "correct") expect(current.transition).toBe("correction");
     }
     if (c.resume) {
       expect(c.resume.taskId).toBe(current.id);
