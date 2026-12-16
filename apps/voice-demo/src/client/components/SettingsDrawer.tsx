@@ -1,19 +1,26 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import type { ModelProvider } from "../../shared/types.ts";
+import type {
+  VoiceCredential,
+  VoiceCredentialSlot,
+} from "../hooks/use-voice-preferences.ts";
 import type { Copy } from "../lib/i18n.ts";
 
-export type AppSettings = {
+export type VoiceSettingsDraft = {
   target: string;
   realtimeVoice: string;
   useJev: boolean;
   jevTurnEnd: boolean;
   jevParallel: boolean;
-  jevApiKey: string;
   modelProvider: ModelProvider;
-  modelApiKey: string;
   modelName: string;
-  rememberKeys: boolean;
+  credentials: Record<VoiceCredentialSlot, VoiceCredential>;
+};
+
+export type AppSettings = VoiceSettingsDraft & {
+  modelApiKey: string;
+  jevApiKey: string;
 };
 
 type SettingsDrawerProps = {
@@ -24,7 +31,7 @@ type SettingsDrawerProps = {
   hasServerOpenAiKey: boolean;
   hasServerJevKey: boolean;
   onClose: () => void;
-  onSave: (next: AppSettings) => void;
+  onSave: (next: VoiceSettingsDraft) => void;
 };
 
 export function SettingsDrawer({
@@ -36,13 +43,61 @@ export function SettingsDrawer({
   onClose,
   onSave,
 }: SettingsDrawerProps): React.JSX.Element | null {
-  const [draft, setDraft] = useState<AppSettings>(settings);
+  const [draft, setDraft] = useState<VoiceSettingsDraft>(settings);
 
   React.useEffect(() => {
     if (open) setDraft(settings);
   }, [open, settings]);
 
   if (!open) return null;
+
+  const credentialField = (
+    slot: VoiceCredentialSlot,
+    id: string,
+    label: string,
+    placeholder: string,
+    configured: boolean,
+  ) => {
+    const credential = draft.credentials[slot];
+    const update = (next: VoiceCredential) =>
+      setDraft((current) => ({
+        ...current,
+        credentials: { ...current.credentials, [slot]: next },
+      }));
+    return (
+      <div key={slot} className="field-group">
+        <label className="field-label" htmlFor={id}>
+          {label}
+        </label>
+        <input
+          id={id}
+          className="input mono"
+          type="password"
+          autoComplete="off"
+          value={credential.value}
+          onChange={(e) => update({ value: e.target.value, remember: false })}
+          placeholder={placeholder}
+        />
+        {configured && (
+          <p className="field-hint">
+            Configured on server (you can leave this blank).
+          </p>
+        )}
+        <label className="checkbox-row">
+          <input
+            id={`${id}-remember`}
+            type="checkbox"
+            checked={credential.remember}
+            disabled={!credential.value.trim()}
+            onChange={(e) =>
+              update({ ...credential, remember: e.target.checked })
+            }
+          />
+          <span>{copy.rememberKeyLabel}</span>
+        </label>
+      </div>
+    );
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,6 +127,13 @@ export function SettingsDrawer({
         <form className="drawer-body" onSubmit={handleSubmit}>
           <section className="settings-section">
             <h3>Full-Duplex Voice (OpenAI Realtime)</h3>
+            {credentialField(
+              "realtime",
+              "set-realtime-key",
+              "OpenAI Realtime API key",
+              "sk-…",
+              hasServerOpenAiKey,
+            )}
             <div className="field-group">
               <label className="field-label" htmlFor="set-rt-voice">
                 Iris voice
@@ -133,28 +195,14 @@ export function SettingsDrawer({
                 transcript before running tools, without holding speech.
               </p>
             </div>
-            {(draft.useJev || draft.jevTurnEnd || draft.jevParallel) && (
-              <div className="field-group">
-                <label className="field-label" htmlFor="set-jev-key">
-                  TypeSafe AI (Jev) API key
-                </label>
-                <input
-                  id="set-jev-key"
-                  className="input mono"
-                  type="password"
-                  value={draft.jevApiKey}
-                  onChange={(e) =>
-                    setDraft({ ...draft, jevApiKey: e.target.value })
-                  }
-                  placeholder="ts_…"
-                />
-                {hasServerJevKey && (
-                  <p className="field-hint">
-                    Configured on server (you can leave this blank).
-                  </p>
-                )}
-              </div>
-            )}
+            {(draft.useJev || draft.jevTurnEnd || draft.jevParallel) &&
+              credentialField(
+                "jev",
+                "set-jev-key",
+                "TypeSafe AI (Jev) API key",
+                "ts_…",
+                hasServerJevKey,
+              )}
           </section>
 
           <section className="settings-section">
@@ -184,29 +232,14 @@ export function SettingsDrawer({
 
             {draft.modelProvider !== "demo" && (
               <>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="set-model-key">
-                    {copy.modelApiKeyLabel}
-                  </label>
-                  <input
-                    id="set-model-key"
-                    className="input mono"
-                    type="password"
-                    value={draft.modelApiKey}
-                    onChange={(e) =>
-                      setDraft({ ...draft, modelApiKey: e.target.value })
-                    }
-                    placeholder={
-                      draft.modelProvider === "anthropic" ? "sk-ant-…" : "sk-…"
-                    }
-                  />
-                  {draft.modelProvider === "openai-compatible" &&
-                    hasServerOpenAiKey && (
-                      <p className="field-hint">
-                        Configured on server (you can leave this blank).
-                      </p>
-                    )}
-                </div>
+                {credentialField(
+                  draft.modelProvider,
+                  "set-model-key",
+                  copy.modelApiKeyLabel,
+                  draft.modelProvider === "anthropic" ? "sk-ant-…" : "sk-…",
+                  draft.modelProvider === "openai-compatible" &&
+                    hasServerOpenAiKey,
+                )}
                 <div className="field-group">
                   <label className="field-label" htmlFor="set-model-name">
                     {copy.modelNameLabel}
@@ -228,17 +261,6 @@ export function SettingsDrawer({
                 </div>
               </>
             )}
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={draft.rememberKeys}
-                onChange={(e) =>
-                  setDraft({ ...draft, rememberKeys: e.target.checked })
-                }
-              />
-              <span>{copy.rememberKeysLabel}</span>
-            </label>
           </section>
 
           <div className="drawer-footer">

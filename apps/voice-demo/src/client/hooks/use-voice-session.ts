@@ -13,10 +13,11 @@ import type {
 import {
   loadInitialSettings,
   persistVoiceSettings,
+  resolveVoiceSettings,
   targetFromSettings,
   type useVoicePreferences,
 } from "./use-voice-preferences.ts";
-import type { AppSettings } from "../components/SettingsDrawer.tsx";
+import type { VoiceSettingsDraft } from "../components/SettingsDrawer.tsx";
 import { PoppyApiError, PoppyExternalClient } from "../lib/poppy-client.ts";
 import {
   accountReceiptKey,
@@ -316,8 +317,7 @@ export function useVoiceSession({
 
   const hasOpenAiKey =
     serverConfig?.hasServerOpenAiKey ||
-    (settings.modelProvider === "openai-compatible" &&
-      settings.modelApiKey.trim().length > 0);
+    settings.credentials.realtime.value.trim().length > 0;
   const authenticateManually = (
     operation: (client: PoppyExternalClient) => Promise<Account>,
     fallback: string,
@@ -351,7 +351,8 @@ export function useVoiceSession({
     void client?.signOut().catch(() => {});
   };
 
-  const handleSaveSettings = (next: AppSettings) => {
+  const handleSaveSettings = (draft: VoiceSettingsDraft) => {
+    const next = resolveVoiceSettings(draft);
     if (!serverConfig?.allowedTargets.includes(next.target)) return;
     const targetChanged = next.target !== settingsRef.current.target;
     if (targetChanged) handleSignOut();

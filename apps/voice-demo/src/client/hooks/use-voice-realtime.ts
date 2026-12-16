@@ -83,10 +83,7 @@ export function useVoiceRealtime({
       setVoiceStarting(true);
       const voiceCurrent = (): boolean => realtimeRef.current === rt;
       const rt: RealtimeWebRtcController = new RealtimeWebRtcController({
-        getOpenAiKey: () =>
-          settingsRef.current.modelProvider === "openai-compatible"
-            ? settingsRef.current.modelApiKey
-            : "",
+        getOpenAiKey: () => settingsRef.current.credentials.realtime.value,
         getConversationLanguage: () => languageRef.current,
         getVoice: () => settingsRef.current.realtimeVoice || "marin",
         jevTurnEnd: settingsRef.current.jevTurnEnd,
