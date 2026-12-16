@@ -418,6 +418,9 @@ async function serve(
         if (!parsed.ok) return error(parsed.error);
         const message = {
           text: parsed.value.text,
+          ...(parsed.value.noDecisions === true
+            ? { noDecisions: true as const }
+            : {}),
           ...(parsed.value.company === undefined
             ? {}
             : { company: parsed.value.company }),

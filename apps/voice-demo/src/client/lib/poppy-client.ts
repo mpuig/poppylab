@@ -816,6 +816,7 @@ export class PoppyExternalClient {
     conversationId: string,
     payload: {
       text: string;
+      noDecisions?: true;
       company?: string;
       model?: ModelChoice;
       language?: ConversationLanguage;

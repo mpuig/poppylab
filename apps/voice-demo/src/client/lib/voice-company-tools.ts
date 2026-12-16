@@ -206,6 +206,8 @@ export async function runCompanyTool(
           convId,
           {
             text: requestText,
+            // Realtime supplies this text, not the User's decision transcript.
+            noDecisions: true,
             ...(companyOrigin ? { company: companyOrigin } : {}),
             model,
             language: conversationLanguage(args.language, languageRef.current),

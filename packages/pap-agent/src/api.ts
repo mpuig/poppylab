@@ -688,6 +688,8 @@ export async function sendMessage(
   id: string,
   input: {
     text: string;
+    /** Restricts a message that must not be taken as the User's decision. */
+    noDecisions?: true;
     company?: string;
     model?: ModelChoice;
     /** The app's language or the device's locale: a hint (`languageHint`). */
@@ -702,6 +704,7 @@ export async function sendMessage(
     id,
     {
       message: input.text,
+      ...(input.noDecisions === true ? { noDecisions: true } : {}),
       ...(input.company !== undefined ? { company: input.company } : {}),
       ...model(input.model),
       ...(input.language !== undefined ? { language: input.language } : {}),

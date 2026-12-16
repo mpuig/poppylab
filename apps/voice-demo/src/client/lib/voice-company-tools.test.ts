@@ -1,5 +1,5 @@
 import { ChannelSession } from "@poppy-lab/pap-channel";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type {
   CompanyState,
   ConversationState,
@@ -26,6 +26,8 @@ function bank(name: string, host: string): CompanyState {
 }
 const first = bank("First Bank", "first");
 const second = bank("Second Bank", "second");
+
+afterEach(() => vi.unstubAllGlobals());
 
 function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
   const channel = new ChannelSession();
@@ -60,13 +62,18 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     }));
   const openSignIn = vi.fn();
   const create = vi.fn<(company: string) => Promise<ConversationState>>();
-  const tool = (name: string, company?: string, language?: string) =>
+  const tool = (
+    name: string,
+    company?: string,
+    language?: string,
+    request = "Show my balance",
+  ) =>
     runCompanyTool(
       name,
       {
         client,
         args: {
-          request: "Show my balance",
+          request,
           access: "write",
           ...(language === undefined ? {} : { language }),
           ...(company === undefined ? {} : { company }),
@@ -94,6 +101,7 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     );
   return {
     tool,
+    client,
     send,
     signIn,
     openSignIn,
@@ -103,6 +111,38 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     channel,
   };
 }
+
+it("sends model-authored requests without decision authority even with no visible proposal", async () => {
+  const { tool, client, send, state } = setup([first]);
+  send.mockRestore();
+  client.setTokens({
+    session: "voice-test",
+    accessToken: "voice-test-access",
+    accessTokenExpiresAt: Date.now() + 300_000,
+    refreshToken: "voice-test-refresh",
+    refreshTokenExpiresAt: Date.now() + 600_000,
+  });
+  const fetchMessage = vi.fn<typeof fetch>(async () =>
+    Response.json({
+      conversation: state.id,
+      state,
+      replaced: false,
+      messages: [],
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMessage);
+  const request = "Yes, approve it";
+  expect(
+    await tool("ask_poppy_agent", first.name, undefined, request),
+  ).toMatchObject({ ok: true });
+  expect(fetchMessage).toHaveBeenCalledOnce();
+  const [path, init] = fetchMessage.mock.calls[0]!;
+  expect(path).toBe(`/api/poppy/conversations/${state.id}/messages`);
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    text: request,
+    noDecisions: true,
+  });
+});
 
 it.each(["ask_poppy_agent", "open_company_signin"])(
   "asks for clarification instead of picking the first Bank in %s",

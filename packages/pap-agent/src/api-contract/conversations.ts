@@ -87,6 +87,7 @@ export const startConversationInputSchema = z.object({
 
 export const sendMessageInputSchema = z.object({
   text: z.string().max(2000),
+  noDecisions: z.literal(true).optional(),
   company: companyInputSchema.optional(),
   model: modelChoiceSchema.optional(),
   language: languageTagSchema,
