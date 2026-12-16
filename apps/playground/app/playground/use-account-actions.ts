@@ -6,7 +6,12 @@
  * consent tab (`consent-poll.ts`), which is the page's third effect.
  */
 import { useRef } from "react";
-import { retryNeedsReview } from "@poppy-lab/pap-channel";
+import {
+  retryNeedsReview,
+  activeCooldown,
+  holdEvidence,
+  type DecisionHold as ChannelHold,
+} from "@poppy-lab/pap-channel";
 import {
   isOperationState,
   isLanguage,
@@ -37,14 +42,7 @@ import {
   withPostDeadline,
 } from "./post-deadline";
 
-type DecisionHold = {
-  unconfirmed?: {
-    state: OperationState | undefined;
-    retryAt: number;
-    canSettle?: boolean;
-  };
-  cooldown?: { until: number; message: string };
-};
+type DecisionHold = ChannelHold<OperationState, { canSettle?: boolean }>;
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -170,8 +168,8 @@ export function useAccountActions(
   ) {
     const holds = holdsFor(ref);
     const hold = holds?.get(ref.revision);
-    if (hold?.cooldown && hold.cooldown.until > Date.now())
-      return hold.cooldown.message;
+    const cooldown = activeCooldown(hold);
+    if (cooldown) return cooldown.message;
     const pending = hold?.unconfirmed;
     const settle = action === "done" || action === "not_done";
     if (
@@ -205,10 +203,7 @@ export function useAccountActions(
       const hold: DecisionHold = {
         ...earlier,
         ...(cooldown ? { cooldown } : {}),
-        unconfirmed: {
-          state: previous?.state === "succeeded" ? "succeeded" : state,
-          retryAt: Math.max(previous?.retryAt ?? 0, retryAt ?? 0),
-        },
+        unconfirmed: holdEvidence(previous, state, retryAt),
       };
       holdDecision(ref, hold);
       return { ref, hold, previous };

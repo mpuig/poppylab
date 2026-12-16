@@ -5,6 +5,9 @@ import {
   decisionRecoveryState,
   retryNeedsReview,
   deltaSequence,
+  activeCooldown,
+  holdEvidence,
+  type DecisionHold as ChannelHold,
   isAnswerDelta,
   readTerminalEvent,
   type DecisionRecovery,
@@ -83,14 +86,7 @@ type DecisionResult = {
   state: ConversationState;
   code?: "agent_approval_declined";
 };
-type DecisionHold = {
-  unconfirmed?: {
-    recovery: DecisionRecovery;
-    state?: ProposalState;
-    retryAt: number;
-  };
-  cooldown?: { until: number; message: string };
-};
+type DecisionHold = ChannelHold<ProposalState, { recovery: DecisionRecovery }>;
 
 class DecisionResponseError extends PoppyApiError {
   constructor(
@@ -1191,10 +1187,13 @@ export class PoppyExternalClient {
           }),
         });
       } else if (unconfirmed) {
-        const state =
-          previous?.unconfirmed?.state === "succeeded"
-            ? "succeeded"
-            : error.operationState;
+        const { state, retryAt } = holdEvidence(
+          previous?.unconfirmed,
+          error.operationState,
+          error.retryAfterMs === undefined
+            ? 0
+            : Date.now() + error.retryAfterMs,
+        );
         this.heldDecisions.set(key, {
           ...previous,
           unconfirmed: {
@@ -1203,12 +1202,7 @@ export class PoppyExternalClient {
                 ? "settle_only"
                 : decisionRecovery(state),
             ...(state ? { state } : {}),
-            retryAt: Math.max(
-              previous?.unconfirmed?.retryAt ?? 0,
-              error.retryAfterMs === undefined
-                ? 0
-                : Date.now() + error.retryAfterMs,
-            ),
+            retryAt,
           },
         });
       }
@@ -1501,13 +1495,13 @@ function invalidResponse() {
 }
 
 function checkDecisionCooldown(hold: DecisionHold | undefined) {
-  const cooldown = hold?.cooldown;
-  if (cooldown && cooldown.until > Date.now())
+  const cooldown = activeCooldown(hold);
+  if (cooldown)
     throw new PoppyApiError(
       429,
       cooldown.message,
       "account_rate_limited",
-      cooldown.until - Date.now(),
+      cooldown.remaining,
     );
 }
 

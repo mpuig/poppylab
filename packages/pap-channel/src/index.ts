@@ -40,5 +40,10 @@ export {
   deltaSequence,
   type AnswerDelta,
 } from "./answer-delta.ts";
+export {
+  activeCooldown,
+  holdEvidence,
+  type DecisionHold,
+} from "./decision-hold.ts";
 export { readTerminalEvent } from "./terminal-event.ts";
 export type { TerminalEvent } from "./terminal-event.ts";
