@@ -1,3 +1,5 @@
+import { ProtocolError } from "@poppy-lab/pap-client";
+import { currentSummary, modelTurns } from "./session-memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -131,6 +133,58 @@ describe("signInCallback persistence failure handling", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     configureBackend(memoryBackend());
+  });
+
+  it.each([
+    ["profile", true],
+    ["profile balance", false],
+    ["profile balance orders", false],
+  ])("handles same-account re-consent to %s", async (scope, lost) => {
+    configureBackend(copyingBackend());
+    const signInState = "state_scope_change";
+    const cookies = makeCookies(signInState);
+    const visitor = visitorOf(cookies)!;
+    const held = await createRun(visitor, COMPANY);
+    const at = connected(COMPANY, "Market", "balance profile");
+    held.run.connections = [at];
+    at.companyAccount = "same-company-account";
+    at.conversation = { endpoint: `${COMPANY}/conversations`, id: "thread" };
+    at.auth = {
+      state: signInState,
+      verifier: "verifier",
+      issuer: COMPANY,
+      scopes: "balance profile orders",
+      expires: Date.now() + 60_000,
+    };
+    recordTurn(held.run, at, "Show my balance", "Balance marker 319");
+    held.run.summary = {
+      text: "Earlier balance marker 319",
+      at: Date.now(),
+      through: 1,
+      companies: [COMPANY],
+      accounts: [COMPANY],
+      held: { [COMPANY]: at.companyAccount },
+    };
+    expect(await releaseRun(visitor, held)).toBe(true);
+    state.papRequest
+      .mockRejectedValueOnce(new ProtocolError(401))
+      .mockResolvedValue({});
+    state.protocolRequest.mockResolvedValue({
+      access_token: "new_access",
+      refresh_token: "new_refresh",
+      token_type: "Bearer",
+      scope,
+    });
+
+    const response = await signInCallback(callbackRequest(signInState), cookies);
+    expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+    const saved = (await loadRun(visitor, held.id))!.run;
+    expect(saved.connections[0]).toMatchObject({
+      companyAccount: at.companyAccount,
+      scopes: scope,
+    });
+    expect(!!currentSummary(saved)).toBe(!lost);
+    expect(modelTurns(saved).some((t) => t.content.includes("319"))).toBe(!lost);
   });
 
   it("redirects to failed when releaseRun fails with RunNotSaved", async () => {

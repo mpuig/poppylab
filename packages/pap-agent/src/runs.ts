@@ -1235,11 +1235,19 @@ async function publishTransfer(
       (retired.archive ||
         copy.run.expires <= now ||
         runEpoch(to, copy.run) !== (await demoEpoch(b, to)));
+    // Storage ownership changed, not Company identity. Local Native
+    // capabilities must not cross that boundary, even on transfer recovery.
+    const run = structuredClone(copy.run);
+    run.selectionGeneration = randomId();
+    delete run.selectedService;
+    for (const turn of run.history) delete turn.nativeReadEvidence;
+    for (const connection of run.connections)
+      for (const turn of connection.publicHistory ?? []) delete turn.nativeReadEvidence;
     if (
       !(await b.put(
         to,
         key,
-        archive ? ended(copy.run, now) : copy.run,
+        archive ? ended(run, now) : run,
         destination!.version,
       ))
     )

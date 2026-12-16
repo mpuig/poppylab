@@ -41,6 +41,7 @@ import { logEntries } from "./protocol-log";
 import {
   forgetSummaryWith,
   MEMORY_LIMITS,
+  modelTurns,
   recentTurns,
 } from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
@@ -311,25 +312,26 @@ export function noteKind(run: Run, kind: ReadKind) {
   turnKinds.set(run, kind);
 }
 
-/**
- * The User's message before this turn's, when it was a request
- * (`ReadKind`): what an answer or a command this turn refers to. None
- * when it was anything else. A line kept before lines said what they were
- * read as has no `kind`, and counts as a request, as it did then; so does
- * a turn of a conversation kept before it had a transcript.
- */
-export function earlierRequest(run: Pick<Run, "transcript" | "history">) {
-  const tag = activeTurns.get(run as Run);
-  const before = (run.transcript ?? run.history).filter(
+/** The preceding request, only if its words are still in model context. The
+ * transcript classifies the line but cannot supply forgotten request text. */
+export function earlierRequest(run: Run) {
+  const retained = modelTurns(run).findLast(
+    (turn) => turn.role === "user" && !turn.direct && !turn.summary,
+  );
+  if (!retained || !run.transcript) return retained?.content;
+  const tag = activeTurns.get(run);
+  const last = run.transcript.findLast(
     (entry) =>
       entry.role === "user" &&
       !entry.direct &&
-      // Not one of this turn's own.
       (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
   );
-  const last = before.at(-1);
-  return last && (("kind" in last && last.kind) || "request") === "request"
-    ? last.content
+  return last &&
+    !last.earlier &&
+    (last.kind ?? "request") === "request" &&
+    last.company === retained.company &&
+    last.content === retained.content
+    ? retained.content
     : undefined;
 }
 

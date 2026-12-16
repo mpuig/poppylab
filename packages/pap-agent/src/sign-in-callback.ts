@@ -16,7 +16,7 @@ import { catalogCompanyAt } from "./company-catalog";
 import { APP_SIGN_IN_END, appSignIn, peekAppSignIn } from "./sign-in-cookie";
 import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
-import { keepTokenFields, tokenResponse } from "./token-response";
+import { keepTokenFields, scopeReduced, tokenResponse } from "./token-response";
 import { serving } from "./deployment";
 import {
   acquireRun,
@@ -336,6 +336,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     )) as Record<string, unknown>;
     const result = tokenResponse(raw, pending.scopes, !!dpop, true);
     // Asked while the connection still holds the sign-in this one replaces.
+    const previousScopes = connection.scopes;
     const used = await usedThisAccount(connection);
     replaced = connection.accountToken;
     // The sign-in being replaced, as the Session check below needs it.
@@ -404,6 +405,8 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     if (!sameAccount) {
       if (replaced) keepEarlierSignIn(run, connection);
       else backToPublic(run, connection, "first-login");
+    } else if (scopeReduced(previousScopes, connection.scopes)) {
+      backToPublic(run, connection);
     }
     // Whose this sign-in is, in Iris's own name for it: the same account's
     // name only when the Company's answers show it is the same account.

@@ -43,6 +43,7 @@ import { answering, readingAnswer } from "./reading-fixture";
 import { answerLabel, type Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
+import { forgetEarlier } from "./session-memory";
 import { rememberedTasks } from "./task-memory";
 import { beginTurn, noteKind, recordAsked, recordTurn } from "./transcript";
 import type { Caller } from "./web";
@@ -1708,10 +1709,7 @@ describe("the request that waits for a sign-in", () => {
     // Each line of the User's says what the agent read it as.
     beginTurn(run);
     noteKind(run, "request");
-    recordAsked(run, undefined, [], {
-      said: "placeholder request",
-      text: "I need you to sign in.",
-    });
+    recordTurn(run, c, "placeholder request", "I need you to sign in.");
     beginTurn(run);
     noteKind(run, "answer");
     recordAsked(run, undefined, [], { said: "alpha", text: "One moment." });
@@ -1771,6 +1769,22 @@ describe("the request that waits for a sign-in", () => {
     expect(signInQuestion(run, c, "read", []).choices).toHaveLength(1);
   });
 
+  it.each(["answer", "command"] as const)("does not recover a forgotten request for a consent %s", (kind) => {
+    const run = conversation();
+    const c = connected(bank, "Harborline Bank");
+    run.connections = [c];
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, "Synthetic forgotten marker 319", "Earlier answer");
+    forgetEarlier(run);
+    beginTurn(run);
+
+    const question = askNeed(run, c, { kind: "signin" }, [], "yes", undefined, undefined, kind);
+    expect(question?.text).not.toContain("319");
+    expect(c.resume).toBeUndefined();
+    expect(run.transcript).toContainEqual(expect.objectContaining({ content: "Synthetic forgotten marker 319" }));
+  });
+
   it("finds the request in a conversation stored before its lines said what they were read as", () => {
     // Stored before deploy: no `kind` on the User's lines.
     const stored = conversation();
@@ -1780,6 +1794,7 @@ describe("the request that waits for a sign-in", () => {
       { role: "user", content: "placeholder request", signedOut: true },
       { role: "assistant", content: "I need you to sign in." },
     ];
+    stored.history = [{ role: "user", content: "placeholder request" }];
     expect(
       keepRequest(stored, c, "alpha", { access: "read" }, false, "answer"),
     ).toBe("placeholder request");
