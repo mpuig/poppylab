@@ -1,0 +1,170 @@
+import { createHash } from "node:crypto";
+import { openApiTools, type ApiTool } from "@poppy-lab/pap-client";
+import { turnAddressed, type HeldTurn } from "./chat-turn";
+import { routingNames } from "./company-names";
+import { connectionAt, originOf } from "./connections";
+import { currentServiceReadChoice, type NativePlan } from "./native-admission";
+import { nativeReadDiscovery } from "./native-discovery";
+import { observation, rememberEvidence } from "./native-evidence";
+import { grounding } from "./native-grounding";
+import type { Held } from "./runs";
+import { boundHistory } from "./session-memory";
+import { recordOwnTold } from "./transcript";
+
+// Local fixtures only. There is deliberately no transport, credential or URL
+// fallback. The spec is public; the single response is bound to a test account.
+export type SyntheticReads = ReadonlyMap<
+  string,
+  { json: string; account?: string }
+>;
+type Plan = Extract<NativePlan, { kind: "serviceRead" }>;
+
+export function serviceReadFrame(
+  turn: HeldTurn,
+  held: Held,
+  plan: Plan,
+  fixtures: SyntheticReads,
+) {
+  const { run } = held;
+  const frame = nativeReadDiscovery(
+    held,
+    new Map(
+      [...plan.choices].map(([origin, { aside }]) => [origin, aside.operation]),
+    ),
+  );
+  const names = routingNames(turn.asked, turnAddressed(turn, []).companies());
+  let proposed: string | undefined;
+  let attempted = false;
+  const read: ApiTool = {
+    description:
+      "Stage one authorized read using a listed ref. No arguments other than ref. Execution is deferred until after the model returns.",
+    schema: {
+      type: "object",
+      properties: { ref: { type: "string" } },
+      required: ["ref"],
+      additionalProperties: false,
+    },
+    execute: async (input) => {
+      const origin = frame.claim(input);
+      proposed = attempted ? undefined : origin;
+      attempted = true;
+      return { staged: !!proposed };
+    },
+  };
+  async function resolve() {
+    const origin = proposed;
+    if (
+      !origin ||
+      names.conflict ||
+      names.matches.some((c) => originOf(c) !== origin)
+    )
+      return;
+    const choice = plan.choices.get(origin);
+    const at = connectionAt(run, origin);
+    const apis = at?.company?.document.apis;
+    const api = apis?.[0];
+    if (
+      !choice ||
+      !at ||
+      apis?.length !== 1 ||
+      api?.type !== "openapi" ||
+      !origin.endsWith(".example") ||
+      !origin.startsWith("https://") ||
+      !api.url.startsWith(origin + "/")
+    )
+      return;
+    const { operation, contract } = choice.aside;
+    const current = () =>
+      proposed === origin &&
+      frame.current() &&
+      currentServiceReadChoice(choice, held, turn.asked) &&
+      !!at.token &&
+      (at.tokenExpires ?? 0) > Date.now();
+    if (!current()) return;
+    const source = fixtures.get(api.url);
+    if (!source || source.account !== undefined || source.json.length > 256000)
+      return;
+    const spec: unknown = JSON.parse(source.json);
+    if (
+      createHash("sha256")
+        .update(JSON.stringify([api.url, spec]))
+        .digest("base64url") !== contract
+    )
+      return;
+    const tools = openApiTools(spec, api.url, {
+      allowProposals: false,
+      blockedPaths: [],
+      trace: () => {},
+      request: async (url, method, body, scopes) => {
+        const target = new URL(url);
+        const granted = new Set(at.scopes?.split(/\s+/));
+        if (
+          method !== "GET" ||
+          body !== undefined ||
+          target.origin !== origin ||
+          target.search ||
+          target.hash ||
+          target.username ||
+          target.password ||
+          !scopes.length ||
+          !scopes.every((s) => s && granted.has(s)) ||
+          !current()
+        )
+          return;
+        const response = fixtures.get(url);
+        if (
+          !response ||
+          response.account !== at.companyAccount ||
+          Buffer.byteLength(response.json) > 16000
+        )
+          return;
+        return JSON.parse(response.json) as unknown;
+      },
+    });
+    const tool = tools[operation];
+    if (!tool?.readOnly || Object.keys(tool.schema.properties ?? {}).length)
+      return;
+    const output: unknown = await tool.execute({});
+    if (!current()) return;
+    const fact = observation(operation, output);
+    if (
+      !fact?.measure ||
+      fact.values.length !== 1 ||
+      !output ||
+      typeof output !== "object" ||
+      Object.keys(output).length !== 2
+    )
+      return;
+    const results = [{ tool: operation, output }];
+    const text = grounding(run, turn.asked).render(String(fact.values[0]), [], {
+      origin,
+      results,
+    });
+    if (
+      !text.includes(
+        `${fact.measure.field}: ${fact.values[0]} ${fact.measure.unit}`,
+      )
+    )
+      return;
+    return { text, at, results };
+  }
+  return {
+    metadata: { list_services: frame.list, read_service: read },
+    close: frame.close,
+    async answer() {
+      const result = await resolve().catch(() => undefined);
+      if (
+        !result ||
+        !frame.current() ||
+        !proposed ||
+        !currentServiceReadChoice(plan.choices.get(proposed)!, held, turn.asked)
+      )
+        return;
+      const { text, at, results } = result;
+      recordOwnTold(run, at, [originOf(at)], turn.asked, text);
+      rememberEvidence(run, at, results);
+      boundHistory(run);
+      return text;
+    },
+  };
+}

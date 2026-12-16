@@ -6,7 +6,13 @@ import { bindDraft, publishDisclosure } from "./native-workspace";
 import { accountsIn } from "./history-provenance";
 import type { Caller } from "./web";
 
-export async function nativeChatTurn(input: NativeInput, caller: Caller) {
+import type { SyntheticReads } from "./native-service-read";
+
+export async function nativeChatTurn(
+  input: NativeInput,
+  caller: Caller,
+  fixtures?: SyntheticReads,
+) {
   let discovery = false;
   let publish: (() => void) | undefined;
   const result = await runChat(input, caller, () => {
@@ -14,7 +20,8 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
     return (request, held) => {
       const plan = admit(request, held);
       if (!plan || !held) return null;
-      discovery = plan.kind === "discovery";
+      if (plan.kind === "serviceRead" && !fixtures) return null;
+      discovery = plan.kind === "discovery" || plan.kind === "serviceRead";
       return {
         preserveQuestion:
           plan.kind === "review" ||
@@ -22,21 +29,26 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
           plan.kind === "aside" ||
           (plan.kind === "local" && plan.navigation !== undefined),
         execute: (turn) =>
-          nativeTurn(turn, plan, (payload) => {
-            if (
-              (plan.kind !== "prepare" && plan.kind !== "revise") ||
-              !plan.preparation.localDraft
-            )
-              throw Error("Unexpected local draft");
-            if (!turn.scope.connection) throw Error("Missing draft context");
-            bindDraft(
-              plan.preparation,
-              held,
-              accountsIn(held.run, turn.scope.connection, turn.scope.context),
-            );
-            publish = () =>
-              publishDisclosure(plan.target, plan.preparation, payload);
-          }),
+          nativeTurn(
+            turn,
+            plan,
+            (payload) => {
+              if (
+                (plan.kind !== "prepare" && plan.kind !== "revise") ||
+                !plan.preparation.localDraft
+              )
+                throw Error("Unexpected local draft");
+              if (!turn.scope.connection) throw Error("Missing draft context");
+              bindDraft(
+                plan.preparation,
+                held,
+                accountsIn(held.run, turn.scope.connection, turn.scope.context),
+              );
+              publish = () =>
+                publishDisclosure(plan.target, plan.preparation, payload);
+            },
+            fixtures,
+          ),
       };
     };
   });
