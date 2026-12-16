@@ -40,7 +40,7 @@ Voice requires a matching `Origin` on API writes and checks browser fetch metada
 
 ## Client lifecycle
 
-[App.tsx](src/client/App.tsx) wires the views to hooks. The [channel SDK](../../docs/channel-sdk.md) coordinates local work. The [agent runtime](../../docs/architecture.md) owns the stored conversation and checks every decision. The WebRTC connection to Realtime and the event stream from Iris are independent.
+[App.tsx](src/client/App.tsx) wires the views to hooks. The [channel SDK](../../docs/channel-sdk.md) coordinates local work, and `@poppy-lab/pap-agent/ui` supplies browser-safe view helpers and types without importing agent grants, storage or models (`src/client/lib/agent-ui.test.ts`). The [agent runtime](../../docs/architecture.md) owns the stored conversation and checks every decision. The WebRTC connection to Realtime and the event stream from Iris are independent.
 
 | Concern                                 | Start here                                                                                                                                                                              |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

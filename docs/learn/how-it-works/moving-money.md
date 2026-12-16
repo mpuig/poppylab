@@ -186,9 +186,10 @@ card shows the bank's confirmation and who approved, and Iris says: "Done. You
 approved the $1,000.00 transfer at Harborline Bank, and it has been carried out."
 
 The approval is something only Elena gives: the button, or her own answer
-to the question Iris asked about these terms. Iris reads that answer by fixed
-words, before any model sees the message. Nothing a model or the bank writes
-can stand in for it.
+to the question Iris asked about these terms. With a model selected, it reads
+which option her words pick and Iris's own code acts only on the open question
+for that exact revision; without a model, only the button approves. Nothing a
+model or the bank writes can stand in for it.
 
 <details>
 <summary>What travelled</summary>

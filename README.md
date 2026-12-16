@@ -47,12 +47,10 @@ The [voice client](apps/voice-demo/README.md) uses OpenAI Realtime over WebRTC a
 With `pnpm dev` running, start the voice client in another terminal:
 
 ```sh
-cp apps/voice-demo/.env.example apps/voice-demo/.env.local
-# Set OPENAI_API_KEY in apps/voice-demo/.env.local
 pnpm dev:voice
 ```
 
-Open [localhost:4600](http://localhost:4600). In the playground, `/conversation-lab` also lets you record or replay a speech clip, compare turn-taking policies, and inspect timing captures imported from Voice Lab.
+Open [localhost:4600](http://localhost:4600) and enter your provider API key in **Settings** (BYOK). Server-side keys in `.env.local` are disabled for browsers unless gated behind a trusted proxy sending `X-Voice-Access` matching `VOICE_ACCESS_SECRET`; see [server-funded access](apps/voice-demo/README.md#server-funded-access). In the playground, `/conversation-lab` also lets you record or replay a speech clip, compare turn-taking policies, and inspect timing captures imported from Voice Lab.
 
 ## Demo Companies
 

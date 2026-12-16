@@ -313,8 +313,10 @@ SHA-256 of the bytes each `url` returns equals that entry's `digest`.
 - Bind each conversation to its owner: the agent, the user and, once a request
   carries a token, that account. Anyone else gets `conversation_not_found`.
 - Bound everything: conversations per user, messages and bytes per conversation,
-  `data` per message and the request IDs you remember. Lantern keeps the newest
-  64, more than the 40 messages it allows.
+  `data` per message and the request IDs you remember. Lantern retains every
+  accepted request ID until it forgets the thread, and at 64 distinct IDs
+  refuses new ones with `409 conversation_capacity` (keeping one extra slot
+  for `close`), rather than silently forgetting earlier IDs.
 - Check `parent_conversation_id` first. An unknown parent is
   `conversation_not_found` and a closed one is `conversation_closed`, because
   the specification doesn't make Direct Conversations optional

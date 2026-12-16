@@ -66,7 +66,7 @@ Poppy scopes, not ESPI's `FB=…` scope strings. Each is described in `auth.scop
 
 - **Meters are chosen at consent.** When a sign-in requests a scope that reads a meter, the consent page lists the chosen customer's meters, all ticked by default. The grant records them (Fernwick uses the gateway's `selectResources`), and approving with no meter is turned down (`400 invalid_request`) rather than granted empty. `espi:customer` alone reads no meter and asks for none.
 - **The choice holds for the whole grant.** The ESPI-shaped API, the Company's own API and its Company Agent see the chosen meters only, and a meter outside the choice is answered as one that doesn't exist. This is the rule Harborline follows for accounts.
-- **Security.** Direct Sign-In only, with PKCE, `private_key_jwt` and DPoP-bound tokens, and PAR offered.
+- **Security.** Direct Sign-In with PKCE, `private_key_jwt`, DPoP-bound tokens and PAR offered (Fernwick also offers Device Sign-In using the same consent sheet and meter selection; Iris uses Direct Sign-In).
 
 ## The subscription is the grant
 

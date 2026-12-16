@@ -1199,9 +1199,14 @@ const turnResponses = (done: string) => ({
     },
   },
   ...errors,
+  "400": {
+    description:
+      "Invalid request payload or precondition failed (including `invalid_answer` when a `company`, `together`, `connect` or `swap` choice does not match the open question or allowed Companies).",
+    ...json(ref("Error")),
+  },
   "409": {
     description:
-      'Another request holds the conversation (`busy`), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Retry one of them, or once the user has checked with the Company settle it with their word (`decideProposal` with `settle`, or a message: "it was done", "it wasn\'t done"); for something new, start a new conversation.',
+      'Another request holds the conversation (`busy`), a consistent read or save could not be obtained (`conversation_read_conflict`, `conversation_save_conflict`; reload before taking another action), or the Company proposed a change while all 20 proposals kept for it are approvals whose outcome is unknown (`proposals_full`: nothing was kept or done). Retry one of them, or once the user has checked with the Company settle it with their word (`decideProposal` with `settle`, or a message: "it was done", "it wasn\'t done"); for something new, start a new conversation.',
     ...json(ref("Error")),
   },
 });
@@ -1483,7 +1488,7 @@ export function openApiDocument() {
             },
             "409": {
               description:
-                "Another request holds the conversation; the account-wide approval fence prevented a new decision (`approval_unsettled`): no new request was sent, check the original conversation and do not ask for a new approval; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
+                "Another request holds the conversation; a storage save conflict occurred (`conversation_save_conflict`: reload and check the outcome before taking another action); the account-wide approval fence prevented a new decision (`approval_unsettled`): no new request was sent, check the original conversation and do not ask for a new approval; the revision isn't the proposal's current one, or the Company answered the approval with other terms (`terms_changed`): nothing was performed, so show the proposal as `getConversation` gives it now; a `retry` was refused by the Company on the same terms (`approval_not_accepted`: reread the conversation for an active `proposed` revision before reopening manual review); the proposal's approval was already recorded and its outcome is unknown (`outcome_unknown`): `retry` or `settle` it, and don't ask for the change again, since it may have been made; the proposal was already decided or answered, or a `retry` or `settle` found its outcome known (`outcome_known`): nothing was sent, and the proposal says how it ended; or a `retry` with no approval out (`nothing_to_retry`).",
               ...json(ref("Error")),
             },
             "410": {

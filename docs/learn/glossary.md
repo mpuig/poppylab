@@ -184,6 +184,13 @@ conversations and feedback, still attributed to a Session. See
 its interfaces. The lab's Companies list theirs in the tasks response, and the
 playground's Inspector shows that list. Iris loads none.
 
+**Standing instruction.** A rule the user sets in their Personal Agent for one
+Company and account (for example, approve exchanges up to a dollar limit without
+asking). Deterministic code checks the rule against exact operation terms and
+hourly limits; never the model. See
+[Approvals](operations.md#who-approves) and
+[Letting the agent approve for you](how-it-works/letting-the-agent-approve-for-you.md).
+
 **Streaming.** Reading a conversation's events as server-sent events instead of
 waiting reads
 ([§8.6](https://personalagentprotocol.org/docs/1.0/spec#streaming)). Every lab
@@ -193,6 +200,18 @@ Company streams. See
 **Terms.** The data in an operation that defines exactly what will happen:
 amounts, dates, items. What the user approves. See
 [One task](one-task.md#8-propose-the-change).
+
+**UCP.** Universal Commerce Protocol, a commerce-specific protocol for
+catalogues, carts and checkout that can coexist with Poppy through the `ucp`
+extension. See [Poppy compared](compared.md#against-ucp) and
+[Domain extensions](extensions/README.md).
+
+**Uncertain outcome (and settlement).** The state of an approval that was
+checkpointed or sent without a confirmed reply: the change may have happened, so
+the agent never proposes it again or approves a second time. The user can retry
+the identical approval or settle it locally with what they verified at the
+Company ("done" or "not done"). See
+[Approvals](operations.md#retries-and-at-most-once).
 
 **User.** The person a Personal Agent acts for.
 
