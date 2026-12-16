@@ -15,6 +15,7 @@ import { hasNeed } from "./account-needs";
 import { clientFor } from "./agent-keys";
 import type { Connection } from "./run-types";
 import { declaredExtensions } from "./session";
+import type { OfflineDispatch, SignedRehearsal } from "./native-service-read";
 
 /** Internal fixture evidence only. Neither a Connection nor discovery, service
  * metadata, or model output can attest to what an issuer bound to a token. */
@@ -42,15 +43,17 @@ type InspectedRead = Readonly<{
   scopes: readonly string[];
 }>;
 
-type OfflineDispatch = (
-  url: string,
-  request: Readonly<{
-    method: "GET";
-    headers: Readonly<Record<string, string>>;
-    signal: AbortSignal;
-  }>,
-  beforeSend: () => void,
-) => Promise<unknown>;
+export function prepareSyntheticGrant(
+  issuance: ReadonlyMap<string, SyntheticReadIssuance>,
+  operator: OperatorKey,
+): SignedRehearsal["prepare"] {
+  return (input) =>
+    nativeReadGrant({
+      ...input,
+      operator,
+      issuance: issuance.get(input.target.apiBase),
+    });
+}
 
 const denied = () => new Error("Native read not authorized");
 const present = (value: unknown): value is string =>
@@ -92,6 +95,7 @@ export function nativeReadGrant({
   signal,
   current,
   dispatch,
+  retainCheck,
 }: {
   connection: Connection;
   target: InspectedRead;
@@ -100,6 +104,8 @@ export function nativeReadGrant({
   signal: AbortSignal;
   current: () => boolean;
   dispatch: OfflineDispatch;
+  /** Keep the same grant checks through the synchronous record boundary. */
+  retainCheck?: (check: () => void) => void;
 }) {
   const { url, apiBase } = target;
   const required = scopeList(target.scopes);
@@ -266,6 +272,7 @@ export function nativeReadGrant({
         );
         if (!authorized) throw denied();
         check();
+        retainCheck?.(check);
         return result;
       } finally {
         open = false;

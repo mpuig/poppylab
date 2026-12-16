@@ -410,6 +410,24 @@ export async function endedConversation(
   return run?.archived ? { keptUntil: run.keepUntil } : undefined;
 }
 
+// The final synchronous send hook cannot await storage. Also invalidate
+// in-flight rehearsals when this process publishes a new demo epoch. This
+// is not a cross-process fence; the storage checkpoint remains mandatory.
+const pendingReads = new Map<string, Set<AbortController>>();
+export function watchNativeReadReset(
+  visitor: string,
+  controller: AbortController,
+) {
+  const pending = pendingReads.get(visitor) ?? new Set<AbortController>();
+  pendingReads.set(visitor, pending);
+  pending.add(controller);
+  return () => {
+    pending.delete(controller);
+    if (!pending.size && pendingReads.get(visitor) === pending)
+      pendingReads.delete(visitor);
+  };
+}
+
 /**
  * Starts the demo over: every Company meets this visitor as a new person
  * (a new User ID, so a fresh copy of its test customers), and the running
@@ -431,6 +449,9 @@ export async function resetDemo(visitor: string): Promise<boolean> {
     observe("storage.reset_conflict");
     return false;
   }
+  const pending = pendingReads.get(visitor);
+  pendingReads.delete(visitor);
+  if (pending) for (const controller of pending) controller.abort();
   // Publishing the epoch fences the old runs even if cleanup loses a CAS.
   for (const [key, entry] of await b.list(visitor, "run:")) {
     // Re-read the epoch rather than ending a run created after a later reset.

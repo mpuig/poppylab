@@ -16,7 +16,10 @@ import { connected } from "./company-fixture";
 import { defaultGrantStamp } from "./default-grant";
 import { nativeDefaultResource } from "./native-default-resource";
 import { nativeChatTurn } from "./native-entry";
-import type { SyntheticReadIssuance } from "./native-read-grant-fixture";
+import {
+  prepareSyntheticGrant,
+  type SyntheticReadIssuance,
+} from "./native-read-grant-fixture";
 import type { SignedRehearsal } from "./native-service-read";
 import { NativeWorkspace } from "./native-workspace";
 import { apiContract } from "./openapi-runtime";
@@ -242,8 +245,8 @@ it.each([
             protocolRequest(endpoint, init, [], undefined, { beforeSend }),
         );
         const signed: SignedRehearsal = {
-          issuance,
-          operator,
+          prepare: prepareSyntheticGrant(issuance, operator),
+          measure: { field: "height", unit: "m" },
           dispatch,
           signal: new AbortController().signal,
         };

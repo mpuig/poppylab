@@ -6,24 +6,41 @@ import { connectionAt, originOf } from "./connections";
 import { currentServiceReadChoice, type NativePlan } from "./native-admission";
 import { nativeReadDiscovery } from "./native-discovery";
 import { nativeDefaultResource } from "./native-default-resource";
-import {
-  nativeReadGrant,
-  type SyntheticReadIssuance,
-} from "./native-read-grant-fixture";
+import type { Connection } from "./run-types";
 import { scopeLossSignal } from "./scope-loss";
 import { observation, rememberEvidence } from "./native-evidence";
 import { grounding } from "./native-grounding";
-import type { Held } from "./runs";
+import { watchNativeReadReset, type Held } from "./runs";
 import { boundHistory } from "./session-memory";
 import { recordOwnTold } from "./transcript";
 
 // Local fixtures only. No default dispatcher, network fallback or public flag.
 // The signed rehearsal replaces the response map, never the inspected spec.
-type Grant = Parameters<typeof nativeReadGrant>[0];
+export type OfflineDispatch = (
+  url: string,
+  request: Readonly<{
+    method: "GET";
+    headers: Readonly<Record<string, string>>;
+    signal: AbortSignal;
+  }>,
+  beforeSend: () => void,
+) => Promise<unknown>;
 export type SignedRehearsal = {
-  issuance: ReadonlyMap<string, SyntheticReadIssuance>;
-  operator: Grant["operator"];
-  dispatch: Grant["dispatch"];
+  prepare: (input: {
+    connection: Connection;
+    target: { apiBase: string; url: string; scopes: readonly string[] };
+    signal: AbortSignal;
+    current: () => boolean;
+    retainCheck: (check: () => void) => void;
+    dispatch: OfflineDispatch;
+  }) => (
+    url: string,
+    method: string,
+    body: unknown,
+    scopes: readonly string[],
+  ) => Promise<unknown>;
+  measure: Readonly<{ field: string; unit: string }>;
+  dispatch: OfflineDispatch;
   signal: AbortSignal;
 };
 export type SyntheticReads = ReadonlyMap<
@@ -40,8 +57,16 @@ export function serviceReadFrame(
 ) {
   const { run } = held;
   const signed = fixtures.signed;
+  const reset = new AbortController();
   const signal =
-    signed && AbortSignal.any([signed.signal, scopeLossSignal(run)]);
+    signed &&
+    AbortSignal.any([
+      signed.signal,
+      scopeLossSignal(run),
+      reset.signal,
+      AbortSignal.timeout(120_000),
+    ]);
+  let validateGrant: (() => void) | undefined;
   const frame = nativeReadDiscovery(
     held,
     new Map(
@@ -111,8 +136,20 @@ export function serviceReadFrame(
       return;
     const spec: unknown = JSON.parse(source.json);
     if (!current() || apiContract(api.url, spec) !== contract) return;
+    let declaredUrl: string | undefined;
     if (signed) {
-      const servers = (spec as { servers?: unknown }).servers;
+      // This rehearsal admits only a single literal operation, not a subset
+      // of an oversized catalog or a URL normalized from another path.
+      const { servers, paths } = spec as {
+        servers?: unknown;
+        paths?: Record<string, { get?: { operationId?: string } }>;
+      };
+      const entries = Object.entries(paths ?? {});
+      if (entries.length !== 1) return;
+      const [path, item] = entries[0]!;
+      if (Object.keys(item).length !== 1 || item.get?.operationId !== operation)
+        return;
+      declaredUrl = origin + path;
       if (
         !Array.isArray(servers) ||
         servers.length !== 1 ||
@@ -142,19 +179,36 @@ export function serviceReadFrame(
           return;
         if (signed && signal) {
           const eligible = () =>
-            current() && nativeDefaultResource(at, origin, url);
+            url === declaredUrl &&
+            current() &&
+            nativeDefaultResource(at, origin, url);
           if (!eligible()) return;
-          const send = nativeReadGrant({
+          const send = signed.prepare({
             connection: at,
             target: { apiBase: origin, url, scopes },
-            issuance: signed.issuance.get(origin),
-            operator: signed.operator,
             signal,
             current: eligible,
+            retainCheck: (check) => {
+              validateGrant = check;
+            },
             dispatch: async (endpoint, init, beforeSend) => {
               if (!eligible() || !(await frame.checkpoint()) || !eligible())
                 return;
-              return signed.dispatch(endpoint, init, beforeSend);
+              // Even an uncooperative fixture cannot keep the frame open after
+              // cancellation. The grant retires the hook when this race ends.
+              let stop!: () => void;
+              const promise = new Promise<void>((resolve) => {
+                stop = resolve;
+              });
+              signal.addEventListener("abort", stop, { once: true });
+              try {
+                return await Promise.race([
+                  promise,
+                  signed.dispatch(endpoint, init, beforeSend),
+                ]);
+              } finally {
+                signal.removeEventListener("abort", stop);
+              }
             },
           });
           const result = await send(url, method, body, scopes);
@@ -179,6 +233,13 @@ export function serviceReadFrame(
     if (!current()) return;
     const fact = observation(operation, output);
     if (!fact?.measure) return;
+    if (
+      signed &&
+      (fact.measure.kind !== "unit" ||
+        fact.measure.field !== signed.measure.field ||
+        fact.measure.unit !== signed.measure.unit)
+    )
+      return;
     const results = [{ tool: operation, output }];
     const text = grounding(run, turn.asked).render(String(fact.values[0]), [], {
       origin,
@@ -201,8 +262,23 @@ export function serviceReadFrame(
     async answer() {
       if (phase !== "sealed") return;
       phase = "spent";
-      const result = await resolve().catch(() => undefined);
-      if (!result || !current()) return;
+      const unwatch =
+        signed && run.visitor
+          ? watchNativeReadReset(run.visitor, reset)
+          : undefined;
+      let result;
+      try {
+        result = await resolve();
+        if (!result || !current()) return;
+        if (signed) {
+          if (!validateGrant) return;
+          validateGrant();
+        }
+      } catch {
+        return;
+      } finally {
+        unwatch?.();
+      }
       const { text, at, results } = result;
       recordOwnTold(run, at, [originOf(at)], turn.asked, text);
       rememberEvidence(run, at, results);

@@ -88,8 +88,23 @@ increment. Moved or unbound runs are ineligible. The fence assumes one-way
 transfers and no delete/recreate of the same keys with repeated versions.
 It orders a storage decision, not a network send. A caller must separately
 check the exact contract, resource and grant before and after the checkpoint,
-through dispatch and before disclosure. The synthetic turn still uses its
-fixture map; no new model tool or network path is enabled.
+through dispatch and before disclosure.
+
+**NSD3e (signed offline rehearsal):** `native-signed-turn.test.ts` swaps
+public descriptions across five synthetic Companies. A scripted model stages
+one claim, then the host checks a single literal OpenAPI GET, a pinned field
+and unit, separate synthetic issuance, local grant continuity and the storage
+checkpoint. The test supplies `protocolRequest` with mocked DNS and sender,
+blocks sockets and checks one signed GET and the retained observation. The
+signed path never falls back to the response map. The selecting model sees
+no response; later authorized turns can recall the rendered observation.
+
+A reset published in this process aborts pending signed rehearsals, including
+between the checkpoint and the final synchronous send hook. Cross-process
+revocation after that checkpoint cannot be detected synchronously. The host
+must trust the injected dispatcher to call the hook before sending; rejecting
+an unchecked result cannot undo a send. There is no default adapter, public
+flag or live integration. The scripted selection is not a model accuracy test.
 
 **NSD3 gate:** do not replace the map with generic `connect`. Require a
 pre-inspected exact endpoint, an existing PAP session, verified token-specific

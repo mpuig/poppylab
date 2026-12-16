@@ -11,7 +11,10 @@ import type { HeldTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
 import { defaultGrantStamp } from "./default-grant";
 import * as evidence from "./native-evidence";
-import type { SyntheticReadIssuance } from "./native-read-grant-fixture";
+import {
+  prepareSyntheticGrant,
+  type SyntheticReadIssuance,
+} from "./native-read-grant-fixture";
 import { nativeDefaultResource } from "./native-default-resource";
 import { serviceReadFrame, type SignedRehearsal } from "./native-service-read";
 import { NativeWorkspace, takeAside } from "./native-workspace";
@@ -56,7 +59,7 @@ afterEach(() => {
   }
 });
 
-async function stagedRead() {
+async function stagedRead(route?: "normalized" | "duplicate") {
   const backend = memoryBackend();
   configureBackend(backend);
   expect(await resetDemo(visitor)).toBe(true);
@@ -116,9 +119,17 @@ async function stagedRead() {
       const spec = {
         servers: [{ url: origin }],
         paths: {
-          [path]: {
+          [route === "normalized" ? `/ignored/..${path}` : path]: {
             get: { operationId: operation, "x-poppy-scopes": [scopes] },
           },
+          ...(route === "duplicate"
+            ? {
+                ...Object.fromEntries(
+                  Array.from({ length: 64 }, (_, i) => [`/other${i}`, {}]),
+                ),
+                "/duplicate": { get: { operationId: operation } },
+              }
+            : {}),
         },
       };
       contracts.set(origin, apiContract(specUrl, spec));
@@ -175,9 +186,9 @@ async function stagedRead() {
   );
   const fixtures = Object.assign(sources, {
     signed: {
-      issuance,
-      operator,
+      prepare: prepareSyntheticGrant(issuance, operator),
       dispatch,
+      measure: { field: "height", unit: "m" },
       signal: new AbortController().signal,
     },
   });
@@ -362,6 +373,63 @@ it.each([
   if (kind === "grant replacement")
     expect(nativeDefaultResource(s.at, target, target + path)).toBe(true);
   expect(s.sent).toHaveBeenCalledTimes(timing === "beforeSend" ? 0 : 1);
+});
+
+it.each(["normalized", "duplicate"] as const)(
+  "rejects a %s route before checkpoint",
+  async (route) => {
+    const s = await stagedRead(route);
+    const version = s.held.version;
+    expectNoRead(s, await s.frame.answer());
+    expect(s.held.version).toBe(version);
+    expect(s.dispatch).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { height: 4, unit: "km" },
+  { depth: 4, unit: "m" },
+])("does not record a different measure: %o", async (result) => {
+  const s = await stagedRead();
+  s.dispatch.mockImplementationOnce(async (url, _init, beforeSend) => {
+    beforeSend();
+    s.sent(url);
+    return result;
+  });
+  expectNoRead(s, await s.frame.answer());
+  expect(s.sent).toHaveBeenCalledOnce();
+});
+
+it("rechecks the grant after transport returns, before recording", async () => {
+  const s = await stagedRead();
+  const original = evidence.observation;
+  const observe = vi
+    .spyOn(evidence, "observation")
+    .mockImplementationOnce((tool, output) => {
+      const result = original(tool, output);
+      queueMicrotask(() => {
+        delete s.at.sessionKey;
+      });
+      return result;
+    });
+  expectNoRead(s, await s.frame.answer());
+  expect(observe).toHaveBeenCalled();
+  expect(s.sent).toHaveBeenCalledOnce();
+});
+
+it("retires a stalled dispatcher on reset even when it ignores cancellation", async () => {
+  const s = await stagedRead();
+  const entered = deferred();
+  s.dispatch.mockImplementationOnce(() => {
+    entered.resolve();
+    return new Promise<never>(() => {});
+  });
+  const pending = s.frame.answer();
+  await entered.promise;
+  expect(await resetDemo(visitor)).toBe(true);
+  expectNoRead(s, await pending);
+  expect(s.dispatch.mock.calls[0]![2]).toThrow();
+  expect(s.sent).not.toHaveBeenCalled();
 });
 
 it("drops a signed response over the byte limit before observation", async () => {
