@@ -1232,6 +1232,8 @@ describe("accountAction persistence failure handling", () => {
       const details = "synthetic B previous account detail";
       const result = `Paid ${details}`;
       const terms = {
+        source_account_id: "checking",
+        recipient_id: "payee",
         recipient_name: details,
         amount_cents: 8100,
         currency: "USD",

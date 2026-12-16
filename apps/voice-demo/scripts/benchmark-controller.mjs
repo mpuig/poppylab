@@ -83,7 +83,7 @@ async function simulate(mode, scenario, capture) {
     const controller = new RealtimeWebRtcController({
       jevTurnEnd: mode === "jev",
       jevParallel: mode === "parallel",
-      getLanguage: () => "en",
+      getConversationLanguage: () => "en",
       getProposalKey: noop,
       getVoice: noop,
       getOpenAiKey: noop,
