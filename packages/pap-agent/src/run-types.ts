@@ -421,6 +421,9 @@ export type Run = {
   history: Turn[];
   /** Rotated on explicit forgetting; invalidates local pre-forget capabilities. */
   memoryGeneration?: string;
+  /** Local Direct target only. Keep the generation even after deselection. */
+  selectionGeneration?: string;
+  selectedService?: { origin: string; fingerprint: string };
   taskMemory?: TaskMemory;
   /** What the model remembers of the turns before `history`. */
   summary?: SessionSummary;

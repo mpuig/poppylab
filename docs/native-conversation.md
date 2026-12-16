@@ -71,6 +71,14 @@ The fourth reply was “Necessito que seleccionis l’empresa per poder tornar a
 
 Run `pnpm --filter @poppy-lab/pap-agent exec vitest run src/native-read.test.ts` for the offline core controls. They check the exposed tools, synthetic authenticated GETs, account provenance, missing permissions and rejection paths with model doubles. The matched provider run was manual, not part of the tests or `bench:native`.
 
+## Local Direct target recovery
+
+The newer internal `localSelection(caller, id, command)` control is separate from the original in-memory experiment below. An authenticated local host can remember an exact selection with `{ remember: workspace.selection }`, explicitly reopen the expected origin with `{ restore: origin }`, or deselect with `{ clear: true }`. Use the **returned** cold Direct workspace after a successful remember or restore. `workspace.clear()` alone only retires that local handle. Never infer a restore command from chat, history or a service suggestion.
+
+Under the run lease, the host stores an origin and a fingerprint of conversation, visitor, epoch, memory generation, selection generation, origin, connection incarnation, account, consent version and scopes. The digest is an equality check inside trusted storage, not a credential. Each successful command rotates the selection generation and requires readback. Observing a broken binding retires the preference. A busy, unavailable or unconfirmed result yields no handle. Older handles fail on subsequent admission; this does not recall bytes already sent.
+
+No tools, proposals, preview text, tickets or grants are reconstructed. The next turn still needs normal Native admission and live discovery. There is no automatic OAuth or Retry continuation. Offline tests reconstruct a workspace from a reloaded run in the memory backend, not a deployed multi-worker session. Reconnects and consent changes still require writers to advance their identity fields.
+
 ## Native 2: selected workspace
 
 The next experiment keeps one explicitly selected Company across turns. The caller owns a `NativeWorkspace` in memory. The run can reload after every message; the selection cannot survive serialization, process restart or a move between workers. This is a local API experiment, not an HTTP parameter or a UI feature.

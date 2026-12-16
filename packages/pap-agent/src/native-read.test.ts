@@ -15,6 +15,7 @@ import {
 import { chatTurn } from "./chat";
 import { nativeChatTurn } from "./native-entry";
 import { forgetConversationMemory } from "./local-memory";
+import { localSelection } from "./local-selection";
 import { accountAction } from "./account";
 import { setStandingInstruction } from "./standing-instruction-store";
 import { answering } from "./reading-fixture";
@@ -472,6 +473,85 @@ it("does not infer task continuity for a one-turn Company hint", async () => {
     expect(second.taskMemory!.tasks[0]!.id).not.toBe(
       first.taskMemory!.tasks[0]!.id,
     );
+  });
+});
+
+it("restores only a cold Direct target and fences earlier handles through durable clear", async () => {
+  await banksRun(async (step, id) => {
+    const run = await step("Hello");
+    const remember = new NativeWorkspace("direct").select({ id, run }, c);
+    expect(await localSelection(caller, id, { restore: c })).toBe(
+      "unavailable",
+    );
+    expect(
+      await localSelection(caller, id, { remember: { ...remember } }),
+    ).toBe("unavailable");
+    const first = await localSelection(caller, id, { remember });
+    if (typeof first === "string") throw Error(first);
+    const stored = (await loadRun(visitor, id))!.run.selectedService;
+    expect(stored).toEqual({
+      origin: c,
+      fingerprint: expect.stringMatching(/^[\w-]{43}$/),
+    });
+    await step("Again", undefined, { native: remember, status: 400 });
+    const stale = first.selection!;
+    await step("Again", undefined, { native: stale });
+    expect(reads).toEqual([c]);
+    expect(await localSelection(caller, id, { restore: a })).toBe(
+      "unavailable",
+    );
+    const restored = await localSelection(caller, id, { restore: c });
+    if (typeof restored === "string") throw Error(restored);
+    expect(() => restored.prepare("propose_transfer", "Test")).toThrow();
+    await step("Again", undefined, { native: stale, status: 400 });
+    const native = restored.selection!;
+    await step("Again", undefined, { native });
+    expect(reads).toEqual([c]);
+    expect(await localSelection(caller, id, { clear: true })).toBe("cleared");
+    expect(await localSelection(caller, id, { restore: c })).toBe(
+      "unavailable",
+    );
+    await step("Again", undefined, { native, status: 400 });
+    expect(io.discover).not.toHaveBeenCalled();
+  });
+});
+
+it.each([
+  "consent",
+  "account",
+  "scopes",
+  "reconnect",
+  "forget",
+  "logout",
+  "remote",
+  "busy",
+])("rejects durable target recovery on %s", async (kind) => {
+  await banksRun(async (step, id) => {
+    const run = await step("Hello");
+    const remember = new NativeWorkspace().select({ id, run }, c);
+    expect(await localSelection(caller, id, { remember })).toBeInstanceOf(
+      NativeWorkspace,
+    );
+    if (kind === "forget")
+      expect(await forgetConversationMemory(caller, id)).toBe("forgotten");
+    const held = await acquireRun(visitor, id);
+    if (!held || held === "busy") throw Error("Expected lease");
+    const bank = held.run.connections[1]!;
+    if (kind === "consent") bank.consentVersion = 2;
+    if (kind === "account") bank.companyAccount = "new-owner";
+    if (kind === "scopes") bank.scopes = "poppy:read";
+    if (kind === "reconnect") bank.incarnation = crypto.randomUUID();
+    if (kind === "logout") delete bank.accountToken;
+    if (kind !== "busy") expect(await releaseRun(visitor, held)).toBe(true);
+    expect(
+      await localSelection({ ...caller, localDev: kind !== "remote" }, id, {
+        restore: c,
+      }),
+    ).toBe(kind === "busy" ? "busy" : "unavailable");
+    if (kind === "busy") expect(await releaseRun(visitor, held)).toBe(true);
+    if (kind !== "busy" && kind !== "remote")
+      expect((await loadRun(visitor, id))!.run.selectedService).toBeUndefined();
+    expect(io.transport).not.toHaveBeenCalled();
   });
 });
 

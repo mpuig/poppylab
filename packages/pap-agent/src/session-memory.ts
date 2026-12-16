@@ -184,6 +184,7 @@ export function forgetSummaryWith(
  */
 export function forgetEarlier(run: Run) {
   run.memoryGeneration = crypto.randomUUID();
+  delete run.selectedService;
   run.taskMemory = { tasks: [] };
   clearTaskRecording(run);
   delete run.summary;

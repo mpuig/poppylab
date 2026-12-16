@@ -1,5 +1,6 @@
 /** Local harness only. One explicit Company selection per workspace. No
- * durable preference, bearer token or permission is created by selecting. */
+ * durable preference, bearer token or permission is created by select(). */
+import { createHash } from "node:crypto";
 import type { ProposalRef } from "./approval-question";
 import { originOf } from "./connections";
 import type { Run } from "./run-types";
@@ -27,6 +28,8 @@ function binding({ id, run }: Conversation, company: string) {
     return;
   return JSON.stringify([
     id,
+    company,
+    run.selectionGeneration,
     run.visitor,
     run.epoch,
     run.memoryGeneration,
@@ -35,6 +38,25 @@ function binding({ id, run }: Conversation, company: string) {
     c.consentVersion,
     c.scopes,
   ]);
+}
+
+/** Match a stored preference only against a complete live grant identity.
+ * Do not persist a second copy of the account, scopes or credentials. */
+export function selectionFingerprint(
+  conversation: Conversation,
+  company: string,
+) {
+  const key = binding(conversation, company);
+  if (!key || !conversation.run.selectionGeneration) return;
+  const connection = conversation.run.connections.find(
+    (c) => originOf(c) === company,
+  );
+  if (
+    !connection?.scopes?.trim() ||
+    !Number.isSafeInteger(connection.consentVersion)
+  )
+    return;
+  return createHash("sha256").update(key).digest("base64url");
 }
 
 // Only the exact selection object can be reused. No callback from a caller
