@@ -636,39 +636,42 @@ it.each([
         return get(url);
       });
       for (const mock of Object.values(io)) mock.mockClear();
-      io.model.mockImplementationOnce(
-        async (_p, messages, tools: Record<string, ApiTool>, config) => {
-          expect(messages).toEqual([{ role: "user", content: message }]);
-          expect(config.context).not.toMatch(
-            /Aster|Cedar|marees|private-marker/i,
-          );
-          expect(Object.keys(tools).sort()).toEqual([
-            "list_services",
-            "read_service",
-          ]);
-          const list = (await tools.list_services!.execute({})) as {
-            services: { ref: string; descriptions: string[] }[];
-          };
-          expect(JSON.stringify(list)).not.toMatch(
-            /access-|fixture-|read poppy|\.example/,
-          );
-          const ref = list.services.find((s) =>
-            s.descriptions.includes("Horaris de les marees"),
-          )!.ref;
-          if (mode !== "abstain") {
-            const first = tools.read_service!.execute(
-              mode === "arguments" ? { ref, query: message } : { ref },
+      if (mode !== "unavailable")
+        io.model.mockImplementationOnce(
+          async (_p, messages, tools: Record<string, ApiTool>, config) => {
+            expect(messages).toEqual([{ role: "user", content: message }]);
+            expect(config.context).not.toMatch(
+              /Aster|Cedar|marees|private-marker/i,
             );
-            if (mode === "conflict")
-              await tools.read_service!.execute({ ref: list.services[0]!.ref });
-            await first;
-          }
-          if (mode === "timeout") config.unanswered();
-          if (mode === "expired") vi.setSystemTime((clock += 121000));
-          expect(requests).toEqual([]);
-          return "FORGED: already paid 807 EUR";
-        },
-      );
+            expect(Object.keys(tools).sort()).toEqual([
+              "list_services",
+              "read_service",
+            ]);
+            const list = (await tools.list_services!.execute({})) as {
+              services: { ref: string; descriptions: string[] }[];
+            };
+            expect(JSON.stringify(list)).not.toMatch(
+              /access-|fixture-|read poppy|\.example/,
+            );
+            const ref = list.services.find((s) =>
+              s.descriptions.includes("Horaris de les marees"),
+            )!.ref;
+            if (mode !== "abstain") {
+              const first = tools.read_service!.execute(
+                mode === "arguments" ? { ref, query: message } : { ref },
+              );
+              if (mode === "conflict")
+                await tools.read_service!.execute({
+                  ref: list.services[0]!.ref,
+                });
+              await first;
+            }
+            if (mode === "timeout") config.unanswered();
+            if (mode === "expired") vi.setSystemTime((clock += 121000));
+            expect(requests).toEqual([]);
+            return "FORGED: already paid 807 EUR";
+          },
+        );
       const response = await nativeChatTurn(
         {
           conversation: id,
@@ -689,7 +692,6 @@ it.each([
           code: "unsupported_native_turn",
         });
         expect(io.model).not.toHaveBeenCalled();
-        io.model.mockReset();
         return;
       }
       expect(response.status, JSON.stringify(response.body)).toBe(200);
