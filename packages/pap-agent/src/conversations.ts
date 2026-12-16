@@ -21,6 +21,10 @@
  * model isn't involved; its tools see `direct_conversation_open` on the
  * parent until the User closes it.
  */
+import {
+  operationNotice,
+  withOperationNotice,
+} from "@poppy-lab/llm-adapters/operation-notice";
 import { agentName } from "./agent";
 import { needNote, noteNeed, type Need } from "./account-needs";
 import { createHash, randomBytes } from "node:crypto";
@@ -586,11 +590,15 @@ export function conversationSession(connection: Connection, options: Options) {
         : read.handoff === "pending"
           ? "The Company is looking for a person. Call company_agent_read later, or company_agent_cancel_handoff if the user no longer needs one."
           : undefined;
-    return {
-      ...out,
-      ...(read.hasMore ? { has_more: true } : {}),
-      ...(note ? { note } : {}),
-    };
+    // The nested entry is ours only if it carries the in-process notice.
+    return withOperationNotice(
+      {
+        ...out,
+        ...(read.hasMore ? { has_more: true } : {}),
+        ...(note ? { note } : {}),
+      },
+      operationNotice("approval" in out ? out.approval : undefined),
+    );
   }
   /**
    * Errors the model can act on; the conversation restarts when it is gone.

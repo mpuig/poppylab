@@ -1,10 +1,20 @@
+import { operationNotice } from "./operation-notice";
+
 const TOOL_RESULT_BYTES = 16_000;
 const encoder = new TextEncoder();
-const OMITTED = "Tool result omitted: it exceeded the size limit.";
+const OMITTED = JSON.stringify(
+  "Tool result omitted: it exceeded the size limit. Its contents are not available.",
+);
 
 /** Keep the full result with the caller; only bound the model's copy. */
 export function modelToolResult(result: unknown): string {
-  const text = JSON.stringify(result) ?? "null";
+  const operation = operationNotice(result);
+  // Company data always starts as JSON. Only the adapter can write the
+  // preamble outside that JSON, using the agent's in-process notice.
+  const preamble = operation
+    ? `Agent-recorded operation: ${operation.status}. ${operation.note}\nTool data (JSON):\n`
+    : "";
+  const text = preamble + (JSON.stringify(result) ?? "null");
   // UTF-8 cannot be shorter than the UTF-16 code-unit count. Avoid encoding
   // an already oversized string just to count its bytes.
   if (
@@ -12,18 +22,5 @@ export function modelToolResult(result: unknown): string {
     encoder.encode(text).byteLength <= TOOL_RESULT_BYTES
   )
     return text;
-
-  // Preserve approval state without exposing terms or implying completion.
-  // A nested status is data, not the status of this tool result.
-  if (
-    text.includes('"status":"approval_required"') ||
-    text.includes('"status":"outcome_unknown"')
-  ) {
-    const { status } = JSON.parse(text) as { status?: unknown };
-    if (status === "approval_required" || status === "outcome_unknown")
-      return JSON.stringify(
-        `${OMITTED} Returned status: ${status}. No other details are available.`,
-      );
-  }
-  return JSON.stringify(`${OMITTED} Its contents are not available.`);
+  return preamble + OMITTED;
 }

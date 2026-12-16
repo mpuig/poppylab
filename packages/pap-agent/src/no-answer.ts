@@ -6,28 +6,34 @@
  *
  * Plain data and no I/O.
  */
+import { operationNotice } from "@poppy-lab/llm-adapters/operation-notice";
 import type { Language } from "./language";
 import { say } from "./lines";
 
 /** One call the turn made: the Company's name, the tool, what it answered. */
 export type MadeCall = { company: string; tool: string; output: unknown };
 
-/** A proposal that waits for the User (Operations v3), however it was sent. */
-const proposes = (output: unknown) => {
-  try {
-    return /"approval_required"/.test(JSON.stringify(output) ?? "");
-  } catch {
-    return false;
-  }
-};
-
 export function noAnswer(language: Language, calls: readonly MadeCall[]) {
   const at = (kept: readonly MadeCall[]) => [
     ...new Set(kept.map((c) => c.company)),
   ];
-  const proposed = calls.filter((c) => proposes(c.output));
-  if (proposed.length)
-    return say(language, "noAnswer", { names: at(proposed), did: "proposed" });
+  const operations = calls.map((c) => ({
+    call: c,
+    status: operationNotice(c.output)?.status,
+  }));
+  const namesFor = (status: "approval_required" | "outcome_unknown") =>
+    at(operations.filter((op) => op.status === status).map((op) => op.call));
+  const uncertain = namesFor("outcome_unknown");
+  const proposed = namesFor("approval_required");
+  if (uncertain.length || proposed.length)
+    return [
+      ...(uncertain.length
+        ? [say(language, "noAnswerUncertain", { names: uncertain })]
+        : []),
+      ...(proposed.length
+        ? [say(language, "noAnswer", { names: proposed, did: "proposed" })]
+        : []),
+    ].join(" ");
   const own = calls.filter((c) => !c.tool.endsWith("connect_company"));
   if (!own.length)
     return say(language, "noAnswer", { names: [], did: "nothing" });

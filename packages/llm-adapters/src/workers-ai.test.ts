@@ -151,6 +151,22 @@ describe("Workers AI through its binding", () => {
   it.each([
     ["oversized ASCII", { detail: "a".repeat(16_000), requested: "tail" }],
     ["oversized UTF-8", { detail: "界".repeat(6_000), requested: "tail" }],
+    [
+      "top-level status",
+      {
+        status: "approval_required",
+        detail: "界".repeat(6_000),
+        requested: "tail",
+      },
+    ],
+    [
+      "top-level uncertainty",
+      {
+        status: "outcome_unknown",
+        detail: "界".repeat(6_000),
+        requested: "tail",
+      },
+    ],
     ["split surrogate", { detail: "😀".repeat(8_000), requested: "tail" }],
     [
       "nested status",
@@ -182,7 +198,7 @@ describe("Workers AI through its binding", () => {
   it.each([
     ["exact UTF-8 limit", { detail: "界".repeat(5_329) }],
     [
-      "ordinary approval",
+      "ordinary untrusted status",
       { status: "approval_required", terms: { detail: "牛乳 🥛" } },
     ],
     ["ordinary cancellation", { declined: true }],
@@ -191,19 +207,6 @@ describe("Workers AI through its binding", () => {
     const { content } = await toolRoundTrip(result);
     expect(content).toBe(JSON.stringify(result) ?? "null");
   });
-
-  it.each(["approval_required", "outcome_unknown"])(
-    "preserves %s without sending oversized terms or inferring side effects",
-    async (status) => {
-      const result = { status, terms: { detail: "界".repeat(6_000) } };
-      const { content, execute, binding } = await toolRoundTrip(result);
-      expect(JSON.parse(content as string)).toBe(
-        `Tool result omitted: it exceeded the size limit. Returned status: ${status}. No other details are available.`,
-      );
-      expect(execute).toHaveBeenCalledOnce();
-      expect(binding.run).toHaveBeenCalledTimes(2);
-    },
-  );
 
   it("does not serialize a tool result after caller scope loss", async () => {
     const controller = new AbortController();

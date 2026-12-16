@@ -612,6 +612,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Lantern Noodle Bar a préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.",
     },
   ],
+  "noAnswerUncertain": [
+    {
+      "ca": "Pot ser que el canvi anterior a Lantern Noodle Bar s'hagi fet; no s'ha tornat a proposar. No el tornis a demanar. Torna a provar la mateixa aprovació o comprova-ho amb l'empresa i confirma en aquella mateixa aprovació si el canvi s'ha fet o no.",
+      "en": "The earlier change at Lantern Noodle Bar may have been made; no new change was proposed for it. Don't ask for it again. Retry the same approval, or check with the company and confirm on that same approval whether the change was done or not done.",
+      "es": "Es posible que el cambio anterior en Lantern Noodle Bar se haya hecho; no se ha propuesto de nuevo. No vuelvas a pedirlo. Reintenta la misma aprobación o compruébalo con la empresa y confirma en esa misma aprobación si el cambio se hizo o no.",
+      "fr": "La modification précédente chez Lantern Noodle Bar a peut-être été faite ; elle n'a pas été proposée de nouveau. Ne la redemandez pas. Relancez la même approbation, ou vérifiez auprès de l'entreprise et confirmez sur cette même approbation si la modification a été faite ou non.",
+    },
+  ],
   "noChangePermission": [
     {
       "ca": "Lantern Noodle Bar no ofereix als agents cap permís per proposar canvis.",

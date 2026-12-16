@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { operationNotice } from "@poppy-lab/llm-adapters/operation-notice";
 import { ProtocolError } from "@poppy-lab/pap-client";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
 import {
@@ -188,10 +189,12 @@ describe("conversations (§8) in Iris", () => {
     expect(run.conversation).toEqual(before);
     expect(shown).toEqual(shownBefore);
     expect(run.operations).toBeUndefined();
-    await expect(poll()).resolves.toMatchObject({
+    const answer = await poll();
+    expect(answer).toMatchObject({
       conversation_id: "cnv_1",
       replies: [expect.objectContaining({ text })],
     });
+    expect(operationNotice(answer)?.status).toBe("approval_required");
     expect(request.mock.calls.map(([, url]) => url)).toEqual([
       `${endpoint}/cnv_1/events?wait=10&cursor=evt_0`,
       `${endpoint}/cnv_1/events?wait=10&cursor=evt_1`,
@@ -620,6 +623,7 @@ describe("conversations (§8) in Iris", () => {
     })) as {
       approval: { status: string; operation_id: string };
     };
+    expect(operationNotice(result)?.status).toBe("approval_required");
     expect(result.approval).toMatchObject({
       status: "approval_required",
       operation_id: "op_refund",
@@ -636,6 +640,7 @@ describe("conversations (§8) in Iris", () => {
       approval: { status: string };
     };
     expect(r.approval.status).toBe("unavailable");
+    expect(operationNotice(r)).toBeUndefined();
     expect(other.operations).toBeUndefined();
   });
 
@@ -653,13 +658,16 @@ describe("conversations (§8) in Iris", () => {
         }),
       ]),
     );
-    const ask = async () =>
-      (
-        (await t.company_agent_send!.execute({
-          data: { request: "report_missing_item" },
-        })) as { approval: Record<string, unknown> }
-      ).approval;
-    await ask();
+    const ask = async (
+      status: "outcome_unknown" | "approval_required" = "outcome_unknown",
+    ) => {
+      const result = (await t.company_agent_send!.execute({
+        data: { request: "report_missing_item" },
+      })) as { approval: Record<string, unknown> };
+      expect(operationNotice(result)?.status).toBe(status);
+      return result.approval;
+    };
+    await ask("approval_required");
     // The User approved, and the Company's answer was lost.
     const stored: Operation = {
       ...run.operations!.op_refund!,

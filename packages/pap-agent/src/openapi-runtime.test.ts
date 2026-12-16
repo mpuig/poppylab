@@ -1,3 +1,7 @@
+import { runModel } from "@poppy-lab/llm-adapters/server";
+import { recordedTools, type ToolResult } from "./model-conversation";
+import { noAnswer } from "./no-answer";
+import { pendingItems } from "./pending";
 import { agentStep } from "./agent-steps";
 import { logEntries } from "./protocol-log";
 import { traceEventAt } from "./protocol-event";
@@ -317,6 +321,224 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
     vi.unstubAllEnvs();
   }
 });
+
+it.each([
+  ["top-level read marker", false],
+  ["top-level read marker", true],
+  ["nested read marker", false],
+  ["nested read marker", true],
+  ["proposal", false],
+  ["proposal", true],
+  ["uncertain", false],
+  ["uncertain", true],
+] as const)(
+  "projects oversized OpenAPI results through Workers AI: %s (empty: %s)",
+  async (kind, empty) => {
+    const r = example("shop");
+    r.companyAccount = "account_test";
+    r.dpop = dpop;
+    vi.stubEnv("PAP_ACCOUNT_ORIGINS", r.url);
+    try {
+      rediscover.mockResolvedValueOnce(r.company!);
+      transport.mockResolvedValueOnce({
+        paths: {
+          "/orders": {
+            get: { operationId: "my_orders" },
+            post: {
+              operationId: "place_order",
+              "x-poppy-proposal": true,
+              responses: { "403": {} },
+            },
+          },
+        },
+      });
+      const tools = await connect(r, []);
+      const detail = "界".repeat(6_000);
+      const operation = {
+        operation_id: "op_oversized",
+        revision: "r1",
+        terms: { detail },
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const read = kind.endsWith("read marker");
+      const name = read ? "my_orders" : "place_order";
+      const marker = { status: "approval_required" };
+      transport.mockImplementation(async (url) => {
+        if (new URL(url).pathname !== "/orders") return { resource: r.url };
+        if (read)
+          return {
+            detail,
+            ...(kind === "top-level read marker" ? marker : { nested: marker }),
+          };
+        throw new ProtocolError(
+          403,
+          "approval_required",
+          undefined,
+          undefined,
+          operation,
+        );
+      });
+      if (kind === "uncertain") {
+        await tools.place_order!.execute({});
+        const stored = r.operations!.op_oversized!;
+        stored.approval = { approver: "user", approved_at: 1, reference: "a" };
+        transitionOperation(stored, { kind: "unknown" });
+      }
+      transport.mockClear();
+
+      const modelAnswer = read
+        ? "I couldn't see the result of the lookup."
+        : kind === "proposal"
+          ? "The change waits below for your approval."
+          : "The change may have been made. Nothing new was proposed; don't ask again. Retry the same approval, or check with the company and confirm on that same approval whether it was done or not done.";
+      const inputs: string[] = [];
+      const binding = {
+        run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
+          const messages = input.messages as Array<{
+            role: string;
+            content: string;
+          }>;
+          const payload = messages.find((m) => m.role === "tool")?.content;
+          if (payload !== undefined) inputs.push(payload);
+          const toolCall = {
+            id: "call_1",
+            type: "function",
+            function: { name, arguments: "{}" },
+          };
+          const called = payload === undefined;
+          const answer = empty ? "" : modelAnswer;
+          const finish = called ? "tool_calls" : "stop";
+          if (!input.stream)
+            return {
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: finish,
+                  message: {
+                    role: "assistant",
+                    ...(called
+                      ? { content: null, tool_calls: [toolCall] }
+                      : { content: answer }),
+                  },
+                },
+              ],
+            };
+          const chunk = (delta: object, finish_reason: string | null = null) =>
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const sse =
+            chunk({ role: "assistant", content: "" }) +
+            chunk(
+              called
+                ? { tool_calls: [{ index: 0, ...toolCall }] }
+                : { content: answer },
+            ) +
+            chunk({}, finish) +
+            "data: [DONE]\n\n";
+          return new Response(sse).body;
+        }),
+      };
+      const calls: ToolResult[] = [];
+      const pieces: string[] = [];
+      const answer = await runModel(
+        "workers-ai",
+        [{ role: "user", content: "Check my order." }],
+        recordedTools({ [name]: tools[name]! }, calls),
+        {
+          workersAi: { binding },
+          unanswered: () =>
+            noAnswer(
+              "en",
+              calls.map((c) => ({ ...c, company: "Shop" })),
+            ),
+          ...(kind === "uncertain"
+            ? { onText: (text: string) => pieces.push(text) }
+            : {}),
+        },
+      );
+      expect(inputs).toHaveLength(empty ? 2 : 1);
+      for (const payload of inputs) {
+        expect(payload).toContain(
+          "Tool result omitted: it exceeded the size limit.",
+        );
+        expect(payload).not.toContain("界");
+        expect(
+          new TextEncoder().encode(payload).byteLength,
+        ).toBeLessThanOrEqual(16_000);
+        if (read) {
+          expect(payload).not.toMatch(
+            /Agent-recorded operation|approval_required/,
+          );
+        } else if (kind === "proposal") {
+          expect(payload).toMatch(
+            /^Agent-recorded operation: approval_required\. Nothing was done/,
+          );
+        } else {
+          expect(payload).toMatch(
+            /^Agent-recorded operation: outcome_unknown\./,
+          );
+          expect(payload).toContain("Nothing new was proposed");
+          expect(payload).toContain("Don't ask for the change again");
+          expect(payload).toContain("retry the same approval");
+          expect(payload).toContain(
+            "check with the Company and confirm the outcome on that exact approval",
+          );
+          expect(payload).toContain("say what they found (done or not done)");
+        }
+      }
+      expect(
+        transport.mock.calls.filter(
+          ([url]) => new URL(url).pathname === "/orders",
+        ),
+      ).toHaveLength(1);
+      expect(calls).toHaveLength(1);
+      expect(JSON.stringify(calls[0]!.output)).toContain(detail);
+      const cards = pendingItems(
+        "test",
+        [
+          {
+            company: { origin: r.url, name: "Shop" },
+            operations: Object.values(r.operations ?? {}),
+          },
+        ],
+        undefined,
+      );
+      if (read) {
+        expect(cards).toEqual([]);
+        expect(answer).not.toMatch(
+          /change ready|approve or decline|same approval/,
+        );
+        if (empty) expect(answer).toMatch(/^I looked this up at Shop/);
+      } else {
+        expect(cards).toMatchObject([
+          {
+            proposal: {
+              id: operation.operation_id,
+              revision: operation.revision,
+            },
+          },
+        ]);
+        expect(r.operations!.op_oversized!.state).toBe(
+          kind === "proposal" ? "proposed" : "uncertain",
+        );
+        if (empty && kind === "proposal")
+          expect(answer).toContain(
+            "exact terms wait for you to approve or decline",
+          );
+        if (kind === "uncertain") {
+          expect(answer).toContain("may have been made");
+          expect(answer).toMatch(/don't ask/i);
+          expect(answer).toMatch(/retry the same approval/i);
+          expect(answer).toContain("confirm on that same approval whether");
+          expect(answer).not.toContain("approve or decline");
+          expect(pieces.join("").trim()).toBe(answer);
+        }
+      }
+      if (!empty) expect(answer).toBe(modelAnswer);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 it("writes no request line for a request Iris stops before asking, signed out or without the permission", async () => {
   const spec = {

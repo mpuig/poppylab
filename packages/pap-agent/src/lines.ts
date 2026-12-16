@@ -1526,6 +1526,16 @@ export const LINES = {
         ? `${list("fr", p.names)} ${p.names.length > 1 ? "ont" : "a"} préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.`
         : `${{ nothing: "Je n'ai pas pu vous donner de réponse cette fois.", read: `J'ai consulté ${list("fr", p.names)}, mais je n'ai pas pu en tirer de réponse.`, agent: `J'ai posé la question à ${list("fr", p.names)}, mais je n'ai pas pu tirer de réponse de ce qui a été dit.` }[p.did]} Redemandez-moi, ou dites-moi autrement ce que vous voulez faire.`,
   }),
+  noAnswerUncertain: line<Names>({
+    en: (p) =>
+      `The earlier change at ${list("en", p.names)} may have been made; no new change was proposed for it. Don't ask for it again. Retry the same approval, or check with the company and confirm on that same approval whether the change was done or not done.`,
+    es: (p) =>
+      `Es posible que el cambio anterior en ${list("es", p.names)} se haya hecho; no se ha propuesto de nuevo. No vuelvas a pedirlo. Reintenta la misma aprobación o compruébalo con la empresa y confirma en esa misma aprobación si el cambio se hizo o no.`,
+    ca: (p) =>
+      `Pot ser que el canvi anterior a ${list("ca", p.names)} s'hagi fet; no s'ha tornat a proposar. No el tornis a demanar. Torna a provar la mateixa aprovació o comprova-ho amb l'empresa i confirma en aquella mateixa aprovació si el canvi s'ha fet o no.`,
+    fr: (p) =>
+      `La modification précédente chez ${list("fr", p.names)} a peut-être été faite ; elle n'a pas été proposée de nouveau. Ne la redemandez pas. Relancez la même approbation, ou vérifiez auprès de l'entreprise et confirmez sur cette même approbation si la modification a été faite ou non.`,
+  }),
   noCompanyToAsk: line<Names>({
     en: (p) =>
       `This conversation has no company yet, so I haven't sent your request anywhere. Connect one first: ${p.names.length ? `say the name of ${list("en", p.names, "or")}, or give me another company's address` : "give me its address"}.`,
