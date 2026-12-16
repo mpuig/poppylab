@@ -1,3 +1,7 @@
+import {
+  listConnectedCompanies,
+  projectConnectionStatus,
+} from "@poppy-lab/pap-agent/conversation-events";
 import { conversationLanguage } from "../../shared/conversation-language.ts";
 import { readOfferedServices } from "./voice-offered-services.ts";
 import { abortable } from "@poppy-lab/pap-channel";
@@ -123,27 +127,12 @@ export function createVoiceToolHandler(
     };
     const { finishStep } = trace;
     switch (name) {
-      case "list_connected_companies": {
+      case listConnectedCompanies.name: {
         const state = coordinator.state;
-        if (!state?.active || state.id !== channel.conversation.id)
-          return finishStep("error", {
-            ok: false,
-            error: "Current connection status is unavailable.",
-          });
-        return finishStep("done", {
-          ok: true,
-          companies: state.companies.map((c) => ({
-            name: c.name,
-            origin: c.origin,
-            status: c.accessLost
-              ? "access_lost"
-              : c.signedIn
-                ? "signed_in"
-                : c.signingIn
-                  ? "signing_in"
-                  : "signed_out",
-          })),
-        });
+        const result = projectConnectionStatus(
+          state && state.id === channel.conversation.id ? state : undefined,
+        );
+        return finishStep(result.ok ? "done" : "error", result);
       }
       case "list_offered_services": {
         const result = await readOfferedServices(

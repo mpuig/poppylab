@@ -60,6 +60,7 @@ import {
 } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run, Turn } from "@poppy-lab/pap-agent/runtime";
+import { forgetLostAccount } from "@poppy-lab/pap-agent/transcript";
 import { POST } from "./route";
 
 const food = "http://noodles.localhost:4200";
@@ -225,6 +226,7 @@ describe("a message about no Company, with several connected", () => {
       expect(Object.keys(given().tools).sort()).toEqual([
         "calculate",
         "forget_earlier",
+        "list_connected_companies",
       ]);
       expect(given().config.context).toContain(
         "the user's message asks nothing of any company",
@@ -238,9 +240,64 @@ describe("a message about no Company, with several connected", () => {
       expect(run.history.at(-1)).toMatchObject({
         role: "assistant",
         content: "Noted.",
+        accounts: [],
       });
     },
   );
+
+  it("reads current sign-ins instead of stale history and retracts the answer on lost access", async () => {
+    const run = await conversation([bank, food]);
+    const [bankConnection, foodConnection] = run.connections;
+    bankConnection!.accountToken = "fixture-bank-token";
+    foodConnection!.accountToken = "fixture-food-token";
+    const stale = "Only Lantern is signed in.";
+    run.history.push({ role: "assistant", content: stale, accounts: [] });
+    const first = "Both Harborline and Lantern are signed in.";
+    const next = "Lantern is signed in; Harborline lost access.";
+    const script = (text: string, bankStatus: string) =>
+      model.mockImplementationOnce(
+        async (_p, turns, tools: Record<string, ApiTool>) => {
+          expect(turns).toContainEqual({ role: "assistant", content: stale });
+          expect(await tools.list_connected_companies!.execute({})).toEqual({
+            ok: true,
+            companies: [
+              { name: names[bank], origin: bank, status: bankStatus },
+              { name: names[food], origin: food, status: "signed_in" },
+            ],
+          });
+          return text;
+        },
+      );
+    script(first, "signed_in");
+    expect(await say("Where am I signed in right now?")).toMatchObject({
+      status: 200,
+      answer: { mode: "own", text: first },
+    });
+    expect(given().config.context).toContain(
+      "call list_connected_companies in this turn",
+    );
+    expect(run.history.at(-1)).toMatchObject({
+      content: first,
+      accounts: [bank, food],
+    });
+    expect(run.transcript?.at(-1)).toMatchObject({
+      content: first,
+      accounts: [bank, food],
+    });
+    bankConnection!.accountUnavailable = true;
+    expect(forgetLostAccount(run, bankConnection!, false)).toBeDefined();
+    expect(run.history.map((turn) => turn.content)).not.toContain(first);
+    expect(run.transcript?.map((turn) => turn.content)).not.toContain(first);
+
+    script(next, "access_lost");
+    expect(await say("Can you check again?")).toMatchObject({
+      status: 200,
+      answer: { mode: "own", text: next },
+    });
+    expect(given().turns.map((turn) => turn.content)).not.toContain(first);
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
 
   it("streams through the same checks as any model turn: amounts and quotes", async () => {
     await conversation([bank, food]);

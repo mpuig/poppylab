@@ -1036,19 +1036,20 @@ export function recordOwn(
  * Company's label and doesn't make that Company the last turn's. The
  * model was sent the conversation's last turns, so the answer is kept
  * with the accounts whose words those could hold, as any model turn's.
- * A turn about no Company (`chat-own.ts`) has no `connection`.
+ * A turn about no Company (`chat-own.ts`) has no `connection`, but may
+ * hold the accounts it read through a local tool (`shown.turn`).
  */
 export function recordOwnTurn(
   run: Run,
   connection: Connection | undefined,
   said: string,
   answer: string,
-  shown: Pick<Shown, "context" | "typed" | "spokenIn"> = {},
+  shown: Pick<Shown, "context" | "typed" | "spokenIn" | "turn"> = {},
 ) {
   const user = { role: "user" as const, content: said };
   const accounts = turnAccounts(
     run,
-    connection ? [connection] : [],
+    shown.turn ?? (connection ? [connection] : []),
     shown.context,
   );
   show(
