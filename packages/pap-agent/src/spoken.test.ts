@@ -295,3 +295,40 @@ describe("amounts in every language's format", () => {
     },
   );
 });
+
+describe("spoken locales without deterministic amount reading", () => {
+  it("formats typed hundredths with locale digits, grouping and exact precision", () => {
+    expect(spokenAmount(123450, "USD", "es-MX")).toBe("1,234.50 USD");
+    expect(spokenAmount(123450, "INR", "ar-EG-u-nu-arab")).toBe("١٬٢٣٤٫٥٠ INR");
+    expect(spokenAmount(123456789, "INR", "hi-IN")).toBe("12,34,567.89 INR");
+    expect(spokenAmount(Number.MAX_SAFE_INTEGER, "EUR", "de-DE")).toBe(
+      "90.071.992.547.409,91 EUR",
+    );
+    expect(spokenAmount(-50, "JPY", "zz-ZZ")).toBe("-0.50 JPY");
+    expect(spokenAmount(-50, "JPY", "en-!")).toBe("-0.50 JPY");
+  });
+
+  it("keeps unfamiliar or ambiguous written amounts unchanged", () => {
+    expect(spokenText("El total es de $1,234.50.", "es-MX")).toBe(
+      "El total es de $1,234.50.",
+    );
+    expect(spokenText("المجموع ١٬٢٣٤٫٥٠ USD؟نعم。ثم الباقي。", "ar-EG")).toBe(
+      "المجموع ١٬٢٣٤٫٥٠ USD؟نعم。",
+    );
+    expect(
+      spokenText("合計は￥1,234.50です。確認しますか？有難う。", "ja-JP"),
+    ).toBe("合計は￥1,234.50です。確認しますか？");
+    for (const text of [
+      "Total: $1’234.50.",
+      "Total: $12٫50.",
+      "Total: 12٫50 EUR.",
+      "Total: $12٣.",
+      "Total: R$12.50.",
+    ])
+      expect(spokenText(text, "en")).toBe(text);
+  });
+
+  it("truncates unbreakable amounts without saying a numeric fragment", () => {
+    expect(spokenText(`$${"١".repeat(300)}`, "ar-EG")).toBe("…");
+  });
+});

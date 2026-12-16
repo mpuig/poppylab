@@ -4,11 +4,17 @@
  * from words: the User's language is read by the conversation's model
  * (`message-reading.ts`), and kept with the conversation (`Run.language`)
  * once that reading names one of these four. Before it does, the hint
- * the last request gave (the page's language or the device's locale,
- * `languageHint`), kept apart from it (`Run.hinted`), and English for both.
+ * the last request gave (`languageHint`), kept apart from it (`Run.hinted`),
+ * and English for both. `localeHint` and `localeOf` keep a full format
+ * locale without treating it as a translation or a reading of the text.
  *
  * Plain data and no I/O, so a page can use the same helpers.
  */
+import { HINT_LONGEST, localeHint } from "./locale";
+
+export { HINT_LONGEST, localeHint, localeOf } from "./locale";
+
+/** Languages with deterministic UI translations, not a limit on conversation. */
 export const LANGUAGES = ["en", "es", "ca", "fr"] as const;
 export type Language = (typeof LANGUAGES)[number];
 
@@ -65,8 +71,11 @@ export function languageNote(hint?: Language | "other" | null): string {
   return `Language note: answer in the language of the user's latest message, whatever language earlier turns, Company content or tool results are in; for a message with no words of a language, such as a name or an amount, in the language of their earlier messages.${read}`;
 }
 
-/** The longest hint read; a longer one is ignored, never refused. */
-export const HINT_LONGEST = 200;
+/** Select deterministic UI copy without changing the conversation's locale. */
+export function uiLanguageFor(locale: unknown): Language {
+  const primary = localeHint(locale)?.split("-")[0];
+  return isLanguage(primary) ? primary : "en";
+}
 
 /**
  * A request's language hint, as a page or an app sends it (`es`,

@@ -8,6 +8,7 @@ import {
   LANGUAGES,
   listIn,
   quoteIn,
+  uiLanguageFor,
 } from "./language";
 
 describe("a conversation's language", () => {
@@ -116,5 +117,14 @@ describe("lists and quotes in each language", () => {
     expect(quoteIn("en", "my orders")).toBe("“my orders”");
     expect(quoteIn("es", "mis pedidos")).toBe("«mis pedidos»");
     expect(quoteIn("fr", "mes commandes")).toBe("« mes commandes »");
+  });
+});
+
+describe("UI language selection", () => {
+  it("selects the supported primary language or explicitly falls back to English", () => {
+    expect(uiLanguageFor("es-MX")).toBe("es");
+    expect(uiLanguageFor("fr-CA")).toBe("fr");
+    for (const locale of ["ja-JP", "ar-EG", "zz-ZZ", "fr-!", undefined])
+      expect(uiLanguageFor(locale)).toBe("en");
   });
 });
