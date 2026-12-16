@@ -571,6 +571,9 @@ it.each([
   "other account",
   "oversize",
   "after load",
+  "withdraw alternative",
+  "protocol path",
+  "oversize spec",
   "after read",
   "scope loss after staging",
   "scope loss after read",
@@ -589,17 +592,19 @@ it.each([
             : "What is the current tide height?";
       const fixtures = new Map<string, { json: string; account?: string }>();
       const selected = mode === "first" ? a : c;
+      let withdraw: () => void;
       const tickets = before.connections.map((at) => {
         const origin = at.url;
         const specUrl = `${origin}/poppy/openapi.json`;
         const spec = {
+          ...(mode === "oversize spec" ? { padding: "水".repeat(90000) } : {}),
           servers: [
             {
               url: mode === "cross-origin" ? "https://outside.example" : origin,
             },
           ],
           paths: {
-            "/api/reading": {
+            [mode === "protocol path" ? "/poppy/session" : "/api/reading"]: {
               [mode === "post" ? "post" : "get"]: {
                 operationId: "reading",
                 summary: "Latest observation",
@@ -628,6 +633,7 @@ it.each([
         });
         const workspace = new NativeWorkspace("direct");
         workspace.select({ id, run: before }, origin);
+        if (origin !== selected) withdraw = () => workspace.clear();
         return workspace.aside(null, "reading", message, contract);
       });
       const requests: string[] = [];
@@ -653,6 +659,8 @@ it.each([
           (mode === "after read" && requests.length === 2)
         )
           vi.setSystemTime((clock += 121000));
+        if (mode === "withdraw alternative" && requests.length === 1)
+          withdraw();
         // Fixture access starts only after model cleanup closes the frame.
         if (mode === "late attempt" && requests.length === 1)
           lateResult = lateRead!();
@@ -760,9 +768,16 @@ it.each([
         ].includes(mode);
       const load =
         read ||
-        ["drift", "scopes", "cross-origin", "post", "after load"].includes(
-          mode,
-        );
+        [
+          "drift",
+          "scopes",
+          "cross-origin",
+          "post",
+          "after load",
+          "withdraw alternative",
+          "protocol path",
+          "oversize spec",
+        ].includes(mode);
       expect(requests).toEqual([
         ...(load ? [`${selected}/poppy/openapi.json`] : []),
         ...(read ? [`${selected}/api/reading`] : []),

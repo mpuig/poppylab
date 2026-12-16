@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { apiContract, blockedApiPaths } from "./openapi-runtime";
 import { openApiTools, type ApiTool } from "@poppy-lab/pap-client";
 import { turnAddressed, type HeldTurn } from "./chat-turn";
 import { routingNames } from "./company-names";
@@ -33,8 +33,14 @@ export function serviceReadFrame(
     ),
   );
   const names = routingNames(turn.asked, turnAddressed(turn, []).companies());
+  const choices = [...plan.choices.values()];
+  const current = () =>
+    frame.current() &&
+    choices.every((choice) =>
+      currentServiceReadChoice(choice, held, turn.asked),
+    );
   let proposed: string | undefined;
-  let attempted = false;
+  let phase: "open" | "sealed" | "spent" = "open";
   const read: ApiTool = {
     description:
       "Stage one authorized read using a listed ref. No arguments other than ref. Execution is deferred until after the model returns.",
@@ -45,9 +51,10 @@ export function serviceReadFrame(
       additionalProperties: false,
     },
     execute: async (input) => {
-      const origin = frame.claim(input);
-      proposed = attempted ? undefined : origin;
-      attempted = true;
+      if (phase !== "open") return { staged: false };
+      // A second attempt before sealing invalidates the first claim. Once
+      // sealed, late SDK callbacks cannot change what the host will resolve.
+      proposed = frame.claim(input);
       return { staged: !!proposed };
     },
   };
@@ -65,35 +72,31 @@ export function serviceReadFrame(
     const api = apis?.[0];
     if (
       !choice ||
-      !at ||
+      !at?.company ||
       apis?.length !== 1 ||
       api?.type !== "openapi" ||
       !origin.endsWith(".example") ||
       !origin.startsWith("https://") ||
+      new URL(api.url).origin !== origin ||
+      new URL(api.url).href !== api.url ||
+      /[?#]/.test(api.url) ||
       !api.url.startsWith(origin + "/")
     )
       return;
     const { operation, contract } = choice.aside;
-    const current = () =>
-      proposed === origin &&
-      frame.current() &&
-      currentServiceReadChoice(choice, held, turn.asked) &&
-      !!at.token &&
-      (at.tokenExpires ?? 0) > Date.now();
     if (!current()) return;
     const source = fixtures.get(api.url);
-    if (!source || source.account !== undefined || source.json.length > 256000)
-      return;
-    const spec: unknown = JSON.parse(source.json);
     if (
-      createHash("sha256")
-        .update(JSON.stringify([api.url, spec]))
-        .digest("base64url") !== contract
+      !source ||
+      source.account !== undefined ||
+      Buffer.byteLength(source.json) > 256000
     )
       return;
+    const spec: unknown = JSON.parse(source.json);
+    if (!current() || apiContract(api.url, spec) !== contract) return;
     const tools = openApiTools(spec, api.url, {
       allowProposals: false,
-      blockedPaths: [],
+      blockedPaths: blockedApiPaths(at.company),
       trace: () => {},
       request: async (url, method, body, scopes) => {
         const target = new URL(url);
@@ -127,14 +130,7 @@ export function serviceReadFrame(
     const output: unknown = await tool.execute({});
     if (!current()) return;
     const fact = observation(operation, output);
-    if (
-      !fact?.measure ||
-      fact.values.length !== 1 ||
-      !output ||
-      typeof output !== "object" ||
-      Object.keys(output).length !== 2
-    )
-      return;
+    if (!fact?.measure) return;
     const results = [{ tool: operation, output }];
     const text = grounding(run, turn.asked).render(String(fact.values[0]), [], {
       origin,
@@ -150,16 +146,15 @@ export function serviceReadFrame(
   }
   return {
     metadata: { list_services: frame.list, read_service: read },
-    close: frame.close,
+    close() {
+      if (phase === "open") phase = "sealed";
+      frame.close();
+    },
     async answer() {
+      if (phase !== "sealed") return;
+      phase = "spent";
       const result = await resolve().catch(() => undefined);
-      if (
-        !result ||
-        !frame.current() ||
-        !proposed ||
-        !currentServiceReadChoice(plan.choices.get(proposed)!, held, turn.asked)
-      )
-        return;
+      if (!result || !current()) return;
       const { text, at, results } = result;
       recordOwnTold(run, at, [originOf(at)], turn.asked, text);
       rememberEvidence(run, at, results);

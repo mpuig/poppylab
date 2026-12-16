@@ -47,6 +47,40 @@ export type ProposalGate = {
   contract: string;
   beforeSend: () => void;
 };
+export function apiContract(url: string, spec: unknown) {
+  return createHash("sha256")
+    .update(JSON.stringify([url, spec]))
+    .digest("base64url");
+}
+
+/** Protocol and extension endpoints are never model tools (§3.3). */
+export function blockedApiPaths(
+  company: NonNullable<Connection["company"]>,
+  profile = companyProfile(company),
+) {
+  const fdx = profile.extensions?.[FDX_EXTENSION];
+  const espi = profile.extensions?.[ESPI_EXTENSION];
+  return [
+    "/oauth",
+    "/agent",
+    "/poppy",
+    ...Object.values(company.document.extensions ?? {}).flatMap((entries) =>
+      entries.flatMap((v) =>
+        v &&
+        typeof v === "object" &&
+        "endpoint" in v &&
+        typeof v.endpoint === "string"
+          ? [new URL(v.endpoint).pathname]
+          : [],
+      ),
+    ),
+    ...(fdx
+      ? [new URL(fdx.base_url).pathname, new URL(fdx.consent_endpoint).pathname]
+      : []),
+    ...(espi ? [new URL(espi.resource_endpoint).pathname] : []),
+  ];
+}
+
 export async function openApiConnect(
   connection: Connection,
   url: string,
@@ -61,8 +95,6 @@ export async function openApiConnect(
   const profile = companyProfile(company);
   const api = { url };
   const spec = described ?? (await outgoingProtocolRequest(api.url));
-  const fdx = profile.extensions?.[FDX_EXTENSION];
-  const espi = profile.extensions?.[ESPI_EXTENSION];
   // §4.5: the service is the URL in the description's servers.
   const servers = (spec as { servers?: unknown })?.servers;
   const server = Array.isArray(servers)
@@ -86,31 +118,7 @@ export async function openApiConnect(
           new URL(api.url).origin === profile.issuer &&
           proposalsAllowed(profile.issuer))) &&
       profile.operations,
-    // Protocol and extension endpoints are never model tools (§3.3).
-    blockedPaths: [
-      "/oauth",
-      "/agent",
-      "/poppy",
-      ...Object.values(company.document.extensions ?? {}).flatMap((entries) =>
-        entries.flatMap((v) =>
-          v &&
-          typeof v === "object" &&
-          "endpoint" in v &&
-          typeof v.endpoint === "string"
-            ? [new URL(v.endpoint).pathname]
-            : [],
-        ),
-      ),
-      // The FDX-shaped routes, should the Company's own API list them.
-      ...(fdx
-        ? [
-            new URL(fdx.base_url).pathname,
-            new URL(fdx.consent_endpoint).pathname,
-          ]
-        : []),
-      // And the ESPI-shaped ones.
-      ...(espi ? [new URL(espi.resource_endpoint).pathname] : []),
-    ],
+    blockedPaths: blockedApiPaths(company, profile),
     trace: (message) => trace.push(message),
     deferRequestTrace: true,
     request: async (target, method, body, scopes, prepared) => {
@@ -291,9 +299,7 @@ export async function openApiConnect(
   if (readContracts || gate) {
     // A matching name and schema can still target a different service,
     // route or scope. Reject even unrelated changes to the document.
-    const contract = createHash("sha256")
-      .update(JSON.stringify([url, spec]))
-      .digest("base64url");
+    const contract = apiContract(url, spec);
     if (gate) {
       const tool =
         Object.hasOwn(tools, gate.operation) && tools[gate.operation];

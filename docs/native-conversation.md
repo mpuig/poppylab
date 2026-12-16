@@ -1,5 +1,48 @@
 # Native conversation experiments
 
+## Native Service Discovery 2: one authorized synthetic read
+
+This is an internal offline pilot. The host calls
+`nativeChatTurn({ ...input, nativeServiceRead: tickets }, caller, fixtures)`
+with two to six separate Direct workspace tickets from
+`workspace.aside(null, operation, message, inspectedContract)`. Each ticket
+allows exactly one argument-free operation for this message, not arbitrary
+access to that account. The host explicitly permits **any one** of these
+alternatives; it supplies no winning index or target. A valid batch is spent
+before reading the body. The experiment cannot run without the fixture map.
+
+The isolated model loop sees the request and two metadata tools, not previous
+messages, credentials, a summary, or raw account data. `list_services({})`
+projects the authorized set in connection order. `read_service({ref})` only
+stages a candidate. Two attempts before cleanup invalidate the stage. Calls
+after cleanup cannot modify it. A provider fallback abandons it. A recognized
+conflicting name vetoes resolution, but a model can still misunderstand intent
+or choose the wrong authorized service. A short description is not authority.
+
+Only after model success can the runtime consume the sealed stage once. It
+looks up a public spec and at most one account-bound JSON response in a local
+map under reserved HTTPS `.example` origins. These are **not network calls**.
+The pinned contract digest and protocol path exclusions are shared with
+ordinary OpenAPI. The executor requires a bodyless, queryless, same-origin GET
+with granted scopes and no input properties. It rechecks the entire ticket
+set around fixture access. A single supported flat measure is rendered from
+fresh evidence, tagged with its account and retained without activating a
+task. Model prose is discarded. Forgetting removes recall but preserves the
+visible transcript; scope reduction removes affected private turns. Save
+conflict and scope loss override a pending answer.
+
+The regression swaps a tidal service between two accounts and reverses ticket
+order. Its scripted model demonstrates isolation and binding, not semantic
+accuracy. This pilot does not change the frozen Direct evaluation.
+
+**NSD3 gate:** do not replace the map with generic `connect`. A first offline
+transport test needs a pre-inspected exact endpoint, an existing PAP session,
+verified token-specific issuer, resource, account, scopes and DPoP key, and
+cancellation through signing, DNS, dispatch and body consumption. No implicit
+session setup, refresh, exchange, redirect, retry, anonymous fallback or
+other-service contact. A local lease check and guarded save alone cannot order
+remote dispatch against cross-process revocation. Live reads stay disabled.
+
 ## Native Service Discovery 1: suggest a service without a target
 
 `nativeChatTurn({ ...input, nativeDiscovery: true }, caller)` is a local,
