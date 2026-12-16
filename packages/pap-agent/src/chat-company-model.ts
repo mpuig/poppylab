@@ -66,11 +66,8 @@ export async function modelReply(
           local.connect_company = companiesTool(turn, use);
         local.ask_account = accountTool(turn, use);
       }
-      // Only the user can report an unknown outcome. An open question
-      // blocks reports but not a request to withdraw terms.
-      const outcome = questionOpen
-        ? undefined
-        : outcomeTool(turn, caller, use.lines, accounts);
+      // An open question takes priority over outcome guidance.
+      const outcome = questionOpen ? undefined : outcomeTool(turn, accounts);
       if (outcome) local.record_outcome = outcome;
       const decline = declineTool(
         turn,

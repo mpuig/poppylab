@@ -3,7 +3,6 @@ import type { HeldTurn } from "./chat-turn";
 import { connected } from "./company-fixture";
 import { outcomeTool } from "./outcome-tool";
 import type { Connection, Operation } from "./runtime";
-import type { Caller } from "./web";
 
 it("record_outcome neither names nor looks up a direct operation", async () => {
   const url = "https://bank.example";
@@ -30,9 +29,8 @@ it("record_outcome neither names nor looks up a direct operation", async () => {
     operations: { op_ordinary: ordinary, op_direct: direct },
   };
   const turn = { conversation: { connections: [connection] } } as HeldTurn;
-  // Direct IDs are rejected before consulting the message reading or account handler.
-  const caller = {} as Caller;
-  const tool = outcomeTool(turn, caller, [], [url])!;
+  // Direct IDs are rejected before consulting the message reading.
+  const tool = outcomeTool(turn, [url])!;
   expect(tool.description).toContain("op_ordinary");
   expect(tool.description).not.toMatch(/op_direct|Private recipient|81\.00/);
   expect(
@@ -43,5 +41,5 @@ it("record_outcome neither names nor looks up a direct operation", async () => {
   });
   expect(connection.operations?.op_direct).toBe(direct);
   delete connection.operations!.op_ordinary;
-  expect(outcomeTool(turn, caller, [], [url])).toBeUndefined();
+  expect(outcomeTool(turn, [url])).toBeUndefined();
 });

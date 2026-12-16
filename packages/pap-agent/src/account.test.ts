@@ -21,16 +21,18 @@ import { runWithAgentRuntime } from "./runtime-config";
 import { putStandingInstruction } from "./api";
 import { v1 } from "./api-http";
 import { chatTurn } from "./chat";
+import { outcomeTurn } from "./chat-outcomes";
 import type { HeldTurn } from "./chat-turn";
 import { addConnection } from "./connections";
 import { discovered } from "./company-fixture";
-import { readingInput } from "./message-reading";
+import { parseReading, readingInput } from "./message-reading";
 import { outcomeAllowed } from "./operation-disclosure";
 import { operationsNote, operationTermsTool } from "./operation-note";
 import { noteOperationAccounts, recordOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
 import { outcomeTool } from "./outcome-tool";
 import { planOperationMerge } from "./run-operation-merge";
+import { OPERATION_AUTHORITY_PREFIX } from "./run-backend";
 import { answering } from "./reading-fixture";
 import { RUN_LIMITS } from "./run-size";
 import {
@@ -119,7 +121,7 @@ function proposal(id = "op_1"): Operation {
   };
 }
 
-async function approvalRun() {
+async function approvalRun(operation = proposal()) {
   const cookies = {
     get: (name: string) =>
       name === visitorCookie() ? { value: "a".repeat(43) } : undefined,
@@ -137,7 +139,7 @@ async function approvalRun() {
     accountToken: "private_refresh_token",
     scopes: "poppy:read poppy:write",
     operations: {
-      op_1: proposal(),
+      op_1: operation,
     },
   });
   await releaseRun(visitor, { id, run, ...lock });
@@ -202,6 +204,112 @@ describe("accountAction persistence failure handling", () => {
     vi.unstubAllEnvs();
     configureBackend(memoryBackend());
   });
+
+  it.each([
+    [
+      "Did the transfer go through?",
+      "reports",
+      "not_done",
+      "not_done",
+      "expired",
+    ],
+    [
+      "Can you check if it went through",
+      "reports",
+      "done",
+      "done",
+      "succeeded",
+    ],
+    ["Did it go through?", "asks", null, "not_done", "expired"],
+  ] as const)(
+    "keeps the uncertainty fence for %j (read as %s/%s)",
+    async (words, kind, found, outcome, state) => {
+      const { action, id, read, store, visitor } = await approvalRun({
+        ...proposal(),
+        account: "private_company_account",
+        accountWords: "tracked",
+      });
+      runtimeMocks.sendApproval.mockRejectedValueOnce(
+        new Error("Lost the reply"),
+      );
+      expect((await action("approve")).status).toBe(502);
+      const checkpoint = await read();
+      expect(checkpoint.state).toBe("uncertain");
+      const fence = () => store.list(visitor, OPERATION_AUTHORITY_PREFIX);
+      const before = await fence();
+      expect(before).toHaveLength(1);
+      const held = await acquireRun(visitor, id);
+      if (!held || held === "busy") throw new Error("Expected the run lock");
+      const { input, ids } = readingInput(held.run, undefined, []);
+      const reading = parseReading(
+        JSON.stringify({
+          outcome: { about: "change_1", kind, found },
+          because: words,
+        }),
+        words,
+        input,
+        ids,
+      );
+      expect(reading?.outcome).toMatchObject({
+        kind,
+        found,
+      });
+      const turn: HeldTurn = {
+        conversation: held.run,
+        approval: { visitor, held },
+        asked: words,
+        message: words,
+        typed: undefined,
+        catalog: [],
+        also: [],
+        modelConfig: { apiKey: undefined, model: undefined },
+        written: words,
+        reading,
+        provider: "anthropic",
+        outcomesListed: true,
+        scope: {
+          trace: [],
+          parts: [],
+          stage: "test",
+          knewLost: false,
+          did: { changed: false, kept: 0 },
+        },
+      };
+      expect(await outcomeTurn(turn)).toMatchObject({
+        body: {
+          mode: "own",
+          text: expect.stringMatching(
+            /I have no confirmation.*on the approval itself/,
+          ),
+        },
+      });
+      const tool = outcomeTool(turn, [COMPANY])!;
+      expect(
+        await tool.execute({ operation_id: "op_1", outcome }),
+      ).toMatchObject({
+        recorded: false,
+        reason: kind === "reports" ? "confirmation_required" : "not_reported",
+      });
+      expect(turn.scope.did.changed).toBe(false);
+      await releaseRun(visitor, held);
+      expect(await read()).toEqual(checkpoint);
+      expect(await fence()).toEqual(before);
+
+      // The card's explicit, revision-bound decision still records the user's word.
+      expect(await action("settle", { outcome })).toMatchObject({
+        status: 200,
+        body: {
+          operation: { state, userSaid: { outcome } },
+        },
+      });
+      expect(await read()).toMatchObject({
+        state,
+        userSaid: { outcome },
+      });
+      expect(await fence()).not.toEqual(before);
+      expect(runtimeMocks.sendApproval).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("counts uncertain attempts, not provisional checkpoints, without identifying the account", async () => {
     const { action, store } = await approvalRun();
@@ -1313,8 +1421,6 @@ describe("accountAction persistence failure handling", () => {
       const reloaded = (await loadRun(visitor, held.id))!.run;
       const tool = outcomeTool(
         { conversation: reloaded } as HeldTurn,
-        caller,
-        [],
         accounts,
       );
       expect(tool?.description).toContain("op_1");

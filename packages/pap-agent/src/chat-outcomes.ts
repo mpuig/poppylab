@@ -1,8 +1,6 @@
 /**
- * Outcomes: the User's question about how a change ended, answered from
- * the agent's record. What the User says they found out about an
- * approval whose outcome is unknown is the model's to record, with its
- * tool and its guard (`outcome-tool.ts`).
+ * Outcomes: answer from the agent's record. An uncertain outcome stays
+ * uncertain until reconciled or explicitly settled on the approval card.
  */
 import { ownAnswer, readingOf, type HeldTurn } from "./chat-turn";
 import { originOf } from "./connections";
@@ -36,11 +34,10 @@ export const reportedIn = (
  * request that waited for the User to say which Company it was for,
  * from the agent's own list of the conversation's changes and with no
  * Company content. Only for a change named on that list that the code may
- * answer about (`outcomeAllowed`), and only when the User asks: a User
- * who reports what they found out ("I checked, it went through") is the
- * model's, which records it with `record_outcome`. Anything else, demo
- * mode, no change named, or no reading in time, leaves the turn to the
- * model, with its guard (`answerWithState`).
+ * answer about (`outcomeAllowed`). If the reading says the user reports
+ * an outcome but the record is uncertain, give the same unknown-status
+ * answer: the reading can mistake a question for a report. Confirmation
+ * on the approval card, not a typed turn, can record the user's word.
  */
 export async function outcomeTurn(turn: HeldTurn): Promise<Reply | undefined> {
   const run = turn.conversation;
@@ -50,17 +47,13 @@ export async function outcomeTurn(turn: HeldTurn): Promise<Reply | undefined> {
   const read = reading?.outcome;
   if (!read || !reportedIn(turn, reading.because)) return undefined;
   const { connection, op } = read.about;
-  if (read.kind === "reports") {
-    turn.scope.trace.push(
-      `The message reports how ${op.operation_id} ended · the model records it`,
-    );
+  if (read.kind === "reports" && (op.state !== "uncertain" || turn.open))
     return undefined;
-  }
   if (!outcomeAllowed(connection, op)) return undefined;
   const text = outcomeLine(connection, op, languageOf(run));
   if (!text) return undefined;
   turn.scope.trace.push(
-    `Answered from the agent's record: the message asks how ${op.operation_id} ended · no model or Company asked`,
+    `Answered from the agent's record about ${op.operation_id} · no main model or Company asked`,
   );
   // Its terms are what an account showed: kept with those accounts, and
   // told to the model, so a follow-up ("cancel that one") has it.

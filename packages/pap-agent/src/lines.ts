@@ -1076,13 +1076,13 @@ export const LINES = {
   /** An approval was recorded but performance is unconfirmed. */
   outcomeUncertain: line<Name & { what: string }>({
     en: (p) =>
-      `I don't know whether ${p.what} was made. I have no confirmation. Check with ${p.name}, then tell me whether it was done.`,
+      `I don't know whether ${p.what} was made. I have no confirmation. Check with ${p.name}, then confirm the outcome on the approval itself.`,
     es: (p) =>
-      `No sé si ${p.what} se hizo. No tengo confirmación. Compruébalo con ${p.name} y dime si se hizo.`,
+      `No sé si ${p.what} se hizo. No tengo confirmación. Compruébalo con ${p.name} y confirma el resultado en la propia aprobación.`,
     ca: (p) =>
-      `No sé si ${p.what} s'ha fet. No en tinc confirmació. Comprova-ho amb ${p.name} i digues-me si s'ha fet.`,
+      `No sé si ${p.what} s'ha fet. No en tinc confirmació. Comprova-ho amb ${p.name} i confirma el resultat a la mateixa aprovació.`,
     fr: (p) =>
-      `Je ne sais pas si c'est fait pour ${p.what}. Je n'ai pas de confirmation. Vérifiez auprès de ${p.name}, puis dites-moi si c'est fait.`,
+      `Je ne sais pas si c'est fait pour ${p.what}. Je n'ai pas de confirmation. Vérifiez auprès de ${p.name}, puis confirmez le résultat sur l'approbation elle-même.`,
   }),
   /**
    * After a model's answer that read the terms of changes still waiting
