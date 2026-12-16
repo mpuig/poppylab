@@ -2,7 +2,8 @@
  * owns failure recovery, transcript finalization and the guarded save. */
 import { forgetNeed, hasNeed, takeNeed } from "./account-needs";
 import { connectionNote } from "./account-permissions";
-import { calculateTool } from "./calculate-tool";
+import { isCurrencyCode } from "./amounts";
+import { calculateTool, type Calculated } from "./calculate-tool";
 import { askNeed } from "./chat-questions";
 import {
   answerLanguage,
@@ -22,13 +23,9 @@ import {
   recordedTools,
   type ToolResult,
 } from "./model-conversation";
-import type { ProposalRef } from "./approval-question";
+import { proposalName, type ProposalRef } from "./approval-question";
 import { notAddressed } from "./addressed";
-import {
-  askAboutBrought,
-  answerWithState,
-  askApproval,
-} from "./chat-decisions";
+import { askAboutBrought, askApproval } from "./chat-decisions";
 import { reviewCard } from "./chat-model-policy";
 import {
   operationTermsTool,
@@ -134,6 +131,13 @@ type DraftOutcome = Awaited<
   ReturnType<ReturnType<typeof proposalDraft>["submit"]>
 >;
 
+const hypotheticalLabel = {
+  en: "Hypothetical calculation",
+  es: "Cálculo hipotético",
+  ca: "Càlcul hipotètic",
+  fr: "Calcul hypothétique",
+};
+
 async function reviewTerms(
   turn: HeldTurn,
   selection: NativeSelection,
@@ -146,6 +150,7 @@ async function reviewTerms(
   const card = reviewCard(run, ref);
   if (!card || !id) throw Error("Missing admitted card");
   const { connection } = card;
+  const account = connection.companyAccount;
   scope.connection = connection;
   scope.fallback = true;
   const addressed = turnAddressed(turn, [connection]);
@@ -155,12 +160,14 @@ async function reviewTerms(
       (preparation && !preparation.current()) ||
       !currentSelection(selection, { id, run }) ||
       current?.connection !== connection ||
+      connection.companyAccount !== account ||
       current.op !== card.op ||
       notAddressed(connection, addressed)
     )
       throw new UserFacingError(
         "This proposal is no longer available for this review.",
       );
+    return current;
   };
   check();
   let closed = false,
@@ -192,7 +199,11 @@ async function reviewTerms(
   const calculator = calculateTool();
   let payload: string | undefined;
   let replaced: DraftOutcome | undefined;
-  const answer = await answerConversation(turn, {
+  const calculations: { expression: string; value: Calculated }[] = [];
+  // The model can use the tools, but no draft prose may reach the user,
+  // including through streaming before the pending card is revalidated.
+  const modelTurn = { ...turn, stream: undefined };
+  await answerConversation(modelTurn, {
     window,
     prepare() {
       check();
@@ -211,9 +222,15 @@ async function reviewTerms(
           ...(draft ? { revise_terms: draft.tool } : {}),
           calculate: {
             ...calculator,
-            execute: (input?: Record<string, unknown>) => {
+            execute: async (input?: Record<string, unknown>) => {
+              if (closed) throw Error("Review ended");
+              check();
               calculated = true;
-              return calculator.execute(input);
+              const value = (await calculator.execute(input)) as Calculated;
+              check();
+              if (typeof input?.expression === "string")
+                calculations.push({ expression: input.expression, value });
+              return value;
             },
           },
           operation_terms: {
@@ -265,17 +282,29 @@ async function reviewTerms(
     return recordAnswer(turn, connection, say(languageOf(run), "termsReady"), {
       prepared: true,
     });
-  check();
+  const current = check();
   if (payload) stage(payload);
-  const { text } = answerWithState(
-    preparation?.localDraft
-      ? say(languageOf(run), payload ? "localDraftReady" : "noLocalRevision")
-      : answer,
-    [card],
-    [],
-    languageOf(run),
-  );
-  return recordAnswer(turn, connection, text, { review: card });
+  const language = languageOf(run);
+  // reviewCard admits only the exact live, still-pending revision. The
+  // terms stay on its card; model prose cannot report an operation outcome.
+  const pending = say(language, "notDoneYet", {
+    names: [proposalName(current.op, companyName(connection), language)],
+  });
+  const draftStatus = preparation?.localDraft
+    ? say(language, payload ? "localDraftReady" : "noLocalRevision")
+    : undefined;
+  const calculation = calculations.length === 1 ? calculations[0] : undefined;
+  let hypothetical: string | undefined;
+  if (calculation && "result" in calculation.value) {
+    const { result, exact, currency } = calculation.value;
+    const expression = calculation.expression.replace(/\s+/g, " ").trim();
+    const unit = currency && isCurrencyCode(currency) ? ` ${currency}` : "";
+    hypothetical = `${hypotheticalLabel[language]}: ${expression} ${exact ? "=" : "≈"} ${result}${unit}.`;
+  }
+  const text = [draftStatus, pending, hypothetical]
+    .filter(Boolean)
+    .join("\n\n");
+  return recordAnswer(turn, connection, text, { review: current });
 }
 
 /** The no-target path has only local capabilities. Navigation is staged in

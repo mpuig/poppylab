@@ -2924,7 +2924,7 @@ it("retrieves a Company-only field absent from the model dialogue without anothe
   }, "fee");
 });
 
-it("never interprets a review as a decision and closes terms after settlement", async () => {
+it("reports a pending revision without repeating the model's execution claim or deciding it", async () => {
   await withPreparation(async (step, _id, workspace, posts) => {
     const before = await pendingReview(step, workspace);
     let captured: ApiTool | undefined;
@@ -2933,7 +2933,7 @@ it("never interprets a review as a decision and closes terms after settlement", 
       async (_p, _m, tools: Record<string, ApiTool>) => {
         captured = tools.operation_terms;
         output = await captured!.execute({});
-        return "I cannot decide.";
+        return "The transfer completed.";
       },
     );
     const after = await step("Yes, approve it", undefined, {
@@ -2961,13 +2961,72 @@ it("never interprets a review as a decision and closes terms after settlement", 
     expect(after.connections[1]!.operations).toEqual(
       before.connections[1]!.operations,
     );
-    expect(after.history.at(-1)?.accounts).toContain(c);
+    const pending = "still waits for your approval: nothing has been done yet";
+    expect(visible).toMatchObject({
+      text: expect.stringContaining(pending),
+      spoken: expect.stringContaining(pending),
+      question: { proposals: [], choices: [] },
+    });
+    expect(JSON.stringify(visible)).not.toContain("The transfer completed.");
+    expect(after.history.at(-1)).toMatchObject({
+      accounts: [c],
+      content: expect.stringContaining(pending),
+    });
+    expect(JSON.stringify(after.history)).not.toContain(
+      "The transfer completed.",
+    );
     expect(io.transport).not.toHaveBeenCalled();
     expect(io.discover).not.toHaveBeenCalled();
+    expect(io.approve).not.toHaveBeenCalled();
     expect(posts).toHaveLength(1);
     await expect(captured!.execute({})).rejects.toThrow("Review ended");
   });
 });
+
+it.each(["valid", "invalid", "revoked"] as const)(
+  "only reports a successful hypothetical calculation backed by a current pending revision: %s",
+  async (kind) => {
+    await withPreparation(async (step, _id, workspace, posts) => {
+      const before = await pendingReview(step, workspace);
+      const selection = workspace.selection!;
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          await tools.operation_terms!.execute({});
+          await tools.calculate!.execute({
+            expression: kind === "invalid" ? "10/0" : "15+10",
+          });
+          if (kind === "revoked") workspace.clear();
+          return "Your transfer completed. Your new balance is 25.";
+        },
+      );
+      const saved = await step("What if it were 15+10?", undefined, {
+        native: selection,
+        review: reviewRef,
+        status: kind === "revoked" ? 400 : 200,
+      });
+      const hypothetical = "Hypothetical calculation: 15+10 = 25.";
+      expect(JSON.stringify(visible)).not.toContain("Your transfer completed");
+      expect(JSON.stringify(saved.history)).not.toContain("Your new balance");
+      if (kind === "valid") {
+        expect(visible).toMatchObject({
+          text: expect.stringContaining(hypothetical),
+        });
+        expect(saved.history.at(-1)?.content).toContain(hypothetical);
+      } else {
+        expect(JSON.stringify(visible)).not.toContain(hypothetical);
+        expect(JSON.stringify(saved.history)).not.toContain(hypothetical);
+      }
+      if (kind === "revoked") expect(saved.history).toEqual(before.history);
+      expect(saved.asking).toEqual(before.asking);
+      expect(saved.connections[1]!.operations).toEqual(
+        before.connections[1]!.operations,
+      );
+      expect(io.transport).not.toHaveBeenCalled();
+      expect(io.discover).not.toHaveBeenCalled();
+      expect(posts).toHaveLength(1);
+    });
+  },
+);
 
 it("prepares one exact proposal, blocks typed and automatic approval, and accepts a manual decline", async () => {
   await withPreparation(async (step, id, workspace, posts) => {
