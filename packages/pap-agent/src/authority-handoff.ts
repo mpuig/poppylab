@@ -8,6 +8,7 @@ import {
   OPERATION_AUTHORITY_PREFIX,
   OVERFLOW,
   ownerClaim,
+  retryKey,
   preparing,
   type Authority,
   type Row,
@@ -52,7 +53,12 @@ export function joinRestrictions(current: Row, incoming: Row): Row {
   if (incoming === "saturated") return { ...current, [OVERFLOW]: "done" };
   const next = { ...current };
   for (const [id, value] of Object.entries(incoming)) {
-    if (id.startsWith("!exit:") || id.startsWith("!import:")) continue;
+    if (
+      id.startsWith("!exit:") ||
+      id.startsWith("!import:") ||
+      id.startsWith("!flight:")
+    )
+      continue;
     const old = next[id];
     if (old === "done" || isDeepStrictEqual(old, value)) continue;
     if (
@@ -110,6 +116,62 @@ export async function preserveAuthority(b: Backend, bucket: string, run: Run) {
     await change(b, bucket, key, (row) => joinRestrictions(row, facts));
 }
 
+/** Plan from the fenced source snapshot. An exact preparation still present
+ * after exit cannot checkpoint: its old row version lost the exit CAS and a
+ * new guard must reject the exit. Never infer this for an unmarked owner. */
+export function planAuthorityTransfer(
+  source: Row,
+  account: string,
+  origin: string,
+  runs: readonly Run[],
+  locked: (run: Run) => boolean,
+) {
+  if (source === "saturated") return { kind: "publish" as const, row: source };
+  const hash = fingerprint(account);
+  const row = { ...source };
+  let quarantine = Object.entries(row).some(
+    ([key, value]) =>
+      key.startsWith("!flight:") && Array.isArray(value) && value[0] === hash,
+  );
+  for (const run of runs) {
+    for (const c of run.connections) {
+      if (originOf(c) !== origin) continue;
+      for (const op of Object.values(c.operations ?? {})) {
+        if ((op.account ?? c.companyAccount) !== account) continue;
+        const action = fingerprint(JSON.stringify([account, op.operation_id]));
+        const entry = row[action];
+        if (entry && preparing(entry)) {
+          if (entry.manual) row[action] = true;
+          else delete row[action];
+          continue;
+        }
+        if (
+          !ownerClaim(entry) ||
+          op.state !== "uncertain" ||
+          op.authorityClaim !== entry.claim
+        )
+          continue;
+        const retry = row[retryKey(entry.claim)];
+        const agent = op.approval?.approver === "agent";
+        if (
+          (agent || (Array.isArray(retry) && retry[0] === hash)) &&
+          locked(run)
+        )
+          return { kind: "defer" as const };
+        // Old checkpoints lack flight metadata. An unlocked owner is not
+        // proof that no late response can add a manual-only replacement.
+        if (agent) quarantine = true;
+      }
+    }
+  }
+  if (quarantine)
+    return {
+      kind: "quarantine" as const,
+      row: joinRestrictions(row, { [`!legacy:${hash}`]: true }),
+    };
+  return { kind: "publish" as const, row };
+}
+
 /** Called only with a retirement proof and an unpublished destination.
  * Fence the original account first, including partial moves. Repeated access
  * must not reinstall a claim the destination has already reconciled. */
@@ -148,25 +210,17 @@ export async function handoffAuthority(
       // learn a replacement ID. Keep the incoming copy hidden until its
       // response is settled, then import the latest restrictions, not the
       // snapshot from before the scan. Never expire an approval by time.
-      if (source !== "saturated" && Object.values(source).some(ownerClaim)) {
-        let expired = false;
+      if (
+        source !== "saturated" &&
+        Object.entries(source).some(
+          ([key, value]) =>
+            key.startsWith("!flight:") || ownerClaim(value) || preparing(value),
+        )
+      ) {
+        const siblings = [run];
         for (const [, entry] of await b.list(from, "run:")) {
           const sibling = readRun(entry.value);
-          if (!sibling?.busy) continue;
-          const at = sibling.connections.find(
-            (other) => originOf(other) === originOf(c),
-          );
-          if (
-            !Object.values(at?.operations ?? {}).some(
-              (op) =>
-                op.account === account &&
-                op.state === "uncertain" &&
-                op.approval?.approver === "agent",
-            )
-          )
-            continue;
-          if (locked(sibling)) return false;
-          expired = true;
+          if (sibling) siblings.push(sibling);
         }
         const latest = (await b.get(from, key))?.value as Row | undefined;
         if (
@@ -174,9 +228,15 @@ export async function handoffAuthority(
           (latest !== "saturated" && !isDeepStrictEqual(latest[exit], [target]))
         )
           throw Error("Authority exit lost");
-        source = expired
-          ? joinRestrictions(latest, { [`!legacy:${hash}`]: true })
-          : latest;
+        const plan = planAuthorityTransfer(
+          latest,
+          account,
+          originOf(c),
+          siblings,
+          locked,
+        );
+        if (plan.kind === "defer") return false;
+        source = plan.row;
       }
       const restrictions = source;
       await change(b, to, key, (row) => {

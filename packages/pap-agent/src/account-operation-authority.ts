@@ -13,6 +13,7 @@ import {
   authoritySize,
   accountBlocked,
   exitKey,
+  flightKey,
   retryKey,
   ownerClaim,
   resolveClaim,
@@ -181,6 +182,10 @@ export async function reserveAccountOperation(
     return {
       next: {
         ...row,
+        ...(!paired &&
+          automatic && {
+            [flightKey(claim)]: [fingerprint(attempt.account), attempt.nonce],
+          }),
         [action]: {
           claim,
           manual: manual || !!entry,
@@ -199,7 +204,7 @@ export async function reserveAccountOperation(
 
 /** Fence the exact reservation together with the instruction in the run CAS. */
 export async function accountOperationGuard(
-  { user, key, action, claim, account }: Attempt,
+  { user, key, action, claim, account, nonce }: Attempt,
   automatic: boolean,
 ) {
   const current = await storage().get(user, key);
@@ -224,7 +229,11 @@ export async function accountOperationGuard(
   return {
     key,
     version: current.version,
-    replace: { ...row, [action]: { claim, manual: entry.manual } },
+    replace: {
+      ...row,
+      [action]: { claim, manual: entry.manual },
+      ...(automatic && { [flightKey(claim)]: [fingerprint(account), nonce] }),
+    },
   };
 }
 
@@ -263,10 +272,12 @@ export async function retryGuard(attempt: Attempt) {
   }
 }
 
-export function finishRetry(attempt: Attempt) {
+export function finishFlight(attempt: Attempt) {
   return update(attempt, (row) => {
     if (row === "saturated") return { result: undefined };
-    const key = retryKey(attempt.claim);
+    const key = attempt.retry
+      ? retryKey(attempt.claim)
+      : flightKey(attempt.claim);
     const marker = row[key];
     if (!Array.isArray(marker) || marker[1] !== attempt.nonce)
       return { result: undefined };

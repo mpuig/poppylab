@@ -10,7 +10,7 @@
  * compare-and-set on a version, so it holds across Worker isolates.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
+import { mergedAuthority } from "./merged-authority";
 import { randomId } from "@poppy-lab/pap-client";
 import { preserveAuthority, handoffAuthority } from "./authority-handoff";
 import {
@@ -24,7 +24,7 @@ import {
   newConnection,
   originOf,
 } from "./connections";
-import { approvalReference, needsReconciliation } from "./operation-policy";
+import { needsReconciliation } from "./operation-policy";
 import { observe } from "./observe";
 import {
   resolveClaim,
@@ -138,6 +138,8 @@ export type Held = StoredRun & {
     origin: string;
     operationId: string;
     resolution?: Resolution;
+    /** Local report: callback only reconciles ownership, never quota. */
+    settlement?: true;
     release: (paired: boolean) => Promise<void>;
   }>;
 };
@@ -562,52 +564,7 @@ export async function releaseRun(visitor: string, held: Held) {
       // the exact winning card against its checkpoint, never refund on merge.
       // A late Company receipt can strengthen (not release) a settled fence.
       const outcomes = merge
-        ? (held.approvalRefunds ?? []).filter(
-            ({ origin, operationId, resolution }) => {
-              if (!resolution) return false;
-              const at = (r: Run) => {
-                const c = connectionAt(r, origin);
-                return c && storedOperation(c, operationId);
-              };
-              const winner = at(merge.run),
-                prior = at(stored);
-              if (
-                !winner ||
-                winner.state === "uncertain" ||
-                !isDeepStrictEqual(winner, at(run))
-              )
-                return false;
-              if (
-                resolution.outcome === "performed" &&
-                winner.state === "succeeded" &&
-                !winner.userSaid &&
-                winner.authorityClaim === resolution.claim
-              )
-                return true;
-              if (
-                !owns ||
-                prior?.state !== "uncertain" ||
-                prior.authorityClaim !== resolution.claim ||
-                prior.revision !== winner.revision
-              )
-                return false;
-              // A local settlement is not a refund. Match both the immutable
-              // send reference and owner before retiring its claim on merge.
-              if (
-                winner.userSaid &&
-                winner.authorityClaim === resolution.claim &&
-                prior.approval?.reference &&
-                prior.approval.reference === approvalReference(winner)
-              ) {
-                return winner.userSaid.outcome === "not_done"
-                  ? winner.state === "expired" &&
-                      resolution.outcome !== "performed"
-                  : winner.state === "succeeded" &&
-                      resolution.outcome === "performed";
-              }
-              return resolution.outcome === "close";
-            },
-          )
+        ? mergedAuthority(held, stored, merge.run, owns)
         : refunds;
       const guard =
         b.atomicAuthority && outcomes.length
@@ -625,6 +582,10 @@ export async function releaseRun(visitor: string, held: Held) {
       ) {
         if (merge) observe("storage.merge");
         if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
+        if (merge && !b.atomicAuthority) {
+          for (const outcome of outcomes)
+            if (outcome.settlement) await outcome.release(false);
+        }
         for (const refund of refunds)
           await refund.release(!!guard).catch(() => undefined);
         return true;

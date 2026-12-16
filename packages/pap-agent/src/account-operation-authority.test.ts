@@ -895,6 +895,92 @@ it("revokes a replacement preparation already racing with a retry, even on lost 
 
 const destination = "signed_in_destination";
 
+it.each([false, true])(
+  "quarantines late replacements after lease expiry (reacquired: %s)",
+  async (reacquire) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const first = await start();
+    const second = await start("r2", "replacement");
+    await first.setRule();
+    let moved;
+    sendApproval
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 125000);
+        if (reacquire) {
+          const held = await acquireRun(visitor, first.id);
+          if (!held || held === "busy") throw Error("No lease");
+          await releaseRun(visitor, held);
+        }
+        moved = await moveConversations(visitor, destination);
+        throw replacementError("replacement");
+      })
+      .mockResolvedValueOnce({ ...receipt, operation_id: "replacement" });
+    await first.approve(true);
+    expect(moved).toEqual({ moved: 2, skipped: 0 });
+    await setStandingInstruction(destination, second.connection, rule);
+    expect(
+      (await second.approve(true, "approve", undefined, destination)).body.code,
+    ).toBe("not_covered");
+    expect(sendApproval).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["receipt", "replacement"])(
+  "does not strand a transferred manual retry: %s",
+  async (mode) => {
+    const first = await start();
+    const second = await start("r2", "unrelated");
+    let moved;
+    sendApproval
+      .mockRejectedValueOnce(Error("Lost"))
+      .mockImplementationOnce(async () => {
+        moved = await moveConversations(visitor, destination);
+        if (mode === "replacement") throw replacementError("replacement");
+        return receipt;
+      })
+      .mockResolvedValueOnce({ ...receipt, operation_id: "unrelated" });
+    await first.approve();
+    await first.approve(false, "retry");
+    expect(moved).toEqual({ moved: 0, skipped: 2 });
+    await moveConversations(visitor, destination);
+    if (mode === "replacement")
+      expect(
+        (await first.approve(false, "settle", "not_done", destination)).status,
+      ).toBe(200);
+    expect(
+      (await second.approve(false, "approve", undefined, destination)).status,
+    ).toBe(200);
+  },
+);
+
+it("does not import a preparation fenced before its checkpoint", async () => {
+  const s = memoryBackend();
+  configureBackend(s);
+  const first = await start();
+  const second = await start("r2");
+  const put = s.put;
+  s.put = async (...args) => {
+    const result = await put(...args);
+    if (
+      result &&
+      args[0] === visitor &&
+      args[1] === authorityKey &&
+      JSON.stringify(args[2]).includes("prepareUntil")
+    ) {
+      s.put = put;
+      await moveConversations(visitor, destination);
+    }
+    return result;
+  };
+  expect((await first.approve()).status).toBe(409);
+  await moveConversations(visitor, destination);
+  expect(sendApproval).not.toHaveBeenCalled();
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect(
+    (await second.approve(false, "approve", undefined, destination)).status,
+  ).toBe(200);
+});
+
 it("does not automate a replacement learned by a busy sibling during handoff", async () => {
   const first = await start();
   const second = await start("r2", "replacement");
@@ -915,11 +1001,17 @@ it("does not automate a replacement learned by a busy sibling during handoff", a
   expect(sendApproval).toHaveBeenCalledTimes(1);
 });
 
-it.each(["done", "not_done"])(
-  "reconciles the exact settled claim across an unrelated merge: %s",
-  async (outcome) => {
+it.each([
+  ["done", true],
+  ["not_done", true],
+  ["done", false],
+  ["not_done", false],
+] as const)(
+  "reconciles the exact settled claim across an unrelated merge: %s, atomic %s",
+  async (outcome, atomic) => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const s = memoryBackend();
+    const s = { ...memoryBackend() };
+    if (!atomic) delete s.atomicAuthority;
     configureBackend(s);
     const first = await start();
     const second = await start("r2");
@@ -939,7 +1031,7 @@ it.each(["done", "not_done"])(
     s.put = async (...args) => {
       if (
         args[1] === `run:${first.id}` &&
-        args[5]?.authority &&
+        (!atomic || args[5]?.authority) &&
         !(args[2] as { busy: boolean }).busy
       ) {
         s.put = put;
