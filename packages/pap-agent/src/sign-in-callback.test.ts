@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
   revokeRefreshToken: vi.fn(async () => undefined),
   papRequest: vi.fn(),
   probeSession: vi.fn(async () => "unknown"),
-  connect: vi.fn(async () => ({})),
+  connect: vi.fn(async (_connection: import("./runtime").Connection) => ({})),
   askModel: vi.fn(async (_provider: string, question: { system: string }) =>
     question.system.startsWith("You read one message a user typed to")
       ? JSON.stringify({ language: "fr", kind: "request", follows_on: true })
@@ -21,6 +21,12 @@ vi.mock("@poppy-lab/pap-client", async (original) => ({
   assertion: async () => "assertion_test",
   proof: async () => "proof_test",
   protocolRequest: state.protocolRequest,
+}));
+
+vi.mock("./agent-keys", async (original) => ({
+  ...(await original<typeof import("./agent-keys")>()),
+  identity: async () => ({ privateKey: {} }),
+  clientFor: () => "https://identity.example/agent/client.json",
 }));
 
 vi.mock("./runtime", async (original) => ({
@@ -65,6 +71,7 @@ import {
   visitorOf,
   type Backend,
 } from "./runs";
+import { renewAccount } from "./transport";
 import { signInCallback } from "./sign-in-callback";
 import type { CookieStore } from "./web";
 
@@ -194,6 +201,52 @@ describe("signInCallback persistence failure handling", () => {
     expect(modelTurns(saved).some((t) => t.content.includes("319"))).toBe(
       !lost,
     );
+  });
+
+  it("stops a chat whose early connection loses scopes without persisting a retry", async () => {
+    configureBackend(copyingBackend());
+    const visitor = "visitor-for-early-scope-loss";
+    const caller: Caller = {
+      authentic: true,
+      localDev: true,
+      origin: "http://localhost:3000",
+      ip: "127.0.0.1",
+      user: () => visitor,
+      signIns: { holds: () => false, bind: () => {}, release: () => {} },
+    };
+    const held = await createRun(visitor, COMPANY);
+    const at = connected(COMPANY, "Market", "balance profile");
+    delete at.company!.metadata!.dpop_signing_alg_values_supported;
+    held.run.connections = [at];
+    at.companyAccount = "same-company-account";
+    recordTurn(
+      held.run,
+      at,
+      "Show my balance",
+      "Synthetic private balance marker 319",
+    );
+    await releaseRun(visitor, held);
+    state.protocolRequest.mockResolvedValueOnce({
+      access_token: "new_access",
+      token_type: "Bearer",
+      scope: "profile",
+    });
+    state.connect.mockImplementationOnce(async (connection) => {
+      await renewAccount(connection).catch(() => {});
+      return {};
+    });
+
+    const reply = await sendMessage(caller, held.id, {
+      text: "Show my profile",
+      model: { provider: "anthropic" },
+    });
+    expect(state.connect).toHaveBeenCalledOnce();
+    expect(state.runModel).not.toHaveBeenCalled();
+    const saved = (await loadRun(visitor, held.id))!.run;
+    expect(saved.connections[0]?.scopes).toBe("profile");
+    expect(saved.asking).toBeUndefined();
+    expect(modelTurns(saved)).toEqual([]);
+    expect(reply).toMatchObject({ ok: false, code: "account_scope_reduced" });
   });
 
   it("redirects to failed when releaseRun fails with RunNotSaved", async () => {

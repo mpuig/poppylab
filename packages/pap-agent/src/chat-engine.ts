@@ -21,6 +21,11 @@ import {
 import { companyChoiceState, keepRequest } from "./chat-questions";
 import { currentResume, matchesResumeAnswer } from "./chat-resume";
 import { checkChatBody } from "./chat-body";
+import {
+  AccountScopeReduced,
+  lostScopesAt,
+  scopeLossSignal,
+} from "./scope-loss";
 import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
 import { modelReply, type Read } from "./chat-company-model";
@@ -99,6 +104,7 @@ import {
   beginTurn,
   endTurn,
   forgetLostAccount,
+  forgetReducedScope,
   noteKind,
   offerChoices,
   recordAsked,
@@ -139,6 +145,8 @@ type Outcome = {
   locale?: string | undefined;
   /** Why the conversation couldn't be saved after the turn, if it wasn't. */
   unsaved?: ReturnType<typeof notSaved>;
+  /** A scope loss discovered before the locked turn finished. */
+  scopeFailure?: Reply;
   operationState?: Operation["state"];
   dispatchState?: "not_dispatched";
   /** Whether the conversation had a summary the page could show before the turn. */
@@ -214,6 +222,7 @@ export async function runChat(
   let answer: Reply;
   try {
     answer = await reply(input, caller, started, capture);
+    answer = started.scopeFailure ?? answer;
   } catch (error) {
     observe("turn.error", startTime);
     throw error;
@@ -550,6 +559,7 @@ async function executeTurn(
     if (!held) throw new Error("No conversation for the turn");
     started.id = held.id;
     const run = (scope.run = held.run);
+    const grant = scopeLossSignal(run);
     started.summarized = !!summaryView(run);
     turnTag = beginTurn(run);
     // The request's hint (the page's language or the device's locale), for
@@ -820,6 +830,7 @@ async function executeTurn(
       return await severalTurn(turn, [...turn.also, connection], connection);
     if (!direct) beginRoutedTask(run, turn.asked, [originOf(connection)]);
     const tools = early ? await early.value() : await connecting();
+    grant.throwIfAborted();
     connection.offered = offeredTools(tools);
     run.calls++;
     // Which Company the answer and each piece of Company content came from.
@@ -853,9 +864,11 @@ async function executeTurn(
           // the message went on past it: its words were for it first.
           !!open,
         );
+    grant.throwIfAborted();
     // What the model would have declined: declined only in place of new
     // terms this turn brought for the same change, else asked about.
     const withdraw = await afterDeclines(turn, caller, use.lines);
+    grant.throwIfAborted();
     // One question after the answer: new terms this turn brought are it.
     // A question Iris's own tools would have asked besides (a sign-out, a
     // removal, which Company) is left unasked, and nothing of it stays
@@ -998,6 +1011,8 @@ async function executeTurn(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    if (scope.run && scopeLossSignal(scope.run).aborted)
+      return (started.scopeFailure = scopeFailure());
     if (error instanceof RunNotSaved) started.unsaved = notSaved(error);
     // "Try again", typed next, asks the same request again.
     if (scope.run && scope.retry && scope.retry !== "fresh_only") {
@@ -1100,6 +1115,12 @@ async function executeTurn(
     for (const part of parts)
       if (run && part.connection !== connection)
         forgetLostAccount(run, part.connection, part.knewLost);
+    if (run && scopeLossSignal(run).aborted) {
+      // Account attribution above can identify tool effects created while the
+      // loss was being observed. Invalidate those too, retaining reconciliation.
+      for (const at of lostScopesAt(run)) forgetReducedScope(run, at);
+      started.scopeFailure ??= scopeFailure();
+    }
     if (run && turnTag) {
       started.entries = endTurn(run, turnTag);
       started.language = languageOf(run);
@@ -1121,6 +1142,13 @@ async function executeTurn(
     // What the free model cost, however the turn ended.
     if (free) await free.settle().catch(() => {});
   }
+}
+
+function scopeFailure() {
+  return json(
+    { code: "account_scope_reduced", error: new AccountScopeReduced().message },
+    { status: 409, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 /**
