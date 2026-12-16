@@ -1200,6 +1200,48 @@ it("leaves a newer saved credential intact when an old refresh returns malformed
 });
 
 describe("conversation responses", () => {
+  it.each(["late", "duplicate", "terminal"])(
+    "CR15 rejects %s inconsistent deltas",
+    async (kind) => {
+      const result = {
+        conversation: "conv",
+        replaced: false,
+        messages: [],
+        state: state({ id: "conv" }),
+      };
+      const delta = {
+        type: "message.delta",
+        message: "msg",
+        index: kind === "late" ? 8 : 0,
+        text: "Check",
+        spoken: "Check",
+      };
+      const frame = (name: string, event: unknown) =>
+        `event: ${name}\ndata: ${JSON.stringify(event)}\n\n`;
+      const one = frame("message.delta", delta);
+      const wire =
+        kind === "terminal"
+          ? frame("message.delta", { type: "turn", result })
+          : one +
+            (kind === "duplicate" ? one : "") +
+            frame("turn", { type: "turn", result });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          () =>
+            new Response(wire, {
+              headers: { "content-type": "text/event-stream" },
+            }),
+        ),
+      );
+      const publish = vi.fn();
+      const got = await signedInClient()
+        .sendMessageStream("conv", { text: "Read" }, publish)
+        .catch((e) => e);
+      expect(publish).toHaveBeenCalledTimes(kind === "duplicate" ? 1 : 0);
+      expect(got.status).toBe(502);
+    },
+  );
   function signedInClient() {
     const client = new PoppyExternalClient(target);
     client.setTokens(tokens("live"));

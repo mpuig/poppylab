@@ -4,6 +4,8 @@ import {
   decisionRecovery,
   decisionRecoveryState,
   retryNeedsReview,
+  deltaSequence,
+  isAnswerDelta,
   readTerminalEvent,
   type DecisionRecovery,
 } from "@poppy-lab/pap-channel";
@@ -910,6 +912,7 @@ export class PoppyExternalClient {
     }
 
     const stream = res.body;
+    const nextDelta = deltaSequence();
     const finalResult = await readTerminalEvent<TurnEvent, TurnResult>(
       signal,
       (consume) =>
@@ -920,6 +923,11 @@ export class PoppyExternalClient {
             try {
               event = JSON.parse(frame.data) as TurnEvent;
             } catch {
+              if (frame.event === "message.delta")
+                throw new PoppyApiError(
+                  502,
+                  "Invalid message delta from Poppy.",
+                );
               if (frame.event === "turn")
                 throw new PoppyApiError(
                   502,
@@ -929,10 +937,10 @@ export class PoppyExternalClient {
             }
             if (
               event?.type === "message.delta" &&
-              typeof event.text !== "string"
+              (!isAnswerDelta(event) || !nextDelta(event))
             )
               throw new PoppyApiError(502, "Invalid message delta from Poppy.");
-            if (frame.event === "turn" && event?.type !== "turn")
+            if (frame.event !== undefined && frame.event !== event?.type)
               throw new PoppyApiError(502, "Invalid turn response from Poppy.");
             if (event && typeof event === "object") return consume(event);
           },

@@ -4,35 +4,19 @@
  * response the request would have had without the stream. Plain data, so
  * the page's reading of it can be checked without a page.
  */
-import { abortable } from "@poppy-lab/pap-channel";
+import {
+  abortable,
+  isAnswerDelta as isDelta,
+  deltaSequence,
+  type AnswerDelta,
+} from "@poppy-lab/pap-channel";
 import type { ChatReply } from "./playground-state";
 import type { Message } from "./companies";
 
-/** One sentence of the answer, as the route sends it. */
-export type AnswerDelta = {
-  message: string;
-  index: number;
-  text: string;
-  /** Iris's own line from before the answer, which comes whole. */
-  own?: boolean;
-};
+export type { AnswerDelta };
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isDelta(value: unknown): value is AnswerDelta {
-  return (
-    record(value) &&
-    typeof value.message === "string" &&
-    !!value.message.trim() &&
-    typeof value.index === "number" &&
-    Number.isSafeInteger(value.index) &&
-    value.index >= 0 &&
-    typeof value.text === "string" &&
-    (value.own === undefined || typeof value.own === "boolean") &&
-    (value.spoken === undefined || typeof value.spoken === "string")
-  );
 }
 
 const string = (value: unknown): value is string => typeof value === "string";
@@ -160,7 +144,7 @@ export async function readAnswer(
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let buffered = "";
-  const messages = new Map<string, { index: number; own: boolean }>();
+  const nextDelta = deltaSequence();
   const take = (block: string) => {
     let type = "message";
     const data: string[] = [];
@@ -175,13 +159,7 @@ export async function readAnswer(
       throw new Error("Invalid answer event");
     if (type === "answer") return answerResponse(event);
     if (!isDelta(event)) throw new Error("Invalid delta frame");
-    const previous = messages.get(event.message);
-    if (
-      event.index !== (previous ? previous.index + 1 : 0) ||
-      (previous && previous.own !== !!event.own)
-    )
-      throw new Error("Invalid delta sequence");
-    messages.set(event.message, { index: event.index, own: !!event.own });
+    if (!nextDelta(event)) throw new Error("Invalid delta sequence");
     onDelta(event);
   };
   try {

@@ -35,5 +35,10 @@ export type {
 } from "./consent.ts";
 export { PendingReader } from "./pending-reader.ts";
 export type { PendingRead } from "./pending-reader.ts";
+export {
+  isAnswerDelta,
+  deltaSequence,
+  type AnswerDelta,
+} from "./answer-delta.ts";
 export { readTerminalEvent } from "./terminal-event.ts";
 export type { TerminalEvent } from "./terminal-event.ts";
