@@ -1,3 +1,5 @@
+import { conversationLanguage } from "../../shared/conversation-language.ts";
+import { readOfferedServices } from "./voice-offered-services.ts";
 import { abortable } from "@poppy-lab/pap-channel";
 import type {
   Account,
@@ -121,6 +123,17 @@ export function createVoiceToolHandler(
     };
     const { finishStep } = trace;
     switch (name) {
+      case "list_offered_services": {
+        const result = await readOfferedServices(
+          client,
+          conversationLanguage(args.language, ports.languageRef.current),
+          context.signal,
+          current,
+          ports.companiesCatalogRef,
+        );
+        if (!result) return interrupted;
+        return finishStep(result.ok ? "done" : "error", result);
+      }
       case "ask_poppy_agent":
       case "decide_proposal":
       case "open_company_signin":

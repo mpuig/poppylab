@@ -60,7 +60,7 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     }));
   const openSignIn = vi.fn();
   const create = vi.fn<(company: string) => Promise<ConversationState>>();
-  const tool = (name: string, company?: string) =>
+  const tool = (name: string, company?: string, language?: string) =>
     runCompanyTool(
       name,
       {
@@ -68,6 +68,7 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
         args: {
           request: "Show my balance",
           access: "write",
+          ...(language === undefined ? {} : { language }),
           ...(company === undefined ? {} : { company }),
         },
         context: {
@@ -197,4 +198,18 @@ it("opens sign-in only for the requested Company returned by creation", async ()
     "write",
     expect.any(AbortSignal),
   );
+});
+
+it("forwards validated language switches to the Poppy Company request", async () => {
+  const { tool, send } = setup([first]);
+  for (const language of ["ca", "fr", "forged"]) {
+    expect(await tool("ask_poppy_agent", first.name, language)).toMatchObject({
+      ok: true,
+    });
+  }
+  expect(send.mock.calls.map(([, input]) => input.language)).toEqual([
+    "ca",
+    "fr",
+    "en",
+  ]);
 });

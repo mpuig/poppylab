@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useState, useRef } from "react";
 import type { ConversationState } from "../../shared/types.ts";
-import { RealtimeWebRtcController } from "../lib/realtime-voice.ts";
+import {
+  RealtimeWebRtcController,
+  type ProposalNotice,
+} from "../lib/realtime-voice.ts";
 import { checkJev } from "../lib/jev.ts";
 import { VoiceLabCapture } from "../lib/voice-lab.ts";
-import { pendingProposals, proposalKey } from "../lib/voice-approval.ts";
+import { proposalKey } from "../lib/voice-approval.ts";
 import type {
   VoiceTurnState,
   VoiceLanguageRef,
   VoiceSettingsRef,
   VoiceToolHandler,
 } from "../lib/voice-coordinator-types.ts";
-import type { VoiceConversationCoordinator } from "../lib/voice-conversation-coordinator.ts";
 
 export function useVoiceRealtime({
   settingsRef,
@@ -85,7 +87,7 @@ export function useVoiceRealtime({
           settingsRef.current.modelProvider === "openai-compatible"
             ? settingsRef.current.modelApiKey
             : "",
-        getLanguage: () => languageRef.current,
+        getConversationLanguage: () => languageRef.current,
         getVoice: () => settingsRef.current.realtimeVoice || "marin",
         jevTurnEnd: settingsRef.current.jevTurnEnd,
         jevParallel: settingsRef.current.jevParallel,
@@ -239,11 +241,7 @@ export function useVoiceRealtime({
     [],
   );
   const notifyVoice = useCallback(
-    (message: string) => realtimeRef.current?.notifyEvent(message),
-    [],
-  );
-  const updateLiveState = useCallback(
-    (state: string) => realtimeRef.current?.updateLiveState(state),
+    (notice: ProposalNotice) => realtimeRef.current?.notifyEvent(notice),
     [],
   );
   const interruptVoice = () => realtimeRef.current?.interrupt();
@@ -257,7 +255,6 @@ export function useVoiceRealtime({
     disposeVoice,
     invalidateVoiceTurn,
     notifyVoice,
-    updateLiveState,
     interruptVoice,
     voiceMode,
     voiceActive,
@@ -277,43 +274,4 @@ export function useVoiceRealtime({
     stopVoice,
     exportLabCapture,
   };
-}
-
-export function useRealtimeLiveState(
-  updateLiveState: (state: string) => void,
-  coordinator: VoiceConversationCoordinator,
-  conversation: ConversationState | null,
-  nextProposalExpiry: number,
-  voiceActive: boolean,
-) {
-  useEffect(() => {
-    if (coordinator.state !== conversation) return;
-    if (!conversation) {
-      updateLiveState(
-        "Connected companies: none yet.\nPending approvals: none.",
-      );
-      return;
-    }
-    const companiesLine =
-      conversation.companies.length > 0
-        ? `Connected companies: ${conversation.companies
-            .map(
-              (c) =>
-                `${c.name} (${c.signedIn ? "signed in" : c.signingIn ? "signing in" : "signed out"})`,
-            )
-            .join(", ")}.`
-        : "Connected companies: none yet.";
-    const waiting = pendingProposals(conversation);
-    const proposalsLine =
-      waiting.length > 0
-        ? `Pending approvals: ${waiting.map((p) => `${p.company.name}: ${p.spoken}`).join(" | ")}.`
-        : "Pending approvals: none.";
-    updateLiveState(`${companiesLine}\n${proposalsLine}`);
-  }, [
-    conversation,
-    coordinator,
-    nextProposalExpiry,
-    updateLiveState,
-    voiceActive,
-  ]);
 }

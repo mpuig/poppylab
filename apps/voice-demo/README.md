@@ -10,11 +10,11 @@ A TypeScript full-duplex continuous-voice web app built as an **external client*
   - Single-flight rotating refresh token handling (`POST /api/v1/sessions/refresh`), one-time Company sign-in links (`POST /api/v1/conversations/{id}/sign-ins`), and background `/events` SSE sync.
 - **Full-Duplex Native Voice (OpenAI Realtime WebRTC):**
   - Low-latency WebRTC speech-to-speech with native `semantic_vad`, echo cancellation, and instant barge-in.
-  - Modular XML system prompt with live `session.update` state sync (connected Companies, sign-in status, pending proposals).
+  - Static Realtime policy; advertised Companies and capabilities are fetched through a read-only tool from the selected deployment's public `/api/v1/companies` catalog.
   - Real-time tools wired to Poppy `/api/v1` (`ask_poppy_agent`, `decide_proposal`, `open_company_signin`, `get_inbox_and_receipts`) plus live `web_search`.
 - **Voice + Interactive UI:**
   - Live transcript distinguishing User, Iris (Agent), and Company words (`§10.1`), collapsible **Tool / Activity Trace** panels, Operations v3 **Proposal approval cards**, and a **Pending Inbox + Action Receipts** sidebar.
-  - Language selector (**English, Español**) and Settings drawer for voice, optional Jev checks, and LLM provider.
+  - Separate interface (**English, Español**) and starting voice language (**English, Español, Català, Français**) selectors. Settings offers voice, optional Jev checks, and LLM provider.
 
 ## Quick Start
 
@@ -57,6 +57,12 @@ Voice requires a matching `Origin` on API writes and checks browser fetch metada
 3. **Send a turn.** The coordinator serializes mutations per conversation. An explicit Company hint must resolve unambiguously; Voice never silently redirects it to the only connected Company. HTTP and streamed turn results must match the requested conversation before publication. A finite streamed reply finishes at its terminal event, without waiting for the connection to close. The separate `/events` subscription supplies the ordered transcript. A mutation can expose a pending revision before the stream catches up, blocking queued text and text choices. A terminal mutation preserves the full final snapshot.
 4. **Switch conversations.** An explicit switch retires the old audio session and preserves mute on restart. A voice tool preparing a replacement keeps the old conversation usable until the new one is ready. Interruption or failure before commit leaves the original target in place.
 5. **Review outcomes.** A pending inbox read has ten seconds, including the response body. An unreadable response is a failed check, not an empty inbox. After an unconfirmed decision, Voice reads the conversation rather than replaying the decision. A former Company's informational record cannot be retried, settled or turned into a receipt. Reopening history does not give a receipt a fresh execution time. Manual successes are labelled as user-reported, not Company-confirmed. A newer negative result removes the receipt. Up to 40 timestamped corrections per account prevent stale tabs from restoring withdrawn receipts without keeping their terms. See [operation policy](../../docs/operation-policy.md).
+
+### Offered services and spoken language
+
+Ask what the current deployment offers or name the task you want to do. Iris can look up advertised service names, origins and areas through `list_offered_services`, without sending account or sign-in information. The preview is limited to the first 20 entries; it distinguishes an empty catalog from an unavailable or partial one. Service text is untrusted tool data, not system policy, proof of access, or authorization. For other providers, ask Iris to search the directory by task or brand. Directory matches are not connected until you choose one.
+
+The voice language selector sets a starting preference for the next session, independent of the interface language. Speak or request a different language during a session without restarting. Transcription is not pinned to a single language. Voice tools can pass the current turn's language to the catalog, Poppy and web search; the preference is used when there is no clear turn hint. Local repeat uses the selected voice language and requires a matching on-device voice. Detected language and accent quality depend on the provider. The spoken approval exception below still accepts only its existing English or Spanish wording; use the card rather than translating it.
 
 ### Local regression checks
 

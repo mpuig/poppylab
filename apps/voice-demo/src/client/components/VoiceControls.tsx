@@ -1,3 +1,4 @@
+import type { ConversationLanguage } from "../../shared/conversation-language.ts";
 import { useMemo } from "react";
 import { AlertTriangle, Mic, MicOff, VolumeX } from "lucide-react";
 import type {
@@ -20,6 +21,7 @@ const VOICE_MODE_LABELS: Record<VoiceMode, string> = {
 export function VoiceControls({
   voice,
   language,
+  voiceLanguage,
   settings,
   serverConfig,
   hasOpenAiKey,
@@ -48,6 +50,7 @@ export function VoiceControls({
     | "exportLabCapture"
   >;
   language: Language;
+  voiceLanguage: ConversationLanguage;
   settings: AppSettings;
   serverConfig: ServerConfig | null;
   hasOpenAiKey?: boolean;
@@ -169,7 +172,7 @@ export function VoiceControls({
             disabled={voiceStarting}
             onClick={() => {
               if (isVoiceRunning()) return;
-              if (!repeatLocally(lastVoiceReply, language))
+              if (!repeatLocally(lastVoiceReply, voiceLanguage))
                 setErrorBanner(
                   language === "es"
                     ? "No hay una voz local para este idioma."

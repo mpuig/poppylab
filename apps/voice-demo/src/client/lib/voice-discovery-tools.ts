@@ -1,3 +1,4 @@
+import { conversationLanguage } from "../../shared/conversation-language.ts";
 import type {
   VoiceSettingsRef,
   VoiceLanguageRef,
@@ -74,7 +75,10 @@ export async function runDiscoveryTool(
         {
           method: "POST",
           headers,
-          body: JSON.stringify({ query, language: languageRef.current }),
+          body: JSON.stringify({
+            query,
+            language: conversationLanguage(args.language, languageRef.current),
+          }),
         },
       );
       if (!current()) return interrupted;

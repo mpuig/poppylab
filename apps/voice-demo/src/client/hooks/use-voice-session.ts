@@ -76,7 +76,6 @@ export function useVoiceSession({
     setReceiptsState(items);
   }, []);
   const companiesCatalogRef = useRef<OfferedCompany[]>([]);
-  companiesCatalogRef.current = companiesCatalog;
   const resetSession = useCallback(() => {
     channel.resetSession();
     clientRef.current = null;
@@ -281,16 +280,16 @@ export function useVoiceSession({
     const client = clientRef.current;
     if (!account || !client || verifiedAccountRef.current !== account) return;
     const current = channel.session.isCurrent;
-    let cancelled = false;
+    const abort = new AbortController();
     void client
-      .listCompanies(language)
+      .listCompanies(language, abort.signal)
       .then((list) => {
-        if (!cancelled && current()) setCompaniesCatalog(list);
+        if (abort.signal.aborted || !current()) return;
+        companiesCatalogRef.current = list;
+        setCompaniesCatalog(list);
       })
       .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    return () => abort.abort();
   }, [account, channel, language]);
 
   const buildModelChoice = useCallback((): ModelChoice => {

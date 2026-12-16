@@ -1,3 +1,4 @@
+import type { ConversationLanguage } from "../../shared/conversation-language.ts";
 import {
   abortable,
   composeAbortSignals,
@@ -23,7 +24,6 @@ import type {
   AgentEvent,
   Answer,
   ConversationState,
-  Language,
   ModelChoice,
   OfferedCompany,
   PendingItem,
@@ -717,10 +717,13 @@ export class PoppyExternalClient {
 
   // ---- Companies & Conversations ----
 
-  async listCompanies(language: Language): Promise<OfferedCompany[]> {
+  async listCompanies(
+    language: ConversationLanguage,
+    signal?: AbortSignal,
+  ): Promise<OfferedCompany[]> {
     const data = await this.jsonRequest(
       `/companies?language=${encodeURIComponent(language)}`,
-      { auth: false },
+      { auth: false, signal },
     );
     if (
       !record(data) ||
@@ -728,7 +731,11 @@ export class PoppyExternalClient {
       !data.companies.every(isOfferedCompany)
     )
       throw invalidResponse();
-    return data.companies;
+    return data.companies.map(({ url, name, area }) => ({
+      url,
+      name,
+      ...(area !== undefined && { area }),
+    }));
   }
 
   async listPending(signal?: AbortSignal): Promise<PendingItem[]> {
@@ -811,7 +818,7 @@ export class PoppyExternalClient {
       text: string;
       company?: string;
       model?: ModelChoice;
-      language?: Language;
+      language?: ConversationLanguage;
     },
     onEvent: (event: TurnEvent) => void,
     signal?: AbortSignal,
@@ -830,7 +837,7 @@ export class PoppyExternalClient {
     payload: {
       answer: Answer;
       model?: ModelChoice;
-      language?: Language;
+      language?: ConversationLanguage;
     },
     onEvent: (event: TurnEvent) => void,
     signal?: AbortSignal,

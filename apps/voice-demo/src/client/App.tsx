@@ -2,6 +2,11 @@ import { ChannelSession } from "@poppy-lab/pap-channel";
 import { useCallback, useRef, useState } from "react";
 import { Settings, LogOut, AlertTriangle, Globe } from "lucide-react";
 import type { ConversationState, Language } from "../shared/types.ts";
+import {
+  CONVERSATION_LANGUAGES,
+  conversationLanguage,
+  type ConversationLanguage,
+} from "../shared/conversation-language.ts";
 import { LANGUAGES } from "../shared/types.ts";
 import { AuthPanel } from "./components/AuthPanel.tsx";
 import { CompaniesPanel } from "./components/CompaniesPanel.tsx";
@@ -15,10 +20,7 @@ import type { AccountReceiptSession } from "./lib/account-receipts.ts";
 import { VoiceConversationCoordinator } from "./lib/voice-conversation-coordinator.ts";
 import { createVoiceToolHandler } from "./lib/voice-tools.ts";
 import { useVoiceTurnState } from "./hooks/use-voice-turn-state.ts";
-import {
-  useVoiceRealtime,
-  useRealtimeLiveState,
-} from "./hooks/use-voice-realtime.ts";
+import { useVoiceRealtime } from "./hooks/use-voice-realtime.ts";
 import { useVoiceSession } from "./hooks/use-voice-session.ts";
 import { useVoicePreferences } from "./hooks/use-voice-preferences.ts";
 import { useVoiceTurns } from "./hooks/use-voice-turns.ts";
@@ -29,8 +31,10 @@ import { useVoiceConversationSwitch } from "./hooks/use-voice-conversation-switc
 export function App(): React.JSX.Element {
   const [language, setLanguage] = useState<Language>("en");
   const copy = COPY[language];
-  const languageRef = useRef(language);
-  languageRef.current = language;
+  const [voiceLanguage, setVoiceLanguage] =
+    useState<ConversationLanguage>("en");
+  const languageRef = useRef(voiceLanguage);
+  languageRef.current = voiceLanguage;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [channel] = useState(() => new ChannelSession());
@@ -128,16 +132,15 @@ export function App(): React.JSX.Element {
       handleSessionError,
       turn,
     });
-  const { proposalNow, nextProposalExpiry, handleDecideProposal } =
-    useVoiceProposals({
-      coordinator,
-      conversation,
-      clientRef,
-      invalidateVoiceTurn,
-      notifyVoice: voice.notifyVoice,
-      handleSessionError,
-      turn,
-    });
+  const { proposalNow, handleDecideProposal } = useVoiceProposals({
+    coordinator,
+    conversation,
+    clientRef,
+    invalidateVoiceTurn,
+    notifyVoice: voice.notifyVoice,
+    handleSessionError,
+    turn,
+  });
   useVoiceEvents({
     account,
     verifiedAccountRef,
@@ -152,13 +155,6 @@ export function App(): React.JSX.Element {
     setPendingSignIn: turn.setPendingSignIn,
     onConversationUnavailable,
   });
-  useRealtimeLiveState(
-    voice.updateLiveState,
-    coordinator,
-    conversation,
-    nextProposalExpiry,
-    voice.voiceActive,
-  );
   const handleRealtimeToolCall = createVoiceToolHandler({
     coordinator,
     clientRef,
@@ -252,7 +248,11 @@ export function App(): React.JSX.Element {
               <div className="lang-select-wrap">
                 <Globe size={14} />
                 <select
-                  aria-label="Language"
+                  aria-label={
+                    language === "es"
+                      ? "Idioma de la interfaz"
+                      : "Interface language"
+                  }
                   className="lang-select"
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as Language)}
@@ -264,6 +264,25 @@ export function App(): React.JSX.Element {
                   ))}
                 </select>
               </div>
+              <label className="lang-select-wrap">
+                {language === "es" ? "Idioma de voz" : "Voice language"}
+                <select
+                  className="lang-select"
+                  value={voiceLanguage}
+                  disabled={voice.voiceActive || voice.voiceStarting}
+                  onChange={(e) =>
+                    setVoiceLanguage(conversationLanguage(e.target.value))
+                  }
+                >
+                  {Object.entries(CONVERSATION_LANGUAGES).map(
+                    ([code, { label }]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
 
               <button
                 type="button"
@@ -310,6 +329,7 @@ export function App(): React.JSX.Element {
             <VoiceControls
               voice={voice}
               language={language}
+              voiceLanguage={voiceLanguage}
               settings={settings}
               serverConfig={serverConfig}
               hasOpenAiKey={hasOpenAiKey}
