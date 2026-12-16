@@ -35,6 +35,7 @@ import { json } from "./web";
  */
 export function signedOutLocally(run: Run, connection: Connection) {
   delete connection.accountToken;
+  delete connection.defaultGrantStamp;
   // No account here any more: a standing instruction applies to none.
   delete connection.companyAccount;
   delete connection.token;

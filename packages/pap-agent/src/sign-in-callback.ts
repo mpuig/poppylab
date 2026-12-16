@@ -17,6 +17,7 @@ import { APP_SIGN_IN_END, appSignIn, peekAppSignIn } from "./sign-in-cookie";
 import { outgoingProtocolRequest } from "./transport";
 import { assertion, proof, ProtocolError } from "@poppy-lab/pap-client";
 import { keepTokenFields, scopeReduced, tokenResponse } from "./token-response";
+import { defaultGrantStamp } from "./default-grant";
 import { serving } from "./deployment";
 import {
   acquireRun,
@@ -170,10 +171,7 @@ async function instructionAfterSignIn(
         },
         enforces,
       );
-      if (same === "same") {
-        connection.companyAccount = stored.companyAccount;
-        return;
-      }
+      if (same === "same") return stored.companyAccount;
     }
   }
   recordAsked(run, undefined, [], {
@@ -303,6 +301,7 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     const keys = await identity();
     const dpop = usesDpop(connection) ? pending.dpop : undefined;
     if (usesDpop(connection) && !dpop) throw Error("Missing DPoP key");
+    const exchangedKey = dpop && { ...dpop };
     // §4.2: authorization_code with PKCE and private_key_jwt; no session_id.
     const raw = (await outgoingProtocolRequest(
       endpoint,
@@ -336,8 +335,11 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
         : undefined,
     )) as Record<string, unknown>;
     const result = tokenResponse(raw, pending.scopes, !!dpop, true);
+    // Retire the earlier proof before any part of the replacement is saved.
+    delete connection.defaultGrantStamp;
     // Asked while the connection still holds the sign-in this one replaces.
     const previousScopes = connection.scopes;
+    const previousAccount = connection.companyAccount;
     const used = await usedThisAccount(connection);
     replaced = connection.accountToken;
     // The sign-in being replaced, as the Session check below needs it.
@@ -371,6 +373,10 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     // §4.5: per-service tokens were issued to the sign-in this one replaces:
     // its account, scopes and DPoP key. None is sent again.
     delete connection.resourceTokens;
+    const exchangedGrant = exchangedKey && {
+      ...connection,
+      dpop: exchangedKey,
+    };
     // The conversation with the Company's agent, and the User's Direct
     // Conversation in it (§8.10), may belong to the account of the sign-in
     // this one replaces. The same account goes on in it (§8.11); for
@@ -411,10 +417,12 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     }
     // Whose this sign-in is, in Iris's own name for it: the same account's
     // name only when the Company's answers show it is the same account.
-    connection.companyAccount =
+    const accountUnchanged = connection.companyAccount === previousAccount;
+    const determinedAccount =
       sameAccount && connection.companyAccount
         ? connection.companyAccount
         : opaqueId();
+    connection.companyAccount = determinedAccount;
     // The Inspector's line for it, which the page lists once it sees the
     // sign-in is complete. It says only that a sign-in happened, and how:
     // nothing an account holds. So it is kept as a line written signed
@@ -434,16 +442,35 @@ export async function signInCallback(request: Request, cookies: CookieStore) {
     // was set for; otherwise Iris says it is off.
     // A store that fails here fails no sign-in: an approval reads the
     // instruction again, and finds none that applies.
-    await instructionAfterSignIn(
+    const instructionAccount = await instructionAfterSignIn(
       visitor,
       held.id,
       run,
       connection,
       enforces,
     ).catch(() => undefined);
+    const instructionAccountUnchanged =
+      connection.companyAccount === determinedAccount;
+    if (instructionAccount) connection.companyAccount = instructionAccount;
     // Only a matching read can produce an automatic continuation offer.
     finishSignInWait(run, connection, pending);
     done = leave("done", listed?.key);
+    // The probes may have refreshed the grant. Bind only the original code
+    // exchange, using the account name determined above, never a probe's grant.
+    if (
+      exchangedGrant &&
+      accountUnchanged &&
+      instructionAccountUnchanged &&
+      !connection.accountUnavailable
+    ) {
+      exchangedGrant.companyAccount = instructionAccount ?? determinedAccount;
+      const stamp = defaultGrantStamp(connection, issuer, clientId);
+      if (
+        stamp &&
+        stamp === defaultGrantStamp(exchangedGrant, issuer, clientId)
+      )
+        connection.defaultGrantStamp = stamp;
+    }
   } catch {
     done = undefined;
   }
