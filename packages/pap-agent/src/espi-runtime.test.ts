@@ -1,4 +1,4 @@
-import { traceText, readTraceEvent } from "./protocol-event";
+import { traceEventAt } from "./protocol-event";
 /**
  * Use ESPI (`poppylab.dev/espi` v1) in the runtime, with a fake transport:
  * the declaration, the native tools, the Atom transport, which errors reach
@@ -177,14 +177,14 @@ it("declares poppylab.dev/espi v1 next to Operations v3 only with Use ESPI on (�
   }
   const trace: string[] = [];
   await connected(utility({ espi: true }), trace);
-  expect(readTraceEvent(trace[0]!)?.event).toEqual({
+  expect(traceEventAt(trace, 0)).toEqual({
     kind: "session",
     signedIn: true,
   });
-  expect(trace.map(traceText)[0]).toContain(
+  expect(trace[0]).toContain(
     'Poppy-Extensions "operations";v="3", "poppylab.dev/espi";v="1"',
   );
-  expect(trace.map(traceText)).toContain(
+  expect(trace).toContain(
     "Extension poppylab.dev/espi v1 · native ESPI-shaped adapter · 4 read tools",
   );
 });
@@ -373,7 +373,7 @@ it("revokes with one DELETE of the kept authorization URI, as a Poppy request wi
   expect(headers["Poppy-Session"]).toBeTruthy();
   expect(headers["Poppy-Extensions"]).toContain('"poppylab.dev/espi";v="1"');
   expect(options).toEqual({ acceptEmpty: true });
-  expect(trace.map(traceText)).toEqual([
+  expect(trace).toEqual([
     `DELETE /espi/1_1/resource/Authorization/${SUB} · ESPI authorization revoked · 204`,
   ]);
   // A failure is traced and thrown.

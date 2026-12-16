@@ -9,7 +9,7 @@ import type { DomainExtension } from "./domain-extension";
 import type { Connection } from "./run-types";
 import {
   bareUrl,
-  eventLine,
+  pushTraceEvent,
   unsentReason,
   type RequestMethod,
   type UnsentReason,
@@ -34,12 +34,14 @@ export function notSent(
   url: string,
 ) {
   const target = bareUrl(url);
-  trace.push(
-    eventLine(`Not sent · ${method} ${target} · ${unsentReason[reason]}`, {
+  pushTraceEvent(
+    trace,
+    `Not sent · ${method} ${target} · ${unsentReason[reason]}`,
+    {
       kind: "not-sent",
       reason,
       target,
-    }),
+    },
   );
 }
 
@@ -80,9 +82,11 @@ export function extensionRequest(
       if (attempted) return;
       attempted = true;
       if (line)
-        trace.push(
-          eventLine(line, { kind: "request", method: "GET", url: path }),
-        );
+        pushTraceEvent(trace, line, {
+          kind: "request",
+          method: "GET",
+          url: path,
+        });
     };
     try {
       // A document (a statement PDF, an Atom feed): its bytes, for the

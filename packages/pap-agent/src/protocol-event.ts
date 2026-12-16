@@ -106,29 +106,97 @@ export function protocolEvent(value: unknown): ProtocolEvent | undefined {
 type TraceFact = { text: string; event: ProtocolEvent };
 export type TraceEvent = TraceFact & { index: number };
 
-// Keep the event and its words together through internal string-array spread,
-// slice, and PreparedTrace forwarding. Project back to plain trace strings at
-// the reply boundary; this framing is not a wire or storage format.
-const prefix = "\u001ePoppy trace 1 ";
-export function eventLine(text: string, event: ProtocolEvent): string {
-  const safe = protocolEvent(event);
-  return safe
-    ? prefix + JSON.stringify({ text: redactTrace(text), event: safe })
-    : redactTrace(text);
+// Evidence belongs to an array slot, not to its wording or its serialized value.
+const facts = new WeakMap<readonly string[], Map<number, TraceFact>>();
+const destinations = new WeakMap<string[], string[]>();
+
+export function traceEventAt(lines: readonly string[], index: number) {
+  const slot = index < 0 ? lines.length + index : index;
+  const fact = facts.get(lines)?.get(slot);
+  return fact && fact.text === lines[slot] ? fact.event : undefined;
 }
 
-export function readTraceEvent(line: string): TraceFact | undefined {
-  if (!line.startsWith(prefix)) return;
-  try {
-    const { text, event } = JSON.parse(line.slice(prefix.length));
-    const safe = protocolEvent(event);
-    if (typeof text === "string" && safe) return { text, event: safe };
-  } catch {
-    // Old or unrecognized data stays a plain line.
+export function traceDestination(lines: string[]): string[] {
+  const target = destinations.get(lines);
+  return target ? traceDestination(target) : lines;
+}
+
+function publicText(text: string, event: ProtocolEvent | undefined) {
+  // FDX's plain trace has historically shown numeric page controls. Keep
+  // those, but not arbitrary query values, such as an opaque offset token.
+  if (event?.kind === "request" && event.method === "GET") {
+    const [, path, query, suffix] =
+      /^GET ([^\s?#]+)\?([^\s#]+)( · FDX-shaped · .*)$/.exec(text) ?? [];
+    if (path === event.url && query && suffix) {
+      const page = query
+        .split("&")
+        .filter((part) => /^(?:limit|offset)=\d{1,16}$/.test(part))
+        .join("&");
+      return `GET ${path}${page ? `?${page}` : ""}${redactTrace(suffix)}`;
+    }
+  }
+  return redactTrace(text);
+}
+
+export function pushTraceEvent(
+  lines: string[],
+  text: string,
+  event: ProtocolEvent,
+) {
+  const target = traceDestination(lines);
+  const safe = protocolEvent(event);
+  const line = publicText(text, safe);
+  const index = target.push(line) - 1;
+  if (!safe) return;
+  let sidecar = facts.get(target);
+  if (!sidecar) facts.set(target, (sidecar = new Map()));
+  sidecar.set(index, { text: line, event: safe });
+}
+
+export function appendTrace(
+  target: string[],
+  source: readonly string[],
+  start = 0,
+) {
+  for (let i = start, end = source.length; i < end; i++) {
+    const text = source[i]!;
+    const event = traceEventAt(source, i);
+    if (event) pushTraceEvent(target, text, event);
+    else target.push(text);
   }
 }
 
-export const traceText = (line: string) => readTraceEvent(line)?.text ?? line;
+export function joinTrace(...groups: ReadonlyArray<readonly string[]>) {
+  const lines: string[] = [];
+  for (const group of groups) appendTrace(lines, group);
+  return lines;
+}
+
+export function attachTrace(source: string[], target: string[]) {
+  if (destinations.has(source) || traceDestination(target) === source)
+    throw Error("Trace already attached");
+  appendTrace(target, source);
+  source.length = 0;
+  facts.delete(source);
+  destinations.set(source, target);
+}
+
+// Read older diagnostic lines, but never write framed strings.
+const legacyPrefix = "\u001ePoppy trace 1 ";
+export function readTraceEvent(line: string): TraceFact | undefined {
+  if (!line.startsWith(legacyPrefix)) return;
+  try {
+    const { text, event } = JSON.parse(line.slice(legacyPrefix.length));
+    const safe = protocolEvent(event);
+    if (typeof text === "string" && safe) return { text, event: safe };
+  } catch {
+    // Leave unrecognized lines to the plain text parser.
+  }
+}
+export const traceText = (line: string) => {
+  const legacy = readTraceEvent(line);
+  return legacy ? redactTrace(legacy.text) : line;
+};
 
 /** Add metadata only when present; retain the public trace string arrays. */
 export function traceReply<T>(body: T): T {
@@ -139,16 +207,19 @@ export function traceReply<T>(body: T): T {
     Array.isArray(value.trace) &&
     value.trace.every((line) => typeof line === "string")
   ) {
-    const traceEvents = value.trace.map((line, index): TraceEvent | null => {
-      const fact = readTraceEvent(line);
-      return fact ? { ...fact, index } : null;
+    const lines = value.trace as string[];
+    const traceEvents = lines.map((line, index): TraceEvent | null => {
+      const event = traceEventAt(lines, index);
+      if (event) return { text: line, event, index };
+      const legacy = readTraceEvent(line);
+      return legacy
+        ? { text: redactTrace(legacy.text), event: legacy.event, index }
+        : null;
     });
     if (traceEvents.some(Boolean)) {
-      projected = {
-        ...projected,
-        trace: value.trace.map((line, i) => traceEvents[i]?.text ?? line),
-        traceEvents,
-      };
+      projected = { ...projected, traceEvents };
+      if (traceEvents.some((fact, i) => fact && fact.text !== lines[i]))
+        projected.trace = lines.map((line, i) => traceEvents[i]?.text ?? line);
     }
   }
   if (Array.isArray(value.traces)) {

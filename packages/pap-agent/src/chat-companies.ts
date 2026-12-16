@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 import { askModel } from "./observed-model";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
@@ -608,7 +609,7 @@ function performedFor(turn: HeldTurn, done: Performed): Reply | undefined {
   const { trace, did } = scope;
   if (done.ask) run.removing = done.ask;
   if (done.offer) run.asking = { connect: done.offer };
-  trace.push(...done.trace);
+  appendTrace(trace, done.trace);
   Object.assign(did, {
     changed: done.changed,
     ...(done.left ? { left: done.left } : {}),

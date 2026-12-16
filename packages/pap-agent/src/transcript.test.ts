@@ -4,7 +4,7 @@ import type { CompanyEntry } from "./conversations";
 import { onlyConnection as at } from "./connections";
 import { modelTurns, summaryQuestion } from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
-import { eventLine } from "./protocol-event";
+import { pushTraceEvent } from "./protocol-event";
 
 import * as transcript from "./transcript";
 import { keepSignedOutTranscript, TRANSCRIPT_LIMITS } from "./transcript";
@@ -896,8 +896,11 @@ it("restores structured steps alongside historic prose without sending trace fac
     tool: "list_products",
     failed: false,
   } as const;
+  const trace: string[] = [];
+  pushTraceEvent(trace, "The catalog lookup ran", event);
+  trace.push("GET /legacy");
   recordTurn(r, "What products are there?", "The products are listed.", {
-    trace: [eventLine("The catalog lookup ran", event), "GET /legacy"],
+    trace,
   });
   expect(onPage(JSON.parse(JSON.stringify(r))).at(-1)?.steps).toMatchObject([
     { text: "Used list_products", event },

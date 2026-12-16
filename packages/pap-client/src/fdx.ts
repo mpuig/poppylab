@@ -334,7 +334,21 @@ function fdxClient({ entry, request, trace, deferRequestTrace }: FdxOptions) {
     )
       throw Error("Unsafe FDX target");
     for (const [k, v] of Object.entries(query)) target.searchParams.set(k, v);
-    const line = `GET ${target.pathname}${deferRequestTrace ? "" : target.search} · FDX-shaped · ${scopes.join(" ") || "no data cluster"}${options ? ` · ${options.accept}` : ""}`;
+    // Deferred traces can be published by the caller. Keep numeric paging
+    // controls visible without sending other query values to that trace.
+    const page = new URLSearchParams();
+    if (deferRequestTrace)
+      for (const key of ["offset", "limit"]) {
+        const value = query[key];
+        if (value !== undefined && /^\d{1,16}$/.test(value))
+          page.set(key, value);
+      }
+    const search = deferRequestTrace
+      ? page.size
+        ? `?${page}`
+        : ""
+      : target.search;
+    const line = `GET ${target.pathname}${search} · FDX-shaped · ${scopes.join(" ") || "no data cluster"}${options ? ` · ${options.accept}` : ""}`;
     if (deferRequestTrace)
       return request(target.toString(), scopes, options, line);
     trace(line);

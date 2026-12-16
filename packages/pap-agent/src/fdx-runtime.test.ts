@@ -1,4 +1,4 @@
-import { traceText, readTraceEvent } from "./protocol-event";
+import { traceEventAt } from "./protocol-event";
 /**
  * Use FDX (`poppylab.dev/fdx` v1) in the runtime, with a fake transport: the
  * declaration, which API the generic adapter gets, the native tools, and
@@ -191,10 +191,10 @@ it("declares poppylab.dev/fdx v1 next to Operations v3 only with Use FDX on (§3
   }
   const trace: string[] = [];
   await connected(bank({ fdx: true }), trace);
-  expect(trace.map(traceText)[0]).toContain(
+  expect(trace[0]).toContain(
     'Poppy-Extensions "operations";v="3", "poppylab.dev/fdx";v="1"',
   );
-  expect(trace.map(traceText)).toContain(
+  expect(trace).toContain(
     "Extension poppylab.dev/fdx v1 · native FDX-shaped adapter · 7 read tools",
   );
 });
@@ -223,7 +223,7 @@ it("never gives the FDX-shaped description to the generic adapter, wherever it i
     expect(Object.keys(tools)).not.toContain("listAccounts");
     expect(Object.keys(tools)).not.toContain("getCustomer");
     expect(Object.keys(tools)).not.toContain("own_fdx_accounts");
-    expect(trace.map(traceText)).toContain(
+    expect(trace).toContain(
       "Not loading /openapi/fdx.json as API tools · FDX-shaped (poppylab.dev/fdx), native adapter only",
     );
     expect(run.apiBase).toBe(origin);
@@ -310,7 +310,7 @@ it("recognizes FDX-shaped OpenAPI specs with relative servers[].url while preser
   const tools = await connected(run, trace);
   expect(Object.keys(tools)).toContain("accounts");
   expect(Object.keys(tools)).not.toContain("listAccounts");
-  expect(trace.map(traceText)).toContain(
+  expect(trace).toContain(
     "Not loading /openapi/fdx.json as API tools · FDX-shaped (poppylab.dev/fdx), native adapter only",
   );
 });
@@ -357,10 +357,8 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
         name === "fdx_consent_status" ? "consent_unknown" : "sign_in_required",
     });
   // The log says the read was not sent, never that it was made.
-  expect(trace.map(traceText).at(-1)).toBe(
-    "Not sent · GET /fdx/v6/accounts · sign-in needed",
-  );
-  expect(readTraceEvent(trace.at(-1)!)?.event).toEqual({
+  expect(trace.at(-1)).toBe("Not sent · GET /fdx/v6/accounts · sign-in needed");
+  expect(traceEventAt(trace, -1)).toEqual({
     kind: "not-sent",
     reason: "signin",
     target: "/fdx/v6/accounts",
@@ -383,12 +381,10 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
     read: true,
   });
   expect(transport).not.toHaveBeenCalled();
-  expect(trace.map(traceText).at(-1)).toBe(
+  expect(trace.at(-1)).toBe(
     "Not sent · GET /fdx/v6/accounts · permission not granted",
   );
-  expect(
-    trace.map(traceText).filter((line) => line.startsWith("GET ")),
-  ).toEqual([]);
+  expect(trace.filter((line) => line.startsWith("GET "))).toEqual([]);
 });
 
 it("gives the model an FDX-shaped error body as fdx_error, bounded", async () => {
@@ -589,7 +585,7 @@ it("downloads a statement for the User from the entry and checked ids only", asy
       .map((call) => call[0])
       .filter((url) => url.startsWith(fdxEntry.base_url)),
   ).toEqual([`${origin}/fdx/v6/accounts/acc_1/statements/stmt_1`]);
-  expect(trace.map(traceText)).toEqual([
+  expect(trace).toEqual([
     "GET /fdx/v6/accounts/acc_1/statements/stmt_1 · FDX-shaped · fdx:STATEMENTS · application/pdf",
   ]);
   transport.mockClear();

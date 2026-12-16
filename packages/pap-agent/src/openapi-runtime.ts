@@ -28,7 +28,7 @@ import {
   unchangedResult,
 } from "./operation-model-result";
 import { refusedLine } from "./protocol-log";
-import { eventLine } from "./protocol-event";
+import { pushTraceEvent } from "./protocol-event";
 import { termLabelRoutes, termLabelsAt } from "./term-labels";
 import type { Connection } from "./run-types";
 import { knownRevision } from "./operation-evidence";
@@ -159,12 +159,14 @@ export async function openApiConnect(
             gate?.beforeSend();
             if (attempted) return;
             attempted = true;
-            trace.push(
-              eventLine(prepared?.text ?? `${method} ${path} · Poppy Session`, {
+            pushTraceEvent(
+              trace,
+              prepared?.text ?? `${method} ${path} · Poppy Session`,
+              {
                 kind: "request",
                 method,
                 url: path,
-              }),
+              },
             );
           },
         });
@@ -186,14 +188,16 @@ export async function openApiConnect(
           if (attempted && error instanceof ProtocolError) {
             const url = new URL(target).pathname;
             const code = error.code ?? error.companyCode;
-            trace.push(
-              eventLine(refusedLine(method, url, error.status, code), {
+            pushTraceEvent(
+              trace,
+              refusedLine(method, url, error.status, code),
+              {
                 kind: "http-error",
                 method,
                 url,
                 status: error.status,
                 ...(code ? { code } : {}),
-              }),
+              },
             );
           }
           // A refusal the User can fix at the Company (a permission the
@@ -257,11 +261,9 @@ export async function openApiConnect(
           trace.push("Operation not reopened · nothing new proposed");
           return inactiveReplay();
         }
-        trace.push(
-          eventLine("Approval required · nothing performed", {
-            kind: "approval-required",
-          }),
-        );
+        pushTraceEvent(trace, "Approval required · nothing performed", {
+          kind: "approval-required",
+        });
         return approvalRequired(
           op,
           !op.direct &&
@@ -278,15 +280,14 @@ export async function openApiConnect(
       ? new URL(server, api.url)
       : new URL(new URL(api.url).origin)
   ).href.replace(/\/$/, "");
-  trace.push(
-    eventLine(
-      `Loaded ${Object.keys(tools).length} API tools; confirmation is never a model tool`,
-      {
-        kind: "tools-loaded",
-        count: Object.keys(tools).length,
-        readOnly: false,
-      },
-    ),
+  pushTraceEvent(
+    trace,
+    `Loaded ${Object.keys(tools).length} API tools; confirmation is never a model tool`,
+    {
+      kind: "tools-loaded",
+      count: Object.keys(tools).length,
+      readOnly: false,
+    },
   );
   if (readContracts || gate) {
     // A matching name and schema can still target a different service,

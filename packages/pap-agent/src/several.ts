@@ -19,7 +19,7 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import { agentStep, type AgentStep } from "./agent-steps";
 import type { CompanyRef } from "./connections";
 import type { CompanyEntry } from "./conversations";
-import { logEntry } from "./protocol-log";
+import { logEntries } from "./protocol-log";
 import type { Connection, Operation } from "./runtime";
 
 /**
@@ -193,12 +193,12 @@ export function severalSteps(
 ): AgentStep[] {
   return [
     // Iris's own lines from before the turn (it connected a Company).
-    ...before.map((line) => agentStep(logEntry(line))),
+    ...logEntries(before).map(agentStep),
     ...parts.flatMap((part) =>
-      part.trace.map((line, i) => {
+      logEntries(part.trace).map((entry, i) => {
         const args = part.args.get(i);
         return {
-          ...agentStep(logEntry(line)),
+          ...agentStep(entry),
           company: part.ref.origin,
           ...(args ? { args: cut(args, SEVERAL_LIMITS.args) } : {}),
         };

@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 /**
  * Decisions on proposals: the ones that wait for the User, before and
  * after a turn, the question that asks for an approval, and the User's
@@ -462,7 +463,7 @@ export async function decide(
         `(The user declined ${proposalName(op, name)}. Nothing was done, and it no longer waits.)`,
       );
     const { scope } = turn;
-    scope.trace.push(...trace);
+    appendTrace(scope.trace, trace);
     scope.did.before = scope.did.before ? `${scope.did.before} ${text}` : text;
     replaceRequest(turn, then!, "already-shown");
     return undefined;

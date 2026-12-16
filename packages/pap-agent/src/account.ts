@@ -1,3 +1,4 @@
+import { joinTrace } from "./protocol-event";
 import {
   browserCaller,
   json,
@@ -523,7 +524,7 @@ export async function actOn(
     keepLines(
       run,
       connection,
-      [...request.written, ...trace],
+      joinTrace(request.written, trace),
       Date.now(),
       withAccount,
       request.others,

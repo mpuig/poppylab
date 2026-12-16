@@ -1,3 +1,4 @@
+import { joinTrace } from "./protocol-event";
 import { randomId } from "@poppy-lab/pap-client";
 import { answerConversation } from "./model-conversation";
 import { connectionNote } from "./account-permissions";
@@ -267,7 +268,7 @@ function severalAnswer(
       language: languageOf(conversation),
       ...(question ? { question } : {}),
       ...(exact !== undefined ? { data: exact } : {}),
-      trace: [...trace, ...parts.flatMap((part) => part.trace)],
+      trace: joinTrace(trace, ...parts.map((part) => part.trace)),
       // Each Company's own lines, for the Inspector to say whose.
       traces: [
         ...(trace.length ? [{ from, trace }] : []),

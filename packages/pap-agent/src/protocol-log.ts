@@ -2,6 +2,7 @@ import {
   bareUrl,
   protocolEvent,
   readTraceEvent,
+  traceEventAt,
   redactTrace,
   type ProtocolEvent,
 } from "./protocol-event";
@@ -102,7 +103,7 @@ function outcomeOf(text: string): ProtocolOutcome {
 /** Turns a trace line the server wrote into an entry. */
 export function logEntry(line: string, at = Date.now()): ProtocolEntry {
   const current = readTraceEvent(line);
-  if (current) return eventEntry(current.text, current.event, at);
+  if (current) return eventEntry(redactTrace(current.text), current.event, at);
   const text = redactTrace(line);
   const match = request.exec(text);
   // The outcome comes from the event's own words: an address such as
@@ -186,7 +187,7 @@ export function logEntries(
     const candidate = aligned[index];
     return candidate?.index === index && candidate.text === line
       ? loggedEvent(line, candidate.event, at)
-      : logEntry(line, at);
+      : loggedEvent(line, traceEventAt(lines, index), at);
   });
 }
 

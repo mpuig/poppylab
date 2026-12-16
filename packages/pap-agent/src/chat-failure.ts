@@ -1,3 +1,4 @@
+import { joinTrace } from "./protocol-event";
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
@@ -86,7 +87,7 @@ function failureOf(error: unknown, scope: TurnScope) {
       : connection;
   const knew =
     parts.find((part) => part.connection === at)?.knewLost ?? scope.knewLost;
-  const lines = [...trace, ...parts.flatMap((part) => part.trace)];
+  const lines = joinTrace(trace, ...parts.map((part) => part.trace));
   const facts = {
     ...(run && at ? { from: companyRef(run, originOf(at)) } : {}),
     ...(run && at && parts.length

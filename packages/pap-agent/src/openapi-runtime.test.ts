@@ -1,4 +1,4 @@
-import { traceText, readTraceEvent } from "./protocol-event";
+import { traceEventAt } from "./protocol-event";
 import { it, expect, vi, beforeEach } from "vitest";
 const transport = vi.hoisted(() =>
   vi
@@ -206,9 +206,7 @@ it("shows no card for terms that change nothing, and tells the model so", async 
       status: "no_change",
     });
     expect(r.operations ?? {}).toEqual({});
-    expect(trace.map(traceText)).toContain(
-      "Proposal changes nothing · not shown",
-    );
+    expect(trace).toContain("Proposal changes nothing · not shown");
   } finally {
     vi.unstubAllEnvs();
   }
@@ -304,10 +302,8 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
     });
     expect(r.operations!.op_1).toBe(stored);
     expect(stored).toEqual(before);
-    expect(trace.map(traceText).at(-1)).toContain("already completed");
-    expect(
-      trace.map(traceText).filter((line) => line.includes("Approval")),
-    ).toEqual([
+    expect(trace.at(-1)).toContain("already completed");
+    expect(trace.filter((line) => line.includes("Approval"))).toEqual([
       "Approval required · nothing performed",
       "Approval recorded · outcome not known yet · nothing new proposed",
       "Approval recorded · outcome not known yet · nothing new proposed",
@@ -352,12 +348,10 @@ it("writes no request line for a request Iris stops before asking, signed out or
     });
     expect(takeNeed(out)).toEqual({ kind: "signin", read: true });
     expect(transport).not.toHaveBeenCalled();
-    expect(trace.map(traceText).at(-1)).toBe(
+    expect(trace.at(-1)).toBe(
       "Not sent · GET /account/orders · sign-in needed",
     );
-    expect(
-      trace.map(traceText).filter((line) => /^(GET|POST) /.test(line)),
-    ).toEqual([]);
+    expect(trace.filter((line) => /^(GET|POST) /.test(line))).toEqual([]);
 
     // Signed in to read only: the read is sent, the change is not.
     const reader = example("shop");
@@ -379,16 +373,16 @@ it("writes no request line for a request Iris stops before asking, signed out or
       scopes: ["orders:write"],
     });
     expect(transport).not.toHaveBeenCalled();
-    expect(trace.map(traceText).at(-1)).toBe(
+    expect(trace.at(-1)).toBe(
       "Not sent · POST /account/delivery-change · permission not granted",
     );
     await tools.my_orders!.execute({});
     expect(transport.mock.calls.map(([url]) => url)).toContain(
       "https://shop.papsandbox.com/account/orders",
     );
-    expect(
-      trace.map(traceText).filter((line) => /^(GET|POST) /.test(line)),
-    ).toEqual(["GET /account/orders · Poppy Session"]);
+    expect(trace.filter((line) => /^(GET|POST) /.test(line))).toEqual([
+      "GET /account/orders · Poppy Session",
+    ]);
   } finally {
     vi.unstubAllEnvs();
   }
@@ -475,7 +469,7 @@ it("logs a request the Company refused with its status and error code, never its
     // Not a refusal: the Company failed to answer the request.
     transport.mockRejectedValueOnce(new ProtocolError(503, undefined));
     await expect(tools.list_products!.execute({})).rejects.toThrow();
-    expect(trace.map(traceText).slice(-8)).toEqual([
+    expect(trace.slice(-8)).toEqual([
       "POST /payments · Poppy Session",
       "POST /payments · refused by the Company · HTTP 409 insufficient_funds",
       "GET /products · Poppy Session",
@@ -488,8 +482,8 @@ it("logs a request the Company refused with its status and error code, never its
     expect(trace.join("\n")).not.toContain("Words of the Company");
     expect(trace.join("\n")).not.toContain("321055");
     expect(
-      trace.slice(-8).flatMap((line) => {
-        const event = readTraceEvent(line)?.event;
+      trace.slice(-8).flatMap((_, index) => {
+        const event = traceEventAt(trace, index - 8);
         return event?.kind === "http-error" ? [event] : [];
       }),
     ).toEqual([

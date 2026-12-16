@@ -4157,6 +4157,7 @@ describe("FDX statements in the account row (poppylab.dev/fdx v1)", () => {
     state.transport.mockImplementation(async (url, ...rest) => {
       if (!url.startsWith(entry.base_url))
         throw new ProtocolError(404, undefined);
+      (rest[3] as { beforeSend?: () => void } | undefined)?.beforeSend?.();
       return answer(url, rest[3]);
     });
   const fdxCalls = () =>
@@ -4237,7 +4238,11 @@ describe("FDX statements in the account row (poppylab.dev/fdx v1)", () => {
     expect(headers["Poppy-Session"]).toEqual(expect.any(String));
     expect(headers["Poppy-Extensions"]).toContain('"poppylab.dev/fdx";v="1"');
     expect(dpopOption.token).toBe("general-token");
-    expect(options).toEqual({ errorBody: true, binary: { maxBytes: 512000 } });
+    expect(options).toEqual({
+      errorBody: true,
+      binary: { maxBytes: 512000 },
+      beforeSend: expect.any(Function),
+    });
     // The answer is the file, so the page writes the Inspector's line
     // itself; the same line is kept for a reload, and no other.
     expect(

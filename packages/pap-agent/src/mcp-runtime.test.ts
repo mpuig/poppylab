@@ -1,4 +1,4 @@
-import { traceText, readTraceEvent } from "./protocol-event";
+import { traceEventAt } from "./protocol-event";
 import { afterEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   discover: vi.fn(),
@@ -101,7 +101,7 @@ it("calls signed-out MCP tools with a per-request Session header and no token", 
   expect(await tools.get_catalog!.execute()).toMatchObject({
     content: [{ text: "Fictional apples" }],
   });
-  expect(readTraceEvent(trace.at(-1)!)?.event).toEqual({
+  expect(traceEventAt(trace, -1)).toEqual({
     kind: "mcp-read",
     tool: "get_catalog",
     failed: false,
@@ -118,7 +118,7 @@ it("calls signed-out MCP tools with a per-request Session header and no token", 
     sessionId: null,
   }));
   expect(await tools.get_catalog!.execute()).toMatchObject({ isError: true });
-  expect(readTraceEvent(trace.at(-1)!)?.event).toEqual({
+  expect(traceEventAt(trace, -1)).toEqual({
     kind: "mcp-read",
     tool: "get_catalog",
     failed: true,
@@ -266,12 +266,12 @@ it("keeps the skills a Company lists for the Inspector, fetches none and gives t
       digest,
     },
   ]);
-  expect(trace.map((line) => readTraceEvent(line)?.event)).toContainEqual({
+  expect(trace.map((_, index) => traceEventAt(trace, index))).toContainEqual({
     kind: "tools-loaded",
     count: 1,
     readOnly: true,
   });
-  expect(trace.map(traceText)).toContain(
+  expect(trace).toContain(
     "GET /poppy/tasks · tasks for this Session · 1 excluded · 1 skill listed",
   );
   // No skill's file is fetched, and nothing of the index reaches the model:

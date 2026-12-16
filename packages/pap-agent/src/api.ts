@@ -182,7 +182,7 @@ export type AgentMessage = {
   /** The addresses in the text, with any token or signature in them hidden. */
   links?: string[];
   /** What the agent did for this answer. */
-  steps?: AgentStep[];
+  steps?: Array<Omit<AgentStep, "event">>;
   /** The Companies' exact answers behind the text, as JSON. */
   data?: string;
   /**
@@ -337,7 +337,20 @@ export function messageOf(
     ...(entry.choices?.length ? { choices: entry.choices } : {}),
     ...(goOn ? { goOn } : {}),
     ...(links.length ? { links } : {}),
-    ...(entry.steps?.length ? { steps: entry.steps } : {}),
+    ...(entry.steps?.length
+      ? {
+          steps: entry.steps.map(
+            ({ text, how, access, state, company, args }) => ({
+              text,
+              how,
+              access,
+              state,
+              ...(company === undefined ? {} : { company }),
+              ...(args === undefined ? {} : { args }),
+            }),
+          ),
+        }
+      : {}),
     ...(entry.data ? { data: entry.data } : {}),
     ...(entry.proposals?.length
       ? {

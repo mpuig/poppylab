@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 import { waitingRequest } from "./task-memory";
 /**
  * Sign-in and account words: a sign-in or a sign-out the User asked for,
@@ -199,7 +200,7 @@ export async function signOut(
   if (then && answer.status === 200 && turn.provider !== "demo") {
     const { scope } = turn;
     recordAsked(run, undefined, [], { said, text });
-    scope.trace.push(...trace);
+    appendTrace(scope.trace, trace);
     Object.assign(scope.did, {
       changed: true,
       kept: scope.trace.length,

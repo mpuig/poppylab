@@ -6,7 +6,7 @@ import {
   shownLines,
 } from "./inspector-log";
 import { logEntry } from "./protocol-log";
-import { eventLine } from "./protocol-event";
+import { pushTraceEvent } from "./protocol-event";
 
 import { onlyConnection as at } from "./connections";
 import type { Connection, Run } from "./runtime";
@@ -195,7 +195,9 @@ it("keeps typed facts on reload under the same account provenance", () => {
     url: "/orders",
     status: 403,
   } as const;
-  keepLines(kept, at(kept), [eventLine("Different wording", event)], 1000);
+  const trace: string[] = [];
+  pushTraceEvent(trace, "Different wording", event);
+  keepLines(kept, at(kept), trace, 1000);
   expect(shownLines(JSON.parse(JSON.stringify(kept.log)))).toMatchObject([
     { text: "Different wording", at: 1000, outcome: "refused", event },
   ]);

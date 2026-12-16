@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 import { beginRoutedTask, dropWaitingRequest } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
 import { askModel } from "./observed-model";
@@ -1052,15 +1053,18 @@ async function executeTurn(
       noteOperationAccounts(part.connection, part.proposals, accounts);
     // The lines stay with the conversation, for a reload and History, each
     // with the Company it was written for.
-    if (run && connection)
+    if (run && connection) {
+      const newLines: string[] = [];
+      appendTrace(newLines, trace, did.kept);
       keepLines(
         run,
         connection,
-        trace.slice(did.kept),
+        newLines,
         Date.now(),
         !!connection.accountToken,
         accounts,
       );
+    }
     for (const part of parts)
       if (run)
         keepLines(

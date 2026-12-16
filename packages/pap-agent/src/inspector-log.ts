@@ -7,7 +7,7 @@ import {
   signedOutAt,
 } from "./connections";
 import {
-  logEntry,
+  logEntries,
   loggedEvent,
   type ProtocolEntry,
   type ProtocolEvent,
@@ -100,8 +100,7 @@ export function keepLines(
     : {};
   run.log = bounded([
     ...(run.log ?? []),
-    ...lines.map((line) => {
-      const { text, event } = logEntry(line, at);
+    ...logEntries(lines, undefined, at).map(({ text, event }) => {
       return {
         at,
         text: text.slice(0, LOG_LIMITS.text),

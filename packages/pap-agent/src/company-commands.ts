@@ -1,3 +1,4 @@
+import { appendTrace, joinTrace } from "./protocol-event";
 /**
  * Carries out what the User asked about the conversation's Companies
  * (`connect-command.ts`): connects the ones they named, or removes them,
@@ -862,7 +863,7 @@ export async function swapCompanies(
     ...(added.about ? { about: added.about } : {}),
     changed: true,
     ...(removal.left ? { left: removal.left } : {}),
-    trace: [...removal.trace, ...added.trace],
+    trace: joinTrace(removal.trace, added.trace),
     ...(added.rest ? { rest: added.rest } : {}),
     ...(added.at ? { at: added.at } : {}),
   };
@@ -1041,7 +1042,7 @@ async function remove(
     removed++;
     about = { url: connection.url };
     left = { history: removal.history, log: removal.log };
-    trace.push(...removal.trace);
+    appendTrace(trace, removal.trace);
     if (removal.revoked !== undefined) withAccount = true;
     notes.push(
       removal.revoked

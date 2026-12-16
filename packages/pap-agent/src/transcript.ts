@@ -37,7 +37,7 @@ import {
   operationAccounts,
   retireAction,
 } from "./operation-store";
-import { logEntry } from "./protocol-log";
+import { logEntries } from "./protocol-log";
 import {
   forgetSummaryWith,
   MEMORY_LIMITS,
@@ -908,7 +908,7 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
   ...(shown.steps?.length
     ? { steps: shown.steps }
     : shown.trace?.length
-      ? { steps: shown.trace.map((line) => agentStep(logEntry(line))) }
+      ? { steps: logEntries(shown.trace).map(agentStep) }
       : {}),
   ...(shown.data ? { data: shown.data } : {}),
   ...(shown.turn?.length ? { using: shown.turn.map(originOf) } : {}),
