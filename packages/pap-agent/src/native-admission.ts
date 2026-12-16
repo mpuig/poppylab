@@ -6,6 +6,7 @@ import {
   currentSelection,
   takePreparation,
   type NativeSelection,
+  type NativePreparation,
   type Preparation,
 } from "./native-workspace";
 import type { Held } from "./runs";
@@ -29,9 +30,16 @@ export type NativePlan = Readonly<
   )
 >;
 
+export type NativeInput = ChatInput & {
+  nativeRead?: true | NativeSelection;
+  nativeReview?: ProposalRef;
+  nativePrepare?: NativePreparation;
+  nativeWindow?: "extended";
+};
+
 /** Snapshot internal inputs before reading the body. An absent request uses
  * ordinary chat; a refused request must never silently fall through to it. */
-export function captureNative(input: ChatInput) {
+export function captureNative(input: NativeInput) {
   const {
     nativePrepare: ticket,
     nativeRead: read,

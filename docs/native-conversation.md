@@ -206,7 +206,7 @@ With 23 reads in `banks`, Recent matched Direct's 13 requests with 13.1% fewer b
 
 ## Native 6: one model loop, separate capabilities
 
-`chatTurn()` still owns admission, the lease, failure recovery, transcript finalization and the guarded save. A supported local Native request now branches to [nativeTurn](../packages/pap-agent/src/native-turn.ts) before ordinary question handling. It takes an explicit target or no target, builds read-only capabilities, requests an answer and records its provenance. Native 5 already skipped the semantic reader and router. Native 6 also avoids entering the ordinary command, outcome, decline, offer and proposal workflows. No provider request disappeared as a result of moving those boundaries.
+The shared [chat engine](../packages/pap-agent/src/chat-engine.ts) owns admission, the lease, failure recovery, transcript finalization and the guarded save. In the current tree only the internal [nativeChatTurn](../packages/pap-agent/src/native-entry.ts) injects the restricted strategy. The public `chatTurn()` rejects legacy top-level experimental flags rather than downgrading them to ordinary chat. Historical references below describe the original pilot. A supported local Native request now branches to [nativeTurn](../packages/pap-agent/src/native-turn.ts) before ordinary question handling. It takes an explicit target or no target, builds read-only capabilities, requests an answer and records its provenance. Native 5 already skipped the semantic reader and router. Native 6 also avoids entering the ordinary command, outcome, decline, offer and proposal workflows. No provider request disappeared as a result of moving those boundaries.
 
 [answerConversation](../packages/pap-agent/src/model-conversation.ts) is the single response loop for Native and ordinary own, one-Company and several-Company chat. Its inputs include a context-dependent tool factory, a fallback for an unanswered request and the applicable streaming and settlement hooks. It does not choose a Company, interpret commands, dispatch approvals or save a run. The ordinary paths still choose their own tools, step budgets and post-answer questions. Native still records task history for compatibility; it does not use task labels to choose a Company. `offeredTools()` is a projection for later ordinary turns, not a routing decision or a permission.
 
@@ -393,7 +393,7 @@ A local caller can combine Direct's typed reads and the wider context. Keep the 
 ```ts
 const workspace = new NativeWorkspace("direct");
 const selection = workspace.select({ id, run }, origin);
-await chatTurn(
+await nativeChatTurn(
   { ...input, nativeRead: selection, nativeWindow: "extended" },
   caller,
 );
@@ -449,7 +449,7 @@ The shared recorder still enforces membership, account provenance, expiry, super
 // The local control knows the intended OpenAPI operation and exact text.
 const message = "Prepare a transfer of EUR 15 to Mira at Cedar Bank.";
 const ticket = workspace.prepare("propose_transfer", message);
-await chatTurn(
+await nativeChatTurn(
   {
     conversation: id,
     requireConversation: true,
@@ -509,7 +509,7 @@ Only turns 1–2 compared different execution paths directly: Current took 4,886
 A user who already has a proposal can ask about its terms without contacting the Company again. A local caller pairs its workspace selection with the **exact reference on the current card**:
 
 ```ts
-await chatTurn(
+await nativeChatTurn(
   {
     ...input,
     nativeRead: selection,

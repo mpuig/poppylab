@@ -13,6 +13,7 @@ import {
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import { chatTurn } from "./chat";
+import { nativeChatTurn } from "./native-entry";
 import { accountAction } from "./account";
 import { setStandingInstruction } from "./standing-instruction-store";
 import { answering } from "./reading-fixture";
@@ -342,7 +343,9 @@ const banksRun = (
           io.ask.mockClear();
           io.discover.mockClear();
           io.transport.mockClear();
-          const reply = await chatTurn(
+          const send =
+            native || prepare || review || extended ? nativeChatTurn : chatTurn;
+          const reply = await send(
             {
               conversation: held.id,
               requireConversation: true,
