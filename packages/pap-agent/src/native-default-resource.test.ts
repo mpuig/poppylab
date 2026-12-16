@@ -3,6 +3,14 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { discovered } from "./company-fixture";
 import { defaultGrantStamp, matchesDefaultGrant } from "./default-grant";
 import { nativeDefaultResource } from "./native-default-resource";
+import { nativeReadDiscovery } from "./native-discovery";
+import {
+  acquireRun,
+  configureBackend,
+  createRun,
+  memoryBackend,
+  saveRun,
+} from "./runs";
 import type { Connection } from "./run-types";
 
 const origin = "https://tides.example";
@@ -63,6 +71,39 @@ function connection(expires = now + 60_000) {
 }
 
 type Row = ReturnType<typeof connection>;
+
+it("keeps a selected resource current across its own checkpoint only", async () => {
+  const visitor = "resource-visitor";
+  configureBackend(memoryBackend());
+  try {
+    const initial = await createRun(visitor, origin);
+    Object.assign(initial.run.connections[0]!, connection());
+    await saveRun(visitor, initial);
+    const held = await acquireRun(visitor, initial.id);
+    if (!held || held === "busy") throw Error("Expected a lease");
+    const row = held.run.connections[0]!;
+    const frame = nativeReadDiscovery(held, new Map([[origin, "orders"]]));
+    const list = (await frame.list.execute({})) as {
+      services: { ref: string }[];
+    };
+    expect(frame.claim({ ref: list.services[0]!.ref })).toBe(origin);
+    expect(await frame.checkpoint()).toBe(false);
+    frame.close();
+    expect(nativeDefaultResource(row, origin, target)).toBe(true);
+    const version = held.version;
+    const pending = frame.checkpoint();
+    expect(await frame.checkpoint()).toBe(false);
+    expect(await pending).toBe(true);
+    expect(held.version).toBe(version + 1);
+    expect(frame.current()).toBe(true);
+    expect(nativeDefaultResource(row, origin, target)).toBe(true);
+    expect(await frame.checkpoint()).toBe(false);
+    held.version++;
+    expect(frame.current()).toBe(false);
+  } finally {
+    configureBackend(memoryBackend());
+  }
+});
 
 it("accepts a positively cached default root resource without touching the connection", () => {
   const row = connection();

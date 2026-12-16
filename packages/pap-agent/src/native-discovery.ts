@@ -4,7 +4,7 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import { MAX_CONNECTIONS, originOf } from "./connections";
 import { hasLiveServiceReadAccess } from "./native-admission";
 import type { Connection } from "./run-types";
-import type { Held } from "./runs";
+import { checkpointNativeRead, type Held } from "./runs";
 
 type Service = {
   ref: string;
@@ -87,7 +87,8 @@ function hasKeys(
 }
 
 function discoveryFrame(held: Held, operations?: ReadonlyMap<string, string>) {
-  const { id, run, lockId, version } = held;
+  const { id, run, lockId } = held;
+  let version = held.version;
   const { visitor, epoch, memoryGeneration, selectionGeneration } = run;
   const created = Date.now();
   const deadline = Math.min(run.expires, run.busyUntil ?? 0);
@@ -200,6 +201,17 @@ function discoveryFrame(held: Held, operations?: ReadonlyMap<string, string>) {
   return {
     list,
     current,
+    async checkpoint() {
+      if (
+        !visitor ||
+        !current() ||
+        !(await checkpointNativeRead(visitor, held))
+      )
+        return false;
+      // Only our successful CAS can advance this frame's expected version.
+      version += 1;
+      return current();
+    },
     get closed() {
       return closed;
     },
@@ -277,9 +289,11 @@ export function nativeReadDiscovery(
   list: ApiTool;
   claim: (input: unknown) => string | undefined;
   current: () => boolean;
+  checkpoint: () => Promise<boolean>;
   close: () => void;
 } {
   const frame = discoveryFrame(held, operations);
+  let claimed = false;
   return {
     list: frame.list,
     claim: (input) => {
@@ -287,7 +301,15 @@ export function nativeReadDiscovery(
       frame.stop();
       if (!frame.listed) return;
       const origin = frame.originFor(input);
-      return origin && frame.current() ? origin : undefined;
+      if (!origin || !frame.current()) return;
+      claimed = true;
+      return origin;
+    },
+    // Offline storage fence only. A claim is not authority to send a GET.
+    checkpoint: async () => {
+      if (!frame.closed || !claimed) return false;
+      claimed = false;
+      return frame.checkpoint();
     },
     current: frame.current,
     close: frame.close,

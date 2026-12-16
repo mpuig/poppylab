@@ -71,6 +71,26 @@ The digest is not a signed attestation, OAuth subject or audience check, proof
 of a particular API base, or current dispatch authority. It does not replace
 the synthetic issuance fixture or enable a network path for Native discovery.
 
+**NSD3d (local checks, no live dispatch):** on a cold Direct Sign-In,
+reuse only the verified PAP user of the already connected candidate, not
+its Session, keys, tasks or tokens. Require unchanged visitor, epoch,
+incarnation and Company identity. The callback starts its own Session.
+`nativeDefaultResource` checks an already inspected GET against a stamped
+connection, a single OpenAPI description, the exact HTTPS origin as API
+base and a fresh positive resource cache entry. Missing or negative metadata,
+service-specific resources and overlapping endpoints are ineligible. This is
+a narrower pilot than the default-token behavior permitted by PAP §4.5.
+
+The host can checkpoint one closed discovery claim. The guarded write checks
+run and demo versions, lease identity and deadline, and rewrites only the
+stored row, never the pending turn. The frame accepts only its own version
+increment. Moved or unbound runs are ineligible. The fence assumes one-way
+transfers and no delete/recreate of the same keys with repeated versions.
+It orders a storage decision, not a network send. A caller must separately
+check the exact contract, resource and grant before and after the checkpoint,
+through dispatch and before disclosure. The synthetic turn still uses its
+fixture map; no new model tool or network path is enabled.
+
 **NSD3 gate:** do not replace the map with generic `connect`. Require a
 pre-inspected exact endpoint, an existing PAP session, verified token-specific
 issuer, resource, account, scopes and DPoP key, and cancellation through

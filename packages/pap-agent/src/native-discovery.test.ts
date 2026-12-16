@@ -404,7 +404,15 @@ describe("nativeReadDiscovery", () => {
     held.run.connections.splice(1, 0, unlisted);
     const before = structuredClone(held);
     const frame = nativeReadDiscovery(held, operations);
-    expect(Object.keys(frame)).toEqual(["list", "claim", "current", "close"]);
+    expect(Object.keys(frame)).toEqual([
+      "list",
+      "claim",
+      "checkpoint",
+      "current",
+      "close",
+    ]);
+    // The storage checkpoint stays host-only and requires a closed claim.
+    expect(await frame.checkpoint()).toBe(false);
     expect(frame.list.schema).toEqual({
       type: "object",
       properties: {},
