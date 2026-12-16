@@ -472,6 +472,7 @@ export async function withMemory<T>(
   fresh: () => boolean,
   window: MemoryWindow = "standard",
   finish?: (() => void | Promise<void>) | undefined,
+  onSuccess?: (() => Promise<void>) | undefined,
 ): Promise<T> {
   const run = turn.conversation;
   // What a turn that fails puts back: no summary or cut is kept for it.
@@ -479,7 +480,10 @@ export async function withMemory<T>(
   // Settle once, outside the provider retry but inside memory rollback.
   // Only compaction is reversible here, never a tool's durable effects.
   try {
-    return await respond().finally(finish);
+    const result = await respond().finally(finish);
+    // Never dispatch a staged request on provider or cleanup failure.
+    await onSuccess?.();
+    return result;
   } catch (error) {
     for (const back of undo.reverse()) back();
     throw error;

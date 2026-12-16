@@ -122,6 +122,10 @@ async function capabilities(
 
 /** Local unless an explicit revision ticket and a single staged draft agree.
  * Keep the original question open through failures and context retries. */
+type DraftOutcome = Awaited<
+  ReturnType<ReturnType<typeof proposalDraft>["submit"]>
+>;
+
 async function reviewTerms(
   turn: HeldTurn,
   selection: NativeSelection,
@@ -164,6 +168,7 @@ async function reviewTerms(
       )
     : undefined;
   const calculator = calculateTool();
+  let replaced: DraftOutcome | undefined;
   const answer = await answerConversation(turn, {
     window,
     prepare() {
@@ -220,11 +225,13 @@ async function reviewTerms(
       closed = true;
       draft?.close();
     },
+    async onSuccess() {
+      check();
+      replaced = await draft?.submit(calculated);
+    },
   });
-  check();
-  const replaced = await draft?.submit(calculated);
   beginRoutedTask(run, turn.asked, [ref.company], { selection });
-  if (replaced === true)
+  if (replaced === "prepared")
     return recordAnswer(turn, connection, say(languageOf(run), "termsReady"), {
       prepared: true,
     });
@@ -279,6 +286,7 @@ export async function nativeTurn(turn: HeldTurn, plan: NativePlan) {
     preparation && selection && at
       ? proposalDraft(turn, at, selection, preparation, check, () => true)
       : undefined;
+  let outcome: DraftOutcome | undefined;
   const text = await answerConversation(turn, {
     window,
     prepare: () => ({
@@ -303,12 +311,14 @@ export async function nativeTurn(turn: HeldTurn, plan: NativePlan) {
             await workspace.finish();
           }
         : workspace?.finish,
+    async onSuccess() {
+      outcome = await draft?.submit(other.any);
+    },
   });
   if (draft) {
-    const outcome = await draft.submit(other.any);
     if (outcome === "permission")
       return recordAnswer(turn, at, say(languageOf(run), "noTerms"), {});
-    if (outcome)
+    if (outcome === "prepared")
       return recordAnswer(turn, at, say(languageOf(run), "termsReady"), {
         prepared: true,
       });

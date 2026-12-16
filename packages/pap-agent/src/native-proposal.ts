@@ -55,8 +55,8 @@ export function proposalDraft(
     close: () => {
       closed = true;
     },
-    submit: async (conflict: boolean) => {
-      if (!calls) return false;
+    async submit(conflict: boolean) {
+      if (!calls) return "abstained" as const;
       if (!closed || calls !== 1 || !draft || conflict)
         throw Error("Expected one isolated proposal draft");
       check();
@@ -108,7 +108,7 @@ export function proposalDraft(
         },
         schema,
       );
-      return true;
+      return "prepared" as const;
     },
   };
 }

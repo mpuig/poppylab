@@ -2993,6 +2993,49 @@ it("keeps a wider Native dialogue under the same lease and forgets it on the use
   }
 });
 
+it.each([false, true])(
+  "CR15: compaction rollback after failure, deferred %s",
+  async (deferred) => {
+    const summary = vi
+      .spyOn(await import("./observed-model"), "summarize")
+      .mockResolvedValue({ whole: true, text: "Test summary." });
+    try {
+      await withPreparation(async (step, id, workspace, posts) => {
+        const held = await acquireRun(visitor, id);
+        if (!held || held === "busy") throw Error("No lease");
+        seedDialogue(held.run);
+        await releaseRun(visitor, held);
+        const before = (await loadRun(visitor, id))!.run.history.length;
+        const prepare = deferred
+          ? workspace.offer("propose_transfer", transferSchema, termsMessage)
+          : workspace.prepare("propose_transfer", termsMessage);
+        io.model.mockImplementationOnce(
+          async (_p, _m, tools: Record<string, ApiTool>) => {
+            await tools.prepare_terms!.execute(termsArgs);
+            return "Done.";
+          },
+        );
+        const saved = await step(termsMessage, undefined, {
+          prepare,
+          status: 502,
+        });
+        console.log(
+          "PROBE",
+          deferred,
+          before,
+          saved.history.length,
+          posts.length,
+          summary.mock.calls.length,
+          saved.summary?.text,
+        );
+        expect(saved.history.length).toBe(before);
+      }, "failure");
+    } finally {
+      summary.mockRestore();
+    }
+  },
+);
+
 function seedDialogue(run: Run) {
   run.history.push(
     { role: "user", content: "Third title?", accounts: [c] },

@@ -43,6 +43,8 @@ export async function answerConversation(
     sentence?: (sentence: string) => void;
     /** Settle capabilities and honor tool failures before flushing text. */
     finish?: (() => void | Promise<void>) | undefined;
+    /** Only after the final attempt and successful tool cleanup. */
+    onSuccess?: () => Promise<void>;
   },
 ): Promise<string> {
   const { conversation: run, scope, stream } = turn;
@@ -106,6 +108,7 @@ export async function answerConversation(
     () => !ran.any && !wrote,
     options.window,
     options.finish,
+    options.onSuccess,
   );
   checked?.end();
   return check.final(answer, languageOf(run));
