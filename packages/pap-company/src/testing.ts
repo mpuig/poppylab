@@ -10,3 +10,4 @@ export { client, origin, redirect, setup } from "./gateway/test-company.ts";
 export { mcpMismatches } from "./gateway/test-mcp.ts";
 export * from "./gateway/test-browser.ts";
 export * from "./gateway/test-join-suite.ts";
+export * from "./gateway/test-read-grants.ts";
