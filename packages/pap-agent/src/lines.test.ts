@@ -91,6 +91,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   correctionKept: [what],
   restNotAsked: [{ request: "only this week" }],
   earlierSignIn: [lantern],
+  localDraftReady: [{}],
   termsReady: [{}],
   noTerms: [{}],
   changeReady: [{}],

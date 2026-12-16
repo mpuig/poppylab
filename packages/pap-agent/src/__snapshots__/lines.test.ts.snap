@@ -556,6 +556,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "D'accord, Lantern Noodle Bar et Harborline Bank restent connectées. Rien n'a été retiré ni révoqué.",
     },
   ],
+  "localDraftReady": [
+    {
+      "ca": "L’esborrany està a punt. No he enviat res al servei.",
+      "en": "The draft is ready. I haven’t sent anything to the service.",
+      "es": "El borrador está listo. No he enviado nada al servicio.",
+      "fr": "Le brouillon est prêt. Je n’ai rien envoyé au service.",
+    },
+  ],
   "lookThereTooFor": [
     {
       "ca": "Per això he de mirar també a Lantern Noodle Bar i Harborline Bank. Ho faig?",

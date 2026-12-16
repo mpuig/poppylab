@@ -55,7 +55,25 @@ export function proposalDraft(
     close: () => {
       closed = true;
     },
+    localPayload() {
+      if (!request.localDraft || !closed || calls > 1)
+        throw Error("Invalid local draft");
+      if (!calls) return;
+      check();
+      if (!draft || Array.isArray(draft) || typeof draft !== "object")
+        throw Error("Invalid local arguments");
+      const payload = JSON.stringify(draft);
+      if (payload.length > 16000) throw Error("Local draft too large");
+      return payload;
+    },
     async submit(conflict: boolean) {
+      if (request.localDraft)
+        throw Error("Local drafts cannot contact a Company");
+      if (request.authorizedPayload !== undefined) {
+        if (calls || !closed) throw Error("Unexpected draft changes");
+        draft = JSON.parse(request.authorizedPayload);
+        calls = 1;
+      }
       if (!calls) return "abstained" as const;
       if (!closed || calls !== 1 || !draft || conflict)
         throw Error("Expected one isolated proposal draft");
@@ -73,6 +91,9 @@ export function proposalDraft(
         {
           operation: request.operation,
           contract: request.contract,
+          ...(request.authorizedPayload !== undefined
+            ? { authorizedPayload: request.authorizedPayload }
+            : {}),
           ...(ref && url ? { replacement: { ...ref, url, check } } : {}),
           beforeSend() {
             check();

@@ -240,7 +240,11 @@ async function reviewTerms(
   return recordAnswer(turn, connection, text, { review: card });
 }
 
-export async function nativeTurn(turn: HeldTurn, plan: NativePlan) {
+export async function nativeTurn(
+  turn: HeldTurn,
+  plan: NativePlan,
+  stage: (payload: string) => void,
+) {
   const { conversation: run } = turn;
   const { window } = plan;
   if (plan.kind === "review" || plan.kind === "revise")
@@ -263,13 +267,6 @@ export async function nativeTurn(turn: HeldTurn, plan: NativePlan) {
     const text = await prepareTerms(turn, at, selection, preparation, window);
     return recordAnswer(turn, at, text, { prepared: true });
   }
-  const { instructions, tools, results, workspace } = await capabilities(
-    turn,
-    at,
-    selection,
-    shown,
-    !!preparation,
-  );
   const other = { any: false };
   const check = () => {
     if (
@@ -286,6 +283,64 @@ export async function nativeTurn(turn: HeldTurn, plan: NativePlan) {
     preparation && selection && at
       ? proposalDraft(turn, at, selection, preparation, check, () => true)
       : undefined;
+  // Unlike the experimental combined tools, a draft has no read capability.
+  // Conversely, authorized disclosure can use only the frozen arguments and
+  // never asks a model to reconstruct or modify them.
+  if (
+    draft &&
+    at &&
+    selection &&
+    (preparation?.localDraft || preparation?.authorizedPayload !== undefined)
+  ) {
+    check();
+    const { scope } = turn;
+    scope.connection = at;
+    scope.retry = "fresh_only";
+    scope.knewLost = !!at.accountUnavailable;
+    forgetNeed(at);
+    if (preparation.localDraft) {
+      let payload: string | undefined;
+      await answerConversation(turn, {
+        window,
+        steps: 1,
+        prepare: () => ({
+          instructions: turnInstructions(
+            turn,
+            "Draft locally only when explicitly asked. No Company contact or approval is possible. Do not invent missing details.",
+          ),
+          tools: { draft_terms: draft.tool },
+        }),
+        unanswered: () => say(languageOf(run), "noTerms"),
+        finish: draft.close,
+        async onSuccess() {
+          payload = draft.localPayload();
+        },
+      });
+      if (payload) stage(payload);
+      scope.fallback = true;
+      return recordAnswer(
+        turn,
+        at,
+        say(languageOf(run), payload ? "localDraftReady" : "noTerms"),
+        {},
+      );
+    }
+    draft.close();
+    const prepared = await draft.submit(false);
+    return recordAnswer(
+      turn,
+      at,
+      say(languageOf(run), prepared === "prepared" ? "termsReady" : "noTerms"),
+      prepared === "prepared" ? { prepared: true } : {},
+    );
+  }
+  const { instructions, tools, results, workspace } = await capabilities(
+    turn,
+    at,
+    selection,
+    shown,
+    !!preparation,
+  );
   let outcome: DraftOutcome | undefined;
   const text = await answerConversation(turn, {
     window,

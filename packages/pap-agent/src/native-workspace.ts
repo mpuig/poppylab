@@ -60,7 +60,19 @@ export function readHints(selection: NativeSelection) {
 /** One explicit local request to prepare terms, never a standing preference.
  * The name is checked against the same live OpenAPI document as the warm read. */
 export type NativePreparation = Readonly<{ selection: NativeSelection }>;
+export type Disclosure = Readonly<{
+  company: string;
+  operation: string;
+  payload: string;
+}>;
+const previews = new WeakMap<
+  NativeSelection,
+  { card: Disclosure; request: Preparation }
+>();
+
 export type Preparation = {
+  localDraft?: true;
+  authorizedPayload?: string;
   message: string;
   operation: string;
   contract: string;
@@ -100,7 +112,23 @@ export function takePreparation(ticket: NativePreparation) {
   return entry;
 }
 
+/** Publish only after the chat engine confirms the local turn was saved. */
+export function publishDisclosure(
+  selection: NativeSelection,
+  request: Preparation,
+  payload: string,
+) {
+  if (!request.localDraft || !request.current()) return;
+  const card = Object.freeze({
+    company: selection.company,
+    operation: request.operation,
+    payload,
+  });
+  previews.set(selection, { card, request });
+}
+
 function revoke(selection: NativeSelection) {
+  previews.delete(selection);
   revisions.delete(selection);
   latest.delete(selection);
   bindings.delete(selection);
@@ -154,6 +182,7 @@ export class NativeWorkspace {
       throw Error("Select and inspect the Company first");
     const ticket = Object.freeze({ selection });
     const expires = Date.now() + 120000;
+    previews.delete(selection);
     latest.set(selection, ticket);
     preparations.set(ticket, {
       message,
@@ -172,6 +201,46 @@ export class NativeWorkspace {
   offer(operation: string, schema: ReadHint["schema"], message: string) {
     const ticket = this.prepare(operation, message);
     preparations.get(ticket)!.optionalSchema = structuredClone(schema);
+    return ticket;
+  }
+
+  /** Local staging only. Even an eager model receives no Company tools. */
+  draft(operation: string, schema: ReadHint["schema"], message: string) {
+    const ticket = this.offer(operation, schema, message);
+    preparations.get(ticket)!.localDraft = true;
+    return ticket;
+  }
+
+  get disclosure() {
+    const preview = this.selection && previews.get(this.selection);
+    return preview?.request.current() ? preview.card : undefined;
+  }
+
+  /** Explicit host action on the exact displayed card, never a model tool.
+   * Preserve the original deadline, selection, contract and operation. */
+  disclose(card: Disclosure, message: string) {
+    const selection = this.selection;
+    const preview = selection && previews.get(selection);
+    if (
+      !selection ||
+      !preview ||
+      preview.card !== card ||
+      !preview.request.current() ||
+      !message.trim()
+    )
+      throw Error("Disclosure unavailable");
+    previews.delete(selection);
+    const ticket = Object.freeze({ selection });
+    const { operation, contract, optionalSchema, current } = preview.request;
+    if (!optionalSchema) throw Error("Missing disclosure schema");
+    preparations.set(ticket, {
+      operation,
+      contract,
+      message,
+      optionalSchema,
+      current,
+      authorizedPayload: card.payload,
+    });
     return ticket;
   }
 

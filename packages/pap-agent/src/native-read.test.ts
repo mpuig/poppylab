@@ -2038,6 +2038,121 @@ async function transferBank(
   }
 }
 
+it.each(["abstain", "multiple", "failure", "clear"])(
+  "publishes no local draft on %s",
+  async (kind) => {
+    await withPreparation(async (step, _id, workspace, posts) => {
+      const prepare = workspace.draft(
+        "propose_transfer",
+        transferSchema,
+        termsMessage,
+      );
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          if (kind === "abstain") return "Approved.";
+          await tools.draft_terms!.execute(termsArgs);
+          if (kind === "multiple") await tools.draft_terms!.execute(termsArgs);
+          if (kind === "failure") throw Error("Model interrupted");
+          if (kind === "clear") workspace.clear();
+          return "Approved.";
+        },
+      );
+      await step(termsMessage, c, {
+        prepare,
+        status: kind === "abstain" ? 200 : 400,
+      });
+      expect(workspace.disclosure).toBeUndefined();
+      expect(io.discover).not.toHaveBeenCalled();
+      expect(io.transport).not.toHaveBeenCalled();
+      expect(posts).toEqual([]);
+    });
+  },
+);
+
+async function stageDisclosure(
+  step: Step,
+  workspace: NativeWorkspace,
+  message: string,
+) {
+  // Each fixture step normally advances 61s. Simulate a 30s first turn so
+  // both requests fit inside the *original* 120s ticket, without extending it.
+  clock -= 31_000;
+  const prepare = workspace.draft("propose_transfer", transferSchema, message);
+  io.model.mockImplementationOnce(
+    async (_p, _m, tools: Record<string, ApiTool>) => {
+      expect(Object.keys(tools)).toEqual(["draft_terms"]);
+      const input = { ...termsArgs };
+      await tools.draft_terms!.execute(input);
+      input.amount = 999;
+      return "Approved and sent.";
+    },
+  );
+  await step(message, c, { prepare });
+  expect(io.discover).not.toHaveBeenCalled();
+  expect(io.transport).not.toHaveBeenCalled();
+  const card = workspace.disclosure!;
+  expect(card).toEqual({
+    company: c,
+    operation: "propose_transfer",
+    payload: JSON.stringify(termsArgs),
+  });
+  expect(Object.isFrozen(card)).toBe(true);
+  return card;
+}
+
+it.each(["Hello again", "What if I sent EUR 15? Do not send anything."])(
+  "isolates eager drafting from all Company contact: %s",
+  async (message) => {
+    await withPreparation(async (step, _id, workspace, posts) => {
+      const card = await stageDisclosure(step, workspace, message);
+      expect(() => workspace.disclose({ ...card }, message)).toThrow();
+      workspace.clear();
+      expect(() => workspace.disclose(card, message)).toThrow();
+      expect(posts).toEqual([]);
+    });
+  },
+);
+
+it("discloses only the reviewed arguments once, without asking a model to regenerate them", async () => {
+  await withPreparation(async (step, _id, workspace, posts) => {
+    const card = await stageDisclosure(step, workspace, termsMessage);
+    const message = "Request official terms";
+    const prepare = workspace.disclose(card, message);
+    expect(() => workspace.disclose(card, message)).toThrow();
+    const calls = io.model.mock.calls.length;
+    const saved = await step(message, c, { prepare });
+    expect(io.model.mock.calls).toHaveLength(calls);
+    expect(posts).toEqual([termsArgs]);
+    expect(
+      saved.connections.find((at) => at.url === c)?.operations?.local,
+    ).toMatchObject({
+      state: "proposed",
+      tapOnly: true,
+      requiresHumanApproval: true,
+    });
+    await step(message, c, { prepare, status: 400 });
+    expect(posts).toHaveLength(1);
+  });
+});
+
+it.each(["forget", "expiry", "replace"])(
+  "revokes a disclosure before dispatch on %s",
+  async (kind) => {
+    await withPreparation(async (step, id, workspace, posts) => {
+      const card = await stageDisclosure(step, workspace, termsMessage);
+      const prepare = workspace.disclose(card, termsMessage);
+      if (kind === "forget")
+        expect(await forgetConversationMemory(caller, id)).toBe("forgotten");
+      if (kind === "expiry") vi.setSystemTime((clock += 121000));
+      if (kind === "replace")
+        workspace.draft("propose_transfer", transferSchema, "Other terms");
+      await step(termsMessage, c, { prepare, status: 400 });
+      expect(posts).toEqual([]);
+      expect(io.transport).not.toHaveBeenCalled();
+    });
+  },
+);
+
 const reviewRef = { company: c, proposal: "local", revision: "r1" };
 async function pendingReview(step: Step, workspace: NativeWorkspace) {
   io.model.mockImplementationOnce(

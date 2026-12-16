@@ -9,6 +9,7 @@ import {
   ESPI_EXTENSION,
   FDX_EXTENSION,
 } from "@poppy-lab/pap-core";
+import { isDeepStrictEqual } from "node:util";
 import { proposalsAllowed } from "./deployment";
 import { needOfError, needResult, noteNeed } from "./account-needs";
 import { notSent } from "./extension-request";
@@ -34,6 +35,7 @@ import { outgoingProtocolRequest, papRequest } from "./transport";
 import { UserFacingError } from "./user-error";
 
 export type ProposalGate = {
+  authorizedPayload?: string;
   replacement?: {
     url: string;
     proposal: string;
@@ -116,6 +118,9 @@ export async function openApiConnect(
       if (
         gate &&
         (method !== "POST" ||
+          (gate.authorizedPayload !== undefined &&
+            (new URL(target).search !== "" ||
+              !isDeepStrictEqual(body, JSON.parse(gate.authorizedPayload)))) ||
           (gate.replacement && gate.replacement.url !== target) ||
           !scopes.some((scope) => {
             const changes = profile.scopeHints[scope]?.changes;

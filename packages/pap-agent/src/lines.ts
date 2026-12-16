@@ -831,6 +831,12 @@ export const LINES = {
     fr: (p) =>
       `C'est fait. Vous avez approuvé ${p.what}, et c'est chose faite.`,
   }),
+  localDraftReady: line({
+    en: () => "The draft is ready. I haven’t sent anything to the service.",
+    es: () => "El borrador está listo. No he enviado nada al servicio.",
+    ca: () => "L’esborrany està a punt. No he enviat res al servei.",
+    fr: () => "Le brouillon est prêt. Je n’ai rien envoyé au service.",
+  }),
   termsReady: line({
     en: () => "The proposal is ready for review. No approval was sent.",
     es: () =>

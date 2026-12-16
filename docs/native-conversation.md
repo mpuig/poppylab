@@ -441,6 +441,17 @@ The shared recorder still enforces membership, account provenance, expiry, super
 
 `native-read.test.ts` exercises List, Direct and Recent across English, Japanese, Catalan and Arabic requests with scripted reads and a reload between turns. `task-state.test.ts` covers alternate revisions, explicit resume, cancel, expiry, account reset and login waits recorded on either side of the answer. The Native 6 and 8 comparison digests remain unchanged; those digests do not measure task identity, which is asserted separately. No live inference was used.
 
+## Local controls: forgetting and first disclosure
+
+`forgetConversationMemory(caller, id)` lets an authenticated local host clear model and task context under the conversation lease without invoking a reader, provider or Company. Success requires a saved generation read back from storage. Busy, unavailable and unconfirmed are not success. The visible transcript, proposals and instructions remain. Both this control and ordinary forgetting rotate the generation checked at Native admission. A host must also clear its workspace and dismiss previews; changing storage does not erase copies already held by a caller.
+
+For an initial proposal, prefer two distinct local actions over the historical combined experiments below. These controls are internal, not HTTP fields, Voice commands or public SDK methods:
+
+1. On an already inspected Direct selection, pass `workspace.draft(operation, schema, message)` as `nativePrepare` to `nativeChatTurn`. Only `draft_terms` is available. The model provider can receive authorized context; the service receives no discovery, lookup or proposal request. Ignore model prose as evidence. Inspect `workspace.disclosure` after success; abstention creates no card.
+2. Display the complete origin, operation and JSON payload as untrusted data. Only an explicit host action on that same object should call `workspace.disclose(card, message)` and submit the returned ticket with that message. This is permission to request terms, not approval. No model regenerates the arguments. The original 120-second deadline covers both turns. A copy, newer draft, reselection or expired ticket cannot authorize dispatch.
+
+The second turn checks the live contract, schema, selection and grant. Only a same-origin scoped POST without query arguments and with the reviewed JSON body is eligible; transformed or dropped fields fail closed. Discovery can already have occurred at this point. The service's official terms still need separate review and manual approval. The preview is volatile, not an operation, a durable outbox or proof of a human gesture. This path does not yet cover replacement revisions. Never install the older `offer` or `revise` experiment as a standing session capability.
+
 ## Native 11B: one request for terms
 
 `nativeRead` remains read-only. The separate `nativePrepare` entry point lets a trusted local caller request **terms**, not an approval. This is not an HTTP parameter, an automatic escalation from chat, or a Voice capability. For example, after a user-selected Direct workspace has warmed its OpenAPI read catalog:
