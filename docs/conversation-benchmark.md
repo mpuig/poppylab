@@ -11,7 +11,7 @@ pnpm -s bench:conversation --plan > /tmp/labels.json
 pnpm -s bench:conversation --voice /path/to/voice-lab-turns.json /tmp/labels.json > /tmp/voice.json
 ```
 
-The default report has two independent parts: `history` reanalyzes the checked-in three-arm PCM replay and `simulation` exercises the current Voice controller with virtual time. `--replay` and `--voice` also break results down by language and scenario. `--decisions` scores an existing synthetic text experiment. None is an estimate of end-to-end production performance. Keep raw captures, labels and reports outside Git. No participant identity, utterance, tool arguments, filenames or audio hashes are needed in the result.
+The default report has two independent parts: `history` reanalyzes the checked-in three-arm PCM replay and `simulation` exercises the current Voice controller with virtual time. `--replay` and `--voice` also break results down by language and scenario. `--decisions` scores an existing synthetic text experiment. For interactive manual clip replay and quick browser inspection of Voice Lab timing JSON, see [Conversation Lab](conversation-lab.md). None is an estimate of end-to-end production performance. Keep raw captures, labels and reports outside Git. No participant identity, utterance, tool arguments, filenames or audio hashes are needed in the result.
 
 ## Measuring the difference
 

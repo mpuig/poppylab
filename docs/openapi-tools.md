@@ -125,7 +125,7 @@ The generic adapter can't serve this API, for two reasons:
 `packages/pap-client/src/ucp.ts` and `packages/pap-agent/src/ucp-runtime.ts` implement a native adapter for the `ucp` v1 extension (Universal Commerce Protocol, such as Shopify or Tiendanube stores publishing `/.well-known/ucp` with an HTTPS MCP transport).
 
 - `discoverUcpProfileUrl` reads the UCP profile URL advertised in a Company's `poppy.json` (`extensions.ucp` or a `ucp` agent protocol entry) and `discoverUcpService` fetches the profile through `publicFetch` (HTTPS only, public hosts only, bounded response).
-- `ucpTools` exposes bounded, read-first commerce tools (`ucp_search_catalog`, `ucp_get_product`, `ucp_ask_business`, `ucp_create_cart`, `ucp_get_cart`) over the store's MCP endpoint (`sseRpc`), with 12 s timeout, 2 MB raw response bound and 8,000-character output cap.
+- `ucpTools` exposes four bounded, read-first commerce tools (`ucp_search_catalog`, `ucp_get_product`, `ucp_ask_business`, `ucp_create_cart`) over the store's MCP endpoint (`sseRpc`), with 12 s timeout, 2 MB raw response bound and 8,000-character output cap. See [the UCP extension adapter](extensions/ucp.md) for full details.
 - Payment never completes inside the agent: checkout stays on the merchant's own checkout URL. Operator failures log only the store's origin, tool, status and error class/code (`UcpFailure`), never paths, queries, bodies or raw error messages.
 
 ## Authority boundary
