@@ -299,6 +299,39 @@ describe("a message about no Company, with several connected", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
+  it("answers a named Company's status locally even if ordinary routing picks it", async () => {
+    await conversation([bank, food]);
+    reading = readingAnswer({
+      kind: "connection_status",
+      mentions: ["company_1"],
+    });
+    routed = `{"companies": ["${bank}"]}`;
+    calls("You are signed out at Harborline.", ["list_connected_companies"]);
+    expect(await say("Am I still signed in to Harborline Bank?")).toMatchObject(
+      {
+        status: 200,
+        answer: { mode: "own", text: "You are signed out at Harborline." },
+      },
+    );
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "What's on Lantern's menu?",
+    "Am I signed in to Lantern, and what's on its menu?",
+  ])("keeps Company data requests at the Company: %s", async (words) => {
+    await conversation([food]);
+    reading = readingAnswer({ kind: "request", mentions: ["company_1"] });
+    routed = `{"companies": ["${food}"]}`;
+    calls("Lantern serves Shoyu ramen.", ["menu"]);
+    expect(await say(words)).toMatchObject({ status: 200 });
+    expect(given().tools.list_connected_companies).toBeUndefined();
+    expect(
+      sentTo(food).some(([url]) => new URL(url).pathname === "/api/menu"),
+    ).toBe(true);
+  });
+
   it("streams through the same checks as any model turn: amounts and quotes", async () => {
     await conversation([bank, food]);
     const written =

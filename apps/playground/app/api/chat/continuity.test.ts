@@ -220,7 +220,7 @@ async function conversation(...origins: string[]) {
   await seedRun("c".repeat(43), id, run);
   return run;
 }
-const say = async (message: string) => {
+const say = async (message: string, company?: string) => {
   const response = await POST(
     new Request("http://localhost:3000/api/chat", {
       method: "POST",
@@ -231,6 +231,7 @@ const say = async (message: string) => {
       },
       body: JSON.stringify({
         message,
+        company,
         provider: "anthropic",
         apiKey: "key",
         companies: true,
@@ -1580,7 +1581,40 @@ describe("how many calls of the model a turn makes, and when", () => {
     expect(Date.now() - started).toBeLessThan(900);
   });
 
-  it("reads the Company's discovery while the reading runs, with no change listed", async () => {
+  it.each([
+    ["Am I signed in here?", "connection_status", 0],
+    ["What's on the menu?", "request", 1],
+  ] as const)(
+    "defers discovery for unscoped text until the reading resolves: %s",
+    async (words, kind, requests) => {
+      await conversation(food);
+      let start!: () => void;
+      let resolveReading!: (reading: string) => void;
+      const started = new Promise<void>((resolve) => (start = resolve));
+      const resolved = new Promise<string>(
+        (resolve) => (resolveReading = resolve),
+      );
+      read.mockImplementationOnce(() => {
+        start();
+        return resolved;
+      });
+      model.mockResolvedValueOnce("The model's answer.");
+      const turn = say(words);
+      await started;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(discover).not.toHaveBeenCalled();
+      resolveReading(readingAnswer({ language: "es", kind }));
+      const { status, answer } = await turn;
+      expect(status).toBe(200);
+      expect(discover).toHaveBeenCalledTimes(requests);
+      if (kind === "connection_status") {
+        expect(answer.mode).toBe("own");
+        expect(transport).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("reads an explicitly targeted Company's discovery while reading runs", async () => {
     await conversation(food);
     const { seen, meanwhile } = overlapping();
     discover.mockImplementation(async (url: string) => {
@@ -1588,7 +1622,7 @@ describe("how many calls of the model a turn makes, and when", () => {
       return discovered(new URL(url).origin, names[new URL(url).origin]!);
     });
     model.mockResolvedValue("The model's answer.");
-    expect((await say("placeholder question")).status).toBe(200);
+    expect((await say("placeholder question", food)).status).toBe(200);
     expect(seen.overlapped).toBe(true);
   });
 

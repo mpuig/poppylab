@@ -605,9 +605,8 @@ async function executeTurn(
     // free model's checks: their language, the answer to Iris's question,
     // a command, an outcome, a thanks (`message-reading.ts`). Never for a
     // button, a Direct Conversation or demo mode. Started here and not
-    // waited for: the turn goes on, the
-    // routing question and the Company's discovery with it, and waits for
-    // the reading only where it decides something.
+    // waited for here: routing can overlap it. Company discovery waits
+    // when the reading can tell us to answer locally.
     // A demo example's button sends the example's own words, which are
     // the demo's, not the User's: never read.
     const reads =
@@ -710,8 +709,8 @@ async function executeTurn(
       scope.connection = answered.connection;
     } else {
       // The conversation's only Company: its discovery and Session start
-      // while the routing question is asked, which can take the turn to
-      // another Company to offer. Nothing of the User's request goes with
+      // before the routing question is settled, unless the reading might
+      // keep the turn local. Nothing of the User's request goes with
       // them, and their lines are the turn's only if the turn stays there.
       turn.prepare = (at) => {
         if (prepared || !turn.read || turn.outcomesListed) return;

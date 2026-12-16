@@ -411,15 +411,25 @@ export async function chooseCompany(
       ),
     );
   }
-  // With one Company connected, its discovery and Session start now,
-  // while the routing question is asked (`HeldTurn.prepare`): its answer
-  // only decides whether to offer another, or to go elsewhere.
-  if (run.connections.length === 1 && (chose === undefined || hinted))
-    turn.prepare?.(run.connections[0]!);
-  // The routing question, asked now: the reading of the User's words runs
-  // alongside it, and is waited for only where it decides something.
-  const route = await routeCompany(run, asked, chose, {
-    // Only a page that shows several Companies can show another.
+  // Only an unscoped typed turn can become a purely local status answer.
+  // Question/button answers, login continuations and explicit targets keep
+  // their existing paths. Do not start Company discovery for a status read.
+  const canReadStatus =
+    hint === undefined &&
+    !pressed &&
+    !turn.open &&
+    !removing &&
+    !turn.correctedLogin &&
+    asked === turn.written &&
+    turn.read !== undefined;
+  const prepareOnlyCompany = () => {
+    if (run.connections.length === 1 && (chose === undefined || hinted))
+      turn.prepare?.(run.connections[0]!);
+  };
+  if (!canReadStatus) prepareOnlyCompany();
+  // Keep routing and the existing reading concurrent. For an eligible turn,
+  // defer only speculative discovery until the reading rules out local status.
+  const routed = routeCompany(run, asked, chose, {
     ...(body.companies === true ? { catalog } : {}),
     ask: (question) =>
       askModel(
@@ -430,6 +440,11 @@ export async function chooseCompany(
       ),
     reading: () => readingOf(turn),
   });
+  const localStatus =
+    canReadStatus && (await readingOf(turn))?.kind === "connection_status";
+  if (canReadStatus && !localStatus) prepareOnlyCompany();
+  const route = await routed;
+  if (localStatus) return await ownTurn(turn);
   // One of the agent's own commands, as the reading found it in the
   // User's typed words (`typedCommands`). For a Company chosen, the turn
   // reads it once the Company's discovery has started (`chat.ts`), so the

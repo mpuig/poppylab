@@ -541,7 +541,7 @@ export function readingQuestion(input: ReadingInput, message: string) {
       `${READING_INTRO} ${agentName()}, their personal agent, with the agent's own data: the question the agent has open (question: its kind, for a sign-in the access it asks for, and its options, each with its id, what it means and the proposal or companies it is about), the proposals those options are about, the companies (each with its id, its name and whether it is connected; the others are ones the agent can connect), the changes this conversation asked for (outcomes, each with its id, company, kind and state), the language of the user's earlier messages (language_so_far), and the user's own earlier request that waits for them to say which company it is for (waiting_request).`,
       'Answer with one JSON object and nothing else: {"language": ..., "kind": ..., "answer": ..., "besides": ..., "command": ..., "companies": ..., "address": ..., "mentions": ..., "follows_on": ..., "outcome": ..., "only_acknowledges": ..., "because": ...}.',
       'language: the language the user writes the message in, "en", "es", "ca" or "fr", or "other" for any other; null when its words don\'t show one language: short words several languages share, names, numbers and amounts, or one of the agent\'s commands as its page spells them.',
-      'kind: "note" when the message only tells the agent something to keep in mind, such as a fact or a preference, and asks nothing to be done or looked up; "about_conversation" when it asks about this conversation or what was said in it, or only greets; otherwise "request".',
+      'kind: "note" when the message only tells the agent something to keep in mind, such as a fact or a preference, and asks nothing to be done or looked up; "about_conversation" when it asks about this conversation or what was said in it, or only greets; "connection_status" only when it asks solely which companies are connected or whether the user is currently signed in here, even if it names a company. Asking to sign in, asking about account data, permissions, or asking for any Company task as well is not connection_status; otherwise "request".',
       'answer: {"option": "<id>"} when the message answers the question with one of its options, {"unclear": true} when it answers it without saying which option, otherwise null. With question kind none, nothing was asked about the proposals: choose one of their options only when the message decides that proposal in so many words; yes and no answer the agent\'s own last words.',
       "besides: another request the message makes beyond its answer or its command, copied exactly from the message; never words that restate, soften or give a reason for that same answer or command. Otherwise null.",
       'command: "forget" only when the user asks the agent to forget the earlier conversation itself, what was said before this message, or to start it again; dropping the thing just offered or asked about, a no to the open question, or forgetting one detail is not. "connect" or "remove" when the user asks the agent to connect a company to this conversation or to remove one from it, never for an item of an order, a basket or a booking; "sign_in" or "sign_out" when they ask to sign in or out at a company; "change_permission" when they ask for the permission to make changes at one; "access" when they ask to give the agent access to more of their data at one. Otherwise null.',
@@ -580,7 +580,12 @@ export type Command = {
 };
 
 /** What kind of message it is (`Reading.kind`). */
-export const MESSAGE_KINDS = ["request", "note", "about_conversation"] as const;
+export const MESSAGE_KINDS = [
+  "request",
+  "note",
+  "about_conversation",
+  "connection_status",
+] as const;
 
 /** What the User's message says, as the reading found it and the code kept it. */
 export type Reading = {
@@ -718,6 +723,17 @@ export function parseReading(
   if (language === "other" || isLanguage(language)) reading.language = language;
   const kind = MESSAGE_KINDS.find((k) => k === value.kind);
   if (kind) reading.kind = kind;
+  if (
+    kind === "connection_status" &&
+    [
+      value.answer,
+      value.besides,
+      value.command,
+      value.outcome,
+      value.only_acknowledges,
+    ].some((field) => field !== null && field !== undefined)
+  )
+    reading.kind = "request";
   if (value.follows_on === true) reading.follows_on = true;
   if (Array.isArray(value.mentions))
     reading.mentions = [

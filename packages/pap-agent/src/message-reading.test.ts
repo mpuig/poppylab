@@ -69,6 +69,29 @@ const conversation = (
   ...(language ? { language } : {}),
 });
 
+it("keeps connection status local only when the reading reports no other intent", () => {
+  const { input, ids } = readingInput(
+    conversation([]),
+    undefined,
+    catalog,
+    now,
+  );
+  const kind = "connection_status";
+  expect(
+    parseReading(JSON.stringify({ kind }), "status?", input, ids)?.kind,
+  ).toBe(kind);
+  for (const other of [
+    { command: "sign_in" },
+    { besides: "show my account data" },
+    { answer: { option: "o1" } },
+    { outcome: { about: "change_1", kind: "asks" } },
+  ])
+    expect(
+      parseReading(JSON.stringify({ kind, ...other }), "status?", input, ids)
+        ?.kind,
+    ).toBe("request");
+});
+
 describe("what the reading is sent", () => {
   it("lists what is still to act on first, then what changed in the last day, and nothing older", () => {
     const listed = outcomeCandidates(
