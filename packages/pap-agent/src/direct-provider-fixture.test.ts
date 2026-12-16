@@ -257,6 +257,79 @@ it("stops on a repeat before disclosing the second result", async () => {
   expect(rows).toMatchObject([{ status: "aborted", reads: [0, 0] }]);
 });
 
+it("does not publish or remember invented observations or append a capacity claim to arithmetic", async () => {
+  const rows: DirectProviderRow[] = [];
+  const history: string[] = [];
+  let n = 0;
+  const done = new Error("Finished synthetic example");
+  await expect(
+    runDirectProvider(
+      async (_input, init, meta) => {
+        const wire = String(init?.body);
+        if (isReading(wire))
+          return response(
+            ++n,
+            readingAnswer({ kind: "request", language: "en" }),
+          );
+        if (isRouting(wire)) return response(++n, routingAnswer("none"));
+        if (meta.arm !== "native") return response(++n, "No data.");
+        const { input } = JSON.parse(wire) as {
+          input: { type: string; role?: string; content?: string }[];
+        };
+        for (const item of input)
+          if (item.role === "assistant")
+            history.push(JSON.stringify(item.content));
+        const calls = input.filter((item) => item.type === "function_call");
+        switch (meta.turn) {
+          case 1:
+            if (!calls.length)
+              return response(++n, "", { name: "list_reads", args: {} });
+            if (calls.length === 1)
+              return response(++n, "", {
+                name: "call_read",
+                args: { ref: "r1", args: "{}" },
+              });
+            return response(++n, "Esperan 17 personas.");
+          case 2:
+            return response(++n, "Quedan 120 muestras.");
+          case 3:
+            return response(++n, "Abans hi havia 25 persones.");
+          case 4:
+            if (!calls.length)
+              return response(++n, "", {
+                name: "calculate",
+                args: { expression: "17+17" },
+              });
+            return response(
+              ++n,
+              "Serien 34, no hi cabrien perquè supera la capacitat.",
+            );
+          case 5:
+            return response(++n, "Ahora son 99.");
+          default:
+            return response(++n, "Te dije 120.");
+        }
+      },
+      model,
+      (row) => {
+        if (row.arm === "native") {
+          rows.push(row);
+          if (rows.length === 6) throw done;
+        }
+      },
+    ),
+  ).rejects.toBe(done);
+  expect(rows.map((r) => r.reads)).toEqual([[0], [], [], [], [], []]);
+  const answers = rows.map((r) => r.reply?.text);
+  expect(answers[0]).toContain("17");
+  expect(answers[3]).toContain("17+17 = 34");
+  for (const i of [1, 2, 4, 5]) expect(answers[i]).toBeTruthy();
+  expect([...history, ...answers].join(" ")).not.toMatch(
+    /120|25|99|cabrien|capacitat/,
+  );
+  expect(history.join(" ")).toContain("17");
+}, 20000);
+
 it.each([
   [
     "provider failure",

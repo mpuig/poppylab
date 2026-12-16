@@ -12,6 +12,16 @@ The tool only stages a proposal. Completion checks the original lease, task snap
 
 Ordinary chat resolves task controls once before inferring consent. A prior ended task does not suppress a valid response to the current Retry question. The ordinary path still uses `task-routing-context.ts` and legacy task reconstruction. Do not remove these by file or regex count. Replacement requires evidence for ordinary continuations, consent recovery, compatibility with existing sessions and ambiguous references. See [Native conversation](native-conversation.md) for the separate draft and side-lookup controls.
 
+## Grounding Native numeric answers
+
+On the internal, non-streaming Native workspace read and local answer paths, check the final answer **before** it becomes text, speech, transcript or model history. Selecting a service, discovering a tool, a previous assistant sentence and a summary are not observations. This does not enable Native on public chat.
+
+A successful read may attach bounded numeric evidence to its own retained assistant turn. Only numbers also displayed to the user qualify. Reuse requires that exact turn in the current attempt's authorized history and the original account bindings. Compaction does not turn prose into fresh evidence. Revoking access, forgetting or changing an account must not leave a second cache of recoverable observations.
+
+For a single integer observation, a numeric answer can select the value but cannot supply its own attribution or conclusion. The host distinguishes an earlier observation from a fresh result. If a model reports a different quantity, the host says it cannot verify it instead of silently performing another lookup. For supported arithmetic the host can show the exact expression and result, not infer a real-world constraint. For example, adding two observed quantities does not prove they fit into a vehicle.
+
+This is a narrow defense, not general fact checking. Digit matching cannot validate units, dates, attribution within complex records, quantities spelled out in words or arbitrary qualitative assertions. Rich records retain separate amount checks. A conservative refusal can reject genuine quantities in ambiguous notation. The runtime does not infer an intent or force a refresh from a word list. Protocol-specific fields, authorization and capability discovery remain separate from the answer boundary.
+
 ## Protocol events and compatibility
 
 OpenAPI, FDX, ESPI and MCP producers can attach structured facts to plain trace lines. `protocol-event.ts` associates a fact with an array slot and its text, not an arbitrary string match. Use the trace forwarding helpers rather than copying raw arrays when facts must survive. Facts describe Inspector activity, not authorization, receipts or billing. Do not forward them to conversation metrics.

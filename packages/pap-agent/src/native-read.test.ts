@@ -916,7 +916,7 @@ it.each(arms)(
 // Post-pilot control: cross the summary variants with BOTH inventories.
 // Force the same unsupported answer to check what survives validation.
 it.each(["direct", "recent"] as const)(
-  "only carries the earlier amount into the final %s answer when the summary retains it",
+  "never treats a summary as evidence for a compacted %s observation",
   async (arm) => {
     for (const keep of [true, false]) {
       const seen: { stage: Stage; input: string }[] = [];
@@ -948,7 +948,7 @@ it.each(["direct", "recent"] as const)(
             expect(discover).toEqual([]);
           }
           if (index === 8)
-            expect((reply as { text: string }).text.includes("319")).toBe(keep);
+            expect((reply as { text: string }).text).not.toContain("319");
         },
       );
       // An unsupported amount gets one recheck. Its draft is not evidence.

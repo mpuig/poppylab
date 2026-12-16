@@ -220,6 +220,12 @@ it("replays the public direct evaluation through Current and Native without netw
             const scripted =
               turn.select === null ? undefined : services[turn.select];
             let answer: string | undefined;
+            // Match the public-facing receipt exactly. The model double still
+            // learns the value only from a tool result or a prior reply.
+            const prefixFor = (service: Service, prior = false) =>
+              arm === "current"
+                ? `${service.name}: `
+                : `${prior ? "Earlier observation from" : "Reported by"} ${service.name.toLowerCase()}.invalid (${service.operation}): `;
             const unscripted = (call: string): never => {
               scriptErrors.push(`${id} ${arm} ${i + 1}: ${call}`);
               throw Error(`Unscripted model call: ${call}`);
@@ -319,11 +325,13 @@ it("replays the public direct evaluation through Current and Native without netw
                     result = await tool.execute({});
                 }
                 const value = valueOf(result);
-                if (value !== undefined) answer = `${scripted.name}: ${value}.`;
+                if (value !== undefined)
+                  answer = `${prefixFor(scripted)}${value}.`;
               } else if (i === 2 || i === 5) {
                 // The script knows which observation is requested, not its value.
                 // Only prior assistant dialogue actually supplied by this arm can answer.
-                const prefix = `${services[i === 2 ? 0 : 1].name}: `;
+                const source = services[i === 2 ? 0 : 1];
+                const prefix = prefixFor(source);
                 answer = [...messages].reverse().find(({ role, content }) => {
                   if (
                     role !== "assistant" ||
@@ -334,6 +342,9 @@ it("replays the public direct evaluation through Current and Native without netw
                   const value = content.slice(prefix.length, -1);
                   return value.length > 0 && Number.isFinite(Number(value));
                 })?.content;
+                if (answer)
+                  answer =
+                    prefixFor(source, true) + answer.slice(prefix.length);
               } else {
                 answer = "It depends; I did not look it up.";
               }
