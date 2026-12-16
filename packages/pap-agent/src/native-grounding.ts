@@ -107,7 +107,9 @@ export function grounding(run: Run, asked: string) {
       // Without dimensional analysis a measured value cannot be used as a
       // bare operand. Repeating it in the prompt does not erase its unit.
       const operands = [
-        ...sources.filter((s) => s.scalar).flatMap((s) => s.values),
+        ...sources
+          .filter((s) => s.scalar && (!selected || s.origin === selected.origin))
+          .flatMap((s) => s.values),
         ...(numericClaims(asked) ?? []),
       ];
       // Render the actual arithmetic, never a model-authored claim about what

@@ -67,6 +67,22 @@ it("does not accept a permutation of two independently valid quantities after se
   expect(answer).toMatch(/second\.invalid[^\n]*850 USD/);
 });
 
+it("cannot borrow a scalar from another Company for a selected calculation", async () => {
+  const { run, observe } = scenario();
+  observe("first", { quota: 42 }, "42");
+  observe("second", { quota: 19 }, "19");
+  const double = async (amount: number) => {
+    const check = grounding(run, "Double the last quota here");
+    await check.calculator.execute({ expression: `${amount}+${amount}` });
+    return check.render(String(amount * 2), modelTurns(run), {
+      origin: "https://second.invalid",
+      results: [],
+    });
+  };
+  expect(await double(42)).not.toMatch(/42|84/);
+  expect(await double(19)).toContain("19+19 = 38");
+});
+
 it("does not flatten units from different services into arithmetic operands", async () => {
   const { run, observe } = scenario();
   observe("first", { mass: 42, unit: "kg" }, "42 kg.");
