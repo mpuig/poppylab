@@ -46,6 +46,47 @@ async function pushed(overrides: Parameters<typeof setup>[1] = {}) {
 
 afterEach(() => vi.useRealTimers());
 
+it("round-trips bounded opaque state from independent agents through direct and pushed consent", async () => {
+  const x = await setup();
+  const direct = (state: string) =>
+    x.app.request(
+      `/oauth/authorize?${new URLSearchParams({ ...request, client_id: client, state })}`,
+    );
+  for (const length of [100, 123, 256]) {
+    const state = "a_B-".repeat(64).slice(0, length);
+    const page = await direct(state);
+    expect(page.status, `state length ${length}`).toBe(200);
+    const cookie = page.headers.getSetCookie()[0]!.split(";")[0]!;
+    const response = await x.form(
+      "/oauth/authorize",
+      { nonce: cookie.split("=")[1]!, decision: "approve", account: "elena" },
+      { cookie, origin },
+    );
+    expect(response.status).toBe(302);
+    expect(
+      new URL(response.headers.get("location")!).searchParams.get("state"),
+    ).toBe(state);
+    const par = await x.form("/oauth/par", {
+      ...request,
+      state,
+      ...(await x.credentials()),
+    });
+    expect(par.status).toBe(201);
+  }
+  for (const state of ["a".repeat(19), "b".repeat(257), "!".repeat(123)]) {
+    expect(await error(await direct(state))).toBe("invalid_request");
+    expect(
+      await error(
+        await x.form("/oauth/par", {
+          ...request,
+          state,
+          ...(await x.credentials()),
+        }),
+      ),
+    ).toBe("invalid_request");
+  }
+});
+
 it("shows a pushed request's consent page again to the browser that opened it, and gives one code", async () => {
   const x = await pushed();
   const page = await x.open();

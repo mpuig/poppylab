@@ -309,7 +309,7 @@ function worstCase(): GatewayState {
     consents: many(500, (i) => ({
       client: client(i),
       redirect: client(i),
-      state: long(100, i),
+      state: long(256, i),
       scopes,
       challenge: key(i),
       expires: now,
@@ -333,7 +333,7 @@ function worstCase(): GatewayState {
         client_id: client(i),
         redirect_uri: client(i),
         scope: scopes,
-        state: long(100, i),
+        state: long(256, i),
         code_challenge: key(i),
         code_challenge_method: "S256",
         resource: "https://company.test/mcp",
