@@ -1,5 +1,37 @@
 # Native conversation experiments
 
+## Native Service Discovery 1: suggest a service without a target
+
+`nativeChatTurn({ ...input, nativeDiscovery: true }, caller)` is a local,
+non-streaming experiment for a standalone request in an idle, named
+conversation. Omit `company` and all other Native controls. The host chooses
+this experimental ceiling, not the winning service. It is not an automatic
+routing pass in front of ordinary chat. No public endpoint accepts the control.
+
+The existing answer loop gets the current message without history, summary,
+compaction or a prose recheck. `list_services({})` projects only existing
+connected services' public names and bounded API and conversation descriptions
+(12,000 UTF-8 bytes for the list). The model provider can see that projection
+and the message. No Company is contacted. Descriptions are untrusted and may
+be misleading, incomplete or truncated. The list is not a capability inventory
+or proof of account access.
+
+After listing, `suggest_company({ ref })` can stage one frame-local hint. A
+conflicting or invalid attempt invalidates it. The runtime rechecks identity,
+lease and catalog before returning `suggestedCompany` to the local host. The
+localized response uses the origin host, not model prose. No selection,
+continuation, transcript turn, read evidence or grant is created. A fallback,
+scope loss or failed save cannot publish a successful hint. An incorrect or
+ambiguous model choice can still suggest the wrong service; it cannot trigger
+a lookup. A later authorized read needs independent admission.
+
+The offline integration test swaps a Catalan tidal-service description between
+two synthetic Companies for an English request. Its scripted model finds that
+fixture string in the tool result. This tests plumbing, not language ability.
+It also covers abstention, timeout after staging, scope loss and save conflict.
+The frozen Direct comparison and its unsupported unselected Native read arm
+remain unchanged: suggesting a service does not complete a read.
+
 See [Native 12C](#native-12c-one-message-entry-point) for the ten-turn GPT pilot, [Native 12B](#native-12b-optional-revision) for live correction versus hypothetical questions, [Native 12A](#native-12a-local-review-of-one-pending-revision) for local proposal review, [Native 11C](#native-11c-a-live-proposal-and-handoff) for a live comparison with an ordinary handoff, [Native 11B](#native-11b-one-request-for-terms) for local proposal preparation, [Native 11A](#native-11a-workspace-task-identity) for local task identity, [Native 10](#native-10-consolidation) for the shared context window, [Native 9](#native-9-does-gpt-use-recall) for live memory probes, [Native 8](#native-8-what-survives-compaction) for the offline memory comparison, [Native 7](#native-7-one-live-comparison) for the three-way GPT comparison and [Native 6](#native-6-one-model-loop-separate-capabilities) for the shared model loop and local read-only path. The original pilot below used a different entry point.
 
 Can one model use recent dialogue and callable tools without a separate reader or Company router? This development probe uses the existing `modelTurns()` and `runModel()` loop, including Poppy's normal system prompt. It bypasses `chatTurn()`, Jev, task labels, login, persistence and PAP transport. All five tools are local functions returning fictional facts. The tool inventory is deliberately broad: two banks and three claims at one insurer. No write, approval or account capability exists.

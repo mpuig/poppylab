@@ -255,6 +255,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   removed: [lantern],
   readGone: [{}],
   noCompanyNow: [{}],
+  serviceSuggestion: [{ name: "service.example" }, { name: undefined }],
   noRequestWaiting: [{}],
   isItFor: [
     { ...two, why: "none" },

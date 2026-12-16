@@ -420,6 +420,138 @@ const banksRun = (
     },
   );
 
+it.each(["first", "second", "abstain", "timeout", "loss", "conflict"])(
+  "isolates service discovery from memory, authority and model prose: %s",
+  async (mode) => {
+    const message = "Which service can check the tide?";
+    const description = "Horaris de les marees";
+    const other = "Konzertprogramme";
+    await banksRun(
+      async (_, id) => {
+        const before = (await loadRun(visitor, id))!.run;
+        const scopes = await import("./scope-loss");
+        const runs = await import("./runs");
+        const { RunNotSaved } = await import("./run-size");
+        const signal = vi.spyOn(scopes, "scopeLossSignal");
+        const save = vi.spyOn(runs, "saveRun");
+        for (const mock of Object.values(io)) mock.mockClear();
+        io.model.mockImplementationOnce(
+          async (_p, messages, tools: Record<string, ApiTool>, config) => {
+            expect(messages).toEqual([{ role: "user", content: message }]);
+            expect(config.context).not.toMatch(
+              /private-marker|aster|cedar|marees|Konzertprogramme/i,
+            );
+            expect(Object.keys(tools).sort()).toEqual([
+              "list_services",
+              "suggest_company",
+            ]);
+            const { services } = (await tools.list_services!.execute({})) as {
+              services: { ref: string; descriptions: string[] }[];
+            };
+            expect(services).toHaveLength(2);
+            if (mode !== "abstain") {
+              const match = services.find((s) =>
+                s.descriptions.includes(description),
+              )!;
+              expect(
+                await tools.suggest_company!.execute({ ref: match.ref }),
+              ).toEqual({ staged: true });
+            }
+            if (mode === "timeout") config.unanswered();
+            if (mode === "loss") {
+              const live = signal.mock.calls.at(-1)![0];
+              scopes.signalScopeLoss(live, live.connections[0]!);
+              expect(config.signal.aborted).toBe(true);
+            }
+            if (mode === "conflict")
+              save.mockRejectedValueOnce(new RunNotSaved("conflict"));
+            return "FORGED: already paid 807 EUR";
+          },
+        );
+        const reply = await nativeChatTurn(
+          {
+            conversation: id,
+            requireConversation: true,
+            nativeDiscovery: true,
+            read: async () => ({
+              message,
+              provider: "openai-compatible",
+              model: "gpt-6-luna",
+              apiKey: "unused-fixture",
+            }),
+          },
+          caller,
+        ).finally(() => {
+          signal.mockRestore();
+          save.mockRestore();
+        });
+        const failure = mode === "loss" || mode === "conflict";
+        expect(reply.status, JSON.stringify(reply.body)).toBe(
+          failure ? 409 : 200,
+        );
+        const body = reply.body as {
+          suggestedCompany?: { origin: string };
+          text: string;
+        };
+        expect(body.suggestedCompany?.origin).toBe(
+          mode === "first" ? a : mode === "second" ? c : undefined,
+        );
+        expect(JSON.stringify(body)).not.toMatch(
+          /FORGED|private-marker|marees|Konzertprogramme/,
+        );
+        expect(io.model).toHaveBeenCalledTimes(1);
+        for (const mock of [
+          io.ask,
+          io.discover,
+          io.transport,
+          io.approve,
+          io.fetch,
+        ])
+          expect(mock).not.toHaveBeenCalled();
+        const after = (await loadRun(visitor, id))!.run;
+        if (failure) {
+          expect(body).toMatchObject(
+            mode === "loss"
+              ? { code: "account_scope_reduced" }
+              : { stage: "save" },
+          );
+          expect(JSON.stringify(after)).not.toContain("suggestedCompany");
+          return;
+        }
+        expect(body).not.toHaveProperty("scopes");
+        expect(body).not.toHaveProperty("signedIn");
+        expect(after.history).toEqual(before.history);
+        expect(after.summary).toEqual(before.summary);
+        expect(after.connections).toEqual(before.connections);
+        expect(after.taskMemory?.tasks ?? []).toEqual(
+          before.taskMemory?.tasks ?? [],
+        );
+        expect(after.busy).toBeFalsy();
+      },
+      (run) => {
+        run.history = [
+          { role: "user", content: "private-marker" },
+          { role: "assistant", content: "private-marker" },
+        ];
+        run.summary = {
+          text: "private-marker",
+          through: 1,
+          at: Date.now(),
+          companies: [],
+          accounts: [],
+          held: {},
+        };
+        run.connections.forEach((connection, i) => {
+          const doc = connection.company!.document;
+          doc.organization.name = i ? "Sable" : "Meris";
+          doc.apis![0]!.description =
+            (mode === "first" ? 0 : 1) === i ? description : other;
+        });
+      },
+    );
+  },
+);
+
 it.each(["list", "direct", "recent"] as const)(
   "keeps one %s task per uninterrupted workspace regardless of wording",
   async (mode) => {

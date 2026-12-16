@@ -1483,6 +1483,24 @@ export const LINES = {
   }),
 
   // ── Which Company a request is for ─────────────────────────────────
+  serviceSuggestion: line<{ name: string | undefined }>({
+    en: ({ name }) =>
+      name
+        ? `Suggested service: ${name}. I haven’t contacted it.`
+        : "No service suggested. I haven’t contacted any company.",
+    es: ({ name }) =>
+      name
+        ? `Servicio sugerido: ${name}. No he contactado con él.`
+        : "No hay un servicio sugerido. No he contactado con ninguna empresa.",
+    ca: ({ name }) =>
+      name
+        ? `Servei suggerit: ${name}. No hi he contactat.`
+        : "No hi ha cap servei suggerit. No he contactat amb cap empresa.",
+    fr: ({ name }) =>
+      name
+        ? `Service suggéré : ${name}. Je ne l’ai pas contacté.`
+        : "Aucun service suggéré. Je n’ai contacté aucune entreprise.",
+  }),
   noRequestWaiting: line({
     en: () =>
       "There's no request waiting for a company any more. Could you type it again?",

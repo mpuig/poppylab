@@ -1184,6 +1184,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Je peux maintenant consulter Lantern Noodle Bar. Je continue « my orders ».",
     },
   ],
+  "serviceSuggestion": [
+    {
+      "ca": "Servei suggerit: service.example. No hi he contactat.",
+      "en": "Suggested service: service.example. I haven’t contacted it.",
+      "es": "Servicio sugerido: service.example. No he contactado con él.",
+      "fr": "Service suggéré : service.example. Je ne l’ai pas contacté.",
+    },
+    {
+      "ca": "No hi ha cap servei suggerit. No he contactat amb cap empresa.",
+      "en": "No service suggested. I haven’t contacted any company.",
+      "es": "No hay un servicio sugerido. No he contactado con ninguna empresa.",
+      "fr": "Aucun service suggéré. Je n’ai contacté aucune entreprise.",
+    },
+  ],
   "sessionRefused": [
     {
       "ca": "L'empresa ha rebutjat aquesta sessió de Poppy 1.0 sense compte. Potser implementa una altra versió del protocol; revisa'n el descobriment a l'Inspector.",

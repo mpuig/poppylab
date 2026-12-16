@@ -477,7 +477,7 @@ export async function withMemory<T>(
   trace: string[],
   ask: (turns: Turn[]) => Promise<T>,
   fresh: () => boolean,
-  window: MemoryWindow = "standard",
+  window: MemoryWindow | "none" = "standard",
   finish?: (() => void | Promise<void>) | undefined,
   onSuccess?: (() => Promise<void>) | undefined,
 ): Promise<T> {
@@ -496,6 +496,9 @@ export async function withMemory<T>(
     throw error;
   }
   async function respond() {
+    // An isolated turn retains the real run's cancellation and cleanup, but
+    // sends neither history nor a summary and cannot trigger compaction.
+    if (window === "none") return ask([]);
     if (wouldSummarize(run, turn.asked, window)) {
       const back = await compact(turn, trace, limits(window).keep, false);
       if (back) undo.push(back);

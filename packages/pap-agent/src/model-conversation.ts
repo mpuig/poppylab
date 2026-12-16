@@ -40,6 +40,8 @@ export async function answerConversation(
     prepare: (history: Turn[]) => Context;
     unanswered: () => string;
     window?: MemoryWindow | undefined;
+    /** No memory or model-authored answer; only the local tool proposal matters. */
+    proposalOnly?: true;
     steps?: number;
     sentence?: (sentence: string) => void;
     /** Settle capabilities and honor tool failures before flushing text. */
@@ -48,7 +50,8 @@ export async function answerConversation(
     onSuccess?: () => Promise<void>;
   },
 ): Promise<string> {
-  const { conversation: run, scope, stream } = turn;
+  const { conversation: run, scope } = turn;
+  const stream = options.proposalOnly ? undefined : turn.stream;
   const signal = scopeLossSignal(run);
   scope.stage = "provider";
   if (!signal.aborted && scope.did.before) stream?.line(scope.did.before);
@@ -120,7 +123,8 @@ export async function answerConversation(
         context: instructions,
         onText,
         unanswered: options.unanswered,
-        recheck: (text) => check.recheck(text),
+        recheck: (text) =>
+          options.proposalOnly ? undefined : check.recheck(text),
       },
     );
     signal.throwIfAborted();
@@ -131,7 +135,7 @@ export async function answerConversation(
     scope.trace,
     attempt,
     () => !signal.aborted && !ran.any && !wrote,
-    options.window,
+    options.proposalOnly ? "none" : options.window,
     async () => {
       // Provider cancellation must not race the cleanup of calls already made.
       if (signal.aborted) await Promise.allSettled(executing);
@@ -145,7 +149,7 @@ export async function answerConversation(
   );
   signal.throwIfAborted();
   checked?.end();
-  return check.final(answer, languageOf(run));
+  return options.proposalOnly ? "" : check.final(answer, languageOf(run));
 }
 
 export type ToolResult = { tool: string; output: unknown };
