@@ -327,6 +327,12 @@ describe("history-derived task routing", () => {
 
   it.each([
     {
+      request: "Actually, my insurance claim",
+      company: bank,
+      topic: "other",
+      reading: { ...followsOn, follows_on: false },
+    },
+    {
       request: "What about my recent transfers?",
       company: bank,
       topic: "other",
@@ -913,11 +919,26 @@ describe("history-derived task routing", () => {
     expect(context(run).active?.companies).toEqual([bank]);
   });
 
-  it("keeps the same task labels through an amount correction and bounds suspended hints", () => {
+  it("keeps the task labels through a structured amount correction and bounds suspended hints", () => {
     const run = conversation();
     bill(run);
-    recordTurn(run, run.connections[1]!, "Actually, $60", "Recalculated", {
-      turn: run.connections.slice(0, 2),
+    const id = rememberedTasks(run).active?.id;
+    const asked = "Actually, $60";
+    recordCompanyTurn(
+      {
+        written: asked,
+        asked,
+        typed: undefined,
+        conversation: run,
+        reading: followsOn,
+      },
+      run.connections[1]!,
+      "Recalculated",
+      { turn: run.connections.slice(0, 2) },
+    );
+    expect(run.history.at(-2)).toMatchObject({
+      taskId: id,
+      continuingTopic: "bill",
     });
     expect(context(run)).toMatchObject({
       active: { companies: [power, bank], topic: "bill" },

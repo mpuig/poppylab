@@ -190,14 +190,11 @@ export function ordinaryTaskHints(
   continuingTopic?: Topic,
 ) {
   const topic = topicOf(asked);
-  const correction = isTaskCorrection(asked);
   const continues =
     !!focused &&
     (topic === "other" || topic === focused.topic) &&
-    (continuingTopic === focused.topic ||
-      correction ||
-      implicitFollowUp(asked));
-  return { topic, correction, continues };
+    (continuingTopic === focused.topic || implicitFollowUp(asked));
+  return { topic, continues };
 }
 
 export const sameTaskGroup = (
@@ -424,7 +421,7 @@ export function scanTasks(
       else if (
         previous &&
         sameTaskGroup(previous, companies) &&
-        (isTaskCorrection(turn.content) || implicitFollowUp(turn.content))
+        implicitFollowUp(turn.content)
       )
         topic = previous.topic;
     }

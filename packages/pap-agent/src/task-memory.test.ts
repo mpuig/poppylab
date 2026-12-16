@@ -52,7 +52,9 @@ describe("persisted task memory", () => {
     recordTurn(run, at, "And today?", "OK");
     expect(run.history.at(-2)?.taskId).toBe(first.id);
     expect(first.transition).toBe("continuation");
-    recordTurn(run, at, "Actually, yesterday", "OK");
+    recordTurn(run, at, "Actually, yesterday", "OK", {
+      continuingTopic: "balance",
+    });
     expect(run.history.at(-2)?.taskId).toBe(first.id);
     expect(first.transition).toBe("correction");
     changeTask(run, "suspended");
@@ -75,6 +77,21 @@ describe("persisted task memory", () => {
     });
     expect(balance(restored).id).not.toBe(first.id);
     expect(JSON.stringify(restored.taskMemory)).not.toContain("PRIVATE");
+  });
+
+  it("starts a separate task for a correction prefix without continuity evidence", () => {
+    const run = conversation();
+    const at = run.connections[0]!;
+    recordTurn(run, at, "My balance", "OK");
+    const first = rememberedTasks(run).active!;
+
+    recordTurn(run, at, "Actually, my insurance claim", "OK");
+
+    const second = rememberedTasks(run).active!;
+    expect(second.id).not.toBe(first.id);
+    expect(run.history.at(-2)?.taskId).toBe(second.id);
+    expect(second).toMatchObject({ topic: "other", transition: "new" });
+    expect(rememberedTasks(run).suspended).toMatchObject([{ id: first.id }]);
   });
 
   it.each([false, true])(
@@ -246,8 +263,9 @@ describe("persisted task memory", () => {
     const asked = "Show my balance as of Tuesday";
     recordTurn(run, at, asked, "Sign in first");
     keepRequest(run, at, asked, { access: "read" }, true);
+    expect(at.resume?.asked).toBe(asked);
     recordTurn(run, at, "Actually, Wednesday", "Noted");
-    expect(rememberedTasks(run).active?.transition).toBe("correction");
+    expect(rememberedTasks(run).active?.transition).toBe("new");
     at.accountToken = "granted";
     expect(askToResume(run, at)).toBeUndefined();
     expect(at.resume).toBeUndefined();

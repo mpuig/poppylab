@@ -279,7 +279,6 @@ function workspaceHints(route: NativeRoute, focused: Task | undefined) {
   const prior = route.selection && workspaceTasks.get(route.selection);
   return {
     topic: "other" as const,
-    correction: false,
     continues:
       !!focused &&
       prior?.id === focused.id &&
@@ -333,9 +332,11 @@ export function recordTaskTurn(
   )
     task = focused;
   else {
-    const { topic, correction, continues } = native
+    const { topic, continues } = native
       ? workspaceHints(native, focused)
       : ordinaryTaskHints(asked, focused, continuingTopic);
+    // Corrections can invalidate a wait, but cannot establish continuity.
+    const correction = !native && isTaskCorrection(asked);
     if (active && (correction || focused === active))
       invalidateTaskWaits(run, active);
     task = (continues && focused) || makeTask({ companies, topic }, [], now);
