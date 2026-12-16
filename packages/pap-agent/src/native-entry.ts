@@ -2,7 +2,8 @@
 import { runChat } from "./chat-engine";
 import { captureNative, type NativeInput } from "./native-admission";
 import { nativeTurn } from "./native-turn";
-import { publishDisclosure } from "./native-workspace";
+import { bindDraft, publishDisclosure } from "./native-workspace";
+import { accountsIn } from "./history-provenance";
 import type { Caller } from "./web";
 
 export async function nativeChatTurn(input: NativeInput, caller: Caller) {
@@ -24,6 +25,13 @@ export async function nativeChatTurn(input: NativeInput, caller: Caller) {
               !plan.preparation.localDraft
             )
               throw Error("Unexpected local draft");
+            if (!held || !turn.scope.connection)
+              throw Error("Missing draft context");
+            bindDraft(
+              plan.preparation,
+              held,
+              accountsIn(held.run, turn.scope.connection, turn.scope.context),
+            );
             publish = () =>
               publishDisclosure(plan.target, plan.preparation, payload);
           }),

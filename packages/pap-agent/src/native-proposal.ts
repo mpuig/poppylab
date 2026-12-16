@@ -110,11 +110,10 @@ export function proposalDraft(
       try {
         await live.execute(draft);
       } finally {
-        noteOperationAccounts(
-          at,
-          scope.proposals,
-          accountsIn(run, at, scope.context),
-        );
+        noteOperationAccounts(at, scope.proposals, [
+          ...accountsIn(run, at, scope.context),
+          ...(request.sources?.keys() ?? []),
+        ]);
       }
       const [op] = freshProposals(run, scope.before!);
       if (!op && !ref && hasNeed(at)) return "permission" as const;

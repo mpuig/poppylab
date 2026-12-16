@@ -4,6 +4,7 @@ import type { ChatRequest } from "./chat-body";
 import { supportsNativeRead } from "./chat-model-policy";
 import {
   currentSelection,
+  currentDraft,
   takePreparation,
   takeAside,
   type Aside,
@@ -89,7 +90,7 @@ export function captureNative(input: NativeInput) {
         ticket !== undefined ||
         read !== undefined ||
         explicit ||
-        aside.review.company === selection.company ||
+        aside.review?.company === selection.company ||
         aside.message !== request.written ||
         !aside.current()
       )
@@ -100,6 +101,7 @@ export function captureNative(input: NativeInput) {
       if (
         !preparation ||
         !preparation.current() ||
+        !currentDraft(preparation, held) ||
         preparation.message !== request.written ||
         !selection ||
         read !== undefined ||

@@ -90,7 +90,7 @@ export type Disclosure = Readonly<{
 }>;
 export type AsideTicket = Readonly<{ selection: NativeSelection }>;
 export type Aside = {
-  review: ProposalRef;
+  review: ProposalRef | null;
   message: string;
   operation: string;
   contract: string;
@@ -111,6 +111,8 @@ const previews = new WeakMap<
 
 export type Preparation = {
   localDraft?: true;
+  priorPayload?: string;
+  sources?: ReadonlyMap<string, string>;
   authorizedPayload?: string;
   message: string;
   operation: string;
@@ -149,6 +151,27 @@ export function takePreparation(ticket: NativePreparation) {
   const entry = preparations.get(ticket);
   preparations.delete(ticket);
   return entry;
+}
+
+/** A model draft can repeat any account in its context, even after a
+ * later turn has compacted that context. Keep this evidence off the card. */
+export function bindDraft(
+  request: Preparation,
+  held: Conversation,
+  accounts: readonly string[],
+) {
+  const sources = new Map(request.sources);
+  for (const origin of accounts) {
+    const key = binding(held, origin);
+    if (!key) throw Error("Draft account unavailable");
+    sources.set(origin, key);
+  }
+  request.sources = sources;
+}
+export function currentDraft(request: Preparation, held: Conversation) {
+  for (const [origin, key] of request.sources ?? [])
+    if (binding(held, origin) !== key) return false;
+  return true;
 }
 
 /** Publish only after the chat engine confirms the local turn was saved. */
@@ -283,14 +306,38 @@ export class NativeWorkspace {
       message,
       ...(revision ? { revision } : { optionalSchema: optionalSchema! }),
       current,
+      ...(preview.request.sources ? { sources: preview.request.sources } : {}),
       authorizedPayload: card.payload,
     });
     return ticket;
   }
 
-  /** Host-selected, single argument-free Direct lookup beside a manual card. */
+  /** Explicitly retire a local preview before editing it. No outbound ticket
+   * survives an edit, including an interrupted or unsuccessful edit. */
+  redraft(card: Disclosure, message: string) {
+    const selection = this.selection;
+    const preview = selection && previews.get(selection);
+    if (
+      !preview ||
+      this.disclosure !== card ||
+      card.replaces ||
+      !preview.request.optionalSchema
+    )
+      throw Error("Draft unavailable");
+    const ticket = this.draft(
+      card.operation,
+      preview.request.optionalSchema,
+      message,
+    );
+    const next = preparations.get(ticket)!;
+    next.priorPayload = card.payload;
+    if (preview.request.sources) next.sources = preview.request.sources;
+    return ticket;
+  }
+
+  /** Host-selected, single argument-free Direct lookup. Null requires no pending decision. */
   aside(
-    ref: ProposalRef,
+    ref: ProposalRef | null,
     operation: string,
     message: string,
     inspectedContract?: string,
@@ -303,7 +350,7 @@ export class NativeWorkspace {
       : inspectedContract;
     if (
       !selection ||
-      selection.company === ref.company ||
+      selection.company === ref?.company ||
       hint?.mode !== "direct" ||
       !contract ||
       !operation ||
@@ -314,7 +361,7 @@ export class NativeWorkspace {
     const expires = Date.now() + 120000;
     lastAside.set(selection, ticket);
     asides.set(ticket, {
-      review: Object.freeze({ ...ref }),
+      review: ref ? Object.freeze({ ...ref }) : null,
       message,
       operation,
       contract,

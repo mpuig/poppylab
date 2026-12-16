@@ -457,7 +457,15 @@ The ticket lasts 120 seconds and is consumed before reading the request. Admissi
 
 An exact card review on the original workspace may resume its suspended task only when the in-memory selection still identifies the same task ID and revision. A fresh selection, evicted task or forgotten memory cannot establish that link. The other service's data can enter authorized model history; this is not provider isolation. Do not relax account provenance to recover withheld terms. A replacement remains local until the separate disclosure action.
 
-Offline checks use two synthetic banks, intercepted transport and scripted model choices. They cover one read, return to the original task, local correction and explicitly requested replacement terms, plus rejection, expiry, provider failure, changed contract and lost access. They do not measure language understanding. This pilot covers an **official pending proposal**, not arbitrary local drafts, multiple pending decisions or general cross-service routing.
+Offline checks use two synthetic banks, intercepted transport and scripted model choices. They cover one read, return to the original task, local correction and explicitly requested replacement terms, plus rejection, expiry, provider failure, changed contract and lost access. They do not measure language understanding. Multiple pending decisions and general cross-service routing remain out of scope.
+
+### Returning to an unsent local draft
+
+With no pending decision, use `other.aside(null, operation, message, inspectedContract)`. Null does not bypass a pending question. The original host can then explicitly select its still-current initial preview and submit `workspace.redraft(card, correction)` as `nativePrepare`. This retires the old preview even on failure. The model must inspect `local_draft` before staging a complete replacement. This can disclose the draft to the configured model provider, not to the selected services. The new preview needs its own separate disclosure action.
+
+A draft can contain facts from any account in the model context. Its private in-memory binding carries those account identities across edits and the subsequent model-free request for terms. A changed contributing account blocks admission. A resulting proposal preserves that provenance; later single-service review may therefore be withheld. Selecting a draft does not override that restriction.
+
+The offline electricity fixture stages €50 for María, reads a synthetic €82 bill and returns to the same task for a €30 draft. Before explicit disclosure there is no transfer POST. A separate positive control requests terms for €30 only; changing the utility account blocks that request. The host supplies both selections and the operation, and the model is scripted. This demonstrates state and transport boundaries, not automatic resolution of Spanish references.
 
 ## Local controls: forgetting and first disclosure
 

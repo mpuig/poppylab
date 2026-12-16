@@ -2189,6 +2189,155 @@ async function stageDisclosure(
   return card;
 }
 
+it.each(["edit", "uninspected", "expired", "account", "send"])(
+  "returns from an electricity bill to an unsent transfer: %s",
+  async (kind) => {
+    await transferBank(async (step, id, posts) => {
+      const { workspace } = await warmedCedar(step, id);
+      const initial = { recipient: "María", amount: 50 };
+      const message = "Prepara una transferencia de 50 € a María.";
+      clock -= 31000;
+      const prepare = workspace.draft(
+        "propose_transfer",
+        transferSchema,
+        message,
+      );
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          await tools.draft_terms!.execute(initial);
+          return "Drafted.";
+        },
+      );
+      const bank = await step(message, c, { prepare });
+      expect(io.transport).not.toHaveBeenCalled();
+      const first = workspace.disclosure!;
+      const task = bank.taskMemory!.tasks[0]!.id;
+      const service = new NativeWorkspace("direct");
+      service.select({ id, run: bank }, a);
+      const url = `${a}/poppy/openapi.json`;
+      const spec = {
+        servers: [{ url: a }],
+        paths: {
+          "/api/bill": {
+            get: {
+              operationId: "bill_due",
+              summary: "Electricity bill due",
+              "x-poppy-scopes": ["poppy:read"],
+            },
+          },
+        },
+      };
+      const contract = createHash("sha256")
+        .update(JSON.stringify([url, spec]))
+        .digest("base64url");
+      const normal = io.transport.getMockImplementation()!;
+      const calls: string[] = [];
+      io.transport.mockImplementation(async (...args: unknown[]) => {
+        const [target, init] = args as [string, RequestInit];
+        calls.push(target);
+        if (target === url) return spec;
+        if (target === `${a}/api/bill`) {
+          expect(init.method).toBe("GET");
+          expect(init.body).toBeUndefined();
+          expect(new Headers(init.headers).get("Authorization")).toBe(
+            "DPoP access-aster.example",
+          );
+          return { due: 82, currency: "EUR" };
+        }
+        return normal(...args);
+      });
+      const question = "Antes de eso, ¿cuánto tengo pendiente de electricidad?";
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          expect(await tools.lookup_selected!.execute({})).toMatchObject({
+            due: 82,
+          });
+          return "82 €.";
+        },
+      );
+      const bill = await step(question, a, {
+        aside: service.aside(null, "bill_due", question, contract),
+      });
+      io.transport.mockImplementation(normal);
+      expect(
+        calls.every(
+          (target) => new URL(target).origin === a && !new URL(target).search,
+        ),
+      ).toBe(true);
+      expect(calls.filter((target) => target === `${a}/api/bill`)).toHaveLength(
+        1,
+      );
+      expect(bill.taskMemory!.tasks[1]).toMatchObject({
+        id: task,
+        state: "suspended",
+      });
+      expect(workspace.disclosure).toBe(first);
+      const edit = "Entonces mejor que sean 30 €.";
+      if (kind === "expired") {
+        vi.setSystemTime((clock += 30000));
+        expect(() => workspace.redraft(first, edit)).toThrow();
+        return;
+      }
+      expect(() => workspace.redraft({ ...first }, edit)).toThrow();
+      clock -= 31000;
+      const correction = workspace.redraft(first, edit);
+      expect(() => workspace.disclose(first, edit)).toThrow();
+      io.model.mockImplementationOnce(
+        async (_p, messages, tools: Record<string, ApiTool>) => {
+          expect(JSON.stringify(messages)).toContain(question);
+          if (kind !== "uninspected")
+            expect(await tools.local_draft!.execute({})).toEqual({
+              untrusted_draft: initial,
+            });
+          await tools.draft_terms!.execute({ ...initial, amount: 30 });
+          return "Edited.";
+        },
+      );
+      const edited = await step(edit, c, {
+        prepare: correction,
+        status: kind === "uninspected" ? 400 : 200,
+      });
+      expect(posts).toEqual([]);
+      expect(io.transport).not.toHaveBeenCalled();
+      if (kind === "uninspected") {
+        expect(workspace.disclosure).toBeUndefined();
+        return;
+      }
+      expect(edited.taskMemory!.tasks[0]).toMatchObject({
+        id: task,
+        state: "active",
+      });
+      expect(JSON.parse(workspace.disclosure!.payload)).toEqual({
+        ...initial,
+        amount: 30,
+      });
+      expect(edited.asking).toBeUndefined();
+      if (kind === "edit") return;
+      const request = "Solicita las condiciones";
+      const disclose = workspace.disclose(workspace.disclosure!, request);
+      if (kind === "account") {
+        const held = await acquireRun(visitor, id);
+        if (!held || held === "busy") throw Error("Expected lease");
+        held.run.connections[0]!.companyAccount = "different-utility-account";
+        expect(await releaseRun(visitor, held)).toBe(true);
+      }
+      const result = await step(request, c, {
+        prepare: disclose,
+        status: kind === "account" ? 400 : 200,
+      });
+      if (kind === "account") {
+        expect(io.transport).not.toHaveBeenCalled();
+        expect(posts).toEqual([]);
+        return;
+      }
+      expect(posts).toEqual([{ ...initial, amount: 30 }]);
+      expect(result.connections[1]!.operationAccounts?.local).toEqual(
+        expect.arrayContaining([a, c]),
+      );
+    }, "dialogue");
+  },
+);
+
 it.each(["Hello again", "What if I sent EUR 15? Do not send anything."])(
   "isolates eager drafting from all Company contact: %s",
   async (message) => {
