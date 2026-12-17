@@ -77,7 +77,7 @@ const api = {
 
 let count = 0;
 let id = "";
-async function conversation() {
+async function conversation({ several = false } = {}) {
   const run: Run = {
     protocol: "1.0",
     visitor: "",
@@ -85,7 +85,10 @@ async function conversation() {
     calls: 0,
     busy: false,
     history: [],
-    connections: [connected(bank, "Harborline Bank")],
+    connections: [
+      connected(bank, "Harborline Bank"),
+      ...(several ? [connected(air, "Northwind Air")] : []),
+    ],
   };
   id = `run_chat_latency_${String(++count).padStart(4, "0")}`;
   await seedRun("l".repeat(43), id, run);
@@ -139,6 +142,34 @@ beforeEach(() => {
       discovered(new URL(url).origin, "Harborline Bank"),
     );
   model.mockReset().mockResolvedValue("The model's answer.");
+});
+
+it("skips fallback routing when a multi-Company connection status reading is ready", async () => {
+  await conversation({ several: true });
+  reading.answer = Promise.resolve(
+    readingAnswer({ language: "en", kind: "connection_status" }),
+  );
+  const fallback = vi.fn();
+  routing.asked = fallback;
+  vi.stubEnv("TYPESAFE_API_KEY", "offline-fixture");
+  const jev = vi.fn(async () => {
+    // Let the already-resolved reading finish parsing before Jev fails.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return new Response(null, { status: 503 });
+  });
+  vi.stubGlobal("fetch", jev);
+  try {
+    const answer = await say("Where am I signed in right now?");
+    expect(answer).toMatchObject({ mode: "own", text: "The model's answer." });
+    expect(answer).not.toHaveProperty("from");
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    expect(jev).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("a turn with one Company connected", () => {

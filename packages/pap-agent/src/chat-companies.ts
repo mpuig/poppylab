@@ -307,89 +307,87 @@ export async function chooseCompany(
   // example's; nothing else of the message is read. Any other message,
   // whichever Company the User chose, is answered by Iris with the
   // examples to try, and nothing is sent.
-  const keyOf = (c: { url: string }) =>
-    catalog.find((l) => originOf(l) === originOf(c))?.key;
-  const keys = run.connections.flatMap((c) => keyOf(c) ?? []);
-  const chosen = chose === undefined ? undefined : keyOf({ url: chose });
-  const examples =
-    provider === "demo"
-      ? demoExamplesFor(asked, catalogKeys(catalog)).filter((e) => {
-          if (resumed) {
-            const keys = e.with ? [e.with, e.company] : [e.company];
-            return (
-              resumed.length === keys.length &&
-              resumed.every((c, index) => keyOf(c) === keys[index])
-            );
-          }
+  if (provider === "demo") {
+    const keyOf = (c: { url: string }) =>
+      catalog.find((l) => originOf(l) === originOf(c))?.key;
+    const keys = run.connections.flatMap((c) => keyOf(c) ?? []);
+    const chosen = chose === undefined ? undefined : keyOf({ url: chose });
+    const examples = demoExamplesFor(asked, catalogKeys(catalog)).filter(
+      (e) => {
+        if (resumed) {
+          const keys = e.with ? [e.with, e.company] : [e.company];
           return (
-            chose === undefined ||
-            (chosen !== undefined &&
-              (e.company === chosen || e.with === chosen))
+            resumed.length === keys.length &&
+            resumed.every((c, index) => keyOf(c) === keys[index])
           );
-        })
-      : [];
-  if (provider === "demo" && !examples.length) return demoGuided(turn);
-  // The same words can be an example at several Companies ("my
-  // orders"): the connected one is meant, and with several connected
-  // Iris asks which; with none, the first is connected.
-  const connected = examples.filter((e) => keys.includes(e.company));
-  if (connected.length > 1) {
-    const names = connected.map(
-      (e) => catalog.find((c) => c.key === e.company)!.name,
+        }
+        return (
+          chose === undefined ||
+          (chosen !== undefined && (e.company === chosen || e.with === chosen))
+        );
+      },
     );
-    const words = say(languageOf(run), "isItFor", {
-      names,
-      why: names.length > 2 ? "each" : "both",
-    });
-    const origins = connected.map((e) =>
-      originOf(catalog.find((c) => c.key === e.company)!),
-    );
-    holdRequest(run, asked, typedBy(turn, asked));
-    run.asking = { which_company: origins };
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    return own(
-      words,
-      origins.map((company) => choice(run, { company }, catalog)),
-    );
-  }
-  const example = connected[0] ?? examples[0];
-  // An example across two Companies needs both in the conversation.
-  // Iris connects neither by itself: it says what is missing, with a
-  // button for each to connect, or to make room for it.
-  const pair = example?.with
-    ? [example.with, example.company].map((key) =>
-        catalog.find((c) => c.key === key)!,
-      )
-    : undefined;
-  if (pair?.every(Boolean)) {
-    const absent = pair.filter((c) => !connectionAt(run, c.url));
-    if (!absent.length)
-      return await severalTurn(
-        turn,
-        pair.map((c) => connectionAt(run, c.url)!),
-        connectionAt(run, pair[1]!.url)!,
+    // The same words can be an example at several Companies ("my
+    // orders"): the connected one is meant, and with several connected
+    // Iris asks which; with none, the first is connected.
+    const connected = examples.filter((e) => keys.includes(e.company));
+    if (connected.length > 1) {
+      const names = connected.map(
+        (e) => catalog.find((c) => c.key === e.company)!.name,
       );
-    const room = MAX_CONNECTIONS - run.connections.length;
-    const others = run.connections.filter(
-      (c) => !pair.some((p) => originOf(p) === originOf(c)),
-    );
-    const words = say(languageOf(run), "needsTwo", {
-      reads: pair[0]!.name,
-      pays: pair[1]!.name,
-      absent: absent.map((c) => c.name),
-      have: run.connections.length,
-      remove: absent.length > room ? absent.length - room : 0,
-    });
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    boundHistory(run);
-    return own(
-      words,
-      absent.length > room
-        ? others.map((c) => choice(run, { remove: [originOf(c)] }, catalog))
-        : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
-    );
-  }
-  if (example) {
+      const words = say(languageOf(run), "isItFor", {
+        names,
+        why: names.length > 2 ? "each" : "both",
+      });
+      const origins = connected.map((e) =>
+        originOf(catalog.find((c) => c.key === e.company)!),
+      );
+      holdRequest(run, asked, typedBy(turn, asked));
+      run.asking = { which_company: origins };
+      recordOwn(run, undefined, asked, words, false, typed !== null);
+      return own(
+        words,
+        origins.map((company) => choice(run, { company }, catalog)),
+      );
+    }
+    const example = connected[0] ?? examples[0];
+    if (!example) return demoGuided(turn);
+    // An example across two Companies needs both in the conversation.
+    // Iris connects neither by itself: it says what is missing, with a
+    // button for each to connect, or to make room for it.
+    const pair = example.with
+      ? [example.with, example.company].map((key) =>
+          catalog.find((c) => c.key === key)!,
+        )
+      : undefined;
+    if (pair?.every(Boolean)) {
+      const absent = pair.filter((c) => !connectionAt(run, c.url));
+      if (!absent.length)
+        return await severalTurn(
+          turn,
+          pair.map((c) => connectionAt(run, c.url)!),
+          connectionAt(run, pair[1]!.url)!,
+        );
+      const room = MAX_CONNECTIONS - run.connections.length;
+      const others = run.connections.filter(
+        (c) => !pair.some((p) => originOf(p) === originOf(c)),
+      );
+      const words = say(languageOf(run), "needsTwo", {
+        reads: pair[0]!.name,
+        pays: pair[1]!.name,
+        absent: absent.map((c) => c.name),
+        have: run.connections.length,
+        remove: absent.length > room ? absent.length - room : 0,
+      });
+      recordOwn(run, undefined, asked, words, false, typed !== null);
+      boundHistory(run);
+      return own(
+        words,
+        absent.length > room
+          ? others.map((c) => choice(run, { remove: [originOf(c)] }, catalog))
+          : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
+      );
+    }
     // The example's own Company: connected, or connected for it as
     // "connect with" it does, with the example asked there. Only a page
     // that shows several Companies can show another.
@@ -433,6 +431,8 @@ export async function chooseCompany(
         ROUTING_ASK,
       ),
     reading: () => readingOf(turn),
+    localStatusReady: () =>
+      canReadStatus && turn.reading?.kind === "connection_status",
   });
   const localStatus =
     canReadStatus && (await readingOf(turn))?.kind === "connection_status";

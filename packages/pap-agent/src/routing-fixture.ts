@@ -24,7 +24,6 @@ export type RoutingSent = {
   }>;
   company_says: Array<{ origin: string; name: string; signed_in: boolean }>;
   last_turn_company: string | null;
-  last_turn_companies?: string[];
   message: string;
 };
 

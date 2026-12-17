@@ -422,8 +422,10 @@ describe("history-derived task routing", () => {
       expect(ask).toHaveBeenCalledOnce();
       const { prompt } = ask.mock.calls[0]![0];
       expect(prompt).not.toContain("PRIVATE");
+      expect(JSON.parse(prompt)).not.toHaveProperty("last_turn_companies");
       expect(JSON.parse(prompt)).toMatchObject({
         message: "How much would be left?",
+        last_turn_company: bank,
         task_context: { active: { companies: [power, bank], topic: "bill" } },
       });
     },

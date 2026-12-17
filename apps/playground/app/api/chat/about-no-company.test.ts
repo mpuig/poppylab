@@ -299,23 +299,35 @@ describe("a message about no Company, with several connected", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it("answers a named Company's status locally even if ordinary routing picks it", async () => {
-    await conversation([bank, food]);
-    reading = readingAnswer({
-      kind: "connection_status",
-      mentions: ["company_1"],
-    });
-    routed = `{"companies": ["${bank}"]}`;
-    calls("You are signed out at Harborline.", ["list_connected_companies"]);
-    expect(await say("Am I still signed in to Harborline Bank?")).toMatchObject(
-      {
+  it.each([false, true])(
+    "answers a named Company's status locally and skips routing only when already read (pending proposal: %s)",
+    async (pending) => {
+      const run = await conversation([bank, food]);
+      delete run.waiting;
+      if (pending) {
+        run.connections[0]!.operations!.op_1!.expires_at = new Date(
+          Date.now() + 60_000,
+        ).toISOString();
+      }
+      reading = readingAnswer({
+        kind: "connection_status",
+        mentions: ["company_1"],
+      });
+      routed = `{"companies": ["${bank}"]}`;
+      calls("You are signed out at Harborline.", ["list_connected_companies"]);
+      expect(
+        await say("Am I still signed in to Harborline Bank?"),
+      ).toMatchObject({
         status: 200,
         answer: { mode: "own", text: "You are signed out at Harborline." },
-      },
-    );
-    expect(discover).not.toHaveBeenCalled();
-    expect(transport).not.toHaveBeenCalled();
-  });
+      });
+      expect(discover).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(readings()).toHaveLength(1);
+      expect(choose).toHaveBeenCalledTimes(pending ? 1 : 2);
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+    },
+  );
 
   it.each([
     "What's on Lantern's menu?",
