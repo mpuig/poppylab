@@ -259,7 +259,12 @@ async function stagedRead({
     specUrls,
     prepare: prepareSyntheticGrant(issuance, operator),
     dispatch,
-    measure: { field: "height", unit: "m" },
+    measures: new Map(
+      [target, alternative].map((origin) => [
+        origin,
+        { field: "height", unit: "m" },
+      ]),
+    ),
     signal: new AbortController().signal,
   };
   const fixtures = unsigned ? sources : Object.assign(sources, { signed });

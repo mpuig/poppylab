@@ -246,7 +246,9 @@ it.each([
         );
         const signed: SignedRehearsal = {
           prepare: prepareSyntheticGrant(issuance, operator),
-          measure: { field: "height", unit: "m" },
+          measures: new Map(
+            origins.map((origin) => [origin, { field: "height", unit: "m" }]),
+          ),
           dispatch,
           signal: new AbortController().signal,
         };

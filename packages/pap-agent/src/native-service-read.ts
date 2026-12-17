@@ -44,7 +44,7 @@ export type SignedRehearsal = {
     body: unknown,
     scopes: readonly string[],
   ) => Promise<unknown>;
-  measure: Readonly<{ field: string; unit: string }>;
+  measures: ReadonlyMap<string, Readonly<{ field: string; unit: string }>>;
   dispatch: OfflineDispatch;
   signal: AbortSignal;
 };
@@ -188,6 +188,8 @@ export function serviceReadFrame(
       !api.url.startsWith(origin + "/")
     )
       return;
+    const expected = signed?.measures.get(origin);
+    if (signed && !expected) return;
     const { operation, contract } = choice.aside;
     if (!current()) return;
     const source = fixtures.get(api.url);
@@ -278,10 +280,10 @@ export function serviceReadFrame(
     const fact = observation(operation, output);
     if (!fact?.measure) return;
     if (
-      signed &&
+      expected &&
       (fact.measure.kind !== "unit" ||
-        fact.measure.field !== signed.measure.field ||
-        fact.measure.unit !== signed.measure.unit)
+        fact.measure.field !== expected.field ||
+        fact.measure.unit !== expected.unit)
     )
       return;
     const results = [{ tool: operation, output }];

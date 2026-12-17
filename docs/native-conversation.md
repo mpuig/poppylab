@@ -106,6 +106,24 @@ must trust the injected dispatcher to call the hook before sending; rejecting
 an unchecked result cannot undo a send. There is no default adapter, public
 flag or live integration. The scripted selection is not a model accuracy test.
 
+**NSD3f (five local gateways):** `native-companies.test.ts` creates five
+in-memory demo gateways at separate `.example` origins. Setup uses their real
+discovery documents, full OpenAPI contracts, consent, PKCE and DPoP token
+endpoints. It constructs the local Connections and issuance records as test
+fixtures, not via the production callback. For each scripted turn it checks
+one signed private GET against the chosen gateway, after setup. Socket and
+external fetch attempts are forbidden. Run from `packages/pap-agent` with
+`pnpm exec vitest run src/native-companies.test.ts --maxWorkers=1`.
+
+The signed rehearsal now accepts a unique literal GET in a multi-path
+catalog. An origin with multiple OpenAPI descriptions requires a pinned
+spec URL; the exact ticket digest still covers the URL and whole description.
+Each alternative has its own expected measure. Test-only selectors check
+explicit USD and integer cents from known serializers, requiring one exact
+row when applicable. `UScents` is the fixture's label; no scale is inferred
+from JSON or a field name. The raw account reply is not passed to the model.
+This proves neither automatic selection nor general extraction of nested facts.
+
 **NSD3 gate:** do not replace the map with generic `connect`. Require a
 pre-inspected exact endpoint, an existing PAP session, verified token-specific
 issuer, resource, account, scopes and DPoP key, and cancellation through
