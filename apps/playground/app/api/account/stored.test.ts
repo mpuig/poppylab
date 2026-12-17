@@ -126,7 +126,7 @@ describe.each([
     ).toEqual([]);
   });
 
-  it("loads as it did: a reload is answered the same, but for the request each proposal keeps", async () => {
+  it("reloads legacy data with current sign-in eligibility but without proposal requests", async () => {
     await seed();
     // A reload then also sent the request the server resends with an
     // approval, idempotency key and all. It stays on the server now.
@@ -141,7 +141,15 @@ describe.each([
       expect(op.request).toBeDefined();
       delete op.request;
     }
-    expect(await reload(fixture.id)).toEqual(view);
+    // Eligibility comes from the live deployment, never the stored row.
+    expect(await reload(fixture.id)).toEqual({
+      ...view,
+      signInEligible: true,
+      connections: view.connections.map((c) => ({
+        ...c,
+        signInEligible: true,
+      })),
+    });
     const listed = (await (await list()).json()) as {
       conversations: Array<{ id: string; active: boolean }>;
     };

@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { harborlineUrl, lanternUrl, northwindUrl } from "./companies";
+import { discovered } from "@poppy-lab/pap-agent/testing";
+import {
+  harborlineUrl,
+  labCompanies,
+  lanternUrl,
+  northwindUrl,
+} from "./companies";
 import {
   afterTurn,
   companiesFrom,
   companyFromView,
   inFocus,
   notConnected,
+  offersSignIn,
   patchCompany,
   removalLoss,
   signedOut,
@@ -40,6 +47,78 @@ describe("the conversation's Companies as the page holds them", () => {
     ]);
     expect(companies[1]!.operations).toHaveLength(1);
     expect(companies[0]!.operations).toEqual([]);
+  });
+
+  it("offers sign-in to a sixth Company when the server marks it eligible", () => {
+    const origin = "https://sixth.example";
+    const name = "Sixth Company";
+    const companies = companiesFrom([
+      ...labCompanies.map(({ url, name }) => ({
+        origin: new URL(url).origin,
+        name,
+      })),
+      { origin, name, company: discovered(origin, name), signInEligible: true },
+    ]);
+    expect(companies).toHaveLength(6);
+    expect(offersSignIn(companies[5]!)).toBe(true);
+  });
+
+  it("does not offer sign-in to an ineligible demo Company, even with Direct Sign-In", () => {
+    const company = discovered(lantern, "Lantern Noodle Bar");
+    expect(
+      offersSignIn(
+        companyFromView(view(lantern, { company, signInEligible: false })),
+      ),
+    ).toBe(false);
+  });
+
+  it("clears prior eligibility when the current view omits or refuses it", () => {
+    const company = discovered(lantern, "Lantern Noodle Bar");
+    const before = companyFromView(
+      view(lantern, { company, signInEligible: true }),
+    );
+    expect(offersSignIn(afterTurn(before, {}))).toBe(true);
+    expect(offersSignIn(afterTurn(before, { signInEligible: false }))).toBe(
+      false,
+    );
+    for (const current of [
+      view(lantern),
+      view(lantern, { signInEligible: false }),
+    ]) {
+      const next = companyFromView(current, before);
+      expect(next.company).toBe(company);
+      expect(offersSignIn(next)).toBe(false);
+    }
+  });
+
+  it("requires Direct Sign-In discovery for the same origin even when eligible", () => {
+    const company = discovered(lantern, "Lantern Noodle Bar");
+    const before = companyFromView(
+      view(lantern, { company, signInEligible: true }),
+    );
+    const other = companyFromView(
+      view(harborline, { signInEligible: true }),
+      before,
+    );
+    expect(other.company).toBeUndefined();
+    expect(offersSignIn(other)).toBe(false);
+    expect(
+      offersSignIn(
+        companyFromView(
+          view(lantern, {
+            signInEligible: true,
+            company: {
+              ...company,
+              profile: {
+                ...company.profile,
+                signIn: { direct: false, device: true },
+              },
+            },
+          }),
+          before,
+        ),
+      ),
+    ).toBe(false);
   });
 
   it("keeps a consent tab open at one Company until a sign-in completes there, preserving its requested access", () => {

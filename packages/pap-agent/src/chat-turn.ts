@@ -8,7 +8,7 @@ import type { Asking } from "./chat-questions";
 import type { Choice, Performed, Removing } from "./company-commands";
 import { namePool } from "./connect-command";
 import { originOf } from "./connections";
-import { companiesView } from "./conversation-view";
+import { companiesView, signInHint } from "./conversation-view";
 import { directState } from "./direct-state";
 import type { FreeTurn } from "./free-model";
 import { nameable, type CatalogCompany } from "./company-catalog";
@@ -445,6 +445,7 @@ export function readOnlyTools<T extends { readOnly?: boolean | undefined }>(
  * its Direct Conversation. For a conversation with no Company, none.
  */
 export const turnState = (connection: Connection | undefined, run: Run) => ({
+  ...signInHint(run, connection),
   sessionId: connection?.sessionId,
   signedIn: !!connection?.accountToken && !connection.accountUnavailable,
   scopes: connection?.scopes,

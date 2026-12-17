@@ -19,7 +19,6 @@
     "./auto-approval": "./src/auto-approval.ts",
     "./chat": "./src/chat.ts",
     "./company-catalog": "./src/company-catalog.ts",
-    "./company-policy": "./src/company-policy.ts",
     "./connections": "./src/connections.ts",
     "./conversation-events": "./src/conversation-events.ts",
     "./conversation-metrics": "./src/conversation-metrics.ts",
