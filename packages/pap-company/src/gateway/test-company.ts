@@ -42,13 +42,22 @@ const company: CompanyDefinition = {
   mount: (_app, ctx) => ctx.converse(() => ({ replies: [{ text: "ok" }] })),
 };
 
-/** `overrides` replace fields of the test Company's definition. */
+/**
+ * `overrides` replace fields of the test Company's definition. `endpoints`
+ * selects the Company origin and Personal Agent's client ID and redirect URI.
+ */
 export async function setup<
   State extends InitializableState<State> = CompanyState,
 >(
   deploy: Partial<Deployment<State>> = {},
   overrides: Partial<CompanyDefinition<State>> = {},
+  endpoints: { origin: string; client: string; redirect: string } = {
+    origin,
+    client,
+    redirect,
+  },
 ) {
+  const { origin, client, redirect } = endpoints;
   const keys = await createIdentity();
   const dpop = await createIdentity();
   const store = memoryStore<State>();
@@ -73,7 +82,7 @@ export async function setup<
           ? {
               client_id: client,
               client_name: "Agent",
-              jwks_uri: "https://agent.test/jwks.json",
+              jwks_uri: new URL("/jwks.json", client).href,
               redirect_uris: [redirect],
             }
           : { keys: [keys.publicKey] };
