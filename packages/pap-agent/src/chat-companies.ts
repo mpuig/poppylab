@@ -38,7 +38,7 @@ import {
 } from "./connections";
 import type { Nameable } from "./company-names";
 import { asksNothing } from "./message-reading";
-import { demoGuided } from "./chat-demo";
+import { demoGuided, demoKey } from "./chat-demo";
 import { demoExamplesFor } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
 import { modelProvider } from "./free-model";
@@ -308,17 +308,16 @@ export async function chooseCompany(
   // whichever Company the User chose, is answered by Iris with the
   // examples to try, and nothing is sent.
   if (provider === "demo") {
-    const keyOf = (c: { url: string }) =>
-      catalog.find((l) => originOf(l) === originOf(c))?.key;
-    const keys = run.connections.flatMap((c) => keyOf(c) ?? []);
-    const chosen = chose === undefined ? undefined : keyOf({ url: chose });
+    const keys = run.connections.flatMap((c) => demoKey(turn, c) ?? []);
+    const chosen =
+      chose === undefined ? undefined : demoKey(turn, { url: chose });
     const examples = demoExamplesFor(asked, catalogKeys(catalog)).filter(
       (e) => {
         if (resumed) {
           const keys = e.with ? [e.with, e.company] : [e.company];
           return (
             resumed.length === keys.length &&
-            resumed.every((c, index) => keyOf(c) === keys[index])
+            resumed.every((c, index) => demoKey(turn, c) === keys[index])
           );
         }
         return (
@@ -332,16 +331,15 @@ export async function chooseCompany(
     // Iris asks which; with none, the first is connected.
     const connected = examples.filter((e) => keys.includes(e.company));
     if (connected.length > 1) {
-      const names = connected.map(
-        (e) => catalog.find((c) => c.key === e.company)!.name,
+      const matches = connected.map((e) =>
+        catalog.find((c) => c.key === e.company)!,
       );
+      const names = matches.map((c) => c.name);
       const words = say(languageOf(run), "isItFor", {
         names,
         why: names.length > 2 ? "each" : "both",
       });
-      const origins = connected.map((e) =>
-        originOf(catalog.find((c) => c.key === e.company)!),
-      );
+      const origins = matches.map(originOf);
       holdRequest(run, asked, typedBy(turn, asked));
       run.asking = { which_company: origins };
       recordOwn(run, undefined, asked, words, false, typed !== null);

@@ -520,20 +520,6 @@ function chosenOf(
   return several.length > MAX_TURN_COMPANIES ? { tooMany: several } : several;
 }
 
-/**
- * The Companies the active task used together, when it used several
- * and each is still connected: the follow-up to a task across a bill and
- * a bank account goes on with both.
- */
-export function lastTask(
-  run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,
-): Connection[] {
-  const origins = rememberedTasks(run).active?.companies ?? [];
-  return origins.length > 1
-    ? origins.map((origin) => connectionAt(run, origin)!)
-    : [];
-}
-
 /** Local task controls and bare continuations of a dropped task take precedence over model interpretation. */
 export function localTaskRoute(
   run: Pick<Run, "connections" | "transcript" | "history" | "taskMemory">,

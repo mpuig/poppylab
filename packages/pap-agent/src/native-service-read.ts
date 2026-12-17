@@ -4,7 +4,7 @@ import { turnAddressed, type HeldTurn } from "./chat-turn";
 import { routingNames } from "./company-names";
 import { connectionAt, originOf } from "./connections";
 import { currentServiceReadChoice, type NativePlan } from "./native-admission";
-import { nativeReadDiscovery } from "./native-discovery";
+import { discoveryToolSchema, nativeReadDiscovery } from "./native-discovery";
 import {
   nativeDefaultResource,
   signedReadApi,
@@ -158,12 +158,7 @@ export function serviceReadFrame(
   const read: ApiTool = {
     description:
       "Stage one authorized read using a listed ref. No arguments other than ref. Execution is deferred until after the model returns.",
-    schema: {
-      type: "object",
-      properties: { ref: { type: "string" } },
-      required: ["ref"],
-      additionalProperties: false,
-    },
+    schema: discoveryToolSchema({ ref: { type: "string" } }),
     execute: async (input) => {
       if (phase !== "open") return { staged: false };
       // A second attempt before sealing invalidates the first claim. Once

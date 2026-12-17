@@ -428,6 +428,7 @@ type View = {
 /** The reload's answer (`readAccount`) as a channel shows it. */
 export function stateOf(id: string, view: View, run?: Run): ConversationState {
   const language = languageOf(run);
+  const summary = run && summaryView(run);
   return {
     id,
     active: !view.readOnly,
@@ -447,7 +448,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
         ),
       ),
     ],
-    ...(run && summaryView(run) ? { summary: summaryView(run)! } : {}),
+    ...(summary ? { summary } : {}),
   };
 }
 

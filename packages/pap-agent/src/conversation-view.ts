@@ -143,15 +143,18 @@ export function companiesView(run: Run): {
  * What the conversation shows, each entry and line with the Company it
  * came from: the transcript, and the Inspector's "Session & API calls".
  */
-export const wordsView = (run: Run) => ({
-  history: shownTranscript(run),
-  log: shownLog(run),
-  // The language the conversation goes on in, for the page's own lines.
-  language: languageOf(run),
-  // What the model remembers of the earlier part, for the Inspector:
-  // none when there is no summary it can be sent.
-  ...(summaryView(run) ? { summary: summaryView(run)! } : {}),
-});
+export const wordsView = (run: Run) => {
+  const summary = summaryView(run);
+  return {
+    history: shownTranscript(run),
+    log: shownLog(run),
+    // The language the conversation goes on in, for the page's own lines.
+    language: languageOf(run),
+    // What the model remembers of the earlier part, for the Inspector:
+    // none when there is no summary it can be sent.
+    ...(summary ? { summary } : {}),
+  };
+};
 
 /**
  * What an answer carries besides its own when a reset of one Company's
