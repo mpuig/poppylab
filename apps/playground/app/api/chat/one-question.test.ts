@@ -110,7 +110,17 @@ beforeEach(async () => {
         operation_id: "op_placeholder",
         revision: "r1",
         summary: "A placeholder change",
-        terms: { total_cents: 450, currency: "USD" },
+        terms: {
+          kind: "basket",
+          product_id: "placeholder",
+          product_name: "Placeholder product",
+          from_quantity: 0,
+          quantity: 1,
+          unit: "bag",
+          unit_price_cents: 450,
+          currency: "USD",
+          basket_version: 1,
+        },
         expires_at: new Date(Date.now() + 600000).toISOString(),
       });
     return { ok: true };

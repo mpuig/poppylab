@@ -1,5 +1,221 @@
 # Native conversation experiments
 
+## Native operations: disclosure before terms
+
+The default `NativeWorkspace` permits local `draft` and `draftRevision` tickets.
+Only `disclose` on the original, current preview enables a request for official
+terms. This is not approval. The stored proposal goes through the existing
+account decision and recovery path, not a Native model tool. The historical
+`prepare`, `offer` and `revise` examples below require an explicit internal
+`"legacy-experiment"` workspace constructor argument. No channel exposes it.
+This restriction does not change the ordinary public chat preparation path.
+
+## Native Service Discovery 2: one authorized synthetic read
+
+This is an internal offline pilot. The host calls
+`nativeChatTurn({ ...input, nativeServiceRead: tickets }, caller, fixtures)`
+with two to six separate Direct workspace tickets from
+`workspace.aside(null, operation, message, inspectedContract)`. Each ticket
+allows exactly one argument-free operation for this message, not arbitrary
+access to that account. The host explicitly permits **any one** of these
+alternatives; it supplies no winning index or target. A valid batch is spent
+before reading the body. The experiment cannot run without the fixture map.
+
+For an offline choice between a self-contained answer and an authorized read,
+the host can pass `nativeServiceRead: { mode: "local", tickets }` instead.
+The same one-shot batch and fixture requirement apply. The model may answer
+or calculate directly, but cannot see history, a summary or task options.
+Calling either service tool suppresses model prose. Combining calculation
+with discovery or a read in either order prevents dispatch. A local response
+is recorded without attributing it to an account; neither branch returns
+account state or the Inspector summary. This tests tool choice, not user intent:
+only issue a batch when every alternative is independently acceptable.
+
+The original isolated model loop sees the request and two metadata tools, not previous
+messages, credentials, a summary, or raw account data. `list_services({})`
+projects the authorized set in connection order. `read_service({ref})` only
+stages a candidate. Two attempts before cleanup invalidate the stage. Calls
+after cleanup cannot modify it. A provider fallback abandons it. A recognized
+conflicting name vetoes resolution, but a model can still misunderstand intent
+or choose the wrong authorized service. A short description is not authority.
+
+Only after model success can the runtime consume the sealed stage once. It
+looks up a public spec and at most one account-bound JSON response in a local
+map under reserved HTTPS `.example` origins. These are **not network calls**.
+The pinned contract digest and protocol path exclusions are shared with
+ordinary OpenAPI. The executor requires a bodyless, queryless, same-origin GET
+with granted scopes and no input properties. It rechecks the entire ticket
+set around fixture access. A single supported flat measure is rendered from
+fresh evidence, tagged with its account and retained without activating a
+task. Model prose is discarded. Forgetting removes recall but preserves the
+visible transcript; scope reduction removes affected private turns. Save
+conflict and scope loss override a pending answer.
+
+The regression swaps a tidal service between two accounts and reverses ticket
+order. Its scripted model demonstrates isolation and binding, not semantic
+accuracy. This pilot does not change the frozen Direct evaluation.
+
+**NSD3a (offline only):** `native-signed-read.test.ts` signs a single GET
+with synthetic credentials and checks the PAP session, operator and DPoP
+signatures at a mocked transport boundary. It supplies no nonce retry handler.
+`protocolRequest` now honors the caller's abort signal through DNS, dispatch
+and response consumption. Aborting stops waiting; it cannot recall a sent
+request or stop an OS lookup already in progress. This test does not connect
+Native turns to the transport or establish real grant provenance.
+
+**NSD3b (offline only):** `native-read-grant-fixture.ts` requires separate
+synthetic issuance evidence for a default-origin, DPoP-bound OpenAPI GET.
+It checks the exact endpoint, scopes, token, client, account, consent version,
+PAP session and keys. The trusted fake dispatcher must invoke a one-use
+`beforeSend` after asynchronous preparation; changed authority vetoes sending
+or returning the result. This limits the request, not the OAuth token's scopes.
+The fixture is not an issuer, and discovery cannot substitute for issuance.
+`native-read-fence.test.ts` separately demonstrates storage vetoes on reset,
+lease expiry and replacement. It does not dispatch a GET: a successful local
+check is not a durable authorization point.
+
+**NSD3c (exchange continuity only):** Direct Sign-In can now record a private
+`defaultGrantStamp` on the existing Connection after validated HTTPS DPoP
+exchange and final account determination. The digest covers the local issuer,
+client, origin, connection incarnation, PAP user, account and consent version,
+scopes, expiry, token pair and key. It adds no stored credential copies. An
+ordinary default refresh can carry continuity through token rotation only if
+the predecessor still matches. Scope loss, sign-out and a service-specific
+refresh-token rotation invalidate continuity. A late service response cannot
+replace a newer refresh token. This does not recover a concurrent rotation at
+the issuer or serialize exchanges between processes.
+
+Legacy rows and first sign-ins without a bound PAP user stay unstamped;
+ordinary login still works and refresh cannot backfill the missing binding.
+The digest is not a signed attestation, OAuth subject or audience check, proof
+of a particular API base, or current dispatch authority. It does not replace
+the synthetic issuance fixture or enable a network path for Native discovery.
+
+**NSD3d (local checks, no live dispatch):** on a cold Direct Sign-In,
+reuse only the verified PAP user of the already connected candidate, not
+its Session, keys, tasks or tokens. Require unchanged visitor, epoch,
+incarnation and Company identity. The callback starts its own Session.
+`nativeDefaultResource` checks an already inspected GET against a stamped
+connection, a single OpenAPI description, the exact HTTPS origin as API
+base and a fresh positive resource cache entry. Missing or negative metadata,
+service-specific resources and overlapping endpoints are ineligible. This is
+a narrower pilot than the default-token behavior permitted by PAP §4.5.
+
+The host can checkpoint one closed discovery claim. The guarded write checks
+run and demo versions, lease identity and deadline, and rewrites only the
+stored row, never the pending turn. The frame accepts only its own version
+increment. Moved or unbound runs are ineligible. The fence assumes one-way
+transfers and no delete/recreate of the same keys with repeated versions.
+It orders a storage decision, not a network send. A caller must separately
+check the exact contract, resource and grant before and after the checkpoint,
+through dispatch and before disclosure.
+
+**NSD3e (signed offline rehearsal):** `native-signed-turn.test.ts` swaps
+public descriptions across five synthetic Companies. A scripted model stages
+one claim, then the host checks a single literal OpenAPI GET, a pinned field
+and unit, separate synthetic issuance, local grant continuity and the storage
+checkpoint. The test supplies `protocolRequest` with mocked DNS and sender,
+blocks sockets and checks one signed GET and the retained observation. The
+signed path never falls back to the response map. The selecting model sees
+no response; later authorized turns can recall the rendered observation.
+
+A reset published in this process aborts pending signed rehearsals, including
+between the checkpoint and the final synchronous send hook. Cross-process
+revocation after that checkpoint cannot be detected synchronously. The host
+must trust the injected dispatcher to call the hook before sending; rejecting
+an unchecked result cannot undo a send. There is no default adapter, public
+flag or live integration. The scripted selection is not a model accuracy test.
+
+**NSD3f (five local gateways):** `native-companies.test.ts` creates five
+in-memory demo gateways at separate `.example` origins. Setup uses their real
+discovery documents, full OpenAPI contracts, consent, PKCE and DPoP token
+endpoints. It constructs the local Connections and issuance records as test
+fixtures, not via the production callback. For each scripted turn it checks
+one signed private GET against the chosen gateway, after setup. Socket and
+external fetch attempts are forbidden. Run from `packages/pap-agent` with
+`pnpm exec vitest run src/native-companies.test.ts --maxWorkers=1`.
+
+The signed rehearsal now accepts a unique literal GET in a multi-path
+catalog. An origin with multiple OpenAPI descriptions requires a pinned
+spec URL; the exact ticket digest still covers the URL and whole description.
+**E3.1 (structured observations):** The test transport returns raw JSON. Each
+alternative supplies a trusted, host-only measure descriptor. `projectMeasure`
+checks the bounded document (16,000 UTF-8 bytes, 256 nodes, depth 8), walks
+literal fields and unique string-key matches, checks an explicit label at the
+root or final record and copies one safe integer unchanged. A missing row,
+duplicate match, wrong label or invalid field yields no observation. Nested
+textual terms on an unrelated item are not an operation envelope and cannot
+be selected. The five descriptors specify `USD` and an output unit of
+`UScents` from known serializers. Neither the unit nor a conversion is inferred.
+
+The private ledger binds the rendered quantity and a keyed source reference
+(connection, consent version, operation, inspected contract and exact selector)
+to the surviving turn. The selector, raw document and row ID are not copied to
+the ledger, and the reference is not a model argument or a permission. Recall
+cannot choose by number between different retained sources for the same
+field. This is historical attribution, not a claim that one surviving source
+answers a new question about a particular record. It does not establish
+semantic selection, automatic schema interpretation or current remote state.
+The projection path is limited to signed offline rehearsals.
+
+**NSD3 gate:** do not replace the map with generic `connect`. Require a
+pre-inspected exact endpoint, an existing PAP session, verified token-specific
+issuer, resource, account, scopes and DPoP key, and cancellation through
+signing as well as transport. No implicit
+session setup, refresh, exchange, redirect, retry, anonymous fallback or
+other-service contact. A local lease check and guarded save alone cannot order
+remote dispatch against cross-process revocation. Live reads stay disabled.
+
+## Ordinary local turns: reasoning or a service suggestion
+
+An internal `nativeChatTurn` without Native controls or a target can now offer
+`list_services` and `suggest_company` in the same answer loop as calculation
+and optional task navigation. This requires the same idle conversation, strict
+body shape and live lease as standalone discovery. No preliminary routing call
+is needed. This does not enable a public channel or service transport.
+
+Unlike isolated discovery below, the provider can see the public projection
+alongside normal filtered history, summary and eligible task excerpts. Use
+isolated discovery when the provider must not receive that context. The model
+may choose badly; the runtime enforces tool exclusivity, not user intent.
+Any discovery attempt, even just listing, suppresses prose, recheck and the
+Inspector summary. Only a revalidated hint can name an origin. Calculation or
+navigation in the same turn vetoes the hint and any task transition. No
+Company is contacted and no selection or dialogue entry is created. Ordinary
+memory compaction can still occur before the model requests the list.
+
+## Native Service Discovery 1: suggest a service without a target
+
+`nativeChatTurn({ ...input, nativeDiscovery: true }, caller)` is a local,
+non-streaming experiment for a standalone request in an idle, named
+conversation. Omit `company` and all other Native controls. The host chooses
+this experimental ceiling, not the winning service. It is not an automatic
+routing pass in front of ordinary chat. No public endpoint accepts the control.
+
+The existing answer loop gets the current message without history, summary,
+compaction or a prose recheck. `list_services({})` projects only existing
+connected services' public names and bounded API and conversation descriptions
+(12,000 UTF-8 bytes for the list). The model provider can see that projection
+and the message. No Company is contacted. Descriptions are untrusted and may
+be misleading, incomplete or truncated. The list is not a capability inventory
+or proof of account access.
+
+After listing, `suggest_company({ ref })` can stage one frame-local hint. A
+conflicting or invalid attempt invalidates it. The runtime rechecks identity,
+lease and catalog before returning `suggestedCompany` to the local host. The
+localized response uses the origin host, not model prose. No selection,
+continuation, transcript turn, read evidence or grant is created. A fallback,
+scope loss or failed save cannot publish a successful hint. An incorrect or
+ambiguous model choice can still suggest the wrong service; it cannot trigger
+a lookup. A later authorized read needs independent admission.
+
+The offline integration test swaps a Catalan tidal-service description between
+two synthetic Companies for an English request. Its scripted model finds that
+fixture string in the tool result. This tests plumbing, not language ability.
+It also covers abstention, timeout after staging, scope loss and save conflict.
+The frozen Direct comparison and its unsupported unselected Native read arm
+remain unchanged: suggesting a service does not complete a read.
+
 See [Native 12C](#native-12c-one-message-entry-point) for the ten-turn GPT pilot, [Native 12B](#native-12b-optional-revision) for live correction versus hypothetical questions, [Native 12A](#native-12a-local-review-of-one-pending-revision) for local proposal review, [Native 11C](#native-11c-a-live-proposal-and-handoff) for a live comparison with an ordinary handoff, [Native 11B](#native-11b-one-request-for-terms) for local proposal preparation, [Native 11A](#native-11a-workspace-task-identity) for local task identity, [Native 10](#native-10-consolidation) for the shared context window, [Native 9](#native-9-does-gpt-use-recall) for live memory probes, [Native 8](#native-8-what-survives-compaction) for the offline memory comparison, [Native 7](#native-7-one-live-comparison) for the three-way GPT comparison and [Native 6](#native-6-one-model-loop-separate-capabilities) for the shared model loop and local read-only path. The original pilot below used a different entry point.
 
 Can one model use recent dialogue and callable tools without a separate reader or Company router? This development probe uses the existing `modelTurns()` and `runModel()` loop, including Poppy's normal system prompt. It bypasses `chatTurn()`, Jev, task labels, login, persistence and PAP transport. All five tools are local functions returning fictional facts. The tool inventory is deliberately broad: two banks and three claims at one insurer. No write, approval or account capability exists.
@@ -70,6 +286,14 @@ Through the first three turns, Current used eight requests (11,800 input, 291 ou
 The fourth reply was “Necessito que seleccionis l’empresa per poder tornar a consultar el saldo de Cedar.” The name survived in the dialogue; the capability did not. A useful next comparison is a visible user-selected Company scope versus one-turn selection. Silently reusing the last bank is not equivalent. The eager offline control shows why: even scoped to one bank, a model can still read that bank when asked not to.
 
 Run `pnpm --filter @poppy-lab/pap-agent exec vitest run src/native-read.test.ts` for the offline core controls. They check the exposed tools, synthetic authenticated GETs, account provenance, missing permissions and rejection paths with model doubles. The matched provider run was manual, not part of the tests or `bench:native`.
+
+## Local Direct target recovery
+
+The newer internal `localSelection(caller, id, command)` control is separate from the original in-memory experiment below. An authenticated local host can remember an exact selection with `{ remember: workspace.selection }`, explicitly reopen the expected origin with `{ restore: origin }`, or deselect with `{ clear: true }`. Use the **returned** cold Direct workspace after a successful remember or restore. `workspace.clear()` alone only retires that local handle. Never infer a restore command from chat, history or a service suggestion.
+
+Under the run lease, the host stores an origin and a fingerprint of conversation, visitor, epoch, memory generation, selection generation, origin, connection incarnation, account, consent version and scopes. The digest is an equality check inside trusted storage, not a credential. Each successful command rotates the selection generation and requires readback. Observing a broken binding retires the preference. A busy, unavailable or unconfirmed result yields no handle. Older handles fail on subsequent admission; this does not recall bytes already sent.
+
+No tools, proposals, preview text, tickets or grants are reconstructed. The next turn still needs normal Native admission and live discovery. There is no automatic OAuth or Retry continuation. Offline tests reconstruct a workspace from a reloaded run in the memory backend, not a deployed multi-worker session. Reconnects and consent changes still require writers to advance their identity fields.
 
 ## Native 2: selected workspace
 
@@ -154,7 +378,7 @@ On this script, caching definitions only after the first read at each bank could
 
 **Cold selection.** The model still has to list and call. After successful discovery the workspace can keep the names, descriptions and input schemas of OpenAPI reads plus a local SHA-256 digest of the spec URL and parsed document. Only a complete list of eligible reads fits this experiment. A truncated list, an unknown adapter among the reads or an empty inventory stays cold. The hint contains no executable code, credential or previous result. Switching, clearing and invalidating the selection discard it. Nothing is added to persistent storage.
 
-**Warm selection.** The model gets typed `lookup_1`, `lookup_2`, etc. instead of `list_reads` and `call_read`. It can still answer without contacting the Company. On invocation, Poppy loads current tools once per turn and checks the selection and addressing veto again. It matches the OpenAPI contract, name, read-only flag, description and schema, then calls the **new** executor with its normal input and account checks. A changed contract blocks the read and clears the hints. Even unrelated edits or reordered document keys can cause this conservative refusal. There is no fallback to another endpoint or stale result. A discovery error preserves the ordinary pending retry question; Native cannot consume it.
+**Warm selection.** The model gets typed `lookup_1`, `lookup_2`, etc. instead of `list_reads` and `call_read`. It can still answer without contacting the Company. On invocation, Poppy loads current tools once per turn and checks the selection and addressing veto again. It matches the OpenAPI contract, name, read-only flag, description and schema, then calls the **new** executor with its normal input and account checks. A changed contract blocks the read and clears the hints. Even unrelated edits or reordered document keys can cause this conservative refusal. There is no fallback to another endpoint or stale result. In the original pilot a discovery failure left an ordinary retry question. PCC-0 removes that implicit handoff: a failed Native read requires a fresh turn. A sign-in or permission prompt may still be displayed, but neither OAuth nor ordinary Retry restores the Native request. Re-select after a grant change and explicitly submit a fresh request. This is a restriction, not seamless recovery.
 
 ### Offline comparison
 
@@ -206,7 +430,7 @@ With 23 reads in `banks`, Recent matched Direct's 13 requests with 13.1% fewer b
 
 ## Native 6: one model loop, separate capabilities
 
-`chatTurn()` still owns admission, the lease, failure recovery, transcript finalization and the guarded save. A supported local Native request now branches to [nativeTurn](../packages/pap-agent/src/native-turn.ts) before ordinary question handling. It takes an explicit target or no target, builds read-only capabilities, requests an answer and records its provenance. Native 5 already skipped the semantic reader and router. Native 6 also avoids entering the ordinary command, outcome, decline, offer and proposal workflows. No provider request disappeared as a result of moving those boundaries.
+The shared [chat engine](../packages/pap-agent/src/chat-engine.ts) owns admission, the lease, failure recovery, transcript finalization and the guarded save. In the current tree only the internal [nativeChatTurn](../packages/pap-agent/src/native-entry.ts) injects the restricted strategy. The public `chatTurn()` rejects legacy top-level experimental flags rather than downgrading them to ordinary chat. Historical references below describe the original pilot. A supported local Native request now branches to [nativeTurn](../packages/pap-agent/src/native-turn.ts) before ordinary question handling. It takes an explicit target or no target, builds read-only capabilities, requests an answer and records its provenance. Native 5 already skipped the semantic reader and router. Native 6 also avoids entering the ordinary command, outcome, decline, offer and proposal workflows. No provider request disappeared as a result of moving those boundaries.
 
 [answerConversation](../packages/pap-agent/src/model-conversation.ts) is the single response loop for Native and ordinary own, one-Company and several-Company chat. Its inputs include a context-dependent tool factory, a fallback for an unanswered request and the applicable streaming and settlement hooks. It does not choose a Company, interpret commands, dispatch approvals or save a run. The ordinary paths still choose their own tools, step budgets and post-answer questions. Native still records task history for compatibility; it does not use task labels to choose a Company. `offeredTools()` is a projection for later ordinary turns, not a routing decision or a permission.
 
@@ -393,7 +617,7 @@ A local caller can combine Direct's typed reads and the wider context. Keep the 
 ```ts
 const workspace = new NativeWorkspace("direct");
 const selection = workspace.select({ id, run }, origin);
-await chatTurn(
+await nativeChatTurn(
   { ...input, nativeRead: selection, nativeWindow: "extended" },
   caller,
 );
@@ -441,6 +665,35 @@ The shared recorder still enforces membership, account provenance, expiry, super
 
 `native-read.test.ts` exercises List, Direct and Recent across English, Japanese, Catalan and Arabic requests with scripted reads and a reload between turns. `task-state.test.ts` covers alternate revisions, explicit resume, cancel, expiry, account reset and login waits recorded on either side of the answer. The Native 6 and 8 comparison digests remain unchanged; those digests do not measure task identity, which is asserted separately. No live inference was used.
 
+## PCC-5: one side lookup beside a pending decision
+
+An internal local host can now retain one exact manual question while looking up a different service. Keep the original workspace. On a second Direct workspace the host explicitly selects the other account and calls `other.aside(ref, operation, message, inspectedContract)`. Submit that ticket as `nativeAside` alone. The digest pins the inspected OpenAPI URL and document; a warm workspace uses its own matching definition instead. No automatic service selection, public HTTP flag or language classifier is involved.
+
+The ticket lasts 120 seconds and is consumed before reading the request. Admission rechecks both the selected account and the original reviewable revision. The only tools are arithmetic and a single optional `lookup_selected`. Model arguments are rejected, not forwarded. Live discovery must still resolve the pinned read-only OpenAPI operation. An abstention causes no discovery. Missing access must not queue a replay or replace the decision with an OAuth question. The host should keep the existing card visible without asking again.
+
+An exact card review on the original workspace may resume its suspended task only when the in-memory selection still identifies the same task ID and revision. A fresh selection, evicted task or forgotten memory cannot establish that link. The other service's data can enter authorized model history; this is not provider isolation. Do not relax account provenance to recover withheld terms. A replacement remains local until the separate disclosure action.
+
+Offline checks use two synthetic banks, intercepted transport and scripted model choices. They cover one read, return to the original task, local correction and explicitly requested replacement terms, plus rejection, expiry, provider failure, changed contract and lost access. They do not measure language understanding. Multiple pending decisions and general cross-service routing remain out of scope.
+
+### Returning to an unsent local draft
+
+With no pending decision, use `other.aside(null, operation, message, inspectedContract)`. Null does not bypass a pending question. The original host can then explicitly select its still-current initial preview and submit `workspace.redraft(card, correction)` as `nativePrepare`. This retires the old preview even on failure. The model must inspect `local_draft` before staging a complete replacement. This can disclose the draft to the configured model provider, not to the selected services. The new preview needs its own separate disclosure action.
+
+A draft can contain facts from any account in the model context. Its private in-memory binding carries those account identities across edits and the subsequent model-free request for terms. A changed contributing account blocks admission. A resulting proposal preserves that provenance; later single-service review may therefore be withheld. Selecting a draft does not override that restriction.
+
+The offline electricity fixture stages €50 for María, reads a synthetic €82 bill and returns to the same task for a €30 draft. Before explicit disclosure there is no transfer POST. A separate positive control requests terms for €30 only; changing the utility account blocks that request. The host supplies both selections and the operation, and the model is scripted. This demonstrates state and transport boundaries, not automatic resolution of Spanish references.
+
+## Local controls: forgetting and first disclosure
+
+`forgetConversationMemory(caller, id)` lets an authenticated local host clear model and task context under the conversation lease without invoking a reader, provider or Company. Success requires a saved generation read back from storage. Busy, unavailable and unconfirmed are not success. The visible transcript, proposals and instructions remain. Both this control and ordinary forgetting rotate the generation checked at Native admission. A host must also clear its workspace and dismiss previews; changing storage does not erase copies already held by a caller.
+
+For an initial proposal, prefer two distinct local actions over the historical combined experiments below. These controls are internal, not HTTP fields, Voice commands or public SDK methods:
+
+1. On an already inspected Direct selection, pass `workspace.draft(operation, schema, message)` as `nativePrepare` to `nativeChatTurn`. Only `draft_terms` is available. The model provider can receive authorized context; the service receives no discovery, lookup or proposal request. Ignore model prose as evidence. Inspect `workspace.disclosure` after success; abstention creates no card.
+2. Display the complete origin, operation and JSON payload as untrusted data. Only an explicit host action on that same object should call `workspace.disclose(card, message)` and submit the returned ticket with that message. This is permission to request terms, not approval. No model regenerates the arguments. The original 120-second deadline covers both turns. A copy, newer draft, reselection or expired ticket cannot authorize dispatch.
+
+The second turn checks the live contract, schema, selection and grant. Only a same-origin scoped POST without query arguments and with the reviewed JSON body is eligible. By default transformed or dropped fields fail closed. For operations with path parameters or local-only input fields, `workspace.previewPost(card, specUrl, document)` can replace the card **before disclosure**. It runs the OpenAPI serializer locally against the inspected contract with no network sender. Display the original arguments and `post.url` and `post.body` together. Only the replacement card can be disclosed; dispatch rechecks both the exact target and the serialized JSON values. Preview never extends the deadline or grants permission. Discovery can already have occurred at this point. The service's official terms still need separate review and manual approval. The preview is volatile, not an operation, a durable outbox or proof of a human gesture. For corrections use `workspace.draftRevision(ref, message)`. The model must inspect the exact pending terms first. Staging a replacement leaves the original pending; the preview also identifies the proposal and revision it replaces. Display both before `disclose`. Submission rechecks the open question and original revision without a second model turn. Reading terms for drafting can expose them to the model provider, not to another service. Never install the older `offer` or `revise` experiment as a standing session capability.
+
 ## Native 11B: one request for terms
 
 `nativeRead` remains read-only. The separate `nativePrepare` entry point lets a trusted local caller request **terms**, not an approval. This is not an HTTP parameter, an automatic escalation from chat, or a Voice capability. For example, after a user-selected Direct workspace has warmed its OpenAPI read catalog:
@@ -449,7 +702,7 @@ The shared recorder still enforces membership, account provenance, expiry, super
 // The local control knows the intended OpenAPI operation and exact text.
 const message = "Prepare a transfer of EUR 15 to Mira at Cedar Bank.";
 const ticket = workspace.prepare("propose_transfer", message);
-await chatTurn(
+await nativeChatTurn(
   {
     conversation: id,
     requireConversation: true,
@@ -464,6 +717,8 @@ The operation name is provided by the caller, **not inferred by Poppy**. There i
 
 ### What can leave the process
 
+A deferred draft or revision closes in `finish`, even on provider failure. Its submission runs only in `onSuccess`, after successful tool cleanup and outside provider retries. Both stages run inside the compaction rollback boundary. Failure restores only an intact memory projection, not forgotten content, durable decisions or external effects. The deferred outcome distinguishes `abstained`, `permission` and `prepared`; a failed submission throws rather than returning model prose.
+
 Unlike a local draft, preparation can contact a Company. It discovers the service again, then can send a single unsigned-for-approval proposal POST with model-supplied arguments and the user's scoped account credentials. It carries **no `Poppy-Approval` header**. The experiment relies on an allowlisted, Operations v3-compliant Company refusing the unapproved request with `403 approval_required`. Rejecting an unexpected success locally cannot undo an effect at a noncompliant Company. Use only synthetic, intercepted services for evaluation.
 
 - The workspace binds the Company, account, connection and grant. A one-use in-memory ticket lasts at most two minutes, is superseded by a new ticket on that selection and is consumed before body parsing. A serialized copy does not work. Admission still rejects pending work, conflicting targets, mixed read/prepare modes, streaming, Voice and nonlocal callers.
@@ -474,6 +729,20 @@ Unlike a local draft, preparation can contact a Company. It discovers the servic
 ### Review and authority
 
 `tapOnly` marks the new card and is carried through revision replacement and the connection's evidence ledger. `requiresHumanApproval` also excludes it from standing instructions. A typed decision re-presents the review; the ordinary decline tool cannot withdraw the card. The account handler rejects a typed dispatch on that card. A structured user decision uses the existing account handler, exact revision and checkpoint flow. The flag does not authenticate physical input, replace channel authentication or create an account-wide proof of a tap. It is a restriction understood by this runtime; do not expose this experiment to older writers that would ignore it.
+
+`native-operations.test.ts` runs the shared approval sender against five in-process gateways with synthetic accounts, scripted tool choices and intercepted network I/O. It covers Juniper checkout, a Lantern delivery slot change, a Harborline budget (not a transfer), a Northwind booking and a Fernwick plan change. A single OpenAPI lookup can pin the document for preparation even when a mixed catalog cannot populate Direct shortcuts. Each case checks unchanged state before approval, the gateway receipt and account readback. A second run drops the response after execution: ordinary approval is blocked, explicit Retry retrieves the identical result, and a further Retry is refused. These are gateway-specific replay checks, not a universal exactly-once guarantee.
+
+After a card decision, ordinary Native reads and local replies may continue in the same conversation if every retained operation is `succeeded` or `declined` without a stored request. A card action can leave the chat question behind: only a single matching Company, operation ID and revision with no choice can be consumed as already answered. The operation stays on record. An uncertain result still blocks these turns before model or gateway contact. Ordinary local turns can also pause or resume a task when no question remains; the commit checks again for unresolved operations. Catalog discovery and the restricted navigation control still require an empty ledger. A new local draft and its explicit disclosure can follow finished decisions without clearing the ledger. The legacy model-selected preparation control cannot. Review notes, reminders and the terms tool are scoped to the one pending card, even when prior results remain on the same account. A tool timeout discards staged edits; a completed tool-only turn does not require model prose. Normal filtered dialogue can still contain prior outcomes. Workspace reads recheck selection after the service returns, before passing results to the model or recording evidence; this cannot undo a request already sent.
+
+`apps/playground/app/api/chat/native-continuity.test.ts` binds only the test route to a buffered local turn through the shared browser adapter. It exercises the same visitor cookie, conversation header, history and page response parser across ordinary → Native → ordinary chat. Event clients receive the saved JSON response via the existing no-delta fallback. The test checks an inert suggestion, not a UI action, and forbids external network contact. A second rehearsal captures a host-held workspace selection at submission. One route handles dialogue, a selected read, recall, arithmetic, refresh, suggestion and a read after explicit host selection. The model script sees the same tool set throughout. Only the three fresh reads contact the simulated account API. Switching invalidates the previous selection. This does not prove that a provider will choose the right tool or that selection alone authorizes every read. The production route still binds `chatTurn` unconditionally. Neither a request field nor a model can select the test binding. This is not live streaming, public Native admission, or provider evaluation.
+
+`apps/playground/app/api/chat/native-operations.test.ts` uses the Next request cookie context, buffered chat binding, account routes and page response parser. A host-only draft and explicit disclosure create a delivery proposal. A second disclosure replaces Saturday with Friday. Reload shows the official revision, not the replay request. Stale revisions, typed decisions and structured chat approvals cannot authorize this tap-only card. The separate account action approves once or declines without execution. The test scripts the model and intercepts the Company transport; it does not render a disclosure UI or expose preparation controls to HTTP.
+
+`apps/voice-demo/src/server/native-channel.test.ts` exercises the external client, Voice proxy and v1 with a software passkey and an in-memory bearer session. Ordinary demo messaging succeeds. The local browser experiment still refuses both typed and model-authored Voice requests without deltas, fallback or changes to the transcript. The latter retains `noDecisions: true`; `false` fails validation before chat.
+
+A separate Vitest host binding, `voiceRehearsal()`, admits only buffered Voice messages from an external bearer in its own isolated store, in an existing conversation without Companies or pending work. It keeps `localDev: false` and the Voice hint. The shared Native loop can answer, recall and calculate; it cannot select or contact services or decide proposals. The test intercepts Responses at fetch, including a calculator call and its result. Three turns produce four scripted model requests. A sibling transcript stays isolated. A server-side pending card survives both an approval request and a restricted decline request without another model call.
+
+The client requests SSE. The binding withholds the provisional stream; v1 derives sentence deltas from the saved answer and then returns the final turn. This is not live token streaming or a Realtime audio session. No public route selects this binding.
 
 The offline tests in `native-read.test.ts` use fictional accounts and intercept PAP. One uses the real model adapter with a synthetic Responses function call. Other tests force duplicate calls, fabricated success text, stale tickets, lost selection at dispatch, changed contracts, read-only grants, malformed refusals, 503 and unexpected success. `account-operation-authority.test.ts` independently checks a covering rule in two conversations, typed rejection and the positive manual path with a fake approval sender. `operation-store.test.ts` checks the manual floor after card removal and replacement. There was no live GPT decision, real transfer, UI integration or paid inference in this change.
 
@@ -507,7 +776,7 @@ Only turns 1–2 compared different execution paths directly: Current took 4,886
 A user who already has a proposal can ask about its terms without contacting the Company again. A local caller pairs its workspace selection with the **exact reference on the current card**:
 
 ```ts
-await chatTurn(
+await nativeChatTurn(
   {
     ...input,
     nativeRead: selection,
@@ -523,13 +792,15 @@ await chatTurn(
 
 This is not inferred from the message. The reference narrows the tools for that turn to `operation_terms` and `calculate`. The former reads the saved record and the latter computes locally. The model still receives authorized context and any tools' outputs. Local means **no Company contact**, not offline inference. No HTTP body option, endpoint, Voice integration or default behavior changed.
 
-The review requires one operation across the run, a live actionable `tapOnly` proposal, its exact open approval question, a matching selection, and permission to disclose the words using only the selected account. The terms must fit in 4,000 serialized JS code units; larger proposals are rejected rather than partially shown to the model. Other pending work, ordinary cards, stale references, missing credentials and unavailable accounts are not supported. The normal read path still rejects pending work. Review checks selection, lease, addressing and card again before providing evidence and before accepting the answer. The terms tool closes on settlement. Revocation cannot retract context already sent to the model.
+The review requires one unfinished operation across the run, a live actionable `tapOnly` proposal, its exact open approval question, a matching selection, and permission to disclose the words using only the selected account. The terms must fit in 4,000 serialized JS code units; larger proposals are rejected rather than partially shown to the model. Other pending work, ordinary cards, stale references, missing credentials and unavailable accounts are not supported. The normal read path still rejects pending work. Review checks selection, lease, addressing and card again before providing evidence and before accepting the answer. The terms tool closes on settlement. Revocation cannot retract context already sent to the model.
 
 The ordinary `operation_terms` tool reports state and **optional summary**, not the stored structured terms of a pending proposal. The 11C synthetic bank supplied no summary. Its successful subtraction did not prove GPT had seen the stored amount through the tool. Review retains the ordinary note and adds a detached copy of the exact terms and revision as untrusted data. A separate offline control retrieves `fee_cents: 137` absent from the model dialogue. The answer is tagged with account provenance, followed by a deterministic pending-state reminder and the existing decision question. Text, including “Yes, approve it”, is never a decision in this mode.
 
 The `local` rehearsal in `native-read.test.ts` still uses ordinary handling to obtain `r2` on turn 3. Turns 4 and 5 use local review. The real adapter with a scripted Responses double receives `total_cents: 3000` in the tool result, calculates 319 − 30, and presents EUR 289. Neither turn discovers a Company or makes a PAP request. Both preserve `r2` and its approval question until a separate structured decline. The model does not autonomously select this mode. These are offline capability and isolation checks, not new GPT accuracy, latency or cost measurements.
 
 ## Native 12B: optional revision
+
+If selection is withdrawn after dispatch, the response cannot authorize publication. A validated, previously unseen replacement for the same operation and pinned account closes only the original revision in the shared evidence ledger. The successor is not installed. A missing response, different ID or invalid successor does not establish supersession. This protects subsequent approvals after persistence, not approvals already sent or a failed storage commit.
 
 Can GPT decide whether to inspect, calculate or replace a pending proposal when given the **same tools on every turn**? The harness now supports `nativePrepare: workspace.revise(ref, message)` as an explicit, local alternative to strict review. No HTTP, Voice, streaming or default policy change. Only the workspace which prepared this exact card can issue the single-use ticket. Its in-memory hint retains the reference, name, contract and schema, not the previous arguments, credentials or executor. The durable operation remains authoritative.
 

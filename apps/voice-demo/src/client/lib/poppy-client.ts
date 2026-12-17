@@ -1,13 +1,19 @@
+import type { ConversationLanguage } from "../../shared/conversation-language.ts";
 import {
   abortable,
   composeAbortSignals,
   decisionRecovery,
   decisionRecoveryState,
   retryNeedsReview,
+  deltaSequence,
+  activeCooldown,
+  holdEvidence,
+  type DecisionHold as ChannelHold,
+  isAnswerDelta,
   readTerminalEvent,
   type DecisionRecovery,
 } from "@poppy-lab/pap-channel";
-import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
+import { isOperationState } from "@poppy-lab/pap-agent/ui";
 import { applyEvent } from "@poppy-lab/pap-agent/conversation-events";
 import {
   startAuthentication,
@@ -18,7 +24,6 @@ import type {
   AgentEvent,
   Answer,
   ConversationState,
-  Language,
   ModelChoice,
   OfferedCompany,
   PendingItem,
@@ -81,14 +86,7 @@ type DecisionResult = {
   state: ConversationState;
   code?: "agent_approval_declined";
 };
-type DecisionHold = {
-  unconfirmed?: {
-    recovery: DecisionRecovery;
-    state?: ProposalState;
-    retryAt: number;
-  };
-  cooldown?: { until: number; message: string };
-};
+type DecisionHold = ChannelHold<ProposalState, { recovery: DecisionRecovery }>;
 
 class DecisionResponseError extends PoppyApiError {
   constructor(
@@ -719,10 +717,13 @@ export class PoppyExternalClient {
 
   // ---- Companies & Conversations ----
 
-  async listCompanies(language: Language): Promise<OfferedCompany[]> {
+  async listCompanies(
+    language: ConversationLanguage,
+    signal?: AbortSignal,
+  ): Promise<OfferedCompany[]> {
     const data = await this.jsonRequest(
       `/companies?language=${encodeURIComponent(language)}`,
-      { auth: false },
+      { auth: false, signal },
     );
     if (
       !record(data) ||
@@ -730,7 +731,11 @@ export class PoppyExternalClient {
       !data.companies.every(isOfferedCompany)
     )
       throw invalidResponse();
-    return data.companies;
+    return data.companies.map(({ url, name, area }) => ({
+      url,
+      name,
+      ...(area !== undefined && { area }),
+    }));
   }
 
   async listPending(signal?: AbortSignal): Promise<PendingItem[]> {
@@ -811,9 +816,10 @@ export class PoppyExternalClient {
     conversationId: string,
     payload: {
       text: string;
+      noDecisions?: true;
       company?: string;
       model?: ModelChoice;
-      language?: Language;
+      language?: ConversationLanguage;
     },
     onEvent: (event: TurnEvent) => void,
     signal?: AbortSignal,
@@ -832,7 +838,7 @@ export class PoppyExternalClient {
     payload: {
       answer: Answer;
       model?: ModelChoice;
-      language?: Language;
+      language?: ConversationLanguage;
     },
     onEvent: (event: TurnEvent) => void,
     signal?: AbortSignal,
@@ -910,6 +916,7 @@ export class PoppyExternalClient {
     }
 
     const stream = res.body;
+    const nextDelta = deltaSequence();
     const finalResult = await readTerminalEvent<TurnEvent, TurnResult>(
       signal,
       (consume) =>
@@ -920,6 +927,11 @@ export class PoppyExternalClient {
             try {
               event = JSON.parse(frame.data) as TurnEvent;
             } catch {
+              if (frame.event === "message.delta")
+                throw new PoppyApiError(
+                  502,
+                  "Invalid message delta from Poppy.",
+                );
               if (frame.event === "turn")
                 throw new PoppyApiError(
                   502,
@@ -927,7 +939,12 @@ export class PoppyExternalClient {
                 );
               return;
             }
-            if (frame.event === "turn" && event?.type !== "turn")
+            if (
+              event?.type === "message.delta" &&
+              (!isAnswerDelta(event) || !nextDelta(event))
+            )
+              throw new PoppyApiError(502, "Invalid message delta from Poppy.");
+            if (frame.event !== undefined && frame.event !== event?.type)
               throw new PoppyApiError(502, "Invalid turn response from Poppy.");
             if (event && typeof event === "object") return consume(event);
           },
@@ -1178,10 +1195,13 @@ export class PoppyExternalClient {
           }),
         });
       } else if (unconfirmed) {
-        const state =
-          previous?.unconfirmed?.state === "succeeded"
-            ? "succeeded"
-            : error.operationState;
+        const { state, retryAt } = holdEvidence(
+          previous?.unconfirmed,
+          error.operationState,
+          error.retryAfterMs === undefined
+            ? 0
+            : Date.now() + error.retryAfterMs,
+        );
         this.heldDecisions.set(key, {
           ...previous,
           unconfirmed: {
@@ -1190,12 +1210,7 @@ export class PoppyExternalClient {
                 ? "settle_only"
                 : decisionRecovery(state),
             ...(state ? { state } : {}),
-            retryAt: Math.max(
-              previous?.unconfirmed?.retryAt ?? 0,
-              error.retryAfterMs === undefined
-                ? 0
-                : Date.now() + error.retryAfterMs,
-            ),
+            retryAt,
           },
         });
       }
@@ -1488,13 +1503,13 @@ function invalidResponse() {
 }
 
 function checkDecisionCooldown(hold: DecisionHold | undefined) {
-  const cooldown = hold?.cooldown;
-  if (cooldown && cooldown.until > Date.now())
+  const cooldown = activeCooldown(hold);
+  if (cooldown)
     throw new PoppyApiError(
       429,
       cooldown.message,
       "account_rate_limited",
-      cooldown.until - Date.now(),
+      cooldown.remaining,
     );
 }
 

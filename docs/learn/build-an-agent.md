@@ -347,8 +347,11 @@ show approvals. Then:
 3. **Take the decision in your own interface.** When the user taps Approve,
    create one approval (`approver="user"`, `input_type="tap"`, a time and a
    reference) and store it with the operation. If you also ask in the chat,
-   read the user's own next message by fixed rules, never a model, and record
-   a typed answer as `input_type="typed"`
+   let the selected model classify which of the open question's options the
+   user's words pick (without Company content in that reading), then enforce
+   in deterministic code that only an explicit answer to the open question
+   for that exact revision counts, and record a typed answer as
+   `input_type="typed"`
    ([Operations §5](https://personalagentprotocol.org/docs/1.0/extensions/operations#approval)).
 4. **Resend the identical request** with that approval in `Poppy-Approval`. If
    the result is uncertain, resend the same approval, so the Company performs
@@ -358,35 +361,41 @@ show approvals. Then:
    in a message whose request `id` derives from it (approver, time, reference),
    so a retry is the same request
    ([§8.3](https://personalagentprotocol.org/docs/1.0/spec#sending-messages)).
-5. **Treat a decline as final.** Show `approval_declined` as the Company's
-   decline, and don't resend; a new revision needs a new approval. Treat a reply
-   to an approval with an error in its `data` as a decline too, with the
-   Company's words as the reason.
-6. **Treat a 4xx answer to a first send, or `conversation_closed`, as a
-   refusal.** Nothing was performed: keep the operation proposed, so the user
-   can approve again or ask for fresh terms, and name the Company's status and
-   error code, never its text. A Retry resends the stored approval; only Approve
-   makes a new one.
+5. **Treat a contractual decline as final.** Show `approval_declined` (matching
+   the operation ID and revision) as the Company's decline, and don't resend; a
+   new revision needs a new approval. In a conversation, treat only an explicit
+   `extensions.operations.declined` identifying both the operation and its
+   revision as a decline — a generic error in `data` does not disprove
+   execution and leaves the outcome unknown.
+6. **Treat a 4xx answer to a first send, or `conversation_closed` on a first
+   send, as a refusal.** Nothing was performed: keep the operation proposed, so
+   the user can approve again or ask for fresh terms, and name the Company's
+   status and error code, never its text. On a Retry, however, a refusal or
+   closed thread cannot disprove earlier execution: keep the approval uncertain
+   unless the Company explicitly returns the same terms for manual review or a
+   contractual decline. A Retry resends the stored approval; only Approve makes
+   a new one.
 7. **Keep an unknown outcome until you know it.** While a sent approval's
    result is unknown, neither approve nor ask about a new operation for the same
    action. Never drop that approval to make room for other proposals. Iris
-   offers Retry, and lets the user say what they found at the Company ("It was
-   done", "It wasn't done"), recorded as the user's word.
+   offers Retry or lets the user explicitly confirm what they found at the
+   Company on the approval card ("It was done", "It wasn't done"). Iris records
+   the confirmation as the user's word; chat messages cannot settle an approval.
 
 **The line:** neither the model nor Company content can approve. In Iris a
 typed "yes" counts only as the user's next message after the agent's own
-question about that revision, and never in a message that asks something. A
-decline in so many words ("decline the pending change") counts while that
-revision waits. An approval with no such question open, in so many words or a
-bare "yes" after the user spoke of something else, approves nothing: Iris shows
-the current terms and asks once. Both are read before any model is asked, and
-"yes, go ahead" anywhere else changes nothing. When the user's words no longer
-want terms that wait ("only two pieces" to two portions of six), the model can
-decline them with a tool of the agent's own, which declines only terms that
-waited before that message and never approves. Check standing rules,
-such as "approve refunds under $10", in code against the operation's `terms`,
-record each approval they make as `approver="agent"`, and send anything a rule
-can't settle to the user.
+question about that revision, never in a message with a question mark, and
+never when the message also asks for something else. With no such question
+open, a typed approval or decline decides nothing on its own: Iris shows the
+current terms and asks once (with `decline` and `wait` choices for a decline),
+and "yes, go ahead" anywhere else changes nothing. Without a model, only the
+card's buttons decide. When the user's words no longer want terms that wait
+("no, make it 25" to a transfer of 50), the model's `decline_proposal` tool
+declines the prior terms **only** in place of new terms for the same change
+proposed in the same turn; otherwise nothing is declined and Iris asks the
+user. Check standing rules, such as "approve exchanges under $20", in code
+against the operation's `terms`, record each approval they make as
+`approver="agent"`, and send anything a rule can't settle to the user.
 After the Company declines an agent approval or answers it with new terms, leave
 that operation to the user for every later revision
 ([Operations §6](https://personalagentprotocol.org/docs/1.0/extensions/operations#sending-approval)).
@@ -420,16 +429,17 @@ token, code, key or Session JWT.
 ## Reference implementation
 
 Iris is a working Personal Agent you can read and
-[use](https://poppylab.dev/playground); its Inspector shows each step. It runs
-any model behind an OpenAI-compatible, Anthropic, Google Gemini or Ollama API,
-a free Workers AI model, or no model in demo mode, with the same deterministic
-code.
+[use](https://poppylab.dev/playground); its Inspector shows each step. The
+playground offers the free Workers AI model, OpenAI-compatible and Anthropic
+models with your own key, or keyless demo mode (the underlying
+`@poppy-lab/llm-adapters` package also supports Google Gemini and Ollama), all
+behind the same deterministic code.
 
 | Piece          | Where in Iris                                                                                                                                                                                                                                    |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Identity       | [`/agent/client.json`](../../apps/playground/app/agent/client.json/route.ts), `/agent/jwks.json`                                                                                                                                                 |
 | Session layer  | [`session.ts`](../../packages/pap-agent/src/session.ts) `ensureSession`, `sessionHeaders`                                                                                                                                                        |
-| Transport      | [`pap-client`](../../packages/pap-client/src/index.ts) `protocolRequest`                                                                                                                                                                         |
+| Transport      | [`pap-client`](../../packages/pap-client/src/transport.ts) `protocolRequest`                                                                                                                                                                     |
 | Interfaces     | [`openapi.ts`](../../packages/pap-client/src/openapi.ts), [`conversations.ts`](../../packages/pap-agent/src/conversations.ts)                                                                                                                    |
 | Account access | [`account-sign-in.ts`](../../packages/pap-agent/src/account-sign-in.ts), [`sealed.ts`](../../packages/pap-agent/src/sealed.ts)                                                                                                                   |
 | Approvals      | [`operation-review.tsx`](../../apps/playground/app/operation-review.tsx), [`chat-decisions.ts`](../../packages/pap-agent/src/chat-decisions.ts), `approvalFor` and `sendApproval` in [`transport.ts`](../../packages/pap-agent/src/transport.ts) |

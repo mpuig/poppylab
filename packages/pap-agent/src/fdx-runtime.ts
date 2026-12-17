@@ -80,6 +80,7 @@ export function fdxConnect(
 ): Record<string, ApiTool> {
   const tools = fdxTools({
     entry,
+    deferRequestTrace: true,
     trace: (line) => trace.push(line),
     // The consent id the bank returned at sign-in: the model never names it.
     consentId: () => connection.fdxConsent,
@@ -113,6 +114,7 @@ export function fdxUserTools(connection: Connection, trace: string[]) {
   if (!entry) throw new UserFacingError("Turn on Use FDX first.");
   return fdxTools({
     entry,
+    deferRequestTrace: true,
     trace: (line) => trace.push(line),
     consentId: () => connection.fdxConsent,
     request: fdxRequest(connection, trace),
@@ -139,6 +141,7 @@ export async function fdxStatementDownload(
     {
       entry,
       request: fdxRequest(connection, trace),
+      deferRequestTrace: true,
       trace: (line) => trace.push(line),
     },
     accountId,
@@ -191,6 +194,7 @@ export async function fdxConsentRecord(
   if (!target) throw new UserFacingError("No FDX consent to show.");
   const tools = fdxTools({
     entry: target.entry,
+    deferRequestTrace: true,
     trace: (line) => trace.push(line),
     consentId: () => target.id,
     request: fdxRequest(connection, trace),

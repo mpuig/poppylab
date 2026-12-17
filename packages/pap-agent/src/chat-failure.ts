@@ -1,3 +1,4 @@
+import { joinTrace } from "./protocol-event";
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { PapDiscoveryError } from "@poppy-lab/pap-core";
@@ -42,6 +43,9 @@ export function askAfterLostAccess(
   const need = needOfError(at, error);
   if (need?.kind !== "again") return undefined;
   at.accountUnavailable = true;
+  // A failed side lookup must not replace the outstanding decision with OAuth.
+  if (scope.retry === "fresh_only" && run.asking && "approve" in run.asking)
+    return undefined;
   if (!consentFor(at, need)) return undefined;
   const lost = lostAccess(run, at, knew);
   const said = turn.typed === null ? undefined : (turn.typed ?? turn.asked);
@@ -50,7 +54,7 @@ export function askAfterLostAccess(
     at,
     need,
     turn.catalog,
-    scope.retry.asked,
+    scope.retry === "fresh_only" ? undefined : scope.retry.asked,
     said,
   );
   if (!question) return undefined;
@@ -83,7 +87,7 @@ function failureOf(error: unknown, scope: TurnScope) {
       : connection;
   const knew =
     parts.find((part) => part.connection === at)?.knewLost ?? scope.knewLost;
-  const lines = [...trace, ...parts.flatMap((part) => part.trace)];
+  const lines = joinTrace(trace, ...parts.map((part) => part.trace));
   const facts = {
     ...(run && at ? { from: companyRef(run, originOf(at)) } : {}),
     ...(run && at && parts.length

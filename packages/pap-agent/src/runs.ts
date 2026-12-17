@@ -10,7 +10,7 @@
  * compare-and-set on a version, so it holds across Worker isolates.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
+import { mergedAuthority } from "./merged-authority";
 import { randomId } from "@poppy-lab/pap-client";
 import { preserveAuthority, handoffAuthority } from "./authority-handoff";
 import {
@@ -60,6 +60,7 @@ import {
   type RunPlace,
   type RunTransfer,
 } from "./run-transfer-record";
+import { bindScopeLoss } from "./scope-loss";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation, Run } from "./runtime";
 
@@ -138,6 +139,8 @@ export type Held = StoredRun & {
     origin: string;
     operationId: string;
     resolution?: Resolution;
+    /** Local report: callback only reconciles ownership, never quota. */
+    settlement?: true;
     release: (paired: boolean) => Promise<void>;
   }>;
 };
@@ -407,6 +410,24 @@ export async function endedConversation(
   return run?.archived ? { keptUntil: run.keepUntil } : undefined;
 }
 
+// The final synchronous send hook cannot await storage. Also invalidate
+// in-flight rehearsals when this process publishes a new demo epoch. This
+// is not a cross-process fence; the storage checkpoint remains mandatory.
+const pendingReads = new Map<string, Set<AbortController>>();
+export function watchNativeReadReset(
+  visitor: string,
+  controller: AbortController,
+) {
+  const pending = pendingReads.get(visitor) ?? new Set<AbortController>();
+  pendingReads.set(visitor, pending);
+  pending.add(controller);
+  return () => {
+    pending.delete(controller);
+    if (!pending.size && pendingReads.get(visitor) === pending)
+      pendingReads.delete(visitor);
+  };
+}
+
 /**
  * Starts the demo over: every Company meets this visitor as a new person
  * (a new User ID, so a fresh copy of its test customers), and the running
@@ -428,6 +449,9 @@ export async function resetDemo(visitor: string): Promise<boolean> {
     observe("storage.reset_conflict");
     return false;
   }
+  const pending = pendingReads.get(visitor);
+  pendingReads.delete(visitor);
+  if (pending) for (const controller of pending) controller.abort();
   // Publishing the epoch fences the old runs even if cleanup loses a CAS.
   for (const [key, entry] of await b.list(visitor, "run:")) {
     // Re-read the epoch rather than ending a run created after a later reset.
@@ -474,6 +498,7 @@ async function lockRun(
       runEpoch(visitor, run) !== (await demoEpoch(b, visitor))
     )
       return undefined;
+    bindScopeLoss(run);
     return {
       id: held.id,
       run,
@@ -562,37 +587,7 @@ export async function releaseRun(visitor: string, held: Held) {
       // the exact winning card against its checkpoint, never refund on merge.
       // A late Company receipt can strengthen (not release) a settled fence.
       const outcomes = merge
-        ? (held.approvalRefunds ?? []).filter(
-            ({ origin, operationId, resolution }) => {
-              if (!resolution) return false;
-              const at = (r: Run) => {
-                const c = connectionAt(r, origin);
-                return c && storedOperation(c, operationId);
-              };
-              const winner = at(merge.run),
-                prior = at(stored);
-              if (
-                !winner ||
-                winner.state === "uncertain" ||
-                !isDeepStrictEqual(winner, at(run))
-              )
-                return false;
-              if (
-                resolution.outcome === "performed" &&
-                winner.state === "succeeded" &&
-                !winner.userSaid &&
-                winner.authorityClaim === resolution.claim
-              )
-                return true;
-              return (
-                owns &&
-                resolution.outcome === "close" &&
-                prior?.state === "uncertain" &&
-                prior.authorityClaim === resolution.claim &&
-                prior.revision === winner.revision
-              );
-            },
-          )
+        ? mergedAuthority(held, stored, merge.run, owns)
         : refunds;
       const guard =
         b.atomicAuthority && outcomes.length
@@ -610,6 +605,10 @@ export async function releaseRun(visitor: string, held: Held) {
       ) {
         if (merge) observe("storage.merge");
         if (!owns || epoch !== (await demoEpoch(b, visitor))) return false;
+        if (merge && !b.atomicAuthority) {
+          for (const outcome of outcomes)
+            if (outcome.settlement) await outcome.release(false);
+        }
         for (const refund of refunds)
           await refund.release(!!guard).catch(() => undefined);
         return true;
@@ -773,6 +772,83 @@ export async function checkpointApproval(
   }
 }
 
+/** Internal storage fence only; it cannot order a network send against revocation. */
+export async function checkpointNativeRead(
+  visitor: string,
+  held: Held,
+): Promise<boolean> {
+  try {
+    const b = backend();
+    const { id, version, lockId, run } = held;
+    const key = `run:${id}`;
+    const current = await b.get(visitor, key);
+    if (
+      !current ||
+      current.version !== version ||
+      readRunTransfer(current.value)
+    )
+      return false;
+    // Don't call readRun: its migrations would change the checkpoint payload.
+    const stored = current.value as Run | undefined;
+    if (
+      !stored ||
+      !Array.isArray(stored.connections) ||
+      stored.protocol !== "1.0" ||
+      stored.archived ||
+      stored.busy !== true ||
+      !visitor ||
+      !lockId ||
+      stored.lockId !== lockId ||
+      stored.visitor !== visitor ||
+      stored.storageEpoch !== undefined
+    )
+      return false;
+    const demo = await b.get(visitor, DEMO_KEY);
+    const epoch = (demo?.value as { epoch?: string } | undefined)?.epoch;
+    const leaseUntil = stored.busyUntil;
+    if (
+      leaseUntil === undefined ||
+      !Number.isFinite(leaseUntil) ||
+      !Number.isFinite(stored.expires) ||
+      !Number.isFinite(run.expires)
+    )
+      return false;
+    const before = Math.min(leaseUntil, stored.expires, run.expires);
+    if (
+      (demo && (typeof epoch !== "string" || !epoch)) ||
+      stored.epoch !== epoch ||
+      run.epoch !== epoch ||
+      run.visitor !== visitor ||
+      run.storageEpoch !== undefined ||
+      run.archived ||
+      run.busy !== true ||
+      run.lockId !== lockId ||
+      run.busyUntil !== leaseUntil ||
+      Date.now() >= before ||
+      held.version !== version ||
+      held.id !== id ||
+      held.lockId !== lockId ||
+      held.run !== run
+    )
+      return false;
+    // Versions can repeat after remove/recreate. This relies on the shipped
+    // one-way transfers (a run never returns to its source key) and reset
+    // replacing, not deleting, the demo row. Moved rows aren't eligible.
+    if (
+      !(await b.put(visitor, key, stored, version, undefined, {
+        key: DEMO_KEY,
+        version: demo?.version ?? null,
+        before,
+      }))
+    )
+      return false;
+    held.version = version + 1;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Saves a run before reporting success; operation reconciliation alone isn't a save. */
 export async function saveRun(visitor: string, held: Held) {
   if (!(await releaseRun(visitor, held))) throw new RunNotSaved("conflict");
@@ -849,6 +925,7 @@ async function storeNewRun(
   const stored = readRun(entry?.value);
   if (!entry || stored?.lockId !== lockId || !locked(stored))
     throw new RunNotSaved("conflict");
+  bindScopeLoss(stored);
   return {
     id,
     run: stored,
@@ -1251,18 +1328,28 @@ async function publishTransfer(
   ) {
     // The source is retired and the destination is still hidden. Publish
     // the account fences before making any transferred proposal actionable.
-    await handoffAuthority(b, from, to, copy.run);
+    if (!(await handoffAuthority(b, from, to, copy.run, locked)))
+      return "pending";
     const now = Date.now();
     const archive =
       !copy.run.archived &&
       (retired.archive ||
         copy.run.expires <= now ||
         runEpoch(to, copy.run) !== (await demoEpoch(b, to)));
+    // Storage ownership changed, not Company identity. Local Native
+    // capabilities must not cross that boundary, even on transfer recovery.
+    const run = structuredClone(copy.run);
+    run.selectionGeneration = randomId();
+    delete run.selectedService;
+    for (const turn of run.history) delete turn.nativeReadEvidence;
+    for (const connection of run.connections)
+      for (const turn of connection.publicHistory ?? [])
+        delete turn.nativeReadEvidence;
     if (
       !(await b.put(
         to,
         key,
-        archive ? ended(copy.run, now) : copy.run,
+        archive ? ended(run, now) : run,
         destination!.version,
       ))
     )

@@ -10,17 +10,20 @@
 import { companyProfile } from "@poppy-lab/pap-core";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
 import { canChange } from "@poppy-lab/pap-agent/account-permissions";
-import { directView } from "@poppy-lab/pap-agent/direct-state";
+import {
+  directView,
+  type Language,
+  type ReviewOperation,
+  type ShownSkill,
+  type ShownTask,
+} from "@poppy-lab/pap-agent/ui";
 import { domainExtension } from "@poppy-lab/pap-agent/domain-extension";
 import type { GuideOperation } from "@/lib/guide";
 import { pageSay } from "@/lib/page-lines";
-import type { Language } from "@poppy-lab/pap-agent/language";
-import type { ReviewOperation } from "@poppy-lab/pap-agent/operation-presentation";
-import type { ShownSkill, ShownTask } from "@poppy-lab/pap-agent/shown-tasks";
 import type { FdxConsentRecord } from "./fdx-consent";
 import type { EspiAuthorizationRecord } from "./espi-authorization";
 import type { FdxStatementAccount } from "./fdx-statements";
-import { accountCompany, labCompanies, labCompany } from "./companies";
+import { labCompanies, labCompany } from "./companies";
 
 /** A Company as the server names it: `origin` is what a request names. */
 export type CompanyRef = { origin: string; name: string };
@@ -35,6 +38,7 @@ export { MAX_CONNECTIONS as MAX_COMPANIES } from "@poppy-lab/pap-agent/connectio
 export type ConnectionView = CompanyRef & {
   company?: DiscoveredCompany;
   url?: string;
+  signInEligible?: boolean;
   signedIn?: boolean;
   scopes?: string;
   authPending?: boolean;
@@ -61,6 +65,7 @@ export type CompanyState = CompanyRef & {
   url: string;
   /** Its discovery: what the Inspector and the account row read. */
   company?: DiscoveredCompany;
+  signInEligible: boolean;
   signedIn: boolean;
   scopes: string;
   /** Goes up with each completed sign-in there. */
@@ -109,9 +114,10 @@ export function originOf(url: string | undefined) {
  */
 export function companyFromView(
   view: ConnectionView,
-  before?: CompanyState,
+  previous?: CompanyState,
   restoreSignIn = false,
 ): CompanyState {
+  const before = previous?.origin === view.origin ? previous : undefined;
   const company = view.company ?? before?.company;
   const listed = company ? domainExtension(companyProfile(company)) : undefined;
   const grantId = view.espiAuthorization ?? view.fdxConsent;
@@ -148,6 +154,7 @@ export function companyFromView(
     name: view.name,
     url: bare(company?.requestedUrl ?? view.url ?? view.origin),
     ...(company ? { company } : {}),
+    signInEligible: view.signInEligible === true,
     signedIn,
     scopes: view.scopes ?? "",
     consentVersion: view.consentVersion ?? 0,
@@ -212,6 +219,7 @@ export function patchCompany(
 export function afterTurn(
   company: CompanyState,
   data: {
+    signInEligible?: boolean;
     signedIn?: boolean;
     scopes?: string;
     recovery?: { error?: string };
@@ -222,6 +230,7 @@ export function afterTurn(
 ): CompanyState {
   const next: CompanyState = {
     ...company,
+    signInEligible: data.signInEligible ?? company.signInEligible,
     signedIn: !!data.signedIn,
     scopes: data.scopes ?? "",
     operations: data.operations ?? [],
@@ -264,9 +273,9 @@ export function signedOut(company: CompanyState): CompanyState {
 
 /** The Company offers sign-in to agents, and this playground may use it. */
 export const offersSignIn = (company: CompanyState) =>
+  company.signInEligible &&
   !!company.company &&
-  companyProfile(company.company).signIn.direct &&
-  accountCompany(company.origin);
+  companyProfile(company.company).signIn.direct;
 
 /** The grant lets Iris propose changes there, not only read. */
 export const mayChange = (company: CompanyState) =>

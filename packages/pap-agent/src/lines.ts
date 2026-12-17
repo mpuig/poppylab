@@ -831,6 +831,22 @@ export const LINES = {
     fr: (p) =>
       `C'est fait. Vous avez approuvé ${p.what}, et c'est chose faite.`,
   }),
+  noLocalRevision: line({
+    en: () =>
+      "No replacement was drafted. The original proposal is still pending.",
+    es: () =>
+      "No he preparado ningún cambio. La propuesta original sigue pendiente.",
+    ca: () =>
+      "No he preparat cap canvi. La proposta original continua pendent.",
+    fr: () =>
+      "Aucune modification préparée. La proposition initiale reste en attente.",
+  }),
+  localDraftReady: line({
+    en: () => "The draft is ready. I haven’t sent anything to the service.",
+    es: () => "El borrador está listo. No he enviado nada al servicio.",
+    ca: () => "L’esborrany està a punt. No he enviat res al servei.",
+    fr: () => "Le brouillon est prêt. Je n’ai rien envoyé au service.",
+  }),
   termsReady: line({
     en: () => "The proposal is ready for review. No approval was sent.",
     es: () =>
@@ -1060,13 +1076,13 @@ export const LINES = {
   /** An approval was recorded but performance is unconfirmed. */
   outcomeUncertain: line<Name & { what: string }>({
     en: (p) =>
-      `I don't know whether ${p.what} was made. I have no confirmation. Check with ${p.name}, then tell me whether it was done.`,
+      `I don't know whether ${p.what} was made. I have no confirmation. Check with ${p.name}, then confirm the outcome on the approval itself.`,
     es: (p) =>
-      `No sé si ${p.what} se hizo. No tengo confirmación. Compruébalo con ${p.name} y dime si se hizo.`,
+      `No sé si ${p.what} se hizo. No tengo confirmación. Compruébalo con ${p.name} y confirma el resultado en la propia aprobación.`,
     ca: (p) =>
-      `No sé si ${p.what} s'ha fet. No en tinc confirmació. Comprova-ho amb ${p.name} i digues-me si s'ha fet.`,
+      `No sé si ${p.what} s'ha fet. No en tinc confirmació. Comprova-ho amb ${p.name} i confirma el resultat a la mateixa aprovació.`,
     fr: (p) =>
-      `Je ne sais pas si c'est fait pour ${p.what}. Je n'ai pas de confirmation. Vérifiez auprès de ${p.name}, puis dites-moi si c'est fait.`,
+      `Je ne sais pas si c'est fait pour ${p.what}. Je n'ai pas de confirmation. Vérifiez auprès de ${p.name}, puis confirmez le résultat sur l'approbation elle-même.`,
   }),
   /**
    * After a model's answer that read the terms of changes still waiting
@@ -1467,6 +1483,24 @@ export const LINES = {
   }),
 
   // ── Which Company a request is for ─────────────────────────────────
+  serviceSuggestion: line<{ name: string | undefined }>({
+    en: ({ name }) =>
+      name
+        ? `Suggested service: ${name}. I haven’t contacted it.`
+        : "No service suggested. I haven’t contacted any company.",
+    es: ({ name }) =>
+      name
+        ? `Servicio sugerido: ${name}. No he contactado con él.`
+        : "No hay un servicio sugerido. No he contactado con ninguna empresa.",
+    ca: ({ name }) =>
+      name
+        ? `Servei suggerit: ${name}. No hi he contactat.`
+        : "No hi ha cap servei suggerit. No he contactat amb cap empresa.",
+    fr: ({ name }) =>
+      name
+        ? `Service suggéré : ${name}. Je ne l’ai pas contacté.`
+        : "Aucun service suggéré. Je n’ai contacté aucune entreprise.",
+  }),
   noRequestWaiting: line({
     en: () =>
       "There's no request waiting for a company any more. Could you type it again?",
@@ -1509,6 +1543,16 @@ export const LINES = {
       p.did === "proposed"
         ? `${list("fr", p.names)} ${p.names.length > 1 ? "ont" : "a"} préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.`
         : `${{ nothing: "Je n'ai pas pu vous donner de réponse cette fois.", read: `J'ai consulté ${list("fr", p.names)}, mais je n'ai pas pu en tirer de réponse.`, agent: `J'ai posé la question à ${list("fr", p.names)}, mais je n'ai pas pu tirer de réponse de ce qui a été dit.` }[p.did]} Redemandez-moi, ou dites-moi autrement ce que vous voulez faire.`,
+  }),
+  noAnswerUncertain: line<Names>({
+    en: (p) =>
+      `The earlier change at ${list("en", p.names)} may have been made; no new change was proposed for it. Don't ask for it again. Retry the same approval, or check with the company and confirm on that same approval whether the change was done or not done.`,
+    es: (p) =>
+      `Es posible que el cambio anterior en ${list("es", p.names)} se haya hecho; no se ha propuesto de nuevo. No vuelvas a pedirlo. Reintenta la misma aprobación o compruébalo con la empresa y confirma en esa misma aprobación si el cambio se hizo o no.`,
+    ca: (p) =>
+      `Pot ser que el canvi anterior a ${list("ca", p.names)} s'hagi fet; no s'ha tornat a proposar. No el tornis a demanar. Torna a provar la mateixa aprovació o comprova-ho amb l'empresa i confirma en aquella mateixa aprovació si el canvi s'ha fet o no.`,
+    fr: (p) =>
+      `La modification précédente chez ${list("fr", p.names)} a peut-être été faite ; elle n'a pas été proposée de nouveau. Ne la redemandez pas. Relancez la même approbation, ou vérifiez auprès de l'entreprise et confirmez sur cette même approbation si la modification a été faite ou non.`,
   }),
   noCompanyToAsk: line<Names>({
     en: (p) =>
@@ -1614,13 +1658,13 @@ export const LINES = {
   /** A new proposal with no place to keep it (`ProposalsFull`). */
   proposalsFull: line<{ name?: string | undefined }>({
     en: (p) =>
-      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
+      `${p.name ?? "The Company"} offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or confirm the outcome on each approval after checking with ${p.name ?? "the Company"}. For something new, you can start a new conversation.`,
     es: (p) =>
-      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
+      `${p.name ?? "La empresa"} ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o confirma el resultado en cada aprobación después de comprobarlo con ${p.name ?? "la empresa"}. Para algo nuevo, puedes empezar otra conversación.`,
     ca: (p) =>
-      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
+      `${p.name ?? "L'empresa"} ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o confirma el resultat a cada aprovació després de comprovar-ho amb ${p.name ?? "l'empresa"}. Per a una cosa nova, pots començar una altra conversa.`,
     fr: (p) =>
-      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
+      `${p.name ?? "L'entreprise"} a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou confirmez le résultat sur chaque approbation après vérification auprès de ${p.name ?? "l'entreprise"}. Pour autre chose, vous pouvez commencer une nouvelle conversation.`,
   }),
   /**
    * A Company that can't be removed: an approval there has an unknown

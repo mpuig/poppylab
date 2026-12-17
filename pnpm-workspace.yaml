@@ -9,6 +9,8 @@ allowBuilds:
 minimumReleaseAge: 1440
 
 overrides:
+  # Vitest pulls in Vite's development server (GHSA-p4f5-76q4-ffq7).
+  "vite@>=8.3.0 <8.3.7": "8.3.7"
   # glob <10.5 ships a CLI with a command-injection issue (advisory); we never
   # run it, but pin the patched line pulled in through OpenNext anyway.
   # OpenNext's build pulls in glob and minimatch with moderate advisories

@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 import { askModel } from "./observed-model";
 import type { ChatRequest } from "./chat-body";
 import { ownTurn } from "./chat-own";
@@ -37,31 +38,22 @@ import {
 } from "./connections";
 import type { Nameable } from "./company-names";
 import { asksNothing } from "./message-reading";
-import { demoGuided } from "./chat-demo";
+import { demoGuided, demoKey } from "./chat-demo";
 import { demoExamplesFor } from "./demo-examples";
 import { allowedLocalOrigins } from "./deployment";
 import { modelProvider } from "./free-model";
 import { catalogKeys, nameable } from "./company-catalog";
 import { languageOf } from "./language";
 import { say } from "./lines";
-import {
-  directConnection,
-  localTaskRoute,
-  ROUTING_ASK,
-  turnConnection,
-} from "./routing";
+import { directConnection, routeCompany, ROUTING_ASK } from "./routing";
 import { boundHistory } from "./session-memory";
-import { taskControlReply } from "./task-control-reply";
-import { changeTask } from "./task-memory";
-import { TASK_CANCELLED, TASK_RESUMED } from "./task-routing-context";
-import { appendHistory } from "./history-provenance";
 import { recordOwn } from "./transcript";
 import { json, type Reply } from "./web";
 
 /**
  * Which Company the turn is for, before anything is asked of one: the
  * Direct Conversation the User acts on, the Company a button or their
- * answer to Iris's question names, or the one `turnConnection` works out.
+ * answer to Iris's question names, or the one `routeCompany` works out.
  * The User's own words can connect a Company or remove one first. Sets
  * the turn's connection, what it asks there and the other Companies its
  * task needs; or answers in Iris's own words, sending nothing to any
@@ -95,10 +87,6 @@ export async function chooseCompany(
       });
     scope.connection = target;
     return undefined;
-  }
-  if (!pressed && !request.example && turn.asked === message) {
-    const local = localTaskRoute(run, message);
-    if (local) return replyToTaskControl(turn, local);
   }
   // The button for one of the Companies Iris asked about, or the User's
   // words that picked it (`which_company`): the request that waited is
@@ -319,89 +307,85 @@ export async function chooseCompany(
   // example's; nothing else of the message is read. Any other message,
   // whichever Company the User chose, is answered by Iris with the
   // examples to try, and nothing is sent.
-  const keyOf = (c: { url: string }) =>
-    catalog.find((l) => originOf(l) === originOf(c))?.key;
-  const keys = run.connections.flatMap((c) => keyOf(c) ?? []);
-  const chosen = chose === undefined ? undefined : keyOf({ url: chose });
-  const examples =
-    provider === "demo"
-      ? demoExamplesFor(asked, catalogKeys(catalog)).filter((e) => {
-          if (resumed) {
-            const keys = e.with ? [e.with, e.company] : [e.company];
-            return (
-              resumed.length === keys.length &&
-              resumed.every((c, index) => keyOf(c) === keys[index])
-            );
-          }
+  if (provider === "demo") {
+    const keys = run.connections.flatMap((c) => demoKey(turn, c) ?? []);
+    const chosen =
+      chose === undefined ? undefined : demoKey(turn, { url: chose });
+    const examples = demoExamplesFor(asked, catalogKeys(catalog)).filter(
+      (e) => {
+        if (resumed) {
+          const keys = e.with ? [e.with, e.company] : [e.company];
           return (
-            chose === undefined ||
-            (chosen !== undefined &&
-              (e.company === chosen || e.with === chosen))
+            resumed.length === keys.length &&
+            resumed.every((c, index) => demoKey(turn, c) === keys[index])
           );
-        })
-      : [];
-  if (provider === "demo" && !examples.length) return demoGuided(turn);
-  // The same words can be an example at several Companies ("my
-  // orders"): the connected one is meant, and with several connected
-  // Iris asks which; with none, the first is connected.
-  const connected = examples.filter((e) => keys.includes(e.company));
-  if (connected.length > 1) {
-    const names = connected.map(
-      (e) => catalog.find((c) => c.key === e.company)!.name,
+        }
+        return (
+          chose === undefined ||
+          (chosen !== undefined && (e.company === chosen || e.with === chosen))
+        );
+      },
     );
-    const words = say(languageOf(run), "isItFor", {
-      names,
-      why: names.length > 2 ? "each" : "both",
-    });
-    const origins = connected.map((e) =>
-      originOf(catalog.find((c) => c.key === e.company)!),
-    );
-    holdRequest(run, asked, typedBy(turn, asked));
-    run.asking = { which_company: origins };
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    return own(
-      words,
-      origins.map((company) => choice(run, { company }, catalog)),
-    );
-  }
-  const example = connected[0] ?? examples[0];
-  // An example across two Companies needs both in the conversation.
-  // Iris connects neither by itself: it says what is missing, with a
-  // button for each to connect, or to make room for it.
-  const pair = example?.with
-    ? [example.with, example.company].map((key) =>
-        catalog.find((c) => c.key === key)!,
-      )
-    : undefined;
-  if (pair?.every(Boolean)) {
-    const absent = pair.filter((c) => !connectionAt(run, c.url));
-    if (!absent.length)
-      return await severalTurn(
-        turn,
-        pair.map((c) => connectionAt(run, c.url)!),
-        connectionAt(run, pair[1]!.url)!,
+    // The same words can be an example at several Companies ("my
+    // orders"): the connected one is meant, and with several connected
+    // Iris asks which; with none, the first is connected.
+    const connected = examples.filter((e) => keys.includes(e.company));
+    if (connected.length > 1) {
+      const matches = connected.map((e) =>
+        catalog.find((c) => c.key === e.company)!,
       );
-    const room = MAX_CONNECTIONS - run.connections.length;
-    const others = run.connections.filter(
-      (c) => !pair.some((p) => originOf(p) === originOf(c)),
-    );
-    const words = say(languageOf(run), "needsTwo", {
-      reads: pair[0]!.name,
-      pays: pair[1]!.name,
-      absent: absent.map((c) => c.name),
-      have: run.connections.length,
-      remove: absent.length > room ? absent.length - room : 0,
-    });
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    boundHistory(run);
-    return own(
-      words,
-      absent.length > room
-        ? others.map((c) => choice(run, { remove: [originOf(c)] }, catalog))
-        : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
-    );
-  }
-  if (example) {
+      const names = matches.map((c) => c.name);
+      const words = say(languageOf(run), "isItFor", {
+        names,
+        why: names.length > 2 ? "each" : "both",
+      });
+      const origins = matches.map(originOf);
+      holdRequest(run, asked, typedBy(turn, asked));
+      run.asking = { which_company: origins };
+      recordOwn(run, undefined, asked, words, false, typed !== null);
+      return own(
+        words,
+        origins.map((company) => choice(run, { company }, catalog)),
+      );
+    }
+    const example = connected[0] ?? examples[0];
+    if (!example) return demoGuided(turn);
+    // An example across two Companies needs both in the conversation.
+    // Iris connects neither by itself: it says what is missing, with a
+    // button for each to connect, or to make room for it.
+    const pair = example.with
+      ? [example.with, example.company].map((key) =>
+          catalog.find((c) => c.key === key)!,
+        )
+      : undefined;
+    if (pair?.every(Boolean)) {
+      const absent = pair.filter((c) => !connectionAt(run, c.url));
+      if (!absent.length)
+        return await severalTurn(
+          turn,
+          pair.map((c) => connectionAt(run, c.url)!),
+          connectionAt(run, pair[1]!.url)!,
+        );
+      const room = MAX_CONNECTIONS - run.connections.length;
+      const others = run.connections.filter(
+        (c) => !pair.some((p) => originOf(p) === originOf(c)),
+      );
+      const words = say(languageOf(run), "needsTwo", {
+        reads: pair[0]!.name,
+        pays: pair[1]!.name,
+        absent: absent.map((c) => c.name),
+        have: run.connections.length,
+        remove: absent.length > room ? absent.length - room : 0,
+      });
+      recordOwn(run, undefined, asked, words, false, typed !== null);
+      boundHistory(run);
+      return own(
+        words,
+        absent.length > room
+          ? others.map((c) => choice(run, { remove: [originOf(c)] }, catalog))
+          : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
+      );
+    }
     // The example's own Company: connected, or connected for it as
     // "connect with" it does, with the example asked there. Only a page
     // that shows several Companies can show another.
@@ -423,15 +407,19 @@ export async function chooseCompany(
       ),
     );
   }
-  // With one Company connected, its discovery and Session start now,
-  // while the routing question is asked (`HeldTurn.prepare`): its answer
-  // only decides whether to offer another, or to go elsewhere.
-  if (run.connections.length === 1 && (chose === undefined || hinted))
-    turn.prepare?.(run.connections[0]!);
-  // The routing question, asked now: the reading of the User's words runs
-  // alongside it, and is waited for only where it decides something.
-  const routing = turnConnection(run, asked, chose, {
-    // Only a page that shows several Companies can show another.
+  // Only an unscoped typed turn can become a purely local status answer.
+  // Question/button answers, login continuations and explicit targets keep
+  // their existing paths. Do not start Company discovery for a status read.
+  const canReadStatus =
+    hint === undefined &&
+    !pressed &&
+    !turn.open &&
+    !removing &&
+    !turn.correctedLogin &&
+    asked === turn.written &&
+    turn.read !== undefined;
+  // Routing and reading can overlap; neither starts Company discovery.
+  const routed = routeCompany(run, asked, chose, {
     ...(body.companies === true ? { catalog } : {}),
     ask: (question) =>
       askModel(
@@ -441,14 +429,15 @@ export async function chooseCompany(
         ROUTING_ASK,
       ),
     reading: () => readingOf(turn),
-    taskControls: false,
+    localStatusReady: () =>
+      canReadStatus && turn.reading?.kind === "connection_status",
   });
-  const route = await routing;
-  if ("taskControl" in route) return replyToTaskControl(turn, route);
-  // One of the agent's own commands, as the reading found it in the
-  // User's typed words (`typedCommands`). For a Company chosen, the turn
-  // reads it once the Company's discovery has started (`chat.ts`), so the
-  // two overlap; for anything else, here, before Iris answers or asks.
+  const localStatus =
+    canReadStatus && (await readingOf(turn))?.kind === "connection_status";
+  const route = await routed;
+  if (localStatus) return await ownTurn(turn);
+  // For a routed Company, check typed commands in the turn before setup.
+  // Otherwise check them here, before Iris answers or asks.
   if (body.companies === true && turn.read) {
     if ("connection" in route) turn.commands = true;
     else {
@@ -458,7 +447,7 @@ export async function chooseCompany(
   }
   // What the reading decides, which ran while the routing question did:
   // a forget or a thanks, before Iris answers or asks anything here. A
-  // Company chosen goes on, and the turn decides it there (`chat.ts`).
+  // Company chosen goes on, and the turn decides it before setup (`chat-engine.ts`).
   const first = "connection" in route ? undefined : await readFirst(turn);
   if (first) return first;
   // About no Company (a greeting, a note to keep, a request to forget):
@@ -554,49 +543,6 @@ export async function chooseCompany(
   return undefined;
 }
 
-async function replyToTaskControl(
-  turn: HeldTurn,
-  route: NonNullable<ReturnType<typeof localTaskRoute>>,
-): Promise<Reply> {
-  const { conversation: run, asked, typed } = turn;
-  await readingOf(turn);
-  const words = taskControlReply(languageOf(run), route.taskControl);
-  if (route.taskControl === "resumed")
-    changeTask(run, "resumed", route.task.id);
-  else if (
-    route.taskControl === "cancelled" ||
-    route.taskControl === "completed" ||
-    route.taskControl === "suspended"
-  )
-    changeTask(run, route.taskControl);
-  recordOwn(run, undefined, asked, words, false, typed !== null);
-  if (route.taskControl === "resumed")
-    appendHistory(
-      run,
-      undefined,
-      [],
-      { role: "user", content: asked },
-      {
-        role: "assistant",
-        content: TASK_RESUMED[route.task.topic],
-        resumedTask: {
-          topic: route.task.topic,
-          companies: [...route.task.companies],
-        },
-      },
-    );
-  else if (route.taskControl === "cancelled")
-    appendHistory(
-      run,
-      undefined,
-      [],
-      { role: "user", content: asked },
-      { role: "assistant", content: TASK_CANCELLED },
-    );
-  boundHistory(run);
-  return ownAnswer(turn, words);
-}
-
 /**
  * What Iris did about the conversation's Companies, said as its own line.
  * When the message asks for something else as well, the turn carries on
@@ -608,7 +554,7 @@ function performedFor(turn: HeldTurn, done: Performed): Reply | undefined {
   const { trace, did } = scope;
   if (done.ask) run.removing = done.ask;
   if (done.offer) run.asking = { connect: done.offer };
-  trace.push(...done.trace);
+  appendTrace(trace, done.trace);
   Object.assign(did, {
     changed: done.changed,
     ...(done.left ? { left: done.left } : {}),

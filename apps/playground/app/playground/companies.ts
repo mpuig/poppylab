@@ -1,9 +1,10 @@
-import { isLocalCompany, LOCAL_ORIGINS } from "@poppy-lab/pap-core";
-import type { AgentStep } from "@poppy-lab/pap-agent/agent-steps";
-import { isSandbox } from "@poppy-lab/pap-agent/company-policy";
+import { LOCAL_ORIGINS } from "@poppy-lab/pap-core";
+import type {
+  AgentStep,
+  ProposalRef,
+  TranscriptEntry,
+} from "@poppy-lab/pap-agent/ui";
 import { DEMO_SUGGESTIONS } from "@poppy-lab/pap-agent/demo-examples";
-import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
-import type { TranscriptEntry } from "@poppy-lab/pap-agent/transcript";
 
 // Inlined at build time: local Companies in development, poppylab.dev when deployed.
 export const exampleUrl =
@@ -16,13 +17,6 @@ export const northwindUrl =
   process.env.NEXT_PUBLIC_NORTHWIND_URL ?? LOCAL_ORIGINS.northwind;
 export const fernwickUrl =
   process.env.NEXT_PUBLIC_FERNWICK_URL ?? LOCAL_ORIGINS.fernwick;
-/** Shows the sign-in control; the server decides (PAP_ACCOUNT_ORIGINS). */
-export const accountCompany = (origin: string) =>
-  isLocalCompany(origin) ||
-  isSandbox(origin) ||
-  [exampleUrl, lanternUrl, harborlineUrl, northwindUrl, fernwickUrl].some(
-    (u) => new URL(u).origin === origin,
-  );
 
 /**
  * The lab's five Companies, for the cards a new conversation starts from and

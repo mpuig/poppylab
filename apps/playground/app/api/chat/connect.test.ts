@@ -22,11 +22,12 @@ const model = vi.hoisted(() => vi.fn());
  * default it keeps the conversation's language and reads nothing else.
  */
 const read = vi.hoisted(() =>
-  vi.fn(async (_provider: string, question: { prompt: string }) =>
-    JSON.stringify({
-      language: (JSON.parse(question.prompt) as { language_so_far: unknown })
-        .language_so_far,
-    }),
+  vi.fn(
+    async (_provider: string, question: { system: string; prompt: string }) =>
+      JSON.stringify({
+        language: (JSON.parse(question.prompt) as { language_so_far: unknown })
+          .language_so_far,
+      }),
   ),
 );
 // The routing question, before the turn.
@@ -128,7 +129,7 @@ const api = (origin: string) => ({
 });
 /**
  * What each publishes in its discovery, in its own words, and what Iris
- * says it can help with there, in Iris's: kinds of task from those words.
+ * lists there, in Iris's: kinds of task from those words.
  */
 const publishes: Record<string, string> = {
   [shop]: "Products, delivery slots, your basket and orders",
@@ -137,7 +138,7 @@ const publishes: Record<string, string> = {
   [air]: "Flights, trips, seats and baggage",
   [power]: "Bills, usage, meter readings and outages",
 };
-const helps: Record<string, string> = {
+const listedTopics: Record<string, string> = {
   "Lantern Noodle Bar": "the menu, orders and deliveries",
   "Juniper Market": "orders, deliveries and your basket",
   "Harborline Bank": "balances, transactions and transfers",
@@ -332,7 +333,7 @@ describe("connect, as the reading finds it in the User's words", () => {
       about: ["Lantern"],
     });
     expect(turn.status).toBe(200);
-    const text = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`;
+    const text = `I've connected Lantern Noodle Bar. Listed for Lantern Noodle Bar: ${listedTopics["Lantern Noodle Bar"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`;
     expect(turn.answer).toMatchObject({
       text,
       mode: "own",
@@ -424,7 +425,7 @@ describe("connect, as the reading finds it in the User's words", () => {
       besides: "placeholder rest",
     });
     expect(turn.status).toBe(200);
-    const before = `I've connected Lantern Noodle Bar. I can help you there with ${helps["Lantern Noodle Bar"]}.`;
+    const before = `I've connected Lantern Noodle Bar. Listed for Lantern Noodle Bar: ${listedTopics["Lantern Noodle Bar"]}.`;
     expect(turn.answer).toMatchObject({
       before,
       from: lantern,
@@ -494,7 +495,7 @@ describe("connect, as the reading finds it in the User's words", () => {
       { about: ["Lantern", "Harborline", "Northwind", "Fernwick"] },
     );
     expect(turn.answer.text).toBe(
-      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `At ${name}, I can help you with ${helps[name]}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
+      `I've connected Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power & Light. ${["Lantern Noodle Bar", "Harborline Bank", "Northwind Air", "Fernwick Power & Light"].map((name) => `Listed for ${name}: ${listedTopics[name]}.`).join(" ")} You can ask them something now. If a request needs your account at one of them, I'll offer you a sign-in.`,
     );
     expect(run.connections.map((c) => c.url)).toEqual([
       shop,
@@ -1410,7 +1411,7 @@ describe("making room for one more Company, at six", () => {
     picks("remove", "yes");
     const done = await say("yes", modelled);
     expect(done.answer).toMatchObject({
-      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. I can help you there with ${helps["Juniper Market"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
+      text: `I've removed Lantern Noodle Bar from this conversation. You can connect it again at any time. I've connected Juniper Market. Listed for Juniper Market: ${listedTopics["Juniper Market"]}. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.`,
       mode: "own",
     });
     expect(run.connections.map((c) => c.url)).toEqual([
@@ -1912,7 +1913,7 @@ describe("which Company a message is for", () => {
       // that waited is asked there.
       const swapped = await press(turn.answer.choices[0]);
       expect(swapped.answer.before).toBe(
-        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. I can help you there with flights, trips and baggage.",
+        "I've removed Juniper Market from this conversation. You can connect it again at any time. I've connected Northwind Air. Listed for Northwind Air: flights, trips and baggage.",
       );
       expect(swapped.answer.from).toEqual(northwind);
       expect(run.connections.map((c) => c.url)).toEqual([
@@ -2105,7 +2106,7 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
     expect(turn.answer).toMatchObject({ mode: "own" });
     expect(turn.answer).not.toHaveProperty("choices");
     expect(turn.answer.text).toBe(
-      `He conectado Fernwick Power & Light y Harborline Bank. En Fernwick Power & Light puedo ayudarte con las facturas, el consumo y los cortes de suministro. En Harborline Bank puedo ayudarte con los saldos, los movimientos y las transferencias. Ya puedes preguntarles algo. Si alguna petición necesita tu cuenta en alguna de ellas, te ofreceré iniciar sesión.`,
+      `He conectado Fernwick Power & Light y Harborline Bank. Funciones indicadas para Fernwick Power & Light: las facturas, el consumo y los cortes de suministro. Funciones indicadas para Harborline Bank: los saldos, los movimientos y las transferencias. Ya puedes preguntarles algo. Si alguna petición necesita tu cuenta en alguna de ellas, te ofreceré iniciar sesión.`,
     );
     expect(run.connections.map((c) => c.url)).toEqual([shop, power, bank]);
     // Nothing went to any model: the command ended the turn.
@@ -2214,37 +2215,54 @@ describe("Iris's lines for a command, in the language the reading finds", () => 
       },
     );
 
-    it("waits for a slow reading's language only while the conversation has none: later, the model is asked once the reading's own time is up", async () => {
-      READING_ASK.languageWait = 400;
-      /** When the turn's model is asked, from the start of the message. */
-      const modelAsked = async (message: string) => {
-        let at = Number.NaN;
+    it.each([
+      { language: undefined, deadline: 400 },
+      { language: "es" as const, deadline: 20 },
+    ])(
+      "signals the reading fetch to abort before the answer at the $deadline ms deadline",
+      async ({ language, deadline }) => {
+        READING_ASK.languageWait = 400;
+        const run = await conversation([shop]);
+        if (language) run.language = language;
+        const { askModel } = await vi.importActual<
+          typeof import("@poppy-lab/llm-adapters/server")
+        >("@poppy-lab/llm-adapters/server");
+        read.mockImplementationOnce(askModel);
+        const events: string[] = [];
+        // Exercise the real adapter but never use the network. Even after
+        // receiving abort, this transport never settles.
+        const fetchReading = vi.fn((_url: unknown, init?: RequestInit) => {
+          events.push("reading fetch");
+          init?.signal?.addEventListener("abort", () =>
+            events.push("reading abort"),
+          );
+          return new Promise<Response>(() => {});
+        });
+        vi.stubGlobal("fetch", fetchReading);
+        let elapsed = Number.NaN;
+        const from = performance.now();
         model.mockImplementationOnce(async () => {
-          at = performance.now();
+          elapsed = performance.now() - from;
+          events.push("answer model");
           return "The model's answer.";
         });
-        // A reading that never answers.
-        read.mockImplementationOnce(() => new Promise<string>(() => {}));
-        const from = performance.now();
-        await say(message, modelled);
-        return at - from;
-      };
-      /** The bounds the last reading's call was given. */
-      const limits = () => (read.mock.calls.at(-1) as unknown[])[3];
-      const run = await conversation([shop]);
-      // The conversation's first language: waited for, up to its bound,
-      // and the reading's call is given that long.
-      expect(await modelAsked("placeholder words")).toBeGreaterThanOrEqual(380);
-      expect(limits()).toMatchObject({ timeout: 400 });
-      expect(run.language).toBeUndefined();
-      // Once the conversation has a language: no longer than the reading's
-      // own time, and its call is bounded by that time too, a retry's
-      // included.
-      run.language = "es";
-      expect(await modelAsked("placeholder words")).toBeLessThan(300);
-      expect(limits()).toMatchObject({ timeout: 20 });
-      expect(run.language).toBe("es");
-    });
+        try {
+          const turn = await say("placeholder words", modelled);
+          expect(turn.answer.text).toBe("The model's answer.");
+          expect(events).toEqual([
+            "reading fetch",
+            "reading abort",
+            "answer model",
+          ]);
+          expect(fetchReading).toHaveBeenCalledTimes(1);
+          expect(run.language).toBe(language);
+          if (deadline === 400) expect(elapsed).toBeGreaterThanOrEqual(380);
+          else expect(elapsed).toBeLessThan(300);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      },
+    );
   });
 
   it("keeps Iris's lines in the language the reading finds, a command's too", async () => {

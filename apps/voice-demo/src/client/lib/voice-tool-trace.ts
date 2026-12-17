@@ -55,6 +55,10 @@ export function beginToolTrace(
       const comp = typeof args.company === "string" ? args.company : "";
       return `Open sign-in: ${comp || "company"}`;
     }
+    if (name === "list_connected_companies") return "Check current connections";
+    if (name === "list_offered_services") {
+      return "Check offered services";
+    }
     if (name === "get_inbox_and_receipts") {
       return "Check pending inbox & receipts";
     }

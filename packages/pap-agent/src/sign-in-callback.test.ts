@@ -1,11 +1,19 @@
+import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
+import { signedOutLocally } from "./account-sign-in";
+import { defaultGrantStamp, matchesDefaultGrant } from "./default-grant";
+import { currentSummary, modelTurns } from "./session-memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   protocolRequest: vi.fn(),
   revokeRefreshToken: vi.fn(async () => undefined),
   papRequest: vi.fn(),
+  usesDpop: vi.fn(() => false),
+  newSession: vi.fn((connection: { sessionId?: string }) => {
+    connection.sessionId = "sid_new";
+  }),
   probeSession: vi.fn(async () => "unknown"),
-  connect: vi.fn(async () => ({})),
+  connect: vi.fn(async (_connection: import("./runtime").Connection) => ({})),
   askModel: vi.fn(async (_provider: string, question: { system: string }) =>
     question.system.startsWith("You read one message a user typed to")
       ? JSON.stringify({ language: "fr", kind: "request", follows_on: true })
@@ -21,6 +29,12 @@ vi.mock("@poppy-lab/pap-client", async (original) => ({
   protocolRequest: state.protocolRequest,
 }));
 
+vi.mock("./agent-keys", async (original) => ({
+  ...(await original<typeof import("./agent-keys")>()),
+  identity: async () => ({ privateKey: {} }),
+  clientFor: () => "https://identity.example/agent/client.json",
+}));
+
 vi.mock("./runtime", async (original) => ({
   ...(await original<typeof import("./runtime")>()),
   identity: async () => ({ privateKey: {} }),
@@ -32,10 +46,8 @@ vi.mock("./runtime", async (original) => ({
     token_endpoint: "https://food.papsandbox.com/oauth/token",
     authorization_endpoint: "https://food.papsandbox.com/oauth/authorize",
   }),
-  usesDpop: () => false,
-  newSession: (connection: { sessionId?: string }) => {
-    connection.sessionId = "sid_new";
-  },
+  usesDpop: state.usesDpop,
+  newSession: state.newSession,
   revokeRefreshToken: state.revokeRefreshToken,
   papRequest: state.papRequest,
   probeSession: state.probeSession,
@@ -50,7 +62,7 @@ vi.mock("@poppy-lab/llm-adapters/server", async (original) => ({
 
 import { answerChoice, getConversation, sendMessage, startSignIn } from "./api";
 import { keepRequest } from "./chat-questions";
-import { connected } from "./company-fixture";
+import { connected, discovered } from "./company-fixture";
 import { recordTurn } from "./transcript";
 import type { Caller } from "./web";
 import {
@@ -63,10 +75,15 @@ import {
   visitorOf,
   type Backend,
 } from "./runs";
+import { renewAccount } from "./transport";
 import { signInCallback } from "./sign-in-callback";
 import type { CookieStore } from "./web";
 
 const COMPANY = "https://food.papsandbox.com";
+const CLIENT_ID = "https://identity.example/agent/client.json";
+const fetchMock = vi.fn(() => {
+  throw new Error("External I/O forbidden");
+});
 const VISITOR_COOKIE = "v".repeat(43);
 
 function copyingBackend(): Backend {
@@ -110,9 +127,13 @@ function callbackRequest(signInState: string) {
   );
 }
 
-describe("signInCallback persistence failure handling", () => {
+describe("signInCallback", () => {
   beforeEach(() => {
     vi.stubEnv("NODE_ENV", "development");
+    fetchMock.mockClear();
+    vi.stubGlobal("fetch", fetchMock);
+    state.usesDpop.mockReset();
+    state.newSession.mockReset();
     state.protocolRequest.mockReset().mockResolvedValue({
       access_token: "new_access",
       refresh_token: "new_refresh",
@@ -129,8 +150,266 @@ describe("signInCallback persistence failure handling", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     configureBackend(memoryBackend());
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "stamps a validated DPoP login only when a PAP user is already bound (%s)",
+    async (bound) => {
+      configureBackend(copyingBackend());
+      state.usesDpop.mockReturnValue(true);
+      const visitor = visitorOf(makeCookies(""))!;
+      const caller: Caller = {
+        authentic: true,
+        localDev: true,
+        origin: "http://localhost:3000",
+        ip: "127.0.0.1",
+        user: () => visitor,
+        signIns: { holds: () => false, bind: () => {}, release: () => {} },
+      };
+      const held = await createRun(visitor, COMPANY);
+      const at = held.run.connections[0]!;
+      at.company = discovered(COMPANY, "Market");
+      if (bound) at.user = "bound-user";
+      expect(await releaseRun(visitor, held)).toBe(true);
+
+      const started = await startSignIn(caller, held.id, { company: COMPANY });
+      if (!started.ok) throw new Error(started.error);
+      const key = new URL(started.value.url).searchParams.get("state")!;
+      expect(
+        (await loadRun(visitor, held.id))!.run.connections[0]
+          ?.defaultGrantStamp,
+      ).toBeUndefined();
+      state.protocolRequest.mockResolvedValueOnce({
+        access_token: "dpop-access",
+        refresh_token: "dpop-refresh",
+        token_type: "DPoP",
+        scope: "poppy:read",
+        expires_in: 3600,
+      });
+      const response = await signInCallback(
+        callbackRequest(key),
+        makeCookies(key),
+      );
+      expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+      expect(state.protocolRequest).toHaveBeenCalledOnce();
+      const [, request, , dpop] = state.protocolRequest.mock.calls[0]!;
+      const body = new URLSearchParams(request.body);
+      expect(request.headers.DPoP).toBe("proof_test");
+      expect(body.get("grant_type")).toBe("authorization_code");
+      for (const parameter of ["resource", "audience", "session_id"])
+        expect(body.has(parameter)).toBe(false);
+      const saved = (await loadRun(visitor, held.id))!.run;
+      const c = saved.connections[0]!;
+      expect(c).toMatchObject({
+        accountToken: "dpop-refresh",
+        dpop: dpop.key,
+        companyAccount: expect.any(String),
+        user: bound ? "bound-user" : "",
+      });
+      expect(matchesDefaultGrant(c)).toBe(bound);
+      if (bound) {
+        expect(c.defaultGrantStamp).toEqual(expect.any(String));
+        const view = await getConversation(caller, held.id);
+        if (!view.ok) throw new Error(view.error);
+        expect(JSON.stringify(view.value)).not.toContain(c.defaultGrantStamp);
+        signedOutLocally(saved, c);
+      }
+      expect(c.defaultGrantStamp).toBeUndefined();
+    },
+  );
+
+  it.each(["token", "key", "account", "bearer", "partial"] as const)(
+    "retires the previous proof without stamping a %s replacement",
+    async (change) => {
+      configureBackend(copyingBackend());
+      state.usesDpop.mockReturnValue(change !== "bearer");
+      const key = "replacement-state";
+      const cookies = makeCookies(key);
+      const visitor = visitorOf(cookies)!;
+      const held = await createRun(visitor, COMPANY);
+      const at = held.run.connections[0]!;
+      Object.assign(at, {
+        ...connected(COMPANY, "Market", "orders:read"),
+        visitor,
+        user: "bound-user",
+        companyAccount: "old-account",
+        consentVersion: 1,
+        dpop: (await createIdentity()).privateKey,
+        conversation: {
+          endpoint: `${COMPANY}/conversations`,
+          id: "thread",
+          seen: [],
+        },
+        auth: {
+          state: key,
+          verifier: "verifier",
+          issuer: COMPANY,
+          scopes: "orders:read",
+          expires: Date.now() + 60_000,
+          dpop: (await createIdentity()).privateKey,
+        },
+      });
+      const previousStamp = defaultGrantStamp(at, COMPANY, CLIENT_ID);
+      if (!previousStamp) throw new Error("Expected a bound predecessor grant");
+      at.defaultGrantStamp = previousStamp;
+      expect(matchesDefaultGrant(at)).toBe(true);
+      expect(await releaseRun(visitor, held)).toBe(true);
+      state.protocolRequest.mockResolvedValueOnce({
+        access_token: "new-access",
+        refresh_token: "new-refresh",
+        token_type: change === "bearer" ? "Bearer" : "DPoP",
+        scope: "orders:read",
+        expires_in: 3600,
+      });
+      state.papRequest
+        .mockRejectedValueOnce(new ProtocolError(401, undefined))
+        .mockResolvedValueOnce({})
+        .mockImplementationOnce(async (c) => {
+          // The new grant is present when the earlier conversation is checked.
+          if (change === "token") c.accountToken = "rotated-refresh";
+          if (change === "key")
+            Object.assign(c.dpop, (await createIdentity()).privateKey);
+          if (change === "account") c.companyAccount = "changed-in-probe";
+          return {};
+        });
+      if (change === "partial")
+        state.newSession.mockImplementationOnce((c) => {
+          c.sessionId = "partially-replaced-session";
+          throw new Error("Interrupted replacement");
+        });
+
+      const response = await signInCallback(callbackRequest(key), cookies);
+      expect(response.headers.get("Location")).toBe(
+        `/playground/sign-in/${change === "partial" ? "failed" : "done"}`,
+      );
+      const c = (await loadRun(visitor, held.id))!.run.connections[0]!;
+      expect(c.defaultGrantStamp).toBeUndefined();
+      expect(matchesDefaultGrant(c)).toBe(false);
+      expect(c.accountToken).toBe(
+        change === "partial"
+          ? at.accountToken
+          : change === "token"
+            ? "rotated-refresh"
+            : "new-refresh",
+      );
+      expect(state.papRequest).toHaveBeenCalledTimes(
+        change === "partial" ? 2 : 3,
+      );
+      if (change === "account")
+        expect(c.companyAccount).toBe("changed-in-probe");
+      if (change === "key") expect(c.dpop).not.toEqual(at.auth!.dpop);
+    },
+  );
+
+  it.each([
+    ["profile", true],
+    ["profile balance", false],
+    ["profile balance orders", false],
+  ])("handles same-account re-consent to %s", async (scope, lost) => {
+    configureBackend(copyingBackend());
+    const signInState = "state_scope_change";
+    const cookies = makeCookies(signInState);
+    const visitor = visitorOf(cookies)!;
+    const held = await createRun(visitor, COMPANY);
+    const at = connected(COMPANY, "Market", "balance profile");
+    held.run.connections = [at];
+    at.companyAccount = "same-company-account";
+    at.conversation = {
+      endpoint: `${COMPANY}/conversations`,
+      id: "thread",
+      seen: [],
+    };
+    at.auth = {
+      state: signInState,
+      verifier: "verifier",
+      issuer: COMPANY,
+      scopes: "balance profile orders",
+      expires: Date.now() + 60_000,
+    };
+    recordTurn(held.run, at, "Show my balance", "Balance marker 319");
+    held.run.summary = {
+      text: "Earlier balance marker 319",
+      at: Date.now(),
+      through: 1,
+      companies: [COMPANY],
+      accounts: [COMPANY],
+      held: { [COMPANY]: at.companyAccount },
+    };
+    expect(await releaseRun(visitor, held)).toBe(true);
+    state.papRequest
+      .mockRejectedValueOnce(new ProtocolError(401, undefined))
+      .mockResolvedValue({});
+    state.protocolRequest.mockResolvedValue({
+      access_token: "new_access",
+      refresh_token: "new_refresh",
+      token_type: "Bearer",
+      scope,
+    });
+
+    const response = await signInCallback(
+      callbackRequest(signInState),
+      cookies,
+    );
+    expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+    const saved = (await loadRun(visitor, held.id))!.run;
+    expect(saved.connections[0]).toMatchObject({
+      companyAccount: at.companyAccount,
+      scopes: scope,
+    });
+    expect(!!currentSummary(saved)).toBe(!lost);
+    expect(modelTurns(saved).some((t) => t.content.includes("319"))).toBe(
+      !lost,
+    );
+  });
+
+  it("stops a chat whose early connection loses scopes without persisting a retry", async () => {
+    configureBackend(copyingBackend());
+    const visitor = "visitor-for-early-scope-loss";
+    const caller: Caller = {
+      authentic: true,
+      localDev: true,
+      origin: "http://localhost:3000",
+      ip: "127.0.0.1",
+      user: () => visitor,
+      signIns: { holds: () => false, bind: () => {}, release: () => {} },
+    };
+    const held = await createRun(visitor, COMPANY);
+    const at = connected(COMPANY, "Market", "balance profile");
+    delete at.company!.metadata!.dpop_signing_alg_values_supported;
+    held.run.connections = [at];
+    at.companyAccount = "same-company-account";
+    recordTurn(
+      held.run,
+      at,
+      "Show my balance",
+      "Synthetic private balance marker 319",
+    );
+    await releaseRun(visitor, held);
+    state.protocolRequest.mockResolvedValueOnce({
+      access_token: "new_access",
+      token_type: "Bearer",
+      scope: "profile",
+    });
+    state.connect.mockImplementationOnce(async (connection) => {
+      await renewAccount(connection).catch(() => {});
+      return {};
+    });
+
+    const reply = await sendMessage(caller, held.id, {
+      text: "Show my profile",
+      model: { provider: "anthropic" },
+    });
+    expect(state.connect).toHaveBeenCalledOnce();
+    expect(state.runModel).not.toHaveBeenCalled();
+    const saved = (await loadRun(visitor, held.id))!.run;
+    expect(saved.connections[0]?.scopes).toBe("profile");
+    expect(saved.asking).toBeUndefined();
+    expect(modelTurns(saved)).toEqual([]);
+    expect(reply).toMatchObject({ ok: false, code: "account_scope_reduced" });
   });
 
   it("redirects to failed when releaseRun fails with RunNotSaved", async () => {

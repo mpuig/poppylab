@@ -1,3 +1,4 @@
+import { joinTrace } from "./protocol-event";
 import { randomId } from "@poppy-lab/pap-client";
 import { answerConversation } from "./model-conversation";
 import { connectionNote } from "./account-permissions";
@@ -33,7 +34,7 @@ import {
   turnInstructions,
   type HeldTurn,
 } from "./chat-turn";
-import { languageOf } from "./language";
+import { languageOf, localeOf } from "./language";
 import { noAnswer } from "./no-answer";
 import { say } from "./lines";
 import {
@@ -96,12 +97,11 @@ export async function severalTurn(
   }
   conversation.calls++;
   const calls: Call[] = [];
-  const stop: { full?: { connection: Connection; error: ProposalsFull } } = {};
+  let full: { connection: Connection; error: ProposalsFull } | undefined;
   const tools = parts.map((part) =>
-    recording(part, calls, (c, error) => {
-      scope.failure = { connection: c, error };
-      if (error instanceof ProposalsFull)
-        stop.full ??= { connection: c, error };
+    recording(part, calls, (connection, error) => {
+      scope.failure = { connection, error };
+      if (error instanceof ProposalsFull) full ??= { connection, error };
     }),
   );
   if (provider === "demo") {
@@ -170,15 +170,15 @@ export async function severalTurn(
         languageOf(conversation),
         calls.map((c) => ({ ...c, company: c.company.name })),
       ),
-  }).catch((error: unknown) => {
-    throw stop.full?.error ?? error;
+    finish() {
+      // Even if the provider swallowed the failure or another call failed,
+      // the turn ends at the first Company with no room for its proposal.
+      if (full) {
+        scope.failure = full;
+        throw full.error;
+      }
+    },
   });
-  // A proposal with nowhere to keep it ends the turn with the agent's own
-  // words, whatever the model went on to say (`ProposalsFull`).
-  if (stop.full) {
-    scope.failure = stop.full;
-    throw stop.full.error;
-  }
   return severalAnswer(turn, at, text, calls, false, read);
 }
 
@@ -224,7 +224,7 @@ function severalAnswer(
   );
   // Said in the language the answer is in, and kept with it.
   const spokenIn = answerLanguage(turn);
-  const spoken = spokenText(text, spokenIn);
+  const spoken = spokenText(text, spokenIn, localeOf(conversation));
   recordCompanyTurn(turn, at, text, {
     spokenIn: spokenIn ?? null,
     company: content,
@@ -267,7 +267,7 @@ function severalAnswer(
       language: languageOf(conversation),
       ...(question ? { question } : {}),
       ...(exact !== undefined ? { data: exact } : {}),
-      trace: [...trace, ...parts.flatMap((part) => part.trace)],
+      trace: joinTrace(trace, ...parts.map((part) => part.trace)),
       // Each Company's own lines, for the Inspector to say whose.
       traces: [
         ...(trace.length ? [{ from, trace }] : []),

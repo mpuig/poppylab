@@ -120,7 +120,7 @@ export function mountSignIn(app: Hono, ctx: Ctx) {
       q.response_type !== "code" ||
       q.code_challenge_method !== "S256" ||
       !/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge ?? "") ||
-      !/^[A-Za-z0-9_-]{20,100}$/.test(q.state ?? "") ||
+      !/^[A-Za-z0-9_-]{20,256}$/.test(q.state ?? "") ||
       !q.client_id ||
       !q.redirect_uri
     )

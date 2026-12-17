@@ -5,7 +5,14 @@ import { heldFor, withoutModel } from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
 import { answers } from "./company-commands";
 import { MAX_CONNECTIONS, originOf } from "./connections";
-import type { Run } from "./runtime";
+import type { Operation, Run } from "./runtime";
+
+function finishedDecision(op: Operation | undefined) {
+  return (
+    (op?.state === "succeeded" || op?.state === "declined") &&
+    op.request === undefined
+  );
+}
 
 /** One exact manual card. Never widen a local review to the other proposals
  * that the shared operation_terms tool could otherwise enumerate. */
@@ -22,7 +29,10 @@ export function reviewCard(run: Run, ref: ProposalRef) {
     return;
   if (
     run.connections.reduce(
-      (n, c) => n + Object.keys(c.operations ?? {}).length,
+      (n, c) =>
+        n +
+        Object.values(c.operations ?? {}).filter((op) => !finishedDecision(op))
+          .length,
       0,
     ) !== 1
   )
@@ -43,12 +53,31 @@ export function reviewCard(run: Run, ref: ProposalRef) {
     return card;
 }
 
+/** The account action can finish a card outside chat. The next read may
+ * consume its obsolete prompt, never a choice or a different revision. */
+function answeredPrompt(run: Run) {
+  const open = run.asking;
+  if (!open || !("approve" in open) || open.which || open.approve.length !== 1)
+    return false;
+  const ref = open.approve[0]!;
+  const matches = run.connections.filter((c) => originOf(c) === ref.company);
+  const ops = matches.length === 1 && matches[0]!.operations;
+  if (!ops || !Object.hasOwn(ops, ref.proposal)) return false;
+  const op = ops[ref.proposal];
+  return (
+    op?.operation_id === ref.proposal &&
+    op.revision === ref.revision &&
+    finishedDecision(op)
+  );
+}
+
 /** Only an explicit local review can keep an open approval question. */
 export function supportsNativeRead(
   request: ChatRequest,
   run: Run,
-  review?: ProposalRef,
+  mode: ProposalRef | "continue" | "idle" = "idle",
 ): boolean {
+  const review = typeof mode === "object" ? mode : undefined;
   const { body } = request;
   if (
     request.provider !== "openai-compatible" ||
@@ -59,7 +88,9 @@ export function supportsNativeRead(
   )
     return false;
   if (
-    (review ? !reviewCard(run, review) : run.asking) ||
+    (review
+      ? !reviewCard(run, review)
+      : run.asking && !(mode === "continue" && answeredPrompt(run))) ||
     run.removing ||
     run.waiting !== undefined ||
     run.displacedApprovals?.length ||
@@ -72,13 +103,54 @@ export function supportsNativeRead(
         c.auth ||
         c.resume ||
         c.conversation ||
-        (!review && Object.keys(c.operations ?? {}).length),
+        // Retained outcomes are not pending work. Contact still requires
+        // the plan's own selection, capability and dispatch checks.
+        (!review &&
+          Object.values(c.operations ?? {}).some(
+            (op) => mode !== "continue" || !finishedDecision(op),
+          )),
     )
   )
     return false;
   return (
     body.company === undefined ||
     run.connections.some((c) => originOf(c) === body.company)
+  );
+}
+
+/** A navigation turn cannot even open, refresh, or consume a pending question. */
+export function taskNavigationIdle(run: Run, allowFinished = false) {
+  return (
+    !run.archived &&
+    !run.asking &&
+    !run.removing &&
+    run.waiting === undefined &&
+    !run.displacedApprovals?.length &&
+    !run.former?.length &&
+    !run.connections.some(
+      (c) =>
+        c.auth ||
+        c.resume ||
+        c.conversation ||
+        Object.values(c.operations ?? {}).some(
+          (op) => !allowFinished || !finishedDecision(op),
+        ),
+    )
+  );
+}
+
+export function supportsTaskNavigation(
+  request: ChatRequest,
+  run: Run,
+  allowFinished = false,
+) {
+  // Only text, model settings and a locale hint are meaningful here.
+  return (
+    supportsNativeRead(request, run, allowFinished ? "continue" : "idle") &&
+    taskNavigationIdle(run, allowFinished) &&
+    Object.keys(request.body).every((key) =>
+      ["message", "provider", "apiKey", "model", "language"].includes(key),
+    )
   );
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { spokenAmount, spokenText } from "./spoken";
 
 describe("amounts said in the conversation's language", () => {
@@ -294,4 +294,80 @@ describe("amounts in every language's format", () => {
       if (said.includes("12")) expect(said).toContain("12 345 678 901 234,50");
     },
   );
+});
+
+describe("spoken locales without deterministic amount reading", () => {
+  it("formats typed hundredths with locale digits, grouping and exact precision", () => {
+    expect(spokenAmount(123450, "USD", "es-MX")).toBe("1,234.50 USD");
+    expect(spokenAmount(123450, "INR", "ar-EG-u-nu-arab")).toBe("١٬٢٣٤٫٥٠ INR");
+    expect(spokenAmount(123456789, "INR", "hi-IN")).toBe("12,34,567.89 INR");
+    expect(spokenAmount(Number.MAX_SAFE_INTEGER, "EUR", "de-DE")).toBe(
+      "90.071.992.547.409,91 EUR",
+    );
+    expect(spokenAmount(-50, "JPY", "zz-ZZ")).toBe("-0.50 JPY");
+    expect(spokenAmount(-50, "JPY", "en-!")).toBe("-0.50 JPY");
+  });
+
+  it("keeps unfamiliar or ambiguous written amounts unchanged", () => {
+    expect(spokenText("El total es de $1,234.50.", "es-MX")).toBe(
+      "El total es de $1,234.50.",
+    );
+    expect(spokenText("المجموع ١٬٢٣٤٫٥٠ USD؟نعم。ثم الباقي。", "ar-EG")).toBe(
+      "المجموع ١٬٢٣٤٫٥٠ USD؟نعم。",
+    );
+    expect(
+      spokenText("合計は￥1,234.50です。確認しますか？有難う。", "ja-JP"),
+    ).toBe("合計は￥1,234.50です。確認しますか？");
+    for (const text of [
+      "Total: $1’234.50.",
+      "Total: $12٫50.",
+      "Total: 12٫50 EUR.",
+      "Total: $12٣.",
+      "Total: R$12.50.",
+    ])
+      expect(spokenText(text, "en")).toBe(text);
+  });
+
+  it("truncates unbreakable amounts without saying a numeric fragment", () => {
+    expect(spokenText(`$${"١".repeat(300)}`, "ar-EG")).toBe("…");
+  });
+});
+
+it("keeps a grapheme-safe excerpt when a number comes after an oversized word", () => {
+  expect(spokenText(`${"A".repeat(290)} 42 more.`)).toBe(`${"A".repeat(280)}…`);
+  const prefix = "A".repeat(279);
+  expect(spokenText(`${prefix}e\u0301${"A".repeat(20)} 42 more.`)).toBe(
+    `${prefix}…`,
+  );
+});
+
+it("does not say a fragment when the hard cut lands at a numeric separator", () => {
+  for (const [digit, separator] of [
+    ["1", "."],
+    ["1", "-"],
+    ["١", "٫"],
+    ["١", "٬"],
+  ] as const) {
+    const left = digit.repeat(280);
+    expect(spokenText(`${left}${separator}${digit.repeat(5)} points.`)).toBe(
+      "…",
+    );
+    expect(spokenText(`${left} ${digit.repeat(5)} points.`)).toBe("…");
+    expect(spokenText(`${left} items later.`)).toBe(`${left}…`);
+  }
+});
+
+it("uses the formatting locale for spoken cuts without treating it as the answer language", () => {
+  const segmenter = vi.spyOn(Intl, "Segmenter");
+  try {
+    const tag = "ar-EG-u-nu-arab";
+    expect(spokenText(`${"A".repeat(290)} 42 more.`, undefined, tag)).toBe(
+      `${"A".repeat(280)}…`,
+    );
+    expect(segmenter).toHaveBeenCalledWith(tag, { granularity: "grapheme" });
+    expect(spokenText("Total $12.50.", undefined, tag)).toBe("Total $12.50.");
+    expect(spokenText("Total $12.50.", "en", tag)).toBe("Total 12 dollars 50.");
+  } finally {
+    segmenter.mockRestore();
+  }
 });

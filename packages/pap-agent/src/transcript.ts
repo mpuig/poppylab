@@ -14,6 +14,7 @@ import {
   cameFrom,
   companyName,
   companyRef,
+  connectionAt,
   forPage,
   from,
   holdsAccount,
@@ -22,7 +23,12 @@ import {
   signedOutAt,
   type FromCompany,
 } from "./connections";
-import { accountsIn, appendHistory, turnAccounts } from "./history-provenance";
+import {
+  accountsIn,
+  accountsOfTurn,
+  appendHistory,
+  turnAccounts,
+} from "./history-provenance";
 import { dropLines, keepSignedOutLines } from "./inspector-log";
 import { languageOf, type Language } from "./language";
 import { say } from "./lines";
@@ -37,10 +43,11 @@ import {
   operationAccounts,
   retireAction,
 } from "./operation-store";
-import { logEntry } from "./protocol-log";
+import { logEntries } from "./protocol-log";
 import {
   forgetSummaryWith,
   MEMORY_LIMITS,
+  modelTurns,
   recentTurns,
 } from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
@@ -260,11 +267,14 @@ function clipped(entry: TranscriptEntry): TranscriptEntry {
     ...(spoken ? { spoken: cut(spoken, 600) } : {}),
     ...(steps?.length
       ? {
-          steps: steps.slice(0, TRANSCRIPT_LIMITS.steps).map((step) => ({
-            ...step,
-            text: cut(step.text, 300),
-            ...(step.args ? { args: cut(step.args, 400) } : {}),
-          })),
+          steps: steps
+            .slice(0, TRANSCRIPT_LIMITS.steps)
+            .map(({ event, ...step }) => ({
+              ...step,
+              text: cut(step.text, 300),
+              ...(event && step.text.length <= 300 ? { event } : {}),
+              ...(step.args ? { args: cut(step.args, 400) } : {}),
+            })),
         }
       : {}),
     ...(data && data.length <= TRANSCRIPT_LIMITS.data ? { data } : {}),
@@ -295,7 +305,10 @@ export function bounded(entries: TranscriptEntry[]): TranscriptEntry[] {
 
 const TURN_TAG = Symbol("turnTag");
 type TaggedTranscriptEntry = TranscriptEntry & { [TURN_TAG]?: symbol };
-const activeTurns = new WeakMap<Run, symbol>();
+const activeTurns = new WeakMap<
+  Run,
+  { tag: symbol; previousUser: Turn | undefined }
+>();
 /** What the User's message of the turn running in a conversation is. */
 const turnKinds = new WeakMap<Run, ReadKind>();
 
@@ -308,25 +321,40 @@ export function noteKind(run: Run, kind: ReadKind) {
   turnKinds.set(run, kind);
 }
 
-/**
- * The User's message before this turn's, when it was a request
- * (`ReadKind`): what an answer or a command this turn refers to. None
- * when it was anything else. A line kept before lines said what they were
- * read as has no `kind`, and counts as a request, as it did then; so does
- * a turn of a conversation kept before it had a transcript.
- */
-export function earlierRequest(run: Pick<Run, "transcript" | "history">) {
-  const tag = activeTurns.get(run as Run);
-  const before = (run.transcript ?? run.history).filter(
-    (entry) =>
-      entry.role === "user" &&
-      !entry.direct &&
-      // Not one of this turn's own.
-      (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
-  );
-  const last = before.at(-1);
-  return last && (("kind" in last && last.kind) || "request") === "request"
-    ? last.content
+const lastUserTurn = (history: readonly Turn[]) =>
+  history
+    .filter((turn) => turn.role === "user" && !turn.direct && !turn.summary)
+    .at(-1);
+
+/** The preceding request, only if its original turn is still in model context.
+ * The transcript classifies the line but cannot supply forgotten request text. */
+export function earlierRequest(run: Run) {
+  const active = activeTurns.get(run);
+  const retained = active ? active.previousUser : lastUserTurn(run.history);
+  if (!retained || !modelTurns(run).includes(retained)) return undefined;
+  if (
+    accountsOfTurn(run, retained).some((origin) => {
+      const c = connectionAt(run, origin);
+      return !c?.accountToken || c.accountUnavailable;
+    })
+  )
+    return undefined;
+  if (!run.transcript) return retained.content;
+  const tag = active?.tag;
+  const last = run.transcript
+    .filter(
+      (entry) =>
+        entry.role === "user" &&
+        !entry.direct &&
+        (!tag || (entry as TaggedTranscriptEntry)[TURN_TAG] !== tag),
+    )
+    .at(-1);
+  return last &&
+    !last.earlier &&
+    (last.kind ?? "request") === "request" &&
+    last.company === retained.company &&
+    last.content === retained.content
+    ? retained.content
     : undefined;
 }
 
@@ -340,7 +368,8 @@ export function beginTurn(run: Run): symbol {
   clearTaskRecording(run);
   rememberedTasks(run);
   const tag = Symbol("turn");
-  activeTurns.set(run, tag);
+  // Consent can be asked after recording this turn's own answer in history.
+  activeTurns.set(run, { tag, previousUser: lastUserTurn(run.history) });
   return tag;
 }
 
@@ -357,7 +386,7 @@ function withoutTurnTag(entry: TranscriptEntry): TranscriptEntry {
  * shaped exactly as `shownTranscript` shapes them.
  */
 export function endTurn(run: Run, tag: symbol, now = Date.now()) {
-  if (activeTurns.get(run) === tag) {
+  if (activeTurns.get(run)?.tag === tag) {
     clearTaskRecording(run);
     rememberedTasks(run, now);
     activeTurns.delete(run);
@@ -374,14 +403,22 @@ export function endTurn(run: Run, tag: symbol, now = Date.now()) {
   return shownEntries(run, added, now);
 }
 
+function transcriptTurn({
+  continuingTopic,
+  resumedTask,
+  taskId,
+  nativeReadEvidence,
+  ...entry
+}: Turn): TranscriptEntry {
+  void continuingTopic;
+  void taskId;
+  void resumedTask;
+  void nativeReadEvidence;
+  return entry;
+}
+
 const transcriptOf = (run: Pick<Run, "transcript" | "history">) =>
-  run.transcript ??
-  run.history.map(({ continuingTopic, resumedTask, taskId, ...entry }) => {
-    void continuingTopic;
-    void taskId;
-    void resumedTask;
-    return entry;
-  });
+  run.transcript ?? run.history.map(transcriptTurn);
 
 /**
  * Adds entries to the transcript the page shows, and not to the model's.
@@ -396,7 +433,7 @@ function show(
   ...entries: TranscriptEntry[]
 ) {
   const signedOut = accounts.length ? {} : { signedOut: true as const };
-  const tag = activeTurns.get(run);
+  const tag = activeTurns.get(run)?.tag;
   const kind = turnKinds.get(run);
   run.transcript = bounded([
     // A question is answered, or passed by, once anything follows it.
@@ -733,6 +770,17 @@ export function backToPublic(
   return withdrawProposals(run, connection);
 }
 
+/** A narrower grant also invalidates unbound replay text that may have
+ * been constructed using the wider grant. */
+export function forgetReducedScope(run: Run, connection: Connection) {
+  backToPublic(run, connection);
+  delete run.waiting;
+  delete run.waitingTyped;
+  const open = run.asking;
+  if (open && ("retry" in open || "connect" in open || "correction" in open))
+    delete run.asking;
+}
+
 /**
  * A later sign-in at a Company that its answers don't show to be for the
  * same account (`signInCallback`). The model's context and the proposals
@@ -905,7 +953,7 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
   ...(shown.steps?.length
     ? { steps: shown.steps }
     : shown.trace?.length
-      ? { steps: shown.trace.map((line) => agentStep(logEntry(line))) }
+      ? { steps: logEntries(shown.trace).map(agentStep) }
       : {}),
   ...(shown.data ? { data: shown.data } : {}),
   ...(shown.turn?.length ? { using: shown.turn.map(originOf) } : {}),
@@ -919,8 +967,12 @@ const answerEntry = (content: string, shown: Shown): TranscriptEntry => ({
  */
 export function record(run: Run, connection: Connection, ...turns: Turn[]) {
   const accounts = accountsIn(run, connection);
-  show(run, connection, accounts, ...turns);
-  appendHistory(run, connection, accounts, ...turns);
+  const recorded = turns.map(({ nativeReadEvidence, ...turn }) => {
+    void nativeReadEvidence;
+    return turn;
+  });
+  show(run, connection, accounts, ...recorded);
+  appendHistory(run, connection, accounts, ...recorded);
 }
 
 /**
@@ -1021,19 +1073,20 @@ export function recordOwn(
  * Company's label and doesn't make that Company the last turn's. The
  * model was sent the conversation's last turns, so the answer is kept
  * with the accounts whose words those could hold, as any model turn's.
- * A turn about no Company (`chat-own.ts`) has no `connection`.
+ * A turn about no Company (`chat-own.ts`) has no `connection`, but may
+ * hold the accounts it read through a local tool (`shown.turn`).
  */
 export function recordOwnTurn(
   run: Run,
   connection: Connection | undefined,
   said: string,
   answer: string,
-  shown: Pick<Shown, "context" | "typed" | "spokenIn"> = {},
+  shown: Pick<Shown, "context" | "typed" | "spokenIn" | "turn"> = {},
 ) {
   const user = { role: "user" as const, content: said };
   const accounts = turnAccounts(
     run,
-    connection ? [connection] : [],
+    shown.turn ?? (connection ? [connection] : []),
     shown.context,
   );
   show(

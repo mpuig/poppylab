@@ -6,7 +6,7 @@ import {
 import { companyProfile } from "@poppy-lab/pap-core";
 import { agentName } from "./agent";
 import { ownAnswer, type HeldTurn } from "./chat-turn";
-import { catalogKeys } from "./company-catalog";
+import { catalogCompanyAt, catalogKeys } from "./company-catalog";
 import type { Choice } from "./company-commands";
 import { connectionAt, originOf } from "./connections";
 import { demoChange, demoChangeKind, demoChangeReply } from "./demo-changes";
@@ -30,8 +30,8 @@ import { boundHistory } from "./session-memory";
 import { recordOwn } from "./transcript";
 
 /** The lab Company's key for a connection, when the catalog offers it. */
-export const demoKey = (turn: HeldTurn, connection: Connection) =>
-  turn.catalog.find((c) => originOf(c) === originOf(connection))?.key;
+export const demoKey = (turn: HeldTurn, connection: Pick<Connection, "url">) =>
+  catalogCompanyAt(connection.url, turn.catalog)?.key;
 
 /**
  * Demo mode's answer to a message that is none of its examples: Iris's
@@ -44,10 +44,11 @@ export function demoGuided(turn: HeldTurn) {
     const listed = catalog.find((c) => c.key === key);
     return listed && connectionAt(run, listed.url) ? listed : undefined;
   };
-  const keys = catalogKeys(catalog).filter((key) => connected(key));
+  const offered = catalogKeys(catalog);
+  const keys = offered.filter(connected);
   // Only the examples of Companies the catalog offers: with none, demo
   // mode says it has nothing to run here.
-  const guided = demoGuidedReply(keys, catalogKeys(catalog));
+  const guided = demoGuidedReply(keys, offered);
   const text = say(languageOf(run), "demoGuided", { none: guided.none });
   // A button runs at its example's Company when that one is connected, and
   // the same words at two of them are two buttons, each named for its own.

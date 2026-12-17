@@ -1,3 +1,4 @@
+import { conversationLanguage } from "../../shared/conversation-language.ts";
 import type {
   ConversationState,
   ModelChoice,
@@ -205,9 +206,11 @@ export async function runCompanyTool(
           convId,
           {
             text: requestText,
+            // Realtime supplies this text, not the User's decision transcript.
+            noDecisions: true,
             ...(companyOrigin ? { company: companyOrigin } : {}),
             model,
-            language: languageRef.current,
+            language: conversationLanguage(args.language, languageRef.current),
           },
           (ev) => {
             if (ev.type === "message.delta" && ev.text.trim()) {
@@ -247,7 +250,7 @@ export async function runCompanyTool(
           pendingProposals: waiting,
           companies: result.state.companies.map((c) => ({
             name: c.name,
-            signedIn: c.signedIn,
+            signedIn: c.signedIn && !c.accessLost,
           })),
         },
         { nestedSteps },
@@ -316,13 +319,15 @@ export async function runCompanyTool(
           return;
         }
         if (problem === "explicit") {
+          const spokenPhraseLanguage =
+            languageRef.current === "es" ? "es" : "en";
           rejection = finishStep("error", {
             ok: false,
             needs_confirmation: true,
             message:
               decision === "approve"
-                ? `Ask the user to say “${explicitApprovalPhrase(pending, languageRef.current)}” or use the proposal card.`
-                : `Ask the user to say “${explicitDeclinePhrase(languageRef.current)}” or use the proposal card.`,
+                ? `Ask the user to say “${explicitApprovalPhrase(pending, spokenPhraseLanguage)}” or use the proposal card.`
+                : `Ask the user to say “${explicitDeclinePhrase(spokenPhraseLanguage)}” or use the proposal card.`,
           });
           return;
         }

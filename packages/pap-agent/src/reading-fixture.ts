@@ -2,7 +2,12 @@
  * TEST ONLY: the reading of the User's message (`message-reading.ts`) as
  * a scripted model answers it.
  */
-import { READING_ASK, READING_INTRO, type Means } from "./message-reading";
+import {
+  READING_ASK,
+  READING_INTRO,
+  type Means,
+  type Reading,
+} from "./message-reading";
 
 /**
  * The reading's bounds, which a test may shorten for a slow scripted
@@ -55,7 +60,7 @@ export const readingSent = (question: { prompt: string }) =>
 export const readingAnswer = (
   fields: {
     language?: string | null;
-    kind?: "request" | "note" | "about_conversation" | null;
+    kind?: Reading["kind"];
     answer?: { option: string } | { unclear: true } | null;
     besides?: string | null;
     command?:

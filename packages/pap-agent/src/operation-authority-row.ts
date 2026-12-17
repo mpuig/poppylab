@@ -19,6 +19,8 @@ export const authoritySize = (row: Authority) =>
   Object.keys(row).filter((id) => !id.startsWith("!")).length;
 
 export const retryKey = (claim: string) => `!retry:${claim}`;
+// The source may still learn a replacement after its conversation lease ends.
+export const flightKey = (claim: string) => `!flight:${claim}`;
 export const exitKey = (accountHash: string) => `!exit:${accountHash}`;
 export function accountBlocked(
   row: Authority,
@@ -96,9 +98,10 @@ export type Resolution = {
 
 /** A settlement or older writer cannot acknowledge an in-flight Retry. */
 function clearRetry(row: Authority, { claim, nonce }: Resolution) {
-  const key = retryKey(claim),
-    marker = row[key];
-  if (nonce && Array.isArray(marker) && marker[1] === nonce) delete row[key];
+  for (const key of [retryKey(claim), flightKey(claim)]) {
+    const marker = row[key];
+    if (nonce && Array.isArray(marker) && marker[1] === nonce) delete row[key];
+  }
 }
 
 /** Only the owner can retire its fence and the IDs returned on its retries. */

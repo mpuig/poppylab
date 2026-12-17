@@ -1,3 +1,4 @@
+import type { ProposalNotice } from "../lib/realtime-voice.ts";
 import {
   withDecisionReadback,
   type PoppyApiError,
@@ -31,7 +32,7 @@ export function useVoiceProposals({
   conversation: ConversationState | null;
   clientRef: VoiceClientRef;
   invalidateVoiceTurn: () => void;
-  notifyVoice: (message: string) => void;
+  notifyVoice: (notice: ProposalNotice) => void;
   handleSessionError: HandleSessionError;
   turn: Pick<VoiceTurnState, "setErrorBanner" | "setTurnBusy">;
 }) {
@@ -99,9 +100,7 @@ export function useVoiceProposals({
         !res.proposal.informational &&
         res.code !== "agent_approval_declined"
       ) {
-        notifyVoice(
-          `The user clicked ${decision} on the ${proposal.company.name} proposal. Result: ${res.proposal.result ?? res.proposal.state}. Inform the user briefly.`,
-        );
+        notifyVoice(decision);
       }
     } catch (err) {
       handleSessionError(err, client);
@@ -113,5 +112,5 @@ export function useVoiceProposals({
       if (current()) setTurnBusy(false);
     }
   };
-  return { proposalNow, nextProposalExpiry, handleDecideProposal };
+  return { proposalNow, handleDecideProposal };
 }

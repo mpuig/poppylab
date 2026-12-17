@@ -17,7 +17,7 @@
  */
 import { agentName } from "./agent";
 import { InvalidToolArguments } from "@poppy-lab/pap-client";
-import { demoChangeReply, type DemoTools } from "./demo-changes";
+import { demoChangeReply, list, type DemoTools } from "./demo-changes";
 
 /** One of the two Companies, as the script sees it. */
 export type PayBillAt = {
@@ -27,15 +27,6 @@ export type PayBillAt = {
   signedIn: boolean;
 };
 
-const list = (value: unknown, key: string): Array<Record<string, unknown>> => {
-  const items = (value as Record<string, unknown> | null | undefined)?.[key];
-  return Array.isArray(items)
-    ? items.filter(
-        (item): item is Record<string, unknown> =>
-          !!item && typeof item === "object",
-      )
-    : [];
-};
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const refusal = (value: unknown) => {
   const error = (value as Record<string, unknown> | null | undefined)?.error;

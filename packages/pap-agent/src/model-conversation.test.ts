@@ -1,7 +1,15 @@
 import { ModelRequestError } from "@poppy-lab/llm-adapters/server";
 import { beforeEach, expect, it, vi } from "vitest";
+import { connected } from "./company-fixture";
+import { signalScopeLoss } from "./scope-loss";
+import { forgetReducedScope } from "./transcript";
 import { answerConversation } from "./model-conversation";
-import { MEMORY_LIMITS, tokensOf, wouldSummarize } from "./session-memory";
+import {
+  forgetEarlier,
+  MEMORY_LIMITS,
+  tokensOf,
+  wouldSummarize,
+} from "./session-memory";
 
 const io = vi.hoisted(() => ({ runModel: vi.fn(), summarize: vi.fn() }));
 vi.mock("./observed-model", () => io);
@@ -52,6 +60,30 @@ function fixture() {
   };
   return { turn, options, sent, execute };
 }
+
+it.each(["read", "list"])(
+  "records a failed %s before execution and never replays it",
+  async (name) => {
+    const { turn, options, execute } = fixture();
+    const calls: string[] = [];
+    execute.mockImplementationOnce(async () => {
+      expect(calls).toEqual([name]);
+      throw tooLong();
+    });
+    io.runModel.mockImplementation(async (_p, _m, tools) =>
+      tools[name].execute({}),
+    );
+    await expect(
+      answerConversation(turn, {
+        ...options,
+        onTool: (key) => calls.push(key),
+      }),
+    ).rejects.toMatchObject({ code: "provider_context" });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(io.runModel).toHaveBeenCalledTimes(1);
+    expect(options.finish).toHaveBeenCalledTimes(1);
+  },
+);
 
 it.each(["standard", "extended"] as const)(
   "uses only the retry context as evidence for final and streamed amounts: %s",
@@ -117,6 +149,22 @@ it.each(["standard", "extended"] as const)(
   },
 );
 
+it("never resurrects forgotten turns when a compacted attempt fails", async () => {
+  const { turn, options } = fixture();
+  const run = turn.conversation;
+  run.history[1]!.content = "x".repeat(36000);
+  io.runModel.mockImplementationOnce(async () => {
+    forgetEarlier(run);
+    throw Error("provider lost");
+  });
+  await expect(answerConversation(turn, options)).rejects.toThrow(
+    "provider lost",
+  );
+  expect(io.summarize).toHaveBeenCalledOnce();
+  expect(run.history.length).toBe(0);
+  expect(run.summary).toBeUndefined();
+});
+
 it("restores extended history if the compacted call fails", async () => {
   const { turn, options } = fixture();
   const run = turn.conversation;
@@ -152,6 +200,8 @@ it.each(["read", "list", "text"])(
 
 it("does not flush a buffered fragment when local tool settlement fails", async () => {
   const { turn, options, sent } = fixture();
+  turn.conversation.history[1]!.content = "x".repeat(36000);
+  const prior = structuredClone(turn.conversation.history);
   options.finish.mockRejectedValueOnce(new Error("No room for the proposal"));
   io.runModel.mockImplementationOnce(async (_p, _m, _tools, config) => {
     config.onText("Buffered answer");
@@ -161,6 +211,9 @@ it("does not flush a buffered fragment when local tool settlement fails", async 
     "No room for the proposal",
   );
   expect(sent).toEqual([]);
+  expect(io.summarize).toHaveBeenCalledOnce();
+  expect(turn.conversation.summary).toBeUndefined();
+  expect(turn.conversation.history).toEqual(prior);
 });
 
 it.each(["list", "read"])(
@@ -178,3 +231,28 @@ it.each(["list", "read"])(
     expect(sent.join("").includes("765.43")).toBe(action === "read");
   },
 );
+
+it("does not install a summary completed after its grant lost scopes", async () => {
+  const { turn, options } = fixture();
+  const run = turn.conversation;
+  const c = connected("https://bank.example", "Bank", "balance profile");
+  run.connections = [c];
+  run.history = Array.from({ length: 24 }, (_, i) => ({
+    content: figure + "x".repeat(1700),
+    role: i % 2 === 0 ? "user" : "assistant",
+    company: c.url,
+    accounts: [c.url],
+  }));
+  io.summarize.mockImplementationOnce(async () => {
+    forgetReducedScope(run, c);
+    signalScopeLoss(run, c);
+    return { whole: true, text: figure };
+  });
+  await expect(answerConversation(turn, options)).rejects.toMatchObject({
+    name: "AccountScopeReduced",
+  });
+  expect(io.summarize).toHaveBeenCalledOnce();
+  expect(io.runModel).not.toHaveBeenCalled();
+  expect(run.summary).toBeUndefined();
+  expect(run.history).toEqual([]);
+});

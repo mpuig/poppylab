@@ -58,6 +58,94 @@ const open = async (scenario, voice = true) => {
 };
 
 const scenarios = {
+  async "settings-provider-keys"() {
+    await open("settings-provider-keys", false);
+    await click("Settings");
+    await browser("fill", "#set-model-key", "fixture-openai-model");
+    await browser("select", "#set-provider", "anthropic");
+    const switchedKey = await evaluate(
+      'document.querySelector("#set-model-key").value',
+    );
+    await browser("fill", "#set-realtime-key", "fixture-realtime");
+    await browser("check", "#set-realtime-key-remember");
+    await click("Save & apply");
+    await evaluate(`(() => {
+      const fetchFixture = window.fetch;
+      window.settingsRequests = {};
+      window.fetch = (path, options) => {
+        if (path === "/api/realtime/session") {
+          settingsRequests.realtime = new Headers(options.headers).get("x-openai-api-key");
+        } else if (path.endsWith("/messages")) {
+          settingsRequests.model = JSON.parse(options.body).model;
+        }
+        return fetchFixture(path, options);
+      };
+    })()`);
+    await click("Start continuous conversation");
+    await wait(
+      (s) => s.buttons.includes("Pause voice"),
+      "Mock Realtime started",
+    );
+    await evaluate('fixture.tool("read")');
+    await wait((s) => s.messages.length === 1, "Mock Poppy turn received");
+    const requests = await evaluate("settingsRequests");
+    assert.deepEqual(
+      requests.model,
+      { provider: "demo" },
+      "The former provider's key must not be sent with the Anthropic turn",
+    );
+    assert.equal(
+      switchedKey,
+      "",
+      "Switching to Anthropic must not carry the OpenAI model key",
+    );
+    assert.equal(requests.realtime, "fixture-realtime");
+
+    const field = (selector, property) =>
+      evaluate(
+        `document.querySelector(${JSON.stringify(selector)}).${property}`,
+      );
+    const remembered = () =>
+      evaluate('JSON.parse(localStorage.getItem("poppy_voice_keys_v2"))');
+    assert.deepEqual(await remembered(), { realtime: "fixture-realtime" });
+    await click("Settings");
+    await browser("fill", "#set-model-key", "fixture-anthropic");
+    await browser("check", "#set-model-key-remember");
+    await browser("select", "#set-provider", "openai-compatible");
+    assert.equal(
+      await field("#set-model-key", "value"),
+      "fixture-openai-model",
+    );
+    assert.equal(await field("#set-model-key-remember", "checked"), false);
+    await browser("select", "#set-provider", "demo");
+    assert.equal(
+      await evaluate('!!document.querySelector("#set-model-key")'),
+      false,
+    );
+    await browser("select", "#set-provider", "anthropic");
+    assert.equal(await field("#set-model-key", "value"), "fixture-anthropic");
+    assert.equal(await field("#set-model-key-remember", "checked"), true);
+    await click("Save & apply");
+    assert.deepEqual(await remembered(), {
+      realtime: "fixture-realtime",
+      anthropic: "fixture-anthropic",
+    });
+    await evaluate('fixture.tool("read-anthropic")');
+    await wait(
+      (s) => s.messages.length === 2,
+      "Mock Poppy turn with its own key received",
+    );
+    assert.deepEqual((await evaluate("settingsRequests")).model, {
+      provider: "anthropic",
+      apiKey: "fixture-anthropic",
+    });
+
+    await click("Settings");
+    await browser("fill", "#set-model-key", "fixture-anthropic-replacement");
+    assert.equal(await field("#set-model-key-remember", "checked"), false);
+    await click("Save & apply");
+    assert.deepEqual(await remembered(), { realtime: "fixture-realtime" });
+  },
   async revision() {
     await open("revision");
     await evaluate('fixture.seed("declined")');

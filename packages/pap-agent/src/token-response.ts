@@ -20,6 +20,14 @@ const consentId = (value: unknown) => (validFdxId(value) ? value : undefined);
 const uri = (value: unknown) =>
   typeof value === "string" && value.length <= 2048 ? value : undefined;
 
+/** True if the new grant lost any scope, regardless of order or additions. */
+export function scopeReduced(before: string | undefined, after: string) {
+  const granted = new Set(after.split(" "));
+  return (
+    before?.split(" ").some((scope) => !!scope && !granted.has(scope)) ?? false
+  );
+}
+
 /** Validates an OAuth token response (RFC 6749 §5.1, §4.7). */
 export function tokenResponse(
   result: Record<string, unknown>,

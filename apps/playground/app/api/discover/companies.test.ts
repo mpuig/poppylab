@@ -33,6 +33,12 @@ import {
 import type { Run } from "@poppy-lab/pap-agent/runtime";
 import { recordTurn } from "@poppy-lab/pap-agent/transcript";
 import { POST } from "./route";
+import { GET as accountView, POST as act } from "../account/route";
+import {
+  companiesFrom,
+  offersSignIn,
+  type ConnectionView,
+} from "../../playground/company-state";
 
 const shop = "https://shop.example";
 const food = "https://food.example";
@@ -86,6 +92,51 @@ beforeEach(() => {
     .mockImplementation(async (url: string) =>
       discovered(new URL(url).origin, names[new URL(url).origin]!),
     );
+});
+
+it("offers sign-in to a sixth Company only while server policy permits its exact origin", async () => {
+  const url = "https://books.example";
+  const host = "http://localhost:3000";
+  await conversation();
+  const reload = async () => {
+    const res = await accountView(
+      new Request(`${host}/api/account?conversation=${id}`),
+    );
+    expect(res.status).toBe(200);
+    const { connections } = (await res.json()) as {
+      connections: ConnectionView[];
+    };
+    return connections;
+  };
+  try {
+    vi.stubEnv("PAP_ACCOUNT_ORIGINS", url);
+    expect((await connect(url)).status).toBe(200);
+    const first = companiesFrom(await reload());
+    expect(first.filter(offersSignIn).map((c) => c.origin)).toEqual([url]);
+    vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://other.books.example");
+    const denied = companiesFrom(await reload(), first);
+    expect(denied.map((c) => c.origin)).toContain(url);
+    expect(denied.filter(offersSignIn)).toEqual([]);
+    // An old tab still has the positive hint. The server must check again.
+    const response = await act(
+      new Request(`${host}/api/account`, {
+        method: "POST",
+        headers: {
+          origin: host,
+          "Content-Type": "application/json",
+          "X-Poppy-Conversation": id,
+        },
+        body: JSON.stringify({ action: "signin", company: url }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: "Connect to a supported account Company first.",
+    });
+    expect(discover).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("discovery for a conversation that is going on", () => {

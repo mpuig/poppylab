@@ -21,7 +21,7 @@ export type ChatBody = {
   /** The Company this turn is for, by origin, when the User chose it. */
   company?: unknown;
   message?: unknown;
-  /** The client is waiting to reconcile a decision. Text cannot decide one. */
+  /** Text cannot decide a proposal on this turn. */
   noDecisions?: unknown;
   /**
    * In place of `message`: what one of the buttons under Iris's own
@@ -112,31 +112,28 @@ export function checkChatBody(
   // Company's: anything else is refused, and so is an example for a
   // Company the catalog doesn't offer. A button that names its Company
   // runs at that Company, so its words have to be that Company's example.
-  const catalog = companyCatalog();
-  const offered = catalogKeys(catalog);
-  const at =
-    answer && "message" in answer && answer.company !== undefined
-      ? catalogCompanyAt(answer.company, catalog)?.key
-      : undefined;
-  if (
-    answer &&
-    "message" in answer &&
-    !demoExamplesFor(answer.message, offered).some(
-      (e) =>
-        answer.company === undefined ||
-        (at !== undefined && (e.company === at || e.with === at)),
+  const example = answer && "message" in answer ? answer : undefined;
+  if (example) {
+    const catalog = companyCatalog();
+    const { company, message } = example;
+    const at =
+      company === undefined
+        ? undefined
+        : catalogCompanyAt(company, catalog)?.key;
+    if (
+      !demoExamplesFor(message, catalogKeys(catalog)).some(
+        (e) =>
+          company === undefined ||
+          (at !== undefined && (e.company === at || e.with === at)),
+      )
     )
-  )
-    throw new UserFacingError(
-      "That button is for an example the demo doesn't have. Type your request instead.",
-    );
+      throw new UserFacingError(
+        "That button is for an example the demo doesn't have. Type your request instead.",
+      );
+  }
   const pressed = answer && !("message" in answer) ? answer : undefined;
   const written =
-    answer && "message" in answer
-      ? answer.message
-      : typeof body.message === "string"
-        ? body.message
-        : "";
+    example?.message ?? (typeof body.message === "string" ? body.message : "");
   if (
     !address(body.url) ||
     !address(body.company) ||
@@ -200,13 +197,13 @@ export function checkChatBody(
   return {
     // The checks above narrowed `url` and `company`. A demo button's
     // Company is the turn's, as the page's choice is.
-    body: (answer && "message" in answer && answer.company !== undefined
-      ? { ...body, company: answer.company }
+    body: (example?.company !== undefined
+      ? { ...body, company: example.company }
       : body) as ChatRequest["body"],
     direct,
     pressed,
     written,
-    example: !!answer && "message" in answer,
+    example: !!example,
     provider: typeof body.provider === "string" ? body.provider : "demo",
     // The free model's model is the deployment's to choose, never the
     // request's: another Workers AI model could cost many times more.

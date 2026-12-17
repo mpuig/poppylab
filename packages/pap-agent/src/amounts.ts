@@ -399,3 +399,20 @@ export function namedAmounts(text: string) {
   }
   return found;
 }
+
+/**
+ * For speech only: a legacy match may be part of a number in a notation
+ * that the amount check does not read. Do not pronounce that fragment.
+ */
+export function wholeWrittenAmount(
+  text: string,
+  { index, end, text: written }: WrittenAmount,
+) {
+  const before = text.slice(0, index);
+  const after = text.slice(end);
+  return (
+    !/[\p{L}\p{N}]$/u.test(before) &&
+    (!/^\d/.test(written) || !/\p{N}[.,٫٬'’\p{Zs}]$/u.test(before)) &&
+    !/^(?:\p{N}|[.,٫٬'’\p{Zs}]\p{N})/u.test(after)
+  );
+}

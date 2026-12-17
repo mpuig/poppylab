@@ -19,8 +19,10 @@ const BODY_FAILURES: Record<string, string> = {
 export async function readPublicInput<T>(
   request: Request,
   limit: number,
-  schema: ZodType<T>,
-  messages: ValidationMessages = {},
+  {
+    body: schema,
+    messages = {},
+  }: { body: ZodType<T>; messages?: ValidationMessages },
 ): Promise<ParsedInput<T>> {
   let read: unknown;
   try {

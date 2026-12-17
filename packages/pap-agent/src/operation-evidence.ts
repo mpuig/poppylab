@@ -101,6 +101,10 @@ function rememberClosure(ledger: Ledger, key: string) {
     closed.push(key);
 }
 
+export function closeSupersededRevision(ledger: Ledger, op: Operation) {
+  rememberClosure(ledger, revisionKey(op.operation_id, op.revision));
+}
+
 export function rememberOperation(ledger: Ledger, op: Operation) {
   const key = revisionKey(op.operation_id, op.revision);
   rememberRevision(ledger, key, termsDigest(op));

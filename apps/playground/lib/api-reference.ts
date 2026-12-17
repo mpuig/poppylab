@@ -520,14 +520,34 @@ export const ERROR_CODES = [
     "Rate limit exceeded. Wait the number of seconds given in the `Retry-After` header.",
   ],
   [
+    "account_rate_limited",
+    "429",
+    "Account-level rate limit refused the request before dispatch. Wait for `Retry-After` before trying again, without replaying automatically.",
+  ],
+  [
     "too_many_streams",
     "429",
     "Open SSE stream limit reached (10 concurrent streams per signed-in account, or 4 per anonymous visitor).",
   ],
   [
+    "invalid_answer",
+    "400",
+    "A structured quick-reply (`company`, `together`, `connect` or `swap`) did not match the open question or allowed Companies. Nothing was consumed.",
+  ],
+  [
     "terms_changed",
     "409",
     "The decision named a revision that isn't the proposal's current one, or the Company answered the approval with other terms. Nothing was performed; read the proposal again and show it at its current `revision`.",
+  ],
+  [
+    "approval_not_accepted",
+    "409",
+    "A `retry` of an uncertain approval was refused by the Company on the same terms. Reload the conversation and require a fresh exact `proposed` revision before allowing manual review again.",
+  ],
+  [
+    "approval_unsettled",
+    "409",
+    "An account-wide approval fence blocked a new decision or removal while another approval for that Company account remains unsettled. Check the original conversation instead of sending a new approval.",
   ],
   [
     "proposal_expired",
@@ -583,7 +603,42 @@ export const ERROR_CODES = [
   [
     "proposals_full",
     "409",
-    'All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can\'t be kept for approval. Nothing was done. Retry one of them, or once the person has checked with the Company settle it with their word (the decision `settle`, or a message: "it was done", "it wasn\'t done"); for something new, start a new conversation.',
+    "All 20 proposals kept for that Company are approvals already sent whose outcome is unknown, so a new one can't be kept for approval. Nothing was done. Retry one of them, or once the person has checked with the Company settle it with their word (an explicit `settle` decision); for something new, start a new conversation.",
+  ],
+  [
+    "conversation_read_conflict",
+    "409",
+    "A consistent read could not be obtained across concurrent writes. Retry the read, not a mutation, and do not treat the failure as an empty list.",
+  ],
+  [
+    "conversation_save_conflict",
+    "409",
+    "The conversation lock expired before saving, and a newer write won. Reload the conversation and check the outcome before taking another action.",
+  ],
+  [
+    "conversation_not_saved",
+    "503",
+    "Conversation storage was unavailable when saving. Check `dispatchState` and `operationState` if present, and reload before deciding what to do.",
+  ],
+  [
+    "conversation_too_large",
+    "507",
+    "The conversation exceeded the stored byte limit, so the change could not be saved. Reload to inspect any surviving state, or start a new conversation.",
+  ],
+  [
+    "conversation_full",
+    "409",
+    "The conversation has too little remaining space to connect another Company. Remove a Company or start a new conversation.",
+  ],
+  [
+    "instruction_conflict",
+    "409",
+    "Concurrent updates collided while saving a standing instruction. Nothing was saved; send the update again.",
+  ],
+  [
+    "discovery_failed",
+    "422",
+    "The Company URL failed Poppy discovery or metadata validation. No conversation was created.",
   ],
 ] as const;
 

@@ -5,9 +5,11 @@ import {
   languageHint,
   languageNote,
   languageOf,
+  localeOf,
   LANGUAGES,
   listIn,
   quoteIn,
+  uiLanguageFor,
 } from "./language";
 
 describe("a conversation's language", () => {
@@ -47,17 +49,25 @@ describe("a request's language hint, read leniently", () => {
     type Kept = {
       language?: "en" | "es" | "ca" | "fr";
       hinted?: "en" | "es" | "ca" | "fr";
+      locale?: string;
     };
     const run: Kept = {};
-    hintFor(run, "fr");
+    hintFor(run, "FR_ca");
     expect(languageOf(run)).toBe("fr");
-    expect(run).toEqual({ hinted: "fr" });
+    expect(run).toEqual({ hinted: "fr", locale: "fr-CA" });
     // A request with no hint it can use keeps the one before.
     hintFor(run, undefined);
     expect(languageOf(run)).toBe("fr");
     // A language a reading found comes first.
     run.language = "ca";
     expect(languageOf(run)).toBe("ca");
+    expect(localeOf(run)).toBe("fr-CA");
+    hintFor(run, "ar-eg-u-nu-arab");
+    expect(languageOf(run)).toBe("ca");
+    expect(localeOf(run)).toBe("ar-EG-u-nu-arab");
+    hintFor(run, "en_US.UTF-8");
+    expect(run.hinted).toBe("en");
+    expect(localeOf(run)).toBe("ar-EG-u-nu-arab");
     expect(languageOf({})).toBe("en");
   });
 });
@@ -116,5 +126,14 @@ describe("lists and quotes in each language", () => {
     expect(quoteIn("en", "my orders")).toBe("“my orders”");
     expect(quoteIn("es", "mis pedidos")).toBe("«mis pedidos»");
     expect(quoteIn("fr", "mes commandes")).toBe("« mes commandes »");
+  });
+});
+
+describe("UI language selection", () => {
+  it("selects the supported primary language or explicitly falls back to English", () => {
+    expect(uiLanguageFor("es-MX")).toBe("es");
+    expect(uiLanguageFor("fr-CA")).toBe("fr");
+    for (const locale of ["ja-JP", "ar-EG", "zz-ZZ", "fr-!", undefined])
+      expect(uiLanguageFor(locale)).toBe("en");
   });
 });

@@ -1444,7 +1444,12 @@ describe("a conversation stored before the core was a package", () => {
     const deltas = events.slice(0, -1);
     const result = events.at(-1)!.result as {
       replaced: boolean;
-      messages: Array<{ from: string; text: string; id?: string }>;
+      messages: Array<{
+        from: string;
+        text: string;
+        id?: string;
+        steps?: unknown[];
+      }>;
       state: { messages: Array<{ from: string; text: string }> };
     };
     expect(result.replaced).toBe(false);
@@ -1452,6 +1457,13 @@ describe("a conversation stored before the core was a package", () => {
     expect(result.messages.map((m) => m.from)).toEqual(["company", "agent"]);
     expect(result.messages[0]!.text).toContain("delivery slot directly");
     expect(result.messages[1]!.text).toContain("Lantern Noodle Bar");
+    // Internal event facts must not extend the strict v1 step shape.
+    expect(result.messages[1]!.steps).toContainEqual({
+      text: "Started a Poppy Session, signed in",
+      how: "setup",
+      access: null,
+      state: "done",
+    });
     expect(result.state.messages).toHaveLength(
       priorCount + result.messages.length,
     );

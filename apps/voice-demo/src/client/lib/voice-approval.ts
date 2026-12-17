@@ -130,7 +130,17 @@ export function proposalKey(
   state: ConversationState | null,
 ): string | undefined {
   const p = pendingVoiceProposal(state);
-  return p && JSON.stringify([state?.id, p.company.origin, p.id, p.revision]);
+  // A restriction arriving during verification invalidates the old utterance.
+  return (
+    p &&
+    JSON.stringify([
+      state?.id,
+      p.company.origin,
+      p.id,
+      p.revision,
+      p.tapOnly === true,
+    ])
+  );
 }
 
 export function hasPendingProposal(state: ConversationState | null): boolean {
@@ -159,6 +169,7 @@ export function canAutoContinue(
 export function isVoiceApprovalEligible(p: Proposal): boolean {
   const t = p.terms;
   return (
+    p.tapOnly === undefined &&
     p.company.origin === DEMO_JUNIPER &&
     Object.keys(t).length === 7 &&
     t.kind === "delivery" &&

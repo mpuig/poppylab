@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 /**
  * Decisions on proposals: the ones that wait for the User, before and
  * after a turn, the question that asks for an approval, and the User's
@@ -7,6 +8,7 @@
 import { actOn } from "./account";
 import {
   approvalQuestion,
+  distinctApprovalLabels,
   proposalName,
   type ProposalRef,
 } from "./approval-question";
@@ -31,6 +33,7 @@ import {
   operationActionable,
   operationDisclosure,
 } from "./operation-policy";
+import { approvalRequiresCard } from "./operation-terms";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { PROPOSED_THEN, stillWaitingRead } from "./operation-note";
 import type { Connection, Operation, Run } from "./runtime";
@@ -141,12 +144,22 @@ function decisionChoices(
   waiting: ReadonlyArray<{ connection: Connection; op: Operation }>,
   catalog: readonly Nameable[],
 ) {
-  return waiting
-    .flatMap(({ connection, op }) => [
-      choice(run, { approve: refOf(connection, op) }, catalog),
-      choice(run, { decline: refOf(connection, op) }, catalog),
-    ])
-    .slice(0, 8);
+  if (waiting.some(({ op }) => approvalRequiresCard(op))) return [];
+  const language = languageOf(run);
+  const distinguish = waiting.length > 1;
+  const choices = waiting.flatMap(({ connection, op }) => {
+    const ref = refOf(connection, op);
+    return [
+      choice(run, { approve: ref }, catalog, distinguish),
+      choice(run, { decline: ref }, catalog, distinguish),
+    ];
+  });
+  return distinctApprovalLabels(
+    choices.map(({ label }) => label),
+    language,
+  )
+    ? choices.slice(0, 8)
+    : [];
 }
 
 /**
@@ -167,17 +180,19 @@ export function askApproval(
       op,
       company: companyName(connection),
     }));
+  const choices = decisionChoices(run, all, catalog);
   const asked = approvalQuestion(
     words(fresh),
     words(others),
     Date.now(),
     languageOf(run),
+    !choices.length,
   );
   if (!asked) return undefined;
   const question = {
     text: lead ? `${lead} ${asked.text}` : asked.text,
     spoken: lead ? `${lead} ${asked.spoken}` : asked.spoken,
-    choices: decisionChoices(run, all, catalog),
+    choices: asked.cardOnly ? [] : choices,
     // The new ones arrived here; the others' cards are where they came.
     proposals: fresh.map(({ connection, op }) => refOf(connection, op)),
   };
@@ -210,6 +225,8 @@ export function askWithdrawal(
   { connection, op }: { connection: Connection; op: Operation },
   catalog: readonly Nameable[],
 ): Question {
+  if (approvalRequiresCard(op))
+    return askApproval(run, [{ connection, op }], [], catalog)!;
   const language = languageOf(run);
   const text = say(language, "withdrawAsk", {
     what: proposalName(op, companyName(connection), language),
@@ -297,7 +314,11 @@ export const endedAsking = (run: Run) => lastAsked(run);
 function waitingAtRef(run: Run, ref: ProposalRef) {
   const connection = connectionAt(run, ref.company);
   const op = connection?.operations?.[ref.proposal];
-  return connection && op && live(op) && op.revision === ref.revision
+  return connection &&
+    op &&
+    live(op) &&
+    op.revision === ref.revision &&
+    operationActionable(run, connection, op)
     ? { connection, op }
     : undefined;
 }
@@ -347,6 +368,15 @@ function declineQuestion(
 ): Question {
   const connection = connectionAt(run, ref.company);
   const op = connection?.operations?.[ref.proposal];
+  if (
+    connection &&
+    op &&
+    op.revision === ref.revision &&
+    live(op) &&
+    operationActionable(run, connection, op) &&
+    approvalRequiresCard(op)
+  )
+    return askApproval(run, [{ connection, op }], [], catalog, said)!;
   const name = connection
     ? companyName(connection)
     : nameFor(run, originOf({ url: ref.company }));
@@ -380,7 +410,7 @@ export function askDecline(
   said: string,
 ): Answered {
   const question = declineQuestion(turn.conversation, ref, turn.catalog, said);
-  return { reply: ownAnswer(turn, question.text, question.choices) };
+  return askedReply(turn, question);
 }
 
 /**
@@ -462,7 +492,7 @@ export async function decide(
         `(The user declined ${proposalName(op, name)}. Nothing was done, and it no longer waits.)`,
       );
     const { scope } = turn;
-    scope.trace.push(...trace);
+    appendTrace(scope.trace, trace);
     scope.did.before = scope.did.before ? `${scope.did.before} ${text}` : text;
     replaceRequest(turn, then!, "already-shown");
     return undefined;
@@ -506,7 +536,12 @@ export async function decide(
   }
   if (op.state !== "proposed" || (decision === "decline" && !live(op)))
     return record(settled(op, what, name, done.approve, language));
-  if (op.tapOnly && typed) {
+  // A structured chat answer cannot substitute for the separate approval
+  // of a tap-only card. An exact explicit decline remains a local action.
+  const manual =
+    (decision === "approve" && op.tapOnly) ||
+    (typed && approvalRequiresCard(op));
+  if (manual) {
     const review = askApproval(
       run,
       [{ connection, op }],
@@ -517,7 +552,7 @@ export async function decide(
     );
     if (review) return askedReply(turn, review);
   }
-  if (turn.noDecisions || (op.tapOnly && typed)) {
+  if (turn.noDecisions || manual) {
     const text = say(language, "notSent", { name, ...done });
     recordAsked(run, connection, accounts, { said, text });
     return { reply: ownAnswer(turn, text, []) };
@@ -626,16 +661,31 @@ function remaining(
   }
   const language = languageOf(run);
   const names = left.map(({ connection: c, op }) =>
-    proposalName(op, companyName(c), language),
+    proposalName(op, companyName(c), language, left.length > 1),
   );
-  const follow =
-    left.length === 1
+  const candidates = decisionChoices(run, left, turn.catalog);
+  const follow = approvalQuestion(
+    [],
+    left.map(({ connection: c, op }) => ({
+      op,
+      company: companyName(c),
+    })),
+    Date.now(),
+    language,
+    !candidates.length,
+  );
+  const choices = follow?.cardOnly ? [] : candidates;
+  const later =
+    (follow?.cardOnly ? follow.text : undefined) ??
+    (left.length === 1
       ? say(language, "stillWaitsOne", { what: names[0]! })
-      : say(language, "stillWaitMany", { names });
+      : say(language, "stillWaitMany", { names }));
   const question = {
-    text: `${text} ${follow}`,
-    spoken: spokenText(`${text} ${follow}`, language),
-    choices: decisionChoices(run, left, turn.catalog),
+    text: `${text} ${later}`,
+    spoken: follow?.cardOnly
+      ? `${spokenText(text, language)} ${follow.spoken}`
+      : spokenText(`${text} ${later}`, language),
+    choices,
   };
   run.asking = {
     approve: left.map(({ connection: c, op }) => refOf(c, op)),
@@ -655,6 +705,7 @@ function remaining(
   return {
     reply: ownAnswer(turn, question.text, question.choices, {
       ...extra,
+      ...(follow?.cardOnly && { spoken: question.spoken }),
     }),
   };
 }

@@ -1,24 +1,16 @@
-/**
- * With one Company connected, the turn asks the routing question, which
- * can offer another of the catalog's. That Company's discovery and Session
- * start while the question is asked, so the turn doesn't wait for one
- * after the other; nothing of the User's request reaches it before the
- * question has answered, and a turn the answer takes elsewhere keeps none
- * of its lines.
- *
- * The real runtime; only the network, discovery and the models are
- * replaced. The routing question is scripted to answer only when the test
- * lets it. The messages are placeholders.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const transport = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
 const discover = vi.hoisted(() => vi.fn());
 const model = vi.hoisted(() => vi.fn());
-/** The routing question's answer, given when the test resolves it. */
+/** Gates for the two model questions; discovery and transport stay observable. */
+const reading = vi.hoisted(() => ({
+  answer: Promise.resolve("{}"),
+  asked: () => {},
+}));
 const routing = vi.hoisted(() => ({
-  answer: Promise.resolve('{"companies": []}'),
+  answer: Promise.resolve("{}"),
   asked: () => {},
 }));
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
@@ -30,8 +22,10 @@ vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: model,
   askModel: async (_provider: string, question: { system: string }) => {
-    if (question.system.startsWith(READING_INTRO))
-      return readingAnswer({ language: "en", kind: "request" });
+    if (question.system.startsWith(READING_INTRO)) {
+      reading.asked();
+      return reading.answer;
+    }
     if (question.system.startsWith(ROUTING_INTRO)) {
       routing.asked();
       return routing.answer;
@@ -83,7 +77,7 @@ const api = {
 
 let count = 0;
 let id = "";
-async function conversation() {
+async function conversation({ several = false } = {}) {
   const run: Run = {
     protocol: "1.0",
     visitor: "",
@@ -91,13 +85,16 @@ async function conversation() {
     calls: 0,
     busy: false,
     history: [],
-    connections: [connected(bank, "Harborline Bank")],
+    connections: [
+      connected(bank, "Harborline Bank"),
+      ...(several ? [connected(air, "Northwind Air")] : []),
+    ],
   };
   id = `run_chat_latency_${String(++count).padStart(4, "0")}`;
   await seedRun("l".repeat(43), id, run);
   return run;
 }
-const say = () =>
+const say = (message = MESSAGE) =>
   POST(
     new Request("http://localhost:3000/api/chat", {
       method: "POST",
@@ -110,7 +107,7 @@ const say = () =>
         provider: "anthropic",
         apiKey: "key",
         companies: true,
-        message: MESSAGE,
+        message,
       }),
     }),
   ).then(async (response) => response.json());
@@ -119,21 +116,20 @@ const carried = () =>
   transport.mock.calls.filter(([, init]) =>
     JSON.stringify(init ?? {}).includes("placeholder words"),
   );
-/** Lets the routing question answer `text`, once the test says. */
-function holdRouting() {
-  let release: (text: string) => void = () => {};
-  let asked: () => void = () => {};
-  const askedYet = new Promise<void>((resolve) => (asked = resolve));
-  routing.answer = new Promise<string>((resolve) => (release = resolve));
-  routing.asked = asked;
-  return { askedYet, release };
+/** Lets one model question answer only when the test releases it. */
+function hold(question: typeof routing) {
+  let release!: (text: string) => void;
+  const asked = new Promise<void>((resolve) => (question.asked = resolve));
+  question.answer = new Promise<string>((resolve) => (release = resolve));
+  return { asked, release };
 }
-const until = async (done: () => boolean) => {
-  for (let i = 0; i < 200 && !done(); i++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
-};
+const requestReading = readingAnswer({ language: "en", kind: "request" });
 
 beforeEach(() => {
+  reading.answer = Promise.resolve(requestReading);
+  reading.asked = () => {};
+  routing.answer = Promise.resolve(routingAnswer([bank]));
+  routing.asked = () => {};
   transport.mockReset().mockImplementation(async (url) => {
     const { pathname } = new URL(url);
     if (pathname === "/poppy/openapi.json") return api;
@@ -148,45 +144,105 @@ beforeEach(() => {
   model.mockReset().mockResolvedValue("The model's answer.");
 });
 
-describe("a turn with one Company connected", () => {
-  it("starts that Company's discovery before the routing question answers, and sends it nothing of the request until then", async () => {
-    await conversation();
-    const { askedYet, release } = holdRouting();
-    const turn = say();
-    await askedYet;
-    await until(() => discover.mock.calls.length > 0);
-    // Discovery started while the routing question waits.
-    expect(discover.mock.calls.map(([url]) => new URL(url).origin)).toEqual([
-      bank,
-    ]);
-    expect(model).not.toHaveBeenCalled();
-    expect(carried()).toEqual([]);
-    release(routingAnswer([bank]));
-    const answer = await turn;
-    expect(answer.text).toBe("The model's answer.");
-    // Discovered once, for the turn, and its lines are the turn's.
-    expect(discover).toHaveBeenCalledTimes(1);
-    expect(
-      answer.trace.some((line: string) => line.startsWith("Poppy 1.0 Session")),
-    ).toBe(true);
+it("skips fallback routing when a multi-Company connection status reading is ready", async () => {
+  await conversation({ several: true });
+  reading.answer = Promise.resolve(
+    readingAnswer({ language: "en", kind: "connection_status" }),
+  );
+  const fallback = vi.fn();
+  routing.asked = fallback;
+  vi.stubEnv("TYPESAFE_API_KEY", "offline-fixture");
+  const jev = vi.fn(async () => {
+    // Let the already-resolved reading finish parsing before Jev fails.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return new Response(null, { status: 503 });
   });
+  vi.stubGlobal("fetch", jev);
+  try {
+    const answer = await say("Where am I signed in right now?");
+    expect(answer).toMatchObject({ mode: "own", text: "The model's answer." });
+    expect(answer).not.toHaveProperty("from");
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    expect(jev).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
 
-  it("keeps none of that discovery's lines when the routing question takes the turn to an offer", async () => {
+describe("a turn with one Company connected", () => {
+  it.each(["reading", "routing"] as const)(
+    "overlaps reading and routing and sets up only the selected Company when %s answers first",
+    async (first) => {
+      await conversation();
+      const route = hold(routing);
+      const read = hold(reading);
+      const release = {
+        reading: () => read.release(requestReading),
+        routing: () => route.release(routingAnswer([bank])),
+      };
+      const turn = say();
+      await Promise.all([read.asked, route.asked]);
+      release[first]();
+      // Drain continuations from the first answer while the other is held.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const whileHeld = [discover, transport, model].map(
+        (mock) => mock.mock.calls.length,
+      );
+      release[first === "reading" ? "routing" : "reading"]();
+      const answer = await turn;
+      expect(whileHeld).toEqual([0, 0, 0]);
+      expect(answer.text).toBe("The model's answer.");
+      expect(discover.mock.calls.map(([url]) => new URL(url).origin)).toEqual([
+        bank,
+      ]);
+      expect(carried()).toEqual([]);
+      const trace: string[] = answer.trace;
+      const index = trace.findIndex((line) =>
+        line.startsWith("Poppy 1.0 Session signed out"),
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(answer.traceEvents).toContainEqual({
+        index,
+        text: trace[index],
+        event: { kind: "session", signedIn: false },
+      });
+    },
+  );
+
+  it("does not contact either Company when the route is an alternate offer", async () => {
     await conversation();
-    const { askedYet, release } = holdRouting();
-    const turn = say();
-    await askedYet;
-    release(routingAnswer([air]));
-    const answer = await turn;
-    // An offer of the catalog's airline: never a turn at the bank.
+    routing.answer = Promise.resolve(routingAnswer([air]));
+    const answer = await say();
     expect(answer.mode).toBe("own");
     expect(answer.choices).toEqual([
       expect.objectContaining({ answer: { connect: air } }),
     ]);
     expect(model).not.toHaveBeenCalled();
-    expect(carried()).toEqual([]);
-    expect(
-      answer.trace.some((line: string) => line.startsWith("Poppy 1.0 Session")),
-    ).toBe(false);
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    expect(answer.trace).toEqual([]);
+    expect(answer.traceEvents).toBeUndefined();
   });
+
+  it.each([
+    ["Am I signed in here?", { kind: "connection_status" }],
+    ["Thanks", { only_acknowledges: "thanks" }],
+  ] as const)(
+    "answers %s locally even when routing selects the Company",
+    async (message, fields) => {
+      await conversation();
+      reading.answer = Promise.resolve(
+        readingAnswer({ language: "en", ...fields }),
+      );
+      const answer = await say(message);
+      expect(answer.mode).toBe("own");
+      expect(answer).not.toHaveProperty("from");
+      expect(discover).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(answer.traceEvents).toBeUndefined();
+    },
+  );
 });

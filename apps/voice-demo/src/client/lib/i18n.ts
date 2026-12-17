@@ -89,7 +89,7 @@ export type Copy = {
   providerLabel: string;
   modelNameLabel: string;
   modelApiKeyLabel: string;
-  rememberKeysLabel: string;
+  rememberKeyLabel: string;
   sectionVad: string;
   vadSensitivityLabel: string;
   saveSettings: string;
@@ -189,7 +189,7 @@ const es: Copy = {
   providerLabel: "Proveedor",
   modelNameLabel: "Modelo (opcional)",
   modelApiKeyLabel: "API key del modelo",
-  rememberKeysLabel: "Recordar claves en este navegador (localStorage)",
+  rememberKeyLabel: "Recordar esta clave en este navegador (localStorage)",
   sectionVad: "Detección de voz (VAD)",
   vadSensitivityLabel: "Sensibilidad del micrófono",
   saveSettings: "Guardar y aplicar",
@@ -283,7 +283,7 @@ const en: Copy = {
   providerLabel: "Provider",
   modelNameLabel: "Model (optional)",
   modelApiKeyLabel: "Model API key",
-  rememberKeysLabel: "Remember keys in this browser (localStorage)",
+  rememberKeyLabel: "Remember this key in this browser (localStorage)",
   sectionVad: "Voice Activity Detection (VAD)",
   vadSensitivityLabel: "Microphone sensitivity",
   saveSettings: "Save & apply",

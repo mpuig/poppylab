@@ -249,6 +249,15 @@ export function mountSessions(app: Hono, ctx: Ctx, tenancy: Tenancy) {
         // Re-read after awaiting proof verification so concurrent first
         // requests for the same sid cannot overwrite each other.
         now = Date.now();
+        // Revocation can complete while the proof is being verified. Never
+        // bind a holder or dispatch on detached (or now expired) records.
+        if (
+          state.tokens[tokenHash(token)] !== record ||
+          state.grants[record.grant] !== grant ||
+          record.expires < now ||
+          grant.expires < now
+        )
+          return invalidToken();
         found = lookup(now);
         if (found.refused) return found.refused;
         session = found.session;

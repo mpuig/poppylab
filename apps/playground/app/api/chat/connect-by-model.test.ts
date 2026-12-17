@@ -249,10 +249,10 @@ const routesTo = (origin: string) =>
   choose.mockResolvedValueOnce(routingAnswer([origin]));
 /** What Iris says it did when it connected Lantern, in each language. */
 const HAPPENED: Record<Language, string> = {
-  en: "I've connected Lantern Noodle Bar. I can help you there with the menu, orders and deliveries. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.",
-  es: "He conectado Lantern Noodle Bar. Puedo ayudarte con la carta, los pedidos y las entregas. Ya puedes preguntarle algo. Si alguna petición necesita tu cuenta allí, te ofreceré iniciar sesión.",
-  ca: "He connectat Lantern Noodle Bar. T'hi puc ajudar amb la carta, les comandes i els lliuraments. Ja li pots preguntar alguna cosa. Si alguna petició necessita el teu compte allà, t'oferiré iniciar sessió.",
-  fr: "J'ai connecté Lantern Noodle Bar. Je peux vous aider pour la carte, les commandes et les livraisons. Vous pouvez lui demander quelque chose maintenant. Si une demande a besoin de votre compte là-bas, je vous proposerai de vous connecter.",
+  en: "I've connected Lantern Noodle Bar. Listed for Lantern Noodle Bar: the menu, orders and deliveries. You can ask it something now. If a request needs your account there, I'll offer you a sign-in.",
+  es: "He conectado Lantern Noodle Bar. Funciones indicadas para Lantern Noodle Bar: la carta, los pedidos y las entregas. Ya puedes preguntarle algo. Si alguna petición necesita tu cuenta allí, te ofreceré iniciar sesión.",
+  ca: "He connectat Lantern Noodle Bar. Funcions indicades per a Lantern Noodle Bar: la carta, les comandes i els lliuraments. Ja li pots preguntar alguna cosa. Si alguna petició necessita el teu compte allà, t'oferiré iniciar sessió.",
+  fr: "J'ai connecté Lantern Noodle Bar. Fonctions indiquées pour Lantern Noodle Bar : la carte, les commandes et les livraisons. Vous pouvez lui demander quelque chose maintenant. Si une demande a besoin de votre compte là-bas, je vous proposerai de vous connecter.",
 };
 
 describe("connecting a Company on the model's word, in the User's language", () => {

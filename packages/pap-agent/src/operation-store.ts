@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { originOf } from "./connections";
 import {
   applyManualOnly,
   assertHistoricalRevision,
+  closeSupersededRevision,
   ClosedRevisionReplay,
   fingerprint,
   rememberOperation,
@@ -77,6 +79,8 @@ type OfferContext = {
   labels?: Record<string, string> | undefined;
   direct?: true;
   tapOnly?: true;
+  /** The caller lost permission to publish a dispatched replacement. */
+  supersedeOnly?: Operation;
 };
 
 export const storedOperation = (connection: Operations, id: string) =>
@@ -102,7 +106,7 @@ export function recordOperation(
   connection: Operations,
   raw: unknown,
   request: NonNullable<Operation["request"]>,
-  { answers, labels, direct, tapOnly }: OfferContext = {},
+  { answers, labels, direct, tapOnly, supersedeOnly }: OfferContext = {},
 ) {
   const clean = validateOperation(raw);
   const previous = storedOperation(connection, clean.operation_id);
@@ -137,7 +141,29 @@ export function recordOperation(
   if (changesNothing({ ...clean, state: "proposed" }))
     throw new UnchangedProposal();
 
+  if (supersedeOnly) {
+    // Validate the successor above but never install its terms or request.
+    if (
+      previous !== supersedeOnly ||
+      previous.state !== "proposed" ||
+      previous.approval ||
+      previous.revision === clean.revision
+    )
+      throw Error("Replacement no longer matches");
+    closeSupersededRevision(connection, previous);
+    normalizeOperations(connection);
+    throw new ClosedRevisionReplay();
+  }
+
   const same = previous?.revision === clean.revision ? previous : undefined;
+  // A rediscovered card cannot silently change the destination or arguments
+  // behind a disclosure. An uncertain approval is handled separately above.
+  if (
+    same?.state === "proposed" &&
+    (same.tapOnly || tapOnly) &&
+    !isDeepStrictEqual(same.request, request)
+  )
+    throw new Error("Company changed the request behind a tap-only revision");
   // Never reuse an approval the Company already answered. When we do keep
   // an approval, keep the exact request that carried it as well (§6–7).
   const approval =
@@ -232,7 +258,10 @@ export function normalizeOperations(connection: Operations, added?: Operation) {
   for (const [id, op] of Object.entries(operations)) {
     if (op.state !== "proposed") continue;
     if (revisionUnavailable(connection, id, op.revision)) delete operations[id];
-    else applyManualOnly(connection, op);
+    else {
+      applyManualOnly(connection, op);
+      if (op.tapOnly && op.approval?.input_type === "typed") delete op.approval;
+    }
   }
   const entries = Object.values(operations);
   const over = entries.length - MAX_OPERATIONS;

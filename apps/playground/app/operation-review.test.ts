@@ -498,7 +498,7 @@ it("leads a refund's card with the refund, and names it on the button", () => {
   );
   expect(html).toContain("Review refund");
   expect(html).toMatch(/data-total[^>]*><span>Refund<\/span>/);
-  expect(html).toContain("Approve $8.00");
+  expect(html).toContain("Approve refund of $8.00");
 });
 it("blocks expired proposals locally without offering another action", () => {
   const html = render("proposed", new Date(Date.now() - 1000).toISOString());
@@ -518,7 +518,23 @@ it("quotes the summary as the Company's and warns when its amount is not in the 
       op: {
         ...op,
         summary: "Order for $9.99.",
-        terms: { total_cents: 1450, currency: "USD" },
+        terms: {
+          kind: "checkout",
+          items: [
+            {
+              name: "Sampler",
+              quantity: 1,
+              unit: "box",
+              line_total_cents: 950,
+            },
+          ],
+          subtotal_cents: 950,
+          delivery_fee_cents: 500,
+          tax_cents: 0,
+          total_cents: 1450,
+          currency: "USD",
+          version: 1,
+        },
       },
       company: "Juniper Market",
       busy: false,
@@ -577,6 +593,17 @@ const card = (terms: Record<string, unknown>, company: string) =>
 /** The card without the exact terms, which hold every field name anyway. */
 const readableCard = (terms: Record<string, unknown>, company: string) =>
   card(terms, company).replace(/<pre[\s\S]*?<\/pre>/, "");
+it("retains unfamiliar transfer terms and exact card actions without a price on Approve", () => {
+  const html = card(
+    { ...harborlineTransfer, effective_after: "2030-01-01" },
+    "Harborline Bank",
+  );
+  expect(html).toContain("All exact terms");
+  expect(html).toContain("&quot;effective_after&quot;: &quot;2030-01-01&quot;");
+  expect(html).toContain("Approve this change");
+  expect(html).toContain(">Decline</button>");
+  expect(html).not.toContain("Approve $25.00");
+});
 it("presents an airline's terms as rows, with what is due as the headline", () => {
   const html = readableCard(northwindUpgrade, "Northwind Air");
   expect(html).toMatch(/data-total[^>]*><span>Amount due<\/span>/);
@@ -597,6 +624,42 @@ it("presents an airline's terms as rows, with what is due as the headline", () =
     /<details class="operation-terms"><summary>All exact terms/,
   );
 });
+it("shows a booking refund on the card and names the refund on its action", () => {
+  const html = readableCard(
+    {
+      booking_reference: "NW7K2P",
+      booking_version: 1,
+      paid_cents: 31200,
+      refund_cents: 31200,
+      currency: "USD",
+      refund_method: "Return to the card on file",
+    },
+    "Northwind Air",
+  );
+  expect(html).toMatch(
+    /data-total[^>]*><span>Refund<\/span><strong>\$312.00<\/strong>/,
+  );
+  expect(html).toContain("Approve refund of $312.00");
+  expect(html).not.toContain("Approve $312.00");
+});
+it("shows a posted credit as information without pricing the approval", () => {
+  const html = readableCard(
+    {
+      transaction_id: "txn_1",
+      transaction_version: 1,
+      amount_cents: 5420,
+      currency: "USD",
+      from_category: "Other",
+      to_category: "Dining",
+    },
+    "Harborline Bank",
+  );
+  expect(html).toMatch(
+    /data-total[^>]*><span>Posted transaction amount<\/span><strong>\$54.20<\/strong>/,
+  );
+  expect(html).toContain("Approve this change");
+  expect(html).not.toContain("Approve $54.20");
+});
 it("presents a bank's transfer: the amount moved, and each balance before and after", () => {
   const html = readableCard(harborlineTransfer, "Harborline Bank");
   expect(html).toMatch(/data-total[^>]*><span>Amount<\/span>/);
@@ -610,9 +673,17 @@ it("presents a bank's transfer: the amount moved, and each balance before and af
   expect(html).not.toContain("demo-transfer-1");
 });
 it("labels a fee by its field, not as a change fee", () => {
-  // Harborline's payment and Northwind's seat change both carry a zero fee.
+  // Harborline's payment carries a zero fee.
   const html = readableCard(
-    { amount_cents: 12500, fee_cents: 0, currency: "USD" },
+    {
+      source_account_id: "acct_checking",
+      source_name: "Operating checking",
+      recipient_id: "rcp_landlord",
+      recipient_name: "Maple Court Rentals",
+      amount_cents: 12500,
+      fee_cents: 0,
+      currency: "USD",
+    },
     "Harborline Bank",
   );
   expect(html).toContain("<dt>Fee</dt><dd>$0.00</dd>");

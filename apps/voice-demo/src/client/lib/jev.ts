@@ -23,3 +23,19 @@ export async function checkJev(
     return null;
   }
 }
+
+export async function checkJevTurnEnd(
+  key: string,
+  text: string,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  // Realtime's finalized transcription event does not report a turn locale.
+  const result = await checkJev("turn-end", key, { text }, signal);
+  return result?.enabled === true &&
+    typeof result.complete === "number" &&
+    Number.isFinite(result.complete) &&
+    result.complete >= 0 &&
+    result.complete <= 1
+    ? result.complete
+    : undefined;
+}

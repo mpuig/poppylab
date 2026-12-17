@@ -1,3 +1,4 @@
+import { traceEventAt } from "./protocol-event";
 import { afterEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   discover: vi.fn(),
@@ -95,10 +96,34 @@ const allow = () =>
 it("calls signed-out MCP tools with a per-request Session header and no token", async () => {
   allow();
   const r = run();
-  const tools = await connect(r, []);
+  const trace: string[] = [];
+  const tools = await connect(r, trace);
   expect(await tools.get_catalog!.execute()).toMatchObject({
     content: [{ text: "Fictional apples" }],
   });
+  expect(traceEventAt(trace, -1)).toEqual({
+    kind: "mcp-read",
+    tool: "get_catalog",
+    failed: false,
+  });
+  state.request.mockImplementationOnce(async (_url, init) => ({
+    message: {
+      jsonrpc: "2.0",
+      id: JSON.parse(init.body).id,
+      result: {
+        content: [{ type: "text", text: "Unlogged MCP result" }],
+        isError: true,
+      },
+    },
+    sessionId: null,
+  }));
+  expect(await tools.get_catalog!.execute()).toMatchObject({ isError: true });
+  expect(traceEventAt(trace, -1)).toEqual({
+    kind: "mcp-read",
+    tool: "get_catalog",
+    failed: true,
+  });
+  expect(trace.join("\n")).not.toContain("Unlogged MCP result");
   for (const [url, init] of state.request.mock.calls) {
     expect(url).toBe(mcp);
     expect(init.headers).not.toHaveProperty("Authorization");
@@ -241,6 +266,11 @@ it("keeps the skills a Company lists for the Inspector, fetches none and gives t
       digest,
     },
   ]);
+  expect(trace.map((_, index) => traceEventAt(trace, index))).toContainEqual({
+    kind: "tools-loaded",
+    count: 1,
+    readOnly: true,
+  });
   expect(trace).toContain(
     "GET /poppy/tasks · tasks for this Session · 1 excluded · 1 skill listed",
   );

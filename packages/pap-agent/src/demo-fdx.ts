@@ -44,18 +44,7 @@ export async function demoFdxAnswer(kind: FdxDemoRead, tools: FdxDemoTools) {
     const moves = await tools.fdx_list_transactions!.execute({ accountId });
     // The account's name, digits and currency, so the answer can say whose
     // transactions these are: the transactions themselves carry none.
-    read.push(
-      refused(moves) || !moves || typeof moves !== "object"
-        ? moves
-        : {
-            ...(moves as Record<string, unknown>),
-            ...pick(listedAccount, [
-              "productName",
-              "accountNumberDisplay",
-              "currency",
-            ]),
-          },
-    );
+    read.push(withAccountDetails(moves, listedAccount));
   }
   return { accounts: read };
 }
@@ -79,26 +68,25 @@ export async function fdxStatementsByAccount(tools: FdxDemoTools) {
     const statements = await tools.fdx_list_statements!.execute({
       accountId: account.accountId,
     });
-    read.push(
-      refused(statements) || !statements || typeof statements !== "object"
-        ? statements
-        : {
-            ...(statements as Record<string, unknown>),
-            ...pick(account, [
-              "productName",
-              "accountNumberDisplay",
-              "currency",
-            ]),
-          },
-    );
+    read.push(withAccountDetails(statements, account));
   }
   return { accounts: read };
 }
 
-const pick = (from: Record<string, unknown> | undefined, keys: string[]) =>
-  Object.fromEntries(
-    keys.flatMap((k) => (from?.[k] !== undefined ? [[k, from[k]]] : [])),
-  );
+function withAccountDetails(
+  answer: unknown,
+  account: Record<string, unknown> | undefined,
+) {
+  if (refused(answer) || !answer || typeof answer !== "object") return answer;
+  return {
+    ...answer,
+    ...Object.fromEntries(
+      ["productName", "accountNumberDisplay", "currency"].flatMap((key) =>
+        account?.[key] !== undefined ? [[key, account[key]]] : [],
+      ),
+    ),
+  };
+}
 
 const text = (value: unknown) =>
   typeof value === "string" && value ? value : undefined;

@@ -556,6 +556,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "D'accord, Lantern Noodle Bar et Harborline Bank restent connectées. Rien n'a été retiré ni révoqué.",
     },
   ],
+  "localDraftReady": [
+    {
+      "ca": "L’esborrany està a punt. No he enviat res al servei.",
+      "en": "The draft is ready. I haven’t sent anything to the service.",
+      "es": "El borrador está listo. No he enviado nada al servicio.",
+      "fr": "Le brouillon est prêt. Je n’ai rien envoyé au service.",
+    },
+  ],
   "lookThereTooFor": [
     {
       "ca": "Per això he de mirar també a Lantern Noodle Bar i Harborline Bank. Ho faig?",
@@ -604,6 +612,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "fr": "Lantern Noodle Bar a préparé la modification ; ses conditions exactes vous attendent pour que vous les approuviez ou les refusiez.",
     },
   ],
+  "noAnswerUncertain": [
+    {
+      "ca": "Pot ser que el canvi anterior a Lantern Noodle Bar s'hagi fet; no s'ha tornat a proposar. No el tornis a demanar. Torna a provar la mateixa aprovació o comprova-ho amb l'empresa i confirma en aquella mateixa aprovació si el canvi s'ha fet o no.",
+      "en": "The earlier change at Lantern Noodle Bar may have been made; no new change was proposed for it. Don't ask for it again. Retry the same approval, or check with the company and confirm on that same approval whether the change was done or not done.",
+      "es": "Es posible que el cambio anterior en Lantern Noodle Bar se haya hecho; no se ha propuesto de nuevo. No vuelvas a pedirlo. Reintenta la misma aprobación o compruébalo con la empresa y confirma en esa misma aprobación si el cambio se hizo o no.",
+      "fr": "La modification précédente chez Lantern Noodle Bar a peut-être été faite ; elle n'a pas été proposée de nouveau. Ne la redemandez pas. Relancez la même approbation, ou vérifiez auprès de l'entreprise et confirmez sur cette même approbation si la modification a été faite ou non.",
+    },
+  ],
   "noChangePermission": [
     {
       "ca": "Lantern Noodle Bar no ofereix als agents cap permís per proposar canvis.",
@@ -640,6 +656,14 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "This conversation isn't connected to a company yet. Connect one first.",
       "es": "Esta conversación aún no está conectada a ninguna empresa. Conecta una primero.",
       "fr": "Cette conversation n'est encore connectée à aucune entreprise. Connectez-en une d'abord.",
+    },
+  ],
+  "noLocalRevision": [
+    {
+      "ca": "No he preparat cap canvi. La proposta original continua pendent.",
+      "en": "No replacement was drafted. The original proposal is still pending.",
+      "es": "No he preparado ningún cambio. La propuesta original sigue pendiente.",
+      "fr": "Aucune modification préparée. La proposition initiale reste en attente.",
     },
   ],
   "noLongerWaits": [
@@ -934,10 +958,10 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "outcomeUncertain": [
     {
-      "ca": "No sé si the $88.00 change at Lantern Noodle Bar s'ha fet. No en tinc confirmació. Comprova-ho amb Lantern Noodle Bar i digues-me si s'ha fet.",
-      "en": "I don't know whether the $88.00 change at Lantern Noodle Bar was made. I have no confirmation. Check with Lantern Noodle Bar, then tell me whether it was done.",
-      "es": "No sé si the $88.00 change at Lantern Noodle Bar se hizo. No tengo confirmación. Compruébalo con Lantern Noodle Bar y dime si se hizo.",
-      "fr": "Je ne sais pas si c'est fait pour the $88.00 change at Lantern Noodle Bar. Je n'ai pas de confirmation. Vérifiez auprès de Lantern Noodle Bar, puis dites-moi si c'est fait.",
+      "ca": "No sé si the $88.00 change at Lantern Noodle Bar s'ha fet. No en tinc confirmació. Comprova-ho amb Lantern Noodle Bar i confirma el resultat a la mateixa aprovació.",
+      "en": "I don't know whether the $88.00 change at Lantern Noodle Bar was made. I have no confirmation. Check with Lantern Noodle Bar, then confirm the outcome on the approval itself.",
+      "es": "No sé si the $88.00 change at Lantern Noodle Bar se hizo. No tengo confirmación. Compruébalo con Lantern Noodle Bar y confirma el resultado en la propia aprobación.",
+      "fr": "Je ne sais pas si c'est fait pour the $88.00 change at Lantern Noodle Bar. Je n'ai pas de confirmation. Vérifiez auprès de Lantern Noodle Bar, puis confirmez le résultat sur l'approbation elle-même.",
     },
   ],
   "outcomeUnknown": [
@@ -994,16 +1018,16 @@ exports[`the agent's own lines > are all in every language, as the table shows t
   ],
   "proposalsFull": [
     {
-      "ca": "Lantern Noodle Bar ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb Lantern Noodle Bar. Per a una cosa nova, pots començar una altra conversa.",
-      "en": "Lantern Noodle Bar offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with Lantern Noodle Bar. For something new, you can start a new conversation.",
-      "es": "Lantern Noodle Bar ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con Lantern Noodle Bar. Para algo nuevo, puedes empezar otra conversación.",
-      "fr": "Lantern Noodle Bar a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de Lantern Noodle Bar. Pour autre chose, vous pouvez commencer une nouvelle conversation.",
+      "ca": "Lantern Noodle Bar ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o confirma el resultat a cada aprovació després de comprovar-ho amb Lantern Noodle Bar. Per a una cosa nova, pots començar una altra conversa.",
+      "en": "Lantern Noodle Bar offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or confirm the outcome on each approval after checking with Lantern Noodle Bar. For something new, you can start a new conversation.",
+      "es": "Lantern Noodle Bar ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o confirma el resultado en cada aprobación después de comprobarlo con Lantern Noodle Bar. Para algo nuevo, puedes empezar otra conversación.",
+      "fr": "Lantern Noodle Bar a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou confirmez le résultat sur chaque approbation après vérification auprès de Lantern Noodle Bar. Pour autre chose, vous pouvez commencer une nouvelle conversation.",
     },
     {
-      "ca": "L'empresa ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o digues-me si es van fer quan ho hagis comprovat amb l'empresa. Per a una cosa nova, pots començar una altra conversa.",
-      "en": "The Company offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or tell me whether they happened once you've checked with the Company. For something new, you can start a new conversation.",
-      "es": "La empresa ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o dime si se hicieron cuando lo hayas comprobado con la empresa. Para algo nuevo, puedes empezar otra conversación.",
-      "fr": "L'entreprise a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou dites-moi si elles ont été faites une fois vérifié auprès de l'entreprise. Pour autre chose, vous pouvez commencer une nouvelle conversation.",
+      "ca": "L'empresa ha ofert un canvi nou, però encara no puc guardar-lo perquè l'aprovis: totes les propostes que hi guardo són aprovacions de les quals no se sap el resultat. No s'ha fet res. Torna a provar aquestes aprovacions, o confirma el resultat a cada aprovació després de comprovar-ho amb l'empresa. Per a una cosa nova, pots començar una altra conversa.",
+      "en": "The Company offered a new change, but I can't hold it for your approval yet: every proposal I keep there has an approval whose outcome isn't known. Nothing was done. Retry those approvals, or confirm the outcome on each approval after checking with the Company. For something new, you can start a new conversation.",
+      "es": "La empresa ha ofrecido un cambio nuevo, pero aún no puedo guardarlo para que lo apruebes: todas las propuestas que guardo allí son aprobaciones cuyo resultado no se sabe. No se ha hecho nada. Reintenta esas aprobaciones, o confirma el resultado en cada aprobación después de comprobarlo con la empresa. Para algo nuevo, puedes empezar otra conversación.",
+      "fr": "L'entreprise a proposé une nouvelle modification, mais je ne peux pas encore la garder pour votre approbation : chaque proposition que j'y garde est une approbation dont on ne connaît pas le résultat. Rien n'a été fait. Relancez ces approbations, ou confirmez le résultat sur chaque approbation après vérification auprès de l'entreprise. Pour autre chose, vous pouvez commencer une nouvelle conversation.",
     },
   ],
   "readGone": [
@@ -1158,6 +1182,20 @@ exports[`the agent's own lines > are all in every language, as the table shows t
       "en": "I can read Lantern Noodle Bar now. Going on with “my orders”.",
       "es": "Ya puedo consultar Lantern Noodle Bar. Sigo con «my orders».",
       "fr": "Je peux maintenant consulter Lantern Noodle Bar. Je continue « my orders ».",
+    },
+  ],
+  "serviceSuggestion": [
+    {
+      "ca": "Servei suggerit: service.example. No hi he contactat.",
+      "en": "Suggested service: service.example. I haven’t contacted it.",
+      "es": "Servicio sugerido: service.example. No he contactado con él.",
+      "fr": "Service suggéré : service.example. Je ne l’ai pas contacté.",
+    },
+    {
+      "ca": "No hi ha cap servei suggerit. No he contactat amb cap empresa.",
+      "en": "No service suggested. I haven’t contacted any company.",
+      "es": "No hay un servicio sugerido. No he contactado con ninguna empresa.",
+      "fr": "Aucun service suggéré. Je n’ai contacté aucune entreprise.",
     },
   ],
   "sessionRefused": [

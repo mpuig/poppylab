@@ -91,6 +91,8 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   correctionKept: [what],
   restNotAsked: [{ request: "only this week" }],
   earlierSignIn: [lantern],
+  noLocalRevision: [{}],
+  localDraftReady: [{}],
   termsReady: [{}],
   noTerms: [{}],
   changeReady: [{}],
@@ -253,6 +255,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
   removed: [lantern],
   readGone: [{}],
   noCompanyNow: [{}],
+  serviceSuggestion: [{ name: "service.example" }, { name: undefined }],
   noRequestWaiting: [{}],
   isItFor: [
     { ...two, why: "none" },
@@ -264,6 +267,7 @@ const SAMPLES: { [K in LineKey]: Array<LineParams<K>> } = {
     { names: ["Lantern Noodle Bar"], did: "agent" },
     { names: ["Lantern Noodle Bar"], did: "proposed" },
   ],
+  noAnswerUncertain: [{ names: ["Lantern Noodle Bar"] }],
   noCompanyToAsk: [two, { names: [] }],
   demoGuided: [{ none: false }, { none: true }],
   needsTwo: [

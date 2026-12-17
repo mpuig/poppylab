@@ -23,7 +23,7 @@ import { conversationNotFound, overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
 import { spokenText } from "./spoken";
-import { isLanguage, languageOf, type Language } from "./language";
+import { isLanguage, languageOf, localeOf, type Language } from "./language";
 import { notSaved, RunNotSaved } from "./run-size";
 import type { PendingItem } from "./pending";
 import { pendingFor } from "./pending-runs";
@@ -102,6 +102,8 @@ export type Proposal = {
   changedAt?: number;
   /** Evidence not available for action (for example, from a removed connection). */
   informational?: true;
+  /** A decision requires the card, even when Voice recognizes these terms. */
+  tapOnly?: true;
   /** How it ended, in the Company's words or the agent's. */
   result?: string;
   /**
@@ -182,7 +184,7 @@ export type AgentMessage = {
   /** The addresses in the text, with any token or signature in them hidden. */
   links?: string[];
   /** What the agent did for this answer. */
-  steps?: AgentStep[];
+  steps?: Array<Omit<AgentStep, "event">>;
   /** The Companies' exact answers behind the text, as JSON. */
   data?: string;
   /**
@@ -289,17 +291,22 @@ const LINK = /https?:\/\/[^\s<>"')\]]+/gi;
  * means is the agent's own message, its question and `companies`, never
  * an empty message of the Company's.
  */
-const messagesOf = (entries: PageEntry[], language: Language) =>
+const messagesOf = (
+  entries: PageEntry[],
+  language: Language,
+  locale?: string,
+) =>
   entries
     .filter(
       (entry) =>
         entry.role !== "company" || !!entry.content.trim() || !!entry.data,
     )
-    .map((entry) => messageOf(entry, language));
+    .map((entry) => messageOf(entry, language, locale));
 /** A kept entry of the page's, as a message any channel can show. */
 export function messageOf(
   entry: PageEntry,
   language: Language = "en",
+  locale?: string,
 ): AgentMessage {
   const links = [...entry.content.matchAll(LINK)].map((m) =>
     hideLinkSecrets(m[0]),
@@ -327,6 +334,7 @@ export function messageOf(
                 : isLanguage(entry.spokenIn)
                   ? entry.spokenIn
                   : language,
+              locale,
             ),
         }
       : {}),
@@ -337,7 +345,20 @@ export function messageOf(
     ...(entry.choices?.length ? { choices: entry.choices } : {}),
     ...(goOn ? { goOn } : {}),
     ...(links.length ? { links } : {}),
-    ...(entry.steps?.length ? { steps: entry.steps } : {}),
+    ...(entry.steps?.length
+      ? {
+          steps: entry.steps.map(
+            ({ text, how, access, state, company, args }) => ({
+              text,
+              how,
+              access,
+              state,
+              ...(company === undefined ? {} : { company }),
+              ...(args === undefined ? {} : { args }),
+            }),
+          ),
+        }
+      : {}),
     ...(entry.data ? { data: entry.data } : {}),
     ...(entry.proposals?.length
       ? {
@@ -366,6 +387,7 @@ const proposalOf = (
   expiresAt: op.expires_at,
   ...(op.changed !== undefined ? { changedAt: op.changed } : {}),
   ...(informational ? { informational } : {}),
+  ...(op.tapOnly ? { tapOnly: true as const } : {}),
   ...(op.result?.summary ? { result: op.result.summary } : {}),
   ...(op.approvedBy ? { approvedBy: op.approvedBy } : {}),
   ...(op.declinedBy ? { declinedBy: op.declinedBy } : {}),
@@ -409,13 +431,14 @@ type View = {
 /** The reload's answer (`readAccount`) as a channel shows it. */
 export function stateOf(id: string, view: View, run?: Run): ConversationState {
   const language = languageOf(run);
+  const summary = run && summaryView(run);
   return {
     id,
     active: !view.readOnly,
     ...(view.keptUntil ? { keptUntil: view.keptUntil } : {}),
     companies: view.connections.map((c) => companyOf(c, run)),
     removed: view.former.map(({ origin, name }) => ({ origin, name })),
-    messages: messagesOf(view.history, language),
+    messages: messagesOf(view.history, language, localeOf(run)),
     proposals: [
       ...view.connections.flatMap((c) =>
         c.operations.map((op) =>
@@ -428,7 +451,7 @@ export function stateOf(id: string, view: View, run?: Run): ConversationState {
         ),
       ),
     ],
-    ...(run && summaryView(run) ? { summary: summaryView(run)! } : {}),
+    ...(summary ? { summary } : {}),
   };
 }
 
@@ -610,7 +633,7 @@ async function turn(
   const language = done.language ?? "en";
   const messages =
     done.entries !== undefined
-      ? messagesOf(done.entries, language)
+      ? messagesOf(done.entries, language, done.locale)
       : state.value.messages;
   return {
     ok: true,
@@ -669,6 +692,8 @@ export async function sendMessage(
   id: string,
   input: {
     text: string;
+    /** Restricts a message that must not be taken as the User's decision. */
+    noDecisions?: true;
     company?: string;
     model?: ModelChoice;
     /** The app's language or the device's locale: a hint (`languageHint`). */
@@ -683,6 +708,7 @@ export async function sendMessage(
     id,
     {
       message: input.text,
+      ...(input.noDecisions === true ? { noDecisions: true } : {}),
       ...(input.company !== undefined ? { company: input.company } : {}),
       ...model(input.model),
       ...(input.language !== undefined ? { language: input.language } : {}),

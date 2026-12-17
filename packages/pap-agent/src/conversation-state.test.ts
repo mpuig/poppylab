@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createIdentity, type ApiTool } from "@poppy-lab/pap-client";
 import { chatTurn } from "./chat";
 import { connected } from "./company-fixture";
-import { isReading, readingAnswer } from "./reading-fixture";
+import { isReading, readingAnswer, readingSent } from "./reading-fixture";
 import { routingAnswer } from "./routing-fixture";
 import { runWithAgentRuntime } from "./runtime-config";
 import { createRun, loadRun, memoryBackend, releaseRun } from "./runs";
@@ -43,6 +43,8 @@ const caller: Caller = {
 let identity: string;
 let clock = Date.UTC(2031, 0, 1);
 const reads: string[] = [];
+const correction = "Actually, Tuesday";
+const unrelatedCorrection = "Actually, show my insurance claim";
 beforeAll(async () => {
   vi.stubEnv("TYPESAFE_API_KEY", "");
   vi.stubEnv("OPENAI_API_KEY", "");
@@ -79,8 +81,18 @@ beforeAll(async () => {
       return "Fixture response.";
     },
   );
-  io.ask.mockImplementation(async (_p: unknown, q: { system: string }) =>
-    isReading(q) ? readingAnswer() : routingAnswer([]),
+  io.ask.mockImplementation(
+    async (_p: unknown, q: { system: string; prompt: string }) => {
+      if (!isReading(q)) return routingAnswer([]);
+      switch (readingSent(q).message) {
+        case correction:
+          return readingAnswer({ kind: "request", follows_on: true });
+        case unrelatedCorrection:
+          return readingAnswer({ kind: "request", follows_on: false });
+        default:
+          return readingAnswer();
+      }
+    },
   );
 });
 afterAll(() => {
@@ -270,6 +282,52 @@ it("does not consume an unrelated prompt even when it has no retained input", as
   );
 });
 
+it("revises an explicitly targeted other task only with a structured follow-on", async () => {
+  await conversation(
+    false,
+    () => {},
+    async (step) => {
+      const first = await step({
+        message: "Show Monday's transfers",
+        company: a,
+      });
+      const task = active(first)!;
+      expect(task).toMatchObject({ topic: "other", revision: 1 });
+
+      const corrected = await step({ message: correction, company: a });
+      expect(reads).toEqual([a]);
+      expect(corrected.history.at(-2)).toMatchObject({
+        taskId: task.id,
+        continuingTopic: "other",
+      });
+      expect(active(corrected)).toMatchObject({
+        id: task.id,
+        topic: "other",
+        revision: 2,
+        transition: "correction",
+      });
+
+      const unrelated = await step({
+        message: unrelatedCorrection,
+        company: a,
+      });
+      expect(reads).toEqual([a]);
+      expect(unrelated.history.at(-2)?.continuingTopic).toBeUndefined();
+      expect(active(unrelated)?.id).not.toBe(task.id);
+      expect(active(unrelated)).toMatchObject({
+        companies: [a],
+        topic: "other",
+        revision: 1,
+        transition: "new",
+      });
+      expect(unrelated.taskMemory?.tasks).toMatchObject([
+        { state: "active" },
+        { id: task.id, state: "suspended", revision: 2 },
+      ]);
+    },
+  );
+});
+
 it.each([false, true])(
   "a task control supersedes a pending question without replaying its input (reverse: %s)",
   async (reverse) => {
@@ -285,10 +343,8 @@ it.each([false, true])(
           companies: [a],
         });
         expect(reads).toEqual([a]);
-        const corrected = await step({
-          message: "Actually, Tuesday",
-          company: a,
-        });
+        const corrected = await step({ message: correction, company: a });
+        expect(corrected.history.at(-2)?.continuingTopic).toBe("balance");
         expect(active(corrected)).toMatchObject({
           id: task.id,
           revision: 2,

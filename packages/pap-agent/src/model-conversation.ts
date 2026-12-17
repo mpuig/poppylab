@@ -7,8 +7,9 @@ import type { HeldTurn } from "./chat-turn";
 import { modelProvider } from "./free-model";
 import { languageOf } from "./language";
 import { runModel } from "./observed-model";
+import { scopeLossSignal } from "./scope-loss";
 import type { Turn } from "./runtime";
-import { watched, withMemory, type MemoryWindow } from "./session-memory";
+import { withMemory, type MemoryWindow } from "./session-memory";
 
 type Tools = Record<string, ApiTool>;
 type Context = {
@@ -37,21 +38,35 @@ export async function answerConversation(
   turn: ModelTurn,
   options: {
     prepare: (history: Turn[]) => Context;
-    unanswered: () => string;
-    window?: MemoryWindow | undefined;
+    unanswered: (reason?: "tool_timeout") => string;
+    window?: MemoryWindow | "none" | undefined;
+    /** No memory or model-authored answer; only the local tool proposal matters. */
+    proposalOnly?: true;
+    /** A local tool may replace the answer with host state after seeing history. */
+    discardProse?: () => boolean;
     steps?: number;
     sentence?: (sentence: string) => void;
+    /** Includes metadata and failed calls. An attempt is not a receipt. */
+    onTool?: (name: string) => void;
     /** Settle capabilities and honor tool failures before flushing text. */
     finish?: (() => void | Promise<void>) | undefined;
+    /** Only after the final attempt and successful tool cleanup. */
+    onSuccess?: () => Promise<void>;
   },
 ): Promise<string> {
-  const { conversation: run, scope, stream } = turn;
+  const { conversation: run, scope } = turn;
+  const stream =
+    options.proposalOnly || options.discardProse ? undefined : turn.stream;
+  const discard = () => options.proposalOnly || options.discardProse?.();
+  const signal = scopeLossSignal(run);
   scope.stage = "provider";
-  if (scope.did.before) stream?.line(scope.did.before);
-  const ran = { any: false };
+  if (!signal.aborted && scope.did.before) stream?.line(scope.did.before);
+  let ran = false;
   let wrote = false;
+  const executing = new Set<Promise<unknown>>();
 
   async function attempt(history: Turn[]) {
+    signal.throwIfAborted();
     // Compaction can remove the only source of an amount or quotation.
     // Rebuild both validators from the context of this attempt alone.
     scope.context = history;
@@ -66,6 +81,7 @@ export async function answerConversation(
       : undefined;
     const onText = checked
       ? (piece: string) => {
+          signal.throwIfAborted();
           wrote = true;
           checked.push(piece);
         }
@@ -78,6 +94,27 @@ export async function answerConversation(
       waiting ?? "",
       ...history.map((t) => t.content),
     );
+    const available = Object.fromEntries(
+      Object.entries({ ...metadata, ...check.tools(tools) }).map(
+        ([name, tool]) => [
+          name,
+          {
+            ...tool,
+            execute: (input?: Record<string, unknown>) => {
+              // Never replay a turn after an attempted call, even if it throws.
+              ran = true;
+              signal.throwIfAborted();
+              options.onTool?.(name);
+              const pending = tool
+                .execute(input)
+                .finally(() => executing.delete(pending));
+              executing.add(pending);
+              return pending;
+            },
+          },
+        ],
+      ),
+    );
     // Account tags stay local; only role and content go out.
     const answer = await runModel(
       modelProvider(turn.provider),
@@ -86,28 +123,41 @@ export async function answerConversation(
         ...(waiting ? [{ role: "user" as const, content: waiting }] : []),
         { role: "user", content: turn.asked },
       ],
-      watched({ ...metadata, ...check.tools(tools) }, ran),
+      available,
       {
         ...turn.modelConfig,
+        signal,
         ...(options.steps !== undefined ? { steps: options.steps } : {}),
         name: agentName(),
         context: instructions,
         onText,
         unanswered: options.unanswered,
-        recheck: (text) => check.recheck(text),
+        recheck: (text) => (discard() ? undefined : check.recheck(text)),
       },
     );
+    signal.throwIfAborted();
     return { answer, checked, check };
   }
   const { answer, checked, check } = await withMemory(
     turn,
     scope.trace,
     attempt,
-    () => !ran.any && !wrote,
-    options.window,
-  ).finally(options.finish);
+    () => !signal.aborted && !ran && !wrote,
+    options.proposalOnly ? "none" : options.window,
+    async () => {
+      // Provider cancellation must not race the cleanup of calls already made.
+      if (signal.aborted) await Promise.allSettled(executing);
+      await options.finish?.();
+    },
+    async () => {
+      signal.throwIfAborted();
+      await options.onSuccess?.();
+      signal.throwIfAborted();
+    },
+  );
+  signal.throwIfAborted();
   checked?.end();
-  return check.final(answer, languageOf(run));
+  return discard() ? "" : check.final(answer, languageOf(run));
 }
 
 export type ToolResult = { tool: string; output: unknown };

@@ -516,10 +516,10 @@ for (const backend of backends)
       expect(agent.execute).not.toHaveBeenCalled();
       expect(sent(0)).toContain("pork gyoza or vegetable");
       expect(sent(0)).toContain(
-        "it is their answer to it: go on with the same task at the same Company, with the API tools that task uses",
+        "If the user answers your question, continue the same task at the same Company using its API tools, rereading what you need. Never pass their answer to the Company's agent.",
       );
       expect(sent(0)).toContain(
-        "never for what an API tool does, such as reading the menu or changing an order",
+        "Use company_agent_send only for tasks the Company's API tools don't cover.",
       );
     });
   });

@@ -7,6 +7,7 @@
  * Worker can import `cloudflare:workers`.
  */
 import type { Hono } from "hono";
+import { isLocalHost } from "@poppy-lab/pap-client";
 import { createCompany } from "./gateway.ts";
 import type {
   CompanyDefinition,
@@ -16,31 +17,6 @@ import type {
 import { splitStore, type KeyValue } from "./split-store.ts";
 
 const MAX_BYTES = 64 * 1024;
-
-/** Whether a canonical IPv4 literal falls outside public unicast space. */
-function isPrivateIpv4(hostname: string): boolean {
-  const parts = hostname.split(".");
-  if (parts.length !== 4 || !parts.every((p) => /^\d+$/.test(p))) return false;
-  const [a, b, c] = parts.map(Number) as [number, number, number, number];
-  return (
-    a === 0 ||
-    a === 10 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 &&
-      ((b === 0 && (c === 0 || c === 2)) ||
-        (b === 31 && c === 196) ||
-        (b === 52 && c === 193) ||
-        (b === 88 && c === 99) ||
-        b === 168 ||
-        (b === 175 && c === 48))) ||
-    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-    (a === 203 && b === 0 && c === 113) ||
-    a >= 224
-  );
-}
 
 /**
  * Public HTTPS hosts on the default port only, no credentials, no redirects,
@@ -57,16 +33,8 @@ export async function workerFetchJson(
   if (parsed.origin !== devOrigin) {
     if (parsed.protocol !== "https:") throw new Error("HTTPS required");
     if (parsed.port !== "") throw new Error("Default HTTPS port required");
-    const hostname = parsed.hostname
-      .replace(/^\[|\]$/g, "")
-      .replace(/\.+$/, "");
-    if (
-      /(^|\.)(localhost|local|internal|localdomain|home\.arpa)$/i.test(
-        hostname,
-      ) ||
-      !hostname.includes(".") ||
-      isPrivateIpv4(hostname)
-    )
+    // Unlike publicFetch, discovery here must not follow even public redirects.
+    if (isLocalHost(parsed.hostname))
       throw new Error(
         "Private, loopback, and link-local destinations are blocked",
       );
@@ -76,10 +44,15 @@ export async function workerFetchJson(
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`HTTP ${response.status}`);
+  }
   // Bound before reading: the declared length, then the bytes themselves.
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_BYTES)
+  if (Number(response.headers.get("content-length") ?? 0) > MAX_BYTES) {
+    await response.body?.cancel();
     throw new Error("Response too large");
+  }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Empty response");
   const chunks: Uint8Array[] = [];

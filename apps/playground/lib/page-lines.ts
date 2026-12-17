@@ -17,6 +17,7 @@
  */
 import { agentName } from "@poppy-lab/pap-agent/agent";
 import type { AgentStep } from "@poppy-lab/pap-agent/agent-steps";
+import { httpStatus, protocolEvent } from "@poppy-lab/pap-agent/protocol-log";
 import { listIn, quoteIn, type Language } from "@poppy-lab/pap-agent/language";
 import { declinedReason } from "@poppy-lab/pap-agent/operation-presentation";
 
@@ -273,6 +274,21 @@ export const PAGE_LINES = {
     es: (p) => `Leyó ${p.url}`,
     ca: (p) => `Ha llegit ${p.url}`,
     fr: (p) => `A lu ${p.url}`,
+  }),
+  stepReadSent: line<{ url: string }>({
+    en: (p) => `Sent a read request to ${p.url}`,
+    es: (p) => `Envió una petición de lectura a ${p.url}`,
+    ca: (p) => `Ha enviat una petició de lectura a ${p.url}`,
+    fr: (p) => `A envoyé une requête de lecture à ${p.url}`,
+  }),
+  stepRequestFailed: line<{ url: string; status?: string }>({
+    en: (p) => `Request to ${p.url} failed${p.status ? ` (${p.status})` : ""}`,
+    es: (p) =>
+      `La petición a ${p.url} falló${p.status ? ` (${p.status})` : ""}`,
+    ca: (p) =>
+      `La petició a ${p.url} ha fallat${p.status ? ` (${p.status})` : ""}`,
+    fr: (p) =>
+      `La requête à ${p.url} a échoué${p.status ? ` (${p.status})` : ""}`,
   }),
   stepSent: line<{ url: string }>({
     en: (p) => `Sent a request to ${p.url}`,
@@ -1154,13 +1170,13 @@ export const PAGE_LINES = {
   }),
   uncertainNote: line({
     en: () =>
-      "Your approval was sent but the result is unknown. Retrying sends the same approval; the Company performs it at most once. If you've checked with the Company, say whether it was done.",
+      "Your approval was sent but the result is unknown. Retrying sends the same approval; the Company performs it at most once. After checking with the Company, confirm the outcome on this card.",
     es: () =>
-      "Tu aprobación se envió, pero el resultado es desconocido. Reintentar envía la misma aprobación; la empresa la ejecuta como mucho una vez. Si lo has comprobado con la empresa, di si se hizo.",
+      "Tu aprobación se envió, pero el resultado es desconocido. Reintentar envía la misma aprobación; la empresa la ejecuta como mucho una vez. Después de comprobarlo con la empresa, confirma el resultado en esta tarjeta.",
     ca: () =>
-      "La teva aprovació s'ha enviat, però el resultat és desconegut. Tornar-ho a provar envia la mateixa aprovació; l'empresa l'executa com a molt una vegada. Si ho has comprovat amb l'empresa, digues si es va fer.",
+      "La teva aprovació s'ha enviat, però el resultat és desconegut. Tornar-ho a provar envia la mateixa aprovació; l'empresa l'executa com a molt una vegada. Després de comprovar-ho amb l'empresa, confirma el resultat en aquesta targeta.",
     fr: () =>
-      "Votre approbation a été envoyée, mais le résultat est inconnu. Réessayer envoie la même approbation ; l'entreprise l'exécute une fois au plus. Si vous avez vérifié auprès de l'entreprise, dites si c'est fait.",
+      "Votre approbation a été envoyée, mais le résultat est inconnu. Réessayer envoie la même approbation ; l'entreprise l'exécute une fois au plus. Après avoir vérifié auprès de l'entreprise, confirmez le résultat sur cette carte.",
   }),
   /** The User's word on an approval with an unknown outcome (`settle`). */
   saidDone: line({
@@ -1712,14 +1728,55 @@ export const dayIn = (language: Language, at: number) =>
 export const dateTimeIn = (language: Language, at: number) =>
   new Date(at).toLocaleString(LOCALES[language]);
 
-/**
- * One step of what the agent did, in the language. The steps are made in
- * English by fixed rules (`agent-steps.ts`), kept with the conversation,
- * and read back here by the same rules; a step in any other words is a
- * line of the protocol's log, shown as it is.
- */
+/** Current steps use their facts; historical steps still carry only English. */
 export function stepIn(language: Language, step: AgentStep) {
-  const text = step.text;
+  const say = <K extends PageLineKey>(
+    key: K,
+    ...params: PageLineParams<K> extends Record<string, never>
+      ? []
+      : [PageLineParams<K>]
+  ) => pageSay(language, key, ...params);
+  const event = protocolEvent(step.event);
+  if (!event) return legacyStepIn(language, step);
+  switch (event.kind) {
+    case "not-sent":
+      return say("stepUnsent", {
+        url: event.target,
+        why: say("unsentWhy", { why: event.reason }),
+      });
+    case "http-error":
+      if (event.status < 500)
+        return say("stepRefused", {
+          url: event.url,
+          status: httpStatus(event),
+        });
+      return say("stepRequestFailed", {
+        url: event.url,
+        status: httpStatus(event),
+      });
+    case "request":
+      return say(
+        event.method === "GET" || event.method === "HEAD"
+          ? "stepReadSent"
+          : "stepSent",
+        { url: event.url },
+      );
+    case "mcp-read":
+      return say("stepUsed", { tool: event.tool });
+    case "approval-required":
+      return say("stepAskedApproval");
+    case "session":
+      return say("stepSession", { signedIn: event.signedIn });
+    case "tools-loaded":
+      return say("stepFound", { count: event.count, readOnly: event.readOnly });
+    case "company-agent":
+      return say("stepAgentAt", { url: event.url });
+    case "mcp-initialized":
+      return step.text;
+  }
+}
+
+function legacyStepIn(language: Language, { text, state }: AgentStep) {
   const say = <K extends PageLineKey>(
     key: K,
     ...params: PageLineParams<K> extends Record<string, never>
@@ -1747,7 +1804,17 @@ export function stepIn(language: Language, step: AgentStep) {
   }
   if ((m = /^The Company refused the request to (\S+) \((.+)\)$/.exec(text)))
     return say("stepRefused", { url: m[1]!, status: m[2]! });
-  if ((m = /^Read (\S+)$/.exec(text))) return say("stepRead", { url: m[1]! });
+  if ((m = /^Request to (\S+) failed(?: \((.+)\))?$/.exec(text)))
+    return say("stepRequestFailed", {
+      url: m[1]!,
+      ...(m[2] ? { status: m[2] } : {}),
+    });
+  if ((m = /^Read (\S+)$/.exec(text)))
+    return say(state === "failed" ? "stepRequestFailed" : "stepRead", {
+      url: m[1]!,
+    });
+  if ((m = /^Sent a read request to (\S+)$/.exec(text)))
+    return say("stepReadSent", { url: m[1]! });
   if ((m = /^Sent a request to (\S+)$/.exec(text)))
     return say("stepSent", { url: m[1]! });
   if ((m = /^Used (.+)$/.exec(text))) return say("stepUsed", { tool: m[1]! });

@@ -1,6 +1,16 @@
+import {
+  bareUrl,
+  protocolEvent,
+  readTraceEvent,
+  traceEventAt,
+  redactTrace,
+  type ProtocolEvent,
+} from "./protocol-event";
+export { protocolEvent } from "./protocol-event";
+export type { ProtocolEvent, TraceEvent } from "./protocol-event";
 import { apiSection } from "./spec-sections";
 
-/** How an exchange ended, as far as its own words say. */
+/** What the exchange recorded about its outcome. */
 export type ProtocolOutcome = "ok" | "error" | "refused" | "waiting" | "info";
 
 /**
@@ -16,14 +26,10 @@ export type ProtocolEntry = {
   url?: string;
   text: string;
   outcome: ProtocolOutcome;
+  event?: ProtocolEvent;
 };
 
 const request = /^(GET|POST|PUT|PATCH|DELETE|HEAD) (\S+)/;
-
-/** An address without its query or fragment, which can carry tokens. */
-function bareUrl(value: string) {
-  return value.replace(/[?#].*$/, "");
-}
 
 /**
  * The line for a request the Company answered with an error: its status and
@@ -82,9 +88,10 @@ function outcomeOf(text: string): ProtocolOutcome {
   // Iris stopped before asking: nothing happened, whatever the address
   // it names says.
   if (/^Not sent\b/.test(text)) return "info";
-  // A refusal (`refusedLine`), whatever words its error code is made of:
-  // `payment_failed` is still the Company saying no.
+  // A refusal or failure (`refusedLine`) takes precedence over words in
+  // the error code: `payment_failed` can be a refusal, not a server error.
   if (/^ · refused by the Company\b/.test(text)) return "refused";
+  if (/^ · request failed\b/.test(text)) return "error";
   if (/approval required/i.test(text)) return "waiting";
   // The User's own revocation went through: done, not declined.
   if (/consent revoked/i.test(text)) return "ok";
@@ -96,7 +103,9 @@ function outcomeOf(text: string): ProtocolOutcome {
 
 /** Turns a trace line the server wrote into an entry. */
 export function logEntry(line: string, at = Date.now()): ProtocolEntry {
-  const text = line.replace(/([/\w.-])[?#]\S*/g, "$1");
+  const current = readTraceEvent(line);
+  if (current) return eventEntry(redactTrace(current.text), current.event, at);
+  const text = redactTrace(line);
   const match = request.exec(text);
   // The outcome comes from the event's own words: an address such as
   // /payments/failed says nothing about how the request went.
@@ -109,6 +118,83 @@ export function logEntry(line: string, at = Date.now()): ProtocolEntry {
     outcome: outcomeOf(words),
   };
 }
+
+/** Decode an entry with metadata from the wire or the kept Inspector log. */
+export function loggedEvent(
+  text: string,
+  event: unknown,
+  at = Date.now(),
+): ProtocolEntry {
+  const safe = protocolEvent(event);
+  return safe ? eventEntry(redactTrace(text), safe, at) : logEntry(text, at);
+}
+
+function eventEntry(
+  text: string,
+  event: ProtocolEvent,
+  at: number,
+): ProtocolEntry {
+  const common = { at, text, event };
+  switch (event.kind) {
+    case "request":
+      return {
+        ...common,
+        section: "§7",
+        method: event.method,
+        url: event.url,
+        outcome: "info",
+      };
+    case "http-error":
+      return {
+        ...common,
+        section: "§7",
+        method: event.method,
+        url: event.url,
+        outcome: event.status < 500 ? "refused" : "error",
+      };
+    case "not-sent":
+    case "mcp-initialized":
+      return { ...common, section: "§7", outcome: "info" };
+    case "mcp-read":
+      return {
+        ...common,
+        section: "§7",
+        outcome: event.failed ? "error" : "ok",
+      };
+    case "tools-loaded":
+      return { ...common, section: "§7", outcome: "ok" };
+    case "approval-required":
+      return { ...common, section: "Operations §4–6", outcome: "waiting" };
+    case "session":
+      return {
+        ...common,
+        section: "§5.2",
+        outcome: event.signedIn ? "ok" : "info",
+      };
+    case "company-agent":
+      return { ...common, section: "§8.1", outcome: "info" };
+  }
+}
+
+/** A sidecar is usable only when it identifies the same line in the same slot. */
+export function logEntries(
+  lines: readonly string[],
+  events?: unknown,
+  at = Date.now(),
+) {
+  const aligned =
+    Array.isArray(events) && events.length === lines.length ? events : [];
+  return lines.map((line, index) => {
+    const candidate = aligned[index];
+    return candidate?.index === index && candidate.text === line
+      ? loggedEvent(line, candidate.event, at)
+      : loggedEvent(line, traceEventAt(lines, index), at);
+  });
+}
+
+export const httpStatus = (
+  event: Extract<ProtocolEvent, { kind: "http-error" }>,
+) => `HTTP ${event.status}${event.code ? ` ${event.code}` : ""}`;
 
 export const outcomeLabel: Record<ProtocolOutcome, string> = {
   ok: "OK",

@@ -139,6 +139,28 @@ describe("FDX-shaped tools (poppylab.dev/fdx v1)", () => {
     ).toEqual({ error: "invalid_response" });
   });
 
+  it("passes a plain deferred request label with page controls but not date filters", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(ok(fixture.transactions[0]))
+      .mockResolvedValueOnce(ok(fixture.transactions[1]));
+    const trace = vi.fn();
+    const tools = fdxTools({ entry, request, trace, deferRequestTrace: true });
+    await tools.fdx_list_transactions!.execute({
+      accountId: "acc_elena_checking",
+      startTime: "2026-11-01",
+    });
+    const path = "/fdx/v6/accounts/acc_elena_checking/transactions";
+    expect(trace).not.toHaveBeenCalled();
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      `https://bank.example${path}?startTime=2026-11-01&offset=2&limit=50`,
+      ["fdx:TRANSACTIONS"],
+      undefined,
+      `GET ${path}?offset=2&limit=50 · FDX-shaped · fdx:TRANSACTIONS`,
+    );
+  });
+
   it("follows page.nextOffset and trims transactions", async () => {
     const { tools, request } = setup(
       ok(fixture.transactions[0]),

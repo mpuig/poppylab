@@ -23,6 +23,7 @@ browserJoinSuite({
   accountHeader: "x-fernwick-account",
   scopes: "account:read plan:write espi:usage espi:summary espi:customer",
   consent: { allow_plan_write: "yes", ...both },
+  readConsent: { "espi_meter_UP-E1": "yes" },
   parts: [
     {
       name: "Rate plans and bills",

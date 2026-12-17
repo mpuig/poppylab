@@ -134,8 +134,8 @@ export const quoted = (request: string) => {
  * waiting request is set. It is always the User's own request, the one
  * that needed the access: never a yes, a no or a command. When `asked`
  * is one (`kind`: "sí" to the model's own question, as the reading found
- * it), it is the request the User made just before, as its transcript
- * entry was recorded (`TranscriptEntry.kind`); with none, nothing waits.
+ * it), it is the preceding request only if it is still in model context
+ * (`earlierRequest`); with none, nothing waits.
  */
 export function keepRequest(
   run: Run,

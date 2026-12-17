@@ -1,4 +1,4 @@
-import { isOperationState } from "@poppy-lab/pap-agent/operation-presentation";
+import { isOperationState } from "@poppy-lab/pap-agent/ui";
 import type {
   Account,
   AgentEvent,
@@ -219,6 +219,7 @@ export function isProposal(value: unknown): value is Proposal {
       value.labels,
       (labels) => record(labels) && Object.values(labels).every(string),
     ) &&
+    (value.tapOnly === undefined || value.tapOnly === true) &&
     (value.informational === undefined || value.informational === true)
   );
 }

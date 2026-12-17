@@ -10,7 +10,39 @@ type Env = {
   POPPY_DIRECTORY_URL?: string;
   OPENAI_API_KEY?: string;
   TYPESAFE_API_KEY?: string;
+  VOICE_ACCESS_SECRET?: string;
 };
+
+let cached:
+  | { settings: readonly string[]; app: ReturnType<typeof createApp> }
+  | undefined;
+function application(env: Env) {
+  const defaultTarget = env.POPPY_BASE_URL?.trim() || "https://poppylab.dev";
+  const directoryUrl = env.POPPY_DIRECTORY_URL ?? "";
+  const openAiApiKey = env.OPENAI_API_KEY ?? "";
+  const typeSafeApiKey = env.TYPESAFE_API_KEY ?? "";
+  const accessSecret = env.VOICE_ACCESS_SECRET ?? "";
+  const settings = [
+    defaultTarget,
+    directoryUrl,
+    openAiApiKey,
+    typeSafeApiKey,
+    accessSecret,
+  ];
+  if (cached && settings.every((v, i) => cached?.settings[i] === v))
+    return cached.app;
+  const app = createApp({
+    defaultTarget,
+    allowedTargets: [defaultTarget],
+    ...(directoryUrl ? { directoryUrl } : {}),
+    openAiApiKey,
+    typeSafeApiKey,
+    accessSecret,
+    serveStaticAssets: false,
+  });
+  cached = { settings, app };
+  return app;
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -24,17 +56,6 @@ export default {
       return new Response("Not Found", { status: 404 });
     }
 
-    const defaultTarget = env.POPPY_BASE_URL?.trim() || "https://poppylab.dev";
-    const app = createApp({
-      defaultTarget,
-      allowedTargets: [defaultTarget],
-      ...(env.POPPY_DIRECTORY_URL
-        ? { directoryUrl: env.POPPY_DIRECTORY_URL }
-        : {}),
-      ...(env.OPENAI_API_KEY ? { openAiApiKey: env.OPENAI_API_KEY } : {}),
-      ...(env.TYPESAFE_API_KEY ? { typeSafeApiKey: env.TYPESAFE_API_KEY } : {}),
-      serveStaticAssets: false,
-    });
-    return app.fetch(request);
+    return application(env).fetch(request);
   },
 };

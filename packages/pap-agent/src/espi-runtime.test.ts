@@ -1,3 +1,4 @@
+import { traceEventAt } from "./protocol-event";
 /**
  * Use ESPI (`poppylab.dev/espi` v1) in the runtime, with a fake transport:
  * the declaration, the native tools, the Atom transport, which errors reach
@@ -12,7 +13,10 @@ const transport = vi.hoisted(() =>
 const rediscover = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
-  protocolRequest: transport,
+  protocolRequest: (url: string, ...args: unknown[]) => {
+    (args[3] as { beforeSend?: () => void } | undefined)?.beforeSend?.();
+    return transport(url, ...args);
+  },
   discoverCompany: rediscover,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -173,6 +177,10 @@ it("declares poppylab.dev/espi v1 next to Operations v3 only with Use ESPI on (Â
   }
   const trace: string[] = [];
   await connected(utility({ espi: true }), trace);
+  expect(traceEventAt(trace, 0)).toEqual({
+    kind: "session",
+    signedIn: true,
+  });
   expect(trace[0]).toContain(
     'Poppy-Extensions "operations";v="3", "poppylab.dev/espi";v="1"',
   );
@@ -240,6 +248,7 @@ it("asks for Atom with the token, the Session header and the extension, at the a
   );
   expect(call![4]).toEqual({
     errorBody: true,
+    beforeSend: expect.any(Function),
     binary: { maxBytes: ESPI_LIMITS.feedBytes },
   });
 });

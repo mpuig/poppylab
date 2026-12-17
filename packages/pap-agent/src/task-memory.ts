@@ -5,6 +5,7 @@ import {
   isTaskCorrection,
   legacyRequestGroup,
   scanTasks,
+  sameTaskGroup,
   taskRequestKey,
   topicOf,
   type RoutingTask,
@@ -42,7 +43,7 @@ const recording = new WeakMap<
 >();
 // Only correlate a workspace task while the same selection and revision
 // survive. This marker grants no access and is never stored on the run.
-type NativeRoute = { selection: object | undefined };
+type NativeRoute = { selection: object | undefined; returnToCard?: true };
 const workspaceTasks = new WeakMap<object, { id: string; revision: number }>();
 
 // The routed group is known even if a Company stops the turn before an answer.
@@ -62,7 +63,8 @@ export function beginRoutedTask(
   native?: NativeRoute,
 ) {
   const active = focus(memoryOf(run));
-  if (active && sameGroup(active, companies)) invalidateTaskWaits(run, active);
+  if (active && sameTaskGroup(active, companies))
+    invalidateTaskWaits(run, active);
   routedGroup.set(run, { asked: taskRequestKey(asked), companies, native });
 }
 export function clearTaskRecording(run: TaskRun) {
@@ -72,12 +74,6 @@ export function clearTaskRecording(run: TaskRun) {
 
 const focus = (memory: TaskMemory) =>
   memory.tasks.find((t) => t.state !== "suspended");
-const sameGroup = (
-  a: Pick<RoutingTask, "companies">,
-  companies: readonly string[],
-) =>
-  a.companies.length === companies.length &&
-  a.companies.every((c, i) => c === companies[i]);
 const liveWait = (c: Connection, now: number) =>
   c.resume && c.resume.at + RESUME_MS > now;
 const makeTask = (
@@ -142,7 +138,7 @@ function migrate(
         : [],
     );
     const group = legacyRequestGroup(run, pending.asked);
-    if (matches.length === 1 && group && sameGroup(matches[0]!, group))
+    if (matches.length === 1 && group && sameTaskGroup(matches[0]!, group))
       pending.taskId = matches[0]!.id;
     else if (
       matches.length ||
@@ -211,11 +207,10 @@ function waitingGroup(
   const waiting = c.resume!;
   const origin = originOf(c);
   if (!waiting.companies && task.transition === "correction") return undefined;
-  // A fresh wait can precede its answer, so the latest history entry may
-  // still be the previous request. Only legacy waits need that heuristic.
   if (waiting.taskRevision !== undefined) {
     if (waiting.taskRevision !== task.revision) return undefined;
   } else {
+    // Legacy waits without a revision must still match the latest request.
     const latest = run.history
       .filter((turn) => turn.role === "user" && turn.taskId === task.id)
       .at(-1);
@@ -229,7 +224,7 @@ function waitingGroup(
       : companies;
   if (!group || !validGroup(group, connected) || !group.includes(origin))
     return undefined;
-  if (sameGroup(task, group)) return group;
+  if (sameTaskGroup(task, group)) return group;
   // A legacy topic can be wider than the request. Only accept a strict
   // subset with a unique historical anchor, including on later reloads
   // after waitingRequest has copied that anchor into the wait.
@@ -241,7 +236,9 @@ function waitingGroup(
   const anchor = waiting.companies
     ? legacyRequestGroup(run, waiting.asked)
     : group;
-  return anchor && sameGroup({ companies: anchor }, group) ? group : undefined;
+  return anchor && sameTaskGroup({ companies: anchor }, group)
+    ? group
+    : undefined;
 }
 
 function validGroup(companies: readonly string[], connected: Set<string>) {
@@ -282,7 +279,6 @@ function workspaceHints(route: NativeRoute, focused: Task | undefined) {
   const prior = route.selection && workspaceTasks.get(route.selection);
   return {
     topic: "other" as const,
-    correction: false,
     continues:
       !!focused &&
       prior?.id === focused.id &&
@@ -306,22 +302,48 @@ export function recordTaskTurn(
   const current = recording.get(run);
   const key = taskRequestKey(asked);
   const route = routedGroup.get(run);
-  if (route?.native && !sameGroup(route, companies)) return undefined;
+  if (route?.native && !sameTaskGroup(route, companies)) return undefined;
   const native = route?.native;
-  const focused = active && sameGroup(active, companies) ? active : undefined;
-  const hints = native
-    ? workspaceHints(native, focused)
-    : ordinaryTaskHints(asked, focused, continuingTopic);
-  const { topic, correction } = hints;
-  const sameWait =
-    current?.waiting && current.id === focused?.id && current.asked === key;
-  if (active && !sameWait && (correction || focused))
-    invalidateTaskWaits(run, active);
-  const continues = focused && (sameWait || hints.continues);
-  const task = continues ? focused : makeTask({ companies, topic }, [], now);
-  if (!sameWait) task.revision = (task.revision ?? 0) + 1;
-  if (continues && !sameWait)
-    task.transition = correction ? "correction" : "continuation";
+  // Only a separately admitted exact card can return to a suspended task.
+  // Never infer a return from text, a matching origin, or a prior wait.
+  const prior =
+    native?.returnToCard &&
+    native.selection &&
+    workspaceTasks.get(native.selection);
+  const returning =
+    prior &&
+    memory.tasks.find(
+      (t) =>
+        t.state === "suspended" &&
+        t.id === prior.id &&
+        t.revision === prior.revision &&
+        t.transition !== "resume" &&
+        sameTaskGroup(t, companies),
+    );
+  const focused =
+    returning ??
+    (active && sameTaskGroup(active, companies) ? active : undefined);
+  let task: Task;
+  if (
+    focused &&
+    current?.waiting &&
+    current.id === focused.id &&
+    current.asked === key
+  )
+    task = focused;
+  else {
+    const { topic, continues } = native
+      ? workspaceHints(native, focused)
+      : ordinaryTaskHints(asked, focused, continuingTopic);
+    // Corrections can invalidate a wait, but cannot establish continuity.
+    const correction = !native && isTaskCorrection(asked);
+    if (active && (correction || focused === active))
+      invalidateTaskWaits(run, active);
+    task = (continues && focused) || makeTask({ companies, topic }, [], now);
+    if (task === focused)
+      task.transition = correction ? "correction" : "continuation";
+    task.revision = (task.revision ?? 0) + 1;
+  }
   if (native?.selection && task.revision !== undefined)
     workspaceTasks.set(native.selection, {
       id: task.id,
@@ -373,7 +395,7 @@ export function keepWaitingRequest(
   ];
   const taskId =
     active &&
-    sameGroup(active, companies) &&
+    sameTaskGroup(active, companies) &&
     (existing || (current?.id === active.id && current.asked === pending.asked))
       ? active.id
       : recordTaskTurn(run, companies, provenance, pending.asked);
@@ -402,7 +424,7 @@ export function keepWaitingRequest(
 
 /** The correction is a new input, not an answer to the old continuation. */
 export function invalidateLoginContinuation(run: TaskRun, asked: string) {
-  if (!isTaskCorrection(asked) || !run.connections.some((c) => c.resume))
+  if (!run.connections.some((c) => c.resume) || !isTaskCorrection(asked))
     return false;
   const active = focus(memoryOf(run));
   return !!active && invalidateTaskWaits(run, active);
@@ -486,7 +508,7 @@ export function continueLoginTask(
   companies: readonly string[],
 ) {
   const active = focus(memoryOf(run));
-  if (active?.id !== taskId || !sameGroup(active, companies)) return;
+  if (active?.id !== taskId || !sameTaskGroup(active, companies)) return;
   active.transition = "resume";
   recording.set(run, {
     id: taskId,
@@ -534,6 +556,24 @@ export function changeTask(
   }
   clearTaskRecording(run);
   prune(run, memory, new Set(run.connections.map(originOf)), now);
+}
+
+/** Only the validated navigation frame calls this; do not migrate or prune waits here. */
+export function applyTaskNavigation(
+  memory: TaskMemory,
+  task: Task,
+  action: "pause" | "resume",
+  now: number,
+) {
+  if (action === "pause") task.state = "suspended";
+  else {
+    const active = focus(memory);
+    if (active?.revision !== undefined) active.revision++;
+    task.transition = "resume";
+    activate(memory, task);
+  }
+  task.revision = (task.revision ?? 0) + 1;
+  task.touched = now;
 }
 
 /** Forget hints with their Company or account context. */

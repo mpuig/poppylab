@@ -32,7 +32,10 @@ export type Prepared =
   | { say: string; next?: string[] };
 type Plan<K extends string> = Extract<DemoPlan, Record<K, unknown>>;
 
-const list = (value: unknown, key: string): Array<Record<string, unknown>> => {
+export const list = (
+  value: unknown,
+  key: string,
+): Array<Record<string, unknown>> => {
   const items = (value as Record<string, unknown> | undefined)?.[key];
   return Array.isArray(items)
     ? items.filter(

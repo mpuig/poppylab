@@ -376,12 +376,10 @@ async function serve(
       case "getStandingInstructions":
         return answer(await getStandingInstructions(caller, id));
       case "putStandingInstruction": {
-        const contract = conversationOperations.putStandingInstruction;
         const parsed = await readPublicInput(
           request,
           4000,
-          contract.body,
-          contract.messages,
+          conversationOperations.putStandingInstruction,
         );
         if (!parsed.ok) return error(parsed.error);
         return answer(await putStandingInstruction(caller, id, parsed.value));
@@ -389,12 +387,10 @@ async function serve(
       case "conversationEvents":
         return events(caller, id, request, cookies);
       case "startConversation": {
-        const contract = conversationOperations.startConversation;
         const parsed = await readPublicInput(
           request,
           6000,
-          contract.body,
-          contract.messages,
+          conversationOperations.startConversation,
         );
         if (!parsed.ok) return error(parsed.error);
         return answer(
@@ -408,16 +404,17 @@ async function serve(
         );
       }
       case "sendMessage": {
-        const contract = conversationOperations.sendMessage;
         const parsed = await readPublicInput(
           request,
           6000,
-          contract.body,
-          contract.messages,
+          conversationOperations.sendMessage,
         );
         if (!parsed.ok) return error(parsed.error);
         const message = {
           text: parsed.value.text,
+          ...(parsed.value.noDecisions === true
+            ? { noDecisions: true as const }
+            : {}),
           ...(parsed.value.company === undefined
             ? {}
             : { company: parsed.value.company }),
@@ -433,12 +430,10 @@ async function serve(
         );
       }
       case "answerChoice": {
-        const contract = conversationOperations.answerChoice;
         const parsed = await readPublicInput(
           request,
           6000,
-          contract.body,
-          contract.messages,
+          conversationOperations.answerChoice,
         );
         if (!parsed.ok) return error(parsed.error);
         const choice = {
@@ -455,12 +450,10 @@ async function serve(
         );
       }
       case "decideProposal": {
-        const contract = conversationOperations.decideProposal;
         const parsed = await readPublicInput(
           request,
           6000,
-          contract.body,
-          contract.messages,
+          conversationOperations.decideProposal,
         );
         if (!parsed.ok) return error(parsed.error);
         return answer(
@@ -471,12 +464,10 @@ async function serve(
         );
       }
       case "startSignIn": {
-        const contract = conversationOperations.startSignIn;
         const parsed = await readPublicInput(
           request,
           6000,
-          contract.body,
-          contract.messages,
+          conversationOperations.startSignIn,
         );
         if (!parsed.ok) return error(parsed.error);
         const access = parsed.value.access ?? "read";

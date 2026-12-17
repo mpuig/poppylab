@@ -141,13 +141,16 @@ it("answers JSON without a stream request, or when Accept refuses a stream", asy
   for (const accept of [
     "application/json",
     "text/event-stream;q=0, application/json",
+    "text/event-stream; charset=utf-8; Q=0.00, application/json",
   ]) {
     const r = await x.call(x.events, { headers: { accept } });
     expect(r.headers.get("content-type")).toMatch(/^application\/json/);
     expect(await r.json()).toMatchObject({ conversation_id: x.id });
   }
   const r = await x.call(x.events, {
-    headers: { accept: "application/json, text/event-stream" },
+    headers: {
+      accept: "application/json, text/event-stream; charset=utf-8; q=0.5",
+    },
   });
   expect(r.headers.get("content-type")).toBe("text/event-stream");
   await r.body!.cancel();

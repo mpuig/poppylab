@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LONGEST, sentenceSplitter, sentencesOf } from "./sentences";
 
 describe("sentences", () => {
@@ -123,4 +123,80 @@ describe("sentences", () => {
       );
     }
   });
+});
+
+describe("locale-aware presentation boundaries", () => {
+  it.each([
+    [
+      "zh-Hant-TW",
+      "「共 USD 12.50。」下一句！還有一句。",
+      ["「共 USD 12.50。」", "下一句！", "還有一句。"],
+    ],
+    [
+      "ar-EG",
+      "المجموع ١٬٢٣٤٫٥٠؟نعم۔ثم الباقي.",
+      ["المجموع ١٬٢٣٤٫٥٠؟", "نعم۔", "ثم الباقي."],
+    ],
+    ["zz-ZZ", "価格は10.50円。次です。", ["価格は10.50円。", "次です。"]],
+  ])(
+    "keeps punctuation, closers and decimals whole in %s",
+    (locale, text, expected) => {
+      expect(sentencesOf(text, locale)).toEqual(expected);
+      for (let split = 0; split <= text.length; split++) {
+        const stream = sentenceSplitter(locale);
+        expect([
+          ...stream.push(text.slice(0, split)),
+          ...stream.push(text.slice(split)),
+          ...stream.end(),
+        ]).toEqual(expected);
+      }
+    },
+  );
+
+  it("uses word boundaries in long unspaced text without depending on chunk size", () => {
+    const text = `${"東京都で配達を確認します".repeat(50)}。次です。`;
+    const whole = sentencesOf(text, "ja-JP");
+    expect(whole.length).toBeGreaterThan(2);
+    expect(whole[0]!.length).toBeLessThanOrEqual(LONGEST);
+    const stream = sentenceSplitter("ja-JP");
+    expect([
+      ...text.split("").flatMap((char) => stream.push(char)),
+      ...stream.end(),
+    ]).toEqual(whole);
+    expect(whole.join("")).toBe(text);
+  });
+
+  it("does not cut a currency code from its number or a Unicode grouped number", () => {
+    for (const amount of [
+      "USD 12 345,67",
+      "12 345,67 EUR",
+      "١٢ ٣٤٥٫٦٧",
+      "US$ 12.50",
+      "$ US 12.50",
+      "12.3 k USD",
+    ]) {
+      for (let start = LONGEST - amount.length; start < LONGEST; start++) {
+        const text = `${"word ".repeat(30)}${"x".repeat(start - 151)} ${amount} ${"extra ".repeat(30)}end.`;
+        const pieces = sentencesOf(text, "ar-EG");
+        expect(pieces.join("")).toBe(text);
+        expect(
+          pieces.some((piece) => piece.includes(amount)),
+          amount,
+        ).toBe(true);
+      }
+    }
+  });
+});
+
+it("falls back to explicit punctuation when Intl.Segmenter is missing", () => {
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { Segmenter: { value: undefined } }),
+  );
+  try {
+    const long = `${"配達の確認".repeat(80)}。`;
+    expect(sentencesOf(`${long}次です。`, "ja-JP")).toEqual([long, "次です。"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

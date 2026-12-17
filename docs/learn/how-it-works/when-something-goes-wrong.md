@@ -281,16 +281,14 @@ one checks it as it would any approval. Iris does not ask for the change again
 to find out what happened: while the outcome is unknown it puts no new
 proposal for that change in front of Elena.
 
-Elena can also find out from the company herself and say what she found, with
+Elena can also find out from the company herself and confirm what she found with
 the card's other two buttons, It was done and It wasn't done. Iris records
 her word as hers and sends the company nothing. A change she says was done is
 marked done on her word, which the card says the company didn't confirm, and
 its approval is never sent again. A change she says wasn't
 done is closed, and its approval is never sent again either, since a late
 retry could still perform it: if she still wants the change, she asks for it
-again and approves new terms. She can also say what she found in her own
-words. Iris records it only when her message says, for that change, whether
-it was done; when it doesn't say which change, Iris records nothing and asks.
+again and approves new terms. A chat message cannot settle the approval.
 
 Iris never forgets an approval whose outcome is unknown. It keeps up to 20
 proposals at a company in one conversation, and drops settled ones to make

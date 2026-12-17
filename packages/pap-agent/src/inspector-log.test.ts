@@ -4,8 +4,11 @@ import {
   keepSignedOutLines,
   LOG_LIMITS,
   shownLines,
+  shownLog,
 } from "./inspector-log";
 import { logEntry } from "./protocol-log";
+import { pushTraceEvent } from "./protocol-event";
+
 import { onlyConnection as at } from "./connections";
 import type { Connection, Run } from "./runtime";
 import { keepSignedOutTranscript } from "./transcript";
@@ -19,6 +22,23 @@ const run = (connection: Partial<Connection> = {}): Run => ({
   busy: false,
   history: [],
   connections: [{ url: company, user: "", ...connection }],
+});
+
+it("redacts a Unicode endpoint in old retained Inspector lines before sending them to the page", () => {
+  const kept = run();
+  const url = `${company}/café`;
+  const text = `Company Agent conversations at ${url}`;
+  const event = { kind: "company-agent" as const, url };
+  kept.log = [
+    { at: 1000, text: `${text}?marker=fictional detail` },
+    { at: 1001, text: `${text}#fictional`, event },
+  ];
+  const restored = shownLog(kept);
+  expect(restored).toEqual([
+    { at: 1000, text },
+    { at: 1001, text, event },
+  ]);
+  expect(shownLines(kept.log)).toEqual(shownLines(restored));
 });
 
 it("keeps a turn's lines with the conversation, and shows them again as the page first did", () => {
@@ -183,4 +203,22 @@ it("keeps a line written signed out at a Company that another Company's account 
   expect(kept.log!.map((line) => line.text)).toEqual([
     "GET /api/menu · Poppy Session",
   ]);
+});
+
+it("keeps typed facts on reload under the same account provenance", () => {
+  const kept = run({ accountToken: "held" });
+  const event = {
+    kind: "http-error",
+    method: "GET",
+    url: "/orders",
+    status: 403,
+  } as const;
+  const trace: string[] = [];
+  pushTraceEvent(trace, "Different wording", event);
+  keepLines(kept, at(kept), trace, 1000);
+  expect(shownLines(JSON.parse(JSON.stringify(kept.log)))).toMatchObject([
+    { text: "Different wording", at: 1000, outcome: "refused", event },
+  ]);
+  keepSignedOutLines(kept, at(kept));
+  expect(kept.log).toBeUndefined();
 });

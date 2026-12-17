@@ -12,6 +12,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { modelError, ModelRequestError } from "./errors";
 import { systemPrompt } from "./prompt";
+import { modelToolResult } from "./tool-result";
 export { ModelRequestError } from "./errors";
 export { systemPrompt } from "./prompt";
 
@@ -462,6 +463,8 @@ export async function runModel(
     }
   >,
   config?: ModelConfig & {
+    /** Cancels all steps and recovery when the caller invalidates the context. */
+    signal?: AbortSignal | undefined;
     /** Operational signals only: no tool names, arguments, errors or model output. */
     onMetric?: (metric: ModelMetric, started?: number) => void;
     /** The agent's name, as its channel configures it. */
@@ -488,7 +491,7 @@ export async function runModel(
      * The answer when the model wrote none, even asked once more: what
      * was done and what the User can do, in the conversation's language.
      */
-    unanswered?: (() => string) | undefined;
+    unanswered?: ((reason?: "tool_timeout") => string) | undefined;
     /**
      * The caller's check of the model's answer: an instruction to ask the
      * model once more with, and the tools it may call then (none when not
@@ -501,6 +504,10 @@ export async function runModel(
       | undefined;
   },
 ) {
+  const signal = config?.signal;
+  signal?.throwIfAborted();
+  const withDeadline = (deadline: AbortSignal) =>
+    signal ? AbortSignal.any([signal, deadline]) : deadline;
   const { options: selected } = selectedModel(provider, config);
   const metric = (name: ModelMetric, started?: number) => {
     try {
@@ -525,11 +532,13 @@ export async function runModel(
           },
         ),
         execute: async (input) => {
+          signal?.throwIfAborted();
           used = true;
           const start = performance.now();
           try {
             const result = await definition.execute(input);
-            const text = (JSON.stringify(result) ?? "null").slice(0, 16000);
+            signal?.throwIfAborted();
+            const text = modelToolResult(result);
             metric("tool.success", start);
             return text;
           } catch (error) {
@@ -557,7 +566,8 @@ export async function runModel(
     maxRetries: 0,
   };
   /** What the User reads when the model wrote no answer at all. */
-  const unanswered = () => config?.unanswered?.() ?? UNANSWERED;
+  const unanswered = (reason?: "tool_timeout") =>
+    config?.unanswered?.(reason) ?? UNANSWERED;
   /**
    * Prose never reopens tool work. A nonempty answer is final subject only
    * to the caller's explicit recheck. Recover once, without tools, only
@@ -568,20 +578,24 @@ export async function runModel(
     made: () => PromiseLike<ModelMessage[]>,
     more?: (text: string) => void,
   ): Promise<string> => {
+    signal?.throwIfAborted();
     const text = said(steps.map((s) => s.text));
     if (text) return checked(text, made);
     const recovering = used && steps.length < budget;
     if (recovering) metric("recovery.answer");
+    const prior = recovering ? await made() : [];
+    signal?.throwIfAborted();
     const recovery = recovering
       ? await generateText({
           ...options,
           system: `${system}\n\n${ANSWER_NOW}`,
-          messages: [...options.messages, ...(await made())],
+          messages: [...options.messages, ...prior],
           stopWhen: stepCountIs(1),
           toolChoice: "none",
-          abortSignal: AbortSignal.timeout(30000),
+          abortSignal: withDeadline(AbortSignal.timeout(30000)),
         }).catch(() => undefined)
       : undefined;
+    signal?.throwIfAborted();
     const added = recovery && said(recovery.steps.map((s) => s.text));
     if (recovering && !added) metric("recovery.empty");
     const late = added || unanswered();
@@ -609,35 +623,40 @@ export async function runModel(
     made: () => PromiseLike<ModelMessage[]>,
     after: ModelMessage[] = [],
   ): Promise<string> => {
+    signal?.throwIfAborted();
     if (rechecked) return answer;
     const ask = config?.recheck?.(answer);
     if (!ask) return answer;
     rechecked = true;
     metric("recovery.recheck");
+    const prior = await made();
+    signal?.throwIfAborted();
     const again = await generateText({
       ...options,
       messages: [
         ...options.messages,
-        ...(await made()),
+        ...prior,
         ...after,
         { role: "user", content: ask.instruction },
       ],
       activeTools: ask.tools ?? [],
       stopWhen: stepCountIs(RECHECK_STEPS),
-      abortSignal: AbortSignal.timeout(30000),
+      abortSignal: withDeadline(AbortSignal.timeout(30000)),
     })
       .then((response) => said(response.steps.map((s) => s.text)))
       .catch(() => "");
+    signal?.throwIfAborted();
     return again || answer;
   };
   const whole = async () => {
+    signal?.throwIfAborted();
     const timeoutSignal = AbortSignal.timeout(60000);
     const completed: Array<{ text: string; called: boolean }> = [];
     let response;
     try {
       response = await generateText({
         ...options,
-        abortSignal: timeoutSignal,
+        abortSignal: withDeadline(timeoutSignal),
         onStepEnd: (step) => {
           completed.push({
             text: step.text,
@@ -646,6 +665,7 @@ export async function runModel(
         },
       });
     } catch (error: unknown) {
+      signal?.throwIfAborted();
       const failed = modelError(
         timeoutSignal.aborted ? abortError(timeoutSignal) : error,
         provider,
@@ -659,7 +679,10 @@ export async function runModel(
         (used || completed.some((s) => s.called))
       ) {
         metric("recovery.tool_timeout");
-        return said([...completed.map((s) => s.text), unanswered()]);
+        return said([
+          ...completed.map((s) => s.text),
+          unanswered("tool_timeout"),
+        ]);
       }
       throw failed;
     }
@@ -682,11 +705,12 @@ export async function runModel(
   try {
     const result = streamText({
       ...options,
-      abortSignal: timeoutSignal,
+      abortSignal: withDeadline(timeoutSignal),
     });
     made = async () =>
       (await result.steps).flatMap((step) => step.response.messages);
     for await (const part of result.fullStream) {
+      signal?.throwIfAborted();
       if (part.type === "error") throw part.error;
       if (part.type === "abort") {
         throw timeoutSignal.aborted
@@ -710,6 +734,7 @@ export async function runModel(
       throw abortError(timeoutSignal);
     }
   } catch (error) {
+    signal?.throwIfAborted();
     const failed = modelError(
       timeoutSignal.aborted ? abortError(timeoutSignal) : error,
       provider,
@@ -723,7 +748,7 @@ export async function runModel(
       (used || called || written.some((s) => s.called))
     ) {
       metric("recovery.tool_timeout");
-      const late = unanswered();
+      const late = unanswered("tool_timeout");
       onText.step();
       onText.text(late);
       return said([...written.map((s) => s.text), step, late]);
@@ -745,6 +770,7 @@ export async function runModel(
     metric("recovery.stream_fallback");
     return whole();
   }
+  signal?.throwIfAborted();
   // A stream that ended with nothing in it, from a provider that answered
   // a stream with something else, is asked again the same way.
   if (nothing()) {
@@ -818,11 +844,20 @@ const said = (steps: string[]) =>
     .filter(Boolean)
     .join("\n\n");
 
+type QuestionLimits = {
+  maxOutputTokens: number;
+  reasoning?: number;
+} & (
+  | { timeout: number; abortSignal?: never }
+  | { abortSignal: AbortSignal; timeout?: never }
+);
+
 /**
  * One short answer from the selected model, with no tools and no turns
  * before it: for a choice Iris makes before a turn, such as which Company
  * the turn is for. The caller writes the instructions and reads the
- * answer; it is bounded in time and length.
+ * answer; it is bounded in time and length. A caller that owns the deadline
+ * passes its signal instead of starting a separate timeout here.
  *
  * Its answer is a line, so it is asked for with no reasoning and a few
  * tokens: a reasoning model's tokens for its reasoning count against the
@@ -835,7 +870,7 @@ export async function askModel(
   provider: string,
   question: { system: string; prompt: string },
   config?: ModelConfig,
-  limits: { timeout: number; maxOutputTokens: number; reasoning?: number } = {
+  limits: QuestionLimits = {
     timeout: 10000,
     maxOutputTokens: 64,
     reasoning: 1024,
@@ -867,9 +902,10 @@ async function asked(
   provider: string,
   question: { system: string; prompt: string },
   config: ModelConfig | undefined,
-  limits: { timeout: number; maxOutputTokens: number; reasoning?: number },
+  limits: QuestionLimits,
 ): Promise<{ text: string; whole: boolean }> {
-  const deadline = AbortSignal.timeout(limits.timeout);
+  const deadline = limits.abortSignal ?? AbortSignal.timeout(limits.timeout);
+  if (deadline.aborted) throw modelError(abortError(deadline), provider);
   const ask = (lowest: boolean) => {
     const { options, lowered } = selectedModel(
       provider,
@@ -905,6 +941,7 @@ async function asked(
     return answered(await first.answer);
   } catch (error) {
     if (
+      deadline.aborted ||
       !first.lowered ||
       !(error instanceof ModelRequestError) ||
       error.code !== "provider_request"

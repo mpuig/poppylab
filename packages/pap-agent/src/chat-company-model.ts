@@ -2,12 +2,7 @@ import type { ApiTool } from "@poppy-lab/pap-client";
 import { needTool, signsIn } from "./account-needs";
 import { connectionNote } from "./account-permissions";
 import { calculateTool } from "./calculate-tool";
-import {
-  companyTools,
-  readingOf,
-  turnInstructions,
-  type HeldTurn,
-} from "./chat-turn";
+import { companyTools, turnInstructions, type HeldTurn } from "./chat-turn";
 import {
   accountTool,
   companiesTool,
@@ -50,7 +45,6 @@ export async function modelReply(
 ) {
   const run = turn.conversation;
   const companyName = connection.company!.document.organization.name;
-  await readingOf(turn);
   const called = new Set<string>();
   const answered: ToolResult[] = [];
   const read: Read = [];
@@ -72,11 +66,8 @@ export async function modelReply(
           local.connect_company = companiesTool(turn, use);
         local.ask_account = accountTool(turn, use);
       }
-      // Only the user can report an unknown outcome. An open question
-      // blocks reports but not a request to withdraw terms.
-      const outcome = questionOpen
-        ? undefined
-        : outcomeTool(turn, caller, use.lines, accounts);
+      // An open question takes priority over outcome guidance.
+      const outcome = questionOpen ? undefined : outcomeTool(turn, accounts);
       if (outcome) local.record_outcome = outcome;
       const decline = declineTool(
         turn,
@@ -101,19 +92,10 @@ export async function modelReply(
         operationsNote([connection], Date.now(), !!local.operation_terms),
       );
       // Agent tools always win collisions with Company names.
-      const available = Object.fromEntries(
-        Object.entries({ ...recorded, ...local }).map(([name, tool]) => [
-          name,
-          {
-            ...tool,
-            execute: (input?: Record<string, unknown>) => {
-              called.add(name);
-              return tool.execute(input);
-            },
-          },
-        ]),
-      );
-      return { instructions, tools: available, waiting };
+      return { instructions, tools: { ...recorded, ...local }, waiting };
+    },
+    onTool(name) {
+      called.add(name);
     },
     sentence(s) {
       // The page may replace the model's answer with a connection offer.

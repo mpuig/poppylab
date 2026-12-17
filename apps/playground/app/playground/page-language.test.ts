@@ -467,6 +467,28 @@ describe("the page in the conversation's language", () => {
     );
   });
 
+  it("renders a read dispatch and its HTTP failure without claiming a successful read", () => {
+    const url = "/api/statements";
+    const step = { text: `Read ${url}`, how: "API", access: "view" } as const;
+    expect(
+      stepIn("es", {
+        ...step,
+        state: "done",
+        event: { kind: "request", method: "GET", url },
+      }),
+    ).toBe(`Envió una petición de lectura a ${url}`);
+    expect(
+      stepIn("es", {
+        ...step,
+        state: "failed",
+        event: { kind: "http-error", method: "GET", url, status: 503 },
+      }),
+    ).toBe(`La petición a ${url} falló (HTTP 503)`);
+    expect(stepIn("es", { ...step, state: "failed" })).toBe(
+      `La petición a ${url} falló`,
+    );
+  });
+
   it("has every line in every language", () => {
     for (const [key, line] of Object.entries(PAGE_LINES))
       expect(Object.keys(line).sort(), key).toEqual(["ca", "en", "es", "fr"]);

@@ -41,6 +41,7 @@ export function nativeTools(
   turn: HeldTurn,
   selection: NativeSelection,
   load: (contracts?: Map<string, string>) => Promise<Tools>,
+  aside?: { operation: string; contract: string; current(): boolean },
 ) {
   const { id, conversation: run, scope } = turn;
   const target = scope.connection;
@@ -53,7 +54,10 @@ export function nativeTools(
   let failure: { error: unknown } | undefined;
   const pending: Promise<unknown>[] = [];
   const current = () =>
-    !closed && !failure && currentSelection(selection, held);
+    !closed &&
+    !failure &&
+    (!aside || aside.current()) &&
+    currentSelection(selection, held);
   // A model SDK may convert an exception into a tool result or time out
   // before it resolves. Keep PAP errors local and settle before saving.
   function guarded(work: () => Promise<unknown>) {
@@ -192,6 +196,9 @@ export function nativeTools(
     args?: Record<string, unknown>,
   ) => {
     const output = await tool.execute(args);
+    // Dispatch cannot be undone, but an obsolete result must not enter the
+    // model loop or its evidence after a switch while the read was in flight.
+    if (!current()) return { error: "lookup_unavailable" };
     results.push({ tool: name, output });
     const contract = contracts?.get(name);
     // Use the runtime's permission signal, not fields in a Company response.
@@ -252,24 +259,69 @@ export function nativeTools(
       };
     }
   }
+  // Never forward model-supplied fields on a cross-service detour. Use the
+  // exact Direct executor so contract, address and post-discovery checks apply.
+  const limited: Tools = {};
+  if (aside) {
+    const { operation, contract } = aside;
+    limited.lookup_selected = {
+      schema: schema({}),
+      description: `Only if requested, read ${operation} once from the selected service. No arguments.`,
+      execute: async (input) => {
+        if (
+          started ||
+          Object.keys(input ?? {}).length ||
+          !current() ||
+          !addressed()
+        )
+          return stopped;
+        started = true;
+        return guarded(async () => {
+          const tools = await prepare();
+          const tool = tools?.[operation];
+          if (
+            !current() ||
+            !addressed() ||
+            !tool?.readOnly ||
+            contracts?.get(operation) !== contract
+          )
+            throw Error("Side lookup unavailable");
+          return invoke(operation, tool, {});
+        });
+      },
+    };
+  }
   return {
-    metadata,
-    lookups,
-    instruction: !direct
-      ? "For a fresh lookup use list_reads then call_read."
-      : recent
-        ? "For a fresh lookup use lookup_recent if it matches; otherwise use list_reads then call_read."
-        : "For a fresh lookup use the matching lookup tool.",
+    metadata: aside ? {} : metadata,
+    lookups: aside ? limited : lookups,
+    instruction: aside
+      ? "Only lookup_selected is available. The separate pending proposal is unchanged. Never imply approval, revision or cancellation."
+      : !direct
+        ? "For a fresh lookup use list_reads then call_read."
+        : recent
+          ? "For a fresh lookup use lookup_recent if it matches; otherwise use list_reads then call_read."
+          : "For a fresh lookup use the matching lookup tool.",
     results,
     async finish() {
       closed = true;
       await Promise.all(pending);
       if (failure) {
-        if (hints) delete hints.reads;
+        if (hints) {
+          delete hints.reads;
+          delete hints.inspected;
+        }
         scope.stage = "pap";
         throw failure.error;
       }
       if (!hints || proposed || !currentSelection(selection, held)) return;
+      // Mixed catalogs cannot populate Direct shortcuts. A single OpenAPI
+      // lookup still identifies the document to recheck for an exact draft.
+      if (!recent && !aside && results.length) {
+        delete hints.inspected;
+        const contract =
+          results.length === 1 && contracts?.get(results[0]!.tool);
+        if (contract && !hasNeed(target)) hints.inspected = contract;
+      }
       // Several calls have no single recent tool. Never use completion
       // order as the tie breaker. Recall and listing alone leave it alone.
       if (recent && results.length && (results.length > 1 || !next))

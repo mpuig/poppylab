@@ -446,6 +446,29 @@ it("exceeds the operation limit only to preserve raced uncertain approvals and n
   expect(after.retiredActions).toHaveLength(1);
 });
 
+it("keeps settlement but blocks retry when a different source account was revoked", async () => {
+  const { id, fresh, current } = await race(1, true);
+  unknown(current.operations!.op!);
+  signedOutLocally(fresh.run, fresh.run.connections[1]!);
+  expect(current.companyAccount).toBe("alpha");
+  expect(current.operations!.op!.accountContextLost).toBe(true);
+  await releaseRun(visitor, fresh);
+  const ref = { company, proposal: "op", revision: "r1" };
+  const retry = await decideProposal(caller, id, { ...ref, decision: "retry" });
+  expect(retry).toMatchObject({ ok: false, code: "approval_account_changed" });
+  expect(JSON.stringify(retry)).not.toContain(secret);
+  const settled = await decideProposal(caller, id, {
+    ...ref,
+    decision: "settle",
+    outcome: "done",
+  });
+  expect(settled).toMatchObject({
+    ok: true,
+    value: { proposal: { state: "succeeded", informational: true, terms: {} } },
+  });
+  expect(JSON.stringify(settled)).not.toContain(secret);
+});
+
 it("does not resend a former account's request as a new account, but permits local settlement", async () => {
   const { id, fresh, current } = await race();
   unknown(current.operations!.op!);

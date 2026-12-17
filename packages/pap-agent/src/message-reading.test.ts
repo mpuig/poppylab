@@ -3,7 +3,7 @@
  * sent, and how strictly its answer is read. The model is scripted; the
  * messages are placeholders, never a User's own sentences.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { reportedIn } from "./chat-outcomes";
 import type { Asking } from "./chat-questions";
 import { holdRequest, typedBy } from "./chat-turn";
@@ -67,6 +67,29 @@ const conversation = (
 > => ({
   connections,
   ...(language ? { language } : {}),
+});
+
+it("keeps connection status local only when the reading reports no other intent", () => {
+  const { input, ids } = readingInput(
+    conversation([]),
+    undefined,
+    catalog,
+    now,
+  );
+  const kind = "connection_status";
+  expect(
+    parseReading(JSON.stringify({ kind }), "status?", input, ids)?.kind,
+  ).toBe(kind);
+  for (const other of [
+    { command: "sign_in" },
+    { besides: "show my account data" },
+    { answer: { option: "o1" } },
+    { outcome: { about: "change_1", kind: "asks" } },
+  ])
+    expect(
+      parseReading(JSON.stringify({ kind, ...other }), "status?", input, ids)
+        ?.kind,
+    ).toBe("request");
 });
 
 describe("what the reading is sent", () => {
@@ -184,10 +207,14 @@ describe("what the reading is sent", () => {
         op("op_1", "proposed", {
           terms: {
             order_id: "ord_1",
+            order_version: 1,
+            from_slot: "thursday-12",
+            to_slot: "saturday-12",
             before_total_cents: 7300,
             new_total_cents: 8800,
             currency: "USD",
-            note: HOSTILE.item,
+            from_items: [{ name: HOSTILE.item, quantity: 1 }],
+            to_items: [{ name: HOSTILE.item, quantity: 2 }],
           },
         }),
       ]),
@@ -1064,7 +1091,7 @@ describe("asking for the reading", () => {
           setTimeout(
             () =>
               resolve(
-                JSON.stringify({ language, command: "forget", because: "x" }),
+                JSON.stringify({ language, command: "forget", because: "x y" }),
               ),
             40,
           ),
@@ -1114,6 +1141,50 @@ describe("asking for the reading", () => {
     );
     expect(await failing.reading).toBeNull();
     expect(await failing.language).toBeNull();
+  });
+
+  it("startReading signals only the final deadline and clears settled timers", async () => {
+    vi.useFakeTimers();
+    try {
+      let fetchSignal: AbortSignal | undefined;
+      const bounds = { timeout: 3000, languageWait: 8000 };
+      const never = startReading(
+        (_question, signal) => {
+          fetchSignal = signal;
+          return new Promise<string>(() => {});
+        },
+        "placeholder",
+        input,
+        ids,
+        new Map(),
+        bounds,
+      );
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await never.reading).toBeNull();
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await never.language).toBeNull();
+      expect(fetchSignal?.reason).toMatchObject({ name: "TimeoutError" });
+      expect(vi.getTimerCount()).toBe(0);
+
+      const quick = startReading(
+        async (_question, signal) => {
+          fetchSignal = signal;
+          return '{"language":"ca"}';
+        },
+        "placeholder",
+        input,
+        ids,
+        new Map(),
+        bounds,
+      );
+      expect(await quick.language).toBe("ca");
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is told, in English, to name no language for words that don't show one", () => {

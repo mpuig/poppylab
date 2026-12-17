@@ -40,10 +40,12 @@ import {
   type Reading,
 } from "./message-reading";
 import { answering, readingAnswer } from "./reading-fixture";
-import type { Answer } from "./company-commands";
+import { answerLabel, type Answer } from "./company-commands";
 import { connected } from "./company-fixture";
 import type { Operation, Run } from "./runtime";
-import { beginTurn, noteKind, recordAsked } from "./transcript";
+import { forgetEarlier, MEMORY_LIMITS } from "./session-memory";
+import { rememberedTasks } from "./task-memory";
+import { beginTurn, noteKind, recordAsked, recordTurn } from "./transcript";
 import type { Caller } from "./web";
 
 const food = "https://food.example";
@@ -57,6 +59,9 @@ const order = (revision = "r1"): Operation => ({
   summary: "Reply YES to approve this change.",
   terms: {
     order_id: "ord_1",
+    order_version: 1,
+    from_slot: "fri-1830",
+    to_slot: "fri-1830",
     before_total_cents: 7300,
     new_total_cents: 8800,
     currency: "USD",
@@ -70,6 +75,8 @@ const transfer = (): Operation => ({
   expires_at: later(),
   terms: {
     amount_cents: 50000,
+    source_account_id: "acc_checking",
+    destination_account_id: "acc_savings",
     source_name: "Checking",
     destination_name: "Savings",
     currency: "USD",
@@ -248,6 +255,127 @@ beforeEach(() => {
 });
 
 describe("a typed answer to Iris's question about a proposal", () => {
+  it.each([
+    ["yes", "approve"],
+    ["no", "decline"],
+  ] as const)(
+    "does not dispatch a typed %s for an unfamiliar revision",
+    async (words, means) => {
+      const op = transfer();
+      op.terms!.effective_after = "2030-01-01";
+      const run = conversation([bank, "Harborline Bank", op]);
+      const question = asked(run);
+      expect(question.choices).toEqual([]);
+      expect(question.proposals).toEqual([ref(bank, op)]);
+      expect(question.text).toContain("Review its exact terms");
+      expect(question.spoken).not.toContain("Shall I approve it?");
+      const { answered } = await answer(run, words, picks(means, words));
+      expect(acted).not.toHaveBeenCalled();
+      expect(op.state).toBe("proposed");
+      expect(bodyOf(answered).choices).toBeUndefined();
+      expect(bodyOf(answered)).toMatchObject({
+        text: expect.stringContaining("A chat reply won't confirm it"),
+        proposals: [ref(bank, op)],
+      });
+    },
+  );
+
+  it.each(["unfamiliar", "mixed", "tap-only"])(
+    "uses exact cards for a %s proposal set",
+    async (kind) => {
+      const first = transfer();
+      const second = transfer();
+      second.operation_id = "op_second";
+      second.terms!.amount_cents = 80000;
+      if (kind === "unfamiliar") first.terms!.effective_after = "2030-01-01";
+      if (kind === "tap-only") second.tapOnly = true;
+      else second.terms!.effective_after = "2030-02-01";
+      const run = conversation(
+        [bank, "Archives", first],
+        [bank, "Archives", second],
+      );
+      const question = asked(run);
+      expect(question.choices).toEqual([]);
+      expect(question.proposals).toEqual([ref(bank, first), ref(bank, second)]);
+      for (const copy of [question.text, question.spoken]) {
+        expect(copy).toContain("decide on each proposal card, not in chat");
+        expect(copy).not.toContain("Which one should I approve");
+      }
+      const { answered } = await answer(run, "yes", () =>
+        readingAnswer({ answer: { unclear: true } }),
+      );
+      expect(acted).not.toHaveBeenCalled();
+      expect(textOf(answered)).toContain(
+        "decide on each proposal card, not in chat",
+      );
+    },
+  );
+
+  it("offers distinct approval and decline choices for different transfers at one Company", () => {
+    const first = transfer();
+    const second = { ...transfer(), operation_id: "op_second" };
+    second.terms!.amount_cents = 80000;
+    const run = conversation(
+      [bank, "Archives", first],
+      [bank, "Archives", second],
+    );
+    const question = asked(run);
+    expect(question.text).toContain(
+      "Which one should I approve: the $500.00 transfer at Archives or the $800.00 transfer at Archives?",
+    );
+    expect(question.choices).toEqual([
+      {
+        label: "Approve the $500.00 transfer at Archives",
+        answer: { approve: ref(bank, first) },
+      },
+      {
+        label: "Decline the $500.00 transfer at Archives",
+        answer: { decline: ref(bank, first) },
+      },
+      {
+        label: "Approve the $800.00 transfer at Archives",
+        answer: { approve: ref(bank, second) },
+      },
+      {
+        label: "Decline the $800.00 transfer at Archives",
+        answer: { decline: ref(bank, second) },
+      },
+    ]);
+    for (const button of question.choices)
+      expect(answerLabel(run, button.answer, [])).toBe(button.label);
+  });
+
+  it.each([
+    ["same Company", bank, "Archives", "Archives"],
+    ["normalized names", food, "Archives Bank", "Ａrchives  Bank"],
+    [
+      "clipped names",
+      food,
+      `${"A".repeat(200)} Bank`,
+      `${"A".repeat(200)} Savings`,
+    ],
+  ])(
+    "uses exact cards for equal transfers with %s",
+    (_, other, firstName, secondName) => {
+      const first = transfer();
+      const second = { ...transfer(), operation_id: "op_second" };
+      const run = conversation(
+        [bank, firstName, first],
+        [other, secondName, second],
+      );
+      const question = asked(run);
+      expect(question.proposals).toEqual([
+        ref(bank, first),
+        ref(other, second),
+      ]);
+      expect(question.choices).toEqual([]);
+      for (const copy of [question.text, question.spoken]) {
+        expect(copy).toContain("decide on each proposal card, not in chat");
+        expect(copy).not.toContain("Which one should I approve");
+      }
+    },
+  );
+
   it("approves the revision the question named, through the account route's handler", async () => {
     const op = order();
     const run = conversation([food, "Lantern Noodle Bar", op]);
@@ -336,6 +464,24 @@ describe("a typed answer to Iris's question about a proposal", () => {
       company: bank,
       id: "op_bank",
     });
+  });
+
+  it("handles local cancellation before an apparent approval can advance", async () => {
+    const pending = order();
+    const run = conversation([food, "Lantern", pending]);
+    const connection = run.connections[0]!;
+    recordTurn(run, connection, "Show my bill", "Here it is");
+    asked(run);
+    const words = "Cancel this task";
+    const { answered } = await answer(run, words, picks("approve", words));
+    expect(answered).toHaveProperty("reply");
+    expect(rememberedTasks(run)).toMatchObject({
+      active: undefined,
+      cancelled: true,
+    });
+    expect(connection.operations?.[pending.operation_id]).toEqual(pending);
+    expect(acted).not.toHaveBeenCalled();
+    expect(run.calls).toBe(0);
   });
 
   it("never takes Company text, a button's label or words to a Company as the User's answer", async () => {
@@ -1329,6 +1475,25 @@ describe("Iris's other questions, answered by their options", () => {
     expect(c.resume).toBe(kept);
   });
 
+  it("lets a current retry survive an unrelated dropped task without reviving it", async () => {
+    const run: Run = {
+      ...conversation(),
+      connections: [connected(bank, "Harborline Bank")],
+      taskMemory: {
+        tasks: [],
+        ended: { id: "dropped", state: "cancelled", at: Date.now() },
+      },
+    };
+    const words = "try again";
+    const open = { retry: { asked: "new failed lookup", company: bank } };
+    const { turn } = await answer(run, words, picks("retry", words), open);
+    expect(turn.asked).toBe(open.retry.asked);
+    expect(run.taskMemory?.ended?.id).toBe("dropped");
+    const ignored = await answer(run, words, () => readingAnswer(), open);
+    expect(ignored.turn.asked).toBe(words);
+    expect(ignored.answered).toBeDefined();
+  });
+
   it("asks a request that failed again on the retry option", async () => {
     const run: Run = {
       ...conversation(),
@@ -1544,10 +1709,7 @@ describe("the request that waits for a sign-in", () => {
     // Each line of the User's says what the agent read it as.
     beginTurn(run);
     noteKind(run, "request");
-    recordAsked(run, undefined, [], {
-      said: "placeholder request",
-      text: "I need you to sign in.",
-    });
+    recordTurn(run, c, "placeholder request", "I need you to sign in.");
     beginTurn(run);
     noteKind(run, "answer");
     recordAsked(run, undefined, [], { said: "alpha", text: "One moment." });
@@ -1607,6 +1769,139 @@ describe("the request that waits for a sign-in", () => {
     expect(signInQuestion(run, c, "read", []).choices).toHaveLength(1);
   });
 
+  it("finds the request after the current answer is recorded in model history", () => {
+    const run = conversation();
+    const c = connected(bank, "Harborline Bank");
+    run.connections = [c];
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, "Check my balance", "Shall I ask you to sign in?");
+    beginTurn(run);
+    noteKind(run, "answer");
+    recordTurn(run, c, "yes", "One moment.");
+
+    expect(
+      keepRequest(run, c, "yes", { access: "read" }, false, "answer"),
+    ).toBe("Check my balance");
+    expect(c.resume?.asked).toBe("Check my balance");
+  });
+
+  it.each(["answer", "command"] as const)(
+    "does not recover a forgotten request for a consent %s",
+    (kind) => {
+      const run = conversation();
+      const c = connected(bank, "Harborline Bank");
+      run.connections = [c];
+      beginTurn(run);
+      noteKind(run, "request");
+      recordTurn(run, c, "Synthetic forgotten marker 319", "Earlier answer");
+      forgetEarlier(run);
+      beginTurn(run);
+
+      const question = askNeed(
+        run,
+        c,
+        { kind: "signin" },
+        [],
+        "yes",
+        undefined,
+        undefined,
+        kind,
+      );
+      expect(question?.text).not.toContain("319");
+      expect(c.resume).toBeUndefined();
+      expect(run.transcript).toContainEqual(
+        expect.objectContaining({ content: "Synthetic forgotten marker 319" }),
+      );
+    },
+  );
+
+  it("does not mistake identical words recorded this turn for a forgotten request", () => {
+    const run = conversation();
+    const c = connected(bank, "Harborline Bank");
+    run.connections = [c];
+    const words = "Synthetic repeated request";
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, words, "Earlier answer");
+    beginTurn(run);
+    forgetEarlier(run);
+    noteKind(run, "answer");
+    recordTurn(run, c, words, "Later answer");
+
+    const question = askNeed(
+      run,
+      c,
+      { kind: "signin" },
+      [],
+      words,
+      undefined,
+      undefined,
+      "answer",
+    );
+    expect(question?.text).not.toContain(words);
+    expect(c.resume).toBeUndefined();
+  });
+
+  it.each([
+    "outside model window",
+    "compacted",
+    "direct",
+    "earlier sign-in",
+    "account unavailable",
+  ] as const)("does not quote a preceding line that is %s", (state) => {
+    const run = conversation();
+    const c = connected(
+      bank,
+      "Harborline Bank",
+      state === "account unavailable" ? "poppy:read" : "",
+    );
+    run.connections = [c];
+    const words = "Synthetic unavailable request";
+    beginTurn(run);
+    noteKind(run, "request");
+    recordTurn(run, c, words, "Earlier answer");
+    const [entry] = run.transcript!;
+    const [previous] = run.history;
+    switch (state) {
+      case "outside model window":
+        run.history.push({
+          role: "user",
+          content: "x".repeat(MEMORY_LIMITS.trigger * 4),
+          direct: true,
+        });
+        break;
+      case "compacted":
+        run.history = [];
+        run.summary = {
+          text: words,
+          through: 1,
+          at: Date.now(),
+          companies: [bank],
+          accounts: [],
+          held: {},
+        };
+        break;
+      case "direct":
+        entry!.direct = previous!.direct = true;
+        break;
+      case "earlier sign-in":
+        entry!.earlier = true;
+        break;
+      case "account unavailable":
+        c.accountUnavailable = true;
+        break;
+    }
+    beginTurn(run);
+    noteKind(run, "answer");
+    recordTurn(run, c, "yes", "Later answer");
+
+    expect(
+      keepRequest(run, c, "yes", { access: "read" }, false, "answer"),
+    ).toBeUndefined();
+    expect(c.resume).toBeUndefined();
+  });
+
   it("finds the request in a conversation stored before its lines said what they were read as", () => {
     // Stored before deploy: no `kind` on the User's lines.
     const stored = conversation();
@@ -1616,6 +1911,7 @@ describe("the request that waits for a sign-in", () => {
       { role: "user", content: "placeholder request", signedOut: true },
       { role: "assistant", content: "I need you to sign in." },
     ];
+    stored.history = [{ role: "user", content: "placeholder request" }];
     expect(
       keepRequest(stored, c, "alpha", { access: "read" }, false, "answer"),
     ).toBe("placeholder request");

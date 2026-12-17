@@ -6,14 +6,20 @@ import {
   holdsAccount,
   signedOutAt,
 } from "./connections";
-import { logEntry, type ProtocolEntry } from "./protocol-log";
+import {
+  logEntries,
+  loggedEvent,
+  type ProtocolEntry,
+  type ProtocolEvent,
+} from "./protocol-log";
 import type { Connection, Run } from "./runtime";
 
 /**
  * One line of the Inspector's "Session & API calls", kept with the
  * conversation so a reload or the History view lists it again. Only what
  * the Inspector showed is kept: the line's words, as `logEntry` cuts them
- * for the screen, a time, and which Company the line was written for. A
+ * for the screen, their optional typed facts, a time, and which Company
+ * the line was written for. A
  * line names a method, a path, a status and an error code at most: no
  * token, header, body, one-time code or query string.
  */
@@ -21,6 +27,7 @@ export type KeptLine = {
   /** When the server kept it: the end of the request that wrote it. */
   at: number;
   text: string;
+  event?: ProtocolEvent;
   /**
    * Names nothing an account holds: written by a request made while no
    * account could be in it, or the line that says a sign-in completed. Only
@@ -93,13 +100,16 @@ export function keepLines(
     : {};
   run.log = bounded([
     ...(run.log ?? []),
-    ...lines.map((line) => ({
-      at,
-      text: logEntry(line).text.slice(0, LOG_LIMITS.text),
-      ...signedOut,
-      ...own,
-      ...accounts,
-    })),
+    ...logEntries(lines, undefined, at).map(({ text, event }) => {
+      return {
+        at,
+        text: text.slice(0, LOG_LIMITS.text),
+        ...(event && text.length <= LOG_LIMITS.text ? { event } : {}),
+        ...signedOut,
+        ...own,
+        ...accounts,
+      };
+    }),
   ]);
 }
 
@@ -154,10 +164,15 @@ export const statementLine = (statementId: string, bytes: number) =>
 export const notAppliedLine = (reason: string) =>
   `Standing instruction not applied · ${reason}; waiting for you`;
 
-/** The kept lines as the page gets them, each with the Company it was for. */
+/** The kept lines as the page gets them, redacting older stored text too. */
 export const shownLog = (run: Pick<Run, "log" | "connections" | "former">) =>
-  forPage<KeptLine>(run, run.log ?? []);
+  forPage<KeptLine>(run, run.log ?? []).map(
+    ({ event: storedEvent, ...line }) => {
+      const { text, event } = loggedEvent(line.text, storedEvent, line.at);
+      return { ...line, text, ...(event ? { event } : {}) };
+    },
+  );
 
 /** The kept lines as the Inspector lists them. */
 export const shownLines = (kept: KeptLine[] | undefined): ProtocolEntry[] =>
-  (kept ?? []).map((line) => logEntry(line.text, line.at));
+  (kept ?? []).map((line) => loggedEvent(line.text, line.event, line.at));

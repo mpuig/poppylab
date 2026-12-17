@@ -367,7 +367,8 @@ it("sends nothing with any tool to a Company the User's request wasn't asked of,
       Object.keys(tools).map((name) => [name, refusedAt("shop")]),
     );
     expect(transport.mock.calls.length).toBe(sent);
-    expect(trace).toContain(
+    const { traceText } = await import("./protocol-event");
+    expect(trace.map(traceText)).toContain(
       "Not sent · my_orders · the user's request wasn't asked of this Company",
     );
     // Asked of the shop, the same tools reach it.

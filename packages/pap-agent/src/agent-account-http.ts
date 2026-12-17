@@ -225,12 +225,10 @@ export async function openOperation(
     case "accountOptions": {
       const over = await budget("create", request);
       if (over) return over;
-      const contract = accountOperations.accountOptions;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.accountOptions,
       );
       if (!parsed.ok) return invalid(parsed.error);
       return answer(await createOptions(rp, parsed.value));
@@ -238,12 +236,10 @@ export async function openOperation(
     case "createAccount": {
       const over = await budget("createAnswer", request);
       if (over) return over;
-      const contract = accountOperations.createAccount;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.createAccount,
       );
       if (!parsed.ok) return invalid(parsed.error);
       const device = deviceLabel(parsed.value.device);
@@ -265,18 +261,19 @@ export async function openOperation(
     case "signInOptions": {
       const over = await budget("signIn", request);
       if (over) return over;
-      const contract = accountOperations.signInOptions;
-      const parsed = await readPublicInput(request, 16000, contract.body);
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        accountOperations.signInOptions,
+      );
       if (!parsed.ok) return invalid(parsed.error);
       return answer(await signInOptions(rp));
     }
     case "signIn": {
-      const contract = accountOperations.signIn;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.signIn,
       );
       if (!parsed.ok) {
         const over = await budget("signIn", request);
@@ -304,12 +301,10 @@ export async function openOperation(
       );
     }
     case "refreshSession": {
-      const contract = accountOperations.refreshSession;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.refreshSession,
       );
       if (!parsed.ok) {
         const over = await budget("refresh", request);
@@ -424,12 +419,10 @@ export async function accountOperation(
     case "getAccount":
       return answer(await shown(account));
     case "stepUpOptions": {
-      const contract = accountOperations.stepUpOptions;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.stepUpOptions,
       );
       if (!parsed.ok) return invalid(parsed.error);
       const { operation, passkey } = parsed.value;
@@ -452,12 +445,10 @@ export async function accountOperation(
       );
     }
     case "stepUp": {
-      const contract = accountOperations.stepUp;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.stepUp,
       );
       if (!parsed.ok) return invalid(parsed.error);
       const proved = await verifyStepUp(
@@ -472,8 +463,11 @@ export async function accountOperation(
       );
     }
     case "passkeyOptions": {
-      const contract = accountOperations.passkeyOptions;
-      const parsed = await readPublicInput(request, 16000, contract.body);
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        accountOperations.passkeyOptions,
+      );
       if (!parsed.ok) return invalid(parsed.error);
       const full = changeRefused(account, { operation: "addPasskey" });
       if (full) return refused(full);
@@ -489,12 +483,10 @@ export async function accountOperation(
       return "status" in options ? refused(options) : answer(options);
     }
     case "addPasskey": {
-      const contract = accountOperations.addPasskey;
       const parsed = await readPublicInput(
         request,
         16000,
-        contract.body,
-        contract.messages,
+        accountOperations.addPasskey,
       );
       if (!parsed.ok) return invalid(parsed.error);
       const by = await changedBy();
@@ -562,16 +554,22 @@ export async function accountOperation(
       return answer({ revoked });
     }
     case "signOut": {
-      const contract = accountOperations.signOut;
-      const parsed = await readPublicInput(request, 16000, contract.body);
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        accountOperations.signOut,
+      );
       if (!parsed.ok) return invalid(parsed.error);
       await revokeSession(account.id, signed.session);
       if (browser) cookies.set(accountCookie(), "", accountCookieOptions(0));
       return answer({ revoked: 1 });
     }
     case "claimConversations": {
-      const contract = accountOperations.claimConversations;
-      const parsed = await readPublicInput(request, 16000, contract.body);
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        accountOperations.claimConversations,
+      );
       if (!parsed.ok) return invalid(parsed.error);
       // The visitor is the browser's own; an app has none to bring.
       const visitor = browser ? visitorOf(cookies) : undefined;
@@ -587,8 +585,11 @@ export async function accountOperation(
       return answer({ ...moved, account: await shown(account) });
     }
     case "createLinkCode": {
-      const contract = accountOperations.createLinkCode;
-      const parsed = await readPublicInput(request, 16000, contract.body);
+      const parsed = await readPublicInput(
+        request,
+        16000,
+        accountOperations.createLinkCode,
+      );
       if (!parsed.ok) return invalid(parsed.error);
       // A linked channel reaches the account from then on, so linking one
       // asks for the passkey as adding one does.
@@ -630,12 +631,10 @@ export function forgetLinkingChannels() {
 
 /** `POST /api/v1/link-codes/redeem`, from a channel. */
 export async function redeemOverHttp(request: Request): Promise<Response> {
-  const contract = accountOperations.redeemLinkCode;
   const parsed = await readPublicInput(
     request,
     16000,
-    contract.body,
-    contract.messages,
+    accountOperations.redeemLinkCode,
   );
   if (!parsed.ok) return invalid(parsed.error);
   const channel = isChannelName(parsed.value.channel)

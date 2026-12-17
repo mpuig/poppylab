@@ -5,8 +5,7 @@ import {
   parseLimit,
   type Instruction,
 } from "@poppy-lab/pap-agent/standing-instructions";
-import { type ReviewOperation } from "@poppy-lab/pap-agent/operation-presentation";
-import type { Language } from "@poppy-lab/pap-agent/language";
+import type { ReviewOperation, Language } from "@poppy-lab/pap-agent/ui";
 import { pageSay, saysReason } from "@/lib/page-lines";
 
 /**

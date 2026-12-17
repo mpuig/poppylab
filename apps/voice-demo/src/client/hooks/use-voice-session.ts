@@ -13,10 +13,11 @@ import type {
 import {
   loadInitialSettings,
   persistVoiceSettings,
+  resolveVoiceSettings,
   targetFromSettings,
   type useVoicePreferences,
 } from "./use-voice-preferences.ts";
-import type { AppSettings } from "../components/SettingsDrawer.tsx";
+import type { VoiceSettingsDraft } from "../components/SettingsDrawer.tsx";
 import { PoppyApiError, PoppyExternalClient } from "../lib/poppy-client.ts";
 import {
   accountReceiptKey,
@@ -76,7 +77,6 @@ export function useVoiceSession({
     setReceiptsState(items);
   }, []);
   const companiesCatalogRef = useRef<OfferedCompany[]>([]);
-  companiesCatalogRef.current = companiesCatalog;
   const resetSession = useCallback(() => {
     channel.resetSession();
     clientRef.current = null;
@@ -281,16 +281,16 @@ export function useVoiceSession({
     const client = clientRef.current;
     if (!account || !client || verifiedAccountRef.current !== account) return;
     const current = channel.session.isCurrent;
-    let cancelled = false;
+    const abort = new AbortController();
     void client
-      .listCompanies(language)
+      .listCompanies(language, abort.signal)
       .then((list) => {
-        if (!cancelled && current()) setCompaniesCatalog(list);
+        if (abort.signal.aborted || !current()) return;
+        companiesCatalogRef.current = list;
+        setCompaniesCatalog(list);
       })
       .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    return () => abort.abort();
   }, [account, channel, language]);
 
   const buildModelChoice = useCallback((): ModelChoice => {
@@ -317,8 +317,7 @@ export function useVoiceSession({
 
   const hasOpenAiKey =
     serverConfig?.hasServerOpenAiKey ||
-    (settings.modelProvider === "openai-compatible" &&
-      settings.modelApiKey.trim().length > 0);
+    settings.credentials.realtime.value.trim().length > 0;
   const authenticateManually = (
     operation: (client: PoppyExternalClient) => Promise<Account>,
     fallback: string,
@@ -352,7 +351,8 @@ export function useVoiceSession({
     void client?.signOut().catch(() => {});
   };
 
-  const handleSaveSettings = (next: AppSettings) => {
+  const handleSaveSettings = (draft: VoiceSettingsDraft) => {
+    const next = resolveVoiceSettings(draft);
     if (!serverConfig?.allowedTargets.includes(next.target)) return;
     const targetChanged = next.target !== settingsRef.current.target;
     if (targetChanged) handleSignOut();

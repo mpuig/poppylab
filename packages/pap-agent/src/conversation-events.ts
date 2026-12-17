@@ -1,3 +1,8 @@
+export {
+  listConnectedCompanies,
+  projectConnectionStatus,
+} from "./connection-status";
+
 import type {
   AgentMessage,
   CompanyRef,

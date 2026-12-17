@@ -1,3 +1,4 @@
+import { traceEventAt } from "./protocol-event";
 /**
  * Use FDX (`poppylab.dev/fdx` v1) in the runtime, with a fake transport: the
  * declaration, which API the generic adapter gets, the native tools, and
@@ -12,7 +13,10 @@ const transport = vi.hoisted(() =>
 const rediscover = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
-  protocolRequest: transport,
+  protocolRequest: (url: string, ...args: unknown[]) => {
+    (args[3] as { beforeSend?: () => void } | undefined)?.beforeSend?.();
+    return transport(url, ...args);
+  },
   discoverCompany: rediscover,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -337,7 +341,10 @@ it("sends the token and Session header from the FDX tools, and the consent id th
   // No data cluster, but the grant's own token (and the Session header).
   expect(headersOf(call).Authorization).toBe("Bearer access-1");
   expect(headersOf(call)["Poppy-Session"]).toBeTruthy();
-  expect(call[4]).toEqual({ errorBody: true });
+  expect(call[4]).toEqual({
+    errorBody: true,
+    beforeSend: expect.any(Function),
+  });
 });
 
 it("leads to sign-in signed out, and asks for a new sign-in without the data clusters, sending nothing", async () => {
@@ -351,10 +358,15 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
     });
   // The log says the read was not sent, never that it was made.
   expect(trace.at(-1)).toBe("Not sent · GET /fdx/v6/accounts · sign-in needed");
+  expect(traceEventAt(trace, -1)).toEqual({
+    kind: "not-sent",
+    reason: "signin",
+    target: "/fdx/v6/accounts",
+  });
   const run = bank({ fdx: true });
   run.scopes = "accounts:read fdx:ACCOUNT_BASIC";
-  trace.length = 0;
-  const tools = await connected(run, trace);
+  const readTrace: string[] = [];
+  const tools = await connected(run, readTrace);
   transport.mockClear();
   expect(await tools.fdx_list_accounts!.execute({ balances: true })).toEqual({
     error: "insufficient_scope",
@@ -369,10 +381,10 @@ it("leads to sign-in signed out, and asks for a new sign-in without the data clu
     read: true,
   });
   expect(transport).not.toHaveBeenCalled();
-  expect(trace.at(-1)).toBe(
+  expect(readTrace.at(-1)).toBe(
     "Not sent · GET /fdx/v6/accounts · permission not granted",
   );
-  expect(trace.filter((line) => line.startsWith("GET "))).toEqual([]);
+  expect(readTrace.filter((line) => line.startsWith("GET "))).toEqual([]);
 });
 
 it("gives the model an FDX-shaped error body as fdx_error, bounded", async () => {
@@ -523,6 +535,7 @@ it("reads a statement as a PDF with Accept: application/pdf, and gives the model
   );
   expect(call[4]).toEqual({
     errorBody: true,
+    beforeSend: expect.any(Function),
     binary: { maxBytes: FDX_LIMITS.statementBytes },
   });
   // An HTML page where a PDF was expected: refused.

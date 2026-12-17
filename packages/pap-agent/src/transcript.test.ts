@@ -4,6 +4,8 @@ import type { CompanyEntry } from "./conversations";
 import { onlyConnection as at } from "./connections";
 import { modelTurns, summaryQuestion } from "./session-memory";
 import type { Connection, Operation, Run, Turn } from "./runtime";
+import { pushTraceEvent } from "./protocol-event";
+
 import * as transcript from "./transcript";
 import { keepSignedOutTranscript, TRANSCRIPT_LIMITS } from "./transcript";
 
@@ -260,7 +262,7 @@ describe("what the page shows again after a reload", () => {
             state: "done",
           },
           {
-            text: "Read https://food.example/api/menu",
+            text: "Sent a read request to https://food.example/api/menu",
             how: "API",
             access: "view",
             state: "done",
@@ -885,4 +887,27 @@ describe("tracking one turn's own entries", () => {
       "Which one?",
     ]);
   });
+});
+
+it("restores structured steps alongside historic prose without sending trace facts to the model", () => {
+  const r = started();
+  const event = {
+    kind: "mcp-read",
+    tool: "list_products",
+    failed: false,
+  } as const;
+  const trace: string[] = [];
+  pushTraceEvent(trace, "The catalog lookup ran", event);
+  trace.push("GET /legacy");
+  recordTurn(r, "What products are there?", "The products are listed.", {
+    trace,
+  });
+  expect(onPage(JSON.parse(JSON.stringify(r))).at(-1)?.steps).toMatchObject([
+    { text: "Used list_products", event },
+    { text: "Sent a read request to /legacy" },
+  ]);
+  expect(told(r)).toEqual([
+    { role: "user", content: "What products are there?" },
+    { role: "assistant", content: "The products are listed." },
+  ]);
 });

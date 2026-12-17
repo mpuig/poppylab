@@ -60,6 +60,7 @@ import {
 } from "@poppy-lab/pap-agent/testing";
 import { seedRun } from "@poppy-lab/pap-agent/runs";
 import type { Run, Turn } from "@poppy-lab/pap-agent/runtime";
+import { forgetLostAccount } from "@poppy-lab/pap-agent/transcript";
 import { POST } from "./route";
 
 const food = "http://noodles.localhost:4200";
@@ -225,6 +226,7 @@ describe("a message about no Company, with several connected", () => {
       expect(Object.keys(given().tools).sort()).toEqual([
         "calculate",
         "forget_earlier",
+        "list_connected_companies",
       ]);
       expect(given().config.context).toContain(
         "the user's message asks nothing of any company",
@@ -238,9 +240,131 @@ describe("a message about no Company, with several connected", () => {
       expect(run.history.at(-1)).toMatchObject({
         role: "assistant",
         content: "Noted.",
+        accounts: [],
       });
     },
   );
+
+  it.each([
+    "Write a haiku about the moon.",
+    // Even a mistaken local decision must not silently look up private data.
+    "What is my current balance?",
+  ])(
+    "keeps an untargeted request with explicit none local: %s",
+    async (words) => {
+      await conversation([bank, food]);
+      reading = readingAnswer({ kind: "request" });
+      const { status, answer } = await say(words);
+      expect(status).toBe(200);
+      expect(answer.mode).toBe("own");
+      expect(Object.keys(given().tools).sort()).toEqual([
+        "calculate",
+        "forget_earlier",
+        "list_connected_companies",
+      ]);
+      expect(discover).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads current sign-ins instead of stale history and retracts the answer on lost access", async () => {
+    const run = await conversation([bank, food]);
+    const [bankConnection, foodConnection] = run.connections;
+    bankConnection!.accountToken = "fixture-bank-token";
+    foodConnection!.accountToken = "fixture-food-token";
+    const stale = "Only Lantern is signed in.";
+    run.history.push({ role: "assistant", content: stale, accounts: [] });
+    const first = "Both Harborline and Lantern are signed in.";
+    const next = "Lantern is signed in; Harborline lost access.";
+    const script = (text: string, bankStatus: string) =>
+      model.mockImplementationOnce(
+        async (_p, turns, tools: Record<string, ApiTool>) => {
+          expect(turns).toContainEqual({ role: "assistant", content: stale });
+          expect(await tools.list_connected_companies!.execute({})).toEqual({
+            ok: true,
+            companies: [
+              { name: names[bank], origin: bank, status: bankStatus },
+              { name: names[food], origin: food, status: "signed_in" },
+            ],
+          });
+          return text;
+        },
+      );
+    script(first, "signed_in");
+    expect(await say("Where am I signed in right now?")).toMatchObject({
+      status: 200,
+      answer: { mode: "own", text: first },
+    });
+    expect(given().config.context).toContain(
+      "call list_connected_companies in this turn",
+    );
+    expect(run.history.at(-1)).toMatchObject({
+      content: first,
+      accounts: [bank, food],
+    });
+    expect(run.transcript?.at(-1)).toMatchObject({
+      content: first,
+      accounts: [bank, food],
+    });
+    bankConnection!.accountUnavailable = true;
+    expect(forgetLostAccount(run, bankConnection!, false)).toBeDefined();
+    expect(run.history.map((turn) => turn.content)).not.toContain(first);
+    expect(run.transcript?.map((turn) => turn.content)).not.toContain(first);
+
+    script(next, "access_lost");
+    expect(await say("Can you check again?")).toMatchObject({
+      status: 200,
+      answer: { mode: "own", text: next },
+    });
+    expect(given().turns.map((turn) => turn.content)).not.toContain(first);
+    expect(discover).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "answers a named Company's status locally and skips routing only when already read (pending proposal: %s)",
+    async (pending) => {
+      const run = await conversation([bank, food]);
+      delete run.waiting;
+      if (pending) {
+        run.connections[0]!.operations!.op_1!.expires_at = new Date(
+          Date.now() + 60_000,
+        ).toISOString();
+      }
+      reading = readingAnswer({
+        kind: "connection_status",
+        mentions: ["company_1"],
+      });
+      routed = `{"companies": ["${bank}"]}`;
+      calls("You are signed out at Harborline.", ["list_connected_companies"]);
+      expect(
+        await say("Am I still signed in to Harborline Bank?"),
+      ).toMatchObject({
+        status: 200,
+        answer: { mode: "own", text: "You are signed out at Harborline." },
+      });
+      expect(discover).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(readings()).toHaveLength(1);
+      expect(choose).toHaveBeenCalledTimes(pending ? 1 : 2);
+      expect(run.connections[0]!.operations!.op_1!.state).toBe("proposed");
+    },
+  );
+
+  it.each([
+    "What's on Lantern's menu?",
+    "Am I signed in to Lantern, and what's on its menu?",
+  ])("keeps Company data requests at the Company: %s", async (words) => {
+    await conversation([food]);
+    reading = readingAnswer({ kind: "request", mentions: ["company_1"] });
+    routed = `{"companies": ["${food}"]}`;
+    calls("Lantern serves Shoyu ramen.", ["menu"]);
+    expect(await say(words)).toMatchObject({ status: 200 });
+    expect(given().tools.list_connected_companies).toBeUndefined();
+    expect(
+      sentTo(food).some(([url]) => new URL(url).pathname === "/api/menu"),
+    ).toBe(true);
+  });
 
   it("streams through the same checks as any model turn: amounts and quotes", async () => {
     await conversation([bank, food]);

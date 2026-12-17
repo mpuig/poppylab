@@ -4,6 +4,14 @@
  */
 import type { Connection } from "./runtime";
 
+/** A recognizable one-off purchase for approval tests. A bare total is not an effect. */
+export const checkoutTerms = (total_cents: number) => ({
+  kind: "checkout",
+  items: [{ name: "Item", quantity: 1, line_total_cents: total_cents }],
+  total_cents,
+  currency: "USD",
+});
+
 /** A discovered Company with an OpenAPI description and Direct Sign-In. */
 export function discovered(
   origin: string,

@@ -11,7 +11,7 @@
 import ipaddr from "ipaddr.js";
 import type { JWK } from "jose";
 import type { DiscoveredCompany } from "@poppy-lab/pap-core";
-import { protocolRequest } from "./index.ts";
+import { protocolRequest } from "./transport.ts";
 import { ProtocolError } from "./protocol-error.ts";
 import { assertion, proof } from "./session.ts";
 

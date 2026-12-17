@@ -1,3 +1,10 @@
+import { runModel } from "@poppy-lab/llm-adapters/server";
+import { recordedTools, type ToolResult } from "./model-conversation";
+import { noAnswer } from "./no-answer";
+import { pendingItems } from "./pending";
+import { agentStep } from "./agent-steps";
+import { logEntries } from "./protocol-log";
+import { traceEventAt } from "./protocol-event";
 import { it, expect, vi, beforeEach } from "vitest";
 const transport = vi.hoisted(() =>
   vi
@@ -7,7 +14,10 @@ const transport = vi.hoisted(() =>
 const rediscover = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
-  protocolRequest: transport,
+  protocolRequest: (url: string, ...args: unknown[]) => {
+    (args[3] as { beforeSend?: () => void } | undefined)?.beforeSend?.();
+    return transport(url, ...args);
+  },
   discoverCompany: rediscover,
 }));
 vi.mock("node:fs/promises", () => ({
@@ -312,6 +322,224 @@ it("tells the model the outcome is unknown, not that a proposal waits, when it a
   }
 });
 
+it.each([
+  ["top-level read marker", false],
+  ["top-level read marker", true],
+  ["nested read marker", false],
+  ["nested read marker", true],
+  ["proposal", false],
+  ["proposal", true],
+  ["uncertain", false],
+  ["uncertain", true],
+] as const)(
+  "projects oversized OpenAPI results through Workers AI: %s (empty: %s)",
+  async (kind, empty) => {
+    const r = example("shop");
+    r.companyAccount = "account_test";
+    r.dpop = dpop;
+    vi.stubEnv("PAP_ACCOUNT_ORIGINS", r.url);
+    try {
+      rediscover.mockResolvedValueOnce(r.company!);
+      transport.mockResolvedValueOnce({
+        paths: {
+          "/orders": {
+            get: { operationId: "my_orders" },
+            post: {
+              operationId: "place_order",
+              "x-poppy-proposal": true,
+              responses: { "403": {} },
+            },
+          },
+        },
+      });
+      const tools = await connect(r, []);
+      const detail = "界".repeat(6_000);
+      const operation = {
+        operation_id: "op_oversized",
+        revision: "r1",
+        terms: { detail },
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const read = kind.endsWith("read marker");
+      const name = read ? "my_orders" : "place_order";
+      const marker = { status: "approval_required" };
+      transport.mockImplementation(async (url) => {
+        if (new URL(url).pathname !== "/orders") return { resource: r.url };
+        if (read)
+          return {
+            detail,
+            ...(kind === "top-level read marker" ? marker : { nested: marker }),
+          };
+        throw new ProtocolError(
+          403,
+          "approval_required",
+          undefined,
+          undefined,
+          operation,
+        );
+      });
+      if (kind === "uncertain") {
+        await tools.place_order!.execute({});
+        const stored = r.operations!.op_oversized!;
+        stored.approval = { approver: "user", approved_at: 1, reference: "a" };
+        transitionOperation(stored, { kind: "unknown" });
+      }
+      transport.mockClear();
+
+      const modelAnswer = read
+        ? "I couldn't see the result of the lookup."
+        : kind === "proposal"
+          ? "The change waits below for your approval."
+          : "The change may have been made. Nothing new was proposed; don't ask again. Retry the same approval, or check with the company and confirm on that same approval whether it was done or not done.";
+      const inputs: string[] = [];
+      const binding = {
+        run: vi.fn(async (_model: string, input: Record<string, unknown>) => {
+          const messages = input.messages as Array<{
+            role: string;
+            content: string;
+          }>;
+          const payload = messages.find((m) => m.role === "tool")?.content;
+          if (payload !== undefined) inputs.push(payload);
+          const toolCall = {
+            id: "call_1",
+            type: "function",
+            function: { name, arguments: "{}" },
+          };
+          const called = payload === undefined;
+          const answer = empty ? "" : modelAnswer;
+          const finish = called ? "tool_calls" : "stop";
+          if (!input.stream)
+            return {
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: finish,
+                  message: {
+                    role: "assistant",
+                    ...(called
+                      ? { content: null, tool_calls: [toolCall] }
+                      : { content: answer }),
+                  },
+                },
+              ],
+            };
+          const chunk = (delta: object, finish_reason: string | null = null) =>
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const sse =
+            chunk({ role: "assistant", content: "" }) +
+            chunk(
+              called
+                ? { tool_calls: [{ index: 0, ...toolCall }] }
+                : { content: answer },
+            ) +
+            chunk({}, finish) +
+            "data: [DONE]\n\n";
+          return new Response(sse).body;
+        }),
+      };
+      const calls: ToolResult[] = [];
+      const pieces: string[] = [];
+      const answer = await runModel(
+        "workers-ai",
+        [{ role: "user", content: "Check my order." }],
+        recordedTools({ [name]: tools[name]! }, calls),
+        {
+          workersAi: { binding },
+          unanswered: () =>
+            noAnswer(
+              "en",
+              calls.map((c) => ({ ...c, company: "Shop" })),
+            ),
+          ...(kind === "uncertain"
+            ? { onText: (text: string) => pieces.push(text) }
+            : {}),
+        },
+      );
+      expect(inputs).toHaveLength(empty ? 2 : 1);
+      for (const payload of inputs) {
+        expect(payload).toContain(
+          "Tool result omitted: it exceeded the size limit.",
+        );
+        expect(payload).not.toContain("界");
+        expect(
+          new TextEncoder().encode(payload).byteLength,
+        ).toBeLessThanOrEqual(16_000);
+        if (read) {
+          expect(payload).not.toMatch(
+            /Agent-recorded operation|approval_required/,
+          );
+        } else if (kind === "proposal") {
+          expect(payload).toMatch(
+            /^Agent-recorded operation: approval_required\. Nothing was done/,
+          );
+        } else {
+          expect(payload).toMatch(
+            /^Agent-recorded operation: outcome_unknown\./,
+          );
+          expect(payload).toContain("Nothing new was proposed");
+          expect(payload).toContain("Don't ask for the change again");
+          expect(payload).toContain("retry the same approval");
+          expect(payload).toContain(
+            "check with the Company and confirm the outcome on that exact approval",
+          );
+          expect(payload).toContain("say what they found (done or not done)");
+        }
+      }
+      expect(
+        transport.mock.calls.filter(
+          ([url]) => new URL(url).pathname === "/orders",
+        ),
+      ).toHaveLength(1);
+      expect(calls).toHaveLength(1);
+      expect(JSON.stringify(calls[0]!.output)).toContain(detail);
+      const cards = pendingItems(
+        "test",
+        [
+          {
+            company: { origin: r.url, name: "Shop" },
+            operations: Object.values(r.operations ?? {}),
+          },
+        ],
+        undefined,
+      );
+      if (read) {
+        expect(cards).toEqual([]);
+        expect(answer).not.toMatch(
+          /change ready|approve or decline|same approval/,
+        );
+        if (empty) expect(answer).toMatch(/^I looked this up at Shop/);
+      } else {
+        expect(cards).toMatchObject([
+          {
+            proposal: {
+              id: operation.operation_id,
+              revision: operation.revision,
+            },
+          },
+        ]);
+        expect(r.operations!.op_oversized!.state).toBe(
+          kind === "proposal" ? "proposed" : "uncertain",
+        );
+        if (empty && kind === "proposal")
+          expect(answer).toContain(
+            "exact terms wait for you to approve or decline",
+          );
+        if (kind === "uncertain") {
+          expect(answer).toContain("may have been made");
+          expect(answer).toMatch(/don't ask/i);
+          expect(answer).toMatch(/retry the same approval/i);
+          expect(answer).toContain("confirm on that same approval whether");
+          expect(answer).not.toContain("approve or decline");
+          expect(pieces.join("").trim()).toBe(answer);
+        }
+      }
+      if (!empty) expect(answer).toBe(modelAnswer);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
 it("writes no request line for a request Iris stops before asking, signed out or without the permission", async () => {
   const spec = {
     paths: {
@@ -334,8 +562,8 @@ it("writes no request line for a request Iris stops before asking, signed out or
     const out = example("shop", false);
     rediscover.mockResolvedValueOnce(out.company!);
     transport.mockResolvedValueOnce(spec);
-    const trace: string[] = [];
-    let tools = await connect(out, trace);
+    const signedOutTrace: string[] = [];
+    let tools = await connect(out, signedOutTrace);
     transport.mockClear();
     expect(await tools.my_orders!.execute({})).toEqual({
       error: "sign_in_required",
@@ -344,10 +572,12 @@ it("writes no request line for a request Iris stops before asking, signed out or
     });
     expect(takeNeed(out)).toEqual({ kind: "signin", read: true });
     expect(transport).not.toHaveBeenCalled();
-    expect(trace.at(-1)).toBe(
+    expect(signedOutTrace.at(-1)).toBe(
       "Not sent · GET /account/orders · sign-in needed",
     );
-    expect(trace.filter((line) => /^(GET|POST) /.test(line))).toEqual([]);
+    expect(signedOutTrace.filter((line) => /^(GET|POST) /.test(line))).toEqual(
+      [],
+    );
 
     // Signed in to read only: the read is sent, the change is not.
     const reader = example("shop");
@@ -355,7 +585,7 @@ it("writes no request line for a request Iris stops before asking, signed out or
     reader.dpop = dpop;
     rediscover.mockResolvedValueOnce(reader.company!);
     transport.mockResolvedValueOnce(spec);
-    trace.length = 0;
+    const trace: string[] = [];
     tools = await connect(reader, trace);
     transport.mockClear();
     expect(await tools.propose_delivery_change!.execute({})).toEqual({
@@ -415,6 +645,54 @@ it("resolves relative OpenAPI servers[].url in apiBase and tool requests", async
   expect(bad.apiBase).toBe("https://shop.papsandbox.com/existing");
 });
 
+it("traces dispatch and failure at the actual OpenAPI path without the query", async () => {
+  const r = example("shop", false);
+  rediscover.mockResolvedValueOnce(r.company!);
+  transport.mockResolvedValueOnce({
+    servers: [{ url: "/api" }],
+    paths: {
+      "/statements": {
+        get: {
+          operationId: "list_statements",
+          parameters: [
+            { name: "cursor", in: "query", schema: { type: "string" } },
+          ],
+        },
+      },
+    },
+  });
+  const trace: string[] = [];
+  const tools = await connect(r, trace);
+  transport.mockRejectedValueOnce(new ProtocolError(503, undefined));
+  await expect(
+    tools.list_statements!.execute({ cursor: "fictional" }),
+  ).rejects.toThrow();
+  expect(transport.mock.calls.at(-1)?.[0]).toBe(
+    `${r.url}/api/statements?cursor=fictional`,
+  );
+  expect(trace.slice(-2)).toEqual([
+    "GET /api/statements · Poppy Session",
+    "GET /api/statements · request failed · HTTP 503",
+  ]);
+  const steps = logEntries(trace).slice(-2).map(agentStep);
+  expect(steps).toMatchObject([
+    {
+      text: "Sent a read request to /api/statements",
+      event: { kind: "request", method: "GET", url: "/api/statements" },
+    },
+    {
+      text: "Request to /api/statements failed (HTTP 503)",
+      state: "failed",
+      event: {
+        kind: "http-error",
+        method: "GET",
+        url: "/api/statements",
+        status: 503,
+      },
+    },
+  ]);
+});
+
 it("logs a request the Company refused with its status and error code, never its words", async () => {
   const r = example("shop", false);
   vi.stubEnv("PAP_ACCOUNT_ORIGINS", "https://shop.papsandbox.com");
@@ -453,7 +731,10 @@ it("logs a request the Company refused with its status and error code, never its
     transport.mockRejectedValueOnce(refused);
     await expect(tools.request_payment!.execute({})).rejects.toBe(refused);
     // The body is asked for, so a number in it can be shown (chat route).
-    expect(transport.mock.calls.at(-1)![4]).toEqual({ errorBody: true });
+    expect(transport.mock.calls.at(-1)![4]).toEqual({
+      errorBody: true,
+      beforeSend: expect.any(Function),
+    });
     // A code of the protocol's own, and no code at all.
     transport.mockRejectedValueOnce(new ProtocolError(400, "invalid_request"));
     await expect(tools.list_products!.execute({})).rejects.toThrow();
@@ -474,6 +755,29 @@ it("logs a request the Company refused with its status and error code, never its
     ]);
     expect(trace.join("\n")).not.toContain("Words of the Company");
     expect(trace.join("\n")).not.toContain("321055");
+    expect(
+      trace.slice(-8).flatMap((_, index) => {
+        const event = traceEventAt(trace, index - 8);
+        return event?.kind === "http-error" ? [event] : [];
+      }),
+    ).toEqual([
+      {
+        kind: "http-error",
+        method: "POST",
+        url: "/payments",
+        status: 409,
+        code: "insufficient_funds",
+      },
+      {
+        kind: "http-error",
+        method: "GET",
+        url: "/products",
+        status: 400,
+        code: "invalid_request",
+      },
+      { kind: "http-error", method: "GET", url: "/products", status: 404 },
+      { kind: "http-error", method: "GET", url: "/products", status: 503 },
+    ]);
   } finally {
     vi.unstubAllEnvs();
   }

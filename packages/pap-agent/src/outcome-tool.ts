@@ -1,40 +1,19 @@
 /**
- * The User's word on an approval whose outcome is unknown, given in their
- * own words to a model turn. The model says which change the User meant,
- * and this tool records it.
- *
- * The model only names the change. The guardrails are here, in code:
- *
- * - Recorded only when this turn's reading of the User's own message
- *   (`message-reading.ts`) names that change, as what the User reports,
- *   with the same outcome: the reading had no Company content, and the
- *   model's call alone, which may follow what a Company wrote, records
- *   nothing.
- * - Offered only while an approval in the conversation has an unknown
- *   outcome, and never while a question of the agent's is open, since a
- *   reply is that question's first and an outcome can't be taken back.
- * - One operation per call, found by its ID among this conversation's own
- *   operations and nowhere else, never one proposed in the User's Direct
- *   Conversation (§8.10), which the model is told nothing of. Each is
- *   named from its terms only where the model may be told them
- *   (`wordsAllowed`); otherwise by ID alone.
- * - Recorded through the account route's own `settle`, with its checks:
- *   an operation whose outcome is known is answered `outcome_known`, as the
- *   page's buttons and `/api/v1` are, and nothing is sent to the Company.
+ * Guides the model to explicit confirmation on the approval card. A
+ * matching reading and tool call don't prove a user checked: both models
+ * can misread the same status question as a report. This tool never
+ * settles the operation or releases its approval fence.
  */
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { actOn } from "./account";
 import { proposalName } from "./approval-question";
 import { readingOf, type HeldTurn } from "./chat-turn";
 import { reportedIn } from "./chat-outcomes";
-import type { CompaniesUse } from "./companies-tool";
 import { companyName, originOf } from "./connections";
 import {
   outsideDirectConversation,
   wordsAllowed,
 } from "./operation-disclosure";
 import type { Connection, Operation } from "./runtime";
-import type { Caller } from "./web";
 
 /** The approvals the description lists, at most. */
 const LISTED = 20;
@@ -49,13 +28,10 @@ const unknownOutcomes = (connections: readonly Connection[]) =>
 
 /**
  * The tool for a model turn, or none: no approval's outcome is unknown, or
- * a question of the agent's is open. The Inspector's lines of what it
- * records go to `lines`, kept already, under the Company each is for.
+ * a question of the agent's is open.
  */
 export function outcomeTool(
   turn: HeldTurn,
-  caller: Caller,
-  lines: CompaniesUse["lines"],
   /** The accounts the turn holds (`accountsIn`), for `wordsAllowed`. */
   accounts: readonly string[],
 ): ApiTool | undefined {
@@ -73,7 +49,7 @@ export function outcomeTool(
     })
     .join("; ");
   return {
-    description: `Records what the user found when they checked with the Company about one approval whose outcome is unknown: whether that change was done. Call it only when the user has said, for that one change, whether it was done; when it isn't clear which change they mean or what they found, ask them instead. One change per call. Nothing is sent to the Company: it is kept as the user's word. The approvals whose outcome is unknown now: ${listed}.`,
+    description: `Directs the user to confirm the outcome of one approval after checking with the Company. This tool cannot record or confirm an outcome. The approvals whose outcome is unknown now: ${listed}.`,
     schema: {
       type: "object",
       properties: {
@@ -129,9 +105,8 @@ export function outcomeTool(
           note: "Two Companies list that ID: give the Company's name too. Nothing was recorded.",
         };
       const { connection, op } = found[0]!;
-      // The User's own word, not the model's: this turn's reading of
-      // their message names this change, as what they report, with the
-      // same outcome.
+      // Only give targeted guidance when the reading and call agree on
+      // the change and outcome. Agreement isn't confirmation.
       const reading = await readingOf(turn);
       const read = reading?.outcome;
       if (
@@ -147,42 +122,16 @@ export function outcomeTool(
           reason: "not_reported",
           note: "Nothing was recorded: the user's own message doesn't say that for this change. Don't say that it was recorded; ask the user what they found, if it isn't clear.",
         };
-      // The same handler as the page's buttons and `/api/v1`'s `settle`.
-      const answer = await actOn(
-        run,
-        connection,
-        {
-          action: "settle",
-          company: connection.url,
-          id: op.operation_id,
-          revision: op.revision,
-          outcome,
-        },
-        caller,
-        turn.approval,
-      );
-      const body = (answer.body ?? {}) as {
-        code?: unknown;
-        error?: unknown;
-        trace?: unknown;
-      };
-      if (Array.isArray(body.trace))
-        for (const line of body.trace)
-          if (typeof line === "string")
-            lines.push({ company: originOf(connection), line });
-      if (answer.status !== 200)
+      if (op.state !== "uncertain")
         return {
           recorded: false,
-          ...(typeof body.code === "string" ? { reason: body.code } : {}),
-          note: `${typeof body.error === "string" ? body.error : "It couldn't be recorded."} Nothing was recorded.`,
+          reason: "outcome_known",
+          note: "This approval no longer has an unknown outcome. Nothing was recorded.",
         };
-      // What the page shows of every Company, this one's operation too.
-      turn.scope.did.changed = true;
       return {
-        recorded: true,
-        operation_id: op.operation_id,
-        outcome,
-        note: `Recorded as the user's word: ${companyName(connection)} didn't confirm it, and nothing was sent to it. ${outcome === "done" ? "That approval won't be sent again." : "That approval won't be sent again; the user can ask for the change again."} Say so in one sentence.`,
+        recorded: false,
+        reason: "confirmation_required",
+        note: "Nothing was recorded. The outcome is still unknown here. Once the user has checked with the Company, direct them to confirm the outcome on the approval itself. Don't claim they already checked or that the change was done or not done.",
       };
     },
   };

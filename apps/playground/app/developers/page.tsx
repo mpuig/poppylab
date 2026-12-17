@@ -145,7 +145,7 @@ const coverGroups = [
       ],
       [
         "Domain extensions.",
-        "Harborline serves FDX-shaped bank data (poppylab.dev/fdx v1) and Fernwick ESPI-shaped energy data (poppylab.dev/espi v1), each with its own scopes and consent.",
+        "Harborline serves FDX-shaped bank data (poppylab.dev/fdx v1), Fernwick serves ESPI-shaped energy data (poppylab.dev/espi v1), and Iris also includes a read-first UCP adapter (ucp v1) for compatible stores.",
         "§3.3",
       ],
       [

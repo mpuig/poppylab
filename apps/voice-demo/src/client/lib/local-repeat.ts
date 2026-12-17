@@ -1,6 +1,9 @@
-import type { Language } from "../../shared/types.ts";
+import type { ConversationLanguage } from "../../shared/conversation-language.ts";
 
-export function repeatLocally(text: string, language: Language): boolean {
+export function repeatLocally(
+  text: string,
+  language: ConversationLanguage,
+): boolean {
   const synthesis = window.speechSynthesis;
   const voice = synthesis
     ?.getVoices()

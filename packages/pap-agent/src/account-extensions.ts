@@ -1,3 +1,4 @@
+import { appendTrace } from "./protocol-event";
 import { ProtocolError, validFdxId } from "@poppy-lab/pap-client";
 import { accountUnavailableNotice } from "./account-recovery";
 import type { AccountRequest } from "./account-request";
@@ -355,7 +356,6 @@ export async function fdxStatements({
   connection,
   body,
   trace,
-  said,
   written,
 }: AccountRequest) {
   if (connection.accountToken && connection.accountUnavailable)
@@ -396,8 +396,9 @@ export async function fdxStatements({
   );
   if (!result.pdf) {
     const refusal = fdxRefusal(result);
+    appendTrace(trace, asked);
     return json(
-      { code: refusal.code, error: refusal.error, trace: said(...asked) },
+      { code: refusal.code, error: refusal.error, trace: asked },
       { status: refusal.status, headers: { "Cache-Control": "no-store" } },
     );
   }

@@ -19,7 +19,12 @@ const at = (
   name: string,
   more: Partial<CompanyState> = {},
 ): CompanyState => ({
-  ...companyFromView({ origin, name, company: discovered(origin, name) }),
+  ...companyFromView({
+    origin,
+    name,
+    company: discovered(origin, name),
+    signInEligible: true,
+  }),
   ...more,
 });
 const proposal = (id: string): Operation => ({

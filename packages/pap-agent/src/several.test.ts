@@ -119,7 +119,7 @@ describe("what a turn with several Companies keeps of each call", () => {
     expect(
       severalSteps([power!, bank!]).map((s) => [s.company, s.text, s.args]),
     ).toEqual([
-      ["https://power.example", "Read /api/bills", undefined],
+      ["https://power.example", "Sent a read request to /api/bills", undefined],
       [
         "https://bank.example",
         "Sent a request to /api/pay",

@@ -1,5 +1,12 @@
 import { agentName } from "./agent";
 import { CARD_WORDS, type CardTitle } from "./card-words";
+import {
+  knownOperationTerms as conversationalOperation,
+  legacyTerms as customOperationLayout,
+} from "./operation-terms";
+import { principalAmount, sides, unmatchedAmounts } from "./operation-amount";
+export { sides } from "./operation-amount";
+export { approvalRequiresCard } from "./operation-terms";
 import { readable } from "./demo-text";
 import type { Language } from "./language";
 import type { OperationState } from "./run-types";
@@ -313,6 +320,10 @@ export function differenceParts(d: TermDifference) {
  * values stay as they are.
  */
 export function changes(op: ReviewOperation, language: Language = "en") {
+  return customOperationLayout(op.terms ?? {}) ? demoChanges(op, language) : [];
+}
+
+function demoChanges(op: ReviewOperation, language: Language = "en") {
   const t = op.terms ?? {};
   const w = CARD_WORDS[language];
   if (typeof t.from_slot === "string" && typeof t.to_slot === "string")
@@ -390,29 +401,9 @@ export function changes(op: ReviewOperation, language: Language = "en") {
 /** Which title a card has, by what its terms are. */
 function titleOf(op: ReviewOperation): CardTitle {
   const t = op.terms ?? {};
-  return t.kind === "profile_change"
-    ? "profile"
-    : t.kind === "support_case"
-      ? "supportCase"
-      : t.kind === "support_resolution"
-        ? "supportClose"
-        : // Only where the refund is the amount the card leads with: a flight
-          // change that charges also carries a refund of zero.
-          approvalTotal(op)?.key === "refund_cents"
-          ? "refund"
-          : t.booking_id
-            ? "booking"
-            : t.order_id
-              ? "order"
-              : t.kind === "checkout"
-                ? "checkout"
-                : t.kind === "delivery"
-                  ? "deliveryDay"
-                  : t.kind === "basket"
-                    ? "basket"
-                    : t.kind === "delivery_items"
-                      ? "delivery"
-                      : "other";
+  const layout = customOperationLayout(t);
+  if (layout) return layout;
+  return reviewAmount(op)?.role === "refund" ? "refund" : "other";
 }
 /** What a proposal's card is about, in a few words, in the language. */
 export const operationTitle = (
@@ -421,22 +412,6 @@ export const operationTitle = (
 ) => CARD_WORDS[language].titles[titleOf(op)];
 /** The card's title says nothing a closed card needs: its first change does. */
 export const genericTitle = (op: ReviewOperation) => titleOf(op) === "other";
-/**
- * The fields that can hold the amount an approval is about, most specific
- * first. `amount_due_cents` is what this approval charges, even beside a
- * total. `amount_cents` is what a payment or a transfer moves. The totals
- * are what an order comes to. A refund comes last: it leads only where
- * nothing is paid. No other field is ever the amount: a balance says what
- * an account holds, a "before" value what was already so, and a fee or a
- * difference is part of the price.
- */
-const AMOUNT_KEYS = [
-  "amount_due_cents",
-  "amount_cents",
-  "new_total_cents",
-  "total_cents",
-  "refund_cents",
-];
 /**
  * A field's name as a label: `amount_due_cents` reads "Amount due",
  * `card_id` "Card ID" and `card_last4` "Card last 4".
@@ -470,44 +445,86 @@ export function termLabel(
 }
 /**
  * The amount an approval commits the User to, from the Company's own terms:
- * the first of `AMOUNT_KEYS` that holds one, labelled by its field. A zero
+ * the first field in `principalAmount` that holds one, labelled by its field. A zero
  * gives way to a later field that holds an amount (a flight change with
  * nothing due and a refund), and a negative number is not an amount paid.
  */
 export function approvalTotal(op: ReviewOperation) {
   const t = op.terms ?? {};
-  const held = AMOUNT_KEYS.filter((key) => {
-    const value = t[key];
-    return typeof value === "number" && Number.isFinite(value) && value >= 0;
-  });
-  const key = held.find((name) => t[name] !== 0) ?? held[0];
-  if (!key) return null;
+  const amount = principalAmount(t);
+  if (!amount) return null;
+  const { key, cents } = amount;
   return {
     key,
-    label: money(t[key], t.currency),
+    label: money(cents, t.currency),
     // Lantern's new total has always led its card as "Total".
     text: key === "new_total_cents" ? "Total" : fieldLabel(key),
   };
 }
-/**
- * The amount the card leads with and puts on its Approve button: what
- * approving pays, moves or refunds. That is `approvalTotal`, except for an
- * order's new total that is no more than the total before. A change that
- * lowers the total returns money and one that keeps it costs nothing, so
- * "Approve $37.00" would name a payment nobody makes. The card then names
- * no amount; its rows still give both totals and the difference.
- */
-export function amountToApprove(op: ReviewOperation) {
-  const total = approvalTotal(op);
+
+export const postedTransactionLabel = (language: Language) =>
+  ({
+    en: "Posted transaction amount",
+    es: "Importe de la transacción contabilizada",
+    ca: "Import de la transacció comptabilitzada",
+    fr: "Montant de l’opération comptabilisée",
+  })[language];
+
+/** The amount to display and what it means, independently of approval policy. */
+export function reviewAmount(op: ReviewOperation) {
   const t = op.terms ?? {};
-  return total?.key === "new_total_cents" &&
-    typeof t.before_total_cents === "number" &&
-    Number(t.new_total_cents) <= t.before_total_cents
-    ? null
-    : total;
+  const adapter = conversationalOperation(t);
+  if (!adapter) return null;
+  if (adapter === "transactionCategory") {
+    if (typeof t.amount_cents !== "number" || !Number.isFinite(t.amount_cents))
+      return null;
+    return {
+      key: "amount_cents",
+      cents: t.amount_cents,
+      label: money(t.amount_cents, t.currency),
+      text: postedTransactionLabel("en"),
+      role: "informational" as const,
+    };
+  }
+  const total = approvalTotal(op);
+  // A total that didn't rise is not what the approval charges.
+  if (
+    !total ||
+    (total.key === "new_total_cents" &&
+      typeof t.before_total_cents === "number" &&
+      Number(t.new_total_cents) <= t.before_total_cents)
+  )
+    return null;
+  return {
+    ...total,
+    cents: t[total.key] as number,
+    role:
+      total.key === "refund_cents"
+        ? ("refund" as const)
+        : adapter === "transfer"
+          ? ("transfer" as const)
+          : ("charge" as const),
+  };
 }
-/** Juniper's kinds of change, each with its own layout on the card. */
-const KINDS = new Set([
+
+export function amountToApprove(op: ReviewOperation) {
+  const amount = reviewAmount(op);
+  return amount?.role === "informational" ? null : amount;
+}
+
+/** What an Approve button names, never a posted transaction amount. */
+export function approvalAmountLabel(op: ReviewOperation, language: Language) {
+  const amount = amountToApprove(op);
+  if (amount?.role !== "refund") return amount?.label;
+  return {
+    en: `refund of ${amount.label}`,
+    es: `el reembolso de ${amount.label}`,
+    ca: `el reemborsament de ${amount.label}`,
+    fr: `le remboursement de ${amount.label}`,
+  }[language];
+}
+/** Historical kinds used by proposal admission to detect a no-op. */
+const NO_OP_KINDS = new Set([
   "profile_change",
   "support_case",
   "support_resolution",
@@ -522,9 +539,14 @@ const KINDS = new Set([
  * shape, by `termRows`.
  */
 export function ownLayout(op: ReviewOperation) {
+  return customOperationLayout(op.terms ?? {}) !== undefined;
+}
+
+// Historical no-op detection is used by proposal admission, not presentation.
+function noOpUsesDemoChanges(op: ReviewOperation) {
   const t = op.terms ?? {};
   return (
-    (typeof t.kind === "string" && KINDS.has(t.kind)) ||
+    (typeof t.kind === "string" && NO_OP_KINDS.has(t.kind)) ||
     (typeof t.from_slot === "string" && typeof t.to_slot === "string") ||
     (typeof t.order_id === "string" && typeof t.refund_cents === "number")
   );
@@ -546,32 +568,8 @@ const HIDDEN =
 const ID_FIELD = /(^|_)id$/i;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-const BEFORE = /_before(?=_|$)/,
-  AFTER = /_after(?=_|$)/;
-/** The two fields of a change, when a field's name says it is one of them. */
-export function sides(key: string) {
-  if (key === "from" || key === "to")
-    return { name: "", from: "from", to: "to" };
-  if (key.startsWith("from_"))
-    return { name: key.slice(5), from: key, to: `to_${key.slice(5)}` };
-  if (key.startsWith("to_"))
-    return { name: key.slice(3), from: `from_${key.slice(3)}`, to: key };
-  if (BEFORE.test(key))
-    return {
-      name: key.replace(BEFORE, ""),
-      from: key,
-      to: key.replace(BEFORE, "_after"),
-    };
-  if (AFTER.test(key))
-    return {
-      name: key.replace(AFTER, ""),
-      from: key.replace(AFTER, "_before"),
-      to: key,
-    };
-  return undefined;
-}
 /**
- * Any Company's terms as rows, read from their shape alone. A field's name
+ * A known schema's terms as rows, read from their shape. A field's name
  * is its label and `*_cents` is money. Two fields named as a pair (`from_x`
  * and `to_x`, `x_before` and `x_after`, or `from` and `to` holding the same
  * fields) are one change, before and after. An ID is never a change and
@@ -587,6 +585,41 @@ export function sides(key: string) {
  * they are labelled from their names, never in a Company's words.
  */
 export function termRows(op: ReviewOperation, { titles = false } = {}) {
+  return conversationalOperation(op.terms ?? {})
+    ? describedTermRows(op, titles)
+    : exactTermRows(op, titles);
+}
+
+/** Unknown schemas get every field, without a domain interpretation. */
+function exactTermRows(op: ReviewOperation, titles: boolean) {
+  const terms = op.terms ?? {};
+  return {
+    changes: [],
+    rows: Object.entries(terms).map(([key, value]) => ({
+      key,
+      label:
+        titles && termLabel(op, key) !== fieldLabel(key)
+          ? `${termLabel(op, key)} (${exactText(key)})`
+          : /^[\p{L}\p{N}_-]+$/u.test(key)
+            ? key
+            : exactText(key),
+      value: exactText(value),
+    })),
+  };
+}
+
+function exactText(value: unknown) {
+  return (JSON.stringify(value) ?? "undefined").replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (char) =>
+      char
+        .split("")
+        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .join(""),
+  );
+}
+
+function describedTermRows(op: ReviewOperation, titles = false) {
   const t = op.terms ?? {};
   const named: Pick<ReviewOperation, "labels"> = titles ? op : {};
   const changes: { label: string; before: string; after: string }[] = [];
@@ -659,7 +692,9 @@ export function termRows(op: ReviewOperation, { titles = false } = {}) {
  */
 export function changesNothing(op: ReviewOperation) {
   const t = op.terms ?? {};
-  const rows = ownLayout(op) ? changes(op) : termRows(op).changes;
+  const rows = noOpUsesDemoChanges(op)
+    ? demoChanges(op)
+    : describedTermRows(op).changes;
   // An order's change lists only what differs (`changes`): none is nothing.
   if (typeof t.from_slot === "string" && typeof t.to_slot === "string")
     return rows.length === 0;
@@ -688,21 +723,7 @@ export function inWords<T extends { label: string }>(rows: readonly T[]): T[] {
  */
 export function summaryDisagreements(op: ReviewOperation): string[] {
   const t = op.terms ?? {};
-  const cents = Object.entries(t).flatMap(([key, value]) =>
-    key.endsWith("_cents") && typeof value === "number" ? [value] : [],
-  );
-  if (!op.summary || !cents.length) return [];
-  const named = [
-    ...op.summary.matchAll(/[$€£]\s?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{1,2}))?/g),
-  ].map((m) =>
-    Math.round(
-      Number(
-        `${(m[1] ?? "0").replaceAll(",", "")}.${(m[2] ?? "0").padEnd(2, "0")}`,
-      ) * 100,
-    ),
-  );
-  return named
-    .filter((amount) => !cents.includes(amount))
+  return unmatchedAmounts(op)
     .map(
       (amount) =>
         `The summary mentions ${money(amount, typeof t.currency === "string" ? t.currency : "USD")}, which is not one of the amounts in the terms.`,

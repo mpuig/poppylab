@@ -1,15 +1,16 @@
 import { ChannelSession } from "@poppy-lab/pap-channel";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type {
   CompanyState,
   ConversationState,
   OfferedCompany,
+  ToolTraceStep,
 } from "../../shared/types.ts";
-import { PoppyExternalClient } from "./poppy-client.ts";
+import { PoppyApiError, PoppyExternalClient } from "./poppy-client.ts";
 import { runCompanyTool } from "./voice-company-tools.ts";
 import { VoiceConversationCoordinator } from "./voice-conversation-coordinator.ts";
 import type { VoiceSettingsRef } from "./voice-coordinator-types.ts";
-import type { VoiceToolCall } from "./voice-tools.ts";
+import { createVoiceToolHandler, type VoiceToolCall } from "./voice-tools.ts";
 
 function bank(name: string, host: string): CompanyState {
   const origin = `https://${host}.example`;
@@ -26,6 +27,8 @@ function bank(name: string, host: string): CompanyState {
 }
 const first = bank("First Bank", "first");
 const second = bank("Second Bank", "second");
+
+afterEach(() => vi.unstubAllGlobals());
 
 function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
   const channel = new ChannelSession();
@@ -60,14 +63,20 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     }));
   const openSignIn = vi.fn();
   const create = vi.fn<(company: string) => Promise<ConversationState>>();
-  const tool = (name: string, company?: string) =>
+  const tool = (
+    name: string,
+    company?: string,
+    language?: string,
+    request = "Show my balance",
+  ) =>
     runCompanyTool(
       name,
       {
         client,
         args: {
-          request: "Show my balance",
+          request,
           access: "write",
+          ...(language === undefined ? {} : { language }),
           ...(company === undefined ? {} : { company }),
         },
         context: {
@@ -93,6 +102,7 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     );
   return {
     tool,
+    client,
     send,
     signIn,
     openSignIn,
@@ -102,6 +112,140 @@ function setup(companies: CompanyState[], offered: OfferedCompany[] = []) {
     channel,
   };
 }
+
+it("sends model-authored requests without decision authority even with no visible proposal", async () => {
+  const { tool, client, send, state } = setup([first]);
+  send.mockRestore();
+  client.setTokens({
+    session: "voice-test",
+    accessToken: "voice-test-access",
+    accessTokenExpiresAt: Date.now() + 300_000,
+    refreshToken: "voice-test-refresh",
+    refreshTokenExpiresAt: Date.now() + 600_000,
+  });
+  const fetchMessage = vi.fn<typeof fetch>(async () =>
+    Response.json({
+      conversation: state.id,
+      state,
+      replaced: false,
+      messages: [],
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMessage);
+  const request = "Yes, approve it";
+  expect(
+    await tool("ask_poppy_agent", first.name, undefined, request),
+  ).toMatchObject({ ok: true });
+  expect(fetchMessage).toHaveBeenCalledOnce();
+  const [path, init] = fetchMessage.mock.calls[0]!;
+  expect(path).toBe(`/api/poppy/conversations/${state.id}/messages`);
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    text: request,
+    noDecisions: true,
+  });
+});
+
+it("reports a buffered Native admission refusal from ask_poppy_agent without retrying or changing the session or conversation", async () => {
+  const client = new PoppyExternalClient("https://poppy.example");
+  const tokens = {
+    session: "voice-test",
+    accessToken: "voice-test-access",
+    accessTokenExpiresAt: Date.now() + 300_000,
+    refreshToken: "voice-test-refresh",
+    refreshTokenExpiresAt: Date.now() + 600_000,
+  };
+  client.setTokens(tokens);
+  const channel = new ChannelSession();
+  const session = channel.session;
+  const conversation = channel.switchConversation("conv");
+  const noop = () => {};
+  const coordinator = new VoiceConversationCoordinator(channel, noop, noop);
+  coordinator.setConversation({
+    id: "conv",
+    active: true,
+    companies: [first],
+    removed: [],
+    proposals: [],
+    messages: [{ from: "agent", text: "Existing reply" }],
+  });
+  const previousState = structuredClone(coordinator.state);
+  const pendingTraceRef = { current: [] as ToolTraceStep[] };
+  const sessionErrors: unknown[] = [];
+  const tool = createVoiceToolHandler({
+    clientRef: { current: client },
+    verifiedAccountRef: { current: { id: "account", passkeys: [] } },
+    coordinator,
+    settingsRef: { current: {} } as VoiceSettingsRef,
+    languageRef: { current: "en" },
+    companiesCatalogRef: { current: [] },
+    buildModelChoice: () => ({ provider: "demo" }),
+    openSignIn: noop,
+    handleSessionError: (error) => sessionErrors.push(error),
+    refreshPendingInbox: () => undefined,
+    receiptsRef: { current: [] },
+    setConversation: coordinator.setConversation,
+    turn: {
+      setPendingSignIn: noop,
+      setStreamingText: noop,
+      setDirectoryOrigins: noop,
+      setTurnBusy: noop,
+      setErrorBanner: noop,
+      setLiveTrace: noop,
+      pendingTraceRef,
+    },
+  });
+  const error = "Expected an ordinary local text turn without pending work.";
+  const fetchMessage = vi.fn<typeof fetch>(async () =>
+    Response.json({ code: "unsupported_native_turn", error }, { status: 400 }),
+  );
+  vi.stubGlobal("fetch", fetchMessage);
+
+  const text = "Yes, approve it";
+  const signal = new AbortController().signal;
+  const result = await tool(
+    "ask_poppy_agent",
+    { request: text, company: first.name },
+    {
+      signal,
+      current: () => !signal.aborted,
+      takeTranscript: () => undefined,
+      transcriptFresh: () => false,
+      proposalKey: undefined,
+    },
+  );
+
+  expect(result).toEqual({ ok: false, error });
+  expect(pendingTraceRef.current).toMatchObject([
+    { tool: "ask_poppy_agent", status: "error", output: result },
+  ]);
+  expect(pendingTraceRef.current[0]).not.toHaveProperty("nestedSteps");
+  expect(sessionErrors).toHaveLength(1);
+  expect(sessionErrors[0]).toBeInstanceOf(PoppyApiError);
+  expect(sessionErrors[0]).toMatchObject({
+    status: 400,
+    code: "unsupported_native_turn",
+  });
+  expect(fetchMessage).toHaveBeenCalledOnce();
+  const [path, init] = fetchMessage.mock.calls[0]!;
+  expect(path).toBe(`/api/poppy/conversations/${conversation.id}/messages`);
+  expect(init?.method).toBe("POST");
+  const headers = new Headers(init?.headers);
+  expect(headers.get("authorization")).toBe(`Bearer ${tokens.accessToken}`);
+  expect(headers.get("poppy-voice")).toBe("1");
+  expect(headers.get("accept")).toBe("text/event-stream");
+  expect(JSON.parse(String(init?.body))).toEqual({
+    text,
+    noDecisions: true,
+    company: first.origin,
+    model: { provider: "demo" },
+    language: "en",
+  });
+  expect(client.getTokens()).toEqual(tokens);
+  expect(session.isCurrent()).toBe(true);
+  expect(channel.conversation).toBe(conversation);
+  expect(conversation.phase).toBe("open");
+  expect(coordinator.state).toEqual(previousState);
+});
 
 it.each(["ask_poppy_agent", "open_company_signin"])(
   "asks for clarification instead of picking the first Bank in %s",
@@ -197,4 +341,18 @@ it("opens sign-in only for the requested Company returned by creation", async ()
     "write",
     expect.any(AbortSignal),
   );
+});
+
+it("forwards validated language switches to the Poppy Company request", async () => {
+  const { tool, send } = setup([first]);
+  for (const language of ["ca", "fr", "forged"]) {
+    expect(await tool("ask_poppy_agent", first.name, language)).toMatchObject({
+      ok: true,
+    });
+  }
+  expect(send.mock.calls.map(([, input]) => input.language)).toEqual([
+    "ca",
+    "fr",
+    "en",
+  ]);
 });

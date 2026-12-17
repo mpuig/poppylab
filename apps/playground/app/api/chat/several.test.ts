@@ -25,7 +25,13 @@ const read = vi.hoisted(() =>
 const choose = vi.hoisted(() => vi.fn());
 vi.mock("@poppy-lab/pap-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@poppy-lab/pap-client")>()),
-  protocolRequest: transport,
+  protocolRequest: (
+    ...args: Parameters<typeof import("@poppy-lab/pap-client").protocolRequest>
+  ) => {
+    // This stub replaces the network dispatch, including its pre-send hook.
+    args[4]?.beforeSend?.();
+    return transport(args[0], args[1]);
+  },
   discoverCompany: discover,
 }));
 vi.mock("@poppy-lab/llm-adapters/server", async (importOriginal) => ({
@@ -402,10 +408,12 @@ describe("a model turn with two Companies", () => {
     }>;
     expect(
       steps
-        .filter((s) => /^(Read|Sent a request to) /.test(s.text))
+        .filter((s) =>
+          /^(Sent a read request to|Sent a request to) /.test(s.text),
+        )
         .map((s) => [s.company, s.text, s.args]),
     ).toEqual([
-      [power, "Read /api/bills", undefined],
+      [power, "Sent a read request to /api/bills", undefined],
       [
         bank,
         "Sent a request to /api/pay",

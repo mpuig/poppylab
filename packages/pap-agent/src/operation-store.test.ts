@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextAutoApproval } from "./auto-approval";
+import { checkoutTerms } from "./company-fixture";
 import {
   ClosedRevisionReplay,
   MAX_CLOSED_REVISIONS,
@@ -16,7 +17,7 @@ import type { Operation } from "./runtime";
 const remote = {
   operation_id: "op_1",
   revision: "r1",
-  terms: { total_cents: 1450, currency: "USD" },
+  terms: checkoutTerms(1450),
   expires_at: new Date(Date.now() + 60_000).toISOString(),
 };
 const request = { url: "https://x.example/orders", body: {} };
@@ -70,6 +71,27 @@ it("keeps a declined agent approval when the same revision is proposed again", (
   expect(run.operations!.op_1).toBe(again);
 });
 
+it("does not replace the disclosed request behind the same tap-only revision", () => {
+  const { run } = proposed();
+  const card = recordOperation(run, remote, request, { tapOnly: true });
+  for (const changed of [
+    { ...request, body: { extra: "undisclosed" } },
+    { ...request, url: "https://x.example/other" },
+  ]) {
+    expect(() => recordOperation(run, remote, changed)).toThrow(/request/);
+    expect(run.operations!.op_1).toBe(card);
+    expect(card.request).toEqual(request);
+  }
+});
+
+it("drops a prior typed decision when the same proposal becomes tap-only", () => {
+  const { run, op } = proposed();
+  op.approval = { ...approval, approver: "user", input_type: "typed" };
+  const card = recordOperation(run, remote, request, { tapOnly: true });
+  expect(card.tapOnly).toBe(true);
+  expect(card.approval).toBeUndefined();
+});
+
 it("keeps the approval as first sent when the same revision is proposed again", () => {
   const { run, op } = proposed();
   // As after a request the Company refused: nothing performed, terms wait.
@@ -94,7 +116,7 @@ it("keeps why the standing instruction left the terms to the User for the same r
 const dearer = {
   ...remote,
   revision: "r2",
-  terms: { total_cents: 1600, currency: "USD" },
+  terms: checkoutTerms(1600),
 };
 const uncertain = () => {
   const { run, op } = proposed();

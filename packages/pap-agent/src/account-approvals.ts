@@ -6,7 +6,7 @@ import { canChange } from "./account-permissions";
 import {
   accountOperationAttempt,
   fenceReplacement,
-  finishRetry,
+  finishFlight,
   retryGuard,
   accountOperationGuard,
   priorApprovalBlock,
@@ -27,6 +27,7 @@ import {
 } from "./operation-policy";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
+import { approvalRequiresCard } from "./operation-terms";
 import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import {
@@ -194,6 +195,7 @@ function settle(request: AccountRequest, op: Operation) {
         checkpointVersion: dispatch.held.version,
         origin: originOf(connection),
         operationId: op.operation_id,
+        settlement: true,
         resolution: { ...attempt, outcome: result },
         release: async (paired) => {
           if (!paired) await reconcileAccountOperation(attempt, result);
@@ -371,7 +373,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     !canDecideOperation(op)
   )
     return ranOut(op) ? noLongerWaits(op) : outcomeKnown(op, body.action);
-  if (op.tapOnly && body.input === "typed") {
+  if (body.input === "typed" && approvalRequiresCard(op)) {
     if (request.approval) request.approval.dispatchState ??= "not_dispatched";
     return json(
       {
@@ -990,12 +992,23 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     }
     throw error;
   } finally {
+    // A lease ending is not a transport completion. Only this sender may
+    // retire its marker, after any replacement restriction was saved.
+    // For known outcomes resolveClaim clears the marker in the save CAS.
+    if (
+      attempt &&
+      !attempt.retry &&
+      automatic &&
+      !lostLink &&
+      op.state === "uncertain"
+    )
+      await finishFlight(attempt).catch(() => undefined);
     // A retry can leave the old uncertainty untouched (e.g. a closed thread).
     // Classify once at the end of the attempt, not just on state transitions.
     if (body.action === "retry") {
       const final = request.operationRequested ?? op;
       if (attempt && final.state === "uncertain" && !lostLink)
-        await finishRetry(attempt).catch(() => undefined);
+        await finishFlight(attempt).catch(() => undefined);
       if (final.state === "uncertain") observe("operation.retry_unresolved");
       else if (final.state === "succeeded")
         observe("operation.retry_confirmed");

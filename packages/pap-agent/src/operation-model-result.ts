@@ -1,3 +1,4 @@
+import { withOperationNotice } from "@poppy-lab/llm-adapters/operation-notice";
 import type { Operation } from "./runtime";
 
 /** What the model is told when a proposal it asked for would change nothing. */
@@ -20,20 +21,31 @@ const APPROVAL_NOTE =
  * `uncertain`: the terms the approval was for, never the ones offered since,
  * and that no new proposal waits.
  */
+const OUTCOME_UNKNOWN_NOTE =
+  "The earlier approval may have reached the Company and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing new to approve. Don't ask for the change again. Tell the user to retry the same approval (the Company performs it at most once), or to check with the Company and confirm the outcome on that exact approval: say what they found (done or not done). This settles it on the user's word, not the Company's confirmation.";
+
 export const outcomeUnknown = (
   op: Operation<"uncertain">,
   includeTerms = true,
-) => ({
-  status: "outcome_unknown",
-  operation_id: op.operation_id,
-  ...(includeTerms
-    ? {
-        ...(op.summary ? { summary: op.summary } : {}),
-        terms: structuredClone(op.terms),
-      }
-    : {}),
-  note: "An approval of these terms may have reached the Company and its outcome is unknown: the change may have been made. Nothing new was proposed, so there is nothing to approve: what the Company answered now doesn't say whether that approval was performed. Tell the user what is unknown and what they can do: retry the same approval, which the Company performs at most once, or check with the Company whether the change was made and say what they found, which settles it as their word. Don't ask for the change again.",
-});
+) => {
+  const notice = {
+    status: "outcome_unknown" as const,
+    note: OUTCOME_UNKNOWN_NOTE,
+  };
+  return withOperationNotice(
+    {
+      ...notice,
+      operation_id: op.operation_id,
+      ...(includeTerms
+        ? {
+            ...(op.summary ? { summary: op.summary } : {}),
+            terms: structuredClone(op.terms),
+          }
+        : {}),
+    },
+    notice,
+  );
+};
 
 /** A replay is not evidence of a new proposal or of a new completion. */
 export const succeededReplay = (op: Operation<"succeeded">) => ({
@@ -52,15 +64,20 @@ export const inactiveReplay = () => ({
 export const approvalRequired = (
   op: Operation<"proposed">,
   includeTerms = true,
-) => ({
-  status: "approval_required",
-  operation_id: op.operation_id,
-  ...(includeTerms
-    ? {
-        ...(op.summary ? { summary: op.summary } : {}),
-        terms: structuredClone(op.terms),
-      }
-    : {}),
-  expires_at: op.expires_at,
-  note: APPROVAL_NOTE,
-});
+) => {
+  const notice = { status: "approval_required", note: APPROVAL_NOTE } as const;
+  return withOperationNotice(
+    {
+      ...notice,
+      operation_id: op.operation_id,
+      ...(includeTerms
+        ? {
+            ...(op.summary ? { summary: op.summary } : {}),
+            terms: structuredClone(op.terms),
+          }
+        : {}),
+      expires_at: op.expires_at,
+    },
+    notice,
+  );
+};

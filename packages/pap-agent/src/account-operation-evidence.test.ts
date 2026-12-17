@@ -1,7 +1,7 @@
 import { ProtocolError } from "@poppy-lab/pap-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountAction } from "./account";
-import { discovered } from "./company-fixture";
+import { checkoutTerms, discovered } from "./company-fixture";
 import {
   MAX_OPERATIONS,
   recordOperation,
@@ -39,7 +39,7 @@ const offer = (revision = "r1", cents = 1200, id = "op_1") => ({
   operation_id: id,
   revision,
   expires_at: "2099-01-01T00:00:00Z",
-  terms: { total_cents: cents, currency: "USD" },
+  terms: checkoutTerms(cents),
 });
 const propose = (
   connection: Connection,

@@ -17,6 +17,10 @@ const op = (id: string, terms: Record<string, unknown>, extra = {}) => ({
 });
 /** An amount beside the balance it leaves, as Harborline's transfer has it. */
 const moved = (amount_cents: number) => ({
+  source_account_id: "source",
+  source_name: "Checking",
+  recipient_id: "recipient",
+  recipient_name: "Payee",
   amount_cents,
   source_balance_before_cents: 500000,
   source_balance_after_cents: 500000 - amount_cents,

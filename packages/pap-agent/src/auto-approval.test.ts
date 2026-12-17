@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { checkoutTerms } from "./company-fixture";
 import {
   leftToUser,
   MAX_PER_HOUR,
@@ -11,7 +12,7 @@ const op = (id: string, cents: number, revision = "1") => ({
   revision,
   state: "proposed",
   expires_at: new Date(Date.now() + 60_000).toISOString(),
-  terms: { total_cents: cents, currency: "USD" },
+  terms: checkoutTerms(cents),
 });
 const base = {
   instruction: { maxCents: 3000, currency: "USD" },
@@ -58,6 +59,25 @@ it("does nothing while busy, signed out or without an instruction", () => {
     expect(decided.size).toBe(0);
   }
 });
+
+it.each([false, true])(
+  "keeps unfamiliar terms for manual review despite a one-cent total (tapOnly: %s)",
+  (tapOnly) => {
+    const proposal = op("opaque-effect", 1);
+    const decision = nextAutoApproval({
+      ...base,
+      operations: [
+        {
+          ...proposal,
+          terms: { ...proposal.terms, effect: "opaque" },
+          ...(tapOnly ? { tapOnly: true, requiresHumanApproval: true } : {}),
+        },
+      ],
+      decided: new Set(),
+    });
+    expect(decision?.kind).not.toBe("approve");
+  },
+);
 
 it("leaves an over-limit operation for the User, and says why once", () => {
   const decided = new Set<string>();

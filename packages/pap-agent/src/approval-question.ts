@@ -15,15 +15,20 @@
  */
 import { capital, listIn, type Language } from "./language";
 import {
-  amountToApprove,
   approvalTotal,
   changes,
   itemChanges,
   money,
   ownLayout,
+  postedTransactionLabel,
+  reviewAmount,
   termRows,
   type ReviewOperation,
 } from "./operation-presentation";
+import {
+  approvalRequiresCard,
+  knownOperationTerms as conversationalOperation,
+} from "./operation-terms";
 import { spokenAmount, spokenText } from "./spoken";
 import { dateIn, monthIn, valueIn } from "./words";
 
@@ -36,6 +41,7 @@ export type ProposalRef = {
 };
 
 type Noun = "transfer" | "payment" | "change";
+type ProposalName = Noun | "proposal" | "refund" | "basket" | "deliveryDay";
 
 const text = (value: unknown) =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -48,47 +54,96 @@ const currencyOf = (terms: Record<string, unknown>) =>
 
 /** What kind of change the terms are, in one word a person would say. */
 export function proposalNoun(op: ReviewOperation): Noun {
-  const t = op.terms ?? {};
-  if (text(t.source_name) && text(t.destination_name)) return "transfer";
-  if (text(t.recipient_name) && cents(t.amount_cents) !== undefined)
-    return "payment";
+  const adapter = conversationalOperation(op.terms ?? {});
+  if (adapter === "transfer" || adapter === "payment") return adapter;
   return "change";
 }
 
 /** The amount the question names, if the terms hold one to name. */
 export function questionCents(op: ReviewOperation) {
-  const shown = amountToApprove(op) ?? approvalTotal(op);
-  return shown ? cents(op.terms?.[shown.key]) : undefined;
+  const shown = reviewAmount(op);
+  if (
+    shown?.role === "informational" ||
+    !conversationalOperation(op.terms ?? {})
+  )
+    return undefined;
+  const total = shown ?? approvalTotal(op);
+  return total ? cents(op.terms?.[total.key]) : undefined;
 }
 
 /** Each kind of change, with its article, and the word for "at". */
-const NOUNS: Record<Language, Record<Noun, string> & { at: string }> = {
-  en: { transfer: "transfer", payment: "payment", change: "change", at: "at" },
+const NOUNS: Record<Language, Record<ProposalName, string> & { at: string }> = {
+  en: {
+    transfer: "transfer",
+    refund: "refund",
+    payment: "payment",
+    change: "change",
+    proposal: "proposal",
+    basket: "basket change",
+    deliveryDay: "delivery day change",
+    at: "at",
+  },
   es: {
     transfer: "la transferencia",
+    refund: "el reembolso",
     payment: "el pago",
     change: "el cambio",
+    proposal: "la propuesta",
+    basket: "el cambio de cesta",
+    deliveryDay: "el cambio de día de entrega",
     at: "en",
   },
   ca: {
     transfer: "la transferència",
+    refund: "el reemborsament",
     payment: "el pagament",
     change: "el canvi",
+    proposal: "la proposta",
+    basket: "el canvi de cistella",
+    deliveryDay: "el canvi de dia d’entrega",
     at: "a",
   },
   fr: {
     transfer: "le virement",
+    refund: "le remboursement",
     payment: "le paiement",
     change: "la modification",
+    proposal: "la proposition",
+    basket: "la modification du panier",
+    deliveryDay: "le changement de jour de livraison",
     at: "chez",
   },
 };
 
-/** The amount the question names, as the agent writes it: "$88.00". */
+/** The numeric proposal selector, formatted without inferring what the amount does. */
 export function proposalAmount(op: ReviewOperation) {
   const amount = questionCents(op);
   const currency = currencyOf(op.terms ?? {});
   return amount !== undefined && currency ? money(amount, currency) : undefined;
+}
+
+function namedNoun(op: ReviewOperation, distinguish = false): ProposalName {
+  if (reviewAmount(op)?.role === "refund") return "refund";
+  const adapter = conversationalOperation(op.terms ?? {});
+  if (distinguish && (adapter === "basket" || adapter === "deliveryDay"))
+    return adapter;
+  return proposalNoun(op);
+}
+
+/** Compare names as the User reads them, not by invisible differences. */
+export function distinctApprovalLabels(
+  labels: readonly string[],
+  language: Language,
+) {
+  const visible = labels.map((label) =>
+    label
+      .normalize("NFKC")
+      .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLocaleLowerCase(language),
+  );
+  return new Set(visible).size === labels.length;
 }
 
 /** "the $88.00 change at Lantern Noodle Bar": one proposal, told apart. */
@@ -96,12 +151,22 @@ export function proposalName(
   op: ReviewOperation,
   company: string,
   language: Language = "en",
+  distinguish = false,
 ) {
-  return nameIn(language, proposalNoun(op), company, proposalAmount(op));
+  return conversationalOperation(op.terms ?? {})
+    ? nameIn(language, namedNoun(op, distinguish), company, proposalAmount(op))
+    : nameIn(language, "proposal", company, undefined);
 }
 
 /** "the transfer of 500 dollars at Harborline Bank", to say aloud. */
-function spokenName(op: ReviewOperation, company: string, language: Language) {
+function spokenName(
+  op: ReviewOperation,
+  company: string,
+  language: Language,
+  distinguish: boolean,
+) {
+  if (!conversationalOperation(op.terms ?? {}))
+    return nameIn(language, "proposal", company, undefined);
   const amount = questionCents(op);
   const currency = currencyOf(op.terms ?? {});
   const said =
@@ -109,13 +174,13 @@ function spokenName(op: ReviewOperation, company: string, language: Language) {
       ? spokenAmount(amount, currency, language)
       : undefined;
   if (language === "en")
-    return `the ${proposalNoun(op)}${said ? ` of ${said}` : ""} at ${company}`;
-  return nameIn(language, proposalNoun(op), company, said);
+    return `the ${namedNoun(op, distinguish)}${said ? ` of ${said}` : ""} at ${company}`;
+  return nameIn(language, namedNoun(op, distinguish), company, said);
 }
 
 function nameIn(
   language: Language,
-  noun: Noun,
+  noun: ProposalName,
   company: string,
   amount: string | undefined,
 ) {
@@ -189,15 +254,19 @@ type Subject =
 
 /** What the order or booking is, when the terms say. */
 function subjectOf(op: ReviewOperation): Subject | undefined {
-  const t = op.terms ?? {};
-  if (t.kind === "delivery") return "deliveryDay";
-  if (t.kind === "delivery_items") return "delivery";
-  if (t.kind === "basket") return "basket";
-  if (t.kind === "checkout") return "checkout";
-  if (t.kind === "profile_change") return "profile";
-  if (t.order_id) return "order";
-  if (t.booking_reference || t.booking_id) return "booking";
-  return undefined;
+  const adapter = conversationalOperation(op.terms ?? {});
+  switch (adapter) {
+    case "deliveryDay":
+    case "delivery":
+    case "basket":
+    case "checkout":
+    case "profile":
+    case "order":
+    case "booking":
+      return adapter;
+    default:
+      return undefined;
+  }
 }
 
 /** Each subject, as "your …", and the row label that is the subject itself. */
@@ -279,18 +348,15 @@ const LABELS: Record<
     ca: ["el nom", "el teu nom"],
     fr: ["le nom", "votre nom"],
   },
-  "test email": {
-    es: ["el correo de prueba", "tu correo de prueba"],
-    ca: ["el correu de prova", "el teu correu de prova"],
-    fr: ["l'e-mail de test", "votre e-mail de test"],
+  email: {
+    es: ["el correo electrónico", "tu correo electrónico"],
+    ca: ["el correu electrònic", "el teu correu electrònic"],
+    fr: ["l'e-mail", "votre e-mail"],
   },
-  "future delivery address": {
-    es: ["la dirección de entrega futura", "tu dirección de entrega futura"],
-    ca: [
-      "l'adreça de lliurament futura",
-      "la teva adreça de lliurament futura",
-    ],
-    fr: ["la future adresse de livraison", "votre future adresse de livraison"],
+  address: {
+    es: ["la dirección", "tu dirección"],
+    ca: ["l'adreça", "la teva adreça"],
+    fr: ["l'adresse", "votre adresse"],
   },
 };
 
@@ -398,6 +464,14 @@ function proposed(
   voice = false,
 ) {
   const t = op.terms ?? {};
+  const adapter = conversationalOperation(t);
+  if (!adapter)
+    return {
+      en: `${company} sent a proposal. Review its exact terms on the proposal before deciding`,
+      es: `${company} ha enviado una propuesta. Revisa sus condiciones exactas en la propuesta antes de decidir`,
+      ca: `${company} ha enviat una proposta. Revisa'n les condicions exactes a la proposta abans de decidir`,
+      fr: `${company} a envoyé une proposition. Vérifiez ses conditions exactes sur la proposition avant de décider`,
+    }[language];
   const currency = currencyOf(t);
   const amount = cents(t.amount_cents);
   const v = VERBS[language];
@@ -433,6 +507,26 @@ function proposed(
       fr: `${company} veut payer ${say(amount!)} à ${recipient}`,
     }[language];
   }
+  if (adapter === "refund") {
+    const refund = cents(t.refund_cents);
+    const spokenRefund =
+      voice && currency && refund !== undefined && refund >= 0
+        ? say(refund)
+        : undefined;
+    return {
+      en: `${company} wants to issue a refund${spokenRefund ? ` of ${spokenRefund}` : ""} for your order`,
+      es: `${company} quiere hacer un reembolso${spokenRefund ? ` de ${spokenRefund}` : ""} por tu pedido`,
+      ca: `${company} vol fer un reemborsament${spokenRefund ? ` de ${spokenRefund}` : ""} per la teva comanda`,
+      fr: `${company} veut effectuer un remboursement${spokenRefund ? ` de ${spokenRefund}` : ""} pour votre commande`,
+    }[language];
+  }
+  if (adapter === "newBooking")
+    return {
+      en: `${company} wants to book flight ${t.flight_number}`,
+      es: `${company} quiere reservar el vuelo ${t.flight_number}`,
+      ca: `${company} vol reservar el vol ${t.flight_number}`,
+      fr: `${company} veut réserver le vol ${t.flight_number}`,
+    }[language];
   const subject = subjectOf(op);
   const rows = changed(op);
   const when = starting(language, op, now);
@@ -588,7 +682,7 @@ function amountSentence(
 ) {
   const t = op.terms ?? {};
   const currency = currencyOf(t);
-  if (proposalNoun(op) !== "change") return "";
+  if (!conversationalOperation(t) || proposalNoun(op) !== "change") return "";
   const total = cents(t.new_total_cents);
   const before = cents(t.before_total_cents);
   if (total !== undefined && before !== undefined) {
@@ -610,7 +704,9 @@ function amountSentence(
       fr: `Le nouveau total est de ${now}, soit ${by} de ${more ? "plus" : "moins"} qu'avant.`,
     }[language];
   }
-  const shown = amountToApprove(op);
+  const shown = reviewAmount(op);
+  if (shown?.role === "informational")
+    return `${postedTransactionLabel(language)}: ${shown.label}. ${noMoneyMoves(language)}`;
   if (shown) {
     const label =
       language === "en"
@@ -675,10 +771,20 @@ function expiry(op: ReviewOperation, now: number, language: Language) {
   }[language];
 }
 
-/** The part of a spoken proposal that says what it costs. */
+const noMoneyMoves = (language: Language) =>
+  ({
+    en: "Changing the category does not move money.",
+    es: "Cambiar la categoría no mueve dinero.",
+    ca: "Canviar la categoria no mou diners.",
+    fr: "Changer la catégorie ne déplace pas d’argent.",
+  })[language];
+
+/** The part of a spoken proposal that explains its amount. */
 function spokenOwed(op: ReviewOperation, language: Language) {
   const t = op.terms ?? {};
-  const currency = currencyOf(t) ?? "USD";
+  const currency = currencyOf(t);
+  const adapter = conversationalOperation(t);
+  if (!currency || !adapter || adapter === "refund") return "";
   const noun = proposalNoun(op);
   if (noun !== "change") return "";
   const total = cents(t.new_total_cents);
@@ -709,9 +815,19 @@ function spokenOwed(op: ReviewOperation, language: Language) {
       fr: `, pour un nouveau total de ${of}${diff}`,
     }[language];
   }
-  const shown = questionCents(op);
-  if (shown !== undefined && shown > 0) {
-    const of = spokenAmount(shown, currency, language);
+  const shown = reviewAmount(op);
+  if (shown) {
+    const of = spokenAmount(shown.cents, currency, language);
+    if (shown.role === "informational")
+      return `. ${postedTransactionLabel(language)}: ${of}. ${noMoneyMoves(language).slice(0, -1)}`;
+    if (shown.role === "refund")
+      return {
+        en: `, with a refund of ${of}`,
+        es: `, con un reembolso de ${of}`,
+        ca: `, amb un reemborsament de ${of}`,
+        fr: `, avec un remboursement de ${of}`,
+      }[language];
+    if (shown.cents <= 0) return "";
     return {
       en: `, for ${of}`,
       es: `, por ${of}`,
@@ -780,6 +896,21 @@ const ASK: Record<
   },
 };
 
+const cardPrompt = (language: Language, several: boolean) =>
+  several
+    ? {
+        en: "Several proposals are waiting. Review the exact terms and decide on each proposal card, not in chat.",
+        es: "Hay varias propuestas pendientes. Revisa las condiciones exactas y decide en cada tarjeta, no en el chat.",
+        ca: "Hi ha diverses propostes pendents. Revisa les condicions exactes i decideix a cada targeta, no al xat.",
+        fr: "Plusieurs propositions sont en attente. Vérifiez les conditions exactes et décidez sur chaque carte, pas dans la conversation.",
+      }[language]
+    : {
+        en: "Review and decide on the proposal itself. A chat reply won't confirm it.",
+        es: "Revisa y decide sobre la propia propuesta. Una respuesta en el chat no la confirma.",
+        ca: "Revisa i decideix sobre la proposta mateixa. Una resposta al xat no la confirma.",
+        fr: "Vérifiez et validez la proposition elle-même. Une réponse dans la conversation ne la confirme pas.",
+      }[language];
+
 /**
  * The question about proposals that wait: `fresh` came in the turn just
  * answered, `others` already waited. With one, "Shall I approve it?";
@@ -790,6 +921,7 @@ export function approvalQuestion(
   others: ReadonlyArray<{ op: ReviewOperation; company: string }>,
   now = Date.now(),
   language: Language = "en",
+  cardOnlyChoices = false,
 ) {
   const all = [...fresh, ...others];
   const lead = fresh[0] ?? all[0];
@@ -802,39 +934,34 @@ export function approvalQuestion(
   ].filter(Boolean);
   const spokenLead = spokenProposal(lead.op, lead.company, language, now);
   const also = all.slice(1);
-  if (!also.length) {
-    const prompt = lead.op.tapOnly
-      ? {
-          en: "Review and decide on the proposal itself. A chat reply won't confirm it.",
-          es: "Revisa y decide sobre la propia propuesta. Una respuesta en el chat no la confirma.",
-          ca: "Revisa i decideix sobre la proposta mateixa. Una resposta al xat no la confirma.",
-          fr: "Vérifiez et validez la proposition elle-même. Une réponse dans la conversation ne la confirme pas.",
-        }[language]
-      : ask.one;
+  const names = all.map(({ op, company }) =>
+    proposalName(op, company, language, !!also.length),
+  );
+  const spokenNames = all.map(({ op, company }) =>
+    spokenName(op, company, language, !!also.length),
+  );
+  const cardOnly =
+    cardOnlyChoices ||
+    all.some(({ op }) => approvalRequiresCard(op)) ||
+    !distinctApprovalLabels(names, language) ||
+    !distinctApprovalLabels(spokenNames, language);
+  if (cardOnly || !also.length) {
+    const prompt = cardOnly ? cardPrompt(language, !!also.length) : ask.one;
     return {
       text: [...about, prompt].join(" "),
       spoken: `${spokenLead} ${prompt}`,
+      cardOnly,
     };
   }
-  const names = all.map(({ op, company }) =>
-    proposalName(op, company, language),
-  );
-  const waiting = also.map(({ op, company }) =>
-    proposalName(op, company, language),
-  );
+  const waiting = names.slice(1);
   return {
     text: [
       ...about,
       ask.alsoWait(listIn(language, waiting), waiting.length > 1),
       ask.which(listIn(language, names, "or")),
     ].join(" "),
-    spoken: `${spokenLead} ${ask.which(
-      listIn(
-        language,
-        all.map(({ op, company }) => spokenName(op, company, language)),
-        "or",
-      ),
-    )}`,
+    cardOnly,
+    spoken: `${spokenLead} ${ask.which(listIn(language, spokenNames, "or"))}`,
   };
 }
 

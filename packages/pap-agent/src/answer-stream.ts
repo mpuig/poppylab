@@ -46,9 +46,10 @@ export type TurnStream = {
    * (`lines`); the answer and what follows it in the one it is known to
    * be written in (`answer`: the conversation's for the demo's rules, the
    * one the reading of the User's message found for a model's), or, with
-   * none known, with their amounts left as written.
+   * none known, with their amounts left as written. The formatting locale
+   * is independent of these languages and is only used for presentation.
    */
-  language?(lines: Language, answer?: Language): void;
+  language?(lines: Language, answer?: Language, locale?: string): void;
 };
 
 type Said = {
@@ -64,6 +65,7 @@ type Said = {
   /** Space after the last sentence sent, held back until words follow. */
   held: string;
   index: number;
+  locale: string | undefined;
   split: ReturnType<typeof sentenceSplitter>;
 };
 
@@ -90,6 +92,7 @@ export function answerStream(send: (delta: MessageDelta) => void) {
   let open: Said | undefined;
   let lines: Language = "en";
   let answer: Language | undefined;
+  let locale: string | undefined;
   const begin = (text = "", streamed = false, own = false) => {
     const message: Said = {
       id: opaqueId(),
@@ -99,7 +102,8 @@ export function answerStream(send: (delta: MessageDelta) => void) {
       sent: "",
       held: "",
       index: 0,
-      split: sentenceSplitter(),
+      locale,
+      split: sentenceSplitter(locale),
     };
     said.push(message);
     return message;
@@ -122,7 +126,7 @@ export function answerStream(send: (delta: MessageDelta) => void) {
         message: message.id,
         index: message.index++,
         text,
-        spoken: spokenText(text, message.own ? lines : answer),
+        spoken: spokenText(text, message.own ? lines : answer, message.locale),
       });
     });
   };
@@ -136,11 +140,12 @@ export function answerStream(send: (delta: MessageDelta) => void) {
       // What the model wrote before it keeps its last sentence for the
       // result, as at the end.
       open = undefined;
-      say(begin(text, false, true), sentencesOf(text), true);
+      say(begin(text, false, true), sentencesOf(text, locale), true);
     },
-    language(own, model) {
+    language(own, model, format) {
       lines = own;
       answer = model;
+      locale = format;
     },
   };
   return {
@@ -167,12 +172,16 @@ export function answerStream(send: (delta: MessageDelta) => void) {
           const [going] = left.splice(on, 1);
           const rest = message.text.slice(going!.sent.length);
           going!.held = "";
-          say(going!, rest.trim() ? sentencesOf(rest) : [rest], true);
+          say(
+            going!,
+            rest.trim() ? sentencesOf(rest, going!.locale) : [rest],
+            true,
+          );
           if (going!.sent === message.text)
             return { ...message, id: going!.id };
         }
         const whole = begin(message.text);
-        say(whole, sentencesOf(message.text), true);
+        say(whole, sentencesOf(message.text, locale), true);
         return whole.index > 0 ? { ...message, id: whole.id } : message;
       });
     },

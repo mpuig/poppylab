@@ -1,5 +1,8 @@
 /** Local harness only. One explicit Company selection per workspace. No
- * durable preference, bearer token or permission is created by selecting. */
+ * durable preference, bearer token or permission is created by select(). */
+import { createHash } from "node:crypto";
+import { openApiTools } from "@poppy-lab/pap-client";
+import { apiContract } from "./openapi-runtime";
 import type { ProposalRef } from "./approval-question";
 import { originOf } from "./connections";
 import type { Run } from "./run-types";
@@ -27,13 +30,35 @@ function binding({ id, run }: Conversation, company: string) {
     return;
   return JSON.stringify([
     id,
+    company,
+    run.selectionGeneration,
     run.visitor,
     run.epoch,
+    run.memoryGeneration,
     c.incarnation,
     c.companyAccount,
     c.consentVersion,
     c.scopes,
   ]);
+}
+
+/** Match a stored preference only against a complete live grant identity.
+ * Do not persist a second copy of the account, scopes or credentials. */
+export function selectionFingerprint(
+  conversation: Conversation,
+  company: string,
+) {
+  const key = binding(conversation, company);
+  if (!key || !conversation.run.selectionGeneration) return;
+  const connection = conversation.run.connections.find(
+    (c) => originOf(c) === company,
+  );
+  if (
+    !connection?.scopes?.trim() ||
+    !Number.isSafeInteger(connection.consentVersion)
+  )
+    return;
+  return createHash("sha256").update(key).digest("base64url");
 }
 
 // Only the exact selection object can be reused. No callback from a caller
@@ -50,16 +75,56 @@ export type ReadHint = {
 type HintMode = "direct" | "recent";
 const hints = new WeakMap<
   NativeSelection,
-  { mode: HintMode; reads?: ReadHint[] }
+  { mode: HintMode; reads?: ReadHint[]; inspected?: string }
 >();
 export function readHints(selection: NativeSelection) {
   return hints.get(selection);
 }
 
+function inspectedContract(selection: NativeSelection) {
+  const hint = hints.get(selection);
+  return hint?.mode === "direct"
+    ? (hint.reads?.[0]?.contract ?? hint.inspected)
+    : undefined;
+}
+
 /** One explicit local request to prepare terms, never a standing preference.
  * The name is checked against the same live OpenAPI document as the warm read. */
 export type NativePreparation = Readonly<{ selection: NativeSelection }>;
+export type Disclosure = Readonly<{
+  company: string;
+  operation: string;
+  payload: string;
+  post?: Readonly<{ url: string; body: string }>;
+  replaces?: Readonly<ProposalRef>;
+}>;
+export type AsideTicket = Readonly<{ selection: NativeSelection }>;
+export type Aside = {
+  review: ProposalRef | null;
+  message: string;
+  operation: string;
+  contract: string;
+  current: () => boolean;
+};
+const asides = new WeakMap<AsideTicket, Aside>();
+const lastAside = new WeakMap<NativeSelection, AsideTicket>();
+export function takeAside(ticket: AsideTicket) {
+  const aside = asides.get(ticket);
+  asides.delete(ticket);
+  return aside;
+}
+
+const previews = new WeakMap<
+  NativeSelection,
+  { card: Disclosure; request: Preparation }
+>();
+
 export type Preparation = {
+  localDraft?: true;
+  priorPayload?: string;
+  sources?: ReadonlyMap<string, string>;
+  authorizedPayload?: string;
+  authorizedPost?: NonNullable<Disclosure["post"]>;
   message: string;
   operation: string;
   contract: string;
@@ -99,11 +164,62 @@ export function takePreparation(ticket: NativePreparation) {
   return entry;
 }
 
+/** A model draft can repeat any account in its context, even after a
+ * later turn has compacted that context. Keep this evidence off the card. */
+export function bindDraft(
+  request: Preparation,
+  held: Conversation,
+  accounts: readonly string[],
+) {
+  const sources = new Map(request.sources);
+  for (const origin of accounts) {
+    const key = binding(held, origin);
+    if (!key) throw Error("Draft account unavailable");
+    sources.set(origin, key);
+  }
+  request.sources = sources;
+}
+export function currentDraft(request: Preparation, held: Conversation) {
+  for (const [origin, key] of request.sources ?? [])
+    if (binding(held, origin) !== key) return false;
+  return true;
+}
+
+/** Publish only after the chat engine confirms the local turn was saved. */
+export function publishDisclosure(
+  selection: NativeSelection,
+  request: Preparation,
+  payload: string,
+) {
+  if (!request.localDraft || !request.current()) return;
+  const card = Object.freeze({
+    company: selection.company,
+    operation: request.operation,
+    ...(request.revision
+      ? { replaces: Object.freeze({ ...request.revision.ref }) }
+      : {}),
+    payload,
+  });
+  previews.set(selection, { card, request });
+}
+
 function revoke(selection: NativeSelection) {
+  previews.delete(selection);
+  lastAside.delete(selection);
   revisions.delete(selection);
   latest.delete(selection);
   bindings.delete(selection);
   hints.delete(selection);
+}
+
+/** Capture attribution before dispatch. A cleared local selection cannot
+ * publish a response, but the original account may still need reconciliation. */
+export function pinSelectionAccount(
+  selection: NativeSelection,
+  held: Conversation,
+) {
+  const expected = bindings.get(selection);
+  return () => !!expected && binding(held, selection.company) === expected;
 }
 
 export function currentSelection(
@@ -128,8 +244,14 @@ export class NativeWorkspace {
   #selection: NativeSelection | undefined;
   readonly #mode: "list" | HintMode;
 
-  constructor(mode: "list" | HintMode = "list") {
+  readonly #legacy: boolean;
+
+  constructor(
+    mode: "list" | HintMode = "list",
+    experiment?: "legacy-experiment",
+  ) {
     this.#mode = mode;
+    this.#legacy = experiment === "legacy-experiment";
   }
 
   get selection() {
@@ -143,16 +265,25 @@ export class NativeWorkspace {
     this.#selection = undefined;
   }
 
-  /** Called by a local user control, never offered to a model. */
+  /** Historical rehearsals only. Ordinary workspaces stage locally first. */
   prepare(operation: string, message: string): NativePreparation {
+    this.#requireLegacy();
+    return this.#ticket(operation, message);
+  }
+
+  #requireLegacy() {
+    if (!this.#legacy)
+      throw Error("Draft and disclose the exact arguments first");
+  }
+
+  #ticket(operation: string, message: string): NativePreparation {
     const selection = this.selection;
-    const hint = selection && hints.get(selection);
-    const contract =
-      hint && hint.mode === "direct" && hint.reads?.[0]?.contract;
+    const contract = selection && inspectedContract(selection);
     if (!selection || !contract || !operation || !message.trim())
       throw Error("Select and inspect the Company first");
     const ticket = Object.freeze({ selection });
     const expires = Date.now() + 120000;
+    previews.delete(selection);
     latest.set(selection, ticket);
     preparations.set(ticket, {
       message,
@@ -161,21 +292,183 @@ export class NativeWorkspace {
       current: () =>
         latest.get(selection) === ticket &&
         Date.now() < expires &&
-        hints.get(selection)?.reads?.[0]?.contract === contract,
+        inspectedContract(selection) === contract,
     });
     return ticket;
   }
 
-  /** An explicit per-message capability, never inferred from conversation text.
-   * The local caller pins the one allowed operation and its expected schema. */
+  /** Historical model-selected arguments, without a disclosure card. */
   offer(operation: string, schema: ReadHint["schema"], message: string) {
-    const ticket = this.prepare(operation, message);
+    this.#requireLegacy();
+    return this.#withSchema(operation, schema, message);
+  }
+
+  #withSchema(operation: string, schema: ReadHint["schema"], message: string) {
+    const ticket = this.#ticket(operation, message);
     preparations.get(ticket)!.optionalSchema = structuredClone(schema);
     return ticket;
   }
 
-  /** Permit one optional replacement of this exact card, not a new operation. */
+  /** Local staging only. Even an eager model receives no Company tools. */
+  draft(operation: string, schema: ReadHint["schema"], message: string) {
+    const ticket = this.#withSchema(operation, schema, message);
+    preparations.get(ticket)!.localDraft = true;
+    return ticket;
+  }
+
+  get disclosure() {
+    const preview = this.selection && previews.get(this.selection);
+    return preview?.request.current() ? preview.card : undefined;
+  }
+
+  /** Render an exact URL and JSON body locally when arguments are not the
+   * wire body. Replace the card, never grant a ticket or perform discovery. */
+  async previewPost(card: Disclosure, specUrl: string, document: unknown) {
+    const selection = this.selection;
+    const preview = selection && previews.get(selection);
+    const spec = JSON.parse(JSON.stringify(document));
+    if (
+      !selection ||
+      !preview ||
+      this.disclosure !== card ||
+      card.post ||
+      apiContract(specUrl, spec) !== preview.request.contract
+    )
+      throw Error("Disclosure unavailable");
+    let post: Disclosure["post"];
+    const tools = openApiTools(spec, specUrl, {
+      allowProposals: true,
+      blockedPaths: [],
+      trace: () => {},
+      request: async (url, method, body) => {
+        const target = new URL(url);
+        if (
+          method !== "POST" ||
+          target.origin !== selection.company ||
+          target.search ||
+          target.hash ||
+          target.username ||
+          target.password ||
+          body === undefined
+        )
+          throw Error("Invalid disclosure target");
+        post = Object.freeze({ url, body: JSON.stringify(body) });
+      },
+    });
+    if (!Object.hasOwn(tools, card.operation))
+      throw Error("Unavailable proposal");
+    await tools[card.operation]!.execute(JSON.parse(card.payload));
+    if (!post || this.disclosure !== card)
+      throw Error("Disclosure unavailable");
+    preview.card = Object.freeze({ ...card, post });
+    return preview.card;
+  }
+
+  /** Explicit host action on the exact displayed card, never a model tool.
+   * Preserve the original deadline, selection, contract and operation. */
+  disclose(card: Disclosure, message: string) {
+    const selection = this.selection;
+    const preview = selection && previews.get(selection);
+    if (
+      !selection ||
+      !preview ||
+      preview.card !== card ||
+      !preview.request.current() ||
+      !message.trim()
+    )
+      throw Error("Disclosure unavailable");
+    previews.delete(selection);
+    const ticket = Object.freeze({ selection });
+    const { operation, contract, optionalSchema, revision, current } =
+      preview.request;
+    if (!optionalSchema && !revision) throw Error("Missing disclosure schema");
+    preparations.set(ticket, {
+      operation,
+      contract,
+      message,
+      ...(revision ? { revision } : { optionalSchema: optionalSchema! }),
+      current,
+      ...(preview.request.sources ? { sources: preview.request.sources } : {}),
+      authorizedPayload: card.payload,
+      ...(card.post ? { authorizedPost: card.post } : {}),
+    });
+    return ticket;
+  }
+
+  /** Explicitly retire a local preview before editing it. No outbound ticket
+   * survives an edit, including an interrupted or unsuccessful edit. */
+  redraft(card: Disclosure, message: string) {
+    const selection = this.selection;
+    const preview = selection && previews.get(selection);
+    if (
+      !preview ||
+      this.disclosure !== card ||
+      card.replaces ||
+      !preview.request.optionalSchema
+    )
+      throw Error("Draft unavailable");
+    const ticket = this.draft(
+      card.operation,
+      preview.request.optionalSchema,
+      message,
+    );
+    const next = preparations.get(ticket)!;
+    next.priorPayload = card.payload;
+    if (preview.request.sources) next.sources = preview.request.sources;
+    return ticket;
+  }
+
+  /** Host-selected, single argument-free Direct lookup. Null requires no pending decision. */
+  aside(
+    ref: ProposalRef | null,
+    operation: string,
+    message: string,
+    inspectedContract?: string,
+  ): AsideTicket {
+    const selection = this.selection;
+    const hint = selection && hints.get(selection);
+    const reads = hint?.reads;
+    const contract = reads
+      ? reads.find((r) => r.name === operation)?.contract
+      : inspectedContract;
+    if (
+      !selection ||
+      selection.company === ref?.company ||
+      hint?.mode !== "direct" ||
+      !contract ||
+      !operation ||
+      !message.trim()
+    )
+      throw Error("Select and inspect another service first");
+    const ticket = Object.freeze({ selection });
+    const expires = Date.now() + 120000;
+    lastAside.set(selection, ticket);
+    asides.set(ticket, {
+      review: ref ? Object.freeze({ ...ref }) : null,
+      message,
+      operation,
+      contract,
+      current: () =>
+        lastAside.get(selection) === ticket &&
+        Date.now() < expires &&
+        hints.get(selection)?.reads === reads,
+    });
+    return ticket;
+  }
+
+  draftRevision(ref: ProposalRef, message: string) {
+    const ticket = this.#revision(ref, message);
+    preparations.get(ticket)!.localDraft = true;
+    return ticket;
+  }
+
   revise(ref: ProposalRef, message: string) {
+    this.#requireLegacy();
+    return this.#revision(ref, message);
+  }
+
+  /** Permit one optional replacement of this exact card, not a new operation. */
+  #revision(ref: ProposalRef, message: string) {
     const selection = this.selection;
     const hint = selection && revisions.get(selection);
     if (
@@ -184,10 +477,10 @@ export class NativeWorkspace {
       hint.ref.company !== ref.company ||
       hint.ref.proposal !== ref.proposal ||
       hint.ref.revision !== ref.revision ||
-      hint.contract !== hints.get(selection)?.reads?.[0]?.contract
+      hint.contract !== inspectedContract(selection)
     )
       throw Error("No matching prepared revision");
-    const ticket = this.prepare(hint.operation, message);
+    const ticket = this.#ticket(hint.operation, message);
     const entry = preparations.get(ticket)!;
     entry.revision = {
       ref: { ...hint.ref },

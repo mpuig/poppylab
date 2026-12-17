@@ -36,6 +36,7 @@ import {
   outcomeHistoryAllowed,
   summaryTurnAllowed,
 } from "./operation-disclosure";
+import { scopeLossSignal } from "./scope-loss";
 import type { Connection, Run, SessionSummary, Turn } from "./runtime";
 
 /**
@@ -183,6 +184,8 @@ export function forgetSummaryWith(
  * and standing instructions stay: those are the User's, not its memory.
  */
 export function forgetEarlier(run: Run) {
+  run.memoryGeneration = crypto.randomUUID();
+  delete run.selectedService;
   run.taskMemory = { tasks: [] };
   clearTaskRecording(run);
   delete run.summary;
@@ -352,6 +355,8 @@ async function compact(
   cutAnyway: boolean,
 ): Promise<(() => void) | undefined> {
   const run = turn.conversation;
+  const signal = scopeLossSignal(run);
+  signal.throwIfAborted();
   const cut = cutAt(run.history, keep);
   if (cut === 0) return undefined;
   const older = run.history.slice(0, cut);
@@ -370,6 +375,7 @@ async function compact(
       summaryQuestion(read, previous?.text),
       turn.modelConfig,
     );
+    signal.throwIfAborted();
     const text = written.whole ? bounded(written.text) : "";
     if (!text) throw new Error("No summary");
     const accounts = [
@@ -400,6 +406,7 @@ async function compact(
       `Session memory: summarized ${requests === 1 ? "1 earlier request" : `${requests} earlier requests`} into the conversation's summary · the model gets it and the newest turns`,
     );
   } catch (error) {
+    signal.throwIfAborted();
     // Operator log: the kind of failure only, never the words.
     console.error(
       "session_summary_failed",
@@ -414,34 +421,25 @@ async function compact(
     );
     if (!cutAnyway) return undefined;
   }
-  run.history = run.history.slice(cut);
+  const prior = run.history;
+  const retained = prior.slice(cut);
+  const size = retained.length;
+  const summary = run.summary;
+  run.history = retained;
   return () => {
-    run.history = [...older, ...run.history];
+    // Undo only our own projection. A tool may have forgotten history or
+    // withdrawn a summary while the model was still answering. Restoring
+    // the original reference also lets two nested cuts unwind in order.
+    if (
+      run.history !== retained ||
+      retained.length !== size ||
+      run.summary !== summary
+    )
+      return;
+    run.history = prior;
     if (had) run.summary = had;
     else delete run.summary;
   };
-}
-
-/**
- * Tools that say when any of them ran: after one has, a turn is never
- * asked again, since asking again would run it again.
- */
-export function watched<T extends { execute: (...args: never[]) => unknown }>(
-  tools: Record<string, T>,
-  ran: { any: boolean },
-): Record<string, T> {
-  return Object.fromEntries(
-    Object.entries(tools).map(([name, tool]) => [
-      name,
-      {
-        ...tool,
-        execute: (...args: never[]) => {
-          ran.any = true;
-          return tool.execute(...args);
-        },
-      },
-    ]),
-  );
 }
 
 /**
@@ -457,35 +455,45 @@ export async function withMemory<T>(
   trace: string[],
   ask: (turns: Turn[]) => Promise<T>,
   fresh: () => boolean,
-  window: MemoryWindow = "standard",
+  window: MemoryWindow | "none" = "standard",
+  finish?: (() => void | Promise<void>) | undefined,
+  onSuccess?: (() => Promise<void>) | undefined,
 ): Promise<T> {
   const run = turn.conversation;
   // What a turn that fails puts back: no summary or cut is kept for it.
   const undo: Array<() => void> = [];
-  const failed = (error: unknown) => {
-    for (const back of undo.reverse()) back();
-    return error;
-  };
-  if (wouldSummarize(run, turn.asked, window)) {
-    const back = await compact(turn, trace, limits(window).keep, false);
-    if (back) undo.push(back);
-  }
+  // Settle once, outside the provider retry but inside memory rollback.
+  // Only compaction is reversible here, never a tool's durable effects.
   try {
-    return await ask(modelTurns(run, window));
+    const result = await respond().finally(finish);
+    // Never dispatch a staged request on provider or cleanup failure.
+    await onSuccess?.();
+    return result;
   } catch (error) {
-    const tooLong =
-      error instanceof ModelRequestError &&
-      error.code === "provider_context" &&
-      fresh();
-    const back = tooLong
-      ? await compact(turn, trace, MEMORY_LIMITS.keep / 8, true)
-      : undefined;
-    if (!back) throw failed(error);
-    undo.push(back);
+    for (const back of undo.reverse()) back();
+    throw error;
+  }
+  async function respond() {
+    // An isolated turn retains the real run's cancellation and cleanup, but
+    // sends neither history nor a summary and cannot trigger compaction.
+    if (window === "none") return ask([]);
+    if (wouldSummarize(run, turn.asked, window)) {
+      const back = await compact(turn, trace, limits(window).keep, false);
+      if (back) undo.push(back);
+    }
     try {
-      return await ask(modelTurns(run));
-    } catch (again) {
-      throw failed(again);
+      return await ask(modelTurns(run, window));
+    } catch (error) {
+      const tooLong =
+        error instanceof ModelRequestError &&
+        error.code === "provider_context" &&
+        fresh();
+      const back = tooLong
+        ? await compact(turn, trace, MEMORY_LIMITS.keep / 8, true)
+        : undefined;
+      if (!back) throw error;
+      undo.push(back);
+      return ask(modelTurns(run));
     }
   }
 }

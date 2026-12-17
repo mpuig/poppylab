@@ -17,9 +17,15 @@
  *
  * Plain data and no I/O.
  */
-import { CURRENCY_NAMES, isCurrencyCode, writtenAmounts } from "./amounts";
-import type { Language } from "./language";
-import { lastSpace } from "./sentences";
+import {
+  CURRENCY_NAMES,
+  isCurrencyCode,
+  wholeWrittenAmount,
+  writtenAmounts,
+} from "./amounts";
+import { isLanguage, type Language } from "./language";
+import { localeHint, supportsLocale } from "./locale";
+import { sentencesOf, speechCut } from "./sentences";
 
 /** At most this many sentences, and about this many characters. */
 const SENTENCES = 2;
@@ -58,17 +64,34 @@ const DECIMAL: Record<Language, string> = {
 
 /** A whole number as the language writes it: "12,345", "12.345", "12 345". */
 const grouped = (whole: number, language: Language) =>
-  String(whole).replace(/\B(?=(?:\d{3})+$)/g, GROUP[language]);
+  supportsLocale(Intl.NumberFormat, language)
+    ? new Intl.NumberFormat(language, { useGrouping: true }).format(whole)
+    : String(whole).replace(/\B(?=(?:\d{3})+$)/g, GROUP[language]);
+
+/** Format a known value, never infer a currency or decimal from prose. */
+function formattedAmount(cents: number, currency: string, locale: string) {
+  const part = Math.abs(cents) % 100;
+  const whole = Math.floor(Math.abs(cents) / 100);
+  const signed = `${cents < 0 ? "-" : ""}${whole}`;
+  const exact = `${signed}${part ? `.${String(part).padStart(2, "0")}` : ""}`;
+  const tag = localeHint(locale);
+  if (!Number.isSafeInteger(cents)) return `${cents / 100} ${currency}`;
+  if (!tag || !supportsLocale(Intl.NumberFormat, tag))
+    return `${exact} ${currency}`;
+  const formatter = new Intl.NumberFormat(tag, {
+    minimumFractionDigits: part ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+  // Intl accepts decimal strings; passing cents / 100 can lose a cent at safe-integer limits.
+  return `${Reflect.apply(formatter.format, undefined, [exact])} ${currency}`;
+}
 
 /**
  * An amount as it is said, in the language: "88 dollars", "12 dollars
  * 50", "1,000 dollars", "12.345 dólares con 50".
  */
-export function spokenAmount(
-  cents: number,
-  currency = "USD",
-  language: Language = "en",
-) {
+export function spokenAmount(cents: number, currency = "USD", language = "en") {
+  if (!isLanguage(language)) return formattedAmount(cents, currency, language);
   const unit = UNITS[language][currency];
   const minus = cents < 0 ? `${MINUS[language]} ` : "";
   const whole = Math.floor(Math.abs(cents) / 100);
@@ -90,7 +113,12 @@ function sayAmounts(text: string, language: Language) {
   let said = "";
   let at = 0;
   for (const amount of writtenAmounts(text)) {
-    if (!amount.currency || amount.index < at) continue;
+    if (
+      !amount.currency ||
+      amount.index < at ||
+      !wholeWrittenAmount(text, amount)
+    )
+      continue;
     // A currency written twice ("$55,345.00 USD", "USD $5", "$88
     // dollars") is said once: its code, when a sign stood for it.
     const before = codeBefore(text.slice(at, amount.index));
@@ -139,7 +167,7 @@ function markAfter(text: string, at: number) {
   const mark = /^\s?(?:([$€£¥₹])|([A-Z]{3})(?![\p{L}\p{N}])|(\p{L}+))/u.exec(
     text.slice(at),
   );
-  if (!mark || /^\s?[-−]?\d/u.test(text.slice(at + mark[0].length)))
+  if (!mark || /^\s?[-−]?\p{Nd}/u.test(text.slice(at + mark[0].length)))
     return undefined;
   const end = at + mark[0].length;
   if (mark[1]) return { end };
@@ -173,7 +201,11 @@ function unformatted(text: string) {
       )
       .filter(Boolean)
       // A line is a sentence of its own.
-      .map((line) => (/[.!?:…]["'”’)]*$/.test(line) ? line : `${line}.`))
+      .map((line) =>
+        /[.!?:…。！？؟۔]["'”’)\]»›」』】）》〕］]*$/u.test(line)
+          ? line
+          : `${line}.`,
+      )
       .join(" ")
       .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -194,24 +226,18 @@ const tidied = (text: string) =>
     .replace(/\s{2,}/g, " ")
     .trim();
 
-/**
- * A sentence: up to a stop with a space or the end after it, so the stop
- * in "12.345,00", "12.30" or "12.05.2026" ends none.
- */
-const SENTENCE = /\S[\s\S]*?(?:[.!?…]+["'”’)]*(?=\s|$)|$)/g;
-
 /** The first sentences, within the length a voice says at once. */
-function opening(text: string) {
-  const sentences = text.match(SENTENCE) ?? [text];
+function opening(text: string, locale?: string) {
+  const sentences = sentencesOf(text, locale, Infinity);
   let said = "";
   for (const sentence of sentences.slice(0, SENTENCES)) {
-    const next = `${said} ${sentence.trim()}`.trim();
-    if (said && next.length > LONGEST) break;
+    const next = `${said}${sentence}`;
+    if (said && next.trimEnd().length > LONGEST) break;
     said = next;
   }
+  said = said.trim();
   if (said.length <= LONGEST) return said;
-  const space = lastSpace(said, LONGEST);
-  const cut = said.slice(0, space > 0 ? space : LONGEST);
+  const cut = said.slice(0, speechCut(said, LONGEST, locale));
   return `${cut.replace(/[,;:]$/, "")}…`;
 }
 
@@ -219,14 +245,17 @@ function opening(text: string) {
  * The spoken form of something the agent wrote: its first sentence or
  * two, plain, without identifiers, with amounts in words. Empty for words
  * that hold nothing to say. Amounts are said in `language`, the language
- * the text is known to be written in; with none known (`undefined`), they
- * are left as written: Catalan prose never gets English words for its
- * numbers.
+ * the text is known to be written in, only for the four deterministic
+ * readings. Without one, preserve the written values rather than guessing
+ * what separators and signs mean in a new locale. `locale` controls text
+ * boundaries, not currency parsing or the language of the spoken words.
  */
-export function spokenText(text: string, language?: Language) {
+export function spokenText(text: string, language?: string, locale = language) {
   const plainText = unformatted(
     text.replace(/^Protocol demo \(no LLM\)\.\s*/, ""),
   );
-  const said = language ? sayAmounts(plainText, language) : plainText;
-  return opening(tidied(said.replace(ID, " ")));
+  const said = isLanguage(language)
+    ? sayAmounts(plainText, language)
+    : plainText;
+  return opening(tidied(said.replace(ID, " ")), locale);
 }

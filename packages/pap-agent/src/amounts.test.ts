@@ -181,3 +181,12 @@ describe("money amounts in an answer", () => {
     ).toEqual([]);
   });
 });
+
+it("does not adopt Intl display notation as numeric evidence", () => {
+  expect(amountsIn("١٬٢٣٤٫٥٠ USD")).toEqual([]);
+  expect(hundredths("١٢٣٤٫٥٠")).toBeUndefined();
+  expect(hundredths("1’234.50")).toBeUndefined();
+  expect(
+    unsourcedAmounts("You have $1,234.50.", ['{"balance":"١٬٢٣٤٫٥٠ USD"}']),
+  ).toEqual(["$1,234.50"]);
+});

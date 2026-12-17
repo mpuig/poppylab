@@ -85,13 +85,13 @@ const idOf = (c: Context) => c.req.param("id") ?? "";
 const seqOf = (e: ConversationEvent) => Number(CURSOR.exec(e.id)![1]);
 /** §8.6: whether `Accept` asks for a stream (`text/event-stream`, not q=0). */
 const wantsStream = (c: Context) =>
-  (c.req.header("accept") ?? "")
-    .split(",")
-    .some((range) =>
-      /^\s*text\/event-stream\s*(;(?!\s*q\s*=\s*0(\.0*)?\s*(;|$)).*)?$/i.test(
-        range,
-      ),
+  (c.req.header("accept") ?? "").split(",").some((range) => {
+    const [media, ...parameters] = range.split(";");
+    return (
+      media?.trim().toLowerCase() === "text/event-stream" &&
+      !parameters.some((part) => /^q\s*=\s*0(?:\.0*)?$/i.test(part.trim()))
     );
+  });
 
 class Refusal extends Error {
   constructor(

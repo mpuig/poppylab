@@ -1,6 +1,6 @@
 /** Local, one request for terms. Never expose approval, retry, login or a
  * generic Company executor. The caller renders only core-owned state. */
-import { forgetNeed } from "./account-needs";
+import { forgetNeed, hasNeed } from "./account-needs";
 import { notAddressed } from "./addressed";
 import { freshProposals } from "./chat-decisions";
 import { turnAddressed, turnInstructions, type HeldTurn } from "./chat-turn";
@@ -10,11 +10,13 @@ import { say } from "./lines";
 import { answerConversation } from "./model-conversation";
 import {
   currentSelection,
+  currentDraft,
+  pinSelectionAccount,
   rememberRevision,
   type NativeSelection,
   type Preparation,
 } from "./native-workspace";
-import { noteOperationAccounts } from "./operation-store";
+import { noteOperationAccounts, revisionUnavailable } from "./operation-store";
 import { connect, type Connection } from "./runtime";
 import { beginRoutedTask } from "./task-memory";
 
@@ -32,7 +34,8 @@ export function proposalDraft(
   const schema = revision?.schema ?? request.optionalSchema;
   if (!schema) throw Error("Missing proposal schema");
   const ref = revision?.ref;
-  const url = ref && at.operations?.[ref.proposal]?.request?.url;
+  const prior = ref && at.operations?.[ref.proposal];
+  const url = prior?.request?.url;
   if (ref && !url) throw Error("Missing original request");
   let calls = 0,
     closed = false;
@@ -52,11 +55,36 @@ export function proposalDraft(
   };
   return {
     tool,
+    // A timeout after tool use can still return fallback prose. That is not
+    // a completed plan, unlike a successful tool-only turn without prose.
+    discard() {
+      closed = true;
+      calls = 0;
+      draft = undefined;
+    },
     close: () => {
       closed = true;
     },
-    submit: async (conflict: boolean) => {
-      if (!calls) return false;
+    localPayload() {
+      if (!request.localDraft || !closed || calls > 1)
+        throw Error("Invalid local draft");
+      if (!calls) return;
+      check();
+      if (!draft || Array.isArray(draft) || typeof draft !== "object")
+        throw Error("Invalid local arguments");
+      const payload = JSON.stringify(draft);
+      if (payload.length > 16000) throw Error("Local draft too large");
+      return payload;
+    },
+    async submit(conflict: boolean) {
+      if (request.localDraft)
+        throw Error("Local drafts cannot contact a Company");
+      if (request.authorizedPayload !== undefined) {
+        if (calls || !closed) throw Error("Unexpected draft changes");
+        draft = JSON.parse(request.authorizedPayload);
+        calls = 1;
+      }
+      if (!calls) return "abstained" as const;
       if (!closed || calls !== 1 || !draft || conflict)
         throw Error("Expected one isolated proposal draft");
       check();
@@ -64,6 +92,9 @@ export function proposalDraft(
       scope.stage = "pap";
       scope.proposals = new Set(Object.values(at.operations ?? {}));
       let sent = false;
+      const held = { id: turn.id!, run };
+      const sameAccount = ref && pinSelectionAccount(selection, held);
+      const question = run.asking;
       const available = await connect(
         at,
         scope.trace,
@@ -73,7 +104,42 @@ export function proposalDraft(
         {
           operation: request.operation,
           contract: request.contract,
-          ...(ref && url ? { replacement: { ...ref, url, check } } : {}),
+          ...(request.authorizedPayload !== undefined
+            ? {
+                authorizedPayload:
+                  request.authorizedPost?.body ?? request.authorizedPayload,
+                ...(request.authorizedPost
+                  ? { authorizedUrl: request.authorizedPost.url }
+                  : {}),
+              }
+            : {}),
+          ...(ref && url && prior && sameAccount
+            ? {
+                replacement: {
+                  ...ref,
+                  url,
+                  reconcile() {
+                    if (
+                      !sent ||
+                      !sameAccount() ||
+                      !currentDraft(request, held) ||
+                      !run.connections.includes(at) ||
+                      at.operations?.[ref.proposal] !== prior ||
+                      prior.revision !== ref.revision ||
+                      prior.request?.url !== url
+                    )
+                      throw Error("Replacement account or proposal changed");
+                    if (
+                      !request.current() ||
+                      !currentSelection(selection, held)
+                    )
+                      return prior;
+                    check();
+                    return undefined;
+                  },
+                },
+              }
+            : {}),
           beforeSend() {
             check();
             if (sent) throw Error("Already sent");
@@ -89,13 +155,21 @@ export function proposalDraft(
       try {
         await live.execute(draft);
       } finally {
-        noteOperationAccounts(
-          at,
-          scope.proposals,
-          accountsIn(run, at, scope.context),
-        );
+        if (
+          ref &&
+          sent &&
+          question === run.asking &&
+          !at.operations?.[ref.proposal] &&
+          revisionUnavailable(at, ref.proposal, ref.revision)
+        )
+          delete run.asking;
+        noteOperationAccounts(at, scope.proposals, [
+          ...accountsIn(run, at, scope.context),
+          ...(request.sources?.keys() ?? []),
+        ]);
       }
       const [op] = freshProposals(run, scope.before!);
+      if (!op && !ref && hasNeed(at)) return "permission" as const;
       if (!op) throw Error("No new proposal returned");
       rememberRevision(
         selection,
@@ -107,7 +181,7 @@ export function proposalDraft(
         },
         schema,
       );
-      return true;
+      return "prepared" as const;
     },
   };
 }

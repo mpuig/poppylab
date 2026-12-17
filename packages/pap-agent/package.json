@@ -15,11 +15,10 @@
     "./api-contract": "./src/api-contract/index.ts",
     "./api-events": "./src/api-events.ts",
     "./api-http": "./src/api-http.ts",
-    "./approval-question": "./src/approval-question.ts",
+    "./ui": "./src/ui.ts",
     "./auto-approval": "./src/auto-approval.ts",
     "./chat": "./src/chat.ts",
     "./company-catalog": "./src/company-catalog.ts",
-    "./company-policy": "./src/company-policy.ts",
     "./connections": "./src/connections.ts",
     "./conversation-events": "./src/conversation-events.ts",
     "./conversation-metrics": "./src/conversation-metrics.ts",
@@ -35,7 +34,6 @@
     "./inspector-log": "./src/inspector-log.ts",
     "./language": "./src/language.ts",
     "./lines": "./src/lines.ts",
-    "./link-display": "./src/link-display.ts",
     "./openapi": "./src/openapi.ts",
     "./openapi.json": "./openapi.json",
     "./operation-presentation": "./src/operation-presentation.ts",
@@ -48,7 +46,6 @@
     "./runtime": "./src/runtime.ts",
     "./sealed": "./src/sealed.ts",
     "./session-memory": "./src/session-memory.ts",
-    "./shown-tasks": "./src/shown-tasks.ts",
     "./sign-in-callback": "./src/sign-in-callback.ts",
     "./sign-in-cookie": "./src/sign-in-cookie.ts",
     "./spec-sections": "./src/spec-sections.ts",
@@ -73,6 +70,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@poppy-lab/pap-company": "workspace:*",
     "@types/node": "^24.19.4",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"

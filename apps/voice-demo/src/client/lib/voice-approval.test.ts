@@ -15,6 +15,7 @@ import {
 } from "./voice-approval.ts";
 
 import { applyAgentEvent } from "./poppy-client.ts";
+import { isProposal } from "./conversation-response.ts";
 
 const proposal: Proposal = {
   id: "op_hash",
@@ -33,6 +34,31 @@ const proposal: Proposal = {
   state: "proposed",
   expiresAt: "2030-01-01",
 };
+it("requires the card when the same Juniper revision becomes tap-only", async () => {
+  const restricted = { ...proposal, tapOnly: true as const };
+  expect(isProposal(restricted)).toBe(true);
+  expect(isProposal({ ...proposal, tapOnly: false })).toBe(false);
+  const before = conversation(proposal);
+  const after = conversation(restricted);
+  expect(proposalKey(after)).not.toBe(proposalKey(before));
+  expect(isVoiceApprovalEligible(restricted)).toBe(false);
+  const verify = vi.fn();
+  vi.stubGlobal("fetch", verify);
+  for (const decision of ["approve", "decline"] as const)
+    expect(
+      await voiceDecisionProblem({
+        ...settings,
+        decision,
+        proposal: restricted,
+        useJev: true,
+      }),
+    ).toBe("tap");
+  expect(verify).not.toHaveBeenCalled();
+  expect(
+    canDecideProposal(after, after.id, proposalRef(restricted), "approve"),
+  ).toBe(true);
+});
+
 const settings = {
   proposal,
   decision: "approve" as const,

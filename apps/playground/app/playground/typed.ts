@@ -5,7 +5,7 @@
  * types: the server's reading does, so a typed yes to a sign-in comes
  * back with the sign-in's page and its button (`signIn`). Plain data.
  */
-import type { ProposalRef } from "@poppy-lab/pap-agent/approval-question";
+import type { ProposalRef } from "@poppy-lab/pap-agent/ui";
 import type { Choice, Message } from "./companies";
 import type { CompanyState } from "./company-state";
 

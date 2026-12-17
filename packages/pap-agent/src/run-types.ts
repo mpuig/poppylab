@@ -6,6 +6,7 @@ import type { Removing } from "./company-commands";
 import type { ConversationState } from "./conversations";
 import type { KeptLine } from "./inspector-log";
 import type { Language } from "./language";
+import type { NativeReadEvidence } from "./native-evidence";
 import type { OfferedTool } from "./routing";
 import type { TaskMemory } from "./task-memory";
 import type { RoutingTask } from "./task-routing-context";
@@ -216,6 +217,8 @@ export type Connection = {
   tokenType?: "DPoP" | "Bearer";
   tokenExpires?: number;
   accountToken?: string;
+  /** Private exchange continuity digest, not authority. Absent on legacy grants. */
+  defaultGrantStamp?: string;
   /**
    * Iris's own opaque name for the Company account this sign-in is for: a
    * new one for each sign-in, kept across a sign-in the Company's answers
@@ -323,6 +326,8 @@ export type Turn = {
   taskId?: string;
   /** Routing-only snapshot written on a successful local resume reply. */
   resumedTask?: RoutingTask;
+  /** Internal Native read observations, never written to the transcript or model. */
+  nativeReadEvidence?: NativeReadEvidence;
   accounts?: string[];
   /**
    * How an approval ended, in the Company's words (`recordOutcome`): the
@@ -419,6 +424,11 @@ export type Run = {
    * tokens, with the earlier ones in `summary` (`session-memory.ts`).
    */
   history: Turn[];
+  /** Rotated on explicit forgetting; invalidates local pre-forget capabilities. */
+  memoryGeneration?: string;
+  /** Local Direct target only. Keep the generation even after deselection. */
+  selectionGeneration?: string;
+  selectedService?: { origin: string; fingerprint: string };
   taskMemory?: TaskMemory;
   /** What the model remembers of the turns before `history`. */
   summary?: SessionSummary;
@@ -473,6 +483,8 @@ export type Run = {
    * kept apart so it is never told to a reading as the User's.
    */
   hinted?: Language;
+  /** Canonical BCP 47 preference for presentation only, never a model hint. */
+  locale?: string;
   /** When the conversation started, and its first request, for the list. */
   created?: number;
   title?: string;

@@ -18,6 +18,11 @@ import {
 } from "./runs";
 import { readRunTransfer } from "./run-transfer-record";
 
+import { connected } from "./company-fixture";
+import { rememberEvidence, retainedEvidence } from "./native-evidence";
+import { selectionFingerprint } from "./native-workspace";
+import { recordTurn } from "./transcript";
+
 const from = "browser-visitor";
 const to = "agent-account";
 const url = "https://bank.example";
@@ -104,6 +109,45 @@ it("retires the source before publishing the token and pending sign-in", async (
     run: {
       connections: [{ visitor: from, accountToken: "stored refresh token" }],
     },
+  });
+});
+
+it("invalidates the Native selection and read evidence without losing dialogue or Company identity", async () => {
+  const held = await createRun(from, url);
+  const { run, id } = held;
+  const c = Object.assign(run.connections[0]!, {
+    company: connected(url, "Bank").company,
+    companyAccount: "company-account",
+    consentVersion: 1,
+    accountToken: "refresh-token",
+    scopes: "balance profile",
+  });
+  run.selectionGeneration = "source-selection";
+  const fingerprint = selectionFingerprint(held, url)!;
+  expect(fingerprint).toBeTruthy();
+  run.selectedService = { origin: url, fingerprint };
+  recordTurn(run, c, "Show my balance", "The balance is 319.");
+  rememberEvidence(run, c, [{ tool: "balance", output: { balance: 319 } }]);
+  expect(retainedEvidence(run, run.history)).toHaveLength(1);
+  const transcript = structuredClone(run.transcript);
+  expect(await releaseRun(from, held)).toBe(true);
+
+  expect(await moveConversations(from, to)).toEqual({ moved: 1, skipped: 0 });
+  const dest = (await loadRun(to, id))!;
+  expect(dest.run.selectedService).toBeUndefined();
+  expect(dest.run.selectionGeneration).not.toBe("source-selection");
+  expect(selectionFingerprint(dest, url)).not.toBe(fingerprint);
+  expect(retainedEvidence(dest.run, dest.run.history)).toEqual([]);
+  expect(dest.run.history.at(-1)).toMatchObject({
+    content: "The balance is 319.",
+  });
+  expect(dest.run.history.at(-1)).not.toHaveProperty("nativeReadEvidence");
+  expect(dest.run.transcript).toEqual(transcript);
+  expect(dest.run.visitor).toBe(run.visitor);
+  expect(dest.run.epoch).toBe(run.epoch);
+  expect(dest.run.connections[0]).toMatchObject({
+    visitor: from,
+    companyAccount: "company-account",
   });
 });
 

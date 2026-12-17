@@ -53,15 +53,18 @@ Keep the draft outside the snapshot. Disable sends until `channel.conversation.p
 
 ## What to use next
 
-| Need                                             | Export                                   | Adapter responsibility                                                                         |
-| ------------------------------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Serialize sends                                  | `channel.conversation.enqueue`           | Check the latest state at dispatch. Publish changes that block the next send before returning. |
-| Keep the old screen until a replacement succeeds | `channel.beginReplacement`               | Validate the response, then commit or cancel the attempt.                                      |
-| Merge a decision response with ordered events    | `ProposalReconciler`                     | Keep raw events separate from the display list. Check the exact revision again before acting.  |
-| Resume a read once                               | `consentProgress`, `ConsentContinuation` | Verify the actual grant and current automatic offer. Forward its complete answer.              |
-| Refresh a shared inbox                           | `PendingReader`                          | Reset on identity changes. Treat results as display data.                                      |
-| Finish a streamed turn                           | `readTerminalEvent`                      | Parse the wire format and cancel the reader after the terminal frame.                          |
-| Combine cancellation sources                     | `composeAbortSignals`, `abortable`       | Dispose listeners and stop underlying I/O where possible.                                      |
+| Need                                             | Export                                                          | Adapter responsibility                                                                                                    |
+| ------------------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Serialize sends                                  | `channel.conversation.enqueue`                                  | Check the latest state at dispatch. Publish changes that block the next send before returning.                            |
+| Keep the old screen until a replacement succeeds | `channel.beginReplacement`                                      | Validate the response, then commit or cancel the attempt.                                                                 |
+| Merge a decision response with ordered events    | `ProposalReconciler`                                            | Keep raw events separate from the display list. Check the exact revision again before acting.                             |
+| Resume a read once                               | `consentProgress`, `ConsentContinuation`                        | Verify the actual grant and current automatic offer. Forward its complete answer.                                         |
+| Refresh a shared inbox                           | `PendingReader`                                                 | Reset on identity changes. Treat results as display data.                                                                 |
+| Finish a streamed turn                           | `readTerminalEvent`                                             | Parse the wire format and cancel the reader after the terminal frame.                                                     |
+| Validate ordered answer deltas                   | `isAnswerDelta`, `deltaSequence`                                | Validate each finite-turn delta (`index` from 0, consistent `own`) before publishing progress. Progress is not a receipt. |
+| Classify failed or refused decisions             | `decisionRecovery`, `decisionRecoveryState`, `retryNeedsReview` | Reload state before reopening manual review after a save failure or `409 approval_not_accepted`.                          |
+| Hold unconfirmed decision evidence and cooldowns | `DecisionHold`, `activeCooldown`, `holdEvidence`                | Scope holds to the session and exact revision; weaker late errors never erase success evidence or shorten a hold.         |
+| Combine cancellation sources                     | `composeAbortSignals`, `abortable`                              | Dispose listeners and stop underlying I/O where possible.                                                                 |
 
 An aborted request may already have reached the server. Reload state rather than replaying a mutation. See the [full coordination guide](../../docs/channel-sdk.md) and [public exports](src/index.ts).
 

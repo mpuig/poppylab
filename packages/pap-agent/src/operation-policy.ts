@@ -128,11 +128,22 @@ export const canSettleOperation = needsReconciliation;
 export const hasRetryEvidence = (op: Operation) =>
   needsReconciliation(op) && !!op.approval && !!op.request;
 
-/** Retry can preserve an old approval, but never send its request as another account. */
-export const retryAccountAllowed = (connection: Connection, op: Operation) =>
-  op.account !== undefined
+/** Matching the destination cannot restore permission to resend data from
+ * another account. Keep the uncertain record for local settlement. */
+export function retryAccountAllowed(connection: Connection, op: Operation) {
+  if (
+    op.accountContextLost &&
+    connection.operationAccounts &&
+    Object.hasOwn(connection.operationAccounts, op.operation_id) &&
+    connection.operationAccounts[op.operation_id]?.some(
+      (origin) => origin !== originOf(connection),
+    )
+  )
+    return false;
+  return op.account !== undefined
     ? op.account === connection.companyAccount
     : !op.accountContextLost;
+}
 
 /** View and receipt permission is distinct from both model disclosure and reconciliation. */
 export function operationDisclosure(

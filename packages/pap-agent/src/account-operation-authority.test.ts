@@ -2,7 +2,7 @@ import { ProtocolError } from "@poppy-lab/pap-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountAction } from "./account";
 import { MAX_ACCOUNT_OPERATION_AUTHORITY } from "./account-operation-authority";
-import { discovered } from "./company-fixture";
+import { checkoutTerms, discovered } from "./company-fixture";
 import { recordOperation, storedOperation } from "./operation-store";
 import type { Operation } from "./run-types";
 import {
@@ -52,7 +52,7 @@ const offer = (revision: string, id = operationId) => ({
   operation_id: id,
   revision,
   expires_at: "2099-01-01T00:00:00Z",
-  terms: { total_cents: revision === "r1" ? 1000 : 1500, currency: "USD" },
+  terms: checkoutTerms(revision === "r1" ? 1000 : 1500),
 });
 const rule = { maxCents: 2000, currency: "USD" };
 function gate() {
@@ -74,6 +74,7 @@ async function start(
   companyAccount = account,
   refused = false,
   tapOnly = false,
+  terms: Record<string, unknown> = offer(revision, id).terms,
 ) {
   const held = await createRun(visitor, company);
   const connection = held.run.connections[0]!;
@@ -85,7 +86,7 @@ async function start(
   });
   const op = recordOperation(
     connection,
-    offer(revision, id),
+    { ...offer(revision, id), terms },
     {
       url: `${company}/api/order`,
       body: { words: "Private request" },
@@ -190,6 +191,62 @@ it("blocks automation across a second conversation and retains manual approval f
   expect(sendApproval).not.toHaveBeenCalled();
   sendApproval.mockResolvedValueOnce(receipt);
   expect((await first.approve()).status).toBe(200);
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an unknown effect manual even when a client requests standing approval directly", async () => {
+  const terms = { currency: "USD", total_cents: 1, effect: "opaque" };
+  const pending = await start("r1", operationId, account, false, false, terms);
+  await pending.setRule();
+  sendApproval.mockResolvedValue(receipt);
+  expect(await pending.approve(true)).toMatchObject({
+    status: 409,
+    body: { code: "not_covered" },
+  });
+  expect(sendApproval).not.toHaveBeenCalled();
+  expect(await recentAgentApprovals(visitor, company)).toEqual([]);
+  expect(await pending.approve()).toMatchObject({
+    status: 200,
+    body: { operation: { terms, state: "succeeded" } },
+  });
+  expect(sendApproval).toHaveBeenCalledOnce();
+});
+
+it("rejects typed decisions on unfamiliar terms but approves the exact card manually", async () => {
+  const terms = { total_cents: 1000, currency: "USD" };
+  const first = await start("r1", operationId, account, false, false, terms);
+  for (const action of ["approve", "decline"]) {
+    expect(
+      await accountAction(
+        {
+          conversation: first.id,
+          shown: company,
+          read: async () => ({
+            action,
+            id: operationId,
+            revision: "r1",
+            input: "typed",
+          }),
+        },
+        caller,
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { code: "manual_review_required" },
+    });
+  }
+  expect(sendApproval).not.toHaveBeenCalled();
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect(await first.approve()).toMatchObject({
+    status: 200,
+    body: {
+      operation: {
+        revision: "r1",
+        state: "succeeded",
+        terms,
+      },
+    },
+  });
   expect(sendApproval).toHaveBeenCalledTimes(1);
 });
 
@@ -894,6 +951,163 @@ it("revokes a replacement preparation already racing with a retry, even on lost 
 });
 
 const destination = "signed_in_destination";
+
+it.each([false, true])(
+  "quarantines late replacements after lease expiry (reacquired: %s)",
+  async (reacquire) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const first = await start();
+    const second = await start("r2", "replacement");
+    await first.setRule();
+    let moved;
+    sendApproval
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 125000);
+        if (reacquire) {
+          const held = await acquireRun(visitor, first.id);
+          if (!held || held === "busy") throw Error("No lease");
+          await releaseRun(visitor, held);
+        }
+        moved = await moveConversations(visitor, destination);
+        throw replacementError("replacement");
+      })
+      .mockResolvedValueOnce({ ...receipt, operation_id: "replacement" });
+    await first.approve(true);
+    expect(moved).toEqual({ moved: 2, skipped: 0 });
+    await setStandingInstruction(destination, second.connection, rule);
+    expect(
+      (await second.approve(true, "approve", undefined, destination)).body.code,
+    ).toBe("not_covered");
+    expect(sendApproval).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["receipt", "replacement"])(
+  "does not strand a transferred manual retry: %s",
+  async (mode) => {
+    const first = await start();
+    const second = await start("r2", "unrelated");
+    let moved;
+    sendApproval
+      .mockRejectedValueOnce(Error("Lost"))
+      .mockImplementationOnce(async () => {
+        moved = await moveConversations(visitor, destination);
+        if (mode === "replacement") throw replacementError("replacement");
+        return receipt;
+      })
+      .mockResolvedValueOnce({ ...receipt, operation_id: "unrelated" });
+    await first.approve();
+    await first.approve(false, "retry");
+    expect(moved).toEqual({ moved: 0, skipped: 2 });
+    await moveConversations(visitor, destination);
+    if (mode === "replacement")
+      expect(
+        (await first.approve(false, "settle", "not_done", destination)).status,
+      ).toBe(200);
+    expect(
+      (await second.approve(false, "approve", undefined, destination)).status,
+    ).toBe(200);
+  },
+);
+
+it("does not import a preparation fenced before its checkpoint", async () => {
+  const s = memoryBackend();
+  configureBackend(s);
+  const first = await start();
+  const second = await start("r2");
+  const put = s.put;
+  s.put = async (...args) => {
+    const result = await put(...args);
+    if (
+      result &&
+      args[0] === visitor &&
+      args[1] === authorityKey &&
+      JSON.stringify(args[2]).includes("prepareUntil")
+    ) {
+      s.put = put;
+      await moveConversations(visitor, destination);
+    }
+    return result;
+  };
+  expect((await first.approve()).status).toBe(409);
+  await moveConversations(visitor, destination);
+  expect(sendApproval).not.toHaveBeenCalled();
+  sendApproval.mockResolvedValueOnce(receipt);
+  expect(
+    (await second.approve(false, "approve", undefined, destination)).status,
+  ).toBe(200);
+});
+
+it("does not automate a replacement learned by a busy sibling during handoff", async () => {
+  const first = await start();
+  const second = await start("r2", "replacement");
+  await first.setRule();
+  let moved: number | undefined;
+  sendApproval.mockImplementationOnce(async () => {
+    moved = (await moveConversations(visitor, destination)).moved;
+    throw replacementError("replacement");
+  });
+  await first.approve(true);
+  expect(moved).toBe(0);
+  await moveConversations(visitor, destination);
+  expect(await listConversations(destination)).toHaveLength(2);
+  await setStandingInstruction(destination, second.connection, rule);
+  expect(
+    (await second.approve(true, "approve", undefined, destination)).body.code,
+  ).toBe("not_covered");
+  expect(sendApproval).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["done", true],
+  ["not_done", true],
+  ["done", false],
+  ["not_done", false],
+] as const)(
+  "reconciles the exact settled claim across an unrelated merge: %s, atomic %s",
+  async (outcome, atomic) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = { ...memoryBackend() };
+    if (!atomic) delete s.atomicAuthority;
+    configureBackend(s);
+    const first = await start();
+    const second = await start("r2");
+    sendApproval
+      .mockRejectedValueOnce(Error("Lost"))
+      .mockResolvedValueOnce(receipt);
+    await first.approve();
+    const stale = await acquireRun(visitor, first.id);
+    if (!stale || stale === "busy") throw Error("Expected lease");
+    vi.setSystemTime(Date.now() + 125000);
+    recordOperation(stale.run.connections[0]!, offer("r1", "other"), {
+      url: company + "/api/order",
+      body: {},
+    });
+    const put = s.put;
+    let raced = false;
+    s.put = async (...args) => {
+      if (
+        args[1] === `run:${first.id}` &&
+        (!atomic || args[5]?.authority) &&
+        !(args[2] as { busy: boolean }).busy
+      ) {
+        s.put = put;
+        raced = true;
+        await releaseRun(visitor, stale);
+      }
+      return put(...args);
+    };
+    expect((await first.approve(false, "settle", outcome)).status).toBe(200);
+    expect(raced).toBe(true);
+    expect(
+      (await inspectOperationRecovery(s, visitor, company)).counts.pending,
+    ).toBe(0);
+    expect((await second.approve()).status).toBe(
+      outcome === "done" ? 409 : 200,
+    );
+    expect(sendApproval).toHaveBeenCalledTimes(outcome === "done" ? 1 : 2);
+  },
+);
 
 it.each(["both", "partial", "interrupted"])(
   "stages linked authority before publishing a moved run: %s",

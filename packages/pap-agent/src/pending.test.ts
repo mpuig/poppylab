@@ -20,7 +20,15 @@ const op = (
   state: "proposed",
   expires_at: new Date(now + 600000).toISOString(),
   summary: "Reply YES to approve.",
-  terms: { order_id: "ord_1", new_total_cents: 8800, currency: "USD" },
+  terms: {
+    order_id: "ord_1",
+    order_version: 1,
+    from_slot: "fri-1830",
+    to_slot: "sat-1830",
+    before_total_cents: 7300,
+    new_total_cents: 8800,
+    currency: "USD",
+  },
   ...more,
 });
 
@@ -100,6 +108,7 @@ describe("what waits for the User", () => {
   it("says what a change with no amount changes, in the terms' words", () => {
     const plan = op("op_plan", {
       terms: {
+        usage_point_id: "up_fpl_1001",
         from_plan: "time_of_use",
         to_plan: "flat",
         from_plan_name: "Time of use",
@@ -289,6 +298,8 @@ describe("what waits for the User", () => {
         op("op_t", {
           state: "uncertain",
           terms: {
+            source_account_id: "acc_checking",
+            destination_account_id: "acc_savings",
             source_name: "Checking",
             destination_name: "Savings",
             amount_cents: 50000,

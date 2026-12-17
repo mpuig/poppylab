@@ -60,9 +60,9 @@ The gateway (`packages/pap-company/src/gateway.ts`) is a short composition of mo
 - `src/juniper.ts` is its `CompanyDefinition`. The business modules (shopping, customer services, profiles, shopping edits, website/portal, Operations v3) register their routes on Hono directly, like the other Companies. `src/request.ts` reads a request's JSON or form body by its content type.
 - `src/node.ts` (vault `juniper`, `protocolRequest`) and `src/worker.ts` (Durable Object `JuniperCompany`) are the entry points. `wrangler.toml` targets `grocery-demo.poppylab.dev`.
 - The gateway gained what Juniper needed: optional RFC 9449 DPoP nonces (`deploy.dpopNonces`; the token endpoint challenges before the client assertion or grant is consumed, the API answers 401 `use_dpop_nonce`), grant listing/revocation for the website, and a 16 KiB body limit.
-- The browser portal (`/site/*`, `/account`) only runs on the local origin. On Workers it answers 403 `local_demo_only`: all visitors would share the same fictional personas, so it waits for per-visitor isolation.
-- **Tests:** `src/test-app.ts` gives tests a Fastify-like `inject`/`listen` over the Hono apps. The account tests were rewritten as HTTP tests against the gateway (consent subsets, Origin and cookie binding, PKCE, one-time codes, password, refresh without widening, revocation). The socket-loss test drops the response after the commit at the network layer. Total: 357 tests.
-- **Verified live on Node with GPT-6 Luna:** read-only consent as Elena, read of orders and recurring delivery, **Request change permission**, then Thursday→Saturday proposed, approved and completed, and back to Thursday. Also on workerd (Wrangler dev): discovery, OpenAPI and health return 200, the API without a Session returns 400, and the portal returns 403.
+- The browser portal (`/site/*`, `/account`) runs on both Node and Workers (`juniperCompany({ portal: true, workers: true })` in `apps/juniper/src/worker.ts`), with per-visitor isolation keeping each visitor's copy of the fictional personas separate.
+- **Tests:** `src/test-app.ts` gives tests a Fastify-like `inject`/`listen` over the Hono apps. The account tests were rewritten as HTTP tests against the gateway (consent subsets, Origin and cookie binding, PKCE, one-time codes, password, refresh without widening, revocation). The socket-loss test drops the response after the commit at the network layer.
+- **Verified live on Node with GPT-6 Luna:** read-only consent as Elena, read of orders and recurring delivery, **Request change permission**, then Thursday→Saturday proposed, approved and completed, and back to Thursday. Also verified on workerd (Wrangler dev): discovery, OpenAPI and health return 200, and the API without a Session returns 400.
 
 ## Harborline Bank
 
@@ -87,6 +87,14 @@ Harborline has deployment configuration but is not claimed as deployed by this d
 
 Northwind has deployment configuration but is not claimed as deployed by this document.
 
+## Fernwick Power & Light
+
+**Fernwick Power & Light** is the fifth portable Company (`apps/fernwick`) using the shared `CompanyDefinition` and gateway.
+
+- `pnpm dev:fernwick` runs it at `http://fernwick.localhost:4500`; the matching fictional customer portal is `/account`.
+- `pnpm --filter @poppy-lab/fernwick dev:worker` runs it under Wrangler. `wrangler.toml` targets `energy-demo.poppylab.dev`, binds the SQLite-backed `FernwickCompany` Durable Object, and enables visitor isolation.
+- Serves both its own OpenAPI/MCP API (bills, meters, rate-plan switches under Operations v3) and the experimental `poppylab.dev/espi` v1 Atom XML API with meter-scoped consent and revocation (`DELETE`). Run `pnpm scenarios energy`.
+
 ## Per-visitor isolation
 
 With `isolation: "visitor"` (the isolated Company Workers), the gateway gives every agent user its own copy of the Company's business data:
@@ -105,7 +113,7 @@ With `isolation: "visitor"` (the isolated Company Workers), the gateway gives ev
 
 Verified by tests (Lantern: separate copies, stolen token, eviction and split persistence; Juniper: support-case text from one visitor is invisible to another) and on workerd: a second visitor saw the untouched order ($37.00) while the first visitor's change ($42.00) survived a restart.
 
-Deployed: `https://noodles.poppylab.dev` (`334aa256`) and `https://juniper.poppylab.dev` (`7a5a276d`). Both serve discovery, metadata, excluded tasks and OpenAPI. The API without a Session header and plain-HTTP clients at authorize return 400; Juniper's portal returns 403.
+Historical initial deployment record (before the `*-demo.poppylab.dev` rename and portal enablement): `https://noodles.poppylab.dev` (`334aa256`) and `https://juniper.poppylab.dev` (`7a5a276d`). Current hostnames are listed under [Hostnames](#hostnames) and verified hourly by [Checking production](#checking-production).
 
 **Still open for the public Companies:** the caps (2,000 Sessions, 2,000 tokens, 1,000 grants and the others in [Scaling boundary](#scaling-boundary)) are for all clients together, and each client may hold a fifth of each, or the larger share a deployment gives it in `clientShares`. A client can publish many client metadata documents, so many `client_id`s together can still fill a cap; an edge rate-limit rule should go in front before Poppy is public.
 
@@ -222,6 +230,15 @@ After `409 conversation_save_conflict`, reload and check the outcome before deci
 
 A demo reset advances the visitor's identity epoch before scanning stored conversations. Creation and lock acquisition recheck that epoch after writing, so a concurrent start cannot return an old identity. A claimed conversation tracks the destination's reset epoch separately from the identity used at the Company. API v1 turns never fall back to a new conversation if the named one disappears: expect `404` for a missing record or `410` for a retained archive.
 
+## Voice Demo on Workers (`https://voice.poppylab.dev`)
+
+`apps/voice-demo` runs on Node (`src/server/node.ts`, port 4600 via `pnpm dev:voice`) and on Cloudflare Workers (`src/server/worker.ts`, `wrangler.toml` with `nodejs_compat`, `global_fetch_strictly_public`, custom domain `voice.poppylab.dev` and static client assets from `dist/client`).
+
+- **External `/api/v1` proxy:** `POPPY_BASE_URL` sets the default Poppy Lab target (`https://poppylab.dev` on Workers; `http://localhost:3000` locally). The proxy strips `Origin` and browser cookies so Poppy treats Voice strictly as an external bearer-authenticated client app. Only the configured default target may receive server-side keys.
+- **Directory search:** `POPPY_DIRECTORY_URL` (`https://search.poppylab.dev` on Workers) enables service discovery; see [directory search](directory-search.md).
+- **BYOK by default & proxy-gated server keys:** Browsers supply their own provider keys in Settings. Server-side `OPENAI_API_KEY` and `TYPESAFE_API_KEY` secrets remain disabled unless `VOICE_ACCESS_SECRET` (at least 32 random ASCII characters) matches `X-Voice-Access` on the request (`apps/voice-demo/src/server/api-policy.ts`). Only a trusted authenticating reverse proxy should inject `X-Voice-Access` after stripping any client-supplied value, while restricting direct origin access and keeping the secret out of browsers, URLs and logs. Never use a Poppy bearer token as proof of Voice access.
+- **API and network bounds:** `protectApi()` enforces matching `Origin` and browser fetch metadata (`Sec-Fetch-Site`) on API writes, caps request bodies at 256 KiB, and applies per-instance load shedding (180 writes/min and 10 Realtime sessions/min). Enforce per-user quotas and spending caps at the proxy/provider. Public web reads use the PAP public transport (500,000 bytes, 8 seconds), backed by `global_fetch_strictly_public` on Workers.
+
 ## Hostnames
 
 The demo Companies are named by what they are: `grocery-demo.poppylab.dev` (Juniper Market), `food-demo.poppylab.dev` (Lantern Noodle Bar), `bank-demo.poppylab.dev` (Harborline Bank), `airline-demo.poppylab.dev` (Northwind Air) and `energy-demo.poppylab.dev` (Fernwick Power & Light, which has had no other name). They were `juniper`, `noodles`, `harborline` and `northwind` before; the dated deployment records below keep the names of their day. A Company's origin is its identifier, so the rename is a new identity: signed-in sessions and consents made at the old hosts do not carry over, and the old hosts are not redirected. Local development hosts (`juniper.localhost` and the others) are unchanged.
@@ -230,8 +247,8 @@ The demo Companies are named by what they are: `grocery-demo.poppylab.dev` (Juni
 
 1. `wrangler login` on the operator machine, or a scoped API token.
 2. Routes are set in each `wrangler.toml` (`custom_domain = true`); Wrangler creates the DNS record in the zone.
-3. Deploy the Companies with `pnpm --filter @poppy-lab/lantern run deploy`, `pnpm --filter @poppy-lab/juniper run deploy`, `pnpm --filter @poppy-lab/harborline run deploy`, `pnpm --filter @poppy-lab/northwind run deploy` and `pnpm --filter @poppy-lab/fernwick run deploy`; deploy Poppy with `pnpm --filter @poppy-lab/playground build:worker` then `deploy:worker`.
-4. Optional secrets: `wrangler secret put JUNIPER_PASSWORD_HASH`, `LANTERN_PASSWORD_HASH`, `HARBORLINE_PASSWORD_HASH`, `NORTHWIND_PASSWORD_HASH` or `FERNWICK_PASSWORD_HASH` in the corresponding workspace.
+3. Deploy the Companies with `pnpm --filter @poppy-lab/lantern run deploy`, `pnpm --filter @poppy-lab/juniper run deploy`, `pnpm --filter @poppy-lab/harborline run deploy`, `pnpm --filter @poppy-lab/northwind run deploy` and `pnpm --filter @poppy-lab/fernwick run deploy`; deploy Poppy with `pnpm --filter @poppy-lab/playground build:worker` then `deploy:worker`; deploy Voice (optional) with `pnpm --filter @poppy-lab/voice-demo build` then `wrangler deploy` in `apps/voice-demo`.
+4. Optional secrets: `wrangler secret put JUNIPER_PASSWORD_HASH`, `LANTERN_PASSWORD_HASH`, `HARBORLINE_PASSWORD_HASH`, `NORTHWIND_PASSWORD_HASH` or `FERNWICK_PASSWORD_HASH` in the corresponding workspace. For optional directory search in Playground, set `POPPY_DIRECTORY_URL` (see [directory search](directory-search.md)). For server-funded keys in Voice, configure `VOICE_ACCESS_SECRET` alongside a trusted authenticating reverse proxy (see [Voice Demo on Workers](#voice-demo-on-workers-httpsvoicepoppylabdev)).
 5. The free model. Poppy's `wrangler.toml` binds Workers AI (`[ai] binding = "AI"`), in the same account, with no key. It needs a Turnstile widget in the Cloudflare dashboard (Managed mode, hostname `poppylab.dev`), whose site key is the var `TURNSTILE_SITE_KEY` in `wrangler.toml` and whose secret is set with `wrangler secret put TURNSTILE_SECRET_KEY` in `apps/playground`. Until both are there the free model is off, and the page says so. `FREE_MODEL_DAILY_NEURONS` (default `"7000"`) is the day's cap for every visitor; it never passes Workers AI's free 10,000 Neurons a day unless `FREE_MODEL_PAID_USD_PER_DAY` (default `"0"`) is a paid budget, which needs Workers Paid ($0.011 per 1,000 Neurons).
 
 Each Company is a public Poppy 1.0 test Company that any agent with an HTTPS `client_id` can use, and `poppylab.dev` hosts the playground and `/api/v1`.

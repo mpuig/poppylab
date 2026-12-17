@@ -643,7 +643,22 @@ describe("the Company a message is for, among the lab's", () => {
     );
   });
 
-  it("takes no none for a message that names a connected Company, that the reading says is a request, or that goes on from the last turn", async () => {
+  it("can answer a request locally only on explicit none, not router uncertainty", async () => {
+    const route = (ask: typeof none) =>
+      turnConnection(
+        companies([harborline, lantern], harborline),
+        "What would twice that amount be?",
+        undefined,
+        { catalog: lab, ask, ...reading({ kind: "request" }) },
+      );
+    expect(await route(none)).toEqual({ none: true });
+    expect(await route(unsure)).toMatchObject({
+      why: "none",
+      ask: expect.any(Array),
+    });
+  });
+
+  it("preserves named targets, request mentions and task continuity despite none", async () => {
     const run = () => companies([harborline, lantern], harborline);
     expect(
       name(

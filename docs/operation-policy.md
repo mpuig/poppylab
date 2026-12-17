@@ -15,6 +15,16 @@ The [executable transition tables](consent-and-operation-state.md) distinguish l
 
 A normal removal stops with `409 approval_unsettled` if the connection already has an uncertain approval. A race is different. A writer can lose its lease, another request can remove the Company, and only then can the first writer report the uncertainty. The [merge](../packages/pap-agent/src/run-operation-merge.ts) keeps evidence under the former connection. It does not reconnect the Company.
 
+A `tapOnly` card cannot be approved via chat, including a client-constructed `answer.approve` object. Chat re-presents the review instead. An explicit structured decline of the exact revision remains local and sends no approval. The separate account or API decision still requires the exact Company, operation ID and revision. A request to that endpoint is not cryptographic proof of a physical tap.
+
+The v1 proposal view carries `tapOnly: true` from the stored operation, not from Company terms. Voice checks it before the Juniper demo exception and invalidates a pending utterance if the restriction changes during verification. A manual card remains usable. This is a restriction observed by updated clients; older clients and an already submitted decision cannot be retroactively constrained by a new snapshot.
+
+## What a standing instruction covers
+
+A spending limit is a ceiling, not permission for an arbitrary effect. Both the page and the server check the same unformatted terms. Only recognized one-off exchanges with a matching amount field can qualify. Currency, fees, balance movements, summary conflicts, account identity, revision and hourly allowances still apply. Recurring changes, unknown fields and amounts without an identified effect require personal review. This includes older proposals containing only a total and currency. They remain reviewable; they do not acquire authority from a catalog entry or a card layout.
+
+The legacy term recognizers describe supported shapes, not a universal account of what a Company does. A new renderer cannot by itself enable typed or automatic decisions. An unknown operation can still be reviewed against its exact terms. These checks do not attest remote execution, change Voice eligibility or reinterpret a retry as a fresh approval.
+
 ## Before sending an approval
 
 The [account authority index](../packages/pap-agent/src/account-operation-authority.ts) uses a row per visitor and Company origin. Keys hash the verified Company account and operation ID. It reserves an attempt by compare-and-swap before checkpointing. A pending attempt blocks all new approvals, including manual approvals in another conversation. A fresh revision or the end of the Company's replay window does not lift this fence. Resolve uncertainty in the original conversation. Confirmed performance and a verified `done` stop new sends; verified nonperformance releases the matching claim only after a durable save. A Company refusal of either a human or agent approval or a superseded agent approval requires a human decision on subsequent terms. A late proposal cannot displace confirmed performance in a run. The index does not copy terms, credentials or receipt text between conversations. It does not replace the original approval needed for Retry.
@@ -67,6 +77,9 @@ result without exposing the old account's card or supplying receipt data. An
 uncertain active operation can remain visible without its terms or result and
 can still be settled locally. A retry requires the stored request and approval,
 a valid sign-in with change permission, and no switch to a different account.
+If an uncertain request also depends on another account and its context has
+been lost, a matching destination sign-in cannot authorize retransmission.
+The user can still settle the outcome locally after checking with the Company.
 Former records do not keep the request, terms, credentials, or result; the
 internal approval ledger reference is not returned to clients. Every new
 connection has its own incarnation, even if the name note for an earlier

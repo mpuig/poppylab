@@ -12,6 +12,8 @@ import { languageOf } from "./language";
 import { shownLog } from "./inspector-log";
 import { summaryView } from "./session-memory";
 import { espiAuthorizationTarget, type Connection, type Run } from "./runtime";
+import { accountConfiguration } from "./session";
+import { companyProfile } from "@poppy-lab/pap-core";
 import {
   shownFormerOperations,
   shownOperations,
@@ -19,6 +21,25 @@ import {
 } from "./shown-operation";
 import { shownSkills, shownTasks } from "./shown-tasks";
 import { forgetLostAccount, shownTranscript } from "./transcript";
+
+// Use the same configuration check as the browser sign-in action. This is
+// only a view of stored discovery; the action still checks fresh discovery.
+export function signInHint(
+  run: Run | undefined,
+  connection: Connection | undefined,
+): { signInEligible?: boolean } {
+  if (!connection?.company || !run?.connections.includes(connection)) return {};
+  if (run.archived || !(run.expires > Date.now()))
+    return { signInEligible: false };
+  try {
+    accountConfiguration(connection);
+    return {
+      signInEligible: companyProfile(connection.company).signIn.direct === true,
+    };
+  } catch {
+    return { signInEligible: false };
+  }
+}
 
 /**
  * What the page shows of one Company. With no connection these are the
@@ -29,14 +50,12 @@ export function connectionState(
   connection: Connection | undefined,
 ) {
   const now = Date.now();
+  const live = !!run && !run.archived && run.expires > now;
   const signInExpiresAt = connection?.auth?.expires;
   return {
+    ...signInHint(run, connection),
     // A reload can track this consent without seeing credentials or opening a tab.
-    ...(run &&
-    !run.archived &&
-    run.expires > now &&
-    signInExpiresAt !== undefined &&
-    signInExpiresAt > now
+    ...(live && signInExpiresAt !== undefined && signInExpiresAt > now
       ? { signInExpiresAt }
       : {}),
     company: connection?.company,
@@ -124,15 +143,18 @@ export function companiesView(run: Run): {
  * What the conversation shows, each entry and line with the Company it
  * came from: the transcript, and the Inspector's "Session & API calls".
  */
-export const wordsView = (run: Run) => ({
-  history: shownTranscript(run),
-  log: shownLog(run),
-  // The language the conversation goes on in, for the page's own lines.
-  language: languageOf(run),
-  // What the model remembers of the earlier part, for the Inspector:
-  // none when there is no summary it can be sent.
-  ...(summaryView(run) ? { summary: summaryView(run)! } : {}),
-});
+export const wordsView = (run: Run) => {
+  const summary = summaryView(run);
+  return {
+    history: shownTranscript(run),
+    log: shownLog(run),
+    // The language the conversation goes on in, for the page's own lines.
+    language: languageOf(run),
+    // What the model remembers of the earlier part, for the Inspector:
+    // none when there is no summary it can be sent.
+    ...(summary ? { summary } : {}),
+  };
+};
 
 /**
  * What an answer carries besides its own when a reset of one Company's
