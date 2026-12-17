@@ -6,6 +6,7 @@ import {
   rememberEvidence,
   retainedEvidence,
 } from "./native-evidence";
+import { grounding, unverifiable } from "./native-grounding";
 import type { Connection, Run } from "./run-types";
 import { forgetEarlier, modelTurns } from "./session-memory";
 import {
@@ -41,6 +42,48 @@ function setup(content = "The service returned 42.") {
 }
 
 const results = [{ tool: "read_value", output: { value: 42 } }];
+
+it("binds a private projected source to the saved quantity after restore", () => {
+  const { run, at } = setup("height: 42 m");
+  const read = { tool: "read_height", output: { height: 42, unit: "m" } };
+  rememberEvidence(run, at, [read, read], "a".repeat(43));
+  expect(retainedEvidence(run, run.history)).toEqual([]);
+  rememberEvidence(run, at, [read], "a".repeat(43));
+  const copy = JSON.parse(JSON.stringify(run)) as Run;
+  expect(grounding(copy, "").render("42", copy.history)).toContain(
+    "height: 42 m",
+  );
+  const item = copy.history.at(-1)!.nativeReadEvidence!.reads[0]!;
+  item.sourceRef = "b".repeat(43);
+  expect(retainedEvidence(copy, copy.history)).toEqual([]);
+  item.sourceRef = "a".repeat(43);
+  item.values[0] = 41;
+  expect(retainedEvidence(copy, copy.history)).toEqual([]);
+});
+
+it.each([42, 43])(
+  "never uses the amount to choose a different record (%i)",
+  (height) => {
+    const { run, at } = setup("height: 42 m");
+    rememberEvidence(
+      run,
+      at,
+      [{ tool: "read_height", output: { height: 42, unit: "m" } }],
+      "a".repeat(43),
+    );
+    recordTurn(run, at, "Another record?", `height: ${height} m`);
+    rememberEvidence(
+      run,
+      at,
+      [{ tool: "read_height", output: { height, unit: "m" } }],
+      "b".repeat(43),
+    );
+    expect(retainedEvidence(run, run.history)).toHaveLength(2);
+    expect(grounding(run, "").render("42", run.history)).toBe(
+      unverifiable(run),
+    );
+  },
+);
 
 it("retains displayed service numbers after serialization without publishing the metadata", () => {
   const { run, at } = setup(

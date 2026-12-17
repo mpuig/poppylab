@@ -21,7 +21,18 @@ const fieldName = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
 const safeNumber = (value: unknown): value is number =>
   typeof value === "number" && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
 
-function readEvidence(output: unknown) {
+export function allowedEvidenceField(key: string) {
+  const label = fieldName(key);
+  return (
+    !!key &&
+    key.length <= 256 &&
+    !["__proto__", "constructor", "prototype"].includes(key) &&
+    !privateField.test(label) &&
+    !envelope.test(label)
+  );
+}
+
+function readEvidence(output: unknown, structured = false) {
   const values = new Set<number>();
   const active = new Set<object>();
   let nodes = MAX_NODES;
@@ -30,7 +41,10 @@ function readEvidence(output: unknown) {
 
   function walk(value: unknown, depth: number): boolean {
     if (--nodes < 0 || depth > MAX_DEPTH) return false;
+    if (structured && typeof value === "string" && value.length > 16_000)
+      return false;
     if (typeof value === "number") {
+      if (structured && !Number.isFinite(value)) return false;
       if (safeNumber(value) && values.size < MAX_VALUES) values.add(value);
       return true;
     }
@@ -72,7 +86,15 @@ function readEvidence(output: unknown) {
       const label = fieldName(key);
       // Errors and operation/control envelopes are not partly successful reads.
       if (
-        envelope.test(label) ||
+        // Nested textual terms can describe an unrelated item. They remain
+        // unselectable, and a root or structured terms envelope still fails.
+        (envelope.test(label) &&
+          !(
+            structured &&
+            depth > 0 &&
+            label === "terms" &&
+            typeof child === "string"
+          )) ||
         ((label === "status" || label === "statuscode") &&
           typeof child === "number" &&
           child >= 400 &&
@@ -80,7 +102,7 @@ function readEvidence(output: unknown) {
         ((label === "ok" || label === "success") && child === false)
       )
         return false;
-      if (privateField.test(label)) {
+      if (!structured && privateField.test(label)) {
         if (--nodes < 0) return false;
         continue;
       }
@@ -102,8 +124,18 @@ function readEvidence(output: unknown) {
     return true;
   }
 
-  if (!walk(output, 0)) return { values: [], scalar: false, dates: [] };
-  return { values: [...values], scalar, dates };
+  if (!walk(output, 0))
+    return { valid: false, values: [], scalar: false, dates: [] };
+  return { valid: true, values: [...values], scalar, dates };
+}
+
+/** Validate every descriptor (including skipped private subtrees) before
+ * serializing, so even an oversized response cannot invoke a getter. */
+export function safeStructuredOutput(output: unknown) {
+  return (
+    readEvidence(output, true).valid &&
+    Buffer.byteLength(JSON.stringify(output)) <= 16_000
+  );
 }
 
 /** Numeric leaves of a successful Native read, never coerced from text. */
@@ -163,6 +195,8 @@ export function observation(
 }
 
 type Observation = {
+  /** Private source identity, never a selector or permission. */
+  sourceRef?: string;
   origin: string;
   tool: string;
   at: number;
@@ -187,7 +221,7 @@ function displayedNumbers(content: string) {
   );
 }
 
-function binding(run: Run, turn: Turn) {
+function binding(run: Run, turn: Turn, reads?: readonly Observation[]) {
   const origin = turn.company;
   if (
     !run.visitor ||
@@ -242,6 +276,9 @@ function binding(run: Run, turn: Turn) {
         origin,
         turn.content,
         grants,
+        // Keep old flat evidence compatible. Bind structured sources to their
+        // exact values as well as the displayed turn and current account.
+        ...(reads?.some((read) => read.sourceRef !== undefined) ? [reads] : []),
       ]),
     )
     .digest("base64url");
@@ -252,6 +289,7 @@ export function rememberEvidence(
   run: Run,
   at: Connection,
   results: readonly { tool: string; output: unknown }[],
+  sourceRef?: string,
 ): void {
   const turn = run.history.at(-1);
   const origin = originOf(at);
@@ -270,15 +308,18 @@ export function rememberEvidence(
       if (entry.accounts?.includes(origin)) delete entry.nativeReadEvidence;
     return;
   }
-  const key = binding(run, turn);
-  if (!key) return;
   const displayed = displayedNumbers(turn.content);
   if (!displayed.size) return;
   const observedAt = Date.now();
   const reads: Observation[] = [];
+  if (
+    sourceRef !== undefined &&
+    (results.length !== 1 || !/^[a-zA-Z0-9_-]{43}$/.test(sourceRef))
+  )
+    return;
   for (const { tool, output } of results.slice(0, MAX_READS)) {
     const fact = observation(tool, output);
-    if (!fact) continue;
+    if (!fact || (sourceRef && !fact.measure)) continue;
     const shown = fact.values.filter((value) => displayed.has(String(value)));
     if (
       fact.measure &&
@@ -288,9 +329,17 @@ export function rememberEvidence(
     )
       continue;
     if (shown.length)
-      reads.push({ ...fact, origin, at: observedAt, values: shown });
+      reads.push({
+        ...fact,
+        origin,
+        at: observedAt,
+        values: shown,
+        ...(sourceRef ? { sourceRef } : {}),
+      });
   }
   if (!reads.length) return;
+  const key = binding(run, turn, reads);
+  if (!key) return;
   turn.nativeReadEvidence = { binding: key, reads };
   let kept = 0;
   for (let i = run.history.length - 1; i >= 0; i--) {
@@ -313,8 +362,23 @@ export function retainedEvidence(
     const evidence = turn.nativeReadEvidence;
     if (
       !evidence ||
+      !Array.isArray(evidence.reads) ||
+      evidence.reads.length > MAX_READS ||
+      !evidence.reads.every(
+        (r) =>
+          r &&
+          Array.isArray(r.values) &&
+          r.values.length <= MAX_VALUES &&
+          r.values.every(safeNumber) &&
+          (r.sourceRef === undefined ||
+            (typeof r.sourceRef === "string" &&
+              /^[a-zA-Z0-9_-]{43}$/.test(r.sourceRef) &&
+              !!r.measure &&
+              !r.scalar &&
+              r.values.length === 1)),
+      ) ||
       !current.delete(turn) ||
-      binding(run, turn) !== evidence.binding
+      binding(run, turn, evidence.reads) !== evidence.binding
     )
       continue;
     kept++;

@@ -156,6 +156,19 @@ export function grounding(run: Run, asked: string) {
         )
       )
         return words.missing;
+      // A number cannot select between different records of the same field,
+      // including a legacy observation with no row identity.
+      if (
+        !fresh &&
+        sources.some(
+          (s) =>
+            s.origin === source.origin &&
+            s.tool === source.tool &&
+            s.measure?.field === source.measure?.field &&
+            s.sourceRef !== source.sourceRef,
+        )
+      )
+        return words.missing;
       origins.add(source.origin);
       const m = source.measure;
       const label = m ? `${m.field}: ${value} ${m.unit}` : String(value);

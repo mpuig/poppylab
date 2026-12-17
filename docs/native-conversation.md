@@ -118,11 +118,25 @@ external fetch attempts are forbidden. Run from `packages/pap-agent` with
 The signed rehearsal now accepts a unique literal GET in a multi-path
 catalog. An origin with multiple OpenAPI descriptions requires a pinned
 spec URL; the exact ticket digest still covers the URL and whole description.
-Each alternative has its own expected measure. Test-only selectors check
-explicit USD and integer cents from known serializers, requiring one exact
-row when applicable. `UScents` is the fixture's label; no scale is inferred
-from JSON or a field name. The raw account reply is not passed to the model.
-This proves neither automatic selection nor general extraction of nested facts.
+**E3.1 (structured observations):** The test transport returns raw JSON. Each
+alternative supplies a trusted, host-only measure descriptor. `projectMeasure`
+checks the bounded document (16,000 UTF-8 bytes, 256 nodes, depth 8), walks
+literal fields and unique string-key matches, checks an explicit label at the
+root or final record and copies one safe integer unchanged. A missing row,
+duplicate match, wrong label or invalid field yields no observation. Nested
+textual terms on an unrelated item are not an operation envelope and cannot
+be selected. The five descriptors specify `USD` and an output unit of
+`UScents` from known serializers. Neither the unit nor a conversion is inferred.
+
+The private ledger binds the rendered quantity and a keyed source reference
+(connection, consent version, operation, inspected contract and exact selector)
+to the surviving turn. The selector, raw document and row ID are not copied to
+the ledger, and the reference is not a model argument or a permission. Recall
+cannot choose by number between different retained sources for the same
+field. This is historical attribution, not a claim that one surviving source
+answers a new question about a particular record. It does not establish
+semantic selection, automatic schema interpretation or current remote state.
+The projection path is limited to signed offline rehearsals.
 
 **NSD3 gate:** do not replace the map with generic `connect`. Require a
 pre-inspected exact endpoint, an existing PAP session, verified token-specific

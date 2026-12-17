@@ -11,7 +11,16 @@ import {
 } from "./native-default-resource";
 import type { Connection } from "./run-types";
 import { scopeLossSignal } from "./scope-loss";
-import { observation, rememberEvidence } from "./native-evidence";
+import {
+  observation,
+  rememberEvidence,
+  safeStructuredOutput,
+} from "./native-evidence";
+import {
+  projectMeasure,
+  projectionRef,
+  type Projection,
+} from "./native-projection";
 import { grounding } from "./native-grounding";
 import { watchNativeReadReset, type Held } from "./runs";
 import { boundHistory } from "./session-memory";
@@ -44,7 +53,10 @@ export type SignedRehearsal = {
     body: unknown,
     scopes: readonly string[],
   ) => Promise<unknown>;
-  measures: ReadonlyMap<string, Readonly<{ field: string; unit: string }>>;
+  measures: ReadonlyMap<
+    string,
+    Projection | Readonly<{ field: string; unit: string }>
+  >;
   dispatch: OfflineDispatch;
   signal: AbortSignal;
 };
@@ -188,9 +200,14 @@ export function serviceReadFrame(
       !api.url.startsWith(origin + "/")
     )
       return;
-    const expected = signed?.measures.get(origin);
-    if (signed && !expected) return;
+    const descriptor = signed?.measures.get(origin);
+    if (signed && (!descriptor || !safeStructuredOutput(descriptor))) return;
+    const expected = descriptor && structuredClone(descriptor);
+    const projection = expected && "path" in expected ? expected : undefined;
     const { operation, contract } = choice.aside;
+    const sourceRef =
+      projection && (await projectionRef(at, operation, contract, projection));
+    if (projection && !sourceRef) return;
     if (!current()) return;
     const source = fixtures.get(api.url);
     if (
@@ -258,9 +275,9 @@ export function serviceReadFrame(
             },
           });
           const result = await send(url, method, body, scopes);
-          if (!eligible() || Buffer.byteLength(JSON.stringify(result)) > 16000)
-            return;
-          return result;
+          if (!eligible()) return;
+          if (projection) return projectMeasure(result, projection);
+          return safeStructuredOutput(result) ? result : undefined;
         }
         const response = fixtures.get(url);
         if (
@@ -297,7 +314,7 @@ export function serviceReadFrame(
       )
     )
       return;
-    return { text, at, results };
+    return { text, at, results, sourceRef };
   }
   return {
     metadata: { list_services: frame.list, read_service: read },
@@ -327,7 +344,7 @@ export function serviceReadFrame(
       }
       const { text, at, results } = result;
       recordOwnTold(run, at, [originOf(at)], turn.asked, text);
-      rememberEvidence(run, at, results);
+      rememberEvidence(run, at, results, result.sourceRef);
       boundHistory(run);
       return text;
     },
