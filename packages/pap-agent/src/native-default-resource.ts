@@ -7,6 +7,22 @@ const literalPath = /^(?:\/[a-z0-9._~-]+)+$/i;
 const reservedSegment =
   /\/(?:\.well-known|agent|mcp|oauth|operations|poppy|site)(?:\/|$)/i;
 
+type ApiDeclarations = NonNullable<Connection["company"]>["document"]["apis"];
+
+export function signedReadApi(apis: ApiDeclarations, specUrl?: string) {
+  if (
+    !apis ||
+    apis.some(({ type }) => type !== "openapi" && type !== "mcp") ||
+    new Set(apis.map(({ url }) => url)).size !== apis.length
+  )
+    return;
+  const matches = apis.filter(
+    (api) =>
+      api.type === "openapi" && (specUrl === undefined || api.url === specUrl),
+  );
+  if (matches.length === 1) return matches[0];
+}
+
 /** Local eligibility only. The caller must already have inspected the exact
  * scoped, parameterless OpenAPI GET and its explicit server (no overrides).
  * This does not establish token audience, session or dispatch authority. */
@@ -14,6 +30,7 @@ export function nativeDefaultResource(
   connection: Connection,
   apiBase: string,
   url: string,
+  inspectedSpecUrl?: string,
 ): boolean {
   try {
     const now = Date.now();
@@ -43,6 +60,12 @@ export function nativeDefaultResource(
     const { document, metadata, profile } = company;
     const apis = document.apis ?? [];
     const openApis = apis.filter((api) => api.type === "openapi");
+    const api =
+      inspectedSpecUrl === undefined
+        ? openApis.length === 1
+          ? openApis[0]
+          : undefined
+        : signedReadApi(apis, inspectedSpecUrl);
     // §3.2: use the persisted verified discovery, not a domain-only fallback.
     // matchesDefaultGrant already requires the profile and issuer to agree.
     if (
@@ -52,13 +75,13 @@ export function nativeDefaultResource(
       (document.auth?.issuer !== undefined &&
         document.auth.issuer !== origin) ||
       !metadata?.protected_resources?.includes(origin) ||
-      openApis.length !== 1
+      !api
     )
       return false;
-    const description = new URL(openApis[0]!.url);
+    const description = new URL(api.url);
     if (
       description.origin !== origin ||
-      openApis[0]!.url !== origin + description.pathname ||
+      api.url !== origin + description.pathname ||
       !literalPath.test(description.pathname)
     )
       return false;

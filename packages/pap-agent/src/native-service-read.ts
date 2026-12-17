@@ -5,7 +5,10 @@ import { routingNames } from "./company-names";
 import { connectionAt, originOf } from "./connections";
 import { currentServiceReadChoice, type NativePlan } from "./native-admission";
 import { nativeReadDiscovery } from "./native-discovery";
-import { nativeDefaultResource } from "./native-default-resource";
+import {
+  nativeDefaultResource,
+  signedReadApi,
+} from "./native-default-resource";
 import type { Connection } from "./run-types";
 import { scopeLossSignal } from "./scope-loss";
 import { observation, rememberEvidence } from "./native-evidence";
@@ -26,6 +29,8 @@ export type OfflineDispatch = (
   beforeSend: () => void,
 ) => Promise<unknown>;
 export type SignedRehearsal = {
+  /** Host-inspected OpenAPI URL, required when an origin declares more than one. */
+  specUrls?: ReadonlyMap<string, string>;
   prepare: (input: {
     connection: Connection;
     target: { apiBase: string; url: string; scopes: readonly string[] };
@@ -48,6 +53,61 @@ export type SyntheticReads = ReadonlyMap<
   { json: string; account?: string }
 > & { readonly signed?: SignedRehearsal };
 type Plan = Extract<NativePlan, { kind: "serviceRead" }>;
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const operationMethod = /^(get|put|post|delete|options|head|patch|trace)$/;
+const parameterlessWithoutOverrides = (item: Record<string, unknown>) =>
+  !Object.hasOwn(item, "$ref") &&
+  !Object.hasOwn(item, "servers") &&
+  (item.parameters === undefined ||
+    (Array.isArray(item.parameters) && item.parameters.length === 0));
+
+function signedReadUrl(spec: unknown, origin: string, operation: string) {
+  if (!record(spec) || !record(spec.paths) || !Array.isArray(spec.servers))
+    return;
+  const [server] = spec.servers;
+  if (spec.servers.length !== 1 || !record(server) || server.url !== origin)
+    return;
+
+  // Scan the entire byte-bounded contract, not the tool generator's first
+  // 64 paths or just the two HTTP methods it supports.
+  const ids = new Set<string>();
+  const paths = Object.entries(spec.paths);
+  let selected: string | undefined;
+  for (const [path, item] of paths) {
+    if (!path.startsWith("/") || !record(item)) continue;
+    for (const [method, op] of Object.entries(item)) {
+      if (!operationMethod.test(method) || !record(op)) continue;
+      const id = op.operationId;
+      if (typeof id !== "string") continue;
+      if (ids.has(id)) return;
+      ids.add(id);
+      if (id !== operation) continue;
+      if (
+        method !== "get" ||
+        !parameterlessWithoutOverrides(item) ||
+        !parameterlessWithoutOverrides(op)
+      )
+        return;
+      selected = origin + path;
+    }
+  }
+  if (
+    !selected ||
+    new URL(selected).href !== selected ||
+    paths.some(([path]) => {
+      const candidate = origin + path;
+      return (
+        path.startsWith("/") &&
+        candidate !== selected &&
+        new URL(candidate).href === selected
+      );
+    })
+  )
+    return;
+  return selected;
+}
 
 export function serviceReadFrame(
   turn: HeldTurn,
@@ -111,11 +171,14 @@ export function serviceReadFrame(
     const choice = plan.choices.get(origin);
     const at = connectionAt(run, origin);
     const apis = at?.company?.document.apis;
-    const api = apis?.[0];
+    const api = signed
+      ? signedReadApi(apis, signed.specUrls?.get(origin))
+      : apis?.length === 1
+        ? apis[0]
+        : undefined;
     if (
       !choice ||
       !at?.company ||
-      apis?.length !== 1 ||
       api?.type !== "openapi" ||
       !origin.endsWith(".example") ||
       !origin.startsWith("https://") ||
@@ -136,27 +199,8 @@ export function serviceReadFrame(
       return;
     const spec: unknown = JSON.parse(source.json);
     if (!current() || apiContract(api.url, spec) !== contract) return;
-    let declaredUrl: string | undefined;
-    if (signed) {
-      // This rehearsal admits only a single literal operation, not a subset
-      // of an oversized catalog or a URL normalized from another path.
-      const { servers, paths } = spec as {
-        servers?: unknown;
-        paths?: Record<string, { get?: { operationId?: string } }>;
-      };
-      const entries = Object.entries(paths ?? {});
-      if (entries.length !== 1) return;
-      const [path, item] = entries[0]!;
-      if (Object.keys(item).length !== 1 || item.get?.operationId !== operation)
-        return;
-      declaredUrl = origin + path;
-      if (
-        !Array.isArray(servers) ||
-        servers.length !== 1 ||
-        servers[0]?.url !== origin
-      )
-        return;
-    }
+    const declaredUrl = signed && signedReadUrl(spec, origin, operation);
+    if (signed && !declaredUrl) return;
     const tools = openApiTools(spec, api.url, {
       allowProposals: false,
       blockedPaths: blockedApiPaths(at.company),
@@ -181,7 +225,7 @@ export function serviceReadFrame(
           const eligible = () =>
             url === declaredUrl &&
             current() &&
-            nativeDefaultResource(at, origin, url);
+            nativeDefaultResource(at, origin, url, api.url);
           if (!eligible()) return;
           const send = signed.prepare({
             connection: at,

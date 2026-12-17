@@ -112,6 +112,26 @@ it("accepts a positively cached default root resource without touching the conne
   expect(row).toEqual(before);
 });
 
+it("accepts an explicitly inspected description among distinct APIs without lifting endpoint exclusions", () => {
+  const row = connection();
+  const apis = row.company.document.apis!;
+  const [selected] = apis;
+  apis.unshift({ ...selected!, url: `${origin}/other-openapi.json` });
+  expect(nativeDefaultResource(row, origin, target)).toBe(false);
+  expect(nativeDefaultResource(row, origin, target, selected!.url)).toBe(true);
+  expect(
+    nativeDefaultResource(row, origin, target, `${origin}/missing.json`),
+  ).toBe(false);
+  expect(nativeDefaultResource(row, origin, target, `${origin}/mcp`)).toBe(
+    false,
+  );
+  apis[0]!.url = target;
+  expect(nativeDefaultResource(row, origin, target, selected!.url)).toBe(false);
+  apis.shift();
+  apis.push({ ...selected! });
+  expect(nativeDefaultResource(row, origin, target, selected!.url)).toBe(false);
+});
+
 it.each([
   `http://tides.example/api/account/orders`,
   `https://other.example/api/account/orders`,

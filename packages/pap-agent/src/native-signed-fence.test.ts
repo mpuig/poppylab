@@ -59,7 +59,29 @@ afterEach(() => {
   }
 });
 
-async function stagedRead(route?: "normalized" | "duplicate") {
+type FixtureSpec = {
+  servers: unknown[];
+  paths: Record<string, Record<string, unknown>>;
+};
+type ApiLayout =
+  | "mcp"
+  | "pinned"
+  | "unpinned"
+  | "wrong pin"
+  | "pin to MCP"
+  | "duplicate declaration"
+  | "unknown type"
+  | "wrong contract";
+
+async function stagedRead({
+  changeSpec,
+  layout,
+  unsigned,
+}: {
+  changeSpec?: (spec: FixtureSpec) => void;
+  layout?: ApiLayout;
+  unsigned?: boolean;
+} = {}) {
   const backend = memoryBackend();
   configureBackend(backend);
   expect(await resetDemo(visitor)).toBe(true);
@@ -69,6 +91,7 @@ async function stagedRead(route?: "normalized" | "duplicate") {
   const issuance = new Map<string, SyntheticReadIssuance>();
   const sources = new Map<string, { json: string; account?: string }>();
   const contracts = new Map<string, string>();
+  const specUrls = new Map<string, string>();
   initial.run.connections = await Promise.all(
     (
       [
@@ -115,25 +138,73 @@ async function stagedRead(route?: "normalized" | "duplicate") {
         dpopThumbprint: await calculateJwkThumbprint(dpop.publicKey),
         expires: at.tokenExpires!,
       });
-      const specUrl = at.company!.document.apis![0]!.url;
+      const apis = at.company!.document.apis!;
+      const [api] = apis;
+      if (origin === target && layout) {
+        if (layout !== "mcp")
+          apis.unshift({ ...api!, url: `${origin}/other-openapi.json` });
+        const mcp = { type: "mcp", url: `${origin}/mcp`, description: "MCP" };
+        apis.push(mcp);
+        if (layout === "duplicate declaration") apis.push({ ...api! });
+        if (layout === "unknown type") apis.push({ ...mcp, type: "other" });
+        if (layout !== "unpinned" && layout !== "mcp")
+          specUrls.set(
+            origin,
+            layout === "wrong pin"
+              ? `${origin}/missing.json`
+              : layout === "pin to MCP"
+                ? mcp.url
+                : api!.url,
+          );
+      }
+      const specUrl = api!.url;
       const spec = {
+        openapi: "3.1.0",
+        info: { title: name, version: "1.0.0" },
         servers: [{ url: origin }],
+        security: [{ dpop: [] }],
+        components: {
+          securitySchemes: { dpop: { type: "http", scheme: "DPoP" } },
+        },
         paths: {
-          [route === "normalized" ? `/ignored/..${path}` : path]: {
-            get: { operationId: operation, "x-poppy-scopes": [scopes] },
+          "/api/public": { get: { operationId: "publicData" } },
+          "/api/reading/{id}": {
+            get: {
+              operationId: "historicalReading",
+              parameters: [
+                {
+                  in: "path",
+                  name: "id",
+                  required: true,
+                  schema: { type: "string" },
+                },
+              ],
+            },
           },
-          ...(route === "duplicate"
-            ? {
-                ...Object.fromEntries(
-                  Array.from({ length: 64 }, (_, i) => [`/other${i}`, {}]),
-                ),
-                "/duplicate": { get: { operationId: operation } },
-              }
-            : {}),
+          [path]: {
+            summary: "Tide reading",
+            get: {
+              operationId: operation,
+              "x-poppy-scopes": [scopes],
+              parameters: [],
+            },
+            post: { operationId: "reportReading" },
+          },
         },
       };
-      contracts.set(origin, apiContract(specUrl, spec));
-      sources.set(specUrl, { json: JSON.stringify(spec) });
+      if (origin === target) changeSpec?.(spec);
+      contracts.set(
+        origin,
+        apiContract(
+          origin === target && layout === "wrong contract"
+            ? apis[0]!.url
+            : specUrl,
+          spec,
+        ),
+      );
+      for (const { type, url } of apis)
+        if (type === "openapi")
+          sources.set(url, { json: JSON.stringify(spec) });
       sources.set(origin + path, {
         account: companyAccount,
         json: JSON.stringify({ ...reading, height: 99 }),
@@ -146,7 +217,7 @@ async function stagedRead(route?: "normalized" | "duplicate") {
   if (!held || held === "busy") throw Error("Expected to hold the run");
   const run = held.run;
   const [at, other] = run.connections;
-  const specUrl = at!.company!.document.apis![0]!.url;
+  const specUrl = specUrls.get(target) ?? at!.company!.document.apis![0]!.url;
   const choices = new Map(
     [target, alternative].map((origin) => {
       const workspace = new NativeWorkspace("direct");
@@ -184,14 +255,14 @@ async function stagedRead(route?: "normalized" | "duplicate") {
       return sent(url);
     },
   );
-  const fixtures = Object.assign(sources, {
-    signed: {
-      prepare: prepareSyntheticGrant(issuance, operator),
-      dispatch,
-      measure: { field: "height", unit: "m" },
-      signal: new AbortController().signal,
-    },
-  });
+  const signed: SignedRehearsal = {
+    specUrls,
+    prepare: prepareSyntheticGrant(issuance, operator),
+    dispatch,
+    measure: { field: "height", unit: "m" },
+    signal: new AbortController().signal,
+  };
+  const fixtures = unsigned ? sources : Object.assign(sources, { signed });
   const get = vi.spyOn(fixtures, "get");
   const frame = serviceReadFrame(
     turn,
@@ -375,16 +446,156 @@ it.each([
   expect(s.sent).toHaveBeenCalledTimes(timing === "beforeSend" ? 0 : 1);
 });
 
-it.each(["normalized", "duplicate"] as const)(
-  "rejects a %s route before checkpoint",
-  async (route) => {
-    const s = await stagedRead(route);
+it.each<[string, (spec: FixtureSpec) => void]>([
+  [
+    "normalized",
+    ({ paths }) => {
+      paths[`/ignored/..${path}`] = paths[path]!;
+      delete paths[path];
+    },
+  ],
+  [
+    "a different path normalizing to the selected GET",
+    ({ paths }) => {
+      paths[`/ignored/..${path}`] = { get: { operationId: "aliasedReading" } };
+    },
+  ],
+  [
+    "encoded",
+    ({ paths }) => {
+      paths["/api/%72eading"] = paths[path]!;
+      delete paths[path];
+    },
+  ],
+  [
+    "unscoped",
+    ({ paths }) => {
+      paths[path]!.get = { operationId: operation };
+    },
+  ],
+  [
+    "not a GET",
+    ({ paths }) => {
+      paths[path]!.head = paths[path]!.get;
+      delete paths[path]!.get;
+    },
+  ],
+  [
+    "nonexact root server",
+    (spec) => {
+      spec.servers = [{ url: target + "/" }];
+    },
+  ],
+  [
+    "multiple root servers",
+    (spec) => {
+      spec.servers.push({ url: target });
+    },
+  ],
+  [
+    "path-level server override",
+    ({ paths }) => {
+      paths[path]!.servers = [];
+    },
+  ],
+  [
+    "operation-level server override",
+    ({ paths }) => {
+      Object.assign(paths[path]!.get!, { servers: [{ url: target }] });
+    },
+  ],
+  [
+    "path reference",
+    ({ paths }) => {
+      paths[path]!.$ref = "#/components/pathItems/reading";
+    },
+  ],
+  [
+    "operation reference",
+    ({ paths }) => {
+      Object.assign(paths[path]!.get!, { $ref: "#/components/getReading" });
+    },
+  ],
+  [
+    "declared parameter even if the tool hides it",
+    ({ paths }) => {
+      Object.assign(paths[path]!.get!, {
+        parameters: [{ in: "header", name: "Poppy-Version" }],
+      });
+    },
+  ],
+  [
+    "duplicate ID on another method at the same path",
+    ({ paths }) => {
+      paths[path]!.post = { operationId: operation };
+    },
+  ],
+  [
+    "duplicate ID beyond the tool generator's 64-path limit",
+    ({ paths }) => {
+      for (let i = 0; i < 64; i++) paths[`/other${i}`] = {};
+      paths["/duplicate"] = { head: { operationId: operation } };
+    },
+  ],
+  [
+    "duplicate of an unrelated ID",
+    ({ paths }) => {
+      paths["/duplicate"] = { put: { operationId: "publicData" } };
+    },
+  ],
+])(
+  "does not checkpoint, dispatch or fall back for a contract with %s",
+  async (_, changeSpec) => {
+    const s = await stagedRead({ changeSpec });
     const version = s.held.version;
     expectNoRead(s, await s.frame.answer());
     expect(s.held.version).toBe(version);
     expect(s.dispatch).not.toHaveBeenCalled();
   },
 );
+
+it.each(["mcp", "pinned"] as const)(
+  "uses only the signed OpenAPI URL with %s discovery",
+  async (layout) => {
+    const s = await stagedRead({ layout });
+    await expect(s.frame.answer()).resolves.toContain("height: 4 m");
+    expect(s.get).toHaveBeenCalledExactlyOnceWith(s.specUrl);
+    expect(s.sent).toHaveBeenCalledExactlyOnceWith(target + path);
+  },
+);
+
+it.each([
+  "unpinned",
+  "wrong pin",
+  "pin to MCP",
+  "duplicate declaration",
+  "unknown type",
+] as const)(
+  "does not pick a fallback API or source with %s discovery",
+  async (layout) => {
+    const s = await stagedRead({ layout });
+    const version = s.held.version;
+    await expect(s.frame.answer()).resolves.toBeUndefined();
+    expect(s.held.version).toBe(version);
+    expect(s.get).not.toHaveBeenCalled();
+    expect(s.dispatch).not.toHaveBeenCalled();
+  },
+);
+
+it("does not fall back when the pinned URL disagrees with the ticket", async () => {
+  const s = await stagedRead({ layout: "wrong contract" });
+  const version = s.held.version;
+  expectNoRead(s, await s.frame.answer());
+  expect(s.held.version).toBe(version);
+  expect(s.dispatch).not.toHaveBeenCalled();
+});
+
+it("does not widen unsigned reads to OpenAPI alongside MCP", async () => {
+  const s = await stagedRead({ layout: "mcp", unsigned: true });
+  await expect(s.frame.answer()).resolves.toBeUndefined();
+  expect(s.get).not.toHaveBeenCalled();
+  expect(s.dispatch).not.toHaveBeenCalled();
+});
 
 it.each([
   { height: 4, unit: "km" },
