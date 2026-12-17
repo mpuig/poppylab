@@ -1,9 +1,8 @@
+import { principalAmount, sides, unmatchedAmounts } from "./operation-amount";
+import { reviewedAmounts } from "./operation-terms";
 import {
-  approvalTotal,
   fieldLabel,
   money,
-  sides,
-  summaryDisagreements,
   type ReviewOperation,
 } from "./operation-presentation";
 
@@ -113,18 +112,15 @@ function amounts(
  * The fixed check of an operation's exact terms against a standing
  * instruction: what it covers, or why it doesn't.
  *
- * The limit is compared with the amount the User pays or moves
- * (`approvalTotal`: `amount_due_cents`, `amount_cents`, `new_total_cents`,
- * `total_cents`, in that order). The card leads with the same amount, except
- * for an order's total that did not rise (`amountToApprove`), which is still
- * the amount here. A balance after the change, a "before" value or a version
- * is not that amount: each describes the account or the order, not what the
- * approval commits. Every other amount in the terms must be within the limit
- * too (a fee, a difference, a previous total, a line), and so must the
- * change to each balance. The terms must be in the instruction's currency,
- * hold no refund, and agree with the Company's summary.
+ * The limit is compared with the amount the User pays or moves, selected
+ * by `principalAmount`. An order's total can still be that amount even
+ * when the card omits it because it did not rise. Every other amount in
+ * the terms (a fee, a difference, a previous total, a line) and each
+ * balance change must also be within the limit. The terms must be in the
+ * instruction's currency, hold no refund, and agree with the Company's summary.
  *
- * An amount due and a total say by their names that they are paid. A bare
+ * A money field alone cannot prove an effect. Only supported one-off
+ * exchanges are eligible; unknown terms remain available for review. A bare
  * `amount_cents` does not: it is taken as moved only where the terms show a
  * balance changing with it, as Harborline's payment and transfer do. Its
  * category change names the amount of a transaction already posted, beside
@@ -142,14 +138,18 @@ function check(
   const terms = op.terms ?? {};
   const all = amounts(terms);
   if (!Array.isArray(all)) return all;
-  const total = approvalTotal(op);
-  const cents = total ? terms[total.key] : undefined;
+  const principal = principalAmount(terms);
   // A refund of zero is all these terms name.
-  if (!total || total.key === "refund_cents" || !wholeCents(cents))
+  if (
+    !principal ||
+    principal.key === "refund_cents" ||
+    !wholeCents(principal.cents)
+  )
     return { why: "the terms name no amount to pay or move" };
+  const { key, cents } = principal;
   // An amount that names no payment, beside no balance that changes.
   if (
-    total.key === "amount_cents" &&
+    key === "amount_cents" &&
     !all.some((amount) => amount.balance && amount.cents > 0)
   )
     return {
@@ -160,7 +160,7 @@ function check(
       why: `the terms ${typeof terms.currency === "string" ? `are in ${terms.currency.slice(0, 12)}` : "name no currency"} and your limit is in ${instruction.currency}`,
     };
   // The amount itself first, then any other.
-  const over = [{ label: `the ${named(total.key)}`, cents }, ...all].find(
+  const over = [{ label: `the ${named(key)}`, cents }, ...all].find(
     (amount) => amount.cents > instruction.maxCents,
   );
   if (over)
@@ -179,14 +179,47 @@ function check(
     return {
       why: "the balance changes do not describe a single payment or transfer",
     };
-  if (summaryDisagreements(op).length)
+  if (unmatchedAmounts(op).length)
     return {
       why: "the Company's summary names an amount its terms don't hold",
     };
+  // A limit is a ceiling, not consent to every effect priced below it.
+  // Keep this narrower than typed review. In particular, do not authorize
+  // recurring changes, informational amounts or a bare total.
+  if (
+    !reviewedAmounts(terms)?.includes(principal.key) ||
+    op.tapOnly ||
+    op.requiresHumanApproval ||
+    !knownStructure(terms)
+  )
+    return { why: "these terms require your own review" };
   return {
     cents,
-    text: `${total.label} within your limit of ${formatLimit(instruction)}`,
+    text: `${money(cents, terms.currency)} within your limit of ${formatLimit(instruction)}`,
   };
+}
+
+/** A known top-level field must not smuggle an unreviewed object into an
+ * automatic approval. The term recognizer checks item and side field names. */
+function knownStructure(terms: Record<string, unknown>) {
+  const scalar = (v: unknown) => v === null || typeof v !== "object";
+  return Object.entries(terms).every(([key, v]) => {
+    if (key === "lines")
+      return (
+        !!v &&
+        typeof v === "object" &&
+        !Array.isArray(v) &&
+        Object.values(v).every((n) => Number.isSafeInteger(n) && Number(n) >= 0)
+      );
+    if (scalar(v)) return true;
+    if (key === "from" || key === "to")
+      return Object.values(v as object).every(scalar);
+    return (
+      (key === "items" || key === "from_items" || key === "to_items") &&
+      Array.isArray(v) &&
+      v.every((item) => Object.values(item as object).every(scalar))
+    );
+  });
 }
 
 const waiting = (op: ReviewOperation, now: number) =>

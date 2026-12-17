@@ -15,7 +15,6 @@
  */
 import { capital, listIn, type Language } from "./language";
 import {
-  approvalRequiresCard,
   approvalTotal,
   changes,
   itemChanges,
@@ -26,7 +25,10 @@ import {
   termRows,
   type ReviewOperation,
 } from "./operation-presentation";
-import { conversationalOperation } from "./operation-presentation-adapters";
+import {
+  approvalRequiresCard,
+  knownOperationTerms as conversationalOperation,
+} from "./operation-terms";
 import { spokenAmount, spokenText } from "./spoken";
 import { dateIn, monthIn, valueIn } from "./words";
 

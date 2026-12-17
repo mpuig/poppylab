@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { nextAutoApproval } from "./auto-approval";
+import { checkoutTerms } from "./company-fixture";
 import {
   MAX_OPERATION_EVIDENCE_ENTRIES,
   revisionUnavailable,
@@ -146,7 +147,7 @@ it.each(["declined", "superseded"] as const)(
       select(
         recordOperation(
           reloaded,
-          { ...offer, operation_id: "unrelated" },
+          { ...offer, operation_id: "unrelated", terms: checkoutTerms(1200) },
           request,
         ),
       ),

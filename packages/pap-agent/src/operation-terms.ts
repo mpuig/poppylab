@@ -1,4 +1,5 @@
-/** Presentation adapters for known term schemas, not provider identities or grants. */
+/** Legacy term shapes shared by review and policy. No provider identities,
+ * formatting or grants. Recognizing a shape does not authorize a decision. */
 const hasOnly = (terms: Record<string, unknown>, keys: string) => {
   const allowed = new Set(keys.split(" "));
   return Object.keys(terms).every((key) => allowed.has(key));
@@ -30,8 +31,7 @@ const items = (x: unknown, priced = false) =>
       number((item as Record<string, unknown>).quantity),
   );
 
-/** A new field on a custom-layout schema goes through the lossless reader. */
-export function customOperationLayout(t: Record<string, unknown>) {
+export function legacyTerms(t: Record<string, unknown>) {
   switch (t.kind) {
     case "profile_change":
       if (
@@ -138,10 +138,10 @@ export function customOperationLayout(t: Record<string, unknown>) {
   return undefined;
 }
 
-/** Known schemas with generic card layout and specialized conversational wording. */
-export function conversationalOperation(t: Record<string, unknown>) {
-  const layout = customOperationLayout(t);
-  if (layout) return layout;
+/** A new field on a known schema falls back to exact, lossless review. */
+export function knownOperationTerms(t: Record<string, unknown>) {
+  const legacy = legacyTerms(t);
+  if (legacy) return legacy;
   const monetary =
     typeof t.currency === "string" && /^[A-Z]{3}$/.test(t.currency);
   if (
@@ -279,4 +279,40 @@ export function conversationalOperation(t: Record<string, unknown>) {
   )
     return "account";
   return undefined;
+}
+
+// A renderer cannot opt a shape into consent. Listed shapes support typed
+// review; only the listed fields can additionally qualify for a spending
+// limit. An empty list means a personal decision, not a zero-cost approval.
+const reviewed: Partial<
+  Record<NonNullable<ReturnType<typeof knownOperationTerms>>, readonly string[]>
+> = {
+  profile: [],
+  supportCase: [],
+  supportClose: [],
+  deliveryDay: [],
+  basket: [],
+  delivery: [],
+  checkout: ["total_cents"],
+  order: ["amount_due_cents", "new_total_cents"],
+  refund: [],
+  transfer: ["amount_cents"],
+  payment: ["amount_cents"],
+  newBooking: ["total_cents"],
+  booking: ["amount_due_cents"],
+  plan: [],
+  transactionCategory: [],
+  account: [],
+};
+
+export function reviewedAmounts(terms: Record<string, unknown>) {
+  const shape = knownOperationTerms(terms);
+  return shape && reviewed[shape];
+}
+
+export function approvalRequiresCard(op: {
+  tapOnly?: boolean;
+  terms?: Record<string, unknown>;
+}) {
+  return !!op.tapOnly || reviewedAmounts(op.terms ?? {}) === undefined;
 }

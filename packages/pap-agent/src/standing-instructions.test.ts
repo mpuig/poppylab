@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { principalAmount } from "./operation-amount";
+import { checkoutTerms } from "./company-fixture";
+import { approvalTotal } from "./operation-presentation";
 import {
   browserInstructions,
   coveredBy,
@@ -20,13 +23,118 @@ const op = (terms: Record<string, unknown>, extra = {}) => ({
 });
 const rule: Instruction = { maxCents: 2000, currency: "USD" };
 
+it("selects the same principal as approvalTotal, before formatting", () => {
+  const terms = {
+    refund_cents: 500,
+    total_cents: 400,
+    new_total_cents: 300,
+    amount_cents: 200,
+    amount_due_cents: 100,
+  };
+  const cases = [
+    [terms, { key: "amount_due_cents", cents: 100 }],
+    [
+      { ...terms, amount_due_cents: 0 },
+      { key: "amount_cents", cents: 200 },
+    ],
+    [
+      { ...terms, amount_due_cents: -100, amount_cents: "200" },
+      { key: "new_total_cents", cents: 300 },
+    ],
+    [
+      {
+        ...terms,
+        amount_due_cents: NaN,
+        amount_cents: Infinity,
+        new_total_cents: 0,
+      },
+      { key: "total_cents", cents: 400 },
+    ],
+    [
+      { amount_due_cents: 0, refund_cents: 500 },
+      { key: "refund_cents", cents: 500 },
+    ],
+    [
+      { total_cents: 0, amount_due_cents: 0 },
+      { key: "amount_due_cents", cents: 0 },
+    ],
+    [{ total_cents: 100.5 }, { key: "total_cents", cents: 100.5 }],
+    [{ fee_cents: 100, before_total_cents: 200 }, null],
+  ] as const;
+  for (const [terms, expected] of cases) {
+    expect(principalAmount(terms)).toEqual(expected);
+    expect(approvalTotal(op(terms))?.key ?? null).toBe(expected?.key ?? null);
+  }
+});
+
+it("does not infer a delegated effect from a principal, even at zero", () => {
+  const terms = {
+    amount_due_cents: 100,
+    amount_cents: 200,
+    total_cents: 300,
+    currency: "USD",
+  };
+  expect(coveredBy(op(terms), rule)).toBeNull();
+  expect(coveredBy(op({ total_cents: 1, currency: "USD" }), rule)).toBeNull();
+  // The first positive field is a bare amount, not shown to move by a balance.
+  expect(notCovered(op({ ...terms, amount_due_cents: 0 }), rule)).toBe(
+    "it can't tell from the terms that the amount, $2.00, is paid or moved",
+  );
+  expect(
+    coveredBy(op({ ...terms, amount_due_cents: 0, amount_cents: 0 }), rule),
+  ).toBeNull();
+  expect(
+    coveredBy(
+      op({ ...terms, amount_due_cents: 0, amount_cents: 0, total_cents: 0 }),
+      rule,
+    ),
+  ).toBeNull();
+});
+
+it("keeps unfamiliar effects, including nested ones and recurring commitments, manual", () => {
+  const purchase = checkoutTerms(1);
+  for (const terms of [
+    { ...purchase, effect: "unrecognized" },
+    { ...purchase, payment: { effect: "unrecognized" } },
+    {
+      ...purchase,
+      items: [
+        { ...purchase.items[0], description: { effect: "unrecognized" } },
+      ],
+    },
+    {
+      kind: "delivery_items",
+      delivery_id: "d",
+      product_name: "Item",
+      quantity: 1,
+      next_items: purchase.items,
+      currency: "USD",
+      total_cents: 1,
+    },
+  ]) {
+    expect(notCovered(op(terms), rule)).toBe(
+      "these terms require your own review",
+    );
+    expect(coveredBy(op(terms), rule)).toBeNull();
+  }
+  expect(coveredBy(op(purchase, { tapOnly: true }), rule)).toBeNull();
+  expect(
+    coveredBy(op(purchase, { requiresHumanApproval: true }), rule),
+  ).toBeNull();
+});
+
 it("covers an exchange within the limit and says what approved it", () => {
-  expect(coveredBy(op({ total_cents: 1450, currency: "USD" }), rule)).toEqual({
+  const purchase = {
+    kind: "checkout",
+    items: [{ name: "Item", quantity: 1 }],
+    currency: "USD",
+  };
+  expect(coveredBy(op({ ...purchase, total_cents: 1450 }), rule)).toEqual({
     cents: 1450,
     text: "$14.50 within your limit of $20.00",
   });
   expect(
-    coveredBy(op({ total_cents: 2000, currency: "USD" }), rule),
+    coveredBy(op({ ...purchase, total_cents: 2000 }), rule),
   ).not.toBeNull();
 });
 
@@ -81,8 +189,9 @@ it("checks every amount in the terms, not only the headline total", () => {
   expect(
     coveredBy(
       op({
+        kind: "checkout",
         total_cents: 1500,
-        items: [{ name: "x", line_total_cents: 1500 }],
+        items: [{ name: "x", quantity: 1, line_total_cents: 1500 }],
         ...usd,
       }),
       rule,
@@ -147,6 +256,7 @@ const upgrade = {
 };
 const flightChange = (amount_due_cents: number, refund_cents: number) => ({
   booking_reference: "NW7K2P",
+  booking_version: 1,
   from: { flight_number: "NA 118", fare_cents: 31200 },
   to: { flight_number: "NA 120", fare_cents: 35000 },
   change_fee_cents: 7500,
@@ -194,6 +304,15 @@ it("compares the limit with the amount paid or moved, not with a balance", () =>
     "the new total, $43.00, is over your limit of $20.00",
   );
   expect(coveredBy(op(lanternOrder), upTo(50))?.cents).toBe(4300);
+  const sameTotal = {
+    ...lanternOrder,
+    new_total_cents: lanternOrder.before_total_cents,
+    price_difference_cents: 0,
+  };
+  expect(coveredBy(op(sameTotal), upTo(50))).toEqual({
+    cents: 3700,
+    text: "$37.00 within your limit of $50.00",
+  });
 });
 
 it("does not charge two debits or two credits as a single transfer", () => {
@@ -221,12 +340,16 @@ it("requires the budgeted amount and currency to agree with every balance moveme
     { destination_currency: "EUR" },
   ])
     expect(coveredBy(op({ ...transfer, ...change }), upTo(50))).toBeNull();
-  expect(
-    coveredBy(
-      op({ ...transfer, charges: [{ fee_cents: 20, currency: "USD" }] }),
-      upTo(50),
-    )?.cents,
-  ).toBe(2500);
+  // Even a same-currency charge outside the recognized transfer terms
+  // needs review. The hourly reservation only covers the known movement.
+  const extended = op({
+    ...transfer,
+    charges: [{ fee_cents: 20, currency: "USD" }],
+  });
+  expect(coveredBy(extended, upTo(50))).toBeNull();
+  expect(notCovered(extended, upTo(50))).toBe(
+    "these terms require your own review",
+  );
 });
 
 it("still holds every other amount to the limit, and each balance's change", () => {
@@ -324,13 +447,12 @@ it("does not take a bare amount for one paid or moved unless a balance changes w
   );
   // The same amount beside the balances it changes is a transfer.
   expect(coveredBy(op(transfer), upTo(50))?.cents).toBe(2500);
-  // An amount due or a total says by its name that it is paid.
-  expect(
-    coveredBy(op({ amount_due_cents: 2500, currency: "USD" }), upTo(50)),
-  ).not.toBeNull();
-  expect(
-    coveredBy(op({ total_cents: 2500, currency: "USD" }), upTo(50)),
-  ).not.toBeNull();
+  // A monetary field alone cannot identify what the user is delegating.
+  for (const key of ["amount_due_cents", "total_cents", "new_total_cents"]) {
+    expect(
+      coveredBy(op({ [key]: 2500, currency: "USD" }), upTo(50)),
+    ).toBeNull();
+  }
 });
 
 it("reads an amount below zero, and says it approves only what is paid or moved", () => {

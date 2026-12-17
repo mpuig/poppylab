@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkoutTerms } from "@poppy-lab/pap-agent/testing";
 import {
   allowanceReason,
   MAX_PER_HOUR,
@@ -37,7 +38,7 @@ const proposal = (id: string, more: Partial<Operation> = {}): Operation => ({
   revision: "1",
   state: "proposed",
   summary: `Order ${id} for $12.00`,
-  terms: { total_cents: 1200, currency: "USD" },
+  terms: checkoutTerms(1200),
   expires_at: future(),
   ...more,
 });

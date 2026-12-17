@@ -1,9 +1,12 @@
 import { agentName } from "./agent";
 import { CARD_WORDS, type CardTitle } from "./card-words";
 import {
-  conversationalOperation,
-  customOperationLayout,
-} from "./operation-presentation-adapters";
+  knownOperationTerms as conversationalOperation,
+  legacyTerms as customOperationLayout,
+} from "./operation-terms";
+import { principalAmount, sides, unmatchedAmounts } from "./operation-amount";
+export { sides } from "./operation-amount";
+export { approvalRequiresCard } from "./operation-terms";
 import { readable } from "./demo-text";
 import type { Language } from "./language";
 import type { OperationState } from "./run-types";
@@ -410,22 +413,6 @@ export const operationTitle = (
 /** The card's title says nothing a closed card needs: its first change does. */
 export const genericTitle = (op: ReviewOperation) => titleOf(op) === "other";
 /**
- * The fields that can hold the amount an approval is about, most specific
- * first. `amount_due_cents` is what this approval charges, even beside a
- * total. `amount_cents` is what a payment or a transfer moves. The totals
- * are what an order comes to. A refund comes last: it leads only where
- * nothing is paid. No other field is ever the amount: a balance says what
- * an account holds, a "before" value what was already so, and a fee or a
- * difference is part of the price.
- */
-const AMOUNT_KEYS = [
-  "amount_due_cents",
-  "amount_cents",
-  "new_total_cents",
-  "total_cents",
-  "refund_cents",
-];
-/**
  * A field's name as a label: `amount_due_cents` reads "Amount due",
  * `card_id` "Card ID" and `card_last4` "Card last 4".
  */
@@ -458,28 +445,21 @@ export function termLabel(
 }
 /**
  * The amount an approval commits the User to, from the Company's own terms:
- * the first of `AMOUNT_KEYS` that holds one, labelled by its field. A zero
+ * the first field in `principalAmount` that holds one, labelled by its field. A zero
  * gives way to a later field that holds an amount (a flight change with
  * nothing due and a refund), and a negative number is not an amount paid.
  */
 export function approvalTotal(op: ReviewOperation) {
   const t = op.terms ?? {};
-  const held = AMOUNT_KEYS.filter((key) => {
-    const value = t[key];
-    return typeof value === "number" && Number.isFinite(value) && value >= 0;
-  });
-  const key = held.find((name) => t[name] !== 0) ?? held[0];
-  if (!key) return null;
+  const amount = principalAmount(t);
+  if (!amount) return null;
+  const { key, cents } = amount;
   return {
     key,
-    label: money(t[key], t.currency),
+    label: money(cents, t.currency),
     // Lantern's new total has always led its card as "Total".
     text: key === "new_total_cents" ? "Total" : fieldLabel(key),
   };
-}
-/** A decision whose terms must be reviewed on the exact proposal card. */
-export function approvalRequiresCard(op: ReviewOperation) {
-  return !!op.tapOnly || !conversationalOperation(op.terms ?? {});
 }
 
 export const postedTransactionLabel = (language: Language) =>
@@ -588,30 +568,6 @@ const HIDDEN =
 const ID_FIELD = /(^|_)id$/i;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-const BEFORE = /_before(?=_|$)/,
-  AFTER = /_after(?=_|$)/;
-/** The two fields of a change, when a field's name says it is one of them. */
-export function sides(key: string) {
-  if (key === "from" || key === "to")
-    return { name: "", from: "from", to: "to" };
-  if (key.startsWith("from_"))
-    return { name: key.slice(5), from: key, to: `to_${key.slice(5)}` };
-  if (key.startsWith("to_"))
-    return { name: key.slice(3), from: `from_${key.slice(3)}`, to: key };
-  if (BEFORE.test(key))
-    return {
-      name: key.replace(BEFORE, ""),
-      from: key,
-      to: key.replace(BEFORE, "_after"),
-    };
-  if (AFTER.test(key))
-    return {
-      name: key.replace(AFTER, ""),
-      from: key.replace(AFTER, "_before"),
-      to: key,
-    };
-  return undefined;
-}
 /**
  * A known schema's terms as rows, read from their shape. A field's name
  * is its label and `*_cents` is money. Two fields named as a pair (`from_x`
@@ -767,21 +723,7 @@ export function inWords<T extends { label: string }>(rows: readonly T[]): T[] {
  */
 export function summaryDisagreements(op: ReviewOperation): string[] {
   const t = op.terms ?? {};
-  const cents = Object.entries(t).flatMap(([key, value]) =>
-    key.endsWith("_cents") && typeof value === "number" ? [value] : [],
-  );
-  if (!op.summary || !cents.length) return [];
-  const named = [
-    ...op.summary.matchAll(/[$€£]\s?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{1,2}))?/g),
-  ].map((m) =>
-    Math.round(
-      Number(
-        `${(m[1] ?? "0").replaceAll(",", "")}.${(m[2] ?? "0").padEnd(2, "0")}`,
-      ) * 100,
-    ),
-  );
-  return named
-    .filter((amount) => !cents.includes(amount))
+  return unmatchedAmounts(op)
     .map(
       (amount) =>
         `The summary mentions ${money(amount, typeof t.currency === "string" ? t.currency : "USD")}, which is not one of the amounts in the terms.`,

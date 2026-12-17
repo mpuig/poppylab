@@ -33,7 +33,7 @@ import {
   operationActionable,
   operationDisclosure,
 } from "./operation-policy";
-import { approvalRequiresCard } from "./operation-presentation";
+import { approvalRequiresCard } from "./operation-terms";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { PROPOSED_THEN, stillWaitingRead } from "./operation-note";
 import type { Connection, Operation, Run } from "./runtime";

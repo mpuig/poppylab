@@ -2,7 +2,7 @@ import { ProtocolError } from "@poppy-lab/pap-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountAction } from "./account";
 import { MAX_ACCOUNT_OPERATION_AUTHORITY } from "./account-operation-authority";
-import { discovered } from "./company-fixture";
+import { checkoutTerms, discovered } from "./company-fixture";
 import { recordOperation, storedOperation } from "./operation-store";
 import type { Operation } from "./run-types";
 import {
@@ -52,7 +52,7 @@ const offer = (revision: string, id = operationId) => ({
   operation_id: id,
   revision,
   expires_at: "2099-01-01T00:00:00Z",
-  terms: { total_cents: revision === "r1" ? 1000 : 1500, currency: "USD" },
+  terms: checkoutTerms(revision === "r1" ? 1000 : 1500),
 });
 const rule = { maxCents: 2000, currency: "USD" };
 function gate() {
@@ -74,6 +74,7 @@ async function start(
   companyAccount = account,
   refused = false,
   tapOnly = false,
+  terms: Record<string, unknown> = offer(revision, id).terms,
 ) {
   const held = await createRun(visitor, company);
   const connection = held.run.connections[0]!;
@@ -85,7 +86,7 @@ async function start(
   });
   const op = recordOperation(
     connection,
-    offer(revision, id),
+    { ...offer(revision, id), terms },
     {
       url: `${company}/api/order`,
       body: { words: "Private request" },
@@ -193,8 +194,27 @@ it("blocks automation across a second conversation and retains manual approval f
   expect(sendApproval).toHaveBeenCalledTimes(1);
 });
 
+it("keeps an unknown effect manual even when a client requests standing approval directly", async () => {
+  const terms = { currency: "USD", total_cents: 1, effect: "opaque" };
+  const pending = await start("r1", operationId, account, false, false, terms);
+  await pending.setRule();
+  sendApproval.mockResolvedValue(receipt);
+  expect(await pending.approve(true)).toMatchObject({
+    status: 409,
+    body: { code: "not_covered" },
+  });
+  expect(sendApproval).not.toHaveBeenCalled();
+  expect(await recentAgentApprovals(visitor, company)).toEqual([]);
+  expect(await pending.approve()).toMatchObject({
+    status: 200,
+    body: { operation: { terms, state: "succeeded" } },
+  });
+  expect(sendApproval).toHaveBeenCalledOnce();
+});
+
 it("rejects typed decisions on unfamiliar terms but approves the exact card manually", async () => {
-  const first = await start();
+  const terms = { total_cents: 1000, currency: "USD" };
+  const first = await start("r1", operationId, account, false, false, terms);
   for (const action of ["approve", "decline"]) {
     expect(
       await accountAction(
@@ -223,7 +243,7 @@ it("rejects typed decisions on unfamiliar terms but approves the exact card manu
       operation: {
         revision: "r1",
         state: "succeeded",
-        terms: offer("r1").terms,
+        terms,
       },
     },
   });

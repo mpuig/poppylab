@@ -191,6 +191,7 @@ import {
   recentAgentApprovals,
   recordAgentApproval,
   saveStandingInstruction,
+  checkoutTerms,
 } from "@poppy-lab/pap-agent/testing";
 /** The Company account signed in here, as the agent names it. */
 const ELENA = "acct-elena-0000000000000";
@@ -2219,7 +2220,7 @@ describe("An operation proposed in the User's Direct Conversation (§8.10)", () 
     delete run.transcript;
     Object.assign(connection.operations.op_test!, {
       summary: "Refund all of order ord_LNB0907 (USD 37.00).",
-      terms: { order_id: "ord_LNB0907", total_cents: 3700, currency: "USD" },
+      terms: checkoutTerms(3700),
       request: {
         conversation: {
           endpoint: "http://juniper.localhost:4100/agent",
@@ -2493,7 +2494,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       revision: "r1",
       state: "proposed",
       summary: "Place the basket order.",
-      terms: { total_cents: cents, currency: "USD" },
+      terms: checkoutTerms(cents),
       expires_at: new Date(Date.now() + 60000).toISOString(),
       request: {
         url: "http://juniper.localhost:4100/api/account/checkout",
@@ -2883,7 +2884,7 @@ describe("Agent approvals on a standing instruction (Operations v3 §5)", () => 
       operation_id: "op_rule",
       revision: "r2",
       summary: "Place the basket order.",
-      terms: { total_cents: 1300, currency: "USD" },
+      terms: checkoutTerms(1300),
       expires_at: new Date(Date.now() + 60000).toISOString(),
     });
 

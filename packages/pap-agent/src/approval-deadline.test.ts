@@ -1,7 +1,7 @@
 import { createIdentity, parseApprovalHeader } from "@poppy-lab/pap-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountAction } from "./account";
-import { discovered } from "./company-fixture";
+import { checkoutTerms, discovered } from "./company-fixture";
 import { createRun, loadRun, memoryBackend, releaseRun } from "./runs";
 import {
   withAgentRuntime,
@@ -109,7 +109,7 @@ it.each(["HTTP", "conversation", "nonce replay", "live", "accepted"] as const)(
             revision: "r1",
             state: "proposed",
             expires_at: new Date(deadline).toISOString(),
-            terms: { total_cents: 1200, currency: "USD" },
+            terms: checkoutTerms(1200),
             request:
               path === "conversation"
                 ? {

@@ -27,7 +27,8 @@ import {
 } from "./operation-policy";
 import { operationAccounts, storedOperation } from "./operation-store";
 import { transitionOperation } from "./operation-transitions";
-import { approvalRequiresCard, statedReason } from "./operation-presentation";
+import { approvalRequiresCard } from "./operation-terms";
+import { statedReason } from "./operation-presentation";
 import { refusalFacts } from "./protocol-log";
 import {
   approvalFor,

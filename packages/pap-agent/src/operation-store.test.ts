@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextAutoApproval } from "./auto-approval";
+import { checkoutTerms } from "./company-fixture";
 import {
   ClosedRevisionReplay,
   MAX_CLOSED_REVISIONS,
@@ -16,7 +17,7 @@ import type { Operation } from "./runtime";
 const remote = {
   operation_id: "op_1",
   revision: "r1",
-  terms: { total_cents: 1450, currency: "USD" },
+  terms: checkoutTerms(1450),
   expires_at: new Date(Date.now() + 60_000).toISOString(),
 };
 const request = { url: "https://x.example/orders", body: {} };
@@ -94,7 +95,7 @@ it("keeps why the standing instruction left the terms to the User for the same r
 const dearer = {
   ...remote,
   revision: "r2",
-  terms: { total_cents: 1600, currency: "USD" },
+  terms: checkoutTerms(1600),
 };
 const uncertain = () => {
   const { run, op } = proposed();
