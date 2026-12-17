@@ -20,10 +20,10 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.114",
-    "@ai-sdk/google": "^4.0.132",
-    "@ai-sdk/openai": "^4.0.129",
-    "@ai-sdk/openai-compatible": "^3.0.99",
-    "ai": "^7.1.0"
+    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/google": "^4.0.139",
+    "@ai-sdk/openai": "^4.0.134",
+    "@ai-sdk/openai-compatible": "^3.0.105",
+    "ai": "^7.1.5"
   }
 }
