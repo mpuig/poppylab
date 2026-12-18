@@ -1,13 +1,21 @@
 /**
  * The lab's addresses in local development (plain HTTP, development only):
- * the playground on `localhost:3000` and each Company on its own
- * `*.localhost` name, from 4100 to 4500.
+ * the playground on `localhost:3000` (`RESERVED_LOCAL_PORTS.playground`) and
+ * each Company in `LAB_COMPANIES` on its own `*.localhost` name and port
+ * (4100–4500 for the built-in five; 4600 and 4700 are reserved for voice and
+ * directory, so new Companies start at 4800 via `nextFreeCompanyPort()`).
  *
  * `POPPY_LOCAL_PORT_OFFSET` moves every port by the same number, so a
  * second set of the lab's servers can run beside a developer's own: the
- * browser scenario (`pnpm e2e`) runs on 23000 and 24100 to 24500. The
- * playground's page bundles get the same number from `next.config.ts`.
+ * browser scenario (`pnpm e2e`) runs on 23000 and 24100+. The playground's
+ * page bundles get the same number from `next.config.ts`.
  */
+import {
+  LAB_COMPANIES,
+  RESERVED_LOCAL_PORTS,
+  type LabCompanyId,
+} from "./companies.ts";
+
 function portOffset() {
   let raw: string | undefined;
   try {
@@ -29,14 +37,17 @@ const offset = portOffset();
 const at = (host: string, port: number) => `http://${host}:${port + offset}`;
 
 /** Each local address, by the lab's key for its site. */
-export const LOCAL_ORIGINS = {
-  playground: at("localhost", 3000),
-  juniper: at("juniper.localhost", 4100),
-  lantern: at("noodles.localhost", 4200),
-  harborline: at("harbor.localhost", 4300),
-  northwind: at("northwind.localhost", 4400),
-  fernwick: at("fernwick.localhost", 4500),
-} as const;
+export const LOCAL_ORIGINS: Readonly<
+  Record<"playground" | LabCompanyId, string>
+> = Object.freeze({
+  playground: at("localhost", RESERVED_LOCAL_PORTS.playground),
+  ...(Object.fromEntries(
+    LAB_COMPANIES.map((company) => [
+      company.id,
+      at(company.localHost, company.localPort),
+    ]),
+  ) as Record<LabCompanyId, string>),
+});
 
 /** The local agent, which the local Companies accept as their one client. */
 export const LOCAL_AGENT_ORIGIN = LOCAL_ORIGINS.playground;

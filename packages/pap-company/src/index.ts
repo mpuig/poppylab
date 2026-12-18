@@ -7,6 +7,13 @@ export * from "./site-viewer.ts";
 export { escapeHtml } from "./html.ts";
 export * from "./portal.ts";
 export {
+  createNodeCompany,
+  resolveNodeIsolation,
+  type CompanyIsolation,
+  type NodeCompanyOptions,
+  type NodeCompanyResult,
+} from "./node.ts";
+export {
   createWorkerCompany,
   workerFetchJson,
   type WorkerConfig,

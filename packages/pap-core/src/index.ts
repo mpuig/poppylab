@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LAB_COMPANIES } from "./companies.ts";
 import { LOCAL_ORIGINS } from "./local.ts";
 
 // The playground's pages allow no eval (its Content-Security-Policy), and
@@ -6,17 +7,12 @@ import { LOCAL_ORIGINS } from "./local.ts";
 z.config({ jitless: true });
 
 /**
- * The local example Companies (development only, plain HTTP): Juniper Market,
- * Lantern Noodle Bar, Harborline Bank, Northwind Air and Fernwick Power &
- * Light. Nothing else may use the private-network exception.
+ * The local example Companies (development only, plain HTTP), derived from
+ * `LAB_COMPANIES`. Nothing else may use the private-network exception.
  */
-export const LOCAL_COMPANY_ORIGINS: readonly string[] = [
-  LOCAL_ORIGINS.juniper,
-  LOCAL_ORIGINS.lantern,
-  LOCAL_ORIGINS.harborline,
-  LOCAL_ORIGINS.northwind,
-  LOCAL_ORIGINS.fernwick,
-];
+export const LOCAL_COMPANY_ORIGINS: readonly string[] = LAB_COMPANIES.map(
+  (company) => LOCAL_ORIGINS[company.id],
+);
 export const isLocalCompany = (origin: string) =>
   LOCAL_COMPANY_ORIGINS.includes(origin);
 
@@ -695,6 +691,7 @@ export class PapDiscoveryError extends Error {
     this.trace = trace;
   }
 }
+export * from "./companies.ts";
 export * from "./html.ts";
 export * from "./local.ts";
 export * from "./lab.ts";

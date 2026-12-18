@@ -11,6 +11,7 @@ export {
   type RetryState,
 } from "./protocol-error.ts";
 export { stateDirectory, vault } from "./vault.ts";
+export { LOCAL_AGENT_ORIGIN } from "@poppy-lab/pap-core";
 export { addressKey } from "./address-key.ts";
 export { onWorkers } from "./on-workers.ts";
 export * from "./headers.ts";

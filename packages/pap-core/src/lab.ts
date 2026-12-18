@@ -5,18 +5,16 @@
  * Company's site speaks in that Company's own voice. Local development links
  * to the localhost addresses.
  */
+import {
+  LAB_COMPANIES,
+  RESERVED_LOCAL_PORTS,
+  type LabCompanyId,
+} from "./companies.ts";
 import { escapeHtml } from "./html.ts";
 import { LOCAL_ORIGINS } from "./local.ts";
 import { SPEC_URL } from "./spec-links.ts";
 
-export type LabSite =
-  | "home"
-  | "playground"
-  | "juniper"
-  | "lantern"
-  | "harborline"
-  | "northwind"
-  | "fernwick";
+export type LabSite = "home" | "playground" | LabCompanyId;
 export const LAB_REPOSITORY = "https://github.com/mpuig/poppylab";
 /** Other people's demos of the protocol, as its authors list them. */
 export const DEMOS_URL = "https://personalagentprotocol.org/docs/demos";
@@ -58,86 +56,14 @@ export function labSites(origin: string) {
         ? `${LOCAL_ORIGINS.playground}/playground`
         : "https://poppylab.dev/playground",
     },
-    {
-      id: "juniper" as const,
-      label: "Juniper Market",
-      words: [
-        "grocery store",
-        "supermarket",
-        "supermercado",
-        "supermercat",
-        "supermarché",
-        "épicerie",
-      ],
-      topics: ["grocery", "basket", "product", "delivery", "slot", "order"],
-      area: {
-        en: "groceries",
-        es: "la compra",
-        ca: "la compra",
-        fr: "courses",
-      },
-      url: local ? LOCAL_ORIGINS.juniper : "https://grocery-demo.poppylab.dev",
-    },
-    {
-      id: "lantern" as const,
-      label: "Lantern Noodle Bar",
-      words: ["restaurant", "noodle bar", "restaurante"],
-      topics: [
-        "menu",
-        "dish",
-        "noodle",
-        "delivery",
-        "order",
-        "hour",
-        "opening",
-      ],
-      area: { en: "orders", es: "pedidos", ca: "comandes", fr: "commandes" },
-      url: local ? LOCAL_ORIGINS.lantern : "https://food-demo.poppylab.dev",
-    },
-    {
-      id: "harborline" as const,
-      label: "Harborline Bank",
-      words: ["bank", "banco", "banc", "banque"],
-      topics: [
-        "balance",
-        "checking",
-        "saving",
-        "transfer",
-        "card",
-        "transaction",
-        "spending",
-        "budget",
-        "recipient",
-        "payment",
-      ],
-      area: { en: "banking", es: "banco", ca: "banc", fr: "banque" },
-      url: local ? LOCAL_ORIGINS.harborline : "https://bank-demo.poppylab.dev",
-    },
-    {
-      id: "northwind" as const,
-      label: "Northwind Air",
-      words: ["airline", "aerolínea", "aerolínia", "compagnie aérienne"],
-      topics: ["flight", "baggage", "trip", "seat"],
-      area: { en: "travel", es: "viajes", ca: "viatges", fr: "voyages" },
-      url: local
-        ? LOCAL_ORIGINS.northwind
-        : "https://airline-demo.poppylab.dev",
-    },
-    {
-      id: "fernwick" as const,
-      label: "Fernwick Power & Light",
-      words: [
-        "utility",
-        "power company",
-        "energy company",
-        "compañía eléctrica",
-        "companyia elèctrica",
-        "fournisseur d’électricité",
-      ],
-      topics: ["bill", "usage", "meter", "electricity", "outage", "payment"],
-      area: { en: "electricity", es: "luz", ca: "llum", fr: "électricité" },
-      url: local ? LOCAL_ORIGINS.fernwick : "https://energy-demo.poppylab.dev",
-    },
+    ...LAB_COMPANIES.map((company) => ({
+      id: company.id,
+      label: company.label,
+      words: company.words,
+      topics: company.topics,
+      area: company.area,
+      url: local ? LOCAL_ORIGINS[company.id] : company.publicOrigin,
+    })),
   ];
 }
 
@@ -197,10 +123,10 @@ export function labFootGroups(
 ): LabFootGroup[] {
   const local = /(^|\.)localhost$/.test(new URL(origin).hostname);
   const voiceUrl = local
-    ? "http://localhost:4600"
+    ? `http://localhost:${RESERVED_LOCAL_PORTS.voice}`
     : "https://voice.poppylab.dev";
   const searchUrl = local
-    ? "http://localhost:4700"
+    ? `http://localhost:${RESERVED_LOCAL_PORTS.directory}`
     : "https://search.poppylab.dev";
   return [
     {
