@@ -2,12 +2,11 @@
  * schema, arguments or approval from chat. Capabilities live in this process. */
 import { createHash, randomUUID } from "node:crypto";
 import { LOCAL_AGENT_ORIGIN } from "@poppy-lab/pap-core";
-import { startupAnswer } from "./native-turn";
+import { nativeTurn, startupAnswer } from "./native-turn";
 import { pointsAt } from "./company-names";
 import { typedAddress } from "./connect-command";
-import { rememberedTasks } from "./task-memory";
-import { isTaskCorrection } from "./task-routing-context";
 import { browserChat, runChat, type ChatTurn } from "./chat-engine";
+import { replaceRequest } from "./chat-turn";
 import type { ChatRequest } from "./chat-body";
 import { soleApproval } from "./operation-policy";
 import { reviewTag } from "./shown-operation";
@@ -16,12 +15,13 @@ import {
   reviewCard,
   taskNavigationIdle,
 } from "./chat-model-policy";
-import { originOf } from "./connections";
+import { connectionAt, originOf } from "./connections";
 import { publicMode } from "./deployment";
 import { captureNative, type NativePlan } from "./native-admission";
 import { runNative } from "./native-entry";
 import {
   currentSelection,
+  isPublicSelection,
   NativeWorkspace,
   type Disclosure,
 } from "./native-workspace";
@@ -31,6 +31,7 @@ import {
 } from "./local-native-transport";
 import { json, type CookieStore } from "./web";
 import { loadRun, type Held } from "./runs";
+import { continueLoginTask, dropWaitingRequest } from "./task-memory";
 import { forgetConversationMemory } from "./local-memory";
 
 import type { Run } from "./run-types";
@@ -99,31 +100,77 @@ export function startupChat(request: Request, cookies: CookieStore) {
           written.split(/\s+/u).some(typedAddress)
         )
           return;
+        if (run?.connections.length) return;
         const named = catalog.filter((c) => pointsAt(written, c, true));
-        if (run?.connections.length) {
-          const [c] = run.connections;
-          if (
-            caller.account ||
-            run.connections.length !== 1 ||
-            !c ||
-            !localNativeOrigin(originOf(c)) ||
-            c.accountToken ||
-            c.companyAccount ||
-            c.accountUnavailable ||
-            isTaskCorrection(written)
-          )
-            return;
-          const tasks = rememberedTasks(run);
-          if (tasks.active || tasks.cancelled || tasks.suspended.length) return;
-          if (!catalog.some((item) => pointsAt(written, item)))
-            return "signed-out" as const;
-          if (named.length !== 1 || originOf(named[0]!) !== originOf(c)) return;
-        }
         if (named.length)
           return named.length === 1 && localNativeOrigin(named[0]!.url)
             ? ("addressed" as const)
             : undefined;
         return { preserveQuestion: false, execute: startupAnswer };
+      },
+      resume({ body, provider, modelConfig }, held, connection, waited) {
+        const origin = originOf(connection);
+        if (
+          !caller.authentic ||
+          caller.origin !== LOCAL_AGENT_ORIGIN ||
+          provider !== "openai-compatible" ||
+          !(modelConfig.apiKey || process.env.OPENAI_API_KEY) ||
+          body.url !== undefined ||
+          (body.company !== undefined && body.company !== origin) ||
+          !localNativeOrigin(origin) ||
+          waited.companies.length !== 1 ||
+          waited.companies[0] !== origin ||
+          !waited.taskId ||
+          !waited.asked.trim() ||
+          !connection.accountToken ||
+          connection.auth ||
+          connection.accountUnavailable
+        )
+          return;
+        const candidate: Run = {
+          ...held.run,
+          connections: held.run.connections.map((c) => {
+            if (c !== connection) return c;
+            const copy = { ...c };
+            delete copy.resume;
+            return copy;
+          }),
+        };
+        delete candidate.asking;
+        if (!canContinueRead(candidate)) return;
+        let selection;
+        try {
+          selection = new NativeWorkspace("direct").select(held, origin);
+        } catch {
+          return;
+        }
+        const plan: NativePlan = Object.freeze({
+          kind: "read",
+          target: selection,
+          window: undefined,
+        });
+        const taskId = waited.taskId;
+        const asked = waited.asked;
+        const companies = [...waited.companies];
+        return {
+          preserveQuestion: false,
+          execute: (turn) => {
+            dropWaitingRequest(held.run, connection);
+            continueLoginTask(held.run, taskId, asked, companies);
+            replaceRequest(turn, asked, { show: turn.message });
+            return withLocalNativeTransport(origin, () =>
+              nativeTurn(
+                turn,
+                plan,
+                () => {
+                  throw Error("Unexpected local draft");
+                },
+                undefined,
+                () => {},
+              ),
+            );
+          },
+        };
       },
     })),
   );
@@ -300,6 +347,14 @@ export function localBrowserChat(request: Request, cookies: CookieStore) {
               tag !== reviewTag(origin, card.op))
         )
           return null;
+        const target = connectionAt(held.run, origin);
+        const signedOut =
+          !!target &&
+          !target.accountToken &&
+          !target.companyAccount &&
+          !target.accountUnavailable &&
+          !target.auth;
+        if (signedOut && (!opensSelection || tag !== null)) return null;
         for (const [expiredKey, session] of sessions)
           if (session.until <= Date.now()) retire(expiredKey);
         let previous = sessions.get(key);
@@ -315,7 +370,15 @@ export function localBrowserChat(request: Request, cookies: CookieStore) {
         const pending = previous?.pending;
         const workspace = previous?.workspace ?? new NativeWorkspace("direct");
         try {
-          if (!previous) workspace.select(held, origin);
+          if (!previous) {
+            if (signedOut) workspace.selectPublic(held, origin);
+            else workspace.select(held, origin);
+          }
+          if (
+            isPublicSelection(workspace.selection!) &&
+            (!opensSelection || tag !== null)
+          )
+            return null;
           // Replace the slot even on a bad token. Only this turn can finalize
           // its preview, and only while the slot still belongs to it.
           const session = { workspace, until: Date.now() + 120000 };

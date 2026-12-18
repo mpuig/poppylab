@@ -98,6 +98,60 @@ export type ReadContracts = Map<string, string> & {
   proposals?: InspectedProposals;
 };
 
+function isPublicGetOperation(
+  spec: Record<string, unknown>,
+  op: unknown,
+): boolean {
+  if (!op || typeof op !== "object" || Array.isArray(op)) return false;
+  const record = op as Record<string, unknown>;
+  const scopes = record["x-poppy-scopes"];
+  if (scopes !== undefined && scopes !== null) {
+    if (!Array.isArray(scopes) || scopes.length > 0) return false;
+  }
+  const singleScope = record["x-poppy-scope"];
+  if (singleScope !== undefined && singleScope !== null) {
+    if (typeof singleScope !== "string" || singleScope.trim().length > 0)
+      return false;
+  }
+  const opSecurity = record.security;
+  if (opSecurity !== undefined && opSecurity !== null) {
+    if (!Array.isArray(opSecurity) || opSecurity.length > 0) return false;
+  } else if (spec.security !== undefined && spec.security !== null) {
+    const explicitPublic = Array.isArray(scopes) && scopes.length === 0;
+    if (
+      !explicitPublic &&
+      (!Array.isArray(spec.security) || spec.security.length > 0)
+    )
+      return false;
+  }
+  return true;
+}
+
+function publicOnlySpec(spec: unknown): unknown {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return spec;
+  const record = spec as Record<string, unknown>;
+  const paths = record.paths;
+  if (!paths || typeof paths !== "object" || Array.isArray(paths)) return spec;
+  const filtered: Record<string, unknown> = {};
+  for (const [path, item] of Object.entries(paths as Record<string, unknown>)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    if (!isPublicGetOperation(record, entry.get)) continue;
+    const kept: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(entry)) {
+      if (
+        ["post", "put", "patch", "delete", "options", "head", "trace"].includes(
+          key,
+        )
+      )
+        continue;
+      kept[key] = value;
+    }
+    filtered[path] = kept;
+  }
+  return { ...record, paths: filtered };
+}
+
 export async function openApiConnect(
   connection: Connection,
   url: string,
@@ -108,11 +162,15 @@ export async function openApiConnect(
   readContracts?: ReadContracts,
   gate?: ProposalGate,
   readSignal?: AbortSignal,
+  options?: { publicOnly?: boolean },
 ): Promise<Record<string, ApiTool>> {
+  const publicOnly = options?.publicOnly === true;
+  if (publicOnly && gate) throw Error("Not a public read");
   const company = connection.company!;
   const profile = companyProfile(company);
   const api = { url };
   const spec = described ?? (await outgoingProtocolRequest(api.url));
+  const toolSpec = publicOnly ? publicOnlySpec(spec) : spec;
   // §4.5: the service is the URL in the description's servers.
   const servers = (spec as { servers?: unknown })?.servers;
   const server = Array.isArray(servers)
@@ -128,9 +186,10 @@ export async function openApiConnect(
   } catch {
     labelRoutes = [];
   }
-  const tools = openApiTools(spec, api.url, {
+  const tools = openApiTools(toolSpec, api.url, {
     // Proposals need an allowlisted account Company listing Operations v3.
     allowProposals:
+      !publicOnly &&
       (sandbox ||
         (!!profile.issuer &&
           new URL(api.url).origin === profile.issuer &&
@@ -140,6 +199,8 @@ export async function openApiConnect(
     trace: (message) => trace.push(message),
     deferRequestTrace: true,
     request: async (target, method, body, scopes, prepared) => {
+      if (publicOnly && (method !== "GET" || scopes.length > 0))
+        throw Error("Not a public read");
       // Stopped here, before the Company is asked: `sent: false` tells the
       // model and the demo that this is no answer of the Company's.
       // A read only reads: once allowed, the agent goes on with it.
@@ -235,6 +296,15 @@ export async function openApiConnect(
             noteNeed(connection, need);
             return needResult(need, true, need.scopes);
           }
+          if (
+            publicOnly &&
+            error instanceof ProtocolError &&
+            error.status === 401 &&
+            need
+          ) {
+            noteNeed(connection, { ...need, ...read });
+            return needResult(need, true);
+          }
           throw error;
         }
         if (gate?.replacement) {
@@ -306,8 +376,10 @@ export async function openApiConnect(
       }
     },
   });
-  if (!Object.keys(tools).length)
+  if (!Object.keys(tools).length) {
+    if (publicOnly) return {};
     throw new UserFacingError("No supported OpenAPI operations were found.");
+  }
   connection.apiBase = (
     typeof server === "string"
       ? new URL(server, api.url)
@@ -342,7 +414,7 @@ export async function openApiConnect(
       const options = [];
       for (const [operation, tool] of Object.entries(tools)) {
         if (tool.readOnly === true) readContracts.set(operation, contract);
-        else if (!sandbox && tool.readOnly === undefined)
+        else if (!sandbox && !publicOnly && tool.readOnly === undefined)
           options.push({
             operation,
             schema: tool.schema,
@@ -351,6 +423,7 @@ export async function openApiConnect(
       }
       // Keep the complete menu or none; never retain a live tool or a callback.
       if (
+        !publicOnly &&
         options.length &&
         options.length <= 24 &&
         Buffer.byteLength(JSON.stringify(options)) <= 24000

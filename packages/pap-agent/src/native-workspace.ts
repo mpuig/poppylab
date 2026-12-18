@@ -5,6 +5,7 @@ import { openApiTools } from "@poppy-lab/pap-client";
 import { apiContract, type InspectedProposals } from "./openapi-runtime";
 import type { ProposalRef } from "./approval-question";
 import { originOf } from "./connections";
+import { localNativeOrigin } from "./local-native-transport";
 import type { Run } from "./run-types";
 
 type Conversation = { id: string; run: Run };
@@ -12,7 +13,7 @@ export type NativeSelection = Readonly<{ company: string }>;
 
 // Compare stable identity and consent, not a rotating access token. Fail
 // closed for legacy connections that cannot identify a reconnect.
-function binding({ id, run }: Conversation, company: string) {
+function accountBinding({ id, run }: Conversation, company: string) {
   const matches = run.connections.filter((c) => originOf(c) === company);
   const c = matches[0];
   if (
@@ -42,13 +43,42 @@ function binding({ id, run }: Conversation, company: string) {
   ]);
 }
 
+function publicBinding({ id, run }: Conversation, company: string) {
+  if (!localNativeOrigin(company)) return;
+  const matches = run.connections.filter((c) => originOf(c) === company);
+  const c = matches[0];
+  if (
+    matches.length !== 1 ||
+    !c?.incarnation ||
+    !c.company ||
+    !run.visitor ||
+    c.accountToken ||
+    c.companyAccount ||
+    c.accountUnavailable ||
+    c.auth ||
+    run.archived ||
+    !(Date.now() < run.expires)
+  )
+    return;
+  return JSON.stringify([
+    "public",
+    id,
+    company,
+    run.selectionGeneration,
+    run.visitor,
+    run.epoch,
+    run.memoryGeneration,
+    c.incarnation,
+  ]);
+}
+
 /** Match a stored preference only against a complete live grant identity.
  * Do not persist a second copy of the account, scopes or credentials. */
 export function selectionFingerprint(
   conversation: Conversation,
   company: string,
 ) {
-  const key = binding(conversation, company);
+  const key = accountBinding(conversation, company);
   if (!key || !conversation.run.selectionGeneration) return;
   const connection = conversation.run.connections.find(
     (c) => originOf(c) === company,
@@ -64,6 +94,16 @@ export function selectionFingerprint(
 // Only the exact selection object can be reused. No callback from a caller
 // gets the held run, and a serialized selection has no binding.
 const bindings = new WeakMap<NativeSelection, string>();
+const selectionModes = new WeakMap<NativeSelection, "account" | "public">();
+export function isPublicSelection(selection: NativeSelection) {
+  return selectionModes.get(selection) === "public";
+}
+function bindingFor(selection: NativeSelection, held: Conversation) {
+  const mode = selectionModes.get(selection);
+  if (mode === "public") return publicBinding(held, selection.company);
+  if (mode === "account") return accountBinding(held, selection.company);
+  return undefined;
+}
 
 // Descriptions only. Never store an executor, grant or result for reuse.
 export type ReadHint = {
@@ -184,7 +224,7 @@ export function bindDraft(
 ) {
   const sources = new Map(request.sources);
   for (const origin of accounts) {
-    const key = binding(held, origin);
+    const key = accountBinding(held, origin);
     if (!key) throw Error("Draft account unavailable");
     sources.set(origin, key);
   }
@@ -192,7 +232,7 @@ export function bindDraft(
 }
 export function currentDraft(request: Preparation, held: Conversation) {
   for (const [origin, key] of request.sources ?? [])
-    if (binding(held, origin) !== key) return false;
+    if (accountBinding(held, origin) !== key) return false;
   return true;
 }
 
@@ -202,7 +242,12 @@ export function publishDisclosure(
   request: Preparation,
   payload: string,
 ) {
-  if (request.kind !== "draft" || !request.current()) return;
+  if (
+    isPublicSelection(selection) ||
+    request.kind !== "draft" ||
+    !request.current()
+  )
+    return;
   const card = Object.freeze({
     company: selection.company,
     operation: request.operation,
@@ -220,6 +265,7 @@ function revoke(selection: NativeSelection) {
   revisions.delete(selection);
   latest.delete(selection);
   bindings.delete(selection);
+  selectionModes.delete(selection);
   hints.delete(selection);
 }
 
@@ -229,8 +275,12 @@ export function pinSelectionAccount(
   selection: NativeSelection,
   held: Conversation,
 ) {
-  const expected = bindings.get(selection);
-  return () => !!expected && binding(held, selection.company) === expected;
+  const expected =
+    selectionModes.get(selection) === "account"
+      ? bindings.get(selection)
+      : undefined;
+  return () =>
+    !!expected && accountBinding(held, selection.company) === expected;
 }
 
 export function currentSelection(
@@ -242,7 +292,7 @@ export function currentSelection(
   if (
     held.run.busy &&
     (held.run.busyUntil ?? 0) > Date.now() &&
-    binding(held, selection.company) === expected
+    bindingFor(selection, held) === expected
   )
     return true;
   revoke(selection);
@@ -280,6 +330,7 @@ export class NativeWorkspace {
     const contract = selection && inspectedContract(selection);
     if (
       !selection ||
+      isPublicSelection(selection) ||
       !contract ||
       (!operation && !draftOptions?.length) ||
       !message.trim()
@@ -321,6 +372,7 @@ export class NativeWorkspace {
     const catalog = selection && hints.get(selection)?.proposals;
     if (
       !selection ||
+      isPublicSelection(selection) ||
       !catalog ||
       catalog.contract !== inspectedContract(selection) ||
       new URL(catalog.url).origin !== selection.company
@@ -335,7 +387,10 @@ export class NativeWorkspace {
   }
 
   get disclosure() {
-    const preview = this.selection && previews.get(this.selection);
+    const preview =
+      this.selection && !isPublicSelection(this.selection)
+        ? previews.get(this.selection)
+        : undefined;
     return preview?.request.current() ? preview.card : undefined;
   }
 
@@ -344,6 +399,7 @@ export class NativeWorkspace {
     const preview = selection && previews.get(selection);
     if (
       !selection ||
+      isPublicSelection(selection) ||
       !preview ||
       preview.card !== card ||
       !preview.request.current()
@@ -446,6 +502,7 @@ export class NativeWorkspace {
       : inspectedContract;
     if (
       !selection ||
+      isPublicSelection(selection) ||
       selection.company === ref?.company ||
       hint?.mode !== "direct" ||
       !contract ||
@@ -475,6 +532,7 @@ export class NativeWorkspace {
     const hint = selection && revisions.get(selection);
     if (
       !selection ||
+      isPublicSelection(selection) ||
       !hint ||
       hint.ref.company !== ref.company ||
       hint.ref.proposal !== ref.proposal ||
@@ -494,10 +552,23 @@ export class NativeWorkspace {
   /** Only a user control may call this, never the model or its text. */
   select(conversation: Conversation, company: string) {
     this.clear();
-    const expected = binding(conversation, company);
+    const expected = accountBinding(conversation, company);
     if (!expected) throw Error("No active account for this selection");
     this.#selection = Object.freeze({ company });
     bindings.set(this.#selection, expected);
+    selectionModes.set(this.#selection, "account");
+    if (this.#mode !== "list") hints.set(this.#selection, { mode: this.#mode });
+    return this.#selection;
+  }
+
+  /** Local signed-out demo selection. Read-only; never grants proposal or aside authority. */
+  selectPublic(conversation: Conversation, company: string) {
+    this.clear();
+    const expected = publicBinding(conversation, company);
+    if (!expected) throw Error("No public local Company for this selection");
+    this.#selection = Object.freeze({ company });
+    bindings.set(this.#selection, expected);
+    selectionModes.set(this.#selection, "public");
     if (this.#mode !== "list") hints.set(this.#selection, { mode: this.#mode });
     return this.#selection;
   }

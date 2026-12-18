@@ -398,15 +398,13 @@ signedOutTest.describe("ordinary chat with signed-out Lantern", () => {
       await expectSignInAvailable();
 
       const transcript = page.getByRole("log");
-      for (const { message, kind, answer } of [
+      for (const { message, answer } of [
         {
           message: "My favorite color is periwinkle.",
-          kind: "note",
           answer: "I’ll keep that in mind.",
         },
         {
           message: "What favorite color did I mention earlier?",
-          kind: "about_conversation",
           answer: "Your favorite color is periwinkle.",
         },
       ]) {
@@ -425,14 +423,17 @@ signedOutTest.describe("ordinary chat with signed-out Lantern", () => {
           .getByRole("button", { name: "Send message", exact: true })
           .click();
         const response = await pending;
-        expect(response.url()).toBe(`${PLAYGROUND}/api/chat`);
+        expect(response.url()).toBe(`${PLAYGROUND}/api/chat?action=context`);
         expect(response.request().headers()["x-poppy-conversation"]).toBe(id);
-        expect(response.request().postDataJSON()).not.toHaveProperty("company");
+        expect(response.request().postDataJSON()).toMatchObject({
+          company: COMPANIES.lantern,
+          message,
+          noDecisions: true,
+        });
         expect(response.ok()).toBe(true);
         const body = await response.text();
 
-        // The completed response bounds all provider calls from this turn. The
-        // scripted log distinguishes a real reader call from a local bypass.
+        // Contextual signed-out Native answers directly without a separate reader call.
         const log = await readFile(join(LOGS, "model.log"), "utf8");
         const calls = log
           .split("\n")
@@ -442,19 +443,8 @@ signedOutTest.describe("ordinary chat with signed-out Lantern", () => {
           )
           .filter((call) => call.message === message);
         expect(calls).toEqual([
-          { message, phase: "reading", kind },
           { message, phase: "answer", tools: expect.any(Array) },
         ]);
-        expect(
-          calls[1].tools.filter(
-            (name: string) =>
-              ![
-                "calculate",
-                "forget_earlier",
-                "list_connected_companies",
-              ].includes(name),
-          ),
-        ).toEqual([]);
 
         const turn = /^event: answer\ndata: (.+)$/m.exec(body);
         const result = turn ? JSON.parse(turn[1]!).body : JSON.parse(body);
@@ -475,7 +465,7 @@ signedOutTest.describe("ordinary chat with signed-out Lantern", () => {
 });
 
 signedOutTest(
-  "reuses the reader for an addressed signed-out public request",
+  "reads public Fernwick plans through contextual signed-out Native without a separate reader",
   async ({ page }) => {
     const named = await discoverCompany(page, COMPANIES.fernwick);
     const id = named["X-Poppy-Conversation"];
@@ -488,20 +478,30 @@ signedOutTest(
     await page
       .locator("#task")
       .fill("¿Qué tarifas tiene Fernwick Power & Light?");
-    const pending = page.waitForResponse(`${PLAYGROUND}/api/chat`);
+    const pending = page.waitForResponse(
+      (response) =>
+        response.url() === `${PLAYGROUND}/api/chat?action=context` &&
+        response.request().method() === "POST",
+    );
     await page
       .getByRole("button", { name: "Send message", exact: true })
       .click();
     const response = await pending;
+    expect(response.status()).toBe(200);
     expect(response.request().headers()["x-poppy-conversation"]).toBe(id);
-    expect(response.request().postDataJSON()).not.toHaveProperty("company");
+    expect(response.request().postDataJSON()).toMatchObject({
+      company: COMPANIES.fernwick,
+      message: "¿Qué tarifas tiene Fernwick Power & Light?",
+      noDecisions: true,
+    });
     await expect(page.getByRole("log")).toContainText(
       "Fernwick Power & Light tiene dos tarifas",
     );
     const requests = (await log()).slice(start).trim().split("\n");
     expect(requests).toHaveLength(3);
-    expect(requests[0]).toContain("sole_target");
-    expect(requests[1]).toContain("company_agent_send");
+    expect(requests.join("\n")).not.toContain("sole_target");
+    expect(requests[0]).toContain('"call":"list_reads"');
+    expect(requests[1]).toContain('"call":"call_read"');
   },
 );
 

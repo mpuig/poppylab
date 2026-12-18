@@ -202,6 +202,31 @@ export function askNeed(
 }
 
 /**
+ * Button-only sign-in prompt for Native turns: never persists `connection.resume`
+ * via `keepRequest()` and never sets `run.asking`, so typed "yes" cannot start
+ * OAuth and `canContinueRead(run)` stays true.
+ */
+export function signInButtonQuestion(
+  run: Run,
+  connection: Connection,
+  need: Need,
+  catalog: readonly Nameable[],
+): Question | undefined {
+  const consent = consentFor(connection, need);
+  if (!consent) return undefined;
+  const question = signInQuestion(run, connection, consent.access, catalog);
+  recordAsked(
+    run,
+    connection,
+    connection.accountToken && !connection.accountUnavailable
+      ? [originOf(connection)]
+      : [],
+    question,
+  );
+  return question;
+}
+
+/**
  * The same, kept and asked but not yet recorded: the question, and the
  * accounts it goes with, for a caller that records it after the turn's
  * answer (`ask_account`, `chat-sign-in.ts`).

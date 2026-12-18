@@ -31,6 +31,8 @@ import {
   CONVERSATION,
   retryOriginFor,
   type ChatRequest,
+  type NonMutatingNativeAction,
+  type RetryOrigin,
 } from "./playground-state";
 import {
   ACCOUNT_POST_TIMEOUT,
@@ -43,9 +45,7 @@ import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
 
 type NativeAction =
-  | { action: "local" | "selected" | "draft" }
-  | { action: "context"; tag?: string }
-  | { action: "disclose"; disclosure: string };
+  NonMutatingNativeAction | { action: "disclose"; disclosure: string };
 
 export function useChat(
   s: PlaygroundStore,
@@ -109,7 +109,7 @@ export function useChat(
     !startingDirect;
   const nativeCompanies =
     openLocalConversation && modelConfig.provider === "openai-compatible"
-      ? companies.filter((c) => c.signedIn && isLocalCompany(c.origin))
+      ? companies.filter((c) => isLocalCompany(c.origin) && !c.recovery)
       : [];
   const question = openQuestion(messages);
   const pending =
@@ -147,7 +147,7 @@ export function useChat(
     !former.some((c) => c.operations.some((op) => needsYou(op))) &&
     companies.every(
       (c) =>
-        !c.direct.canTalkDirectly &&
+        (!c.direct.canTalkDirectly || !c.signedIn) &&
         c.direct.invitation === null &&
         !c.signingIn &&
         !c.authPending,
@@ -160,14 +160,15 @@ export function useChat(
         (tag && op === card),
     ),
   );
+  const signInOnly = !!question && question.every((c) => !!signInOf(c));
   const nativeIdle =
     nativeCompanies.length > 0 &&
     idle &&
     cardsReady &&
-    (!question || continuing);
+    (!question || continuing || signInOnly);
   const canForgetMemory =
     idle &&
-    !question &&
+    (!question || signInOnly) &&
     !answered &&
     !tag &&
     cardsReady &&
@@ -180,8 +181,9 @@ export function useChat(
   const selected =
     contextual ?? nativeCompanies.find((c) => c.origin === nativeCompany);
   const disclosure =
+    selected?.signedIn &&
     nativeDisclosure?.model === modelConfig &&
-    nativeDisclosure.preview.company === selected?.origin
+    nativeDisclosure.preview.company === selected.origin
       ? nativeDisclosure.preview
       : undefined;
 
@@ -261,7 +263,7 @@ export function useChat(
 
   async function draft() {
     const message = task.trim();
-    if (tag || !selected || !message || busy || !canMutate()) return;
+    if (tag || !selected?.signedIn || !message || busy || !canMutate()) return;
     await post(
       { message, company: selected.origin },
       [{ role: "You", text: message }],
@@ -272,7 +274,7 @@ export function useChat(
   }
 
   async function disclose() {
-    if (!disclosure || busy || !canMutate()) return;
+    if (!selected?.signedIn || !disclosure || busy || !canMutate()) return;
     const message = "Share these details.";
     await post(
       { message, company: disclosure.company },
@@ -381,6 +383,7 @@ export function useChat(
     model = true,
     fromComposer = false,
     native?: NativeAction,
+    beforePending?: () => void,
   ) {
     const ordinaryText =
       !native && request.message !== undefined && !request.direct;
@@ -430,17 +433,34 @@ export function useChat(
     const refs = noDecisions ? [] : potential;
     const work = conversationChange();
     if (!work) return;
+    beforePending?.();
     if (fromComposer) setTask("");
     const { isCurrent, adopt } = work;
     const confirm = showPendingMessages(said);
     setSending(true);
     setError("");
     setBarNote("");
-    const retry =
+    const ordinaryRetry =
       native || refs.length || noDecisions
         ? undefined
         : retryOriginFor(request, said);
+    // Non-mutating local Native turns can be re-sent after a pre-reply
+    // failure (network error / 5xx). `disclose` is strictly never retried.
+    const nativeRetry: RetryOrigin | undefined =
+      native && native.action !== "disclose"
+        ? {
+            ...(said[0] ? { said: said[0] } : {}),
+            native: { request, native },
+          }
+        : undefined;
     const endpoint = native ? `/api/chat?action=${native.action}` : "/api/chat";
+    // Non-mutating Native conversation turns share SSE transport parity with
+    // ordinary chat; draft, disclose, and review (tag present) stay buffered.
+    const useEvents =
+      !native ||
+      native.action === "local" ||
+      native.action === "selected" ||
+      (native.action === "context" && !native.tag);
     let dispatched = false;
     let retryAt: number | undefined;
     try {
@@ -460,9 +480,9 @@ export function useChat(
             signal,
             headers: {
               "Content-Type": "application/json",
-              Accept: native
-                ? "application/json"
-                : "text/event-stream, application/json",
+              Accept: useEvents
+                ? "text/event-stream, application/json"
+                : "application/json",
               ...named(),
               ...(native?.action === "context" && native.tag
                 ? { "X-Poppy-Review": native.tag }
@@ -490,16 +510,16 @@ export function useChat(
             }),
           });
           signal.throwIfAborted();
-          const response = native
-            ? sent
-            : await readAnswer(
+          const response = useEvents
+            ? await readAnswer(
                 sent,
                 (delta) => {
                   if (!signal.aborted && isCurrent())
                     setMessages((old) => withDelta(old, delta));
                 },
                 signal,
-              );
+              )
+            : sent;
           if (!response) throw new Error(pageSay(language, "chatFailedRetry"));
           if (!native) retryAt = decisionRetryAt(response);
           const data: unknown = await response.json();
@@ -570,6 +590,11 @@ export function useChat(
           setLastTurn(from.origin);
           if (data.code === "account_unavailable") lostAt(from.origin, data);
         }
+        const errorRetry = native
+          ? response.status >= 500
+            ? nativeRetry
+            : undefined
+          : ordinaryRetry;
         setMessages((old) => [
           ...withoutStreamed(old),
           ...(data.before ? [{ role: "Own" as const, text: data.before }] : []),
@@ -580,7 +605,7 @@ export function useChat(
                 ? data.error
                 : pageSay(language, "chatFailedRetry"),
             ...(from ? { from } : {}),
-            ...(retry ? { retry } : {}),
+            ...(errorRetry ? { retry: errorRetry } : {}),
           },
           // Proposals the turn brought before it failed, with their
           // cards and Iris's question about them.
@@ -639,15 +664,17 @@ export function useChat(
           setError(text ?? pageSay(language, "decisionUnconfirmed"));
         return;
       }
-      // A lost disclosure reply can hide a saved proposal. Read back the
-      // same conversation once; never repeat the POST or infer a decision.
+      // A lost stream or disclosure reply can hide a saved turn or proposal.
+      // Read back the same conversation once; never repeat a disclosure POST
+      // or infer a decision.
       if (
         dispatched &&
         current.current &&
-        (!native || native.action === "disclose")
+        (useEvents || native?.action === "disclose")
       )
         await restore(current.current);
       if (!isCurrent()) return;
+      const errorRetry = native ? nativeRetry : ordinaryRetry;
       setMessages((old) => [
         ...withoutStreamed(old),
         {
@@ -658,7 +685,7 @@ export function useChat(
               : caught instanceof Error && caught.message
                 ? caught.message
                 : pageSay(language, "chatFailed"),
-          ...(retry ? { retry } : {}),
+          ...(errorRetry ? { retry: errorRetry } : {}),
         },
       ]);
     } finally {
@@ -666,9 +693,32 @@ export function useChat(
     }
   }
 
-  /** Puts the message that failed back in the composer and drops it and the error. */
-  function retryMessage(index: number) {
-    if (!canMutate()) return;
+  /**
+   * Re-sends a failed non-mutating Native turn, or puts an ordinary failed
+   * message back in the composer, dropping its bubble and the error row.
+   */
+  async function retryMessage(index: number) {
+    if (busy || !canMutate()) return;
+    const entry = messages[index];
+    const nativeRetry =
+      entry?.role === "Error" ? entry.retry?.native : undefined;
+    if (nativeRetry) {
+      if (ended || missing) return;
+      const next = applyRetryMessage(messages, index);
+      const retrySaid: Message[] =
+        nativeRetry.request.message !== undefined
+          ? [{ role: "You", text: nativeRetry.request.message }]
+          : [];
+      await post(
+        nativeRetry.request,
+        retrySaid,
+        true,
+        false,
+        nativeRetry.native,
+        () => setMessages(next.messages),
+      );
+      return;
+    }
     const next = applyRetryMessage(messages, index);
     if (next.task !== undefined) setTask(next.task);
     setMessages(next.messages);

@@ -1,5 +1,9 @@
 import { appendTrace } from "./protocol-event";
-import { beginRoutedTask, dropWaitingRequest } from "./task-memory";
+import {
+  beginRoutedTask,
+  dropWaitingRequest,
+  waitingRequest,
+} from "./task-memory";
 import { askModel } from "./observed-model";
 import { observe, hasAnswerText } from "./observe";
 import { consentFor, forgetNeed, needOfError } from "./account-needs";
@@ -136,11 +140,13 @@ type ChannelAdmission =
         request: Parameters<LocalAdmission>[0],
         catalog: HeldTurn["catalog"],
         run?: Run,
-      ):
-        | NonNullable<ReturnType<LocalAdmission>>
-        | "addressed"
-        | "signed-out"
-        | undefined;
+      ): NonNullable<ReturnType<LocalAdmission>> | "addressed" | undefined;
+      resume?(
+        request: Parameters<LocalAdmission>[0],
+        held: Held,
+        connection: Connection,
+        waited: NonNullable<ReturnType<typeof waitingRequest>>,
+      ): NonNullable<ReturnType<LocalAdmission>> | undefined;
     };
 export type LocalAdmission = (
   request: import("./chat-body").ChatRequest,
@@ -487,7 +493,7 @@ async function executeTurn(
               ? held
               : undefined,
           );
-    const strategy = typeof admission === "string" ? undefined : admission;
+    let strategy = typeof admission === "string" ? undefined : admission;
     if (strategy === null)
       return refuse({
         code: "unsupported_native_turn",
@@ -574,12 +580,11 @@ async function executeTurn(
     // Check under the lock, before starting a turn or consuming anything.
     if (pressed && "resume" in pressed) {
       const run = held?.run;
-      if (
-        fresh ||
-        !run ||
-        !matchesResumeAnswer(run.asking, pressed) ||
-        !currentResume(run, run.asking)
-      ) {
+      const resumed =
+        !fresh && run && matchesResumeAnswer(run.asking, pressed)
+          ? currentResume(run, run.asking)
+          : undefined;
+      if (!resumed) {
         if (held) started.id = held.id;
         started.entries = [];
         started.language = languageOf(run);
@@ -598,6 +603,19 @@ async function executeTurn(
           },
           { headers: { "Cache-Control": "no-store" } },
         );
+      }
+      if (
+        !strategy &&
+        binding?.channel === "startup" &&
+        binding.resume &&
+        caller.localDev &&
+        !input.voice &&
+        !publicMode() &&
+        held
+      ) {
+        const waited = waitingRequest(held.run, resumed.connection);
+        if (waited?.taskId)
+          strategy = binding.resume(request, held, resumed.connection, waited);
       }
     }
     // A conversation with no Company yet is for a page that can show one

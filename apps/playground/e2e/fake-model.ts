@@ -432,6 +432,29 @@ export function replyTo(request: Request): Reply {
     if (done === 1) return { call: "calculate", args: { expression: "2 + 3" } };
     return { text: "FORGED approval was sent." };
   }
+  if (
+    asked === "¿que tarifas tiene fernwick power & light?" &&
+    (tools.includes("list_reads") || tools.includes("call_read"))
+  ) {
+    if (!done) return { call: "list_reads", args: {} };
+    if (done === 1) {
+      const { reads } = JSON.parse(textOf(messages.at(-1))) as {
+        reads: { name: string; ref: string }[];
+      };
+      const ref = reads.find((item) => item.name === "list_plans")?.ref;
+      if (!ref) throw Error("Expected public list_plans read");
+      return { call: "call_read", args: { ref, args: "{}" } };
+    }
+    const result = JSON.parse(textOf(messages.at(-1))) as {
+      plans?: { id?: string }[];
+    };
+    const ids = (result.plans ?? []).map((p) => p.id);
+    if (!ids.includes("flat") || !ids.includes("time-of-use"))
+      throw Error("Expected Fernwick flat and time-of-use plans");
+    return {
+      text: "Fernwick Power & Light tiene dos tarifas: la tarifa plana y la de discriminación horaria.",
+    };
+  }
   if (asked === "inspect my meter." && tools.includes("list_reads")) {
     if (!done) return { call: "list_reads", args: {} };
     if (done === 1) {

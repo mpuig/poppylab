@@ -774,7 +774,7 @@ export function Conversation({
               </select>
             </label>
           )}
-          {native?.selected && !native.reviewing && (
+          {native?.selected?.signedIn && !native.reviewing && (
             <button
               type="button"
               className="ghost-button"

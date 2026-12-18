@@ -2530,7 +2530,10 @@ it("offers missing permission without saving an ordinary proposal replay", async
       prepare: workspace.disclose(card, termsMessage),
     });
     expect(posts).toEqual([]);
-    expect(saved.asking).toHaveProperty("signin");
+    expect(saved.asking).toBeUndefined();
+    expect(saved.transcript?.at(-1)?.choices?.[0]?.answer).toHaveProperty(
+      "signin",
+    );
     expect(saved.connections[1]!.resume).toBeUndefined();
     expect(saved.connections[1]!.operations?.local).toBeUndefined();
     expect(saved.history.at(-1)?.content).not.toContain("Approved.");
@@ -4571,7 +4574,10 @@ it("does not learn a recent read from listing alone or a missing grant", async (
       expect(readHints(native)?.reads).toBeUndefined();
       const after = await step("Check the balance", undefined, { native });
       expect(offered[0]).not.toContain("lookup_recent");
-      expect(after.asking).toHaveProperty("signin");
+      expect(after.asking).toBeUndefined();
+      expect(after.transcript?.at(-1)?.choices?.[0]?.answer).toHaveProperty(
+        "signin",
+      );
       expect(reads).toEqual([]);
       expect(readHints(native)?.reads).toBeUndefined();
     },
@@ -4881,9 +4887,16 @@ it("does not confer account access by selecting a Company", async () => {
       const native = new NativeWorkspace().select({ id, run: initial }, c);
       const run = await step("Read my balance", c, { native });
       expect(reads).toEqual([]);
-      expect(run.asking).toHaveProperty("signin");
+      expect(run.asking).toBeUndefined();
+      expect(run.transcript?.at(-1)?.choices?.[0]?.answer).toHaveProperty(
+        "signin",
+      );
       expect(run.connections[1]!.resume).toBeUndefined();
-      await step("Yes", c, { native, status: 400 });
+      io.model.mockResolvedValueOnce("Use the sign-in button.");
+      const afterYes = await step("Yes", c, { native });
+      expect(afterYes.asking).toBeUndefined();
+      expect(afterYes.connections.every(({ auth }) => !auth)).toBe(true);
+      expect(reads).toEqual([]);
       expect(io.discover).not.toHaveBeenCalled();
     },
     (run) => {
@@ -4947,7 +4960,7 @@ it("starts ordinary read consent only after explicit user action on a Native mis
       expect(offered).toEqual({ signin: { company: c, access: "read" } });
       if (!("signin" in offered)) throw Error("Missing sign-in choice");
       const pending = (await loadRun(visitor, id))!.run;
-      expect(pending.asking).toEqual(offered);
+      expect(pending.asking).toBeUndefined();
       expect(pending.connections[1]!.resume).toBeUndefined();
       expect(pending.connections.every(({ auth }) => !auth)).toBe(true);
       expect(bind).not.toHaveBeenCalled();
@@ -4958,9 +4971,10 @@ it("starts ordinary read consent only after explicit user action on a Native mis
 
       io.transport.mockClear();
       io.discover.mockClear();
-      expect((await send("Yes")).status).toBe(400);
+      io.model.mockResolvedValueOnce("Please use the sign-in button.");
+      expect((await send("Yes")).status).toBe(200);
       const unchanged = (await loadRun(visitor, id))!.run;
-      expect(unchanged.asking).toEqual(offered);
+      expect(unchanged.asking).toBeUndefined();
       expect(unchanged.connections).toEqual(pending.connections);
       expect(bind).not.toHaveBeenCalled();
       expect(io.discover).not.toHaveBeenCalled();
@@ -5006,7 +5020,7 @@ it("starts ordinary read consent only after explicit user action on a Native mis
       expect(saved.asking).toBeUndefined();
       expect(grant).toEqual(pending.connections[1]);
       expect(saved.connections[0]).toEqual(before.connections[0]);
-      expect(io.model).toHaveBeenCalledTimes(1);
+      expect(io.model).toHaveBeenCalledTimes(2);
       expect(io.ask).not.toHaveBeenCalled();
       expect(io.discover.mock.calls.map(([url]) => url)).toEqual([c]);
       expect(io.transport.mock.calls.map(([url]) => url)).toEqual([

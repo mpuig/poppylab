@@ -3,7 +3,7 @@
 import { forgetNeed, hasNeed, takeNeed } from "./account-needs";
 import { connectionNote } from "./account-permissions";
 import { calculateTool, type Calculated } from "./calculate-tool";
-import { askNeed } from "./chat-questions";
+import { signInButtonQuestion } from "./chat-questions";
 import {
   answerLanguage,
   ownAnswer,
@@ -772,7 +772,11 @@ function recordAnswer(
 ) {
   const { conversation: run, scope } = turn;
   const spokenIn = answerLanguage(turn);
-  const source = { context: scope.context, spokenIn: spokenIn ?? null };
+  const source = {
+    context: scope.context,
+    typed: turn.typed,
+    spokenIn: spokenIn ?? null,
+  };
   const data = results.length
     ? JSON.stringify(results).slice(0, 20000)
     : undefined;
@@ -796,9 +800,10 @@ function recordAnswer(
     : review
       ? askApproval(run, [], [review], turn.catalog)
       : ((prepared ? askAboutBrought(turn, scope.before!) : undefined) ??
-        // Never persist a Native request as an ordinary OAuth continuation.
-        // Selection and disclosure tickets require fresh admission after login.
-        (need && askNeed(run, at, need, turn.catalog, undefined)));
+        // Never persist a Native request as an ordinary OAuth continuation
+        // or set `run.asking`: typed "yes" must not start OAuth and
+        // `canContinueRead(run)` must stay true.
+        (need && signInButtonQuestion(run, at, need, turn.catalog)));
   const from = companyRef(run, originOf(at));
   const lost = lostAccess(run, at, scope.knewLost);
   return json(

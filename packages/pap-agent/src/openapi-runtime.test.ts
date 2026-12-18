@@ -27,10 +27,14 @@ vi.mock("node:fs/promises", () => ({
     throw Object.assign(new Error("fixture missing"), { code: "ENOENT" });
   }),
 }));
+import { LOCAL_ORIGINS } from "@poppy-lab/pap-core";
 import { takeNeed } from "./account-needs";
+import { discovered } from "./company-fixture";
+import { withLocalNativeTransport } from "./local-native-transport";
+import { openApiConnect, type ReadContracts } from "./openapi-runtime";
 import { transitionOperation } from "./operation-transitions";
 import { ProtocolError, createIdentity, type JWK } from "@poppy-lab/pap-client";
-import { connect, type Operation } from "./runtime";
+import { connect, type Connection, type Operation } from "./runtime";
 import { example } from "./runtime-fixture";
 
 let dpop: JWK;
@@ -778,6 +782,175 @@ it("logs a request the Company refused with its status and error code, never its
       { kind: "http-error", method: "GET", url: "/products", status: 404 },
       { kind: "http-error", method: "GET", url: "/products", status: 503 },
     ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+function signedOutLocalDemo(
+  origin: string,
+  name: string,
+  { conversation = false }: { conversation?: boolean } = {},
+): Connection {
+  const company = discovered(origin, name);
+  if (conversation) {
+    company.document.agent = {
+      protocols: [
+        {
+          type: "poppy",
+          endpoint: `${origin}/agent/conversations`,
+          description: `${name} conversations`,
+        },
+      ],
+    };
+  }
+  return {
+    url: origin,
+    visitor: "fixture-visitor",
+    user: "fixture-user",
+    company,
+  };
+}
+
+it("loads read-only company_agent_send/read for signed-out Harborline when OpenAPI has 0 public GETs", async () => {
+  const harborline = LOCAL_ORIGINS.harborline;
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("POPPY_PUBLIC", "false");
+  vi.stubEnv("PAP_ALLOW_PRIVATE_NETWORK", "true");
+  try {
+    const connection = signedOutLocalDemo(harborline, "Harborline", {
+      conversation: true,
+    });
+    rediscover.mockResolvedValueOnce(connection.company!);
+    transport.mockResolvedValueOnce({
+      paths: {
+        "/accounts": {
+          get: {
+            operationId: "list_accounts",
+            "x-poppy-scopes": ["poppy:read"],
+            security: [{ dpop: ["poppy:read"] }],
+          },
+        },
+        "/transfers": {
+          post: {
+            operationId: "create_transfer",
+            "x-poppy-proposal": true,
+            "x-poppy-scopes": ["poppy:write"],
+            security: [{ dpop: ["poppy:write"] }],
+            responses: { "403": {} },
+          },
+        },
+      },
+    });
+    const readContracts: ReadContracts = new Map();
+    const tools = await withLocalNativeTransport(harborline, () =>
+      connect(
+        connection,
+        [],
+        [],
+        {
+          asked: "Ask Harborline about checking accounts.",
+          companies: () => [{ url: harborline, name: "Harborline" }],
+          chosen: [harborline],
+        },
+        readContracts,
+      ),
+    );
+    expect(Object.keys(tools).sort()).toEqual([
+      "company_agent_read",
+      "company_agent_send",
+    ]);
+    expect(tools.company_agent_send!.readOnly).toBe(true);
+    expect(tools.company_agent_read!.readOnly).toBe(true);
+    expect(readContracts.size).toBe(0);
+    expect(readContracts.proposals).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("openApiConnect publicOnly keeps only public GETs, omits proposals, and turns 401 into sign_in_required without throwing", async () => {
+  const juniper = LOCAL_ORIGINS.juniper;
+  const connection = signedOutLocalDemo(juniper, "Juniper");
+  const spec = {
+    paths: {
+      "/menu": {
+        get: { operationId: "get_menu", "x-poppy-scopes": [] },
+      },
+      "/orders": {
+        get: { operationId: "get_orders", "x-poppy-scopes": ["poppy:read"] },
+        post: {
+          operationId: "place_order",
+          "x-poppy-proposal": true,
+          "x-poppy-scopes": ["poppy:write"],
+          responses: { "403": {} },
+        },
+      },
+      "/legacy-secured": {
+        get: { operationId: "legacy_secured", "x-poppy-scope": "poppy:read" },
+      },
+      "/header-secured": {
+        get: {
+          operationId: "header_secured",
+          security: [{ dpop: [] }],
+        },
+      },
+    },
+  };
+  const readContracts: ReadContracts = new Map();
+  const tools = await openApiConnect(
+    connection,
+    `${juniper}/poppy/openapi.json`,
+    [],
+    false,
+    spec,
+    readContracts,
+    undefined,
+    undefined,
+    { publicOnly: true },
+  );
+  expect(Object.keys(tools)).toEqual(["get_menu"]);
+  expect(readContracts.has("get_menu")).toBe(true);
+  expect(readContracts.proposals).toBeUndefined();
+
+  transport.mockRejectedValueOnce(new ProtocolError(401, "sign_in_required"));
+  const result = await tools.get_menu!.execute({});
+  expect(result).toMatchObject({
+    error: "sign_in_required",
+    sent: true,
+  });
+  expect(takeNeed(connection)).toEqual({ kind: "signin", read: true });
+});
+
+it("throws when a signed-out local demo has neither public OpenAPI GETs nor a conversation endpoint", async () => {
+  const harborline = LOCAL_ORIGINS.harborline;
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("POPPY_PUBLIC", "false");
+  vi.stubEnv("PAP_ALLOW_PRIVATE_NETWORK", "true");
+  try {
+    const connection = signedOutLocalDemo(harborline, "Harborline", {
+      conversation: false,
+    });
+    rediscover.mockResolvedValueOnce(connection.company!);
+    transport.mockResolvedValueOnce({
+      paths: {
+        "/accounts": {
+          get: {
+            operationId: "list_accounts",
+            "x-poppy-scopes": ["poppy:read"],
+          },
+        },
+      },
+    });
+    await expect(
+      withLocalNativeTransport(harborline, () =>
+        connect(connection, [], [], {
+          asked: "Check Harborline.",
+          companies: () => [{ url: harborline, name: "Harborline" }],
+          chosen: [harborline],
+        }),
+      ),
+    ).rejects.toThrow("No supported OpenAPI operations were found.");
   } finally {
     vi.unstubAllEnvs();
   }

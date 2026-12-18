@@ -26,7 +26,10 @@ import { espiConnect } from "./espi-runtime";
 import { fdxConnect, fdxShaped, under } from "./fdx-runtime";
 import { mcpConnect } from "./mcp-runtime";
 import { ucpConnect } from "./ucp-runtime";
-import { localNativeTransportOrigin } from "./local-native-transport";
+import {
+  hasLocalNativeTransport,
+  isLocalNativeTransportOrigin,
+} from "./local-native-transport";
 import { openApiConnect, type ProposalGate } from "./openapi-runtime";
 import type { Connection } from "./run-types";
 import {
@@ -141,8 +144,8 @@ export async function connect(
     `Poppy ${profile.version} Session ${connection.accountToken ? "signed in" : "signed out"} · delegated ES256 Session header · Poppy-Version ${POPPY_VERSION}${declared ? ` · Poppy-Extensions ${declared}` : ""}`,
     { kind: "session", signedIn: !!connection.accountToken },
   );
-  const localOrigin = localNativeTransportOrigin();
-  if (!localOrigin) await readTasks(connection, trace);
+  const localTransport = hasLocalNativeTransport();
+  if (!localTransport) await readTasks(connection, trace);
   // The generic adapter gets the Company's own API: the first OpenAPI
   // description, or else MCP. An FDX-shaped description is used only through
   // the native adapter, with Use FDX on, and never generically (§3.3).
@@ -168,22 +171,78 @@ export async function connect(
     }
   }
   api ??= company.document.apis?.find((item) => item.type === "mcp");
-  // The local host permits only the scoped OpenAPI adapter. Never start
-  // MCP, domain adapters or a Company conversation from this context.
-  if (gate || localOrigin) {
+  // The local host permits only the scoped OpenAPI adapter (plus read-only
+  // public conversation tools for signed-out local demos). Never start MCP,
+  // domain adapters or handoff tools from this context.
+  if (gate || localTransport) {
     const origin = new URL(connection.url).origin;
+    const publicLocal =
+      localTransport &&
+      !gate &&
+      !connection.accountToken &&
+      !connection.companyAccount;
     if (
-      (localOrigin && localOrigin !== origin) ||
+      (localTransport && !isLocalNativeTransportOrigin(origin)) ||
       !addressed ||
-      api?.type !== "openapi" ||
       isSandbox(origin) ||
       profile.issuer !== origin ||
-      new URL(api.url).origin !== origin
+      (!publicLocal &&
+        (api?.type !== "openapi" || new URL(api.url).origin !== origin)) ||
+      (publicLocal &&
+        api?.type === "openapi" &&
+        new URL(api.url).origin !== origin)
     )
       throw Error("Expected an account OpenAPI Company");
+    if (publicLocal) {
+      const apiTools =
+        api?.type === "openapi"
+          ? await openApiConnect(
+              connection,
+              api.url,
+              trace,
+              false,
+              spec,
+              readContracts,
+              undefined,
+              readSignal,
+              { publicOnly: true },
+            )
+          : {};
+      const endpoint = conversationEndpoint(company);
+      const publicConversation: Record<string, ApiTool> = {};
+      if (endpoint && new URL(endpoint).origin === origin) {
+        const raw = conversationTools(connection, {
+          ...conversationOptions(connection, endpoint, trace, shown),
+          allowProposals: false,
+        });
+        for (const name of [
+          "company_agent_send",
+          "company_agent_read",
+        ] as const) {
+          const tool = raw[name];
+          if (tool) publicConversation[name] = { ...tool, readOnly: true };
+        }
+        if (Object.keys(publicConversation).length) {
+          const url = bareUrl(endpoint);
+          pushTraceEvent(trace, `Company Agent conversations at ${url}`, {
+            kind: "company-agent",
+            url,
+          });
+        }
+      }
+      const merged = { ...apiTools, ...publicConversation };
+      if (readContracts)
+        for (const name of Object.keys(publicConversation))
+          readContracts.delete(name);
+      if (!Object.keys(merged).length)
+        throw new UserFacingError(
+          "No supported OpenAPI operations were found.",
+        );
+      return onlyAsked(connection, merged, addressed, trace);
+    }
     const tools = await openApiConnect(
       connection,
-      api.url,
+      api!.url,
       trace,
       false,
       spec,

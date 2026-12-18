@@ -387,13 +387,6 @@ export async function chooseCompany(
     !turn.correctedLogin &&
     asked === turn.written &&
     turn.read !== undefined;
-  // A signed-out local demo still supports public requests and commands.
-  // Only a complete local reading can rule out the need for a router here.
-  if (canReadStatus && turn.localReading === "signed-out") {
-    const read = await readingOf(turn);
-    if (read?.localOnly || read?.kind === "connection_status")
-      return ownTurn(turn);
-  }
   // Routing and reading can overlap; neither starts Company discovery.
   const routed = routeCompany(run, asked, chose, {
     ...(body.companies === true ? { catalog } : {}),

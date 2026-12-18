@@ -163,7 +163,7 @@ export type HeldTurn = {
    * no reading was asked.
    */
   read?: () => Promise<Reading | null | undefined>;
-  localReading?: "addressed" | "signed-out";
+  localReading?: "addressed";
   /** Check typed commands before setting up the routed Company's tools. */
   commands?: true;
   /** Whether the reading lists a change whose outcome it could name. */

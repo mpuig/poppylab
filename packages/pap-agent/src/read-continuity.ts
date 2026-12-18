@@ -1,4 +1,5 @@
 import { originOf } from "./connections";
+import { localNativeOrigin } from "./local-native-transport";
 import { soleApproval } from "./operation-policy";
 import type { Operation, Run } from "./run-types";
 
@@ -40,7 +41,14 @@ export function noPendingReadWork(
       (c) =>
         c.auth ||
         c.resume ||
-        c.conversation ||
+        (c.conversation &&
+          !(
+            !c.accountToken &&
+            !c.companyAccount &&
+            localNativeOrigin(originOf(c)) &&
+            !c.conversation.direct &&
+            !c.conversation.invitation
+          )) ||
         // Retained outcomes are not pending work. Contact still requires
         // the plan's own selection, capability and dispatch checks.
         (!review &&

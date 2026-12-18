@@ -8,6 +8,7 @@ import { connectionAt, MAX_CONNECTIONS } from "./connections";
 import {
   currentSelection,
   currentDraft,
+  isPublicSelection,
   takePreparation,
   takeAside,
   type Aside,
@@ -100,6 +101,7 @@ export function currentServiceReadChoice(
     return false;
   const connection = connectionAt(run, company);
   return (
+    !isPublicSelection(selection) &&
     aside.review === null &&
     aside.message === message &&
     aside.current() &&
@@ -277,6 +279,7 @@ export function captureNative(input: NativeInput, serverKey = false) {
       if (
         !aside ||
         !selection ||
+        isPublicSelection(selection) ||
         ticket !== undefined ||
         read !== undefined ||
         explicit ||
@@ -297,6 +300,7 @@ export function captureNative(input: NativeInput, serverKey = false) {
         !currentDraft(preparation, held) ||
         preparation.message !== request.written ||
         !selection ||
+        isPublicSelection(selection) ||
         read !== undefined ||
         explicit !== undefined ||
         body.noDecisions === true
@@ -318,13 +322,15 @@ export function captureNative(input: NativeInput, serverKey = false) {
         return Object.freeze({ kind: "local", window });
       return null;
     }
-    if (review)
+    if (review) {
+      if (isPublicSelection(read)) return null;
       return Object.freeze({
         kind: "review",
         target: read,
         review,
         window,
       });
+    }
     return Object.freeze({ kind: "read", target: read, window });
   };
 }

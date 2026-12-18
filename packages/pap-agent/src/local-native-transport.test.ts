@@ -4,6 +4,8 @@ import { LOCAL_COMPANY_ORIGINS } from "@poppy-lab/pap-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connected, discovered } from "./company-fixture";
 import {
+  hasLocalNativeTransport,
+  isLocalNativeTransportOrigin,
   localNativeOrigin,
   localNativeTransportOrigin,
   withLocalNativeTransport,
@@ -29,7 +31,8 @@ vi.doMock(clientRequire.resolve("undici"), () => ({
   fetch: pinnedFetch,
 }));
 
-const [origin, other] = LOCAL_COMPANY_ORIGINS as readonly [
+const [origin, other, third] = LOCAL_COMPANY_ORIGINS as readonly [
+  string,
   string,
   string,
   ...string[],
@@ -240,4 +243,133 @@ it("reads service metadata and sends the signed PAP request only to the selected
   expect(
     new Headers(pinnedFetch.mock.calls[1]![1].headers).get("authorization"),
   ).toBe(`DPoP ${connection.token}`);
+});
+
+it("rejects empty, duplicate, and non-local origin lists without running work", async () => {
+  const work = vi.fn(async () => {});
+  for (const invalid of [
+    [],
+    [origin, origin],
+    [origin, outside],
+    [origin, alias],
+    [origin, `${origin}/`],
+  ]) {
+    await expect(withLocalNativeTransport(invalid, work)).rejects.toThrow(
+      "not allowed",
+    );
+  }
+  expect(work).not.toHaveBeenCalled();
+  expect(hasLocalNativeTransport()).toBe(false);
+  expect(isLocalNativeTransportOrigin(origin)).toBe(false);
+});
+
+it("confines a multi-origin pair immutably, allows narrowing, and rejects widening", async () => {
+  pinnedFetch.mockImplementation(async (url) =>
+    Response.json({ origin: url.origin }),
+  );
+  const pair = [origin, other];
+  await withLocalNativeTransport(pair, async () => {
+    pair.push(third);
+    expect(hasLocalNativeTransport()).toBe(true);
+    expect(localNativeTransportOrigin()).toBeUndefined();
+    expect(isLocalNativeTransportOrigin(origin)).toBe(true);
+    expect(isLocalNativeTransportOrigin(other)).toBe(true);
+    expect(isLocalNativeTransportOrigin(third)).toBe(false);
+
+    await expect(outgoingProtocolRequest(origin)).resolves.toEqual({ origin });
+    await expect(outgoingProtocolRequest(other)).resolves.toEqual({
+      origin: other,
+    });
+    for (const blocked of [third, alias, outside]) {
+      await expect(outgoingProtocolRequest(blocked)).rejects.toThrow("outside");
+      await expect(outgoingDiscoverCompany(blocked)).rejects.toThrow("outside");
+    }
+
+    const work = vi.fn(async () => {});
+    for (const widened of [[origin, other, third], [other, third], third]) {
+      await expect(withLocalNativeTransport(widened, work)).rejects.toThrow(
+        "not allowed",
+      );
+    }
+    expect(work).not.toHaveBeenCalled();
+
+    await withLocalNativeTransport([other, origin], async () => {
+      expect(localNativeTransportOrigin()).toBeUndefined();
+      expect(isLocalNativeTransportOrigin(origin)).toBe(true);
+      expect(isLocalNativeTransportOrigin(other)).toBe(true);
+    });
+
+    await withLocalNativeTransport(origin, async () => {
+      expect(localNativeTransportOrigin()).toBe(origin);
+      expect(isLocalNativeTransportOrigin(origin)).toBe(true);
+      expect(isLocalNativeTransportOrigin(other)).toBe(false);
+      await expect(outgoingProtocolRequest(origin)).resolves.toEqual({
+        origin,
+      });
+      await expect(outgoingProtocolRequest(other)).rejects.toThrow("outside");
+      await expect(
+        withLocalNativeTransport([origin, other], work),
+      ).rejects.toThrow("not allowed");
+      await withLocalNativeTransport([origin], async () => {
+        expect(localNativeTransportOrigin()).toBe(origin);
+      });
+    });
+
+    expect(work).not.toHaveBeenCalled();
+    expect(localNativeTransportOrigin()).toBeUndefined();
+    expect(isLocalNativeTransportOrigin(other)).toBe(true);
+    await expect(outgoingProtocolRequest(other)).resolves.toEqual({
+      origin: other,
+    });
+  });
+
+  expect(hasLocalNativeTransport()).toBe(false);
+  expect(localNativeTransportOrigin()).toBeUndefined();
+  expect(isLocalNativeTransportOrigin(origin)).toBe(false);
+  expect(isLocalNativeTransportOrigin(other)).toBe(false);
+});
+
+it("still pins discovery redirects and rejects out-of-set papRequest under multi-origin scope", async () => {
+  pinnedFetch.mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: { location: `${other}/.well-known/poppy.json` },
+    }),
+  );
+  await expect(
+    withLocalNativeTransport([origin, other], () =>
+      outgoingDiscoverCompany(origin),
+    ),
+  ).rejects.toThrow("outside the required origin");
+  expect(pinnedFetch).toHaveBeenCalledExactlyOnceWith(
+    new URL(`${origin}/.well-known/poppy.json`),
+    expect.objectContaining({ redirect: "manual" }),
+  );
+  expect(lookup).toHaveBeenCalledTimes(1);
+
+  lookup.mockClear();
+  const inSet = connected(origin, "Demo", "poppy:read");
+  const outOfSet = connected(third, "Third", "poppy:read");
+  await withLocalNativeTransport([origin, other], async () => {
+    await expect(papRequest(inSet, `${third}/reading`, "GET")).rejects.toThrow(
+      "outside",
+    );
+    await expect(
+      papRequest(outOfSet, `${origin}/reading`, "GET"),
+    ).rejects.toThrow("outside");
+  });
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it("rejects widening from a single-origin scope to a multi-origin pair", async () => {
+  const work = vi.fn(async () => {});
+  await withLocalNativeTransport(origin, async () => {
+    expect(localNativeTransportOrigin()).toBe(origin);
+    expect(isLocalNativeTransportOrigin(origin)).toBe(true);
+    expect(isLocalNativeTransportOrigin(other)).toBe(false);
+    await expect(
+      withLocalNativeTransport([origin, other], work),
+    ).rejects.toThrow("not allowed");
+  });
+  expect(work).not.toHaveBeenCalled();
 });

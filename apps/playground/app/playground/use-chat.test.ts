@@ -77,6 +77,7 @@ function setup() {
   const account = {
     decisionBlocked: () => undefined,
     reconcileDecision: vi.fn(),
+    accountAction: vi.fn(),
   } as unknown as AccountActions;
   const chat = (enabled = true) => useChat(state, lifecycle, account, enabled);
   const fetch = vi
@@ -96,6 +97,20 @@ function streamedReply() {
   );
 }
 
+function truncatedStreamReply() {
+  return new Response(
+    'event: message.delta\ndata: {"message":"m1","index":0,"text":"Part."}\n\n',
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
+function streamedServerError() {
+  return new Response(
+    'event: answer\ndata: {"status":503,"headers":{},"body":{"error":"Upstream unavailable."}}\n\n',
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
 function messageUpdates(state: PlaygroundStore) {
   return vi
     .mocked(state.setMessages)
@@ -110,14 +125,22 @@ afterEach(() => {
 });
 
 describe("useChat local Native sessions", () => {
-  it("offers only signed-in local demo companies in an eligible conversation", () => {
+  it("offers local demo companies without recovery in an eligible conversation", () => {
     const { state, chat } = setup();
     state.companies.push(signedIn("https://other.example"));
     state.companies.push({
       ...signedIn(LOCAL_ORIGINS.juniper),
       signedIn: false,
     });
-    expect(chat().native?.companies.map((c) => c.origin)).toEqual([company]);
+    state.companies.push({
+      ...signedIn(LOCAL_ORIGINS.lantern),
+      signedIn: false,
+      recovery: "Sign in again.",
+    });
+    expect(chat().native?.companies.map((c) => c.origin)).toEqual([
+      company,
+      LOCAL_ORIGINS.juniper,
+    ]);
     expect(chat().native?.selected).toBeUndefined();
     expect(chat(false).native).toBeUndefined();
     state.conversation = undefined;
@@ -168,7 +191,7 @@ describe("useChat local Native sessions", () => {
     expect(chat().native?.selected).toBeUndefined();
   });
 
-  it("sends unselected text as local JSON with several local Companies and leaves a suggested Company unselected", async () => {
+  it("sends unselected text as local SSE with several local Companies and leaves a suggested Company unselected", async () => {
     const { state, chat, send, fetch } = setup();
     const origin = LOCAL_ORIGINS.juniper;
     state.companies.push(signedIn(origin));
@@ -187,7 +210,7 @@ describe("useChat local Native sessions", () => {
         headers: {
           [CONVERSATION]: conversation,
           "Content-Type": "application/json",
-          Accept: "application/json",
+          Accept: "text/event-stream, application/json",
         },
       }),
     );
@@ -210,7 +233,13 @@ describe("useChat local Native sessions", () => {
       "a non-local connection",
       (s) => s.companies.push(signedIn("https://other.example")),
     ],
-    ["no signed-in local Company", (s) => (s.companies[0]!.signedIn = false)],
+    [
+      "a local Company in recovery",
+      (s) => {
+        s.companies[0]!.signedIn = false;
+        s.companies[0]!.recovery = "Sign in again.";
+      },
+    ],
     ["no named conversation", (s) => (s.conversation = undefined)],
     [
       "another provider",
@@ -282,6 +311,203 @@ describe("useChat local Native sessions", () => {
     );
     expect(html).toContain('<option value="">No company selected</option>');
     expect(html).toContain(`<option value="${company}">Company</option>`);
+    expect(html).toContain("Draft locally");
+  });
+
+  it("uses automatic context for a sole signed-out local demo, hides Draft locally, and blocks draft and disclose", async () => {
+    const { state, chat, send, fetch } = setup();
+    state.companies = [
+      companyFromView({ origin: company, name: "Company", signedIn: false }),
+    ];
+    state.nativeDisclosure = { preview: disclosure, model: modelConfig };
+
+    expect(chat().native).toMatchObject({
+      selected: { origin: company, signedIn: false },
+      automatic: true,
+      disclosure: undefined,
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(Conversation, {
+        p: {
+          ...state,
+          native: chat().native,
+          canWrite: () => false,
+          moreAccess: () => false,
+          extensionSignIn: () => false,
+          offersSignIn: () => false,
+        } as unknown as Playground,
+        transcript: { current: null },
+        taskInput: { current: null },
+      }),
+    );
+    expect(html).toContain(
+      '<option value="context" disabled="" selected="">Company (automatic)</option>',
+    );
+    expect(html).not.toContain("Draft locally");
+
+    await chat().native!.draft();
+    await chat().native!.disclose();
+    expect(fetch).not.toHaveBeenCalled();
+
+    await send();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/chat?action=context");
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      company,
+      message: state.task,
+      noDecisions: true,
+    });
+  });
+
+  it("routes multi signed-out local demos via local or explicit selected and blocks draft and disclose", async () => {
+    const { state, chat, send, fetch } = setup();
+    const second = LOCAL_ORIGINS.juniper;
+    state.companies = [
+      companyFromView({ origin: company, name: "Company", signedIn: false }),
+      companyFromView({ origin: second, name: "Juniper", signedIn: false }),
+    ];
+
+    expect(chat().native?.companies.map((c) => c.origin)).toEqual([
+      company,
+      second,
+    ]);
+    expect(chat().native?.selected).toBeUndefined();
+
+    await send();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/chat?action=local");
+    const localBody = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+    expect(localBody).toMatchObject({
+      message: state.task,
+      noDecisions: true,
+    });
+    expect(localBody).not.toHaveProperty("company");
+
+    chat().native!.selectNativeCompany(second);
+    expect(chat().native?.selected).toMatchObject({
+      origin: second,
+      signedIn: false,
+    });
+    expect(chat().native?.automatic).toBe(false);
+
+    state.nativeDisclosure = {
+      preview: { ...disclosure, company: second },
+      model: modelConfig,
+    };
+    await chat().native!.draft();
+    await chat().native!.disclose();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await send();
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/chat?action=selected");
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+      company: second,
+      message: state.task,
+      noDecisions: true,
+    });
+  });
+
+  it("keeps signed-out canTalkDirectly in Native while direct and invitation still exit Native", async () => {
+    const { state, chat, send, fetch } = setup();
+    state.companies = [
+      companyFromView({
+        origin: company,
+        name: "Company",
+        signedIn: false,
+        directConversation: { conversation: true },
+      }),
+    ];
+    expect(chat().native).toMatchObject({
+      selected: { origin: company },
+      automatic: true,
+    });
+    expect(chat().forgetMemory).toBeDefined();
+    await send();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/chat?action=context");
+
+    state.companies = [
+      companyFromView({
+        origin: company,
+        name: "Company",
+        signedIn: false,
+        directConversation: { invitation: "" },
+      }),
+    ];
+    expect(chat().native?.selected).toBeUndefined();
+    expect(chat().forgetMemory).toBeUndefined();
+    await send();
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/chat");
+
+    state.companies = [
+      companyFromView({
+        origin: company,
+        name: "Company",
+        signedIn: false,
+        directConversation: { direct: true },
+      }),
+    ];
+    expect(chat().native).toBeUndefined();
+    expect(chat().forgetMemory).toBeUndefined();
+    await send();
+    expect(fetch.mock.calls[2]?.[0]).toBe("/api/chat");
+  });
+
+  it("stays in Native on typed Send during a sign-in-only question while clicking Sign in still uses accountAction", async () => {
+    const { state, chat, send, fetch, account } = setup();
+    const signInChoice = {
+      label: "Sign in to Company",
+      answer: { signin: { company, access: "read" as const } },
+    };
+    state.companies = [
+      companyFromView({ origin: company, name: "Company", signedIn: false }),
+    ];
+    state.messages = [
+      {
+        role: "Own",
+        text: "Sign in to view your account.",
+        choices: [signInChoice],
+      },
+    ];
+
+    expect(chat().native).toMatchObject({
+      selected: { origin: company },
+      automatic: true,
+    });
+    expect(chat().forgetMemory).toBeDefined();
+
+    await send();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/chat?action=context");
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      company,
+      message: state.task,
+      noDecisions: true,
+    });
+
+    await chat().choose(signInChoice);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(account.accountAction).toHaveBeenCalledWith(
+      "signin",
+      company,
+      undefined,
+      "read",
+      undefined,
+      expect.any(Function),
+      true,
+    );
+
+    // Mixed choices (non-signInOnly) still exit Native and block forgetMemory.
+    state.messages = [
+      {
+        role: "Own",
+        text: "Sign in or pick?",
+        choices: [signInChoice, { label: "Company", answer: { company } }],
+      },
+    ];
+    expect(chat().native?.selected).toBeUndefined();
+    expect(chat().forgetMemory).toBeUndefined();
+    await send();
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/chat");
   });
 
   it("does not replace an explicit selection when only another Company remains", () => {
@@ -333,6 +559,7 @@ describe("useChat local Native sessions", () => {
     await send();
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe("/api/chat?action=context");
+    expect(new Headers(init?.headers).get("Accept")).toBe("application/json");
     expect(new Headers(init?.headers).get("X-Poppy-Review")).toBe("review-tag");
     const body = JSON.parse(String(init?.body));
     expect(body.noDecisions).toBe(true);
@@ -440,15 +667,86 @@ describe("useChat local Native sessions", () => {
     expect(chat().native?.automatic).toBe(true);
   });
 
-  it.each(["local", "context", "selected", "draft", "disclose"] as const)(
-    "keeps %s buffered without fallback, retry or reconciliation",
+  it.each(["local", "context", "selected"] as const)(
+    "uses SSE transport for %s, restores on stream/network failure, and attaches non-mutating retry",
     async (action) => {
       const { state, chat, send, fetch, lifecycle, account } = setup();
       if (action === "local") chat().native!.selectNativeCompany("");
       if (action === "selected") chat().native!.selectNativeCompany(company);
+
+      fetch.mockResolvedValueOnce(streamedReply());
+      await send();
+      fetch.mockResolvedValueOnce(
+        Response.json(
+          { error: "Not eligible.", operationState: "uncertain" },
+          { status: 409 },
+        ),
+      );
+      await send();
+      fetch.mockRejectedValueOnce(new Error("Connection lost"));
+      await send();
+      fetch.mockResolvedValueOnce(truncatedStreamReply());
+      await send();
+
+      expect(fetch.mock.calls.map(([path]) => path)).toEqual(
+        Array(4).fill(`/api/chat?action=${action}`),
+      );
+      for (const [, request] of fetch.mock.calls) {
+        expect(request?.headers).toMatchObject({
+          Accept: "text/event-stream, application/json",
+        });
+        expect(JSON.parse(String(request?.body)).noDecisions).toBe(true);
+      }
+      // Network drop and malformed/truncated SSE stream both read back via restore().
+      expect(vi.mocked(lifecycle.restore).mock.calls).toEqual([
+        [conversation],
+        [conversation],
+      ]);
+      expect(account.reconcileDecision).not.toHaveBeenCalled();
+      const expectedRetry = {
+        retry: expect.objectContaining({
+          native: expect.objectContaining({
+            native: { action },
+          }),
+        }),
+      };
+      expect(messageUpdates(state)).toEqual([
+        { role: "Agent", text: "Part.", streaming: "m1" },
+        { role: "Agent", text: "Done.", steps: [] },
+        { role: "Error", text: "Not eligible." },
+        { role: "Error", text: "Connection lost", ...expectedRetry },
+        { role: "Agent", text: "Part.", streaming: "m1" },
+        { role: "Error", text: expect.any(String), ...expectedRetry },
+      ]);
+    },
+  );
+
+  it.each(["draft", "disclose", "review"] as const)(
+    "keeps %s buffered JSON without SSE parsing or reconciliation and never attaches retry to disclose",
+    async (kind) => {
+      const { state, chat, send, fetch, lifecycle, account } = setup();
+      if (kind === "review") {
+        state.companies = [
+          {
+            ...signedIn(company),
+            operations: [
+              {
+                operation_id: "op",
+                revision: "r1",
+                state: "proposed",
+                expires_at: new Date(Date.now() + 60_000).toISOString(),
+                tapOnly: true,
+                requiresHumanApproval: true,
+                reviewTag: "review-tag",
+              },
+            ],
+          },
+        ];
+      }
+      const action = kind === "review" ? "context" : kind;
       async function submit() {
-        if (action === "draft") await chat().native!.draft();
-        else if (action === "disclose") {
+        if (kind === "draft") await chat().native!.draft();
+        else if (kind === "disclose") {
           state.nativeDisclosure = { preview: disclosure, model: modelConfig };
           await chat().native!.disclose();
         } else await send();
@@ -472,11 +770,11 @@ describe("useChat local Native sessions", () => {
       for (const [, request] of fetch.mock.calls) {
         expect(request?.headers).toMatchObject({ Accept: "application/json" });
         const body = JSON.parse(String(request?.body));
-        if (action === "draft" || action === "disclose")
+        if (kind === "draft" || kind === "disclose")
           expect(body).not.toHaveProperty("noDecisions");
         else expect(body.noDecisions).toBe(true);
       }
-      if (action === "disclose") {
+      if (kind === "disclose") {
         expect(vi.mocked(lifecycle.restore).mock.calls).toEqual([
           [conversation],
           [conversation],
@@ -485,19 +783,296 @@ describe("useChat local Native sessions", () => {
       expect(account.reconcileDecision).not.toHaveBeenCalled();
       const updated = messageUpdates(state);
       expect(updated.some((message) => message.streaming)).toBe(false);
+      const expectedNative =
+        kind === "review"
+          ? { action: "context", tag: "review-tag" }
+          : { action };
+      const expectedRetry =
+        kind === "disclose"
+          ? {}
+          : {
+              retry: expect.objectContaining({
+                native: expect.objectContaining({
+                  native: expectedNative,
+                }),
+              }),
+            };
       expect(updated).toEqual([
         { role: "Error", text: "Not eligible." },
         {
           role: "Error",
           text:
-            action === "disclose"
+            kind === "disclose"
               ? expect.stringContaining("pending proposal")
               : "Connection lost",
+          ...expectedRetry,
         },
-        { role: "Error", text: expect.any(String) },
+        { role: "Error", text: expect.any(String), ...expectedRetry },
       ]);
+      if (kind === "disclose") {
+        for (const message of updated) expect(message.retry).toBeUndefined();
+      }
     },
   );
+
+  it.each(["local", "context", "selected"] as const)(
+    "retries %s cleanly after malformed SSE stream and SSE-wrapped 5xx failures",
+    async (action) => {
+      const { state, chat, send, fetch, lifecycle } = setup();
+      state.setMessages = vi.fn((update) => {
+        state.messages =
+          typeof update === "function" ? update(state.messages) : update;
+      });
+      lifecycle.showPendingMessages = (said) => {
+        if (said.length) state.messages = [...state.messages, ...said];
+        return vi.fn();
+      };
+      if (action === "local") chat().native!.selectNativeCompany("");
+      if (action === "selected") chat().native!.selectNativeCompany(company);
+
+      // 1. Truncated SSE stream triggers restore, strips streaming bubble, and retries cleanly.
+      fetch.mockResolvedValueOnce(truncatedStreamReply());
+      await send();
+      expect(lifecycle.restore).toHaveBeenCalledExactlyOnceWith(conversation);
+      expect(state.messages.some((m) => m.streaming)).toBe(false);
+      const streamErrIndex = state.messages.findIndex(
+        (m) => m.role === "Error",
+      );
+      expect(streamErrIndex).toBeGreaterThan(-1);
+      expect(state.messages[streamErrIndex]?.retry?.native?.native).toEqual({
+        action,
+      });
+
+      fetch.mockResolvedValueOnce(streamedReply());
+      await chat().retryMessage(streamErrIndex);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls[1]?.[0]).toBe(`/api/chat?action=${action}`);
+      expect(fetch.mock.calls[1]?.[1]?.headers).toMatchObject({
+        Accept: "text/event-stream, application/json",
+      });
+      expect(state.messages.some((m) => m.role === "Error")).toBe(false);
+      expect(state.messages.some((m) => m.streaming)).toBe(false);
+      expect(state.messages.at(-1)).toMatchObject({
+        role: "Agent",
+        text: "Done.",
+      });
+
+      // 2. SSE-wrapped 5xx reply sets retry and retryMessage re-sends the exact action.
+      state.task = "Second streamed attempt.";
+      fetch.mockResolvedValueOnce(streamedServerError());
+      await send();
+      const sse5xxIndex = state.messages.findIndex((m) => m.role === "Error");
+      expect(sse5xxIndex).toBeGreaterThan(-1);
+      expect(state.messages[sse5xxIndex]?.text).toBe("Upstream unavailable.");
+      expect(state.messages[sse5xxIndex]?.retry?.native?.native).toEqual({
+        action,
+      });
+
+      fetch.mockResolvedValueOnce(streamedReply());
+      await chat().retryMessage(sse5xxIndex);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(fetch.mock.calls[3]?.[0]).toBe(`/api/chat?action=${action}`);
+      expect(state.messages.some((m) => m.role === "Error")).toBe(false);
+      expect(state.messages.at(-1)).toMatchObject({
+        role: "Agent",
+        text: "Done.",
+      });
+    },
+  );
+
+  it.each(["local", "context", "selected", "draft"] as const)(
+    "retries %s with the exact native action after a network error or 5xx reply",
+    async (action) => {
+      const { state, chat, send, fetch, lifecycle } = setup();
+      state.setMessages = vi.fn((update) => {
+        state.messages =
+          typeof update === "function" ? update(state.messages) : update;
+      });
+      lifecycle.showPendingMessages = (said) => {
+        if (said.length) state.messages = [...state.messages, ...said];
+        return vi.fn();
+      };
+      if (action === "local") chat().native!.selectNativeCompany("");
+      if (action === "selected") chat().native!.selectNativeCompany(company);
+      const submit = () =>
+        action === "draft" ? chat().native!.draft() : send();
+
+      // 1. Network error sets retry and retryMessage re-sends the exact action.
+      fetch.mockRejectedValueOnce(new Error("Connection lost"));
+      await submit();
+      const netErrIndex = state.messages.findIndex((m) => m.role === "Error");
+      expect(netErrIndex).toBeGreaterThan(-1);
+      expect(state.messages[netErrIndex]?.retry?.native?.native).toEqual({
+        action,
+      });
+
+      fetch.mockResolvedValueOnce(
+        Response.json(
+          action === "draft"
+            ? { text: "Drafted.", disclosure }
+            : { text: "Recovered." },
+        ),
+      );
+      await chat().retryMessage(netErrIndex);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls[1]?.[0]).toBe(fetch.mock.calls[0]?.[0]);
+      expect(fetch.mock.calls[1]?.[1]?.headers).toEqual(
+        fetch.mock.calls[0]?.[1]?.headers,
+      );
+      expect(fetch.mock.calls[1]?.[1]?.body).toEqual(
+        fetch.mock.calls[0]?.[1]?.body,
+      );
+      expect(state.messages.some((m) => m.role === "Error")).toBe(false);
+      expect(state.messages.filter((m) => m.role === "You")).toHaveLength(1);
+      if (action === "draft") {
+        expect(chat().native!.disclosure).toEqual(disclosure);
+      }
+
+      // 2. 5xx reply sets retry and retryMessage re-sends the exact action.
+      state.task = "Second attempt.";
+      fetch.mockResolvedValueOnce(
+        Response.json({ error: "Upstream unavailable." }, { status: 503 }),
+      );
+      await submit();
+      const serverErrIndex = state.messages.findIndex(
+        (m) => m.role === "Error",
+      );
+      expect(serverErrIndex).toBeGreaterThan(-1);
+      expect(state.messages[serverErrIndex]?.retry?.native?.native).toEqual({
+        action,
+      });
+
+      fetch.mockResolvedValueOnce(Response.json({ text: "Recovered again." }));
+      await chat().retryMessage(serverErrIndex);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(fetch.mock.calls[3]?.[0]).toBe(`/api/chat?action=${action}`);
+      expect(fetch.mock.calls[3]?.[1]?.body).toEqual(
+        fetch.mock.calls[2]?.[1]?.body,
+      );
+
+      // 3. 4xx reply does not set retry and never replays.
+      state.task = "Third attempt.";
+      fetch.mockResolvedValueOnce(
+        Response.json({ error: "Not eligible." }, { status: 409 }),
+      );
+      await submit();
+      const clientErrIndex = state.messages.findIndex(
+        (m) => m.role === "Error",
+      );
+      expect(clientErrIndex).toBeGreaterThan(-1);
+      expect(state.messages[clientErrIndex]?.retry).toBeUndefined();
+      await chat().retryMessage(clientErrIndex);
+      expect(fetch).toHaveBeenCalledTimes(5);
+    },
+  );
+
+  it("preserves X-Poppy-Review on context retry and respects canMutate, busy, and conversationChange", async () => {
+    const { state, chat, send, fetch, lifecycle } = setup();
+    state.setMessages = vi.fn((update) => {
+      state.messages =
+        typeof update === "function" ? update(state.messages) : update;
+    });
+    lifecycle.showPendingMessages = (said) => {
+      if (said.length) state.messages = [...state.messages, ...said];
+      return vi.fn();
+    };
+    state.companies = [
+      {
+        ...signedIn(company),
+        operations: [
+          {
+            operation_id: "op",
+            revision: "r1",
+            state: "proposed",
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            tapOnly: true,
+            requiresHumanApproval: true,
+            reviewTag: "review-tag",
+          },
+        ],
+      },
+    ];
+    fetch.mockRejectedValueOnce(new Error("Connection lost"));
+    await send();
+    const errIndex = state.messages.findIndex((m) => m.role === "Error");
+    expect(errIndex).toBeGreaterThan(-1);
+    const snapshot = [...state.messages];
+
+    // Guard 1: canMutate() === false
+    lifecycle.canMutate = () => false;
+    await chat().retryMessage(errIndex);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(state.messages).toEqual(snapshot);
+    lifecycle.canMutate = () => true;
+
+    // Guard 2: busy === true
+    state.busy = true;
+    await chat().retryMessage(errIndex);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(state.messages).toEqual(snapshot);
+    state.busy = false;
+
+    // Guard 3: conversationChange() returns undefined
+    const origChange = lifecycle.conversationChange;
+    lifecycle.conversationChange = () => undefined;
+    await chat().retryMessage(errIndex);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(state.messages).toEqual(snapshot);
+    lifecycle.conversationChange = origChange;
+
+    // Allowed retry preserves X-Poppy-Review header
+    fetch.mockResolvedValueOnce(Response.json({ text: "Reviewed." }));
+    await chat().retryMessage(errIndex);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/chat?action=context");
+    expect(
+      new Headers(fetch.mock.calls[1]?.[1]?.headers).get("X-Poppy-Review"),
+    ).toBe("review-tag");
+  });
+
+  it("never sets retry or replays disclose on 5xx, network error, or truncated JSON", async () => {
+    const { state, chat, fetch, lifecycle } = setup();
+    state.setMessages = vi.fn((update) => {
+      state.messages =
+        typeof update === "function" ? update(state.messages) : update;
+    });
+    lifecycle.showPendingMessages = (said) => {
+      if (said.length) state.messages = [...state.messages, ...said];
+      return vi.fn();
+    };
+
+    const failures: Array<() => void> = [
+      () =>
+        fetch.mockResolvedValueOnce(
+          Response.json({ error: "Server error." }, { status: 502 }),
+        ),
+      () => fetch.mockRejectedValueOnce(new Error("Connection lost")),
+      () =>
+        fetch.mockResolvedValueOnce(
+          new Response('{"text":"truncated', {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+    ];
+
+    for (const [attempt, fail] of failures.entries()) {
+      state.nativeDisclosure = { preview: disclosure, model: modelConfig };
+      fail();
+      await chat().native!.disclose();
+      const errIndex = state.messages.findIndex((m) => m.role === "Error");
+      expect(errIndex).toBeGreaterThan(-1);
+      expect(state.messages[errIndex]?.retry).toBeUndefined();
+      await chat().retryMessage(errIndex);
+      expect(fetch).toHaveBeenCalledTimes(attempt + 1);
+    }
+
+    // Single restore() readback on network error and truncated JSON (not 5xx JSON reply).
+    expect(vi.mocked(lifecycle.restore).mock.calls).toEqual([
+      [conversation],
+      [conversation],
+    ]);
+  });
 
   it("keeps ordinary posts streaming, even when they name the visible Native Company", async () => {
     const { state, chat, fetch } = setup();

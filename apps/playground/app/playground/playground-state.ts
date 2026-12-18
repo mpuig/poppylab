@@ -145,14 +145,27 @@ export const statementsShown = (c: CompanyState) =>
   extensionOf(c)?.key === "fdx" &&
   c.scopes.split(" ").includes("fdx:STATEMENTS");
 
+/** Non-mutating local Native actions that may be retried after a pre-reply failure. */
+export type NonMutatingNativeAction =
+  | { action: "local" | "selected" | "draft" }
+  | { action: "context"; tag?: string };
+
+/** Replay payload for a failed non-mutating local Native turn (never `disclose`). */
+export type NativeRetry = {
+  request: ChatRequest;
+  native: NonMutatingNativeAction;
+};
+
 /**
  * What an Error row remembers of the action that produced it: the failed
- * user bubble to drop on retry, and the typed words to put back in the
- * composer (never a button's label or a Direct Conversation action).
+ * user bubble to drop on retry, the typed words to put back in the composer
+ * (never a button's label or a Direct Conversation action), or a replayable
+ * non-mutating local Native turn.
  */
 export type RetryOrigin = {
   text?: string;
   said?: Message;
+  native?: NativeRetry;
 };
 export type PageMessage = Message & { retry?: RetryOrigin };
 

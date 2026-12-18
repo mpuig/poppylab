@@ -20,7 +20,10 @@ import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { approveInConversation } from "./conversations";
 import { defaultGrantStamp, matchesDefaultGrant } from "./default-grant";
 import { allowedLocalOrigins } from "./deployment";
-import { localNativeTransportOrigin } from "./local-native-transport";
+import {
+  hasLocalNativeTransport,
+  isLocalNativeTransportOrigin,
+} from "./local-native-transport";
 import { validateHttpApprovalResult } from "./operation-validation";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation } from "./run-types";
@@ -63,17 +66,16 @@ export function resetRetryStoreForTest() {
 }
 
 function assertLocalNativeDestination(url: string): string | undefined {
-  const origin = localNativeTransportOrigin();
-  if (origin === undefined) return;
+  if (!hasLocalNativeTransport()) return;
   const target = new URL(url);
   if (
-    target.origin !== origin ||
+    !isLocalNativeTransportOrigin(target.origin) ||
     target.protocol !== "http:" ||
     target.username ||
     target.password
   )
     throw new Error("Request outside the Local Native transport origin");
-  return origin;
+  return target.origin;
 }
 
 /** Shared outgoing protocol request wrapper: ensures Retry-After persistence first. */

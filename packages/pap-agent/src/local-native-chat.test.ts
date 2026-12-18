@@ -7,14 +7,27 @@ import { checkoutTerms, connected } from "./company-fixture";
 import { reviewTag, shownOperations } from "./shown-operation";
 import { account } from "./account";
 import { answerConversation } from "./model-conversation";
+import { canContinueRead } from "./chat-model-policy";
+import {
+  askToResume,
+  keepRequest,
+  signInButtonQuestion,
+} from "./chat-questions";
+import { localNativeTransportOrigin } from "./local-native-transport";
 import { nativeTurn } from "./native-turn";
-import { NativeWorkspace, readHints } from "./native-workspace";
+import {
+  currentSelection,
+  isPublicSelection,
+  NativeWorkspace,
+  readHints,
+  type NativeSelection,
+} from "./native-workspace";
 import { apiContract } from "./openapi-runtime";
 import type { Operation, Run } from "./run-types";
 import { acquireRun, createRun, loadRun, memoryBackend, saveRun } from "./runs";
 import { runWithAgentRuntime } from "./runtime-config";
 import { signalScopeLoss } from "./scope-loss";
-import { recordOwnTurn } from "./transcript";
+import { recordOwnTurn, shownTranscript } from "./transcript";
 import { accountCookie, json, type CookieStore } from "./web";
 
 const { askModel, lookup } = vi.hoisted(() => ({
@@ -1318,3 +1331,463 @@ it("preserves scope-loss precedence over request abort on local Native turns", (
     const after = (await readRun())!.run;
     expect(after.busy).toBeFalsy();
   }));
+
+function signedOutConnection(
+  signed: ReturnType<typeof connected> & {
+    visitor?: string;
+    incarnation?: string;
+    companyAccount?: string;
+    consentVersion?: number;
+  },
+) {
+  const copy = { ...signed };
+  delete copy.accountToken;
+  delete copy.token;
+  delete copy.companyAccount;
+  delete copy.scopes;
+  delete copy.consentVersion;
+  return copy;
+}
+
+it.each(["selected", "context"] as const)(
+  "admits signed-out local demo %s read via publicBinding (including active public conversation)",
+  (action) =>
+    withLocalRuntime(async () => {
+      const conversation = await browserConversation((signed) => [
+        {
+          ...signedOutConnection(signed),
+          conversation: {
+            endpoint: `${company}/agent/conversations`,
+            id: "conv_public_1",
+            seen: [],
+          },
+        },
+      ]);
+      vi.mocked(nativeTurn).mockResolvedValueOnce(fixtureNativeReply());
+      const response = await conversation.send({
+        query: `?action=${action}`,
+        fields: { message: "What is on the menu?" },
+      });
+      expect(response.status).toBe(200);
+      expect(nativeTurn).toHaveBeenCalledTimes(1);
+      const plan = vi.mocked(nativeTurn).mock.calls[0]?.[1];
+      expect(plan).toMatchObject({ kind: "read", target: { company } });
+      expect(
+        plan &&
+          "target" in plan &&
+          isPublicSelection(plan.target as NativeSelection),
+      ).toBe(true);
+    }),
+);
+
+it("invalidates publicBinding on sign-in and requires fresh signed-in selection before drafting", () =>
+  withLocalRuntime(async () => {
+    const conversation = await browserConversation((signed) => [
+      signedOutConnection(signed),
+    ]);
+    let publicSelection: NativeSelection | undefined;
+    vi.mocked(nativeTurn).mockImplementationOnce(async (_turn, plan) => {
+      if (plan.kind === "read") publicSelection = plan.target;
+      return fixtureNativeReply();
+    });
+    expect(
+      (await conversation.send({ query: "?action=selected" })).status,
+    ).toBe(200);
+    expect(publicSelection).toBeDefined();
+    expect(isPublicSelection(publicSelection!)).toBe(true);
+
+    // Sign the connection in between turns.
+    const held = await acquireRun(conversation.visitor, conversation.id);
+    if (!held || held === "busy") throw Error("No lease");
+    Object.assign(held.run.connections[0]!, {
+      accountToken: "fixture-account-token",
+      token: "fixture-access-token",
+      companyAccount: "fixture-account",
+      scopes: "poppy:read poppy:write",
+      consentVersion: 1,
+    });
+    expect(currentSelection(publicSelection!, held)).toBe(false);
+    await saveRun(conversation.visitor, held);
+
+    // Draft cannot reuse the invalidated public selection.
+    await refused(await conversation.send({ query: "?action=draft" }), 400, {
+      code: "unsupported_native_turn",
+    });
+    expect(nativeTurn).toHaveBeenCalledTimes(1);
+
+    // Next selected read opens a fresh signed-in account selection.
+    let accountSelection: NativeSelection | undefined;
+    vi.mocked(nativeTurn).mockImplementationOnce(async (_turn, plan) => {
+      if (plan.kind === "read") accountSelection = plan.target;
+      return fixtureNativeReply();
+    });
+    expect(
+      (await conversation.send({ query: "?action=selected" })).status,
+    ).toBe(200);
+    expect(accountSelection).toBeDefined();
+    expect(accountSelection).not.toBe(publicSelection);
+    expect(isPublicSelection(accountSelection!)).toBe(false);
+  }));
+
+it("refuses draft, disclose, and review when signed out, and blocks NativeWorkspace mutations on public selections", () =>
+  withLocalRuntime(async () => {
+    const conversation = await browserConversation((signed) => [
+      signedOutConnection(signed),
+    ]);
+    vi.mocked(nativeTurn).mockResolvedValueOnce(fixtureNativeReply());
+    expect(
+      (await conversation.send({ query: "?action=selected" })).status,
+    ).toBe(200);
+    vi.mocked(nativeTurn).mockClear();
+
+    await refused(await conversation.send({ query: "?action=draft" }), 400, {
+      code: "unsupported_native_turn",
+    });
+    await refused(
+      await conversation.send({
+        query: "?action=disclose",
+        disclosure: "fixture-token",
+      }),
+      400,
+      { code: "unsupported_native_turn" },
+    );
+    await refused(
+      await conversation.send({
+        query: contextQuery,
+        tag: "fixture-review-tag",
+        fields: { noDecisions: true },
+      }),
+      400,
+      { code: "unsupported_native_turn" },
+    );
+    expect(nativeTurn).not.toHaveBeenCalled();
+
+    const saved = (await conversation.readRun())!;
+    const workspace = new NativeWorkspace("direct");
+    const selection = workspace.selectPublic(
+      { id: conversation.id, run: saved.run },
+      company,
+    );
+    expect(isPublicSelection(selection)).toBe(true);
+    expect(() =>
+      workspace.draft("place_order", { type: "object" }, "Order"),
+    ).toThrow();
+    expect(() => workspace.draftFromContract("Order")).toThrow();
+    const fakeCard = Object.freeze({
+      company,
+      operation: "place_order",
+      payload: "{}",
+    });
+    expect(() => workspace.previewDraft(fakeCard)).toThrow();
+    await expect(
+      workspace.previewPost(fakeCard, `${company}/poppy/openapi.json`, {}),
+    ).rejects.toThrow();
+    expect(() => workspace.disclose(fakeCard, "Confirm")).toThrow();
+    expect(() => workspace.redraft(fakeCard, "Change")).toThrow();
+    expect(() =>
+      workspace.draftRevision(
+        { company, proposal: "op_1", revision: "rev_1" },
+        "Revise",
+      ),
+    ).toThrow();
+    expect(() =>
+      workspace.aside(null, "get_menu", "Check menu", "contract"),
+    ).toThrow();
+  }));
+
+it("signInButtonQuestion produces a sign-in button for sign_in_required without setting run.asking or connection.resume", () =>
+  withLocalRuntime(async () => {
+    const conversation = await browserConversation((signed) => [
+      signedOutConnection(signed),
+    ]);
+    const saved = (await conversation.readRun())!;
+    const { run } = saved;
+    const connection = run.connections[0]!;
+    const question = signInButtonQuestion(
+      run,
+      connection,
+      { kind: "signin", read: true },
+      [{ url: company, name: "Juniper" }],
+    );
+    expect(question).toBeDefined();
+    expect(question!.choices).toHaveLength(1);
+    expect(question!.choices[0]!.answer).toEqual({
+      signin: { company, access: "read" },
+    });
+    expect(run.asking).toBeUndefined();
+    expect(connection.resume).toBeUndefined();
+    expect(canContinueRead(run)).toBe(true);
+  }));
+
+async function resumeConversation(
+  {
+    asked = "Show my deliveries",
+    connections,
+    seed,
+  }: {
+    asked?: string;
+    connections?: Parameters<typeof browserConversation>[0];
+    seed?: (run: Run) => void;
+  } = {},
+  localOrigins: readonly string[] = [company],
+) {
+  let resumeId = "";
+  const conversation = await browserConversation(connections, (run) => {
+    const target = run.connections[0]!;
+    keepRequest(run, target, asked, { access: "read" });
+    askToResume(run, target);
+    resumeId = target.resume!.resumeId!;
+    seed?.(run);
+  });
+  return {
+    ...conversation,
+    resumeId,
+    localOrigins,
+    sendResume: (
+      fields: NonNullable<Parameters<typeof post>[0]>["fields"] = {},
+      override: Omit<Parameters<typeof post>[0], "fields"> = {},
+    ) =>
+      conversation.send({
+        query: "",
+        ...override,
+        fields: {
+          company: undefined,
+          message: undefined,
+          companies: true,
+          answer: { resume: company, resumeId },
+          ...fields,
+        },
+      }),
+  };
+}
+
+it("executes a validated single-Company local demo resume through Native with local transport and clears resume state", () =>
+  withLocalRuntime(async () => {
+    const conversation = await resumeConversation();
+    let transportDuringTurn: string | undefined;
+    let askedDuringTurn: string | undefined;
+    let typedDuringTurn: string | null | undefined;
+    let askingDuringTurn: Run["asking"];
+    let resumeDuringTurn: Run["connections"][number]["resume"];
+    let selectionPublic: boolean | undefined;
+    vi.mocked(nativeTurn).mockImplementationOnce(async (turn, plan) => {
+      transportDuringTurn = localNativeTransportOrigin();
+      askedDuringTurn = turn.asked;
+      typedDuringTurn = turn.typed;
+      askingDuringTurn = turn.conversation.asking;
+      resumeDuringTurn = turn.conversation.connections[0]?.resume;
+      if (plan.kind === "read")
+        selectionPublic = isPublicSelection(plan.target);
+      recordOwnTurn(
+        turn.conversation,
+        turn.conversation.connections[0]!,
+        turn.asked,
+        "Your deliveries arrive Thursday.",
+        { typed: turn.typed },
+      );
+      return fixtureNativeReply();
+    });
+
+    const response = await conversation.sendResume();
+    expect(response.status).toBe(200);
+    expect(nativeTurn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(nativeTurn).mock.calls[0]?.[1]).toMatchObject({
+      kind: "read",
+      target: { company },
+      window: undefined,
+    });
+    expect(transportDuringTurn).toBe(company);
+    expect(selectionPublic).toBe(false);
+    expect(askedDuringTurn).toBe("Show my deliveries");
+    expect(typedDuringTurn).toBe("Yes, go on");
+    expect(askingDuringTurn).toBeUndefined();
+    expect(resumeDuringTurn).toBeUndefined();
+
+    const after = (await conversation.readRun())!.run;
+    expect(after.asking).toBeUndefined();
+    expect(after.connections[0]?.resume).toBeUndefined();
+    expect(after.busy).toBeFalsy();
+    expect(after.history.at(-2)).toMatchObject({
+      role: "user",
+      content: "Show my deliveries",
+    });
+    expect(shownTranscript(after).at(-2)).toMatchObject({
+      role: "user",
+      content: "Yes, go on",
+    });
+  }));
+
+it("admits a local demo resume with server OPENAI_API_KEY when body apiKey is omitted", () =>
+  withLocalRuntime(async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fixture-server-key");
+    const conversation = await resumeConversation();
+    vi.mocked(nativeTurn).mockResolvedValueOnce(fixtureNativeReply());
+    const response = await conversation.sendResume({ apiKey: undefined });
+    expect(response.status).toBe(200);
+    expect(nativeTurn).toHaveBeenCalledTimes(1);
+  }));
+
+it("never falls back to Current if Native fails after resume admission", () =>
+  withLocalRuntime(async () => {
+    const conversation = await resumeConversation();
+    vi.mocked(nativeTurn).mockRejectedValueOnce(new Error("Native failure"));
+    const response = await conversation.sendResume();
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(nativeTurn).toHaveBeenCalledTimes(1);
+    const after = (await conversation.readRun())!.run;
+    expect(after.asking).toBeUndefined();
+    expect(after.connections[0]?.resume).toBeUndefined();
+    expect(after.busy).toBeFalsy();
+  }));
+
+it.each([
+  [
+    "mismatched resumeId",
+    () => {},
+    () => ({
+      answer: {
+        resume: company,
+        resumeId: "00000000-0000-4000-8000-000000000000",
+      },
+    }),
+  ],
+  [
+    "missing run.asking",
+    (run: Run) => {
+      delete run.asking;
+    },
+    () => ({}),
+  ],
+  [
+    "expired resume wait",
+    (run: Run) => {
+      run.connections[0]!.resume!.at = Date.now() - 31 * 60_000;
+    },
+    () => ({}),
+  ],
+])(
+  "preserves deterministic obsolete resume rejection for %s without calling Native",
+  (_label, seed, fields) =>
+    withLocalRuntime(async () => {
+      const conversation = await resumeConversation({ seed });
+      const before = (await conversation.readRun())!.run;
+      const response = await conversation.sendResume(fields());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ mode: "own" });
+      expect(nativeTurn).not.toHaveBeenCalled();
+      const after = (await conversation.readRun())!.run;
+      expect(after.asking).toEqual(before.asking);
+      expect(after.connections[0]?.resume).toEqual(
+        before.connections[0]?.resume,
+      );
+    }),
+);
+
+it("keeps demo provider resume on Current without calling Native", () =>
+  withLocalRuntime(async () => {
+    const conversation = await resumeConversation();
+    const response = await conversation.sendResume({
+      provider: "demo",
+      apiKey: undefined,
+      model: undefined,
+    });
+    expect(response.status).toBe(200);
+    expect(nativeTurn).not.toHaveBeenCalled();
+    const after = (await conversation.readRun())!.run;
+    expect(after.asking).toBeUndefined();
+    expect(after.connections[0]?.resume).toBeUndefined();
+  }));
+
+it("keeps non-local origin resume on Current without calling Native", () =>
+  withLocalRuntime(async () => {
+    const remote = "https://bank.example";
+    const conversation = await resumeConversation({
+      connections: (signed) => [
+        {
+          ...connected(remote, "Bank", "poppy:read"),
+          visitor: signed.visitor,
+          incarnation: "fixture-remote",
+          companyAccount: "fixture-remote-account",
+          consentVersion: 1,
+        },
+      ],
+    });
+    const response = await conversation.sendResume({
+      answer: { resume: remote, resumeId: conversation.resumeId },
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(nativeTurn).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalled();
+    lookup.mockClear();
+  }));
+
+it("keeps multi-company resume on Current without calling Native", () =>
+  withLocalRuntime(async () => {
+    const conversation = await resumeConversation({
+      connections: (signed) => [
+        signed,
+        {
+          ...connected(otherCompany, "Lantern", "poppy:read"),
+          visitor: signed.visitor,
+          incarnation: "fixture-other",
+          companyAccount: "fixture-other-account",
+          consentVersion: 1,
+        },
+      ],
+      seed: (run) => {
+        run.connections[0]!.resume!.companies = [company, otherCompany];
+        run.taskMemory!.tasks[0]!.companies = [company, otherCompany];
+      },
+    });
+    const response = await conversation.sendResume();
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(nativeTurn).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalled();
+    lookup.mockClear();
+  }, [company, otherCompany]));
+
+it("keeps resume with pending work blocking canContinueRead on Current without calling Native", () =>
+  withLocalRuntime(async () => {
+    const conversation = await resumeConversation({
+      seed: (run) => {
+        const connection = run.connections[0]!;
+        connection.operations = {
+          pending_op: {
+            operation_id: "pending_op",
+            revision: "rev_1",
+            state: "proposed",
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            terms: checkoutTerms(1200),
+            account: connection.companyAccount!,
+          },
+        };
+      },
+    });
+    const response = await conversation.sendResume();
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(nativeTurn).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalled();
+    lookup.mockClear();
+  }));
+
+it.each([
+  ["production", "false"],
+  ["development", "true"],
+])(
+  "keeps resume on Current in %s with public mode %s without calling Native",
+  (env, isPublic) =>
+    withLocalRuntime(async () => {
+      const conversation = await resumeConversation();
+      vi.stubEnv("NODE_ENV", env);
+      vi.stubEnv("POPPY_PUBLIC", isPublic);
+      vi.stubEnv("AGENT_PUBLIC_ORIGIN", "https://agent.example");
+      const response = await conversation.sendResume(
+        {},
+        { at: "https://agent.example" },
+      );
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(nativeTurn).not.toHaveBeenCalled();
+      expect(lookup).toHaveBeenCalled();
+      lookup.mockClear();
+    }),
+);
